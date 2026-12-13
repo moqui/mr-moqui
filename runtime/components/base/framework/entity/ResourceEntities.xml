@@ -92,23 +92,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="branch" type="text-short"><description>The branch locations read and write; main when empty</description></field>
         <field name="localPath" type="text-medium"><description>The bare repository directory for remote and local
             kinds: a name under runtime/git (git/NAME or NAME), or an absolute path under a root git-server@repository-roots
-            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/Sealed-Secrets.md §3.7)</description></field>
+            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/archive/Sealed-Secrets.md §3.7)</description></field>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"><description>HTTPS password or token for fetch</description></field>
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
             fetches this repository when this long has passed since the last fetch; never when empty</description></field>
         <field name="lastFetchDate" type="date-time"/>
         <field name="lastFetchError" type="text-long"/>
-        <field name="pushMirrorRemoteId" type="id"><description>A push mirror: the SystemMessageRemote whose sendUrl
-            is the SSH URL (ssh://git@host/owner/repo.git or git@host:owner/repo.git) push#GitMirror pushes to (async)
-            after each change, with its privateKey and publicKey (or password) and sshHostKeyFingerprint</description></field>
-        <field name="pushMirrorRefs" type="text-medium"><description>The refs pushed, as from:to pairs separated by
-            spaces (master:mirror; refs/tags/*:refs/tags/*); every branch and tag when empty. Each is forced to the
-            local one; nothing is deleted.</description></field>
-        <field name="lastPushMirrorDate" type="date-time"/>
-        <field name="lastPushMirrorError" type="text-long"><description>Why the last push to the push mirror failed;
-            empty after one that worked. The next change, or Push Mirror Now, pushes again.</description></field>
-        <field name="headCommitId" type="text-short"><description>The branch head after the last write, push or fetch</description></field>
+        <!-- pushMirrorRemoteId, pushMirrorRefs, lastPushMirrorDate and lastPushMirrorError are gone with push#GitMirror: a
+            push mirror is a GitRepositoryMirror row, the one mechanism (plans/Data-Model-Review.md, fault B9) -->
+        <field name="headCommitId" type="text-medium"><description>The branch head after the last write, push or fetch</description></field>
         <field name="lastUpdateDate" type="date-time"><description>When a write, push or fetch last changed a ref</description></field>
         <field name="objectCount" type="number-integer"><description>For db: GitObject rows after the last
             gc#GitRepositories</description></field>
@@ -135,8 +128,6 @@ along with this software (see the LICENSE.md file). If not, see
             user with the update right too. Never cleared by the framework. docs/interfaces/Git-Hosting.md,
             Reachability.</description></field>
         <relationship type="many" related="moqui.resource.GitRef" short-alias="refs"><key-map field-name="repositoryId"/></relationship>
-        <relationship type="one" title="PushMirror" related="moqui.service.message.SystemMessageRemote" short-alias="pushMirrorRemote">
-            <key-map field-name="pushMirrorRemoteId" related="systemMessageRemoteId"/></relationship>
         <relationship type="one-nofk" title="DefaultMergeMethod" related="moqui.basic.Enumeration" short-alias="defaultMergeMethod">
             <key-map field-name="defaultMergeMethodEnumId" related="enumId"/></relationship>
         <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
@@ -162,6 +153,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="leaseUntil" type="date-time"/>
         <field name="takenDate" type="date-time"/>
     </entity>
+    <entity entity-name="GitReviewRefusal" package="moqui.resource" use="nontransactional" cache="never">
+        <description>A push for review or a proposal of an account with no push right that was refused, counted by the
+            hour on every cluster member against git-server review-max-refused (plans/Dogfood.md DG13). Written by a
+            statement of its own, committed at once, so a refusal whose request rolls back still counts; an account's
+            rows older than two hours go when it is refused again. No Java counterpart.</description>
+        <field name="refusalId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="refusedDate" type="date-time"/>
+        <index name="GIT_REVIEW_REFUSED"><index-field name="userId"/><index-field name="refusedDate"/></index>
+    </entity>
     <entity entity-name="GitRepositoryPathRedirect" package="moqui.resource" use="nontransactional">
         <description>A path a repository had before it was renamed or moved (set#GitRepositoryPath): git over HTTP, SSH
             and LFS at the path reaches repositoryId, until another repository takes the path.</description>
@@ -180,14 +181,14 @@ along with this software (see the LICENSE.md file). If not, see
             root's id (GitRepository.forkNetworkId): a fork has no rows of its own id.</description>
         <field name="repositoryId" type="id" is-pk="true"><description>The repository, or the root of its fork
             network</description></field>
-        <field name="objectId" type="text-short" is-pk="true"/>
+        <field name="objectId" type="text-medium" is-pk="true"/>
         <field name="objectType" type="text-short"><description>commit, tree, blob, or tag</description></field>
         <field name="objectSize" type="number-integer"><description>The size of the content</description></field>
         <field name="storage" type="text-short"><description>What objectData holds: zlib (the zlib stream of the
             content, as in a pack), delta (the zlib stream of git delta instructions that make the content from the
             object deltaBaseId), or empty (the content itself, as rows written before these were); or blob, for an
             object over git-server db-large-object bytes: the content is the ContentBlob blobId</description></field>
-        <field name="deltaBaseId" type="text-short"/>
+        <field name="deltaBaseId" type="text-medium"/>
         <field name="deltaDepth" type="number-integer"><description>Deltas from the object to a whole one</description></field>
         <field name="deltaSize" type="number-integer"><description>The size of the delta instructions</description></field>
         <field name="storedBytes" type="number-integer"><description>The size of objectData</description></field>
@@ -225,7 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitRef" package="moqui.resource" group="content" use="nontransactional" cache="never">
         <field name="repositoryId" type="id" is-pk="true"/>
         <field name="refName" type="text-medium" is-pk="true"><description>refs/heads/branch</description></field>
-        <field name="objectId" type="text-short"/>
+        <field name="objectId" type="text-medium"/>
         <!-- GitRepository is in the transactional group, on another database: no foreign key, read separately. -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
     </entity>
@@ -265,7 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
             commits a change. Read by get#GitCommitPushers. A fetch of a mirror and an import have no user and write
             none.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
-        <field name="commitId" type="text-short" is-pk="true"/>
+        <field name="commitId" type="text-medium" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="updateId" type="id"/>
         <field name="pushDate" type="date-time"/>
@@ -274,8 +275,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitUpdateRef" package="moqui.resource" use="nontransactional" cache="never">
         <field name="updateId" type="id" is-pk="true"/>
         <field name="refName" type="text-medium" is-pk="true"/>
-        <field name="oldObjectId" type="text-short"/>
-        <field name="newObjectId" type="text-short"/>
+        <field name="oldObjectId" type="text-medium"/>
+        <field name="newObjectId" type="text-medium"/>
         <field name="changeType" type="text-short"><description>create, update (a fast-forward), force or delete</description></field>
         <field name="result" type="text-medium"><description>ok, pending while it is made, or why it was refused</description></field>
         <relationship type="one" related="moqui.resource.GitUpdate"/>
@@ -290,7 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
             context is its state.</description>
         <field name="commitStatusId" type="id" is-pk="true"/>
         <field name="repositoryId" type="id"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="context" type="text-medium"><description>What checked it (ci/build); default when empty</description></field>
         <field name="state" type="text-short"><description>pending, success, failure or error</description></field>
         <field name="targetUrl" type="text-medium"><description>The run, on the CI server</description></field>
@@ -421,15 +422,15 @@ along with this software (see the LICENSE.md file). If not, see
             another author: counted as an author, so their approval does not count; set for an imported one only</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastUpdatedDate" type="date-time"/>
-        <field name="headCommitId" type="text-short"><description>The source's head when last refreshed</description></field>
-        <field name="baseCommitId" type="text-short"><description>The merge base of the source and the target</description></field>
+        <field name="headCommitId" type="text-medium"><description>The source's head when last refreshed</description></field>
+        <field name="baseCommitId" type="text-medium"><description>The merge base of the source and the target</description></field>
         <field name="mergeableEnumId" type="id"/>
         <field name="conflictPaths" type="text-very-long"><description>One path per line</description></field>
         <field name="mergeMethodEnumId" type="id"><description>The method it merges by: the repository's default when empty</description></field>
         <field name="deleteSourceBranch" type="text-indicator"/>
         <field name="mergedDate" type="date-time"/>
         <field name="mergedByUserId" type="id"/>
-        <field name="mergeCommitId" type="text-short"/>
+        <field name="mergeCommitId" type="text-medium"/>
         <field name="closedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="one" title="GitMergeRequest" related="moqui.basic.StatusItem" short-alias="status"/>
@@ -472,7 +473,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id" is-pk="true"/>
         <field name="statusId" type="id"/>
         <field name="requestedDate" type="date-time"/>
-        <field name="reviewedCommitId" type="text-short"/>
+        <field name="reviewedCommitId" type="text-medium"/>
         <field name="reviewedDate" type="date-time"/>
         <field name="reviewNote" type="text-long"><description>The summary of the latest review</description></field>
         <relationship type="one" related="moqui.resource.GitMergeRequest"/>
@@ -778,12 +779,18 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="path"/></index>
     </entity>
     <entity entity-name="ResourceTrash" package="moqui.resource" use="nontransactional">
-        <description>A file or folder moved to a drive's trash. On the database tree it moved, with its history, into the
-            drive's hidden trash folder (trashLocation); on a git:// drive it was deleted in one commit, and versionName is
-            the commit before it, which restore writes back from.</description>
+        <description>A file or folder moved to a trash. In a drive (driveId), on the database tree it moved, with its
+            history, into the drive's hidden trash folder (trashLocation); on a git:// drive it was deleted in one commit,
+            and versionName is the commit before it, which restore writes back from. With no driveId it is a dbresource://
+            file or folder outside every drive that moved into dbresource://.trash (TrashServices.trash#Location).
+            TrashServices.purge#Trash deletes both kinds after resource-facade trash-days.</description>
         <field name="trashId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
-        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root</description></field>
+        <field name="restoreServiceName" type="text-medium"><description>For a records-drive entry whose owner also removed an
+            attachment relation, the owning server service to restore both. Takes trashId and returns driveId and path.
+            Only the server removing the attachment sets it. Unset for ordinary drive and root trash.</description></field>
+        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root; with no driveId its
+            whole dbresource:// location</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <field name="trashedDate" type="date-time"/>
         <field name="trashedByUserId" type="id"/>

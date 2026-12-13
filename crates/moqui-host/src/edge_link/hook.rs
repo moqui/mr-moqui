@@ -18,13 +18,13 @@
 //! listener registry's, `Started::tunnels`); on both, the queue's metrics and retention.
 //! An all-in-one node (`moqui_conf__instance__node_role=all-in-one`, §10) starts what an edge node does and never dials; its own web, mail
 //! and XMPP stay a normal node's, and only its paired node's `EdgeHost` names go down the link. A node whose role has
-//! no front set (`moqui_conf__instance__node_role=edge`, plans/Edge-Node2.md §4.3) forwards no web access: its local nodes' names are reached
+//! no front set (`moqui_conf__instance__node_role=edge`, plans/archive/Edge-Node2.md §4.3) forwards no web access: its local nodes' names are reached
 //! through a front node. A front node (`moqui_conf__instance__node_role=front`, §4.7) has the front set alone: no queue, ports only as the
 //! front's, and nothing of the edge set.
 //! Pairing writes `edge/node@url`, `edge/node@key` and `edge/node@pin` to `runtime/.env` and sets them as properties;
 //! unpairing removes them (plans/archive/Edge-Node.md §5.1, §5.2, §5.3, §5.7).
 //!
-//! **The front pairing** (plans/Edge-Node2.md §4.7, E19). Pairing with a node whose Hello names the role `front` keeps
+//! **The front pairing** (plans/archive/Edge-Node2.md §4.7, E19). Pairing with a node whose Hello names the role `front` keeps
 //! it as a second pairing, `edge/front-node@url`, `edge/front-node@key`, `edge/front-node@pin` and `edge/front-node@id`, with a dialer of its
 //! own whose links carry web access and ports only ([`super::front`]). A local node may hold both: its web names on the
 //! front, its queue, delegated calls, replication, comms and PASS on its edge cluster. A node with the edge set
@@ -57,11 +57,11 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const OFFER_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long pairing waits for the new link to come up before it answers.
 const LINK_WAIT: Duration = Duration::from_secs(5);
-/// How often an edge node that dials a front looks again at the host names it gave it (plans/Edge-Node2.md §4.7),
+/// How often an edge node that dials a front looks again at the host names it gave it (plans/archive/Edge-Node2.md §4.7),
 /// besides when a change here tells it.
 const FRONT_NAMES_EVERY: Duration = Duration::from_secs(5);
 
-/// Which of a node's two pairings (plans/Edge-Node2.md §4.7): with its edge node (`edge_node_*`), or with its front
+/// Which of a node's two pairings (plans/archive/Edge-Node2.md §4.7): with its edge node (`edge_node_*`), or with its front
 /// node (`front_node_*`), whose links carry web access and ports only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pairing {
@@ -95,7 +95,7 @@ impl Pairing {
     }
 }
 
-/// Which of its pairings a node of `role` keeps a pairing with a node of `peer` role as (plans/Edge-Node2.md §4.7): a
+/// Which of its pairings a node of `role` keeps a pairing with a node of `peer` role as (plans/archive/Edge-Node2.md §4.7): a
 /// front node is the front pairing, any other the edge pairing; a node that takes links pairs with a front only, and a
 /// front with nothing. `peer` is `None` before the other node is known: whether this node pairs at all.
 fn pairing_slot(role: NodeRole, peer: Option<&str>) -> Result<Pairing, String> {
@@ -111,7 +111,7 @@ fn pairing_slot(role: NodeRole, peer: Option<&str>) -> Result<Pairing, String> {
 
 /// The properties pairing writes for `pairing` (`runtime/.env` and the process): the URL, this node's key, the pin and
 /// the other node's id, and for the edge pairing the pairing id every member of this cluster is known by
-/// (plans/Edge-Node2.md §4.4); the front pairing keeps no queue rows, so it has none.
+/// (plans/archive/Edge-Node2.md §4.4); the front pairing keeps no queue rows, so it has none.
 fn pairing_properties(
     pairing: Pairing,
     url: &str,
@@ -209,12 +209,12 @@ pub(crate) fn start(
         }
         (false, _) => None,
     };
-    // the front set's web access by host name (plans/Edge-Node2.md §4.3): an edge node behind a front has none
+    // the front set's web access by host name (plans/archive/Edge-Node2.md §4.3): an edge node behind a front has none
     let front = server
         .as_ref()
         .filter(|_| role.has_front())
         .map(|(server, _)| Arc::new(WebFront::new(server)));
-    // a node with the edge set that dials its front (plans/Edge-Node2.md §4.7): its down connection serves its app with
+    // a node with the edge set that dials its front (plans/archive/Edge-Node2.md §4.7): its down connection serves its app with
     // its web front, and its passthrough hosts' tunnels go on to their nodes
     if let (Some(down), Some((server, _)), true) = (down, &server, role.dials_front()) {
         let app = crate::http::WebApp {
@@ -245,7 +245,7 @@ pub(crate) fn start(
     let paired = (!takes_links)
         .then(|| LocalConfig::from_properties(&instance_id(factory)))
         .flatten();
-    // its front pairing (plans/Edge-Node2.md §4.7): on a local node and on a node with the edge set, never on a front
+    // its front pairing (plans/archive/Edge-Node2.md §4.7): on a local node and on a node with the edge set, never on a front
     let front_paired = role
         .dials_front()
         .then(|| LocalConfig::front_from_properties(&instance_id(factory)))
@@ -287,7 +287,7 @@ pub(crate) fn start(
         }
         None => integration(factory, "Front link", State::off("edge/front-node@url is not set")),
     }
-    // the names an edge node gives its front, kept while it runs (plans/Edge-Node2.md §4.7)
+    // the names an edge node gives its front, kept while it runs (plans/archive/Edge-Node2.md §4.7)
     if takes_links && role.dials_front() && server.is_some() {
         tokio::spawn(keep_front_names(Arc::downgrade(&hook), hook.shutdown.clone()));
     }
@@ -324,7 +324,7 @@ pub(crate) fn start(
             // the links this member holds, for admission on the other members of an edge cluster
             let writing = Arc::clone(&server);
             tokio::spawn(async move { writing.keep_member_links().await });
-            // another member of an edge cluster changed the host names or the pairings (plans/Edge-Node2.md §4.6)
+            // another member of an edge cluster changed the host names or the pairings (plans/archive/Edge-Node2.md §4.6)
             let (weak_server, weak_factory) = (Arc::downgrade(&server), Arc::downgrade(factory));
             moqui_core::edge::cluster_state::install(
                 factory,
@@ -357,7 +357,7 @@ pub(crate) fn start(
             );
             // the ports of one pairing each, as the System app sets them (E16), whatever the conf tunnel ports do: a row
             // port held by another process is that row's error and tried again at each read. The TCP ports are the
-            // front set's (plans/Edge-Node2.md §4.3): an edge node behind a front binds none
+            // front set's (plans/archive/Edge-Node2.md §4.3): an edge node behind a front binds none
             if role.has_front() {
                 super::tunnel::watch_rows(&server, Arc::clone(&guard), Arc::downgrade(factory));
             }
@@ -439,7 +439,7 @@ struct Hook {
     server: Option<Weak<EdgeServer>>,
     /// The edge pairing's dialer (`edge_node_*`).
     dialer: Mutex<Option<Dialer>>,
-    /// The front pairing's dialer (`front_node_*`, plans/Edge-Node2.md §4.7).
+    /// The front pairing's dialer (`front_node_*`, plans/archive/Edge-Node2.md §4.7).
     front: Mutex<Option<Dialer>>,
     /// Wakes the keeper of the names an edge node gives its front: its host names changed.
     names: Arc<tokio::sync::Notify>,
@@ -475,7 +475,7 @@ impl Hook {
         if config.web.is_none() {
             config.web = factory.as_deref().and_then(super::down::local_web);
         }
-        // this instance's own key, which its links prove (plans/Edge-Node2.md §4.11), and the edge cluster's list it
+        // this instance's own key, which its links prove (plans/archive/Edge-Node2.md §4.11), and the edge cluster's list it
         // keeps (§4.6), each pairing's apart
         if let Some(factory) = &factory {
             let key = super::member_key::MemberKey::load_or_create(factory.runtime_dir())?;
@@ -487,7 +487,7 @@ impl Hook {
             }
         }
         // edge/node@id (edge/front-node@id) is the set of the other end's member ids, each learned on a link
-        // (plans/Edge-Node2.md §4.6), which a ban goes up to (crate::guard_share); a node paired before E7 writes the
+        // (plans/archive/Edge-Node2.md §4.6), which a ban goes up to (crate::guard_share); a node paired before E7 writes the
         // first to runtime/.env
         if config.on_pin.is_none() {
             if let Ok(env) = self.env_path() {
@@ -521,7 +521,7 @@ impl Hook {
         let dialer = Dialer::start(config, &self.runtime, self.shutdown.clone(), telemetry)?;
         // the dialer it replaces stops when dropped
         *lock(self.slot(pairing)) = Some(dialer);
-        // a new front link gives the front this node's names at once (an edge node's, plans/Edge-Node2.md §4.7)
+        // a new front link gives the front this node's names at once (an edge node's, plans/archive/Edge-Node2.md §4.7)
         if pairing == Pairing::Front {
             self.names.notify_one();
         }
@@ -544,7 +544,7 @@ impl Hook {
     }
 
     /// The URL of the pairing that carries web access and ports: the front's when this node has one, else the edge
-    /// node's (plans/Edge-Node2.md §4.7).
+    /// node's (plans/archive/Edge-Node2.md §4.7).
     fn web_url(&self) -> String {
         match lock(&self.front).as_ref() {
             Some(front) => front.status().url,
@@ -563,7 +563,7 @@ impl Hook {
         }
     }
 
-    /// Keep where the pairing with the ports (the front's when this node has two, plans/Edge-Node2.md §4.7) takes this
+    /// Keep where the pairing with the ports (the front's when this node has two, plans/archive/Edge-Node2.md §4.7) takes this
     /// node's SSH clients, from its offer or Configure answer, for clone URLs
     /// ([`moqui_core::edge::setup::remember_ssh`]).
     fn remember_ssh(&self, offer: &EdgeOffer) {
@@ -584,7 +584,7 @@ impl Hook {
         }
     }
 
-    /// Keep a pairing with the front node at `url` as this node's front pairing (plans/Edge-Node2.md §4.7): written to
+    /// Keep a pairing with the front node at `url` as this node's front pairing (plans/archive/Edge-Node2.md §4.7): written to
     /// `front_node_*` beside any edge pairing, and its dialer started.
     fn pair_front(
         &self,
@@ -646,7 +646,7 @@ impl Hook {
     }
 }
 
-/// How long an edge node waits before it gives its front names it refused again (plans/Edge-Node2.md §4.7): another
+/// How long an edge node waits before it gives its front names it refused again (plans/archive/Edge-Node2.md §4.7): another
 /// pairing's claim may be gone.
 const FRONT_NAMES_RETRY: Duration = Duration::from_secs(60);
 
@@ -668,7 +668,7 @@ impl Given {
     }
 }
 
-/// While an edge node that dials a front runs (plans/Edge-Node2.md §4.7): give the front its host names
+/// While an edge node that dials a front runs (plans/archive/Edge-Node2.md §4.7): give the front its host names
 /// ([`super::front::names_for_front`]) on each new front link, and again when they change, by Configure on the front
 /// pairing. A Configure that fails is logged and tried again; a name the front refuses is logged with why and given
 /// again after [`FRONT_NAMES_RETRY`].
@@ -739,7 +739,7 @@ async fn keep_front_names(hook: Weak<Hook>, mut shutdown: watch::Receiver<bool>)
 
 impl EdgeLink for Hook {
     fn status(&self) -> LinkStatus {
-        // a node paired with a front alone shows that link, as its only one (plans/Edge-Node2.md §4.7)
+        // a node paired with a front alone shows that link, as its only one (plans/archive/Edge-Node2.md §4.7)
         let mut status = match lock(&self.dialer).as_ref() {
             Some(dialer) => dialer.status(),
             None => lock(&self.front).as_ref().map(Dialer::status).unwrap_or_default(),
@@ -766,7 +766,7 @@ impl EdgeLink for Hook {
         let mut config = PairConfig::new(url, code, &instance);
         config.expect_pin = expect_fingerprint.map(str::to_string);
         config.connect_timeout = CALL_TIMEOUT;
-        // a node with a role of its own pairs with a front node only (plans/Edge-Node2.md §4.7)
+        // a node with a role of its own pairs with a front node only (plans/archive/Edge-Node2.md §4.7)
         config.only_front = self.role.takes_links();
         let host = moqui_core::context::conf_env::setting("webapp-list/webapp[webroot]@http-host");
         if !host.trim().is_empty() {
@@ -777,11 +777,11 @@ impl EdgeLink for Hook {
         // its instance id is pinned with its key: never this node's own (a live cluster member's is refused as the
         // link comes up)
         super::check_edge_member(None, &paired.edge.instance_id, &instance).map_err(Error::new)?;
-        // a front node is this node's front pairing, beside an edge pairing it may have (plans/Edge-Node2.md §4.7)
+        // a front node is this node's front pairing, beside an edge pairing it may have (plans/archive/Edge-Node2.md §4.7)
         if pairing_slot(self.role, Some(&paired.edge.role)).map_err(Error::new)? == Pairing::Front {
             return self.pair_front(&factory, url, &paired, &instance, host.trim());
         }
-        // a list kept from an earlier pairing is not this one's (plans/Edge-Node2.md §4.6)
+        // a list kept from an earlier pairing is not this one's (plans/archive/Edge-Node2.md §4.6)
         super::members::forget(factory.runtime_dir());
         let set = pairing_properties(Pairing::Edge, url, &paired, &instance);
         // kept in runtime/.env and set as process properties of their environment names, so they hold at once
@@ -807,7 +807,7 @@ impl EdgeLink for Hook {
     }
 
     fn unpair(&self) -> Result<(), Error> {
-        // a node paired with a front alone unpairs that (plans/Edge-Node2.md §4.7)
+        // a node paired with a front alone unpairs that (plans/archive/Edge-Node2.md §4.7)
         if lock(&self.dialer).is_none() && lock(&self.front).is_some() {
             return self.unpair_front_pairing();
         }
@@ -831,7 +831,7 @@ impl EdgeLink for Hook {
         }
         let factory = self.factory()?;
         moqui_core::edge::media::clear_peer_turn(&factory);
-        // the edge cluster's list goes with the pairing (plans/Edge-Node2.md §4.6)
+        // the edge cluster's list goes with the pairing (plans/archive/Edge-Node2.md §4.6)
         super::members::forget(factory.runtime_dir());
         // under the rows' lock, and no row may be written after it: a heartbeat or an Apply in flight does not make
         // a row again (moqui_core::edge::calls::register_row, register_sip_row): its call media row (E7) and its SIP
@@ -921,7 +921,7 @@ impl EdgeLink for Hook {
         let Ok(server) = self.server() else {
             return;
         };
-        // the names given to the front change with them (plans/Edge-Node2.md §4.7)
+        // the names given to the front change with them (plans/archive/Edge-Node2.md §4.7)
         self.names.notify_one();
         match self.factory() {
             Ok(factory) => {
@@ -956,7 +956,7 @@ impl EdgeLink for Hook {
             (Some(edge), Some(front)) => (edge, front),
             (None, None) => return Err(Error::new("this node is not paired with an edge node")),
         };
-        // with two pairings each is asked, and what answered is shown (plans/Edge-Node2.md §4.7): the edge pairing's
+        // with two pairings each is asked, and what answered is shown (plans/archive/Edge-Node2.md §4.7): the edge pairing's
         // offer with the front's web access and ports
         let (edge, front) = crate::edge::block_on(async move {
             tokio::join!(
@@ -1009,7 +1009,7 @@ impl EdgeLink for Hook {
             (None, None) => return Err(Error::new("this node is not paired with an edge node")),
         };
         // with two pairings each gets its part, both sent; a part a pairing did not take is answered item by item with
-        // why, and the rest stands (plans/Edge-Node2.md §4.7)
+        // why, and the rest stands (plans/archive/Edge-Node2.md §4.7)
         let (front_part, edge_part) = super::front::split_setup(setup);
         let (sent_front, sent_edge) = (front_part.clone(), edge_part.clone());
         let (edge_answer, front_answer) = crate::edge::block_on(async move {
@@ -1047,7 +1047,7 @@ impl EdgeLink for Hook {
         if moqui_core::edge::settings(&factory).takes_links() {
             return Err(Error::new("this is an edge node: its local nodes run the XMPP servers"));
         }
-        // the XMPP ports are the front's when this node has one (plans/Edge-Node2.md §4.7)
+        // the XMPP ports are the front's when this node has one (plans/archive/Edge-Node2.md §4.7)
         let url = self.web_url();
         crate::edge::block_on(super::probe::xmpp_probe(factory, url, port, direct))?.map_err(Error::new)
     }
@@ -1084,7 +1084,7 @@ impl EdgeLink for Hook {
                     "Edge node: the link of member {instance_id} of {paired_node_id} is closed, its key forgotten"
                 );
             }
-            // and on the other members of an edge cluster (plans/Edge-Node2.md §4.6)
+            // and on the other members of an edge cluster (plans/archive/Edge-Node2.md §4.6)
             if let Ok(factory) = self.factory() {
                 super::accept::tell_links(
                     &factory,

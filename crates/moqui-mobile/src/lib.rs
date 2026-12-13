@@ -31,11 +31,23 @@
 //!   shell, a Decline and the push token's registration go to the server from Rust with no webview.
 //! - [`dial`]: the phone's dialer and Contacts calling a number through the app's calling account, which the app's
 //!   Dialer places (plans/archive/Comms-Messaging.md §9.1).
+//! - [`contacts`]: the server's contact books synced into the phone's contacts by an Android sync adapter, its network
+//!   part in `moqui_client::carddav` (plans/archive/Comms-Messaging2.md §4).
+//! - [`sim`] and [`screening`]: the phone APK's plugins (features `sim-sms` and `sim-dialer`, `phone` both;
+//!   plans/archive/Comms-Messaging2.md §2, §3), the host they ask of the app, the shell's `sim_*` commands' work, their pushes
+//!   and the `/sim` link; and the phone's copy of the Blocked list they screen by.
+//! - [`autofill`] and [`passkey`]: the vault's sign-ins and passkeys to other apps and browsers, by Android's autofill
+//!   service and, from Android 14, its Credential Manager (plans/archive/Autofill-Tools.md §3.12, §3.13).
+//! - [`speech`]: dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9; feature `speech`, off by
+//!   default until the APK's size is judged, D40): the framework's model scripts staged from the app's files, the
+//!   engine on the CPU while the app is in front.
 
 #[cfg(target_os = "android")]
 mod android;
+mod autofill;
 mod calls;
 mod commands;
+mod contacts;
 mod dial;
 mod host;
 mod join;
@@ -44,11 +56,21 @@ mod links;
 mod location;
 mod media;
 mod native;
+mod passkey;
 mod push;
+mod radio;
 mod scheme;
 mod screen;
+mod screening;
+mod share;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod signin;
+mod sim;
+#[cfg(feature = "speech")]
+mod speech;
+#[cfg(not(feature = "speech"))]
+#[path = "speech_off.rs"]
+mod speech;
 mod web;
 
 use std::borrow::Cow;
@@ -123,6 +145,9 @@ pub fn run() {
             moqui_client_tauri::outbox_retry,
             moqui_client_tauri::outbox_discard,
             moqui_client_tauri::outbox_unsent,
+            moqui_client_tauri::outbox_mesh,
+            moqui_client_tauri::client_mesh,
+            moqui_client_tauri::client_lan,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,
@@ -136,6 +161,9 @@ pub fn run() {
             moqui_client_tauri::packages_delete,
             moqui_client_tauri::packages_status,
             moqui_client_tauri::packages_addresses,
+            moqui_client_tauri::speech_transcribe,
+            moqui_client_tauri::speech_speak,
+            moqui_client_tauri::speech_models,
             scheme::scheme_fetch,
             commands::client_show_shell,
             commands::open_in_shell,
@@ -146,6 +174,8 @@ pub fn run() {
             commands::push_check_fix,
             commands::push_test,
             commands::open_external,
+            commands::share_text,
+            commands::open_link_settings,
             commands::call_state,
             commands::call_take_answer,
             commands::call_audio,
@@ -164,6 +194,10 @@ pub fn run() {
             commands::call_dial_from,
             commands::contacts_search,
             commands::contact_names,
+            commands::contact_photos,
+            commands::contacts_sync_state,
+            commands::contacts_sync_enable,
+            commands::contacts_sync_disable,
             commands::location_allow,
             commands::location_share_start,
             commands::location_share_stop,
@@ -171,8 +205,22 @@ pub fn run() {
             commands::web_request,
             commands::media_session,
             commands::fullscreen_orientation,
+            commands::call_status,
             commands::opened_links,
-            commands::site_sign_in
+            commands::site_sign_in,
+            commands::share_send,
+            commands::sim_state,
+            commands::sim_role_request,
+            commands::sim_sync_set,
+            commands::sim_import,
+            commands::sim_lines,
+            commands::sim_threads,
+            commands::sim_thread,
+            commands::sim_send,
+            commands::sim_read,
+            commands::sim_delete,
+            commands::sim_dial,
+            commands::sim_call_log
         ])
         .setup(move |app| {
             let embedded = files.take().ok_or("the app was set up twice")?;
@@ -200,9 +248,12 @@ pub(crate) fn init_logging() {
 /// key renewal and the outbox's sender.
 fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> Result<(), Box<dyn std::error::Error>> {
     let network = network_ready();
-    let dir = app.path().app_data_dir()?.join("client");
+    let data = app.path().app_data_dir()?;
+    let dir = data.join("client");
     // the process's one client: a push that started the process may have made it already
     let core = native::core_in(&dir)?;
+    // the phone APK's plugins on it (Native.init gave them theirs when the native code came first)
+    sim::install(&dir);
     // the vault's device memory keys, in the Keystore key that needs the phone's lock (V5)
     keystore::set_vault_memory_keys(&core, &dir);
     let host = Arc::new(MobileHost::new(app.clone(), network, dir.clone()));
@@ -211,6 +262,9 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
     // a background send (WorkManager) tells the pages too
     native::set_app_host(Arc::clone(&client_host));
     let shell_host: Arc<dyn ShellHost> = host.clone();
+    // speech on this device, in a build with it: the model scripts among the shell's files, written where the engine
+    // reads them; nothing loads or downloads until the shell asks
+    speech::install(app, files.as_ref(), &data);
     let shell = scheme::EmbeddedShell {
         layout: Assets::embedded(SHELL_LIBS),
         files,
@@ -255,9 +309,24 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
         let early = Arc::clone(&host);
         std::thread::spawn(move || early.open_dial(&number));
     }
+    if let Some(compose) = moqui_lib::sync::lock(&EARLY_SIM).take() {
+        let early = Arc::clone(&host);
+        std::thread::spawn(move || open_compose(&early, &compose));
+    }
+    // the LAN path's DNS-SD browse (plans/archive/Chat-Mesh.md §4.8): Android delivers multicast only under a multicast
+    // lock
+    #[cfg(target_os = "android")]
+    if !moqui_client::lan::set_multicast_hold(Box::new(android::lan_multicast_hold)) {
+        log::debug!("LAN: the multicast hold was set already");
+    }
     core.warm();
     shell_webview(app, &host)?;
     moqui_client::vault::start(&core);
+    // each account's mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10): USB and Bluetooth through the shell's own
+    // links, Wi-Fi on the client's; a path to the server when IP cannot reach it, so started with or without the
+    // network
+    moqui_client::mesh::set_host_radios(&core, Arc::new(radio::PhoneRadios));
+    moqui_client::mesh::start(&core, &client_host);
     if network {
         moqui_client::renewal::start(&core, &client_host);
         moqui_client::sync::flush::start(&core, &client_host);
@@ -432,6 +501,34 @@ fn opened_dial(app: &AppHandle, number: String) {
     }
 }
 
+/// A compose from the SIM texts' plugin taken before the app's host was made, opened once it is.
+static EARLY_SIM: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+/// A compose the SIM texts' plugin handed over (plans/archive/Comms-Messaging2.md §2, `SimComposeActivity`): the current
+/// account's Chat with its numbers and text, off the main thread, or kept until the host is made.
+fn opened_sim(app: &AppHandle, compose: serde_json::Value) {
+    match app.try_state::<Arc<MobileHost>>() {
+        Some(host) => {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || open_compose(&host, &compose));
+        }
+        None => *moqui_lib::sync::lock(&EARLY_SIM) = Some(compose),
+    }
+}
+
+/// The current account's Chat with a compose's numbers and text ([`sim::compose_path`]); with no account signed in
+/// there is no Chat of the SIM alone, so nothing opens.
+fn open_compose(host: &MobileHost, compose: &serde_json::Value) {
+    let (Some(account), Ok(state)) = (host.signed_in(), moqui_client_tauri::state(&host.app)) else {
+        log::warn!("moqui-mobile: a compose from the phone, with no account signed in: not shown");
+        return;
+    };
+    match sim::compose_path(&state.core.comms_root_of(&account), compose) {
+        Some(path) => host.open_shell_path(&path),
+        None => log::warn!("moqui-mobile: a compose from the phone that is not one is refused"),
+    }
+}
+
 /// The app's events: the SSO hand-back, and the lifecycle.
 // on the desktop host, where tests build it, the mobile-only arms are gone and clippy would have the match collapsed
 #[cfg_attr(not(mobile), allow(clippy::collapsible_match))]
@@ -475,6 +572,12 @@ fn on_event(app: &AppHandle, event: RunEvent) {
                         Some(number) => opened_dial(app, number),
                         None => log::warn!("A dial link the app did not make is refused"),
                     }
+                } else if sim::is_sim_link(&url) {
+                    // as a dial link: only a compose the SIM texts' plugin handed over (its nonce, taken once) opens
+                    match sim::nonce_of(&url).and_then(|nonce| sim::take_link(&nonce)) {
+                        Some(compose) => opened_sim(app, compose),
+                        None => log::warn!("A SIM link the app did not make is refused"),
+                    }
                 } else if links::opened(&url) {
                     // a web link to one of the build's hosts (src/links.rs): kept for the server page, which is told
                     match app.try_state::<Arc<MobileHost>>() {
@@ -501,6 +604,12 @@ fn on_event(app: &AppHandle, event: RunEvent) {
                     log::info!("moqui-mobile: the activity ended during a call; the process stays for it");
                 } else if activity_ended_for_good() {
                     shut_down(app, "the activity ended");
+                    // ended at once, with no C or C++ static destructors run: an exit ran them while the WebView's
+                    // render threads still used them, and a swipe from the recent apps ended in a native crash
+                    #[cfg(target_os = "android")]
+                    if let Err(err) = android::end_process() {
+                        log::warn!("moqui-mobile: the process was not ended at once ({err}); it exits");
+                    }
                     app.exit(0);
                 } else {
                     log::info!("moqui-mobile: the activity is made again; the client goes on");
@@ -538,21 +647,28 @@ fn shut_down(app: &AppHandle, why: &str) {
             log::info!("moqui-mobile: {why}, the client stopped");
         }
     }
+    // speech on the device after the client, whose store and outbox matter more: a download stops where it is (kept
+    // for a resume) and the engine ends (in the background it already has, so this seldom waits)
+    moqui_client_tauri::speech::shutdown(app);
 }
 
-/// The app went to the background: the mirror stops (a run in progress at its next request); the store, the sockets
-/// and the outbox's sender stay while Android keeps the process.
+/// The app went to the background: the mirror stops (a run in progress at its next request) and the device's speech
+/// models unload; the store, the sockets and the outbox's sender stay while Android keeps the process.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn paused(app: &AppHandle) {
     if let Ok(state) = moqui_client_tauri::state(app) {
         state.core.mirror().cancel();
         log::info!("moqui-mobile: paused, the mirror stopped");
     }
+    // the device's speech models run only while the app is in front
+    speech::set_foreground(app, false);
 }
 
-/// The app came back: the mirror reads ahead again for the shell's account, and the outbox goes.
+/// The app came back: the mirror reads ahead again for the shell's account, the outbox goes, and the device's speech
+/// may run again.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn resumed(app: &AppHandle) {
+    speech::set_foreground(app, true);
     let (Ok(state), Some(host)) = (moqui_client_tauri::state(app), app.try_state::<Arc<MobileHost>>()) else {
         return;
     };

@@ -198,7 +198,7 @@ fn make_render_without_a_socket_sends_status_content_type_and_an_empty_body() {
     assert!(html.body.is_empty(), "{}", html.body_text());
 
     for (mode, content_type, body) in [
-        ("csv", "text/csv;charset=UTF-8", ""),
+        ("csv", "text/csv;charset=UTF-8", "\u{FEFF}"),
         ("text", "text/plain;charset=UTF-8", ""),
         ("xml", "text/xml;charset=UTF-8", "<PickerA>\n</PickerA>\n"),
         ("qjs", "application/javascript;charset=UTF-8", ""),
@@ -208,12 +208,13 @@ fn make_render_without_a_socket_sends_status_content_type_and_an_empty_body() {
         assert_eq!(output.content_type(), Some(content_type), "{mode}");
         assert_eq!(output.body_text(), body, "{mode}");
     }
-    // A screen with no widgets is server-static for qvt, so qvt is the script of an empty template, with the header that says so.
+    // A screen with no widgets is not server-static: it holds transitions, or actions that must run, such as a redirect
+    // (MKT-UI-004). Its qvt render is a dynamic one, with no static template.
     let qvt = as_mode("qvt");
     assert_eq!(qvt.status, 200);
-    assert_eq!(qvt.content_type(), Some("text/javascript;charset=UTF-8"));
-    assert_eq!(qvt.header("X-Moqui-Qvt"), Some("static-template"));
-    assert!(qvt.body_text().contains("m.qvtStatic"), "{}", qvt.body_text());
+    assert_eq!(qvt.content_type(), Some("text/html;charset=UTF-8"));
+    assert_ne!(qvt.header("X-Moqui-Qvt"), Some("static-template"));
+    assert!(!qvt.body_text().contains("m.qvtStatic"), "{}", qvt.body_text());
     // The print mode writes an empty document, and xsl-fo is the same mode.
     let print = as_mode("html-print");
     assert_eq!(print.content_type(), Some("text/html;charset=UTF-8"));
@@ -429,6 +430,121 @@ fn a_status_the_actions_set_before_output_is_the_responses() {
     let fine = serve_at(&world.factory, request("GET", "/Fine.text"), &root);
     assert_eq!(fine.status, 200, "{}", fine.body_text());
     assert!(fine.body_text().contains("All here"), "{}", fine.body_text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5: an authorization refusal of a request with no user is a sign-in to ask for, 401 (a client's outbox holds it),
+/// as the REST paths answer it, not a 403 it would fail as not allowed.
+#[test]
+fn an_authorization_refusal_with_no_user_is_a_401() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-anon-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Open.xml"),
+        r#"<screen require-authentication="anonymous-view">
+    <transition name="post" require-session-token="false"><actions><script>
+        ec.entity.makeValue('moqui.basic.Enumeration').setAll({enumId: 'MD55_ANON', description: 'x'}).create()
+    </script></actions><default-response type="none"/></transition>
+    <widgets><label text="the page"/></widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Open.xml").to_string_lossy().into_owned();
+    // the entity the transition writes is under the artifact authorization, which a request with no user is refused
+    let world = World::open(
+        "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_ENTITY\" authz-enabled=\"true\"/>\
+         </artifact-execution-facade></moqui-conf>",
+    );
+    let mut post = request("POST", "/post");
+    post.set_header("accept", "application/json");
+    let answer = serve_at(&world.factory, post, &root);
+    assert_eq!(answer.status, 401, "{}", answer.body_text());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5: a JSON transition whose service refused (added an error, as a chat send to a room the user was taken out of)
+/// answers 400 with the errors, so a client's outbox shows it not sent; one whose service failed (its body threw) answers
+/// 500, which the outbox tries again. An error thrown with a client kind is a refusal, and so is a throw that restates
+/// the refusals the body recorded; a fault with a refusal is a fault.
+/// A transition that answers by its response URL takes the same status.
+#[test]
+fn a_json_transition_answers_a_refusal_400_and_a_fault_500() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("SendServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services>
+    <service verb="refuse" noun="Send" authenticate="false">
+        <actions><script>ec.message.addError('Chat room R1 not found')</script></actions></service>
+    <service verb="fail" noun="Send" authenticate="false">
+        <actions><script>throw new Error('connection reset')</script></actions></service>
+    <service verb="restate" noun="Send" authenticate="false">
+        <actions><script>ec.service.sync().name('refuse#Send').call()
+            if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())</script></actions></service>
+    <service verb="conflict" noun="Send" authenticate="false">
+        <actions><script>const error = new Error('Reload before editing'); error.moquiErrorKind = 'Conflict'; throw error</script></actions></service>
+</services>"#,
+    )
+    .unwrap();
+    let answer = |name: &str, script: &str| {
+        format!(
+            r#"<transition name="{name}" require-session-token="false"><actions><script>{script}
+            ec.web.sendJsonResponse({{done: false}})</script></actions><default-response type="none"/></transition>"#
+        )
+    };
+    let screen = format!(
+        r#"<screen require-authentication="false">
+    {}{}{}{}{}
+    <transition name="refuseByUrl" require-session-token="false">
+        <actions><script>ec.service.sync().name('refuse#Send').call()</script></actions>
+        <default-response url="."/><error-response url="."/></transition>
+    <widgets><label text="the page"/></widgets>
+</screen>"#,
+        answer("refuse", "ec.service.sync().name('refuse#Send').call()"),
+        answer("fail", "ec.service.sync().name('fail#Send').call()"),
+        answer("conflict", "ec.service.sync().name('conflict#Send').call()"),
+        answer("restate", "ec.service.sync().name('restate#Send').call()"),
+        answer(
+            "failThenRefuse",
+            "ec.service.sync().name('fail#Send').call(); ec.message.addError('Not allowed')"
+        ),
+    );
+    std::fs::write(dir.join("Sends.xml"), screen).unwrap();
+    let root = dir.join("Sends.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let post = |path: &str| {
+        let mut post = request("POST", path);
+        post.set_header("accept", "application/json");
+        post.set_header("x-requested-with", "XMLHttpRequest");
+        let answer = serve_at(&world.factory, post, &root);
+        (answer.status, answer.body_text())
+    };
+    let (status, text) = post("/refuse");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Chat room R1 not found"), "{text}");
+    let (status, text) = post("/fail");
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("connection reset"), "{text}");
+    let (status, text) = post("/conflict");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Reload before editing"), "{text}");
+    // a body that throws on the refusal it recorded (a rethrow of the errors string) refuses too
+    let (status, text) = post("/restate");
+    assert_eq!(status, 400, "{text}");
+    let (status, text) = post("/failThenRefuse");
+    assert_eq!(status, 500, "{text}");
+    let (status, text) = post("/refuseByUrl");
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("Chat room R1 not found"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1247,6 +1363,41 @@ fn a_transition_that_does_not_compile_fails_when_it_runs_not_when_the_screen_loa
         .render()
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::General);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `type="none"` transition whose actions leave errors and write no answer sends them, as a refusal the caller can
+/// show; one that wrote its own answer keeps it.
+#[test]
+fn a_refused_transition_with_no_response_answers_its_errors() {
+    let context = ExecutionContextFactory::test_context();
+    let dir = std::env::temp_dir().join(format!("moqui-screen-none-refused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("None.xml");
+    std::fs::write(
+        &path,
+        r#"<screen require-authentication="false">
+            <transition name="choices" read-only="true"><actions><return error="true" message="Payment edit authority is required"/></actions>
+                <default-response type="none"/></transition>
+            <transition name="empty" read-only="true"><actions><script>const n = 1</script></actions><default-response type="none"/></transition>
+            <transition name="sent" read-only="true"><actions><script>ec.web.sendJsonResponse([1]); ec.message.addError('late')</script></actions>
+                <default-response type="none"/></transition>
+        </screen>"#,
+    )
+    .unwrap();
+    let answer = |name: &str| {
+        let out = make_render(context.factory())
+            .root_screen(path.to_string_lossy())
+            .screen_path(name)
+            .render()
+            .unwrap();
+        (out.status, out.body_text())
+    };
+    let (status, body) = answer("/choices");
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("Payment edit authority is required"), "{body}");
+    assert_eq!(answer("/empty"), (200, String::new()));
+    assert_eq!(answer("/sent").0, 200);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3169,6 +3320,49 @@ fn raw_sql_in_a_screen_needs_the_sql_runners_permission() {
         .unwrap()
         .body_text();
     assert!(out.contains("MARK REFUSED Raw SQL runs only"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `ec.entity.checkTables` runs DDL: in a render it runs only for a holder of DATABASE_ADMIN.
+#[test]
+fn the_table_check_in_a_screen_needs_the_database_admins_permission() {
+    let world = World::open_in_framework("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-check-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let location = dir.join("Check.xml");
+    std::fs::write(
+        &location,
+        r#"<screen require-authentication="false"><actions><script>
+            try { ec.entity.checkTables(['moqui.basic.Enumeration']); out = 'RAN' } catch (e) { out = 'REFUSED ' + e.message }
+            ec.message.clearErrors()
+        </script></actions><widgets><label text="MARK ${out}"/></widgets></screen>"#,
+    )
+    .unwrap();
+    world.user("plain", None);
+    world.user("dba", Some("DBA"));
+    let mut grant = world.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    grant.set("userGroupId", Value::string("DBA"));
+    grant.set("userPermissionId", Value::string("DATABASE_ADMIN"));
+    grant.set("fromDate", super::stamp());
+    grant.create(&world.facade).unwrap();
+    let root = location.to_string_lossy().into_owned();
+    let mark = |user: Option<&str>| {
+        let mut get = request("GET", "/");
+        if let Some(user) = user {
+            get.set_header("authorization", super::basic(user));
+        }
+        serve_at(&world.factory, get, &root).body_text()
+    };
+    let anonymous = mark(None);
+    assert!(
+        anonymous.contains("MARK REFUSED The table check runs only"),
+        "{anonymous}"
+    );
+    let plain = mark(Some("plain"));
+    assert!(plain.contains("MARK REFUSED The table check runs only"), "{plain}");
+    let dba = mark(Some("dba"));
+    assert!(dba.contains("MARK RAN"), "{dba}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

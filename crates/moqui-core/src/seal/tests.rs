@@ -105,13 +105,175 @@ fn the_dev_seal_is_refused_on_a_production_instance() {
         refused.to_string().contains("refused on a production instance"),
         "{refused}"
     );
-    // a dev seal made on a dev instance does not open once the purpose is production
+    // a dev seal made on a dev instance does not open once the purpose is production: a server waits for the rekey
+    // off it, an unattended boot is refused naming it
     keeper(&scratch, "dev").start(Mode::Operator).unwrap();
     let production = keeper(&scratch, "production");
-    let err = production.start(Mode::Operator).unwrap_err();
-    assert!(err.to_string().contains("refused on a production instance"), "{err}");
+    match production.start(Mode::Operator).unwrap() {
+        Start::Waiting(reason) => assert!(reason.contains("rekey --method"), "{reason}"),
+        Start::Unsealed => panic!("a production server opened the dev seal"),
+    }
+    assert!(production.status().reason.contains("dev seal on a production instance"));
+    let err = keeper(&scratch, "production").start(Mode::Unattended).unwrap_err();
+    assert!(
+        err.to_string().contains("refused on a production instance") && err.to_string().contains("rekey"),
+        "{err}"
+    );
     assert!(production.unseal(UnsealInput::Automatic).is_err());
     assert!(!production.is_unsealed());
+}
+
+/// Off the dev seal on a production instance: the rekey makes a new root key, the method's wrap and the recovery
+/// shares; the bootstrap secrets, the `SecretValue` data key and the keyring's key are moved onto the new root, the old
+/// dev key opens nothing after, and a restart opens the new seal by its passphrase.
+#[test]
+fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let dev = keeper(&scratch, "dev");
+    dev.start(Mode::Operator).unwrap();
+    dev.set_bootstrap_secret("transactional-password", b"pg-secret")
+        .unwrap();
+    let data_key = dev.secret_value_key().unwrap();
+    let keyring_key = dev.keyring().unwrap().key;
+    let dev_root = dev.status().root_id;
+    let dev_file = dev.seal_file().unwrap();
+    drop(dev);
+
+    let production = keeper(&scratch, "production");
+    assert!(matches!(production.start(Mode::Operator).unwrap(), Start::Waiting(_)));
+    let to_dev = production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Dev,
+            passphrase: None,
+        })
+        .unwrap_err();
+    assert!(
+        to_dev.to_string().contains("refused on a production instance"),
+        "{to_dev}"
+    );
+    drop(production);
+    // the rekey itself under the test purpose: a production one wraps at the server's Argon2 cost, too slow for a test
+    let production = keeper(&scratch, "test");
+    let issued = production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(issued.recovery_shares.len(), 5);
+    assert!(production.is_unsealed());
+    let status = production.status();
+    assert_ne!(status.root_id, dev_root);
+    assert_eq!((status.method.as_str(), status.generation), ("passphrase", 2));
+    assert_eq!(
+        production
+            .bootstrap_secret("transactional-password")
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        b"pg-secret"
+    );
+    assert_eq!(production.secret_value_key().unwrap().as_bytes(), data_key.as_bytes());
+    assert_eq!(production.keyring().unwrap().key.as_bytes(), keyring_key.as_bytes());
+    // a second rekey by the dev authorization is refused: the seal is a passphrase seal now
+    assert!(production
+        .rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Dev,
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .is_err());
+    drop(production);
+
+    // the old dev key no longer names this seal's root
+    let file = file::load(&scratch.seal_path()).unwrap().unwrap();
+    let old_root = methods::automatic(MethodKind::Dev)
+        .unwrap()
+        .unwrap(&dev_file.method, &SealConf::with_purpose("dev"))
+        .unwrap();
+    assert!(check_root(&file, &old_root, OpenedBy::Method).is_err());
+    let restarted = keeper(&scratch, "test");
+    assert!(matches!(restarted.start(Mode::Operator).unwrap(), Start::Waiting(_)));
+    restarted
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(restarted.is_unsealed());
+    let recovered = keeper(&scratch, "test");
+    enter_recovery(&recovered, &issued.recovery_shares[..3]).unwrap();
+    assert!(recovered.is_unsealed());
+}
+
+/// `init` over the dev seal is the rekey off it (a new root key, the recovery shares), not "a seal already": what an
+/// operator runs first on a runtime that came with a dev seal. A second init over the seal it made is refused.
+#[test]
+fn init_over_the_dev_seal_makes_the_production_seal() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let dev = keeper(&scratch, "dev");
+    dev.start(Mode::Operator).unwrap();
+    let dev_root = dev.status().root_id;
+    drop(dev);
+    // under the test purpose: a production passphrase seal wraps at the server's Argon2 cost, too slow for a test
+    let operator = keeper(&scratch, "test");
+    let issued = operator
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(issued.recovery_shares.len(), 5);
+    let status = operator.status();
+    assert_eq!((status.method.as_str(), status.generation), ("passphrase", 2));
+    assert_ne!(status.root_id, dev_root);
+    let again = operator
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap_err();
+    assert!(
+        again.to_string().contains("has a seal already") && again.to_string().contains("passphrase"),
+        "{again}"
+    );
+}
+
+/// A rekey authorized by the current passphrase: a wrong one is refused and counted, the right one rewraps the same
+/// root key under the new passphrase, which opens it after; the old one no longer does.
+#[test]
+fn a_rekey_by_the_current_passphrase_sets_a_new_one() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let keeper = keeper(&scratch, "test");
+    keeper.set_base_delay(Duration::from_millis(1));
+    init(&keeper, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let root = keeper.status().root_id;
+    let rekey = |current: &str| {
+        keeper.rekey(rotate::Rekey {
+            auth: rotate::RekeyAuth::Passphrase(Zeroizing::new(current.to_string())),
+            method: MethodKind::Passphrase,
+            passphrase: Some(Zeroizing::new("a new passphrase, long enough".to_string())),
+        })
+    };
+    let wrong = rekey("not the passphrase at all").unwrap_err();
+    assert!(wrong.to_string().contains("wrong passphrase"), "{wrong}");
+    assert_eq!(keeper.status().failures, 1);
+    std::thread::sleep(Duration::from_millis(5));
+    rekey(MAC_PASSPHRASE).unwrap();
+    assert_eq!(keeper.status().root_id, root);
+    let next = reopen(&scratch, "test");
+    next.set_base_delay(Duration::from_millis(1));
+    assert!(next
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .is_err());
+    std::thread::sleep(Duration::from_millis(5));
+    next.unseal(UnsealInput::Passphrase(Zeroizing::new(
+        "a new passphrase, long enough".to_string(),
+    )))
+    .unwrap();
+    assert!(next.is_unsealed());
 }
 
 #[test]
@@ -215,7 +377,7 @@ fn a_write_stopped_before_its_rename_leaves_the_old_file() {
     let mut changed = SealFile::parse(&before).unwrap();
     changed.generation = 7;
     // a crash: the staged file is left on disk and never renamed
-    std::mem::forget(file::stage(&scratch.seal_path(), &changed).unwrap());
+    std::mem::forget(file::stage_as_is(&scratch.seal_path(), &changed).unwrap());
     assert_eq!(std::fs::read_to_string(scratch.seal_path()).unwrap(), before);
     // a temporary file this new may be another process's write in progress: it stays
     let temps = || {
@@ -446,7 +608,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     let before = keeper.seal_file().unwrap();
     let rekeyed = keeper
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..3]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..3])),
             method: MethodKind::Shamir,
             passphrase: None,
         })
@@ -482,7 +644,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     // too few or wrong recovery shares do not rekey
     assert!(reopened
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..2]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..2])),
             method: MethodKind::Shamir,
             passphrase: None
         })
@@ -491,7 +653,7 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     wrong.push(foreign_share());
     assert!(reopened
         .rekey(rotate::Rekey {
-            shares: wrong,
+            auth: rotate::RekeyAuth::RecoveryShares(wrong),
             method: MethodKind::Shamir,
             passphrase: None
         })
@@ -514,7 +676,7 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
     // stopped before the rename: the new file was staged and never put in place
     {
         let mut inner = lock(&keeper.inner);
-        let (seal, _, _) = keeper
+        let (mut seal, root, _) = keeper
             .rotated(
                 &mut inner,
                 &rotate::RotateRoot {
@@ -524,7 +686,7 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
             )
             .unwrap();
         assert_ne!(seal.root_id, old_root);
-        std::mem::forget(file::stage(&scratch.seal_path(), &seal).unwrap());
+        std::mem::forget(file::stage(&scratch.seal_path(), &mut seal, &root).unwrap());
     }
     assert_eq!(std::fs::read_to_string(scratch.seal_path()).unwrap(), old_text);
     let after_crash = reopen(&scratch, "production");
@@ -582,7 +744,8 @@ fn a_bootstrap_secret_moved_to_another_name_does_not_open() {
     assert_eq!(seal.bootstrap["b"].generation, 2);
     let moved = seal.bootstrap["a"].clone();
     seal.bootstrap.insert("b".to_string(), moved);
-    file::stage(&scratch.seal_path(), &seal).unwrap().commit().unwrap();
+    // written as the keeper writes, its MAC set: the value's own binding to its name refuses it
+    keeper.write(&lock(&keeper.inner), &mut seal).unwrap();
     let reopened = reopen(&scratch, "test");
     reopened.start(Mode::Operator).unwrap();
     assert_eq!(reopened.bootstrap_secret("a").unwrap().unwrap().as_slice(), b"first");
@@ -792,7 +955,7 @@ fn writes_from_two_processes_keep_each_others_changes_and_a_stale_rekey_is_refus
         .contains("another process"));
     assert!(second
         .rekey(rotate::Rekey {
-            shares: texts(&issued.recovery_shares[..3]),
+            auth: rotate::RekeyAuth::RecoveryShares(texts(&issued.recovery_shares[..3])),
             method: MethodKind::Shamir,
             passphrase: None,
         })
@@ -977,7 +1140,7 @@ fn zoned(scratch: &Scratch, zone: Zone) -> Keeper {
     .unwrap()
 }
 
-/// S6 (plans/Sealed-Secrets.md §1): init records the node's zone in seal.json, a conf naming another later is ignored,
+/// S6 (plans/archive/Sealed-Secrets.md §1): init records the node's zone in seal.json, a conf naming another later is ignored,
 /// and an outer node refuses the bundle of an inner or all-in-one seal (and an inner node an outer one), so an edge
 /// node never holds the root key or keyring of the system of record.
 #[test]
@@ -1110,7 +1273,7 @@ fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
 }
 
 /// A `rotate-root` on a member of a cluster with other live members is refused, naming them, unless forced; a lone
-/// server's goes on (plans/Sealed-Secrets.md §3.3).
+/// server's goes on (plans/archive/Sealed-Secrets.md §3.3).
 #[test]
 fn rotate_root_is_refused_on_a_cluster_member_unless_forced() {
     let peers = vec!["m2".to_string(), "m3".to_string()];
@@ -1136,4 +1299,146 @@ fn rotate_root_is_refused_when_the_cluster_members_cannot_be_read() {
     let peers = || Some(Ok(vec!["m2".to_string()]));
     assert!(rotate::cluster_check(peers(), false).is_err());
     assert_eq!(rotate::cluster_check(peers(), true).unwrap(), vec!["m2".to_string()]);
+}
+
+const MAC_PASSPHRASE: &str = "correct horse battery";
+
+/// Each recovery share of `shares` in turn, the last answer.
+fn enter_recovery(keeper: &Keeper, shares: &[Zeroizing<String>]) -> Result<Status, Error> {
+    let mut last = Err(Error::new("no share entered"));
+    for share in shares {
+        last = keeper.unseal(UnsealInput::Recovery(Zeroizing::new(share.to_string())));
+    }
+    last
+}
+
+/// `seal.json` as the keeper wrote it, its MAC set: an edit of a field outside the wrapped values, made without the
+/// root key (its zone, `v2_only`, generation, keyring generations, the method's settings or kind), is refused at the
+/// next unseal by the recovery shares, and by the passphrase where the passphrase still unwraps the root key.
+#[test]
+fn a_seal_file_edited_outside_the_keeper_is_refused() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    let issued = init(&made, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    drop(made);
+    let written = std::fs::read_to_string(scratch.seal_path()).unwrap();
+    assert!(SealFile::parse(&written).unwrap().mac.is_some());
+    type Edit = Box<dyn Fn(&mut SealFile)>;
+    let edits: Vec<(&str, bool, Edit)> = vec![
+        ("zone", true, Box::new(|seal| seal.zone = Some("outer".to_string()))),
+        (
+            "v2_only",
+            true,
+            Box::new(|seal| {
+                seal.v2_only.insert("moqui.Some".to_string());
+            }),
+        ),
+        ("generation", true, Box::new(|seal| seal.generation += 5)),
+        (
+            "keyring",
+            true,
+            Box::new(|seal| {
+                let keyring = seal.keyring.as_mut().unwrap();
+                keyring.generations.insert("field".to_string(), 9);
+            }),
+        ),
+        // the passphrase's cost is in its key's derivation, so the passphrase no longer unwraps the root key
+        (
+            "method setting",
+            false,
+            Box::new(|seal| drop(seal.method.insert("t".to_string(), Value::from(9)))),
+        ),
+        ("mac", true, Box::new(|seal| seal.mac = Some(encode(&[7_u8; 32])))),
+    ];
+    for (what, passphrase_opens, edit) in edits {
+        let mut seal = SealFile::parse(&written).unwrap();
+        edit(&mut seal);
+        file::stage_as_is(&scratch.seal_path(), &seal)
+            .unwrap()
+            .commit()
+            .unwrap();
+        let keeper = reopen(&scratch, "test");
+        keeper.set_base_delay(Duration::from_millis(1));
+        let by_passphrase = keeper
+            .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            by_passphrase.contains("changed outside the keeper"),
+            passphrase_opens,
+            "{what}: {by_passphrase}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        let by_shares = enter_recovery(&keeper, &issued.recovery_shares[..3])
+            .unwrap_err()
+            .to_string();
+        assert!(by_shares.contains("changed outside the keeper"), "{what}: {by_shares}");
+        assert!(!keeper.is_unsealed(), "{what}");
+    }
+    std::fs::write(scratch.seal_path(), &written).unwrap();
+    let keeper = reopen(&scratch, "test");
+    keeper
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(keeper.is_unsealed());
+}
+
+/// A seal written before its MAC: the dev seal gets one at its next start; any other is refused by its method and
+/// opened by its recovery shares, which write it, and its method opens it after.
+#[test]
+fn a_seal_written_before_its_mac_gets_one_as_dev_or_by_its_recovery_shares() {
+    cheap_passphrases();
+    let strip = |scratch: &Scratch| {
+        let mut seal = file::load(&scratch.seal_path()).unwrap().unwrap();
+        seal.mac = None;
+        file::stage_as_is(&scratch.seal_path(), &seal)
+            .unwrap()
+            .commit()
+            .unwrap();
+    };
+    let dev = Scratch::new();
+    keeper(&dev, "dev").start(Mode::Operator).unwrap();
+    strip(&dev);
+    assert_eq!(reopen(&dev, "dev").start(Mode::Operator).unwrap(), Start::Unsealed);
+    assert!(file::load(&dev.seal_path()).unwrap().unwrap().mac.is_some());
+
+    let scratch = Scratch::new();
+    let issued = init(&keeper(&scratch, "test"), MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    strip(&scratch);
+    let keeper = reopen(&scratch, "test");
+    let refused = keeper
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("has no MAC") && refused.contains("--recovery"),
+        "{refused}"
+    );
+    enter_recovery(&keeper, &issued.recovery_shares[2..5]).unwrap();
+    assert!(keeper.is_unsealed());
+    assert!(file::load(&scratch.seal_path()).unwrap().unwrap().mac.is_some());
+    let next = reopen(&scratch, "test");
+    next.unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(next.is_unsealed());
+}
+
+/// A recovery bundle carries the seal's MAC, and the seal it restores opens by its method.
+#[test]
+fn a_bundle_carries_the_seal_files_mac() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    init(&made, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let bundle: Value = serde_json::from_str(&made.export_bundle().unwrap()).unwrap();
+    let mac = bundle["seal"]["mac"].as_str().unwrap().to_string();
+    assert_eq!(Some(mac), made.seal_file().unwrap().mac);
+    let other = Scratch::new();
+    let restored = keeper(&other, "test");
+    restored.restore(&bundle.to_string()).unwrap();
+    restored
+        .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+        .unwrap();
+    assert!(restored.is_unsealed());
 }

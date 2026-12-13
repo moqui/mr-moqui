@@ -1,7 +1,7 @@
 // One-time codes and screen security (plans/archive/Comms-Messaging.md §18.3 phase 21; ChatOtp.js, ChatPrivacyServices): a
 // code found in an incoming text and not in a phone number, price, date, time, year or link; kept on the message, and its
 // delete after a day only when every local member asks for it and the code is the text's only one; Keep; the settings and
-// a member's own Block screenshots here. An inbound SMS through Sms.js is moqui-channels' test; the push's code is
+// a member's own Block screenshots here; the codes of the last minutes for the desktop's code fill. An inbound SMS through Sms.js is moqui-channels' test; the push's code is
 // chat_push_tests'.
 // Run: ./moq test framework --spec ChatOtp
 const A = "CHAT_OTP_A"
@@ -151,6 +151,26 @@ feature("a code is kept on an incoming text; it goes after a day only when every
         stranger.reasonCode == "notFound"
         kept.kept == true
         afterKeep == null
+    }
+})
+
+feature("the codes of the last minutes are a member's own, newest first (the desktop's code fill)", {
+    when() {
+        // the first text an hour ago: past the minutes asked
+        sys(() => {
+            const first = ec.entity.find("moqui.chat.ChatEvent").condition({chatRoomId: shared.team}).condition("bodyText", "like", "%482913%").one()
+            first.set("sentDate", new Date(Date.now() - 3600000))
+            first.update()
+        })
+        const member = as(B, PRIV + "get#RecentCodes", {})
+        const stranger = as(C, PRIV + "get#RecentCodes", {})
+        return {codes: Array.from(member.codeList || []).map((one) => one.code), room: (member.codeList || [])[0], stranger}
+    },
+    then({codes, room, stranger}) {
+        codes == ["4821", "663344", "551177"]
+        room.roomName == "Otp team"
+        room.chatRoomId == shared.team
+        stranger.codeList.length == 0
     }
 })
 

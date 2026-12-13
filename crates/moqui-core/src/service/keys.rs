@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.admin.OperationServices.get#Keys` and `rotate#Key` (plans/Sealed-Secrets.md §3.11, S14): the key
+//! `org.moqui.admin.OperationServices.get#Keys` and `rotate#Key` (plans/archive/Sealed-Secrets.md §3.11, S14): the key
 //! inventory for System › Security › Keys, and a rotation from there. The keyring's purposes with each version's
 //! state, age and (for an encryption key) write count, warned of past the rotation policy (`seal@key-rotation-days`)
 //! or well before the nonce limit; the other generated keys of the conf, which rotate by hand; and the external
@@ -36,7 +36,7 @@ const VIEW_PERMISSIONS: [&str; 2] = ["ADMIN_OPERATION_VIEW", "ADMIN_OPERATION_MA
 /// A rotation needs this sealed permission, and a recent sign-in.
 pub const ROTATE_PERMISSION: &str = "KEY_ROTATE";
 /// A version of an encryption key past this many writes is warned of: a quarter of the nonce limit of a random
-/// 96-bit nonce (about 2^32 values under one key, plans/Sealed-Secrets.md §6).
+/// 96-bit nonce (about 2^32 values under one key, plans/archive/Sealed-Secrets.md §6).
 pub const WRITE_WARNING: u64 = 1 << 30;
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
@@ -107,7 +107,7 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                     "{busiest} values were sealed under one version: rotate it well before the nonce limit"
                 ));
             }
-            // a cluster's rotation waiting for its members (plans/Sealed-Secrets.md §3.4)
+            // a cluster's rotation waiting for its members (plans/archive/Sealed-Secrets.md §3.4)
             for pending in versions
                 .iter()
                 .filter(|row| row["state"].as_str() == Some(keyring::PENDING))
@@ -243,7 +243,7 @@ pub fn audit_rotation(facade: &EntityFacade, purpose: &str, summary: &str) {
     }
 }
 
-/// The guard of a key rotation made outside the keyring, as a DKIM roll (plans/Sealed-Secrets.md §3.11): the sealed
+/// The guard of a key rotation made outside the keyring, as a DKIM roll (plans/archive/Sealed-Secrets.md §3.11): the sealed
 /// KEY_ROTATE and a sign-in in the last five minutes, as `rotate#Key` asks. A caller that disabled authorization (a
 /// job, a setup service) answers for the rotation and passes. `Ok(false)` when a fresh sign-in is needed (the error
 /// asking for it is added).

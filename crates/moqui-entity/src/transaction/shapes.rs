@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Statement shapes for the transaction census (plans/Profiling3.md M2): what a transaction's round trips were.
+//! Statement shapes for the transaction census (plans/archive/Profiling3.md M2): what a transaction's round trips were.
 //!
 //! With `MOQUI_TX_CACHE_CENSUS_FILE` set, each statement a pooled connection runs inside a transaction frame is noted
 //! against the frame begun last on the thread: its shape (a hash of the SQL text, which holds no literals on the

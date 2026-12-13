@@ -44,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="clientRef"/>
             <parameter name="roomUrl"/>
             <parameter name="senderUserId"/>
+            <parameter name="rcsOnly" type="Boolean"><description>Its own way on an RCS bridge, as send#Message's</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>

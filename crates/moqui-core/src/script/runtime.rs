@@ -300,7 +300,7 @@ pub fn engine_memory(collect: bool) -> EngineMemory {
 }
 
 /// This thread's script runtime's collector counters and, in an `ic-stats` build, its inline-cache report with the
-/// `worst` sites (plans/Profiling3.md M6).
+/// `worst` sites (plans/archive/Profiling3.md M6).
 pub fn engine_counters(worst: usize) -> String {
     crate::script::oxide::engine_counters(worst)
 }
@@ -610,9 +610,9 @@ pub(crate) fn template_literal(template: &str) -> String {
 }
 
 /// [`template_literal`] of `template` and its hash, kept by the thread for the templates it expanded, so an expand of
-/// the same text scans, copies and hashes no new source (plans/Profiling3.md W15, as `ec.resource.expression` keeps
-/// its strict sources). Up to [`TEMPLATE_SOURCES`] texts of up to [`TEMPLATE_SOURCE_MAX`] bytes; a full memo starts
-/// again, and a longer text is made each time.
+/// the same text scans, copies and hashes no new source (plans/archive/Profiling3.md W15, as `ec.resource.expression`
+/// keeps its strict sources). Up to [`TEMPLATE_SOURCES`] texts of up to [`TEMPLATE_SOURCE_MAX`] bytes; a full memo
+/// starts again, and a longer text is made each time.
 pub(crate) fn template_source(template: &str) -> (std::rc::Rc<str>, u64) {
     thread_local! {
         static SOURCES: std::cell::RefCell<TemplateSources> = std::cell::RefCell::default();
@@ -653,8 +653,10 @@ const TEMPLATE_SOURCE_MAX: usize = 4096;
 /// and goes on from does not mark a later failure, and a nested unit does not change the outer one's.
 pub(crate) const KIND_PROPERTY: &str = "moquiErrorKind";
 
-/// The error kinds a thrown error carries across a script (as [`KIND_PROPERTY`]), by name.
-const CARRIED_KINDS: [(ErrorKind, &str); 8] = [
+/// The error kinds a thrown error carries across a script (as [`KIND_PROPERTY`]), by name. A refusal's kinds
+/// (validation, a bad request, a rollback-only transaction) are carried too, so a body that touches an entity after a
+/// refusal marked its transaction is still recorded as that refusal, not a fault (MD5-5).
+const CARRIED_KINDS: [(ErrorKind, &str); 11] = [
     (ErrorKind::AuthenticationRequired, "AuthenticationRequired"),
     (ErrorKind::Unauthorized, "Unauthorized"),
     (ErrorKind::Tarpit, "Tarpit"),
@@ -663,11 +665,26 @@ const CARRIED_KINDS: [(ErrorKind, &str); 8] = [
     (ErrorKind::Unprocessable, "Unprocessable"),
     (ErrorKind::Unavailable, "Unavailable"),
     (ErrorKind::MethodNotAllowed, "MethodNotAllowed"),
+    (ErrorKind::Validation, "Validation"),
+    (ErrorKind::BadRequest, "BadRequest"),
+    (ErrorKind::RollbackOnly, "RollbackOnly"),
 ];
+
+/// The property of a thrown error that marks it a refusal with no kind of its own (`moquiRefusal: true`, as Mantle's
+/// `EntityLib.denied()` throws): a script's own catch maps it by its reason code as before, and when it leaves the script
+/// it is a Conflict, a refusal (MD5-5).
+pub(crate) const REFUSAL_PROPERTY: &str = "moquiRefusal";
 
 /// The property of a thrown error that holds a tarpit's retry seconds, so the `Retry-After` of a tarpit refused under
 /// a script (a screen's render) is still sent.
 pub(crate) const RETRY_AFTER_PROPERTY: &str = "moquiRetryAfter";
+
+/// The property of a thrown error that marks it the framework's own authorization failure, `{artifactType, name,
+/// action}` of its [`crate::context::DeniedArtifact`], so it is still told apart from an application's refusal of kind
+/// `Unauthorized` after it has crossed a script: it rolls back the call it fails and passes a caller's ignore-error, as
+/// Java's `ArtifactAuthorizationException` does, where an application's refusal is recorded (MD5-5). It is read back only
+/// with the kind `Unauthorized`.
+pub(crate) const DENIED_PROPERTY: &str = "moquiDenied";
 
 /// The kind a thrown error names `name` ([`KIND_PROPERTY`]), for an error that crossed a script.
 pub(crate) fn carried_kind(name: &str) -> Option<ErrorKind> {

@@ -301,6 +301,39 @@ feature(
     }
 )
 
+// A failed write of the places file marks the transaction rollback-only: the refusal still answers, and keeps no ref
+feature("a place whose file write is refused answers NOT_SAVED, never a 500, and its retry by the same ref is saved", {
+    when() {
+        const quota = bytes => {
+            const wasDisabled = ec.artifactExecution.disableAuthz()
+            try {
+                const drive = ownerDrive()
+                drive.set("quotaBytes", bytes)
+                drive.update()
+            } finally {
+                if (!wasDisabled) ec.artifactExecution.enableAuthz()
+            }
+        }
+        const params = {label: "Breakwater", longitude: "-71.01", latitude: "42.32", clientRef: "maps-ovl-place-quota"}
+        quota(1)
+        let refused
+        try {
+            refused = savePlace(OWNER, params)
+        } finally {
+            quota(null)
+        }
+        return {refused, retried: savePlace(OWNER, params), file: JSON.parse(fileText(ownerDrive(), "Maps/places.geojson") || "{}")}
+    },
+    then(out) {
+        out.refused.applied == false
+        out.refused.reasonCode == "NOT_SAVED"
+        out.refused.errors == null
+        out.retried.applied == true
+        out.retried.duplicate == false
+        out.file.features.filter(feature => feature.properties.name === "Breakwater").length == 1
+    }
+})
+
 // MapOverlays.js placeAfterFailure as the user: savePlace's answer after its transaction failed
 const afterFailure = (userId, params) =>
     as(userId, () =>

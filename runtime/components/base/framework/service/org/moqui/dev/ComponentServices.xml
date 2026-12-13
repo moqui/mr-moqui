@@ -183,6 +183,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="attestation" required="true" allow-html="any"><description>The attestation's JSON text, as signed</description></parameter>
             <parameter name="signature" required="true"><description>sha256= and the HMAC-SHA256 in hex</description></parameter>
+            <parameter name="fetchToken"><description>The source's fetch token for this deploy (mqcd_..., plans/Dogfood.md
+                DG13): the branch is fetched with it, from the source that gives it at the attested commit, a private
+                repository's too; kept nowhere</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="componentName"/>

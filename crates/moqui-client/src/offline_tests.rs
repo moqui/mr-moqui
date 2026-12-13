@@ -660,6 +660,38 @@ fn a_room_view_and_the_room_list_answer_offline_from_the_rows() {
     .unwrap();
     assert_eq!(read["member"]["lastReadEventSeq"], json!(3));
     assert_eq!(read["timeline"]["lastReadEventSeq"], json!(3));
+    // a message kept after the room's fields were (a push): the room's last seq is that message's, which Chat reads the
+    // room up to offline; its fields said 3 and the read was one message short (MD6 on the emulator)
+    let pushed = super::chat_event("R1", &json!({ "eventSeq": 4, "type": "message", "bodyText": "pushed" })).unwrap();
+    store.put_chat_pushed(&pushed).unwrap();
+    let newer = offline(
+        &store,
+        Kind::RoomView,
+        "/apps/BasicComms/Chat/roomView",
+        "chatRoomId=R1",
+    )
+    .unwrap();
+    assert_eq!(seqs(&newer["timeline"]), [1, 2, 3, 4]);
+    assert_eq!(newer["room"]["lastEventSeq"], json!(4));
+    assert_eq!(newer["timeline"]["room"]["lastEventSeq"], json!(4));
+    // a thread reply pushed since, kept under its root and raising the room's head as the push does: not a row of the
+    // main page, but the room's last seq all the same
+    let reply = super::chat_event(
+        "R1",
+        &json!({ "eventSeq": 5, "type": "message", "threadRootEventSeq": 2 }),
+    )
+    .unwrap();
+    store.put_chat_pushed(&reply).unwrap();
+    store.raise_chat_head("R1", None, 5).unwrap();
+    let threaded = offline(
+        &store,
+        Kind::RoomView,
+        "/apps/BasicComms/Chat/roomView",
+        "chatRoomId=R1",
+    )
+    .unwrap();
+    assert_eq!(seqs(&threaded["timeline"]), [1, 2, 3, 4]);
+    assert_eq!(threaded["room"]["lastEventSeq"], json!(5));
     // a room never read: nothing to build
     assert_eq!(
         offline(
@@ -842,6 +874,29 @@ fn a_reply_or_forward_is_built_from_the_kept_message() {
     );
     let built = offline(&store, Kind::Compose, COMPOSE, "forwardEmailMessageId=M1").unwrap();
     assert_eq!(built["compose"]["emailMessageId"], Value::Null);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A quote's date is in the user's time zone, the kept client config's (as the server writes it), not this
+/// computer's; a zone this system does not know falls back to this computer's.
+#[test]
+fn a_quotes_date_is_in_the_users_time_zone() {
+    let (store, dir) = store("compose-zone");
+    keep_compose_base(&store);
+    keep_mail_thread(&store);
+    let quote = |zone: &str| {
+        let config = json!({ "timeZone": zone }).to_string();
+        store
+            .put_answer("/qapps/clientConfig", "", "application/json", config.as_bytes())
+            .unwrap();
+        let reply = offline(&store, Kind::Compose, COMPOSE, "replyToEmailMessageId=M1").unwrap();
+        reply["compose"]["quoteHtml"].as_str().unwrap().to_string()
+    };
+    // 1_700_000_000_000 is 2023-11-14 22:13:20 UTC
+    assert!(quote("Asia/Tokyo").contains("<p>On Wed, Nov 15, 2023 7:13 AM, Pat"));
+    assert!(quote("Pacific/Honolulu").contains("<p>On Tue, Nov 14, 2023 12:13 PM, Pat"));
+    assert!(quote("Nowhere/Else").contains(", 2023 "));
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

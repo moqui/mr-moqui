@@ -87,9 +87,15 @@ fn cron_next_execution_and_description() {
     let _entered = context.enter();
     holds(r#"ec.service.nextCronExecution("0 0/15 * * * ?", 0) === 900000"#);
     holds(r#"ec.service.nextCronExecution("0 0/15 * * * ?", 900000) === 1800000"#);
+    // read in the server zone, instance@default-time-zone (UTC with no start), not the machine's
     holds(
-        r#"ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 1000000000000) === null && ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 0) === new Date(2000, 0, 1).getTime()"#,
+        r#"ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 1000000000000) === null && ec.service.nextCronExecution("0 0 0 1 1 ? 2000", 0) === Date.UTC(2000, 0, 1)"#,
     );
+    // a person's or an event's schedule is read in the zone named: 09:00 in Chicago (CDT) is 14:00Z
+    holds(
+        r#"ec.service.nextCronExecution("0 0 9 * * ?", Date.UTC(2027, 4, 10), "America/Chicago") === Date.UTC(2027, 4, 10, 14) && ec.service.nextCronExecution("0 0 9 * * ?", Date.UTC(2027, 4, 10), "") === Date.UTC(2027, 4, 10, 9)"#,
+    );
+    assert!(eval_condition(r#"ec.service.nextCronExecution("0 0 9 * * ?", 0, "Mars/Olympus")"#).is_err());
     holds(r#"ec.service.getCronDescription("0 0/15 * * * ?", "en", false).length > 0"#);
     assert!(eval_condition(r#"ec.service.nextCronExecution("not a cron", 0)"#).is_err());
 }
@@ -257,7 +263,7 @@ fn an_after_entity_eca_rule_gets_the_original_value_of_an_update() {
 
 /// A field found by value (`index="blind"`, as PartyIdentification.idValue) is found by its plain value; a condition
 /// that compares any other encrypted field with a value is refused, as its v2 value has a random nonce
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_find_condition_on_an_encrypted_field_finds_a_blind_index_field_and_refuses_another() {
     clear_context_stack();

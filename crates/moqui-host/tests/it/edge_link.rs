@@ -430,7 +430,7 @@ fn pairing_links_both_ways_and_unpairing_cuts_the_link() {
     let fenced = rt.block_on(first.ping());
     assert!(fenced.is_err(), "the stale generation still answers");
     rt.block_on(second.ping()).unwrap();
-    // a down connection must name the live generation, and its token (plans/Edge-Node2.md §4.11)
+    // a down connection must name the live generation, and its token (plans/archive/Edge-Node2.md §4.11)
     let stale = rt
         .block_on(try_down(&local, first.generation, &first.down_token))
         .unwrap_err();
@@ -623,7 +623,7 @@ fn a_lost_link_recovers_and_revoking_on_the_edge_node_refuses_it() {
     quick(&mut local);
     // a silent connection is noticed within a few seconds
     local.keepalive = Duration::from_secs(1);
-    // within a Hello's wait the edge node checks the silent link no longer answers (plans/Edge-Node2.md §4.11)
+    // within a Hello's wait the edge node checks the silent link no longer answers (plans/archive/Edge-Node2.md §4.11)
     local.connect_timeout = Duration::from_millis(3000);
     let (_shutdown, shutdown) = watch::channel(false);
     let dialer = Dialer::start(local.clone(), rt.handle(), shutdown, None).unwrap();

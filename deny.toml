@@ -39,11 +39,22 @@ allow = [
 # No other crate may be MPL-2.0. plans/archive/License-Review.md records the exception.
 # The XMPP server (moqui-xmpp, D-C3) links minidom and jid, MPL-2.0, unmodified: each its own named exception with a
 # License-Review row. Its test client (tokio-xmpp, xmpp-parsers, xso, sasl) is a dev-dependency, outside this graph.
+# Mesh radios (moqui-mesh's serial feature, plans/archive/Chat-Mesh.md §4.1, CM0) link serialport, MPL-2.0, unmodified:
+# a named exception with its License-Review row.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
     { allow = ["MPL-2.0"], crate = "minidom" },
     { allow = ["MPL-2.0"], crate = "jid" },
+    { allow = ["MPL-2.0"], crate = "serialport" },
+    # The Burn engine (moqui-ml's burn, burn-vulkan and burn-cuda features, plans/ML-Burn-Engine.md; in no package yet,
+    # so outside the default graph) links colored (burn-tensor's), buildid (CubeCL's runtime) and option-ext (dirs,
+    # under CubeCL's CUDA), MPL-2.0, unmodified; and rustc_apfloat (CubeCL's IR), Apache-2.0 with LLVM's exception, which
+    # only adds permissions. Each a named exception, for a License-Review row when a package takes Burn.
+    { allow = ["MPL-2.0"], crate = "colored" },
+    { allow = ["MPL-2.0"], crate = "buildid" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "rustc_apfloat" },
 ]
 
 [bans]
@@ -76,8 +87,12 @@ unknown-git = "deny"
 # quickjs-oxide, the moqui fork (plans/archive/Script-Engine-Oxide.md §6); mysql, forked to keep ring out
 # (docs/Build-Test.md, Forks).
 allow-git = [
+    # candle-core and candle-nn, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)
+    "https://github.com/moqui/candle",
     # ironcalc, the moqui fork at a pinned revision of its main (plans/archive/IronCalc-DB.md)
     "https://github.com/moqui/IronCalc",
+    # huskarl, upstream main ahead of its release for jiff 1 (docs/Build-Test.md, Forks)
+    "https://github.com/huskarl-rs/huskarl",
     "https://github.com/moqui/quickjs-oxide",
     "https://github.com/moqui/rust-mysql-simple",
     # stun-proto and stun-types, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)

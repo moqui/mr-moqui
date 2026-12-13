@@ -586,12 +586,15 @@ macro_rules! tools_js {
             // html, stats: {insertions, deletions, hunks}, hunks}
             getVersionDiff: (versionNameLhs, versionNameRhs) => host.resourceVersionDiff(ref.location,
                 versionNameLhs == null ? "" : String(versionNameLhs), versionNameRhs == null ? "" : String(versionNameRhs)),
-            // the directory named as this file without its extensions, or this directory
+            // the directory named as this file without its extensions (only the file name's: a dot in a directory
+            // name, as runtime://../x, is not one), or this directory; a reference with matchingDirectoryLocation (a
+            // folder's README.md as a wiki folder page) stands for that directory
             findMatchingDirectory: function () {
                 derivable();
                 if (ref.directory) return ref;
+                if (ref.matchingDirectoryLocation) return makeRef(String(ref.matchingDirectoryLocation));
                 let dirLoc = ref.location, directoryRef = ref;
-                while (!(directoryRef.exists && directoryRef.directory) && dirLoc.lastIndexOf(".") > 0) {
+                while (!(directoryRef.exists && directoryRef.directory) && dirLoc.lastIndexOf(".") > Math.max(0, dirLoc.lastIndexOf("/"))) {
                     dirLoc = dirLoc.substring(0, dirLoc.lastIndexOf("."));
                     directoryRef = makeRef(dirLoc);
                 }
@@ -1046,16 +1049,35 @@ macro_rules! tools_js {
     }
 
     // ---- user and messages ----
-    // `getPeriodRange(baseName, inputs)`: from `{base}_period`, `_poffset`, and `_pdate`, else `_from` and `_thru`.
+    // `getPeriodRange(baseName, inputs)`: from `{base}_period`, `_poffset`, and `_pdate`, else `_from` and `_thru`; both
+    // are `[from, thru)` as Timestamps, a missing end null. A `_thru` day (yyyy-MM-dd) is inclusive, so the range ends at
+    // the start of the next day; a `_thru` with a time of day ends there. A text that does not read is null.
     // `getPeriodRange(period, poffset, pdate)`, Java's other form: the range itself, from a date (epoch millis or
     // yyyy-MM-dd) or today.
     ec.user.getPeriodRange = function (baseName, inputs, pdate) {
         if (arguments.length >= 3 || (inputs != null && typeof inputs !== "object"))
             return host.periodRange(String(baseName), String(inputs ?? ""), String(pdate ?? ""));
         inputs = inputs || {};
-        const period = inputs[baseName + "_period"];
-        if (period) return host.periodRange(String(period), String(inputs[baseName + "_poffset"] ?? ""), String(inputs[baseName + "_pdate"] ?? ""));
-        return [inputs[baseName + "_from"] || null, inputs[baseName + "_thru"] || null];
+        const read = (key) => (typeof inputs.get === "function" && !(key in inputs) ? inputs.get(key) : inputs[key]);
+        const period = read(baseName + "_period");
+        if (period) return host.periodRange(String(period), String(read(baseName + "_poffset") ?? ""), String(read(baseName + "_pdate") ?? ""));
+        const stamp = (value, thru) => {
+            if (value == null || value === "") return null;
+            if (typeof value === "object" || typeof value === "number") return value;
+            const text = String(value).trim();
+            const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
+            if (!day) {
+                if (/^\d+$/.test(text)) return ec.l10n.parseTimestamp(text, null);
+                return ec.l10n.parseTimestamp(text.replace("T", " "), null);
+            }
+            // the day as typed must read (2026-13-01 is null, not rolled over to a real date); a thru day ends at the
+            // next one by the calendar, not 24 hours later, so a change of clocks in between does not move it
+            const start = ec.l10n.parseTimestamp(text + " 00:00:00.000", "yyyy-MM-dd HH:mm:ss.SSS");
+            if (start == null || !thru) return start;
+            const next = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + 1)).toISOString().slice(0, 10);
+            return ec.l10n.parseTimestamp(next + " 00:00:00.000", "yyyy-MM-dd HH:mm:ss.SSS");
+        };
+        return [stamp(read(baseName + "_from"), false), stamp(read(baseName + "_thru"), true)];
     };
 
     // ---- factory and web ----
@@ -1356,7 +1378,12 @@ static METHODS: &[Method] = &[
         [Text, OptValue, OptValue, OptValue],
         is_last_run_before_last_schedule
     ),
-    method!("tools", "nextCronExecution", [Text, OptValue], next_cron_execution),
+    method!(
+        "tools",
+        "nextCronExecution",
+        [Text, OptValue, OptText],
+        next_cron_execution
+    ),
     method!("tools", "cronDescription", [Text], None, leaf, cron_description),
     method!(
         "tools",
@@ -1685,12 +1712,17 @@ fn eeca_rule_texts(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// Java's `forceCheckExistingTables`: `{ddl, errors, failed}`. With `groups`, only the entities of those entity groups
 /// are checked. The names are checked together; when that fails (a view with a member that is not defined), each is
 /// checked on its own, and a name that fails is logged and listed in `failed` (`{entityName, error}`) while the rest
-/// go on.
+/// go on. It runs DDL, so it runs only where raw SQL does, with `DATABASE_ADMIN` for the permission (the
+/// `check#Tables` service's), and leaves the audit row that service does ([`crate::extension::TableCheckAudit`]).
 fn check_tables(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    held_or_unchecked("DATABASE_ADMIN", "The table check")?;
     let names = call.texts(0).unwrap_or_default().to_vec();
     let groups = call.texts(1);
     let facade = entity_facade()?;
-    let crate::entity::ForcedCheck { ddl, errors, failed } = facade.check_tables_forced(names, groups);
+    let entities = names.len();
+    let check = facade.check_tables_forced(names, groups);
+    crate::extension::table_check_audited(&facade, groups.unwrap_or_default(), entities, &check);
+    let crate::entity::ForcedCheck { ddl, errors, failed } = check;
     let mut map = indexmap::IndexMap::default();
     map.insert(
         "ddl".to_string(),
@@ -1720,6 +1752,12 @@ fn check_tables(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `SQL_RUNNER_WEB`, the SQL runner's permission. A screen's actions and widgets, a REST resource or a web script
 /// otherwise reach no row past entity authorization and filters by it (plans/archive/Security-Review-Low.md SEC-AI-102).
 fn sql_allowed() -> Result<(), HostError> {
+    held_or_unchecked("SQL_RUNNER_WEB", "Raw SQL")
+}
+
+/// Whether work past entity authorization (`what`, named in the refusal) may run here: in a service's own code, with
+/// authorization disabled outside a screen render, or for a holder of `permission`.
+fn held_or_unchecked(permission: &str, what: &str) -> Result<(), HostError> {
     let (service_body, unchecked) = with_ec(|ec| {
         (
             ec.in_service_body(),
@@ -1728,13 +1766,13 @@ fn sql_allowed() -> Result<(), HostError> {
     })?;
     if service_body
         || unchecked
-        || crate::user::has_permission("SQL_RUNNER_WEB").map_err(|err| HostError::message(err.message()))?
+        || crate::user::has_permission(permission).map_err(|err| HostError::message(err.message()))?
     {
         return Ok(());
     }
-    Err(HostError::message(
-        "Raw SQL runs only in a service's own code, or for a holder of SQL_RUNNER_WEB",
-    ))
+    Err(HostError::message(format!(
+        "{what} runs only in a service's own code, or for a holder of {permission}"
+    )))
 }
 
 fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -1779,7 +1817,7 @@ fn run_sql_statement(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// snapshots `export#EntityDataSnapshot` makes.
 const SCRIPT_WRITE_ROOTS: [&str; 2] = ["export", "db/snapshot"];
 
-/// Where a script's data or document writer writes `path` (plans/Sealed-Secrets.md §3.7): a name is joined under
+/// Where a script's data or document writer writes `path` (plans/archive/Sealed-Secrets.md §3.7): a name is joined under
 /// `runtime/export`, its parent directories made; an absolute path is taken only when it is under one of
 /// [`SCRIPT_WRITE_ROOTS`] by plain parts, as the Export screen and the snapshot service give it. Anything else, a
 /// form's or a row's path of its own, is refused, so no script writes where the next load or the web root reads.
@@ -2999,8 +3037,10 @@ fn cron_description(call: &mut Call<'_>) -> Result<Ret, HostError> {
     ))
 }
 
-/// `ec.service.nextCronExecution(cron, after)`: epoch millis of the next time the Quartz cron expression is due after
-/// the moment (epoch millis, a timestamp, or null for now), or null when it never is.
+/// `ec.service.nextCronExecution(cron, after, timeZone)`: epoch millis of the next time the Quartz cron expression is
+/// due after the moment (epoch millis, a timestamp, or null for now), or null when it never is. The expression is read in
+/// `timeZone` (an IANA name: a person's or an event's schedule), else the server's, as a job's cron is. An unknown zone
+/// is an error.
 fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let cron = call.text_or_empty(0);
     let after = call.value(1).cloned();
@@ -3011,7 +3051,19 @@ fn next_cron_execution(call: &mut Call<'_>) -> Result<Ret, HostError> {
         },
         None => jiff::Timestamp::now().as_millisecond(),
     };
-    match crate::service::info::next_cron_execution(&cron, after).map_err(|err| HostError::message(err.message()))? {
+    let zone = match call
+        .opt_text(2)
+        .map(|zone| zone.trim().to_string())
+        .filter(|zone| !zone.is_empty())
+    {
+        Some(name) => {
+            jiff::tz::TimeZone::get(&name).map_err(|_| HostError::message(format!("Time zone {name} is not known")))?
+        }
+        None => crate::service::job_time_zone(),
+    };
+    match crate::service::info::next_cron_execution_in(&cron, after, zone)
+        .map_err(|err| HostError::message(err.message()))?
+    {
         Some(millis) => Ok(Ret::Value(Value::I64(millis))),
         None => Ok(Ret::Value(Value::Null)),
     }

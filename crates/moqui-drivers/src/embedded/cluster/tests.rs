@@ -136,7 +136,7 @@ fn embedded_cluster_queries_stream_cache_and_drops() {
     let library_path = std::env::var_os("LD_LIBRARY_PATH");
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     assert_eq!(std::env::var_os("LD_LIBRARY_PATH"), library_path);
-    if crate::xmlshim::needed().is_some() {
+    if crate::xmlshim::needed() {
         let shim = dir.join("install").join(SHIPPED_VERSION).join("lib/libxml2.so.2");
         assert!(shim.is_file(), "{} missing", shim.display());
         assert!(!dir.join("unpack").exists());
@@ -156,7 +156,13 @@ fn embedded_cluster_queries_stream_cache_and_drops() {
     let buffers = show(&mut conn, "shared_buffers");
     assert!(buffers == "128MB" || buffers == "131072kB", "shared_buffers={buffers}");
 
-    let selected = conn.query_once("SELECT 1", &[]).unwrap();
+    // through the libxml2 shim where the host has only libxml2.so.16 (xmlshim): a forwarded function runs
+    let selected = conn
+        .query_once(
+            "SELECT cardinality(xpath('/root/item', '<root><item/></root>'::xml))",
+            &[],
+        )
+        .unwrap();
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].columns[0].1, Value::I32(1));
 
@@ -464,7 +470,7 @@ fn same_version_restart_keeps_the_row() {
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
 }
 
-/// S4 (plans/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
+/// S4 (plans/archive/Sealed-Secrets.md §3.1): with the superuser password given (from `seal.json`), no file under the cluster
 /// holds it, a cold start with it serves the data, and one with another password is refused.
 #[test]
 fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_opens_with_it() {
@@ -482,6 +488,10 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
     let password = "the-sealed-superuser-password-7f3a";
     {
         let (mut cluster, driver) = EmbeddedCluster::start_with(&dir, &with(password)).unwrap();
+        // adopting it with another password fails, and leaves the postmaster serving
+        let owner = postmaster_pid(cluster.data_dir());
+        assert!(EmbeddedCluster::start_with(&dir, &with("not-the-password")).is_err());
+        assert!(process_live(owner), "a failed adoption stopped the postmaster");
         let mut conn = driver.connect_postgres().unwrap();
         conn.execute("CREATE TABLE kept (n int)", &[]).unwrap();
         conn.execute("INSERT INTO kept (n) VALUES (?)", &[Value::I32(7)])
@@ -525,6 +535,32 @@ fn a_cluster_with_its_password_given_keeps_no_password_file_and_a_cold_start_ope
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
 }
 
+/// `save-db` and `load-save` on a runtime whose seal is closed (a passphrase seal no operator opened): the cluster's
+/// `pgpass` when it has one, as a cluster made before S4 does, else an error, never a new `pgpass` the postmaster does
+/// not know.
+#[test]
+fn a_closed_seal_falls_back_to_pgpass_only_when_the_cluster_has_one() {
+    use moqui_core::seal::{keeper_for, Init, MethodKind, Mode, SealConf};
+    let runtime = temp_cluster_dir();
+    let _guard = DirGuard(runtime.clone());
+    let dir = runtime.join("db").join("embedded");
+    std::fs::create_dir_all(&dir).unwrap();
+    let keeper = keeper_for(&runtime, SealConf::with_purpose("production")).unwrap();
+    keeper.start(Mode::Operator).unwrap();
+    keeper
+        .init(Init {
+            method: MethodKind::Passphrase,
+            passphrase: Some(zeroize::Zeroizing::new("a closed seal's passphrase".to_string())),
+        })
+        .unwrap();
+    keeper.seal();
+    let err = sealed_password(&runtime, &dir).unwrap_err();
+    assert!(err.to_string().contains("no pgpass"), "{err}");
+    assert!(!dir.join("pgpass").exists());
+    std::fs::write(dir.join("pgpass"), "a-cluster-made-before-s4").unwrap();
+    assert!(sealed_password(&runtime, &dir).unwrap().is_none());
+}
+
 static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Regression: `moqui load` passed the relative `runtime/db/embedded` straight into
@@ -533,7 +569,6 @@ static RELATIVE_CLUSTER_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::A
 /// absolute install/data/socket paths, so a relative dir boots and serves its socket.
 #[test]
 fn relative_cluster_dir_starts_and_serves_its_socket() {
-    // Keep the fixture basename short: macOS allows only 103 bytes in a Unix socket path.
     let name = format!(
         "pg-{}-{}",
         std::process::id(),
@@ -542,16 +577,6 @@ fn relative_cluster_dir_starts_and_serves_its_socket() {
     let rel = PathBuf::from(&name);
     let abs = std::env::current_dir().unwrap().join(&rel);
     let _guard = DirGuard(abs.clone());
-    // Reserve the terminating NUL in sockaddr_un.sun_path (104 bytes on macOS, 108 on Linux).
-    // A deeper checkout can still exceed that limit even with the short fixture basename.
-    let max_socket_path = if cfg!(target_os = "macos") { 103 } else { 107 };
-    if abs.join("data").join(".s.PGSQL.5432").as_os_str().len() > max_socket_path {
-        println!(
-            "skipping live relative boot: socket path too long under {}",
-            abs.display()
-        );
-        return;
-    }
     let (cluster, driver) = EmbeddedCluster::start(&rel, 20).unwrap();
     let data_dir = cluster.data_dir().to_path_buf();
     assert!(
@@ -559,15 +584,19 @@ fn relative_cluster_dir_starts_and_serves_its_socket() {
         "data dir still relative: {}",
         data_dir.display()
     );
+    let socket_dir = socket_dir_for(&data_dir, &std::env::temp_dir());
     assert!(
-        data_dir.join(".s.PGSQL.5432").exists(),
+        socket_dir.join(".s.PGSQL.5432").exists(),
         "socket missing in {}",
-        data_dir.display()
+        socket_dir.display()
     );
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query_once("SELECT 1", &[]).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].columns[0].1, Value::I32(1));
+    drop(conn);
+    drop(cluster);
+    remove_scratch_socket(&data_dir);
 }
 
 #[test]
@@ -1566,6 +1595,23 @@ fn a_shell_safe_data_dir_keeps_its_socket() {
 }
 
 #[test]
+fn a_long_socket_path_uses_a_private_name_that_fits_on_this_platform() {
+    use std::os::unix::net::SocketAddr;
+    let temp = Path::new("/tmp");
+    let mut direct = PathBuf::from("/test");
+    while SocketAddr::from_pathname(direct.join("x/.s.PGSQL.5432")).is_ok() {
+        direct.push("x");
+    }
+    assert_eq!(socket_dir_for(&direct, temp), direct);
+    let long = direct.join("x");
+    let socket = socket_dir_for(&long, temp);
+    assert_eq!(socket.parent(), Some(temp));
+    assert!(SocketAddr::from_pathname(socket.join(".s.PGSQL.5432")).is_ok());
+    assert_eq!(socket_dir_for(&long, &long), socket);
+    assert_ne!(socket_dir_for(&long.join("other"), &long), socket);
+}
+
+#[test]
 fn a_data_dir_with_a_space_has_its_socket_in_temp_under_a_stable_name() {
     let data_dir = Path::new("/Users/x/Library/Application Support/org.moqui.desktop/runtime/db/embedded/data");
     let temp = Path::new("/var/folders/ab/cd/T");
@@ -1595,6 +1641,7 @@ fn a_cluster_under_a_path_with_a_space_starts_with_its_socket_in_temp() {
     let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
     let socket_dir = socket_dir_for(cluster.data_dir(), &std::env::temp_dir());
     let _socket_guard = DirGuard(socket_dir.clone());
+    remove_scratch_socket(cluster.data_dir());
     assert_ne!(socket_dir, cluster.data_dir());
     assert!(
         socket_dir.join(".s.PGSQL.5432").exists(),
@@ -1604,6 +1651,12 @@ fn a_cluster_under_a_path_with_a_space_starts_with_its_socket_in_temp() {
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query_once("SELECT 1", &[]).unwrap();
     assert_eq!(rows[0].columns[0].1, Value::I32(1));
+    let data_dir = cluster.data_dir().to_owned();
+    drop(conn);
+    drop(cluster);
+    remove_scratch_socket(&data_dir);
+    assert!(!socket_dir.exists());
+    assert!(data_dir.is_dir());
 }
 
 /// SEC-DAT-06: the superuser's password file is written `0600` before the setup reads it, and one already there (an

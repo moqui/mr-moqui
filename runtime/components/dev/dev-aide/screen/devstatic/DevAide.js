@@ -210,6 +210,242 @@
         return "M" + x1 + " " + y1 + " C" + (x1 + bend) + " " + y1 + " " + (x2 - bend) + " " + y2 + " " + x2 + " " + y2;
     };
 
+    // ---- the Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
+
+    // Fixed places on a pan-and-zoom layer, as the book draws them (book/figures/HempArtifactDiagram.svg at 2.4 times,
+    // the cards sized for a count and a coverage line): no layout library. The groups' boxes, the role legend top right,
+    // a card per artifact type in its role's colours, and the book's arrows, dashed where it dashes them, each from an
+    // edge of one card to an edge of another. `join` is the book's AND gate: the Process Story with the Gap Description
+    // feeds the Screen Outline, the System Interface, the Process Outline and the Data Statement. A card names its role's
+    // short form too, which the legend spells out, so colour is not the only sign. Overview.qvue draws it, and the
+    // client spec checks it with hempMapProblems.
+    // hemp: dev-aide:outline/Overview
+    pure.hempMap = {
+        width: 1320,
+        height: 1650,
+        // the primary roles of the book's legend, and the Expert User whose Business Case it colours without naming
+        roles: [
+            { key: "BA", name: "Business Analyst", fill: "#bebffd", ink: "#0b006d" },
+            { key: "UI", name: "UI Designer", fill: "#f3c2fe", ink: "#7e007e" },
+            { key: "SA", name: "System Architect", fill: "#f4c1c2", ink: "#7e0000" },
+            { key: "SD", name: "Software Developer", fill: "#cefdc1", ink: "#006400" },
+            { key: "EU", name: "Expert User", fill: "#b2eefd", ink: "#052f6d" }
+        ],
+        legend: { x: 832, y: 24, width: 388, height: 184 },
+        groups: [
+            { title: "Requirements", x: 24, y: 24, width: 640, height: 520 },
+            { title: "Design", x: 596, y: 577, width: 633, height: 830 },
+            { title: "Implementation", x: 24, y: 577, width: 502, height: 480 },
+            { title: "Business Implementation", x: 24, y: 1077, width: 502, height: 300 },
+            { title: "Test Definition", x: 431, y: 1430, width: 798, height: 200 }
+        ],
+        // the dashed line between the user interface and the technical designs
+        separator: [[612, 862], [1200, 862]],
+        // a card is wide enough for its name on one line: Screen Flow Diagram, Functional Wireframe and the Low Level (Task)
+        // Test Scenario are wider than the rest (Graphic Design narrower to make room), or their names were cut
+        cards: [
+            { name: "Requirement Statement", role: "BA", x: 139, y: 49, width: 392, height: 84 },
+            { name: "Business Case", role: "EU", x: 235, y: 163, width: 200, height: 92 },
+            { name: "Experience Story", role: "BA", x: 77, y: 273, width: 200, height: 92 },
+            { name: "Process Story", role: "BA", x: 414, y: 273, width: 200, height: 92 },
+            { name: "Actor Definition", role: "BA", x: 235, y: 383, width: 200, height: 92 },
+            { name: "Gap Description", role: "BA", x: 752, y: 348, width: 200, height: 92 },
+            { name: "Overlap Description", role: "BA", x: 752, y: 466, width: 200, height: 92 },
+            { name: "Screen Flow Diagram", role: "UI", x: 775, y: 595, width: 240, height: 92 },
+            { name: "Functional Wireframe", role: "UI", x: 778, y: 735, width: 229, height: 92 },
+            { name: "Screen Outline", role: "UI", x: 1017, y: 735, width: 200, height: 92 },
+            { name: "Graphic Design", role: "UI", x: 612, y: 767, width: 156, height: 84 },
+            { name: "System Interface", role: "SA", x: 826, y: 878, width: 200, height: 92 },
+            { name: "Data Mapping", role: "SA", x: 827, y: 1004, width: 200, height: 92 },
+            { name: "Data Model", role: "SA", x: 620, y: 1104, width: 200, height: 92 },
+            { name: "Process Outline", role: "SA", x: 984, y: 1116, width: 200, height: 92 },
+            { name: "Data Statement", role: "SA", x: 984, y: 1243, width: 200, height: 92 },
+            { name: "Initial Data", role: "SA", x: 630, y: 1272, width: 200, height: 92 },
+            { name: "Screen", role: "SD", x: 174, y: 731, width: 200, height: 92 },
+            { name: "Service & API", role: "SD", x: 174, y: 895, width: 200, height: 92 },
+            { name: "End User Documentation", role: "UI", x: 151, y: 1108, width: 260, height: 84 },
+            { name: "Deployment and Migration Plan", role: "SA", x: 151, y: 1226, width: 260, height: 84 },
+            { name: "Low Level (Task) Test Scenario", role: "SA", x: 470, y: 1472, width: 300, height: 92 },
+            { name: "High Level Test Scenario", role: "BA", x: 877, y: 1472, width: 260, height: 92 }
+        ],
+        join: { name: "and", x: 1076, y: 354, width: 72, height: 80 },
+        arrows: [
+            { from: "Actor Definition", to: "Experience Story", dashed: true, points: [[235, 429], [177, 429], [177, 365]] },
+            { from: "Requirement Statement", to: "Process Story", points: [[514, 133], [514, 273]] },
+            { from: "Process Story", to: "Actor Definition", points: [[450, 365], [450, 429], [435, 429]] },
+            { from: "Experience Story", to: "Process Story", dashed: true, points: [[277, 319], [414, 319]] },
+            { from: "Business Case", to: "Process Story", dashed: true, points: [[435, 209], [464, 209], [464, 273]] },
+            { from: "Business Case", to: "Requirement Statement", dashed: true, points: [[335, 163], [335, 133]] },
+            { from: "Process Story", to: "Overlap Description", dashed: true, points: [[514, 365], [514, 512], [752, 512]] },
+            { from: "Process Story", to: "Gap Description", dashed: true, points: [[564, 365], [564, 394], [752, 394]] },
+            { from: "Process Story", to: "and", points: [[614, 337], [1010, 337], [1010, 376], [1076, 376]] },
+            { from: "Gap Description", to: "and", dashed: true, points: [[952, 394], [990, 394], [990, 412], [1076, 412]] },
+            { from: "Process Story", to: "High Level Test Scenario", points: [[614, 295], [1300, 295], [1300, 1518], [1137, 1518]] },
+            { from: "and", to: "Data Statement", points: [[1148, 362], [1284, 362], [1284, 1289], [1184, 1289]] },
+            { from: "and", to: "Process Outline", points: [[1148, 380], [1268, 380], [1268, 1162], [1184, 1162]] },
+            { from: "and", to: "System Interface", points: [[1148, 398], [1252, 398], [1252, 924], [1026, 924]] },
+            { from: "and", to: "Screen Outline", points: [[1148, 416], [1236, 416], [1236, 781], [1217, 781]] },
+            { from: "Screen Outline", to: "Screen Flow Diagram", dashed: true, points: [[1117, 735], [1117, 641], [1015, 641]] },
+            { from: "Screen Outline", to: "Functional Wireframe", points: [[1017, 781], [1007, 781]] },
+            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[778, 797], [768, 797]] },
+            { from: "System Interface", to: "Data Mapping", points: [[926, 970], [926, 1004]] },
+            { from: "Data Statement", to: "Data Model", points: [[984, 1269], [940, 1269], [940, 1160], [820, 1160]] },
+            { from: "Data Model", to: "Data Mapping", points: [[820, 1130], [900, 1130], [900, 1096]] },
+            { from: "Screen Outline", to: "Data Mapping", points: [[1117, 827], [1117, 1036], [1027, 1036]] },
+            { from: "Data Statement", to: "Initial Data", points: [[984, 1309], [830, 1309]] },
+            { from: "Data Model", to: "Initial Data", points: [[720, 1196], [720, 1272]] },
+            { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [770, 1518]] },
+            { from: "Initial Data", to: "Low Level (Task) Test Scenario", points: [[700, 1364], [700, 1472]] },
+            { from: "Data Mapping", to: "Low Level (Task) Test Scenario", points: [[827, 1076], [560, 1076], [560, 1472]] },
+            { from: "Functional Wireframe", to: "Screen", points: [[778, 755], [374, 755]] },
+            { from: "System Interface", to: "Service & API", points: [[826, 924], [374, 924]] },
+            { from: "Screen", to: "Service & API", points: [[274, 823], [274, 895]] },
+            { from: "Graphic Design", to: "Screen", points: [[612, 797], [374, 797]] },
+            { from: "Screen Outline", to: "Screen", points: [[1057, 735], [1057, 713], [234, 713], [234, 731]] },
+            { from: "Screen Flow Diagram", to: "Screen", points: [[775, 641], [204, 641], [204, 731]] },
+            { from: "Process Outline", to: "Data Mapping", points: [[1044, 1116], [1044, 1064], [1027, 1064]] },
+            { from: "Process Outline", to: "System Interface", points: [[1094, 1116], [1094, 948], [1026, 948]] },
+            { from: "Data Mapping", to: "Service & API", points: [[827, 1030], [600, 1030], [600, 967], [374, 967]] }
+        ]
+    };
+
+    // An arrow of the map as an SVG path: its points joined by straight lines.
+    pure.hempArrowPath = (arrow) => "M" + arrow.points.map((point) => point[0] + " " + point[1]).join(" L");
+
+    // The join of the map (the book's AND gate) as an SVG path: flat on its left, round on its right.
+    pure.hempJoinPath = (join) => {
+        const r = join.height / 2, flat = join.x + join.width - r;
+        return "M" + join.x + " " + join.y + " L" + flat + " " + join.y + " A" + r + " " + r + " 0 0 1 " + flat + " " + (join.y + join.height) +
+            " L" + join.x + " " + (join.y + join.height) + " Z";
+    };
+
+    // What is wrong with a map, as sentences (none for the Overview's): two cards closer than `gap` (8) or overlapping,
+    // a card outside the map, an arrow end not on an edge of the card it names (or the join), an arrow's segment that is
+    // not across or down, and a card's role that the legend does not name.
+    pure.hempMapProblems = (map, gap) => {
+        const space = gap == null ? 8 : gap;
+        const problems = [];
+        const nodes = map.cards.concat(map.join ? [map.join] : []);
+        const byName = {};
+        for (const node of nodes) byName[node.name] = node;
+        for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            if (a.x < 0 || a.y < 0 || a.x + a.width > map.width || a.y + a.height > map.height) problems.push(a.name + " is outside the map");
+            for (let j = i + 1; j < nodes.length; j++) {
+                const b = nodes[j];
+                if (a.x < b.x + b.width + space && b.x < a.x + a.width + space && a.y < b.y + b.height + space && b.y < a.y + a.height + space) {
+                    problems.push(a.name + " and " + b.name + " overlap");
+                }
+            }
+        }
+        const onEdge = (node, point) => {
+            const [x, y] = point;
+            const across = x >= node.x && x <= node.x + node.width, down = y >= node.y && y <= node.y + node.height;
+            return (across && (y === node.y || y === node.y + node.height)) || (down && (x === node.x || x === node.x + node.width));
+        };
+        for (const arrow of map.arrows) {
+            const name = arrow.from + " to " + arrow.to;
+            const from = byName[arrow.from], to = byName[arrow.to], points = arrow.points || [];
+            if (!from || !to) { problems.push(name + " names no card"); continue; }
+            if (points.length < 2) { problems.push(name + " has no line"); continue; }
+            if (!onEdge(from, points[0])) problems.push(name + " does not start on " + arrow.from);
+            if (!onEdge(to, points[points.length - 1])) problems.push(name + " does not end on " + arrow.to);
+            for (let k = 1; k < points.length; k++) {
+                if (points[k][0] !== points[k - 1][0] && points[k][1] !== points[k - 1][1]) problems.push(name + " has a slanted line");
+            }
+        }
+        const named = (map.roles || []).map((role) => role.key);
+        for (const card of map.cards) if (named.indexOf(card.role) < 0) problems.push("the legend does not name " + card.name + "'s role " + card.role);
+        return problems;
+    };
+
+    // The map's cards with the Overview's counts (get#HempOverview's cards by name, as Hemp.js's overview rows carry
+    // them): each with its role, its count and coverage lines, and where it goes: its screen, else its book section.
+    pure.hempCards = (map, rows) => {
+        const byName = {};
+        for (const row of rows || []) byName[row.name] = row;
+        const roles = {};
+        for (const role of map.roles) roles[role.key] = role;
+        return map.cards.map((card) => {
+            const row = byName[card.name] || {};
+            return Object.assign({}, card, {
+                roleName: roles[card.role] ? roles[card.role].name : "",
+                fill: roles[card.role] ? roles[card.role].fill : "", ink: roles[card.role] ? roles[card.role].ink : "",
+                countText: row.countText || "", coverageText: row.coverageText || "", splitText: row.splitText || "",
+                dimmed: !!row.dimmed, url: row.url || row.bookUrl || "", bookUrl: row.bookUrl || "", hasScreen: !!row.url
+            });
+        });
+    };
+
+    // The roles a phase panel of the Overview badges (Hemp.js PHASES' roles, by name): the book's legend and the QA
+    // Technician, who reviews the implementation when there is one but makes no artifact of the diagram, so it is not
+    // in hempMap's legend.
+    pure.hempRoles = pure.hempMap.roles.concat([{ key: "QA", name: "QA Technician", fill: "#e6eef9", ink: "#3e628d" }]);
+
+    // The Overview's Relationships tab: one hop of the book diagram from the artifact in focus, its inputs (incoming)
+    // or its outputs. An arrow into the AND gate is followed through it: an input that reaches the focus with another
+    // is joint, with the other inputs as its partners, and an output reached through it is joint with the focus's
+    // partners; an arrow dashed before or after the gate is dashed. The words are the page's, so it can localize them.
+    // hemp: dev-aide:outline/Overview#e42hw
+    pure.hempConnections = (arrows, focus, incoming) => {
+        const source = incoming ? "to" : "from";
+        const target = incoming ? "from" : "to";
+        const inputs = arrows.filter((item) => item.to === "and").map((item) => item.from);
+        const connections = [];
+        for (const edge of arrows.filter((item) => item[source] === focus)) {
+            if (edge[target] !== "and") {
+                connections.push({ name: edge[target], dashed: !!edge.dashed, joint: false, partners: [] });
+                continue;
+            }
+            for (const branch of arrows.filter((item) => item[source] === "and")) {
+                const name = branch[target];
+                connections.push({ name, dashed: !!(edge.dashed || branch.dashed), joint: true,
+                    partners: inputs.filter((input) => input !== (incoming ? name : focus)) });
+            }
+        }
+        return connections;
+    };
+
+    // The Overview's url for a component, view and focus: the default view (phases) and a focus outside Relationships
+    // are left off, so the url of the landing page stays the bare path.
+    pure.overviewUrl = (base, { component, view, focus } = {}) => {
+        const query = new URLSearchParams();
+        if (component) query.set("component", component);
+        if (view && view !== "phases") query.set("view", view);
+        if (view === "relationships" && focus) query.set("focus", focus);
+        const text = query.toString();
+        return base + (text ? "?" + text : "");
+    };
+
+    // url with the component as its component parameter (Hemp.js's componentUrl); url as it is when either is empty.
+    pure.withComponent = (url, component) => {
+        if (!url || !component) return url;
+        return url + (url.includes("?") ? "&" : "?") + "component=" + encodeURIComponent(component);
+    };
+
+    // The Overview's Coverage tab and its phase panels' footnotes: one question a phase, from the same counts as the
+    // cards. A missing count (null) is distinct from a measured zero; a fraction only where the total is positive and
+    // the measure is one of progress (not "without analysis" or "without a mapping", which count what is left).
+    // hemp: dev-aide:outline/Overview#ect62
+    pure.hempMeasures = (cards) => {
+        const card = (name) => cards.find((item) => item.name === name) || {};
+        const measures = [
+            ["Requirements", "Business Case", "Activities linked to a business objective", true],
+            ["ExistingSystem", "Gap Description", "Activities without analysis", false],
+            ["UiDesign", "Screen Outline", "Gap activities covered by an outline", true],
+            ["TechnicalDesign", "Data Mapping", "Fields without a data mapping", false],
+            ["Implementation", "Screen", "Outlines with a finished screen", true],
+            ["Review", "High Level Test Scenario", "Stories with a high level test scenario", true]
+        ];
+        return measures.map(([phase, name, label, progress]) => {
+            const item = card(name);
+            const finished = name === "Screen";
+            const value = finished ? item.count : item.coverage;
+            const total = finished ? card("Screen Outline").count : item.coverageOf;
+            return {phase, name, label, value, total, fraction: progress && value != null && total > 0 ? value / total : null};
+        });
+    };
+
     // The visual views of a file tab (plans/archive/design-dev-aide.md 5.2): each matches the file's root element, and its script
     // loads on first use and registers its component. A view edits the tab's buffer by the operations of the lossless
     // XML layer, so Text and the view share one undo history and one Save.
@@ -237,7 +473,7 @@
     devAide.openInBuilder = (ref) => {
         const other = (ref && ref.other) || ref || {};
         if (!other.rootId || !other.relativePath) return;
-        root.location.href = "/qapps/dev/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
+        root.location.href = "/qapps/dev/Implementation/Screens/Design?rootId=" + encodeURIComponent(other.rootId) + "&path=" + encodeURIComponent(other.relativePath);
     };
     // The views offered for a file: Text first (named by a view of its extension that says how), then each spec whose
     // roots take the file's root element.
@@ -302,11 +538,17 @@
         const path = text.slice(at + "/Artifacts/Doc/".length).split(/[?#]/)[0];
         return /\.md$/.test(path) ? decodeURIComponent(path) : null;
     };
-    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/Entities/Edit -> /qapps/dev/Workspace).
+    // The Workspace's transitions from the path of a Dev AIDE page (/qapps/dev/TechnicalDesign/DataModel/Edit -> /qapps/dev/Workspace).
     pure.workspaceBase = (path) => {
         const text = String(path || "");
         const at = text.lastIndexOf("/dev/");
         return (at >= 0 ? text.slice(0, at + 4) : text.replace(/\/[^/]*$/, "")) + "/Workspace";
+    };
+    // The view of a guided tool's page (GuidedEdit.qvue) from its path: the Data Model's Edit is the entity view,
+    // Service & API's the service view, and the screen builder's Design the screen view.
+    pure.guidedView = (path) => {
+        const text = String(path || "");
+        return /\/TechnicalDesign\/DataModel\//.test(text) ? "entity" : /\/Implementation\/Services\//.test(text) ? "service" : "screen";
     };
 
     // "Open on the server" (21.3): a page of the hosted repository from the server's templates (hosted.pages: file,
@@ -375,6 +617,23 @@
         if (last && last === trailer) lines.pop();
         return lines.join("\n").replace(/\n+$/, "");
     };
+    // Publish's activity picker (plans/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each activity
+    // offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the message
+    // with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
+    pure.publishChoices = (offer) => {
+        const activities = (offer && offer.activities) || [];
+        const items = activities.map((activity) => ({
+            value: activity.reference,
+            label: activity.reference + (activity.sentence ? " · " + activity.sentence : "") + (activity.whyText ? " (" + activity.whyText + ")" : ""),
+        }));
+        const unmatched = (offer && offer.unmatched) || [];
+        const shown = unmatched.slice(0, 5).join(", ") + (unmatched.length > 5 ? " and " + (unmatched.length - 5) + " more" : "");
+        const parts = [activities.length ? "The activities the commit delivers, as Activity: trailers:" : "No activity was found for the changes."];
+        if (offer && offer.error) parts[0] = "The activities could not be offered (" + offer.error + "): the commit names none.";
+        if (unmatched.length) parts.push("No activity for " + unmatched.length + (unmatched.length === 1 ? " file: " : " files: ") + shown + ".");
+        if (offer && offer.truncated) parts.push("A large change: not every file or artifact was looked at.");
+        return { items, model: items.map((item) => item.value), message: parts.join(" ") };
+    };
     // The editor settings (get#EditorSettings, the DEV_AIDE_EDITOR preference, 5.1) as m-code-editor takes them
     // (moqui.codeEditor.setSettings): the keys of the commands a user rebound, over CodeMirror's.
     pure.editorSettingsOf = (answer) => {
@@ -431,6 +690,51 @@
             files.push({ path: file.path, hash: file.hash, matches: chosen });
         }
         return { files, refused, count: files.reduce((sum, file) => sum + file.matches.length, 0) };
+    };
+    // Where a file the server names by its full path is in the Workspace: the root of `roots` whose path is the longest
+    // prefix of it, and the path relative to that root (in no root: no rootId and no relativePath, and it opens nothing).
+    pure.rootPlace = (path, roots) => {
+        const file = String(path || "").replace(/\\/g, "/");
+        const base = (roots || []).filter((root) => root && root.path)
+            .map((root) => ({ id: root.id, prefix: String(root.path).replace(/\\/g, "/").replace(/\/+$/, "") + "/" }))
+            .sort((a, b) => b.prefix.length - a.prefix.length)
+            .find((candidate) => file.startsWith(candidate.prefix));
+        return { rootId: base ? base.id : "", relativePath: base ? file.slice(base.prefix.length) : "" };
+    };
+    // A save's problems that are about another file than the one saved (rootId, path): the HEMP links elsewhere whose
+    // target the save removed (H32), taken once by the save, which the editor's check of this buffer never finds again.
+    // They stay in Problems beside the check's until the file is saved again.
+    pure.otherFileProblems = (problems, roots, rootId, path) => (problems || []).filter((problem) => {
+        if (!problem.path) return false;
+        const place = pure.rootPlace(problem.path, roots);
+        return !(place.rootId === rootId && place.relativePath === path);
+    });
+    // A row of Problems: where it is (the file's path in its root, named only when it is not the open file) and what
+    // opening it opens, the file at the line.
+    pure.problemPlace = (problem, roots, rootId, path) => {
+        const place = problem.path ? pure.rootPlace(problem.path, roots) : { rootId, relativePath: path };
+        const other = !!problem.path && !(place.rootId === rootId && place.relativePath === path);
+        const file = other ? (place.relativePath || String(problem.path)) : "";
+        return { file, rootId: place.rootId, relativePath: place.relativePath, line: problem.line || 0,
+            name: (file || path) + (problem.line ? ":" + problem.line : "") };
+    };
+    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
+    // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
+    // where it is. The links come from the whole index, so a pull of an upstream root breaks links in the site's: each is
+    // placed in its root (pure.rootPlace).
+    pure.brokenHempLinks = (links, roots) => {
+        return (links || []).map((link) => {
+            const path = String(link.path || "").replace(/\\/g, "/");
+            const base = pure.rootPlace(path, roots);
+            const relativePath = base.relativePath;
+            const where = (relativePath || path) + ":" + (link.line || 0);
+            const target = String(link.target || "").replace(/^[^:]*:/, "");
+            const moved = (link.movedTo || []).length ? "; moved to " + link.movedTo.join(" or ") + "?" : "";
+            const label = (link.refType === "hemp-tag" ? "the tag" : "the link") + " names " + link.toName +
+                ", which the pull removed or renamed" + (target ? " (" + target + ")" : "") + moved;
+            return { label, name: where, caption: link.refType + " · " + where, short: where + " " + link.toName,
+                rootId: base.rootId, relativePath, line: link.line || 0 };
+        });
     };
 
     // The unsaved drafts (a whole file each, by root and path) in IndexedDB, where a few large files do not fill the
@@ -543,6 +847,8 @@
                 editors: [],
                 // the editor setting typeCheck: a server script's tab checked by TypeScript (5.4)
                 typeCheck: false,
+                // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
+                reloadLog: { rows: [], loading: false, error: "" },
                 // the task panel (14): the user's open tasks from their source, and the open issues of the root's
                 // hosted repository (21.6)
                 taskList: { tasks: [], loading: false, error: "", sourceLabel: "", issues: [], issueProjects: [], numbered: false,
@@ -1022,7 +1328,8 @@
                 if (this.typeCheck && pure.isScript(tab.path)) return (text) => this.typeProblems(tab, text);
                 if (!/\.xml$/i.test(tab.path)) return null;
                 return (text) => this.post("check", { rootId: this.rootId, path: tab.path, text }).then((answer) => {
-                    if (tab.text === text) tab.problems = answer.problems || [];
+                    // the save's problems about other files stay beside this buffer's (pure.otherFileProblems)
+                    if (tab.text === text) tab.problems = (answer.problems || []).concat(tab.saveProblems || []);
                     return answer.problems || [];
                 });
             },
@@ -1124,6 +1431,7 @@
                     }
                     tab.saved = tab.text; tab.base = answer.hash; tab.status = answer.status || ""; tab.conflict = null; tab.changedOnDisk = false;
                     tab.problems = answer.problems || [];
+                    tab.saveProblems = pure.otherFileProblems(tab.problems, this.roots, this.rootId, tab.path);
                     const files = (answer.reload && answer.reload.files) || [];
                     const summary = files.map((file) => file.summary).join("; ");
                     this.lastReload = "Saved" + (summary ? " · " + summary : "") + (answer.reload ? " · " + answer.reload.millis + " ms" : "");
@@ -1407,6 +1715,9 @@
                     this.openArtifact(artifact);
                 }, this.fail);
             },
+            problemPlace(problem) { return pure.problemPlace(problem, this.roots, this.rootId, this.current ? this.current.path : ""); },
+            // a row of Problems: its file at its line, the open file's or another's (a link a save broke)
+            openProblem(problem) { this.openArtifact(this.problemPlace(problem)); },
             openArtifact(artifact) {
                 if (!artifact.rootId || !artifact.relativePath) { this.note(artifact.name + " is not in a root of the Workspace", "warning"); return; }
                 if (artifact.rootId !== this.rootId) this.selectRoot(artifact.rootId);
@@ -1502,6 +1813,13 @@
                 this.treeKey++;
             },
             reloadTabs() { this.tabs.forEach((tab) => { if (!pure.isDirty(tab)) this.reloadTab(tab); }); this.treeKey++; },
+            // ---- the reload log: the recent reloads of every root, newest first ----
+            loadReloads() {
+                this.reloadLog.loading = true;
+                return this.get("reloads").then((answer) => {
+                    this.reloadLog = { rows: answer.reloads || [], loading: false, error: "" };
+                }, (error) => { this.reloadLog.loading = false; this.reloadLog.error = pure.errorText(error); });
+            },
             // ---- the task panel (14) ----
             loadTasks() {
                 this.taskList.loading = true;
@@ -1585,7 +1903,9 @@
                     // an upstream change that removed what the site extends: the upgrade checklist
                     if (answer.extensionsAffected) this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close",
                         message: "Extensions affected: " + answer.extensionsAffected, actions: [{ label: "Customizations", color: "white",
-                            handler: () => { window.location.href = "/qapps/dev/Artifacts/Customizations"; } }] });
+                            handler: () => { window.location.href = "/qapps/dev/Implementation/Customizations"; } }] });
+                    // beside them, the HEMP links and tags whose target the pull removed or renamed: the first few, and Show lists them all
+                    if (answer.hempLinksAffected) this.notifyBrokenHempLinks(answer.hempLinksAffected, pure.brokenHempLinks(answer.brokenHempLinks, this.roots));
                     this.refreshStatus(); this.treeKey++;
                     return answer;
                 }, (error) => {
@@ -1601,6 +1921,18 @@
                     }
                     this.fail(error); throw error;
                 });
+            },
+            notifyBrokenHempLinks(count, items) {
+                this.$q.notify({ type: "warning", timeout: 0, closeBtn: "Close", multiLine: true, message: "HEMP links broken: " + count,
+                    caption: items.slice(0, 3).map((item) => item.short).join(" · ") + (items.length > 3 ? " · and " + (items.length - 3) + " more" : ""),
+                    actions: items.length ? [{ label: "Show", color: "white", handler: () => this.showBrokenHempLinks(items) }] : [] });
+            },
+            // the References panel lists them, under the first one's file opened at its line in its own root (the panel is the
+            // editor's); each item opens in its root, as a reference does
+            showBrokenHempLinks(items) {
+                const first = items.find((item) => item.rootId && item.relativePath);
+                if (first) this.openArtifact(first);
+                this.refs = { title: "HEMP links the pull broke", items, loading: false };
             },
             mergeUpstream() {
                 const upstream = this.status && this.status.upstream;
@@ -1660,17 +1992,30 @@
                     }, (error) => { this.busy = ""; this.progress = null; this.fail(error); });
                 });
             },
+            // the activities offered from what changed first (H21): checked ones go in the commit as Activity: trailers
             publish() {
-                this.$q.dialog({ title: "Publish the site's changes", message: "Commit the site component's " + this.siteChanges +
-                    " changed files and push them. A summary (or leave it for one that names the files):",
-                    prompt: { model: "", type: "text" }, cancel: true, ok: { label: "Publish" } }).onOk((summary) => {
-                    this.busy = "publish";
-                    this.post("publish", { rootId: this.rootId, summary: summary || "", task: this.commitForm.task }).then((answer) => {
-                        this.busy = "";
-                        this.note(answer.message || "Published", answer.published ? "positive" : "warning");
-                        this.refreshStatus();
-                    }, this.fail);
-                });
+                this.busy = "publish";
+                // an offer that fails does not stop Publish: it goes on with none, and says why
+                this.get("publishActivities", { rootId: this.rootId }).catch((error) => ({ error: pure.errorText(error) })).then((offer) => {
+                    this.busy = "";
+                    const choices = pure.publishChoices(offer);
+                    const send = (summary, activities) => {
+                        this.busy = "publish";
+                        this.post("publish", { rootId: this.rootId, summary: summary || "", task: this.commitForm.task, activities: activities.join(",") }).then((answer) => {
+                            this.busy = "";
+                            this.note(answer.message || "Published", answer.published ? "positive" : "warning");
+                            this.refreshStatus();
+                        }, this.fail);
+                    };
+                    this.$q.dialog({ title: "Publish the site's changes", message: "Commit the site component's " + this.siteChanges +
+                        " changed files and push them. A summary (or leave it for one that names the files):",
+                        prompt: { model: "", type: "text" }, cancel: true, ok: { label: choices.items.length ? "Next" : "Publish" } }).onOk((summary) => {
+                        if (!choices.items.length) { if (offer.unmatchedCount || offer.error) this.note(choices.message, "warning"); send(summary, []); return; }
+                        this.$q.dialog({ title: "Activities delivered", message: choices.message,
+                            options: { type: "checkbox", model: choices.model, items: choices.items }, cancel: true, ok: { label: "Publish" } })
+                            .onOk((activities) => send(summary, activities || []));
+                    });
+                }, this.fail);
             },
             switchBranch(name) {
                 this.post("switchBranch", { rootId: this.rootId, branch: name }).then(() => {
@@ -1915,7 +2260,8 @@
     <q-btn v-else dense flat no-caps label="Propose" :disable="!isGit || !canWrite" :loading="busy === 'propose'" @click="propose()" id="DevPropose">
       <q-tooltip>You may not push to {{hosted.repositoryPath}}: your commits go to the server for review as a merge request</q-tooltip></q-btn>
     <q-btn dense flat no-caps label="Commit…" :disable="!isGit || !canWrite" @click="tab = 'changes'"></q-btn>
-    <q-btn dense unelevated no-caps color="primary" :label="'Publish' + (siteChanges ? ' ' + siteChanges : '')" :disable="!isGit || !canWrite || !siteChanges" :loading="busy === 'publish'" @click="publish" id="DevPublish"></q-btn>
+    <span><q-btn dense unelevated no-caps color="primary" :label="'Publish' + (siteChanges ? ' ' + siteChanges : '')" :disable="!isGit || !canWrite || !siteChanges" :loading="busy === 'publish'" @click="publish" id="DevPublish"></q-btn>
+      <q-tooltip v-if="tier === 'view' && siteChanges">Publishing needs the extend tier of Dev AIDE; you have view</q-tooltip></span>
   </div>
   <q-banner v-if="root && root.worktreeOf" dense class="bg-blue-1 text-black" id="DevWorktreeBanner">A worktree of {{(roots.find((item) => item.id === root.worktreeOf) || {}).label || root.worktreeOf}}
     for an Assist session: not loaded, so the server keeps running the main tree. Check and commit here; a session that needs to run what it changes works in the main tree.</q-banner>
@@ -1959,8 +2305,8 @@
   <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
     <div class="m-dev-side column no-wrap" v-if="!guided">
       <div class="row no-wrap items-center q-px-xs">
-        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }]"
-            @update:model-value="$event === 'tasks' && loadTasks()" id="DevRail"></q-btn-toggle>
+        <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
+            @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
         <q-space></q-space>
         <q-btn dense flat round size="sm" icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
         <q-btn dense flat round size="sm" icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
@@ -2066,6 +2412,19 @@
           <q-item v-if="!taskList.loading && !taskList.tasks.length && !taskList.error"><q-item-section class="text-caption m-muted">No open tasks.</q-item-section></q-item>
         </q-list>
       </div>
+      <div v-show="rail === 'reloads'" class="col column no-wrap q-pa-xs" id="DevReloads">
+        <div class="row items-center no-wrap text-caption"><span class="ellipsis">{{reloadLog.error ? 'Reload log: ' + reloadLog.error : 'Reload log'}}</span>
+          <q-space></q-space><q-btn dense flat round size="xs" icon="refresh" aria-label="Refresh the reload log" @click="loadReloads"><q-tooltip>Refresh</q-tooltip></q-btn></div>
+        <q-linear-progress v-if="reloadLog.loading" indeterminate></q-linear-progress>
+        <q-list dense class="col scroll">
+          <q-item v-for="(entry, index) in reloadLog.rows" :key="index" :data-reload="entry.path">
+            <q-item-section><q-item-label class="ellipsis" :title="entry.path">{{(entry.rootLabel ? entry.rootLabel + ' › ' : '') + (entry.path || '').split('/').slice(-3).join('/')}}</q-item-label>
+              <q-item-label caption>{{new Date(entry.at).toLocaleTimeString()}} · {{entry.summary}}</q-item-label>
+              <q-item-label v-if="entry.problems" caption class="text-warning">{{entry.problems}} {{entry.problems === 1 ? 'problem' : 'problems'}}: {{entry.problem}}</q-item-label></q-item-section>
+          </q-item>
+          <q-item v-if="!reloadLog.loading && !reloadLog.rows.length && !reloadLog.error"><q-item-section class="text-caption m-muted">No reloads yet. Saved or externally changed files appear here after they are reloaded.</q-item-section></q-item>
+        </q-list>
+      </div>
     </div>
     <div class="col column no-wrap m-dev-main">
       <div class="row no-wrap items-center m-dev-editor-tabs" v-if="!guided">
@@ -2145,9 +2504,9 @@
         <div class="m-dev-problems" v-if="problems.length" id="DevProblems">
           <div class="text-caption q-px-sm q-pt-xs text-weight-medium">Problems {{problems.length}}</div>
           <q-list dense>
-            <q-item v-for="(problem, index) in problems" :key="index" class="m-dev-problem">
+            <q-item v-for="(problem, index) in problems" :key="index" class="m-dev-problem" clickable @click="openProblem(problem)">
               <q-item-section avatar><q-icon size="16px" :name="problem.severity === 'error' ? 'sym_o_error' : 'sym_o_warning'" :color="problem.severity === 'error' ? 'negative' : 'warning'"></q-icon></q-item-section>
-              <q-item-section><q-item-label>{{problem.line ? problem.line + ':' + problem.column + ' ' : ''}}{{problem.message}}</q-item-label>
+              <q-item-section><q-item-label><span v-if="problemPlace(problem).file" class="text-weight-medium">{{problemPlace(problem).file}}:</span>{{problem.line ? problem.line + ':' + problem.column + ' ' : ''}}{{problem.message}}</q-item-label>
                 <q-item-label caption>{{problem.rule}}{{problem.skill ? ' · ' + problem.skill : ''}}</q-item-label></q-item-section>
             </q-item>
           </q-list>
@@ -2454,7 +2813,39 @@
 </div>`
     };
 
-    devAide.components = { "m-dev-libraries": libraryPanel, "m-dev-workspace": workspace, "m-dev-artifact-doc": artifactDoc };
+    // hemp: dev-aide:outline/DesignedBy
+    // "Designed by" on the entity, service and screen views (plans/Dev-HEMP.md 3.5, 6): the design items that name the
+    // artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy transition),
+    // each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
+    const designedBy = {
+        name: "mDevDesignedBy",
+        props: { base: { type: String, required: true }, artifactId: String },
+        data() { return { designers: [], truncated: false }; },
+        watch: { artifactId() { this.load(); } },
+        mounted() { this.load(); },
+        methods: {
+            load() {
+                if (!this.artifactId) { this.designers = []; return Promise.resolve(); }
+                return moqui.request(this.base + "/designedBy", { params: { artifact: this.artifactId } }).then((result) => {
+                    const answer = (result && result.json) || {};
+                    this.designers = answer.designers || [];
+                    this.truncated = !!answer.truncated;
+                }, () => { this.designers = []; });
+            }
+        },
+        template: `
+<div v-if="designers.length" class="m-dev-designed-by text-caption row items-center q-gutter-x-sm q-my-xs" id="DevDesignedBy">
+  <span class="text-weight-medium">Designed by</span>
+  <span v-for="row in designers" :key="row.id" class="row items-center no-wrap q-gutter-x-xs">
+    <span class="m-dev-mono">{{row.reference}}</span><span class="m-muted">({{row.how}})</span>
+    <a :href="row.traceUrl" target="_blank">Trace</a>
+  </span>
+  <span v-if="truncated" class="m-muted">and more</span>
+</div>`
+    };
+
+    devAide.components = { "m-dev-libraries": libraryPanel, "m-dev-workspace": workspace, "m-dev-artifact-doc": artifactDoc,
+        "m-dev-designed-by": designedBy };
 
     // Load the code editor widgets, then register the workspace on the running application.
     devAide.start = () => moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))

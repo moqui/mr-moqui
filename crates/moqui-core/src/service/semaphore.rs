@@ -164,7 +164,8 @@ fn try_lock(
             Some(Value::Timestamp(stamp)) => moqui_lib::format::format_timestamp(
                 *stamp,
                 Some("yyyy-MM-dd HH:mm:ss.SSS"),
-                &jiff::tz::TimeZone::system(),
+                &crate::l10n::server_time_zone(),
+                "",
             )
             .unwrap_or_else(|_| stamp.to_string()),
             Some(value) => to_plain_string(value),

@@ -23,6 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.chat\.XmppServices\.(get#Users|get#Roster|get#DirectRoom|get#RoomInfo|get#Archive|find#EventByRef|store#EncryptedMessage|get#PepItems|publish#PepItem|retract#PepItem|configure#PepNode)"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="XmppClientServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.chat\.XmppServices\.(delete#PepNode|get#BlockedJids|block#Jids|unblock#Jids|enable#Push|disable#Push|create#UploadSlot|attach#Upload|get#AttachmentUrls|get#IceServers)"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="XmppClientServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.chat\.XmppServices\.(get#RemoteRoom|store#RosterItem|remove#RosterItem|note#RosterSubscription)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="XmppClientServicesALL" userGroupId="ALL_USERS" artifactGroupId="XmppClientServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 </entity-facade-xml>

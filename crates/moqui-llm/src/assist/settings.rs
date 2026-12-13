@@ -92,15 +92,20 @@ pub(super) fn read(caller: &Caller, params: &Params) -> Answer {
     answer(caller, &chosen, &withheld)
 }
 
-/// `POST settings`: `kind` (`tool`, `permission` or `authz`), `id` or `ids` (a list, or JSON text of one), `on`
-/// (true removes the user's rows, false adds them), `surface` and `agentId` as for the read. Answers the lists as the
-/// read does. Two changes at once both hold: a row another call made meanwhile is taken as made.
+/// `POST settings`: `kind` (`tool`, `permission` or `authz`; `name` is [`change_name`]), `id` or `ids` (a list, or JSON
+/// text of one), `on` (true removes the user's rows, false adds them), `surface` and `agentId` as for the read. Answers
+/// the lists as the read does. Two changes at once both hold: a row another call made meanwhile is taken as made.
 pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
+    match params.text("kind").as_deref() {
+        Some("name") => return change_name(caller, params),
+        Some("turns") => return change_turns(caller, params),
+        _ => {}
+    }
     let kind = params
         .text("kind")
         .as_deref()
         .and_then(Kind::parse)
-        .ok_or_else(|| DrawerError::invalid("kind is tool, permission or authz"))?;
+        .ok_or_else(|| DrawerError::invalid("kind is tool, permission, authz, name or turns"))?;
     let on = params
         .flag("on")
         .ok_or_else(|| DrawerError::invalid("on (true or false) is required"))?;
@@ -132,6 +137,34 @@ pub(super) fn change(caller: &Caller, params: &Params) -> Answer {
     }
     let withheld = withhold::load_withheld(&caller.user_id)?;
     answer(caller, &chosen, &withheld)
+}
+
+/// `POST settings` with `kind` `name`: `value` is the user's name for Assist ([`crate::name::clean`]; 400 with the reason
+/// when it is not one), and empty clears it. Answers as the read does.
+fn change_name(caller: &Caller, params: &Params) -> Answer {
+    let name = params
+        .text("value")
+        .map(|value| crate::name::clean(&value))
+        .transpose()
+        .map_err(DrawerError::invalid)?;
+    moqui_core::user::set_preference(crate::name::PREFERENCE, name.as_deref())
+        .map_err(|error| DrawerError::invalid(error.to_string()))?;
+    read(caller, params)
+}
+
+/// `POST settings` with `kind` `turns`: `value` is the user's Turns allowed ([`crate::turns::clean`]: a whole number
+/// above 0, at most `limits@user-max-steps`; 400 with the reason otherwise), and empty goes back to the agent's. Answers
+/// as the read does.
+fn change_turns(caller: &Caller, params: &Params) -> Answer {
+    let llm = crate::facade(&caller.factory);
+    let turns = crate::turns::clean(&params.text("value").unwrap_or_default(), &llm.conf().limits)
+        .map_err(DrawerError::invalid)?;
+    moqui_core::user::set_preference(
+        crate::turns::PREFERENCE,
+        turns.map(|turns| turns.to_string()).as_deref(),
+    )
+    .map_err(|error| DrawerError::invalid(error.to_string()))?;
+    read(caller, params)
 }
 
 /// Add (off) or remove (on) the caller's rows of `kind` for `ids`, in one transaction.
@@ -403,6 +436,18 @@ fn answer(caller: &Caller, chosen: &Chosen, withheld: &Withheld) -> Answer {
         "general": {
             "memory": {"preference": crate::memory::preference(&caller.user_id, llm.conf().assist.memory_default)},
             "canvasExternal": super::read::canvas_external(&caller.user_id),
+            // the user's name for Assist (null when none) and the name without one
+            "name": {"value": crate::name::user_name(&caller.user_id), "default": crate::name::DEFAULT_NAME},
+            // the user's Turns allowed (null when none), the chosen agent's own, the choices and the most allowed (0 none)
+            "turns": {
+                "value": crate::turns::user_turns(&caller.user_id, &llm.conf().limits),
+                "default": chosen.agent.as_ref().and_then(|agent| agent.max_steps).unwrap_or(llm.conf().limits.max_steps),
+                "choices": crate::turns::CHOICES
+                    .iter()
+                    .filter(|turns| llm.conf().limits.user_max_steps == 0 || **turns <= llm.conf().limits.user_max_steps)
+                    .collect::<Vec<_>>(),
+                "ceiling": llm.conf().limits.user_max_steps,
+            },
             "surfaces": surfaces,
         },
         "off": {"tools": off(&tools), "permissions": off(&permissions), "authorizations": off(&authorizations)},

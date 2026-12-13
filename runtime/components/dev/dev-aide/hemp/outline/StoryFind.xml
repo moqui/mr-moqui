@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Story find" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Requirements › Process Story › Find (plans/Dev-HEMP.md §5, H18): a component's stories as the tree of
+        summary and detailed stories, to any depth and across components, and a new story or time flow.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml"/>
+    <link type="code" file="src/hemp/read/mod.rs"/>
+    <link type="code" file="src/hemp/story.rs"/>
+    <section id="s3jtz" title="Head">
+        <element id="ewx7b" kind="field" label="Component">
+            <shows>the component whose stories are listed, the site component first</shows>
+            <interaction>another component picked and Show clicked</interaction>
+            <response>that component's tree of stories</response>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+        </element>
+        <element id="e89ji" kind="form" label="New story">
+            <interaction>a title, an optional file name, story or time flow, and a description recorded, and Create
+                clicked</interaction>
+            <response>the new story opens in Edit</response>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#createStory:any"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
+            <link type="target" ref="outline/StoryEditor"/>
+            <field id="fu5nh" label="Title"><description>the story's title; a detailed story's is its high-level
+                activity's sentence</description></field>
+            <field id="fa8yv" label="Kind"><description>a story, or a time flow of activities by period</description></field>
+        </element>
+    </section>
+    <section id="s0rqe" title="Tree">
+        <element id="e1flk" kind="table" label="Stories">
+            <shows>each summary story, and under it the detailed stories its high-level activities name, indented by
+                depth, with the activity that reached each, its component and kind; one upstream, not there, in a component
+                not loaded, shown above already or in a loop marked</shows>
+            <interaction>a story's title, View or Text clicked</interaction>
+            <response>the story opens in Edit, in View, or its file in the Workspace</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Find.xml#StoryTree"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="target" ref="outline/StoryEditor"/>
+            <link type="target" ref="outline/StoryView"/>
+        </element>
+    </section>
+</screen-outline>

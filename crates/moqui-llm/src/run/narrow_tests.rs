@@ -478,6 +478,7 @@ fn a_run_started_from_a_narrowed_session_is_narrowed_on_any_surface() {
     let origin = |run_id: Option<String>| {
         bed.ctx
             .set_agent_origin(run_id.map(|run_id| moqui_core::context::AgentOrigin {
+                mesh_session: None,
                 floor_scope: None,
                 agent_id: "assist".to_string(),
                 run_id: Some(run_id),
@@ -764,7 +765,7 @@ fn a_step_does_not_fold_in_input_whose_run_was_narrowed_after_it_loaded() {
 
 /// A run started under a narrow credential (an `ai` app password on A2A or MCP) keeps the credential's scope in its
 /// steps: its tool calls are refused a sealed permission the user holds, and keep the scope's own
-/// (plans/Sealed-Secrets.md §3.6 "Credential scope"); a run started by a full sign-in is not narrowed by it.
+/// (plans/archive/Sealed-Secrets.md §3.6 "Credential scope"); a run started by a full sign-in is not narrowed by it.
 #[test]
 fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
     let bed = bed("scope", "", "");
@@ -780,6 +781,7 @@ fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
     assert_eq!(full, ["conf=true gateway=true"], "a run of a full sign-in");
     // the request's sign-in by an app password taken for `ai`: its floor, as the origin of carried work sets it
     bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        mesh_session: None,
         agent_id: String::new(),
         run_id: None,
         withheld: None,

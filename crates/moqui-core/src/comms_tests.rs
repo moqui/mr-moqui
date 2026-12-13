@@ -37,3 +37,32 @@ fn the_xmpp_domain_is_the_servers_only_while_its_switch_is_on() {
     assert_eq!(xmpp_domain_by(&conf("", "chat.example.com")), None);
     assert_eq!(xmpp_domain_by(&conf("true", " ")), None);
 }
+
+/// A stand-in link that answers every request with its own name.
+struct Named(&'static str);
+
+impl super::XmppLink for Named {
+    fn send(&self, _stanza_xml: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn request(&self, _iq_xml: &str, _timeout: std::time::Duration) -> Result<String, String> {
+        Ok(self.0.to_string())
+    }
+}
+
+/// The link is the last node's that installed it: an older node's removal leaves a newer one's in place.
+#[test]
+fn an_older_nodes_removal_leaves_the_newer_link() {
+    use std::sync::Arc;
+    use std::time::Duration;
+    let old: Arc<dyn super::XmppLink> = Arc::new(Named("old"));
+    let new: Arc<dyn super::XmppLink> = Arc::new(Named("new"));
+    super::install_xmpp_link(Arc::clone(&old));
+    super::install_xmpp_link(Arc::clone(&new));
+    super::remove_xmpp_link(&old);
+    let answer = super::xmpp_link().map(|link| link.request("", Duration::ZERO));
+    assert_eq!(answer, Some(Ok("new".to_string())));
+    super::remove_xmpp_link(&new);
+    assert!(super::xmpp_link().is_none());
+}

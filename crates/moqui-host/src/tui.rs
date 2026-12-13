@@ -22,15 +22,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
-use moqui_core::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 use moqui_tui::{
     counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkError, MenuItem, Messages, Push,
-    PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo, Subscription,
-    TransitionOutcome, ValidationError,
+    PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo, ShellKey,
+    Subscription, TransitionOutcome, ValidationError,
 };
 
 /// Redirects a level or a fragment follows before it gives up: a transition answers its screen with one.
@@ -519,7 +519,7 @@ impl InProcess {
             .map_err(link_error)?;
         match rx.recv() {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(err)) => Err(LinkError::Remote(err.message().to_string())),
+            Ok(Err(err)) => Err(LinkError::Remote(client_text(err.message()))),
             Err(_) => Err(LinkError::Remote("request worker dropped the result".into())),
         }
     }
@@ -1010,11 +1010,17 @@ pub(crate) fn page_path_header(path: &str) -> String {
     out
 }
 
+/// A failed request as the client shows it: the message without a script's stack and source lines
+/// ([`client_text`]), as a web answer has it. Those go to the log.
 fn link_error(err: Error) -> LinkError {
     if err.kind() == ErrorKind::AuthenticationRequired {
         return LinkError::Auth("Authentication required".into());
     }
-    LinkError::Remote(err.to_string())
+    let shown = client_text(err.message());
+    if shown != err.message() {
+        tracing::warn!("Terminal request failed: {}", err.diagnostic());
+    }
+    LinkError::Remote(shown)
 }
 
 fn value_map(fields: &BTreeMap<String, String>) -> BTreeMap<String, Value> {
@@ -1039,6 +1045,12 @@ fn check_status(output: &RenderOutput) -> Result<(), LinkError> {
     Ok(())
 }
 
+/// A redirect's path as the terminal opens it: the browser shell's address of a screen (`/qapps/...`, which a record
+/// link's resolver answers) is the screen itself under `/apps`, as it is for the terminal's links.
+fn redirect_path(location: &str) -> String {
+    moqui_tui::terminal_url(&local_path(location))
+}
+
 /// Where a level's request went on to: a transition's redirect, as a 3xx or as the JSON a `tui` request gets, with the
 /// messages the transition left (`runJob`'s, a save's), which only the JSON form carries.
 struct Redirect {
@@ -1049,7 +1061,7 @@ struct Redirect {
 
 fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
     if (300..400).contains(&output.status) {
-        let Some(location) = output.header("Location").map(local_path) else {
+        let Some(location) = output.header("Location").map(redirect_path) else {
             return Err(LinkError::Remote(format!("HTTP {} with no Location", output.status)));
         };
         let (bare, query) = split_query(&location);
@@ -1079,7 +1091,7 @@ fn redirect_of(output: &RenderOutput) -> Result<Option<Redirect>, LinkError> {
         );
         return Err(LinkError::Remote(errors.join("; ")));
     }
-    let location = local_path(&outcome.screen_url);
+    let location = redirect_path(&outcome.screen_url);
     let (bare, query) = split_query(&location);
     let mut parameters = outcome.parameters;
     parameters.extend(query.map(query_parameters).unwrap_or_default());
@@ -1169,14 +1181,19 @@ fn outcome_from(output: &RenderOutput) -> Result<TransitionOutcome, LinkError> {
     Ok(outcome)
 }
 
+/// The messages of a transition's answer, each once: `send_json_redirect` writes them with their types in `messageInfos`
+/// and `send_json_response` adds them joined as `messages`, so `messages` counts only when there is no `messageInfos`
+/// (BOSS ACC-UI-028). The errors are not in `messageInfos` and come from `errors`.
 fn outcome_of(value: &serde_json::Value) -> TransitionOutcome {
     let mut messages = Messages::default();
+    let mut typed = false;
     if let Some(list) = value.get("messageInfos").and_then(serde_json::Value::as_array) {
         for item in list {
             let text = json_field(item, "message");
             if text.is_empty() {
                 continue;
             }
+            typed = true;
             if is_error_type(&json_field(item, "type")) {
                 messages.errors.push(text);
             } else {
@@ -1185,6 +1202,9 @@ fn outcome_of(value: &serde_json::Value) -> TransitionOutcome {
         }
     }
     for (key, errors) in [("messages", false), ("errors", true)] {
+        if typed && !errors {
+            continue;
+        }
         match value.get(key) {
             Some(serde_json::Value::String(text)) if !text.is_empty() => {
                 if errors {
@@ -1416,6 +1436,10 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     for app in list(data.get("apps")) {
         let title = json_field(&app, "title");
         let path = json_field(&app, "path");
+        // the app's name, as the browser matches it to the current app; else the last name of its path (`/qapps/<name>`)
+        let name = Some(json_field(&app, "name"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
         if !path.is_empty() {
             shell.apps.push(MenuItem {
                 title: if title.is_empty() {
@@ -1428,21 +1452,45 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             });
         }
         let providers = app.get("providers");
+        // the go-to chords of the app's keymaps (`g o`); its other keys are the browser's alone
+        for keymap in list(providers.and_then(|providers| providers.get("keymaps"))) {
+            let scope = json_field(&keymap, "scope");
+            for key in list(keymap.get("keys")) {
+                let Some(chord) = ShellKey::chord_key(&json_field(&key, "keys")) else {
+                    continue;
+                };
+                let url = json_field(&key, "url");
+                let action = json_field(&key, "action");
+                if url.is_empty() && action.is_empty() {
+                    continue;
+                }
+                shell.keymap.push(ShellKey {
+                    key: chord,
+                    label: json_field(&key, "label"),
+                    url,
+                    action,
+                    app: name.clone(),
+                    scope: scope.clone(),
+                });
+            }
+        }
         for (key, out) in [
             ("quickCreate", &mut shell.quick_create),
             ("paletteActions", &mut shell.actions),
         ] {
             for item in list(providers.and_then(|providers| providers.get(key))) {
                 let url = json_field(&item, "url");
-                // ShellAction carries no record context, so a record-required creation has no usable form here.
-                let needs_record = item.get("requiresRecord").and_then(serde_json::Value::as_bool) == Some(true);
-                if url.is_empty() || (key == "quickCreate" && needs_record) {
+                if url.is_empty() {
                     continue;
                 }
+                // a kind that needs a record is offered while the screen shown has one (its context), which it is sent
+                let requires_record = key == "quickCreate"
+                    && item.get("requiresRecord").and_then(serde_json::Value::as_bool) == Some(true);
                 out.push(ShellAction {
                     label: json_field(&item, "label"),
                     url,
                     app: title.clone(),
+                    requires_record,
                 });
             }
         }

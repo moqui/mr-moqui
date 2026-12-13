@@ -101,6 +101,8 @@ along with this software (see the LICENSE.md file). If not, see
             If sendNow=true (default) will attempt to send it immediately (though asynchronously),
             otherwise the message will be picked up the next time the send#ProducedSystemMessages service runs.</description>
         <implements service="org.moqui.impl.SystemMessageServices.produce#AckSystemMessage"/>
+        <!-- declared, as an undeclared in-parameter is dropped before the actions run -->
+        <in-parameters><parameter name="sendNow" type="Boolean" default="true"/></in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.service.message.SystemMessage" value-field="origMessage"/>
             <if condition="!systemMessageRemoteId"><set field="systemMessageRemoteId" from="origMessage.get('systemMessageRemoteId')"/></if>
@@ -124,10 +126,9 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{systemMessageId, systemMessageRemoteId}"/>
             <set field="systemMessageId" from="produceOut.systemMessageId"/>
 
-            <if condition="sendNow">
-                <service-call name="org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage" async="true"
-                        in-map="{systemMessageId}"/>
-            </if>
+            <!-- once the ack row commits: the producer wrote it in this transaction, which a worker would not see yet -->
+            <if condition="sendNow"><script>ec.service.special().name('org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage')
+                    .parameter('systemMessageId', systemMessageId).registerOnCommit()</script></if>
         </actions>
     </service>
 

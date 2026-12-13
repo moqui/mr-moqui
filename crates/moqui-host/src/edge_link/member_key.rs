@@ -12,13 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A pool member's own key (plans/Edge-Node2.md §4.11). The members of a local cluster share the pairing's key, from
+//! A pool member's own key (plans/archive/Edge-Node2.md §4.11). The members of a local cluster share the pairing's key, from
 //! the `.env` they share, which says only which pairing a link is for. Each member also has an Ed25519 key of its own,
 //! which its Hello proves it holds by signing the TLS connection's exporter value; the edge node pins the key for the
 //! member's instance id on its first link, so a node with the shared key alone (a stolen `.env`, a staging copy) cannot
 //! take a member's id.
 //!
-//! The key is a bootstrap secret of this instance's own `seal.json` (`edge-member-key`, plans/Sealed-Secrets.md §3.1,
+//! The key is a bootstrap secret of this instance's own `seal.json` (`edge-member-key`, plans/archive/Sealed-Secrets.md §3.1,
 //! S4), for the reason `runtime/db/instance_id` is beside it: it is this instance's. Not in `.env`, which every member
 //! and a standby share; not in the database, which a standby restores from a backup. A standby with a key of its own is
 //! then a new node to the edge node, which a takeover's notice and hold are for. A `runtime/db/edge_member_key` file an
@@ -151,14 +151,14 @@ impl MemberKey {
                 // seal.json holds another key: the file stays for an operator to look at, the seal's key is used
                 tracing::error!(
                     "Edge link: {} holds another key than seal.json's edge-member-key: the seal's is used and the file \
-                     is kept (plans/Sealed-Secrets.md S4)",
+                     is kept (plans/archive/Sealed-Secrets.md S4)",
                     file.display()
                 );
                 return Ok(key);
             }
             match std::fs::remove_file(file) {
                 Ok(()) => tracing::warn!(
-                    "Edge link: moved this member's key from {} into seal.json (plans/Sealed-Secrets.md S4)",
+                    "Edge link: moved this member's key from {} into seal.json (plans/archive/Sealed-Secrets.md S4)",
                     file.display()
                 ),
                 Err(err) => tracing::error!("Could not remove {}: {err}", file.display()),

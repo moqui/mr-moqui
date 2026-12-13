@@ -17,13 +17,15 @@ default = ["maximal", "devtools"]
 # Dev package: Lite with git hosting, the SSH server and the dev tools. Commented out: the release build (Maximal
 # with the dev tools) is the default now; likely to be removed.
 # dev = ["lite", "git", "ssh", "devtools"]
-# Lite package (`./moq build --lite`): the web server on embedded Postgres, PDF, outbound mail, the terminal client, and
-# gRPC (the cluster's transport, and the OTLP receiver when it is turned on).
-lite = ["axum", "embedded-postgres", "pdf", "smtp", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite"]
+# Lite package (`./moq build --lite`): the web server on embedded Postgres, PDF, outbound mail, images with HEIC (D23
+# of plans/archive/Media.md), the terminal client, and gRPC (the cluster's transport, and the OTLP receiver when it is turned
+# on).
+lite = ["axum", "embedded-postgres", "pdf", "smtp", "image", "heic", "tui", "llm", "code", "test-client", "telemetry", "web-push", "backup-s3", "grpc", "vault", "manage", "sqlite", "lan"]
 # Enterprise package (`./moq build --enterprise`): everything, with the databases external.
-enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite"]
-# Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded.
-maximal = ["enterprise", "embedded-postgres"]
+enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "heic", "xlsx", "ssh", "sso", "print", "inbound-smtp", "tui", "llm", "code", "test-client", "telemetry", "grpc", "web-push", "backup-s3", "rtc", "sip", "channels", "xmpp", "edge", "vault", "instances", "manage", "overture", "sqlite", "lan", "presenter", "ml", "media"]
+# Maximal package (`./moq build`, the default, and the debug build), with devtools: everything, Postgres embedded, and
+# the iMessage adapter (imessage).
+maximal = ["enterprise", "embedded-postgres", "imessage"]
 
 # How much of the runtime is built into the binary (crates/moqui-embedded, `./moq build --embed <level>`): with
 # neither, the framework level (framework, tools, a webroot stub and the confs); embed-production adds the whole webroot
@@ -56,7 +58,8 @@ axum = [
     "dep:instant-acme",
 ]
 pdf = ["dep:tokio-tungstenite", "dep:futures-util"]
-# The script engine's inline-cache counters in js_speed's section reports (plans/Profiling3.md M6). A measuring build.
+# The script engine's inline-cache counters in js_speed's section reports (plans/archive/Profiling3.md M6).
+# A measuring build.
 ic-stats = ["moqui-core/ic-stats"]
 # SSH and SFTP: the SFTP client of moqui_core::sftp, the built-in SSH server (SFTP, admin shell, git over SSH), and
 # the SSH cluster channel.
@@ -79,6 +82,8 @@ imap = ["smtp", "moqui-mail/imap"]
 git = ["dep:moqui-git", "moqui-devkit/git"]
 # Framework features, forwarded to moqui-core.
 image = ["moqui-core/image"]
+# HEIC and HEIF photos read by the image module (plans/archive/Media.md §2.1), in every package.
+heic = ["image", "moqui-core/heic"]
 # Web Push to subscribed browsers (the PWA), in every package.
 web-push = ["moqui-core/web-push"]
 # The encrypted S3 mirror of the embedded database backup, in every package.
@@ -96,22 +101,41 @@ code = ["dep:moqui-code"]
 # Calls (crates/moqui-rtc, plans/archive/Comms-Framework.md §6): the media socket and its SFU (src/rtc/), and the call signaling
 # on /notws (src/notws/rtc.rs). The media socket starts only when media-server@enabled is true. In Maximal, Enterprise
 # and Debug; not Lite. tungstenite is the voice agent's bridge to its speech worker (src/rtc/agent.rs).
-rtc = ["axum", "dep:moqui-rtc", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
-# Local speech to text for call captions (Whisper on candle, plans/archive/Comms-Framework.md §6.4): not built yet, off in every
-# package; src/speech_local.rs answers notBuiltIn. Captions go through the moqui-llm endpoint meanwhile.
-speech-local = []
+rtc = ["axum", "dep:moqui-rtc", "dep:moqui-audio", "dep:turn-client-proto", "dep:if-addrs", "dep:tungstenite"]
+# The Assist presenter (plans/archive/Assist-Presenter.md): `moqui browser-worker` (src/browser_worker/), which runs a
+# Chromium per presenter session behind its own filtering proxy, and the node's side (src/presenter/): the workers it
+# dials, the sessions, the browser tool's provider. In Maximal and Enterprise; not Lite.
+presenter = ["rtc", "llm", "pdf", "dep:url"]
+# The built-in machine learning engine (plans/archive/Machine-Learning.md §2.1, §2.2, D18): models on the llm-facade's
+# local endpoint (embeddings, classification, speech, chat) answered by moqui-ml in the helper process moqui-ml-helper
+# (plans/archive/ML-Helper.md H1, H-4), which moqui-llm supervises; this binary links no candle or Burn. In Maximal,
+# Enterprise and Debug; not Lite.
+ml = ["llm", "moqui-llm/ml"]
+# Media jobs (plans/archive/Media.md §2.3, docs/interfaces/Media-Helper.md): src/media/, a pool of media helpers
+# (`moqui-gpl-helper media`, which links FFmpeg: a separate GPL-3.0 program, never linked here) over moqui-helper's
+# supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
+# sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
+# services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
+media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.
-sip = ["rtc", "dep:moqui-sip"]
+sip = ["rtc", "dep:moqui-sip", "dep:str0m", "dep:moqui-xmpp"]
 # Business messaging channels (crates/moqui-channels, plans/archive/Comms-Framework.md §4.3, docs/interfaces/SMS.md): the SMS chat
-# bridge adapters, one for each provider (Telnyx's is sms). The /channels/ routes (src/channels.rs) are in every build with axum and answer only when
-# channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not Lite.
-channels = ["dep:moqui-channels"]
+# bridge adapters, one for each provider (Telnyx's is sms), GroupMe, and mesh radios (moqui-channels' mesh feature,
+# plans/archive/Chat-Mesh.md §4.3). The /channels/ routes (src/channels.rs) are in every build with axum and answer only
+# when channels@webhooks-enabled is true; without this feature no adapter answers them. In Maximal and Enterprise; not
+# Lite.
+channels = ["dep:moqui-channels", "moqui-channels/mesh", "moqui-channels/jmp-client"]
+# The iMessage adapter (moqui-channels' imessage feature, src/bluebubbles; plans/archive/Comms-Messaging2.md §5,
+# docs/interfaces/iMessage.md): BlueBubbles Server on the user's Mac. In Maximal only (not Enterprise or Lite) until it
+# is checked with a Mac.
+imessage = ["channels", "moqui-channels/imessage"]
 # XMPP for local users (crates/moqui-xmpp, plans/archive/Comms-Framework.md §4.3 C3a, docs/interfaces/XMPP.md): the listeners
 # (src/xmpp/), /xmpp-websocket and /xmpp-upload/ on the HTTP listener. It starts only when xmpp-server@enabled is true, for
-# xmpp-server@domain. In Maximal, Enterprise and Debug; not Lite.
-xmpp = ["axum", "dep:moqui-xmpp"]
+# xmpp-server@domain. Federation (C3b, plans/archive/JMP-Chat.md §4.2) with xmpp-server@s2s-enabled: hickory for remote servers' SRV
+# records, the public roots for their certificates. In Maximal, Enterprise and Debug; not Lite.
+xmpp = ["axum", "dep:moqui-xmpp", "dep:webpki-roots", "dep:hickory-resolver"]
 telemetry = ["moqui-core/telemetry"]
 # gRPC (tonic) on HTTP/2: the cluster's transport (src/cluster_grpc/, plans/archive/Cluster.md), with the generated
 # clients and servers of our own .proto files, and the OTLP/gRPC receiver, opened only when
@@ -128,6 +152,10 @@ grpc = [
     "hyper/client",
     "hyper-util/service",
 ]
+# The LAN path (plans/archive/Chat-Mesh.md §4.8, src/lan/): the link key's certificate for the apps' ALPN moqui-lan/1 on
+# the HTTPS listener, the pin and local addresses of /qapps/clientConfig, and the `_moqui._tcp` DNS-SD responder
+# (client-lan@discovery, dev by default). In Lite, Maximal and Enterprise.
+lan = ["axum", "dep:if-addrs", "dep:mdns-sd"]
 # The edge link (plans/archive/Edge-Node.md §5.1, src/edge_link/): the local node's dialer when edge/node@url is set, and on an
 # edge node (instance@node-role front_edge) the ALPN moqui-edge/1 hand-off on the HTTPS listener; gRPC both ways on HTTP/2. In Maximal
 # and Enterprise, whose graph already has all of it (§5.6); not Lite.
@@ -160,7 +188,7 @@ test-client = ["dep:tungstenite", "dep:webpki-roots", "dep:regex", "dep:getrando
 # The workspace entry has default features off (moqui-browser). The host always has HTTP and the cluster
 # certificate; the other core features follow the host's own.
 moqui-core = { workspace = true, features = ["http", "cluster-tls"] }
-moqui-lib = { workspace = true, features = ["http"] }
+moqui-lib = { workspace = true, features = ["http", "pin"] }
 moqui-llm = { workspace = true, optional = true }
 moqui-code = { workspace = true, optional = true }
 moqui-git = { workspace = true, optional = true }
@@ -177,17 +205,38 @@ moqui-calc = { workspace = true, optional = true }
 moqui-maps = { workspace = true, optional = true }
 # Calls: the SFU on str0m (crates/moqui-rtc), under the rtc feature.
 moqui-rtc = { workspace = true, optional = true }
+# The shared audio (crates/moqui-audio): the caption chunks' WAV (src/rtc/captions.rs) and voicemail's and the
+# prompts' WAV and Ogg Opus (src/sip/), under the rtc feature.
+moqui-audio = { workspace = true, optional = true }
 # The edge wizard's TURN check, a browser's allocation on the edge node's TURN (src/rtc/turn_probe.rs), under rtc: sans-IO,
 # on the stun-proto and turn-types that turn-server-proto already brings.
 turn-client-proto = { workspace = true, optional = true }
-# The host's interface addresses for the TURN server's XMPP rule (SEC-COM-18); already in the graph through rsipstack.
+# The host's interface addresses for the TURN server's XMPP rule (SEC-COM-18) and the local addresses the LAN path
+# announces (src/lan); already in the graph through rsipstack.
 if-addrs = { workspace = true, optional = true }
+# The `_moqui._tcp` DNS-SD responder of the LAN path (src/lan/advertise.rs), under the lan feature.
+mdns-sd = { workspace = true, optional = true }
 # Phone calls: the SIP user agent and B2BUA (crates/moqui-sip), under the sip feature.
 moqui-sip = { workspace = true, optional = true }
+# A Jingle leg's media (src/sip/jingle_media.rs, plans/archive/JMP-Chat.md J5): str0m as a full ICE agent with DTLS-SRTP, as
+# moqui-rtc and moqui-sip have it already.
+str0m = { workspace = true, optional = true }
+# The media helper's protocol (crates/moqui-media) and the helper supervisor (crates/moqui-helper), under the media
+# feature.
+moqui-media = { workspace = true, optional = true, features = ["helper-proto"] }
+moqui-helper = { workspace = true, optional = true, features = ["process"] }
+# A media helper's resident memory (src/media/memory.rs), under the media feature: that process alone is refreshed.
+sysinfo = { workspace = true, optional = true }
+# The names under a composed recording's tiles and the cards of its gaps (src/media/cards.rs), under the media feature:
+# text drawn with ab_glyph from the Atkinson Hyperlegible Next TTF in src/media/fonts, a user's avatar decoded by image.
+ab_glyph = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 # Business messaging channels: the SMS adapter (crates/moqui-channels), under the channels feature.
 moqui-channels = { workspace = true, optional = true }
 # XMPP for local users (crates/moqui-xmpp), under the xmpp feature.
 moqui-xmpp = { workspace = true, optional = true }
+# XMPP federation (C3b, plans/archive/JMP-Chat.md §4.2): the SRV records of remote servers, under the xmpp feature.
+hickory-resolver = { workspace = true, optional = true }
 # The DAV server, the VCard and ICalendar tools and elFinder (crates/moqui-dav), in every build; /dav/ and SFTP serve it.
 moqui-dav = { workspace = true }
 # Vaults (crates/moqui-vault-server) under the vault feature, managed instances (crates/moqui-instance) under the
@@ -221,16 +270,16 @@ vt100 = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 # Log line and log entry timestamps (crates/moqui-host/src/logging.rs). Already in the graph under moqui-lib.
 jiff = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rcgen = { workspace = true }
-# The ACME client of System › Certificates (src/acme, plans/Edge-Node2.md §4.8), with the HTTPS listener (axum).
+# The ACME client of System › Certificates (src/acme, plans/archive/Edge-Node2.md §4.8), with the HTTPS listener (axum).
 instant-acme = { workspace = true, optional = true }
 sha2 = { workspace = true }
-# Passphrases and shares on the operator socket and in `moqui operator` (src/operator, plans/Sealed-Secrets.md §3.3).
+# Passphrases and shares on the operator socket and in `moqui operator` (src/operator, plans/archive/Sealed-Secrets.md §3.3).
 zeroize = { workspace = true }
-# A pool member's own key, which signs its edge link Hello (src/edge_link/member_key.rs, plans/Edge-Node2.md §4.11):
+# A pool member's own key, which signs its edge link Hello (src/edge_link/member_key.rs, plans/archive/Edge-Node2.md §4.11):
 # the crypto rustls already links.
 aws-lc-rs = { workspace = true }
 socket2 = { workspace = true, features = ["all"] }
@@ -247,7 +296,8 @@ axum = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true }
 tonic-prost = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
-# The public key of a presented certificate (src/tls_pin.rs). Already in the graph under rustls.
+# The public key of a presented certificate (the TLS tests; the pin itself is moqui-lib's tls_pin). Already in the graph
+# under rustls.
 webpki = { workspace = true }
 opentelemetry-proto = { workspace = true, optional = true }
 tower = { workspace = true, optional = true }
@@ -262,7 +312,7 @@ huskarl = { workspace = true, optional = true }
 http = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true, optional = true }
-p256 = { workspace = true, optional = true }
+p256 = { workspace = true, optional = true, features = ["ecdsa", "pkcs8", "pem", "std"] }
 reqwest = { workspace = true }
 # A page problem that allowProblems ignores, in moqui test-client, and a wait#TerminalSession pattern under devtools:
 # already in the graph through moqui-tui.
@@ -274,7 +324,7 @@ ipp = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # setsid and dup2 for `moqui serve`. Already in the graph (MIT OR Apache-2.0).
-libc = "0.2"
+libc = { workspace = true }
 # The browser terminal's host sessions (src/term/exec.rs, plans/archive/Terminal-Fancy.md §7.2): a pseudo-terminal, its
 # window size, and the session leader of `moqui term-exec`. A workspace dependency already; these features add no crate.
 rustix = { workspace = true, features = ["pty", "process", "termios", "fs"] }
@@ -318,6 +368,12 @@ example = { workspace = true }
 calamine = { workspace = true }
 image = { workspace = true }
 tungstenite = { workspace = true }
+# The apps' client (crates/moqui-client): its LAN path to a server whose public name cannot be reached, in
+# tests/it/lan_reach.rs; its mesh radio's outbox, on fake radios, in tests/it/mesh_outbox.rs.
+moqui-client = { workspace = true, features = ["mesh"] }
+moqui-mesh = { workspace = true, features = ["fake"] }
+# The fake media helper of the media module's tests (src/media/tests.rs).
+moqui-media = { workspace = true, features = ["fake"] }
 # A browser editor's Yjs document in tests/it/collab.rs.
 yrs = { workspace = true }
 

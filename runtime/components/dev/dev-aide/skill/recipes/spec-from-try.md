@@ -10,6 +10,10 @@ surfaces: [drawer]
 aliases: [spec, test, try, checkData]
 risk: reversible
 ---
+From a High Level Test Scenario, `artifact` trace its step first; the feature carries the step's tag on the line
+above it (`// hemp: <component>:scenario/<Story>#<id>`), and the same change set writes the scenario's `spec` link
+with the file's tag (moqui-dev, Designs and their code).
+
 ## Steps
 1. `try_service` the service with the parameters (the user's last Try's, or ask them).
 2. Write a feature that calls it with those parameters, checks the out-parameters, and `checkData` of the rows the sim

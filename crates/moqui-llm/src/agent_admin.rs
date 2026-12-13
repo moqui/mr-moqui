@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `store#AgentDefinition` (plans/LLM-A2A-Assist2.md AS4; docs/ai/Assist.md "Agents"): an agent made or changed by an
+//! `store#AgentDefinition` (plans/archive/LLM-A2A-Assist2.md AS4; docs/ai/Assist.md "Agents"): an agent made or changed by an
 //! administrator, each field checked as the runtime reads it ([`crate::run::AgentDef::of`]), so a row the editor stores
 //! is one the runs use as written. Two fields carry authority and are checked as such: the user an agent's jobs and
 //! triggers run as and its chat member act as another account (a trigger may run as any agent's service user), so
@@ -59,10 +59,16 @@ pub(crate) const FIELDS: &[&str] = &[
     "requireSkill",
     "canvasDialects",
     "constitutionDomains",
+    "allowedWorkers",
     "exposeA2a",
     "exposeMcp",
     "a2aSkillsJson",
     "disabled",
+    "usePermissionId",
+    "sessionMaxTokens",
+    "sessionMaxCost",
+    "sessionCapMaxTokens",
+    "sessionCapMaxCost",
 ];
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
@@ -72,6 +78,54 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
 
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, Error>;
+
+/// What makes an agent read content other people wrote (plans/archive/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
+/// it is a chat member, a remote A2A agent or MCP server lets it call it, or a document trigger starts it. Such an agent
+/// may not write Vue SFC canvases, which run the code it writes as the user (the worker renderer is not built).
+///
+/// # Errors
+///
+/// A read failed.
+pub(crate) fn untrusted_sources(
+    facade: &EntityFacade,
+    agent: &moqui_core::entity::EntityValue,
+) -> Result<Vec<String>, Error> {
+    let agent_id = text_of(agent, "agentId").unwrap_or_default();
+    let flag = |field: &str| text_of(agent, field).as_deref() == Some("Y");
+    let mut sources = Vec::new();
+    if flag("exposeA2a") {
+        sources.push("it answers A2A clients".to_string());
+    }
+    if flag("exposeMcp") {
+        sources.push("it answers MCP clients".to_string());
+    }
+    if text_of(agent, "chatUserId").is_some() {
+        sources.push("it is a chat member".to_string());
+    }
+    for (entity, what) in [
+        ("moqui.agent.AgentRemoteA2a", "it delegates to remote A2A agents"),
+        ("moqui.agent.AgentMcpServer", "it calls remote MCP servers"),
+    ] {
+        let rows = facade.find(entity)?.disable_authz().list()?;
+        let names_it = rows.values().iter().any(|row| {
+            text_of(row, "allowedAgents")
+                .is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
+        });
+        if names_it {
+            sources.push(what.to_string());
+        }
+    }
+    let documents = facade
+        .find("moqui.agent.AgentTrigger")?
+        .eq("agentId", Value::string(&agent_id))
+        .eq("triggerTypeEnumId", Value::string("AgttDocument"))
+        .disable_authz()
+        .count()?;
+    if documents > 0 {
+        sources.push("a document trigger starts it".to_string());
+    }
+    Ok(sources)
+}
 
 fn add_error(text: impl Into<String>) {
     let text = text.into();
@@ -119,9 +173,19 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
     if text.is_empty() {
         return Ok(None);
     }
+    // a number as typed (3600), else as the user's locale writes it (3,600), which is how the agent form shows one
+    let localized = |text: &str| match moqui_core::l10n::parse_number(text) {
+        Some(moqui_lib::object::Value::Decimal(number)) => Some(number),
+        _ => None,
+    };
     let positive = |text: &str| {
         text.parse::<u64>()
             .ok()
+            .or_else(|| {
+                localized(text)
+                    .filter(|number| number.fract().is_zero())
+                    .and_then(|number| number.to_string().parse::<u64>().ok())
+            })
             .filter(|n| *n > 0)
             .map(|n| n.to_string())
             .ok_or_else(|| format!("{field} is a whole number above 0, not {text}"))
@@ -135,7 +199,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             let mut names = Vec::new();
             for name in list_of(text) {
                 let surface = Surface::parse(name)
-                    .ok_or_else(|| format!("{name} is not a surface: drawer, chat, a2a, mcp, job or tui"))?;
+                    .ok_or_else(|| format!("{name} is not a surface: drawer, chat, a2a, mcp, job, tui or presenter"))?;
                 if !names.contains(&surface.as_str()) {
                     names.push(surface.as_str());
                 }
@@ -173,6 +237,13 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             names.join(",")
         }
+        "allowedWorkers" => {
+            let names = list_of(text);
+            if let Some(bad) = names.iter().find(|name| !is_agent_id(name)) {
+                return Err(format!("{bad} is not an agent id"));
+            }
+            names.join(",")
+        }
         "requireSkill" => {
             let names = list_of(text);
             if let Some(bad) = names.iter().find(|name| !is_token(name)) {
@@ -180,13 +251,22 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             names.join(",")
         }
-        "maxSteps" | "maxToolCalls" | "maxTokens" | "maxRunSeconds" => positive(text)?,
-        "maxCost" => {
-            let cost: f64 = text.parse().map_err(|_| format!("maxCost is an amount, not {text}"))?;
+        "maxSteps" | "maxToolCalls" | "maxTokens" | "maxRunSeconds" | "sessionMaxTokens" | "sessionCapMaxTokens" => {
+            positive(text)?
+        }
+        "maxCost" | "sessionMaxCost" | "sessionCapMaxCost" => {
+            // as typed when it reads as is, else the locale's number as plain text
+            let plain = match text.parse::<f64>() {
+                Ok(_) => text.to_string(),
+                Err(_) => localized(text)
+                    .map(|number| number.normalize().to_string())
+                    .ok_or_else(|| format!("{field} is an amount, not {text}"))?,
+            };
+            let cost: f64 = plain.parse().map_err(|_| format!("{field} is an amount, not {text}"))?;
             if !cost.is_finite() || cost <= 0.0 {
-                return Err(format!("maxCost is an amount above 0, not {text}"));
+                return Err(format!("{field} is an amount above 0, not {text}"));
             }
-            text.to_string()
+            plain
         }
         "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" => flag(text)?,
         "startPath" => {
@@ -347,17 +427,67 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
             problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
         }
     }
+    // a presenter profile (plans/archive/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as
+    // user that is a service user whose own groups only view, since the browser is signed in as it
+    let presenter = text_of(&row, "surfaces").is_some_and(|names| list_of(&names).contains(&"presenter"));
+    if presenter {
+        match text_of(&row, "runAsUserId") {
+            None => problems.push("a presenter needs runAsUserId, the account its browser signs in as".to_string()),
+            Some(user) => {
+                if let Some(problem) = moqui_core::user::view_only_problem(&user)? {
+                    problems.push(format!("runAsUserId: {problem}"));
+                }
+            }
+        }
+        if text_of(&row, "chatUserId").is_none() {
+            problems.push("a presenter needs chatUserId, the member it joins the call as".to_string());
+        }
+        if let Some(permission) = text_of(&row, "usePermissionId") {
+            let found = facade
+                .find("moqui.security.UserPermission")?
+                .eq("userPermissionId", Value::string(&permission))
+                .count()?;
+            if found == 0 {
+                problems.push(format!("usePermissionId: there is no permission {permission}"));
+            }
+        }
+    }
+    for worker in text_of(&row, "allowedWorkers")
+        .as_deref()
+        .map(list_of)
+        .unwrap_or_default()
+    {
+        if worker == agent_id {
+            problems.push("allowedWorkers: an agent is not its own worker".to_string());
+        } else if facade
+            .find("moqui.agent.AgentDefinition")?
+            .eq("agentId", Value::string(worker))
+            .disable_authz()
+            .count()?
+            == 0
+        {
+            problems.push(format!("allowedWorkers: there is no agent {worker}"));
+        }
+    }
+    let vue_sfc = text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc"));
+    if vue_sfc {
+        let sources = untrusted_sources(facade, &row)?;
+        if !sources.is_empty() {
+            problems.push(format!(
+                "canvasDialects: an agent that reads content other people wrote ({}) may not write Vue SFC canvases, \
+                 which run the code it writes as the user; take vue-sfc out, or what it reads",
+                sources.join("; ")
+            ));
+        }
+    }
     if !problems.is_empty() {
         for problem in problems {
             add_error(problem);
         }
         return Ok(BTreeMap::new());
     }
-    if text_of(&row, "canvasDialects").is_some_and(|names| list_of(&names).contains(&"vue-sfc")) {
-        add_warning(
-            "This agent may write Vue SFC canvases, which run code it writes as the user: the worker renderer is not \
-             built, so keep it off for an agent that reads content other people wrote",
-        );
+    if vue_sfc {
+        add_warning("This agent may write Vue SFC canvases, which run code it writes as the user");
     }
     let created = existing.is_none();
     if created {

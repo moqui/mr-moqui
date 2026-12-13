@@ -258,12 +258,12 @@ fn device_memory_on_the_phone_needs_the_lock_and_ends_at_its_limit_and_on_revoca
     assert!(sealed_file.exists());
     let phone = open_vaults();
     assert_eq!(
-        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000),
+        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000, &|| Some(T0 + 60_000)),
         Restore::NeedsUnlock
     );
     lock.confirmed.store(true, Ordering::SeqCst);
     assert!(matches!(
-        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000),
+        phone.restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000, &|| Some(T0 + 60_000)),
         Restore::Opened(_)
     ));
     assert!(phone.is_open(ACCOUNT, PAGE));
@@ -277,7 +277,7 @@ fn device_memory_on_the_phone_needs_the_lock_and_ends_at_its_limit_and_on_revoca
     remembered(&server);
     server.revoked.store(true, Ordering::SeqCst);
     assert!(matches!(
-        open_vaults().restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000),
+        open_vaults().restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000, &|| Some(T0 + 60_000)),
         Restore::Ended(_)
     ));
     assert!(!sealed_file.exists());
@@ -287,7 +287,7 @@ fn device_memory_on_the_phone_needs_the_lock_and_ends_at_its_limit_and_on_revoca
     remembered(&server);
     lock.invalidated.store(true, Ordering::SeqCst);
     assert!(matches!(
-        open_vaults().restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000),
+        open_vaults().restore_at(ACCOUNT, PAGE, true, &server, T0 + 60_000, &|| Some(T0 + 60_000)),
         Restore::Ended(_)
     ));
     let _ = std::fs::remove_dir_all(&base);

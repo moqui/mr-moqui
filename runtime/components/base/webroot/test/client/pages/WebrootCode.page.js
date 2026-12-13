@@ -247,6 +247,38 @@ test("the keymaps: VS Code's bindings from CodeMirror's commands, Vim on the pag
     return editor.loadKeymap("vim").then(() => editor.loadKeymap("vscode"));
 });
 
+test("a keymap's library loads after CodeMirror, which it reads as it loads (DEVW-UI-004)", () => {
+    // a fresh page: CodeMirror not loaded yet, and a keymap whose library is not there
+    const page = globalThis.CodeMirror;
+    const loadScript = moqui.loadScript;
+    const requested = [];
+    let loaded = false;
+    editor.KEYMAP_LIBRARIES.testkeys = { url: "/libs/test/testkeys.min.js", ready: () => loaded };
+    // the bundle's `var CodeMirror` cannot be deleted from the window; unset, it is as if not loaded
+    globalThis.CodeMirror = undefined;
+    moqui.loadScript = (url) => {
+        requested.push(url);
+        if (url === "/libs/codemirror/codemirror.min.js") globalThis.CodeMirror = page;
+        else if (!globalThis.CodeMirror) return Promise.reject(new Error("load /libs/codemirror/codemirror.min.js first"));
+        else loaded = true;
+        return Promise.resolve();
+    };
+    const restore = () => {
+        globalThis.CodeMirror = page;
+        moqui.loadScript = loadScript;
+        delete editor.KEYMAP_LIBRARIES.testkeys;
+    };
+    try {
+        return editor.loadKeymap("testkeys").then(() => {
+            assert.deepEqual(requested, ["/libs/codemirror/codemirror.min.js", "/libs/test/testkeys.min.js"]);
+            assert.ok(loaded);
+        }).finally(restore);
+    } catch (error) {
+        restore();
+        throw error;
+    }
+});
+
 test("a co-edited editor takes the shared text, its undo is Yjs', and two editors on synced documents converge", () => {
     const methods = editor.components["m-code-editor"].methods;
     const { Y } = globalThis.Yjs;

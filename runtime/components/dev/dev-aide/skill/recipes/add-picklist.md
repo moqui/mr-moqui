@@ -10,6 +10,10 @@ surfaces: [drawer]
 aliases: [picklist, drop-down, enumeration, choice list]
 risk: confirm
 ---
+Before changing an entity or a form, `artifact` trace it (`{action: "trace", id: "<artifact id>"}`): the designs
+and activities it was built for. From a data statement, the change set also writes the statement's `implements` link
+with its tag before the field (moqui-dev, Designs and their code).
+
 ## Steps
 1. Ask the values when the user did not give them.
 2. `propose_edit`: in the site's entity file an `extend-entity` with an `...EnumId` field and a `one` relationship to

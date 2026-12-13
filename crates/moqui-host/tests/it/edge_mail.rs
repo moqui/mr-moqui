@@ -962,7 +962,7 @@ fn the_moqui_mta_takes_port_25_and_delivers_to_the_mx() {
     );
     assert_eq!(mx.taken.lock().unwrap().len(), 3, "nothing to the MX");
 
-    // the edge node's DKIM key is rolled under a second selector (plans/Sealed-Secrets.md §3.11): made, published in
+    // the edge node's DKIM key is rolled under a second selector (plans/archive/Sealed-Secrets.md §3.11): made, published in
     // DNS, then switched to; the switch waits for DNS to answer the new record for each domain it signs for
     const ROLL: &str = "org.moqui.mail.EmailServices.roll#DkimKey";
     let made = call(&edge, ROLL, &[("action", Value::string("next"))]);

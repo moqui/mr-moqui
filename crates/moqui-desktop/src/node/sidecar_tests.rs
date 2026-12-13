@@ -156,14 +156,39 @@ fn readiness_waits_for_health_and_gives_up_on_cancel_or_timeout() {
 }
 
 #[cfg(unix)]
-fn sh(script: &str) -> (Mutex<Child>, Option<ChildStdin>) {
+fn sh(script: &str) -> (Mutex<Child>, Option<Stdin>) {
     let mut child = Command::new("sh")
         .args(["-c", script])
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    let stdin = child.stdin.take();
+    let stdin = child.stdin.take().map(Stdin::Pipe);
     (Mutex::new(child), stdin)
+}
+
+/// The seal's socket as the node's stdin (`moqui_host::parent_seal`): shut down while the answering thread still holds
+/// a copy, the node sees its stdin end and stops.
+#[cfg(unix)]
+#[test]
+fn a_node_whose_stdin_is_the_seal_socket_stops_when_it_is_shut_down() {
+    let (app, node) = std::os::unix::net::UnixStream::pair().unwrap();
+    let answering = app.try_clone().unwrap();
+    let child = Command::new("sh")
+        .args(["-c", "cat >/dev/null"])
+        .stdin(Stdio::from(std::os::fd::OwnedFd::from(node)))
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let status = stop_child(
+        &Mutex::new(child),
+        Some(Stdin::Seal(app)),
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert!(status.success(), "{status:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(answering);
 }
 
 #[cfg(unix)]
@@ -208,6 +233,22 @@ fn events() -> (impl Fn(Event) + Send + Sync + 'static, Receiver<Event>) {
     (move |event| drop(lock(&sender).send(event)), receiver)
 }
 
+/// Start the script `fake_moqui` wrote as the sidecar on `port`, and what it tells. Another test's thread forking while
+/// the script was written holds it open for writing until that child execs, and running it then fails with ETXTBSY
+/// ("Text file busy"): a moment later it runs.
+#[cfg(unix)]
+fn start_fake(binary: &Path, port: u16) -> (Node, Receiver<Event>) {
+    for _ in 0..100 {
+        let (events, heard) = events();
+        match Node::start_binary(binary, Path::new("/runtime"), port, &[], None, events) {
+            Ok(node) => return (node, heard),
+            Err(err) if err.to_string().contains("os error 26") => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => panic!("{err}"),
+        }
+    }
+    panic!("{} stayed busy", binary.display());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() {
@@ -222,8 +263,7 @@ fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() 
             super::super::setup_secret()
         ),
     );
-    let (events, heard) = events();
-    let node = Node::start_binary(&binary, Path::new("/runtime"), address.port(), &[], events).unwrap();
+    let (node, heard) = start_fake(&binary, address.port());
     match heard.recv_timeout(Duration::from_secs(10)).unwrap() {
         Event::Started(started) => assert_eq!(started, address),
         Event::Failed(err) => panic!("failed: {err}"),
@@ -247,8 +287,7 @@ fn a_sidecar_starts_at_its_listening_line_once_ready_and_stops_with_its_stdin() 
 #[test]
 fn a_sidecar_that_ends_by_itself_fails_with_its_last_lines() {
     let (dir, binary) = fake_moqui("ends", "echo 'the runtime has no conf' >&2\nexit 3");
-    let (events, heard) = events();
-    let node = Node::start_binary(&binary, Path::new("/runtime"), 1, &[], events).unwrap();
+    let (node, heard) = start_fake(&binary, 1);
     match heard.recv_timeout(Duration::from_secs(10)).unwrap() {
         Event::Failed(err) => {
             assert!(err.contains("the runtime has no conf"), "{err}");

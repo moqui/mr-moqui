@@ -1,17 +1,17 @@
-// System › Edge Clients on a node that takes links (plans/Edge-Node2.md §4.10): its Clients, Domains, Ports and Balancing tabs,
+// System › Edge Clients on a node that takes links (plans/archive/Edge-Node2.md §4.10): its Clients, Domains, Ports and Balancing tabs,
 // and the rules of the services they call. A host name has one pairing: the first claim holds, another pairing's add
 // is refused with the generic "another node has this name", a revoked pairing gets none; a pairing's own queue cap is
 // above 0 or unset; the services refuse on a node that takes no links. Through the screen an administrator (System's
 // ADMIN) adds and removes a host name and a user without System cannot. A tunnel port goes to one active pairing,
-// never on this node's own ports. A pool's rows (plans/Edge-Node2.md §4.4, §4.5): a pairing's hold of new nodes, an
+// never on this node's own ports. A pool's rows (plans/archive/Edge-Node2.md §4.4, §4.5): a pairing's hold of new nodes, an
 // approval, a takeover cleared, a member's key forgotten and Deliver again since, each refused for a pairing that is
 // not one and on a node that takes no links, and the takeover cleared through Clients by an administrator but not by a
 // user without System. On a local node, System › Edge Node shows its own cluster and drains and resumes itself. Each
 // tab is rendered once in qvt and once in tui (their state chips are render-mode sections), with all of its checks on
-// that render; Domains shows each host's sticky cookie, and Balancing the conf's defaults. Edge cluster (plans/Edge-Node2.md
+// that render; Domains shows each host's sticky cookie, and Balancing the conf's defaults. Edge cluster (plans/archive/Edge-Node2.md
 // §4.6) lists this node's own cluster from its rows with each member's link address, one that is not https marked as
 // not used, the member holding the SIP trunk lock (none once its lease lapsed), the front node it is paired with from
-// what pairing wrote (plans/Edge-Node2.md §4.7; none without), and get#EdgeCluster refuses on a node that takes no
+// what pairing wrote (plans/archive/Edge-Node2.md §4.7; none without), and get#EdgeCluster refuses on a node that takes no
 // links. No link runs under moqui test: instance@node-role is set to front_edge around each step, the pairings
 // are rows, and no member is linked. A local node's links to each edge member (System › Edge Node, Edge cluster) need
 // a running link: their rows are get#LinkStatus's edgeMemberList, shaped in moqui-core's service::edge tests.
@@ -332,7 +332,7 @@ feature("a tunnel port goes to one active pairing, never on this node's own port
                 own: invoke("add#EdgePort", {port: httpsPort, pairedNodeId: B, tunnelKind: "xmpps"}),
                 revoked: invoke("add#EdgePort", {port: XMPP_PORT, pairedNodeId: R, tunnelKind: "xmpp"}),
                 kind: invoke("add#EdgePort", {port: XMPP_PORT, pairedNodeId: B, tunnelKind: "telnet"}),
-                // an smtp port is a front node's (plans/Edge-Node2.md §4.7): this node is none
+                // an smtp port is a front node's (plans/archive/Edge-Node2.md §4.7): this node is none
                 smtp: invoke("add#EdgePort", {port: XMPP_PORT, pairedNodeId: B, tunnelKind: "smtp"}),
                 xmpp: invoke("add#EdgePort", {port: XMPP_PORT, pairedNodeId: B, tunnelKind: "xmpp"}),
                 listB: invoke("get#EdgePorts", {pairedNodeId: B}),

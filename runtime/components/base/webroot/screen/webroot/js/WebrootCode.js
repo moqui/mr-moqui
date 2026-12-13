@@ -306,12 +306,12 @@
         return [CM.EditorView.clickAddsSelectionRange.of((event) => event.altKey), CM.keymap.of(bindings)];
     };
     // The library of keymap `name` (KEYMAP_LIBRARIES), loading it the first time: resolved when it is there, at once for
-    // a keymap that needs none.
+    // a keymap that needs none. CodeMirror's bundle loads first: a keymap's bundle reads its global as it loads.
     editor.loadKeymap = (name) => {
         const library = editor.KEYMAP_LIBRARIES[name];
         if (!library || library.ready()) return Promise.resolve();
         if (!library.loading) {
-            library.loading = moqui.loadScript(library.url, null, library.ready)
+            library.loading = editor.load().then(() => moqui.loadScript(library.url, null, library.ready))
                 .catch((error) => { library.loading = null; throw error; });
         }
         return library.loading;
@@ -843,7 +843,9 @@
                 const changes = CM.EditorView.updateListener.of((update) => {
                     if (update.docChanged) this.$emit("update:modified", update.state.doc.toString());
                 });
-                const modifiedExtensions = [look, this.editable ? [CM.history(), keys(CM), changes] : readOnly];
+                // the user's keymap and rebound keys, as an editor's; the diff view has no save of its own, so the save
+                // key only keeps the browser's from opening
+                const modifiedExtensions = [look, this.editable ? [CM.history(), keys(CM, () => true, editor.settings), changes] : readOnly];
                 if (this.unified) {
                     this.view = new CM.EditorView({
                         parent: this.$refs.host,

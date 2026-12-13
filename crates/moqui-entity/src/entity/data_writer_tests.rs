@@ -272,7 +272,7 @@ fn secret_held(pass: &str) -> EntityFacade {
     facade
 }
 
-/// An export and a snapshot hold no plaintext of an encrypted field (§4 S5, plans/Sealed-Secrets.md §3.10): a file
+/// An export and a snapshot hold no plaintext of an encrypted field (§4 S5, plans/archive/Sealed-Secrets.md §3.10): a file
 /// leaves it out; a full backup carries the `v2` text it is stored as, which loads back into the same keyring and row,
 /// and is refused, naming the field, by another keyring.
 #[test]

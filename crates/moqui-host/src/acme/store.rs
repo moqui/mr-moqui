@@ -16,8 +16,9 @@
 //! member writes from them. Each function runs in a transaction of its own with authorization off: the screen's
 //! services have checked their caller, and the rest is the order's own bookkeeping.
 //!
-//! The files of a name are `runtime/cert/<name>/fullchain.pem` and `privkey.pem`, certbot's layout, with a marker file
-//! ([`MARKER`]) that says they are this module's. A directory with no marker is another tool's (certbot itself, say):
+//! The file of a name is `runtime/cert/<name>/fullchain.pem`, certbot's layout, with a marker file ([`MARKER`]) that
+//! says it is this module's; the private key is served from its encrypted row and never written, and a `privkey.pem`
+//! an earlier build wrote is removed. A directory with no marker is another tool's (certbot itself, say):
 //! it is never written or removed here, and a name whose directory is one is refused at set up.
 
 use std::collections::{HashMap, HashSet};
@@ -449,7 +450,7 @@ pub(crate) fn foreign_dir(dir: &Path, host: &str) -> bool {
 
 /// Write `host`'s chain when it differs, by a rename so the listener never reads half a file, and hold its key in
 /// memory for the listener ([`crate::tls::hold_key`]): the key is served from its encrypted row, never written to the
-/// directory, and a `privkey.pem` an earlier build wrote there is removed (plans/Sealed-Secrets.md S4). A directory
+/// directory, and a `privkey.pem` an earlier build wrote there is removed (plans/archive/Sealed-Secrets.md S4). A directory
 /// that is another tool's is refused, and so is a host that is not a DNS name an authority issues for (`default`,
 /// `localhost`, a wildcard's file name, a path): the name is a directory of `runtime/cert`.
 pub(crate) fn write_files(dir: &Path, host: &str, chain_pem: &str, key_pem: &str) -> Result<(), Error> {
@@ -485,7 +486,7 @@ pub(crate) fn write_files(dir: &Path, host: &str, chain_pem: &str, key_pem: &str
         if std::fs::symlink_metadata(&left).is_ok() {
             std::fs::remove_file(&left).map_err(fail)?;
             tracing::warn!(
-                "Removed {}: an ACME key is served from its encrypted row now (plans/Sealed-Secrets.md S4)",
+                "Removed {}: an ACME key is served from its encrypted row now (plans/archive/Sealed-Secrets.md S4)",
                 left.display()
             );
         }

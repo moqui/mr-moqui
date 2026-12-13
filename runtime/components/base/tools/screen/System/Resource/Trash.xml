@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The root trash, dbresource://.trash: the database files and folders users deleted outside every drive
+    (org.moqui.resource.TrashServices; docs/data/Revision-Management.md, Trash). A drive's trash is in Files. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Trash" default-menu-index="10">
+
+    <transition name="restoreItem">
+        <actions>
+            <service-call name="org.moqui.resource.TrashServices.restore#Item" in-map="{trashId:trashId}" out-map="restored"/>
+            <if condition="!ec.message.hasError()">
+                <message type="success">Restored to ${restored.location}</message></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions>
+            <service-call name="org.moqui.resource.TrashServices.delete#Item" in-map="{trashId:trashId}"/>
+            <if condition="!ec.message.hasError()"><message type="success">Deleted for good</message></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="emptyTrash">
+        <actions>
+            <service-call name="org.moqui.resource.TrashServices.empty#Trash" out-map="emptied"/>
+            <if condition="!ec.message.hasError()">
+                <message type="success">Trash emptied: ${emptied.deletedCount} deleted for good</message></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <service-call name="org.moqui.resource.TrashServices.list#Items" out-map="listed"/>
+        <set field="trashDays" from="listed.trashDays"/>
+        <script><![CDATA[
+            const names = {}
+            const userName = (id) => {
+                if (!id) return ''
+                if (!(id in names)) {
+                    const account = ec.entity.find('moqui.security.UserAccount').condition('userId', id).selectField('userFullName,username').useCache(true).disableAuthz().one()
+                    names[id] = account ? (account.userFullName || account.username || id) : id
+                }
+                return names[id]
+            }
+            const when = (millis) => millis == null ? '' : ec.l10n.format(new Date(millis), 'yyyy-MM-dd HH:mm')
+            trashList = Array.from(listed.trashList || []).map((item) => Object.assign({}, item, {
+                kindText: ec.l10n.localize(item.isDirectory ? 'Folder' : 'File'),
+                trashedText: when(item.trashedDate), expiresText: when(item.expiresDate),
+                trashedByName: userName(item.trashedByUserId)}))
+        ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" style="m-muted" condition="trashDays" text="Database files and folders deleted outside a drive stay here for ${trashDays} days, then are deleted for good. Restore puts one back where it was, with its versions."/>
+        <label type="p" style="m-muted" condition="!trashDays" text="Database files and folders deleted outside a drive stay here until the trash is emptied. Restore puts one back where it was, with its versions."/>
+        <section name="TrashItems" condition="trashList.length"><widgets>
+            <container style="q-gutter-xs q-mb-sm">
+                <link url="emptyTrash" text="Empty trash" icon="sym_o_delete_forever" btn-type="danger"
+                        confirmation="Everything in the trash is deleted for good. This cannot be undone."/>
+            </container>
+            <form-list name="TrashList" list="trashList" skip-form="true">
+                <field name="name"><default-field><display/></default-field></field>
+                <field name="location"><default-field title="Was at"><display/></default-field></field>
+                <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+                <field name="size"><default-field><display format="#,##0"/></default-field></field>
+                <field name="trashedText"><default-field title="Deleted"><display/></default-field></field>
+                <field name="trashedByName"><default-field title="By"><display/></default-field></field>
+                <field name="expiresText"><default-field title="Deleted for good"><display/></default-field></field>
+                <field name="actions"><default-field title="">
+                    <link url="restoreItem" text="Restore" icon="sym_o_restore_from_trash" btn-type="default" parameter-map="{trashId:trashId}"/>
+                    <link url="deleteItem" text="Delete forever" icon="sym_o_delete_forever" btn-type="danger" parameter-map="{trashId:trashId}"
+                            confirmation="Delete ${name} for good? This cannot be undone."/>
+                </default-field></field>
+            </form-list>
+        </widgets><fail-widgets><label type="p" text="The trash is empty."/></fail-widgets></section>
+    </widgets>
+</screen>

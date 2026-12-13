@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Edge Clients › Edge cluster (plans/Edge-Node2.md §4.6, §4.10): the members of this node's own cluster, edge nodes on
+<!-- Edge Clients › Edge cluster (plans/archive/Edge-Node2.md §4.6, §4.10): the members of this node's own cluster, edge nodes on
     one database that take links (org.moqui.edge.EdgeServices.get#EdgeCluster, from their moqui.server.ClusterMember
     rows): each one live or stopped by its heartbeat, its link address (edge@link-url, where local nodes dial it), its
     heartbeat's age and its version, this node marked, and the one that registers the SIP trunks (registersTrunks: the
@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     live ones with their addresses, and the local node links to each. A live member with no usable address (none, or not
     an https URL with a host) is reached only at the address the local nodes paired with, so with more than one live
     member the page warns and names it; a single edge node needs none. Read only: edge@link-url is each member's own
-    property, set in its conf or .env. Front node (plans/Edge-Node2.md §4.7, §4.10; get#EdgeCluster frontList): the
+    property, set in its conf or .env. Front node (plans/archive/Edge-Node2.md §4.7, §4.10; get#EdgeCluster frontList): the
     front node this node is paired with, which every member dials with the shared .env, with this node's link to each
     of the front's members, its state, round trip, last connect and last error; Unpair front is on Edge Node. On a node
     with the edge set and no front pairing, one line in Members says how to pair with one; a front node dials none, so it has no such
@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         frontList = []
         hasFront = false
         front = {}
-        // a front node (the parent's frontNode) has the front set alone and dials no other node (plans/Edge-Node2.md §4.7)
+        // a front node (the parent's frontNode) has the front set alone and dials no other node (plans/archive/Edge-Node2.md §4.7)
         frontRole = frontNode === true
         pairsFront = false
         if (!isEdge) return

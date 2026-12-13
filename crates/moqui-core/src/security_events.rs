@@ -12,13 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Security events for alerts to a channel outside the server (plans/Sealed-Secrets.md §3.12, S15;
+//! Security events for alerts to a channel outside the server (plans/archive/Sealed-Secrets.md §3.12, S15;
 //! docs/security/Incident-Response.md).
 //!
 //! Each event is a warning on the `moqui::security::event` log target and, with telemetry on, one on the
-//! `moqui.security.events` counter, labelled by `moqui.security.event`. The shipped alert rules
-//! `security-events` and `security-signin-failures` (`tools/report/`) watch the counters; a copy of each with an email or
-//! webhook contact point tells someone outside the server, so a compromised server cannot silence what it already sent.
+//! `moqui.security.events` counter, labelled by `moqui.security.event`. Failed sign-ins and reads of encrypted fields
+//! are counters of their own. The shipped alert rules `security-events`, `security-signin-failures` and
+//! `security-decrypt-rate` (`tools/report/`) watch the counters; a copy of each with an email or webhook contact point
+//! tells someone outside the server, so a compromised server cannot silence what it already sent.
 
 use moqui_lib::object::{Value, ValueMap};
 
@@ -26,6 +27,10 @@ use moqui_lib::object::{Value, ValueMap};
 pub const EVENTS: &str = "moqui.security.events";
 /// The counter of failed sign-ins of an account, by any path that counts one, labelled by `moqui.user.id`.
 pub const SIGNIN_FAILURES: &str = "moqui.security.signin_failures";
+/// The counter of reads of encrypted fields that the decrypt log writes line by line, labelled by [`READER`].
+pub const DECRYPTS: &str = "moqui.security.decrypts";
+/// The label of who read: a user id, `job:<name>` for a job with no user, or `(none)`.
+pub const READER: &str = "moqui.security.reader";
 /// The label of an event's kind.
 pub const EVENT: &str = "moqui.security.event";
 
@@ -59,7 +64,7 @@ pub fn note(event: &str, detail: &str) {
 pub const PEER_FAILURES: &str = "moqui.security.peer_failures";
 
 /// Record a failed credential of the machine peer `id` of `kind` (a remote system, a PASS client): counted by peer,
-/// never toward an account's lock (plans/Sealed-Secrets.md §3.6).
+/// never toward an account's lock (plans/archive/Sealed-Secrets.md §3.6).
 pub fn note_peer_failure(kind: &str, id: &str) {
     let mut attributes = ValueMap::default();
     attributes.insert("moqui.peer.kind".to_string(), Value::string(kind));
@@ -80,4 +85,23 @@ pub fn note_signin_failure(user_id: &str) {
     if let Some(telemetry) = crate::telemetry::current() {
         telemetry.add_counter(SIGNIN_FAILURES, 1, attributes);
     }
+}
+
+/// Record a read of an encrypted field that the decrypt log writes a line for, by `reader` (a user id, `job:<name>` or
+/// `(none)`): the alert of a decrypt rate above a server's normal reads the counter by reader (plans/archive/Sealed-Secrets.md
+/// §3.12). A field read on a hot path (`audit="count"`) is not counted here.
+pub fn note_decrypt(reader: &str) {
+    #[cfg(test)]
+    NOTED.with(|noted| noted.borrow_mut().push((DECRYPTS, reader.to_string())));
+    let mut attributes = ValueMap::default();
+    attributes.insert(READER.to_string(), Value::string(reader));
+    if let Some(telemetry) = crate::telemetry::current() {
+        telemetry.add_counter(DECRYPTS, 1, attributes);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The counters this thread added, by name and label, for a test to read.
+    pub(crate) static NOTED: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }

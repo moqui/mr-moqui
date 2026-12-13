@@ -47,7 +47,7 @@ fn quartz_patterns_parse_and_describe() {
     parse_cron("0 0/15 * * * ?").unwrap();
     assert_eq!(parse_cron("0 0 2 * * ?").unwrap().describe(), "At 02:00.");
     let every = parse_cron("* * * * * *").unwrap();
-    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system());
+    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
     let next = every.next_after(&now).unwrap();
     let wait = next.timestamp().as_second() - now.timestamp().as_second();
     assert!((0..=1).contains(&wait), "{wait}");
@@ -446,6 +446,45 @@ fn a_pass_with_no_free_slot_checks_no_job() {
     );
 }
 
+/// With fewer job workers than jobs due as often, a pass gives its slots to the jobs that ran least recently: the job
+/// last in the name order runs on the third pass, where name order alone gave every pass's slots to the first jobs;
+/// and a pass that left due jobs without a slot asks for a catch-up pass.
+#[test]
+fn a_job_later_in_the_name_order_is_not_starved_by_jobs_due_as_often() {
+    let world = jobs_world(1, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots = usize::try_from(shared.job_slots()).unwrap();
+    assert!(slots > 0);
+    // two passes' worth of jobs before the last one by name, each due every second
+    let mut names: Vec<String> = (0..2 * slots).map(|index| format!("A{index}")).collect();
+    names.push("Z9".to_string());
+    for name in &names {
+        add_job(&world, name, "echo#Note", "* * * * * *", &[]);
+    }
+    let ran = |name: &str| !runs(&world, name).is_empty();
+    for pass in 0..3 {
+        wait_for("the job workers to be free", || {
+            usize::try_from(shared.job_slots()).unwrap() == slots
+        });
+        // past the next second, so each job run before is due again
+        std::thread::sleep(Duration::from_millis(1_050));
+        let report = pools.tick();
+        assert_eq!(report.jobs_run, slots, "pass {pass}: {report:?}");
+        assert!(super::catches_up(&report), "pass {pass} left due jobs: {report:?}");
+        let count = names.iter().filter(|name| ran(name)).count();
+        assert_eq!(
+            count,
+            ((pass + 1) * slots).min(names.len()),
+            "pass {pass} ran jobs not run before"
+        );
+    }
+    assert!(ran("Z9"), "the last job by name ran on the third pass");
+    assert!(!super::catches_up(&super::super::jobs::PassReport::default()));
+}
+
 #[test]
 fn paused_and_future_jobs_do_not_run_and_a_held_lock_blocks_a_job() {
     let world = jobs_world(2, 8);
@@ -677,6 +716,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     user.create(&world.facade).unwrap();
     crate::user::internal_login_user("queued-caller").unwrap();
     let origin = crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "queue-agent".to_string(),
         run_id: Some("QUEUE_RUN_1".to_string()),
@@ -849,6 +889,7 @@ fn an_async_call_on_a_worker_thread_keeps_the_narrowing() {
     crate::user::internal_login_user("worker-user").unwrap();
     assert!(crate::user::has_permission("WORKER_PERM").unwrap());
     world.ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         agent_id: "assist".to_string(),
         run_id: Some("WORKER_RUN".to_string()),
         floor_scope: None,
@@ -1425,6 +1466,8 @@ fn a_pass_reads_only_the_queued_calls_its_free_slots_can_take() {
         job(&format!("ASYNC_QUEUE_{index:03}"), &[("priority", "9")]);
     }
     job("ASYNC_QUEUE_NULL", &[]);
+    // a paused queued call (priority 1, first if it counted) takes no slot
+    job("ASYNC_QUEUE_PAUSED", &[("priority", "1"), ("paused", "Y")]);
     let names = |slots: i64| -> Vec<String> {
         super::super::jobs::discover(&facade, slots)
             .unwrap()
@@ -1455,6 +1498,86 @@ fn a_pass_reads_only_the_queued_calls_its_free_slots_can_take() {
     assert_eq!(all.len(), 43);
     assert_eq!(all[..2], ["S_FIRST".to_string(), "ASYNC_QUEUE_000".to_string()]);
     assert_eq!(all[41..], ["ASYNC_QUEUE_NULL".to_string(), "S_NONE".to_string()]);
+}
+
+#[test]
+fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
+    let facade = crate::testing::open();
+    let mut row = facade.make_value("moqui.service.job.ServiceJob").unwrap();
+    row.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
+    row.set("serviceName", Value::string("echo#Note"));
+    row.create(&facade).unwrap();
+    let mut run = facade.make_value("moqui.service.job.ServiceJobRun").unwrap();
+    run.set("jobRunId", Value::string("KEPT_RUN_1"));
+    run.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
+    run.set("hasError", Value::string("Y"));
+    run.create(&facade).unwrap();
+    // the lock row of the run that ran it: it refers to the run and the job, so it must go first
+    let mut lock = facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
+    lock.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
+    lock.set("jobRunId", Value::string("KEPT_RUN_1"));
+    lock.create(&facade).unwrap();
+    super::super::jobs::delete_queued(&facade, "ASYNC_QUEUE_KEPT");
+    let job = facade
+        .find("moqui.service.job.ServiceJob")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .one()
+        .unwrap();
+    assert!(
+        job.is_none(),
+        "the queued call is gone, so it does not run again on every pass"
+    );
+    let runs = facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .count()
+        .unwrap();
+    assert_eq!(runs, 0);
+    let locks = facade
+        .find("moqui.service.job.ServiceJobRunLock")
+        .unwrap()
+        .eq("jobName", Value::string("ASYNC_QUEUE_KEPT"))
+        .count()
+        .unwrap();
+    assert_eq!(locks, 0, "the lock row goes with the queued call");
+}
+
+/// A queued call is one call: once it has run, its job row and its run row are gone, after a success and after an
+/// error alike (the error stays in the log and the job error notification). A kept run row once held the job row in
+/// place, so the call ran again on every pass.
+#[test]
+fn a_queued_call_that_ran_leaves_no_job_or_run_row() {
+    let world = jobs_world(2, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    for service in ["echo#Note", "fail#Always"] {
+        let call = super::super::jobs::QueuedCall {
+            service: service.to_string(),
+            parameters: BTreeMap::new(),
+            user_name: None,
+            origin: None,
+            rules: None,
+        };
+        super::super::jobs::persist_queued(world.ctx.factory(), &call).unwrap();
+    }
+    assert_eq!(queued_jobs(&world.facade).len(), 2);
+    world.ctx.factory().service_pools().tick();
+    wait_for("both queued calls to be removed", || {
+        queued_jobs(&world.facade).is_empty()
+    });
+    let left = world
+        .facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .filter(|run| text(run, "jobName").starts_with(super::super::jobs::QUEUE_PREFIX))
+        .count();
+    assert_eq!(left, 0, "no run row of a queued call is kept");
 }
 
 /// The statements on `tape` from `from` on that read `table` (its quoted name).

@@ -38,3 +38,14 @@ feature('a user without DATABASE_ADMIN is refused the table check, even reached 
         added == 0
     },
 })
+feature("a script's table check (ec.entity.checkTables) by a DATABASE_ADMIN holder is audited as the service's is", {
+    when() {
+        const before = audits('EX_JOHN_DOE').length
+        const out = ec.entity.checkTables(['moqui.basic.Enumeration'])
+        return { out, added: audits('EX_JOHN_DOE').length - before }
+    },
+    then({ out, added }) {
+        Array.isArray(out.ddl)
+        added == 1
+    },
+})

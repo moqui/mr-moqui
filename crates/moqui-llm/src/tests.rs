@@ -26,6 +26,7 @@ use super::conf::{LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
 use super::registry::{self, Registry, Source, Verdict, VerdictSource, Want};
 use super::run::state::{RunState, TRANSITIONS};
 use super::usage::{self, CallRecord, CallSource, Usage};
+use moqui_core::context::ErrorKind;
 use moqui_core::entity::EntityFacade;
 use moqui_core::testing;
 
@@ -102,7 +103,8 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(conf.bind("assist").unwrap().reasoning, ReasoningLevel::Medium);
     assert_eq!(conf.limits.user_daily_tokens, 1000);
     assert_eq!(conf.limits.user_daily_cost, Some(dec("0.5")));
-    assert_eq!(conf.limits.max_steps, 40);
+    assert_eq!(conf.limits.max_steps, 100);
+    assert_eq!(conf.limits.user_max_steps, 400);
     assert!(conf.content_log.enabled && conf.content_log.redact);
     assert_eq!(conf.content_log.redact_keys, ["ssn"]);
     assert!(!conf.a2a.enabled && !conf.mcp.server_enabled && !conf.gateway.enabled);
@@ -112,6 +114,58 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert!(problems.contains("model local-qwen reasoning medium"), "{problems}");
     assert!(problems.contains("model orphan names endpoint nowhere"), "{problems}");
     assert_eq!(conf.problems.len(), 3, "{problems}");
+}
+
+/// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
+/// port only, the endpoint still used; a key named by an unset variable, a loopback host (a name under `.localhost`,
+/// IPv4-mapped loopback) and https are not. A model's `prompt-cache-key` is read as its flag (another value a problem),
+/// and a boolean `prompt_cache_key` in an api-config is taken out with a problem.
+#[test]
+fn a_key_over_plain_http_off_loopback_is_a_problem() {
+    moqui_lib::env::set_property("R4_TEST_GPU_BOX_KEY", "k-0123456789abcdef");
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="lan" url="http://10.0.0.5:8090/v1?token=secret-in-url" api-key="k-0123456789abcdef"/>
+        <endpoint id="lan-env" url="http://gpu-box.lan" api-key-env="R4_TEST_GPU_BOX_KEY"/>
+        <endpoint id="lan-unset" url="http://gpu-box.lan:8090" api-key-env="R4_TEST_NOT_SET_ANYWHERE"/>
+        <endpoint id="loop" url="http://127.0.0.1:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="named-loop" url="http://localhost.:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="sub-loop" url="http://helper.localhost:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="mapped-loop" url="http://[::ffff:127.0.0.1]:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="tls" url="https://gpu-box.lan:8090" api-key="k-0123456789abcdef"/>
+        <endpoint id="open" url="http://10.0.0.6:8090"/>
+        <model id="remote" endpoint="lan" name="qwen4" prompt-cache-key="true">
+            <api-config>{"prompt_cache_key":true,"temperature":0.6}</api-config></model>
+        <model id="off" endpoint="tls" name="qwen4" prompt-cache-key="false"/>
+        <model id="odd" endpoint="tls" name="qwen4" prompt-cache-key="yes"/>
+        <model id="plain" endpoint="tls" name="qwen4"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    moqui_lib::env::clear_property("R4_TEST_GPU_BOX_KEY");
+    let problems = conf.problems.join("\n");
+    assert_eq!(conf.problems.len(), 4, "{problems}");
+    assert!(
+        problems.contains("endpoint lan sends its key over plain http to http://10.0.0.5:8090:"),
+        "{problems}"
+    );
+    assert!(!problems.contains("secret-in-url"), "{problems}");
+    assert!(
+        problems.contains("endpoint lan-env sends its key over plain http to http://gpu-box.lan:80:"),
+        "{problems}"
+    );
+    assert!(problems.contains("model odd prompt-cache-key yes"), "{problems}");
+    assert!(
+        problems.contains("model remote api-config: a boolean prompt_cache_key"),
+        "{problems}"
+    );
+    assert!(conf.endpoint("lan").is_some());
+    let remote = conf.model("remote").unwrap();
+    assert_eq!(remote.behavior.prompt_cache_key, Some(true));
+    assert_eq!(remote.api_config, Some(serde_json::json!({"temperature": 0.6})));
+    assert_eq!(conf.model("off").unwrap().behavior.prompt_cache_key, Some(false));
+    assert_eq!(conf.model("odd").unwrap().behavior.prompt_cache_key, None);
+    assert_eq!(conf.model("plain").unwrap().behavior.prompt_cache_key, None);
 }
 
 #[test]
@@ -326,6 +380,28 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         .unwrap_err()
         .to_string()
         .contains("no model is bound"));
+    // a model a caller names is refused by its kind, which a client does not retry: not there, or disabled
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_model("nope", ReasoningLevel::None).unwrap_err()),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        ErrorKind::of(
+            &registry
+                .resolve_model("hosted-sonnet", ReasoningLevel::None)
+                .unwrap_err()
+        ),
+        ErrorKind::Conflict
+    );
+    // what the configuration names is its administrator's to fix, a fault: no binding, a model left without a name
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("classify").unwrap_err()),
+        ErrorKind::General
+    );
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("title").unwrap_err()),
+        ErrorKind::General
+    );
     // a tier: fast is db-model (unnamed is not usable), thorough has only the disabled sonnet, so a balanced one
     assert_eq!(registry.resolve_tier(Tier::Fast).unwrap().model.id, "db-model");
     assert_eq!(registry.resolve_tier(Tier::Thorough).unwrap().model.id, "local-qwen");
@@ -422,6 +498,11 @@ fn a_feature_falls_back_when_its_model_cannot_take_a_call() {
         error.contains("model local-qwen is disabled")
             && error.contains("endpoint hosted of model hosted-sonnet is disabled"),
         "{error}"
+    );
+    // a disabled model and endpoint reached through a binding: the configuration's, so a fault
+    assert_eq!(
+        ErrorKind::of(&registry.resolve_feature("assist").unwrap_err()),
+        ErrorKind::General
     );
 }
 
@@ -1063,6 +1144,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::abandon_agent_handoff",
         "moqui_llm::services::cancel_agent_run",
         "moqui_llm::services::check_quota",
+        "moqui_llm::services::clean_agent_data",
         "moqui_llm::services::clean_call_content",
         "moqui_llm::services::decide_agent_approval",
         "moqui_llm::services::get_agent_approval",
@@ -1074,6 +1156,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::preview_agent_approval",
         "moqui_llm::services::probe_model",
         "moqui_llm::services::record_agent_run_usage",
+        "moqui_llm::services::record_user_feedback",
         "moqui_llm::services::rollup_usage",
         "moqui_llm::services::set_model_capability",
         "moqui_llm::services::start_agent_run",
@@ -1091,8 +1174,11 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::ai_task::run_generate",
         "moqui_llm::ai_task::run_summarize",
         "moqui_llm::ai_task::run_translate",
+        "moqui_llm::call_assist::hear_call_assist",
         "moqui_llm::chat::decide_chat_card",
+        "moqui_llm::chat::decide_mesh_approval",
         "moqui_llm::chat::handle_chat_message",
+        "moqui_llm::chat_command::start_chat_command_assist",
         "moqui_llm::constitution::services::create_constitution_customization",
         "moqui_llm::constitution::services::edit_constitution_document",
         "moqui_llm::constitution::services::get_constitution",
@@ -1107,13 +1193,36 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::constitution::services::store_reference_origins",
         "moqui_llm::constitution::services::validate_constitution",
         "moqui_llm::gateway::store_api_client",
+        "moqui_llm::local::readiness::check_local_model_readiness",
+        "moqui_llm::local::admin::get_built_in_models",
+        "moqui_llm::local::admin::add_local_model",
+        "moqui_llm::local::admin::confirm_local_model_script",
+        "moqui_llm::local::admin::download_local_model",
+        "moqui_llm::local::admin::remove_local_model",
+        "moqui_llm::local::admin::load_local_model",
+        "moqui_llm::local::admin::unload_local_model",
+        "moqui_llm::local::admin::store_local_model_settings",
+        "moqui_llm::local::admin::store_local_model_files_location",
+        "moqui_llm::local::admin::get_local_model_setup",
+        "moqui_llm::local::admin::store_local_model_setting",
+        "moqui_llm::local::admin::create_local_model_agent_model",
+        "moqui_llm::local::admin::try_local_model",
+        "moqui_llm::local::admin::bind_local_model",
         "moqui_llm::gateway::make_api_client_key",
         "moqui_llm::approval::steps::run_steps",
+        "moqui_llm::mcp::oauth::clean_mcp_oauth",
+        "moqui_llm::mcp::oauth::consent::decide_authorize",
+        "moqui_llm::mcp::oauth::consent::show_authorize",
+        "moqui_llm::mcp::oauth::delete_mcp_oauth_client",
+        "moqui_llm::mcp::oauth::revoke_mcp_oauth_grant",
         "moqui_llm::remote::store_mcp_server",
         "moqui_llm::remote::store_mcp_server_tool",
         "moqui_llm::remote::store_remote_agent",
         "moqui_llm::remote::test_mcp_server",
         "moqui_llm::remote::test_remote_agent",
+        "moqui_llm::remote_member::deliver_chat_turn",
+        "moqui_llm::remote_member::get_turn_rooms",
+        "moqui_llm::remote_member::store_remote_endpoint",
         "moqui_llm::trigger::delete_trigger_document",
         "moqui_llm::trigger::fire_agent_trigger",
         "moqui_llm::trigger::receive_trigger_documents",
@@ -1474,4 +1583,115 @@ fn a_quota_check_reads_one_summed_row_per_scope_and_no_call_rows() {
     assert!(calls[0].contains("SUM("), "{}", calls[0]);
     let client_used = usage::client_calls_since(&facade, "CS", now - 60_000).unwrap();
     assert_eq!(client_used.usage.total(), 90);
+}
+
+/// A runtime fallback (plans/archive/Chat-Mesh.md §4.5): an endpoint that cannot be reached at call time is tried once
+/// more on the binding's fallback, else on a local endpoint; an answer of the model, an error status or a reply that
+/// began is never sent again.
+#[test]
+fn an_unreachable_endpoint_falls_back_to_the_bindings_fallback_or_a_local_one() {
+    use super::provider::{ErrorClass, Finish, ProviderError, Reply};
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="hosted" protocol="chat-completions" url="https://hosted.example"/>
+        <endpoint id="backup" protocol="chat-completions" url="https://backup.example"/>
+        <endpoint id="local" protocol="chat-completions" url="http://127.0.0.1:1234/" local="true"/>
+        <model id="hosted-big" endpoint="hosted" name="big" tier="balanced"/>
+        <model id="backup-big" endpoint="backup" name="big" tier="balanced"/>
+        <model id="local-small" endpoint="local" name="small" tier="balanced"/>
+        <bind feature="assist" model="hosted-big" fallback="backup-big"/>
+        <bind feature="title" model="hosted-big"/>
+        <bind feature="summary" model="local-small"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    let registry = Registry::from_conf(&conf);
+    let assist = registry.resolve_feature("assist").unwrap();
+    let title = registry.resolve_feature("title").unwrap();
+    let summary = registry.resolve_feature("summary").unwrap();
+
+    let bound = registry.unreachable_fallback(&assist, false).unwrap();
+    assert_eq!(bound.model.id, "backup-big");
+    assert_eq!(bound.fell_back_from.as_deref(), Some("hosted-big"));
+    assert_eq!(bound.feature.as_deref(), Some("assist"));
+    // no fallback bound: a model on a local endpoint
+    let local = registry.unreachable_fallback(&title, false).unwrap();
+    assert_eq!(local.model.id, "local-small");
+    assert_eq!(local.fell_back_from.as_deref(), Some("hosted-big"));
+    // a local endpoint that cannot be reached has nowhere else to go
+    assert!(registry.unreachable_fallback(&summary, false).is_none());
+
+    let failed = |class: ErrorClass, status: Option<u16>| {
+        let mut reply = Reply::empty();
+        let mut error = ProviderError::new(class, "connection refused");
+        error.status = status;
+        reply.finish = Finish::Error(error);
+        reply
+    };
+    let refused = failed(ErrorClass::Network, None);
+    let fallback = crate::run::step::unreachable_fallback(&registry, &assist, &refused, false).unwrap();
+    assert_eq!(fallback.model.id, "backup-big");
+    assert!(
+        crate::run::step::unreachable_fallback(&registry, &assist, &failed(ErrorClass::Timeout, None), false).is_some()
+    );
+    // the model answered: an error status, or a refusal of the request
+    assert!(
+        crate::run::step::unreachable_fallback(&registry, &assist, &failed(ErrorClass::Server, Some(503)), false)
+            .is_none()
+    );
+    assert!(crate::run::step::unreachable_fallback(
+        &registry,
+        &assist,
+        &failed(ErrorClass::BadRequest, Some(400)),
+        false
+    )
+    .is_none());
+    // a stream that began and then stalled is not sent twice
+    let mut began = failed(ErrorClass::Timeout, None);
+    began.text = "Half an answer".to_string();
+    assert!(crate::run::step::unreachable_fallback(&registry, &assist, &began, false).is_none());
+    // an agent that keeps to local endpoints gets no hosted fallback: the local one
+    assert_eq!(
+        registry
+            .unreachable_fallback(&assist, true)
+            .map(|target| target.model.id)
+            .as_deref(),
+        Some("local-small")
+    );
+}
+
+/// A run that found an endpoint down keeps to its fallback for the rest of the run, for that endpoint only and that run
+/// only.
+#[test]
+fn a_run_keeps_to_the_fallback_of_an_endpoint_it_found_down() {
+    let conf = LlmConf::from_conf_text(
+        r#"<moqui-conf><llm-facade>
+        <endpoint id="hosted" protocol="chat-completions" url="https://hosted.example"/>
+        <endpoint id="local" protocol="chat-completions" url="http://127.0.0.1:1234/" local="true"/>
+        <model id="hosted-big" endpoint="hosted" name="big" tier="balanced"/>
+        <model id="local-small" endpoint="local" name="small" tier="balanced" context-window="8192"/>
+        <bind feature="assist" model="hosted-big"/>
+    </llm-facade></moqui-conf>"#,
+    )
+    .unwrap();
+    let registry = Registry::from_conf(&conf);
+    let hosted = registry.resolve_feature("assist").unwrap();
+    let local = registry.unreachable_fallback(&hosted, false).unwrap();
+    let down = crate::run::step::DownEndpoints::default();
+    assert!(down.recall("R1", &hosted).is_none());
+    down.remember("R1", &hosted.endpoint.id, &local);
+    let kept = down.recall("R1", &hosted).unwrap();
+    assert_eq!(kept.model.id, "local-small");
+    assert_eq!(kept.fell_back_from.as_deref(), Some("hosted-big"));
+    // the fallback model's own window, for the steps that follow
+    assert_eq!(kept.model, local.model);
+    assert!(down.recall("R2", &hosted).is_none());
+    assert!(down.recall("R1", &local).is_none());
+    // the fallback found down too: the first endpoint is not tried again, and the run goes on to the next fallback
+    let mut further = local.clone();
+    further.endpoint.id = "further".to_string();
+    further.model.id = "further-model".to_string();
+    down.remember("R1", &local.endpoint.id, &further);
+    assert_eq!(down.recall("R1", &hosted).unwrap().model.id, "further-model");
+    assert_eq!(down.recall("R1", &local).unwrap().model.id, "further-model");
 }

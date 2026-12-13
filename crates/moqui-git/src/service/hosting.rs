@@ -25,8 +25,8 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::{
-    add_error, add_message, add_refusal, change_value, count, flag, hidden_guard, number, out, path_segments,
-    provider_and_id, text, viewable,
+    add_caught, add_error, add_message, add_refusal, change_value, count, flag, hidden_guard, number, out,
+    path_segments, provider_and_id, text, viewable,
 };
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
@@ -355,7 +355,7 @@ fn get_update_contexts(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let contexts = match provider.event_contexts(&id, &update_id, &event, MAX_EVENT_CONTEXTS) {
         Ok(contexts) => contexts,
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -589,7 +589,7 @@ fn get_tree(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         ])),
         Ok(None) => none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -848,7 +848,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         }
         Ok(None) => none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -887,7 +887,7 @@ fn merge_refs(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     ) {
         Ok(outcome) => Ok(merge_out(outcome)),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -963,7 +963,7 @@ fn archive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Ok(out([("closedMergeRequestCount", Value::I64(closed))]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -977,7 +977,7 @@ fn unarchive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let outcome = set_row(facade, &id, &[("archivedDate", Value::Null)]);
     provider.row_changed(&id);
     if let Err(err) = outcome {
-        add_error(err.message());
+        add_caught(err.message(), &err);
     }
     none()
 }
@@ -1008,7 +1008,7 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 return none();
             }
             Err(err) => {
-                add_error(err.message());
+                add_caught(err.message(), &err);
                 return none();
             }
         }
@@ -1022,7 +1022,7 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     provider.row_changed(&id);
     if let Err(err) = outcome {
-        add_error(err.message());
+        add_caught(err.message(), &err);
     }
     none()
 }
@@ -1105,7 +1105,7 @@ fn set_repository_path(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match outcome {
         Ok(()) => Ok(out([("oldRepositoryPath", opt(old_path))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -1147,7 +1147,7 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             match rules::rules_for(facade, &id, &full) {
                 Ok(found) => found,
                 Err(err) => {
-                    add_error(err.message());
+                    add_caught(err.message(), &err);
                     return none();
                 }
             }
@@ -1290,7 +1290,7 @@ fn create_commit_status(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -1338,11 +1338,24 @@ fn latest_statuses(
             commits.iter().map(Value::string).collect(),
         ))
         .order_by("createdDate", true)
-        .order_by("commitStatusId", true)
         .list()?;
+    // Newest first; two in one millisecond by their sequenced ids as numbers, which a text order gets wrong ("99999"
+    // after "100000"): the longer id is the later one.
+    let created = |row: &EntityValue| match row.get("createdDate") {
+        Some(Value::Timestamp(stamp)) => stamp.as_millisecond(),
+        Some(other) => moqui_lib::object::to_plain_string(other)
+            .parse::<jiff::Timestamp>()
+            .map_or(i64::MIN, |stamp| stamp.as_millisecond()),
+        None => i64::MIN,
+    };
+    let mut rows: Vec<EntityValue> = rows.iter().cloned().collect();
+    rows.sort_by_cached_key(|row| {
+        let id = field(row, "commitStatusId").unwrap_or_default();
+        std::cmp::Reverse((created(row), id.len(), id))
+    });
     let mut by_commit: BTreeMap<String, Vec<EntityValue>> = BTreeMap::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
-    for row in rows.iter() {
+    for row in &rows {
         let commit = field(row, "commitId").unwrap_or_default();
         let context = field(row, "context").unwrap_or_else(|| "default".into());
         if seen.insert((commit.clone(), context)) {
@@ -1397,7 +1410,7 @@ fn get_commit_statuses(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Ok(Some(commit)) => commits.push(commit.to_string()),
             Ok(None) => {}
             Err(err) => {
-                add_error(err.message());
+                add_caught(err.message(), &err);
                 return none();
             }
         }
@@ -2170,7 +2183,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -2222,7 +2235,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ) {
         Ok(outcome) => outcome,
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -2361,5 +2374,28 @@ mod tests {
         );
         let refused = deliver("ftp://example.com/hook", "push", "1", None, "{}").unwrap_err();
         assert!(refused.contains("not an https URL"), "{refused}");
+    }
+
+    /// Two statuses of one context made in the same millisecond: the later by its sequenced id is the latest, though
+    /// "99999" sorts after "100000" as text.
+    #[test]
+    fn a_status_made_in_the_same_millisecond_with_a_longer_id_is_the_latest() {
+        let facade = moqui_core::testing::open();
+        let at = moqui_core::user::now_value();
+        for (id, state) in [("99999", "failure"), ("100000", "success")] {
+            let mut row = facade.make_value(GIT_COMMIT_STATUS).unwrap();
+            row.set("commitStatusId", Value::string(id));
+            row.set("repositoryId", Value::string("R1"));
+            row.set("commitId", Value::string("c0ffee"));
+            row.set("context", Value::string("ci/build"));
+            row.set("state", Value::string(state));
+            row.set("createdDate", at.clone());
+            row.create(&facade).unwrap();
+        }
+        let latest = latest_statuses(&facade, "R1", &["c0ffee".to_string()]).unwrap();
+        let rows = &latest["c0ffee"];
+        assert_eq!(rows.len(), 1);
+        assert_eq!(field(&rows[0], "commitStatusId").as_deref(), Some("100000"));
+        assert_eq!(field(&rows[0], "state").as_deref(), Some("success"));
     }
 }

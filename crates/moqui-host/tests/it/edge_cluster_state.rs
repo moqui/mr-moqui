@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What an edge node keeps in memory, made right on every member of an edge cluster (plans/Edge-Node2.md §4.6, E18
+//! What an edge node keeps in memory, made right on every member of an edge cluster (plans/archive/Edge-Node2.md §4.6, E18
 //! part B), on `edge_cluster`'s two edge members of one database and its local node. Two servers of one process share
 //! the notification bus, so a cluster notice reaches the other member on it as well as by the cluster's transport.
 //!
@@ -335,7 +335,7 @@ fn a_member_links_to_both_edge_members_a_batch_moves_both_and_a_revoke_closes_bo
     dialer.stop();
 }
 
-/// Mail in through an edge cluster (plans/Edge-Node2.md §4.6, §5 E18): each member's LMTP listener answers from the
+/// Mail in through an edge cluster (plans/archive/Edge-Node2.md §4.6, §5 E18): each member's LMTP listener answers from the
 /// recipients built from the shared copies, built again on a member when another member applied a batch of them.
 #[cfg(feature = "inbound-smtp")]
 mod mail {

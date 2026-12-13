@@ -88,3 +88,24 @@ fn a_renewal_skips_a_run_past_its_timeout_and_ends_a_run_that_lost_its_lock() {
         assert!(lease_of(job) > now, "{job} renewed a lease's time from now");
     }
 }
+
+/// HL-026: a run whose scripts the keeper ended calls no more services, so Rust code it runs stops at its next call
+/// rather than going on beside the run that took its lock over; once the run's guard clears the flag, calls go on.
+#[test]
+fn a_thread_whose_run_was_ended_calls_no_more_services() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade);
+    let _entered = ctx.enter();
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::script::interrupt_thread_on(Some(std::sync::Arc::clone(&ended)));
+    let call = || crate::service::call::sync("spec.NoSuch.call#Service", &std::collections::BTreeMap::new());
+    let running = call().expect_err("no such service");
+    assert!(!running.to_string().contains("run was ended"), "{running}");
+    ended.store(true, Ordering::SeqCst);
+    let refused = call().expect_err("the ended run's call");
+    assert!(refused.to_string().contains("run was ended"), "{refused}");
+    crate::script::interrupt_thread_on(None);
+    let after = call().expect_err("no such service");
+    assert!(!after.to_string().contains("run was ended"), "{after}");
+}

@@ -20,7 +20,7 @@
 //! same settings, which takes the running node over and opens only that port (RC11-c), its calls going on.
 //!
 //! On but missing what it needs (a port that is not one, every address bound with no public address) it is a Failed
-//! row naming it (§3.2); a front node never runs it (plans/Edge-Node2.md §4.7), and its media port busy at the start
+//! row naming it (§3.2); a front node never runs it (plans/archive/Edge-Node2.md §4.7), and its media port busy at the start
 //! check skips it at boot. Its stop takes no new call (the node registers draining), keeps the calls on it through the
 //! grace, or none with "end connections now" and at the process stop, then lets its ports go, removes its row and ends
 //! its calls as a lost media node's, so their participants are told the call ended (`rtc::MediaNode`). The SIP engine

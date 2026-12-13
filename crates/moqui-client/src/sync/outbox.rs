@@ -45,6 +45,20 @@
 //!   (`features.placeRef`). A place is only ever added there, never changed, so it meets no server change to conflict
 //!   with; all of them in one order. A refusal keeps no ref on the server, so a retry may be saved.
 //!
+//! The phone APK's own (plans/archive/Comms-Messaging2.md §2), which only the host queues ([`check_host`], never a page), where
+//! the server says it keeps the phone's SIM threads (`features.simSync`):
+//!
+//! - `sim-in`: texts of one SIM thread to the server, `{installId, items, importDone, files}`, posted to
+//!   `/qapps/simIn` (multipart: `items` the JSON text of the items, the files as `file0` to `file19`); an item is
+//!   `{type message, externalRoomId, externalEventId, externalUserId, text, originDate, subId, ownerEcho, files,
+//!   members}`, its `files` indexes into the operation's (each file one item's), `members` a group's keys (its first
+//!   text). The keys and ids are checked by the server's own rules (docs/interfaces/SIM.md, `Sim.js`), so the server
+//!   takes every item an operation queued here. At most 48 KiB of JSON, 20 files and 50 items an operation, ten files
+//!   an item; its order is kept per room.
+//! - `sim-sent`: the phone's answer for a delivery of the server's, `{installId, chatBridgeDeliveryId, status,
+//!   externalEventId, errorCode}` (sent, failed, uncertain or delivered), posted to `/qapps/simSent`; its order is kept
+//!   per delivery.
+//!
 //! A conflict (`conflict` state) keeps the server's state in `current`; a retry of it sends the user's anyway (no
 //! `seen` or `baseStamp`, new references), a discard drops it.
 //!
@@ -144,6 +158,32 @@ const MD4_KINDS: [&str; 4] = [CHAT_SEND, CHAT_READ, MAIL_SEND, MAIL_STATE];
 const MESSAGE_KINDS: [&str; 4] = [CHAT_EDIT, CHAT_REDACT, CHAT_REACT, POLL_VOTE];
 /// The longest text of a message change's field (a body, its ciphertext).
 const TEXT_BYTES: usize = 48 * 1024;
+/// The phone APK's kinds (plans/archive/Comms-Messaging2.md §2), the host's own ([`check_host`]).
+pub(crate) const SIM_IN: &str = "sim-in";
+pub(crate) const SIM_SENT: &str = "sim-sent";
+/// The most bytes of a `sim-in` operation's JSON, items of one, and files of one item (the server's ingest takes ten a
+/// message).
+const SIM_BYTES: usize = 48 * 1024;
+const SIM_ITEMS_MAX: usize = 50;
+const SIM_ITEM_FILES_MAX: usize = 10;
+/// The fields a `sim-in` item may have; the server refuses any other.
+const SIM_ITEM_FIELDS: [&str; 10] = [
+    "type",
+    "externalRoomId",
+    "externalEventId",
+    "externalUserId",
+    "text",
+    "originDate",
+    "subId",
+    "ownerEcho",
+    "files",
+    "members",
+];
+/// The most members of a group a `sim-in` item names, and its longest text (the server's `Sim.js` limits).
+const SIM_MEMBERS_MAX: usize = 20;
+const SIM_TEXT_CHARS: usize = 65_536;
+/// What a `sim-sent` says of a delivery.
+const SIM_STATUSES: [&str; 4] = ["sent", "failed", "uncertain", "delivered"];
 
 /// What an operation that did not go does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,6 +322,9 @@ pub fn check_with(
     };
     if files.len() > FILES_MAX || files.iter().any(|name| !plain_file(name)) {
         return Err("An operation's files are not the store's".to_string());
+    }
+    if matches!(kind, SIM_IN | SIM_SENT) {
+        return Err(format!("{kind} is the app's own"));
     }
     if !MD4_KINDS.contains(&kind) && !server.syncs() {
         return Err(format!("{kind} needs a connection to this server"));
@@ -505,6 +548,260 @@ pub fn check_with(
     op.next_ms = now_ms;
     op.files = files.to_vec();
     Ok(op)
+}
+
+/// [`check_with`] for the host's own operations too: the phone APK's `sim-in` and `sim-sent` (plans/archive/Comms-Messaging2.md
+/// §2), which a page may not queue, where the server keeps the phone's SIM threads ([`ServerSync::sim_queue`]); any
+/// other kind as a page's.
+///
+/// # Errors
+///
+/// Returns why the operation cannot wait: the server does not sync SIM texts, a field missing, unknown or of the wrong
+/// shape, a room key that is not one, more than the limits.
+pub fn check_host(
+    kind: &str,
+    payload: &Value,
+    files: &[String],
+    now_ms: i64,
+    server: &ServerSync,
+) -> Result<OutboxOp, String> {
+    if !matches!(kind, SIM_IN | SIM_SENT) {
+        return check_with(kind, payload, files, now_ms, server);
+    }
+    let Some(given) = payload.as_object() else {
+        return Err("An operation is a JSON object".to_string());
+    };
+    if !server.sim_queue() {
+        return Err("This server does not keep the phone's texts".to_string());
+    }
+    if files.len() > FILES_MAX || files.iter().any(|name| !plain_file(name)) {
+        return Err("An operation's files are not the store's".to_string());
+    }
+    let install = given.get("installId").and_then(Value::as_str).unwrap_or("");
+    if install.len() != 32
+        || !install
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return Err("A SIM operation needs the install's id".to_string());
+    }
+    let (id, target, kept) = if kind == SIM_IN {
+        sim_in(given, files)?
+    } else {
+        if !files.is_empty() {
+            return Err("A send's answer sends no files".to_string());
+        }
+        sim_sent(given)?
+    };
+    let text = kept.to_string();
+    if text.len() > SIM_BYTES {
+        return Err("The operation is too large to wait".to_string());
+    }
+    let mut op = OutboxOp::new(&id, kind, &target, &text);
+    op.created_ms = now_ms;
+    op.next_ms = now_ms;
+    op.files = files.to_vec();
+    Ok(op)
+}
+
+/// A room key of the phone's SIM threads, by the server's rules (`Sim.js`, docs/interfaces/SIM.md): the other number in
+/// E.164 (`+` and 5 to 15 digits, the first not 0), a sender that is no number (`x:` and 1 to 50 of `a-z`, `0-9`,
+/// space, `.`, `_`, `&`, `'`, `+` and `-`, starting with a letter or digit), or a group (`g:` and 32 lower-case hex
+/// digits).
+pub(crate) fn sim_key(text: &str) -> bool {
+    sim_person(text)
+        || text.strip_prefix("g:").is_some_and(|hash| {
+            hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+}
+
+/// A person's key of the SIM: a number or a sender, as [`sim_key`] (never a group).
+pub(crate) fn sim_person(text: &str) -> bool {
+    if let Some(digits) = text.strip_prefix('+') {
+        return (5..=15).contains(&digits.len())
+            && !digits.starts_with('0')
+            && digits.bytes().all(|c| c.is_ascii_digit());
+    }
+    if let Some(sender) = text.strip_prefix("x:") {
+        let bytes = sender.as_bytes();
+        return (1..=50).contains(&bytes.len())
+            && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+            && bytes
+                .iter()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b" ._&'+-".contains(c));
+    }
+    false
+}
+
+/// A provider row's id of a SIM text, by the server's rule: `s:` or `m:`, its `_id` (1 to 19 digits), `:`, its date (1 to
+/// 15 digits), and for the rest of a long MMS `:` and 1 or 2 digits.
+pub(crate) fn sim_event_id(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("s:").or_else(|| text.strip_prefix("m:")) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(':').collect();
+    let digits = |part: &str, max: usize| (1..=max).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_digit());
+    match parts.as_slice() {
+        [row, date] => digits(row, 19) && digits(date, 15),
+        [row, date, part] => digits(row, 19) && digits(date, 15) && digits(part, 2),
+        _ => false,
+    }
+}
+
+/// A `sim-in`: its id (the given `clientRef`, else a new one), target (its one room) and fields kept.
+fn sim_in(given: &Map<String, Value>, files: &[String]) -> Result<(String, String, Value), String> {
+    let id = match given.get("clientRef") {
+        None | Some(Value::Null) => new_client_ref().map_err(|err| err.to_string())?,
+        Some(value) => plain_ref(value)?,
+    };
+    let items = given
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() || items.len() > SIM_ITEMS_MAX {
+        return Err(format!("A SIM operation has 1 to {SIM_ITEMS_MAX} items"));
+    }
+    let mut room: Option<String> = None;
+    let mut used = std::collections::HashSet::new();
+    for item in &items {
+        let Some(fields) = item.as_object() else {
+            return Err("A SIM item is a JSON object".to_string());
+        };
+        if let Some(name) = fields.keys().find(|name| !SIM_ITEM_FIELDS.contains(&name.as_str())) {
+            return Err(format!("A SIM item has no field {name}"));
+        }
+        if fields.get("type").and_then(Value::as_str) != Some("message") {
+            return Err("A SIM item is a message".to_string());
+        }
+        let key = fields.get("externalRoomId").and_then(Value::as_str).unwrap_or("");
+        if !sim_key(key) {
+            return Err(format!("Not a room key of the SIM: {key}"));
+        }
+        match &room {
+            Some(first) if first != key => return Err("A SIM operation is of one room".to_string()),
+            Some(_) => {}
+            None => room = Some(key.to_string()),
+        }
+        let event = fields.get("externalEventId").and_then(Value::as_str).unwrap_or("");
+        if !sim_event_id(event) {
+            return Err("A SIM item needs its provider row's id".to_string());
+        }
+        if !matches!(fields.get("ownerEcho"), None | Some(Value::Null | Value::Bool(_))) {
+            return Err("A SIM item's ownerEcho is true or false".to_string());
+        }
+        // the sender: the owner's own text may name none; another's is a person, in a thread of one its room's
+        let echo = fields.get("ownerEcho").and_then(Value::as_bool) == Some(true);
+        let sender = fields.get("externalUserId").and_then(Value::as_str).unwrap_or("");
+        let named = !sender.is_empty();
+        if (named || !echo) && (!sim_person(sender) || (!echo && !key.starts_with("g:") && sender != key)) {
+            return Err(format!("Not a sender of the SIM: {sender}"));
+        }
+        let text = match fields.get("text") {
+            None | Some(Value::Null) => "",
+            Some(Value::String(text)) if text.chars().count() <= SIM_TEXT_CHARS => text.as_str(),
+            Some(_) => return Err("A SIM item's text is text".to_string()),
+        };
+        match fields.get("members") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(members))
+                if key.starts_with("g:")
+                    && (2..=SIM_MEMBERS_MAX).contains(&members.len())
+                    && members.iter().all(|member| member.as_str().is_some_and(sim_person)) => {}
+            Some(_) => {
+                return Err(format!(
+                    "A SIM item's members are a group's 2 to {SIM_MEMBERS_MAX} numbers"
+                ))
+            }
+        }
+        if !fields.get("originDate").and_then(number).is_some_and(|date| date > 0) {
+            return Err("A SIM item needs its date".to_string());
+        }
+        if !matches!(fields.get("subId"), None | Some(Value::Null))
+            && fields.get("subId").and_then(Value::as_i64).is_none()
+        {
+            return Err("A SIM item's subId is a number".to_string());
+        }
+        let indexes = match fields.get("files") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(list)) => list.clone(),
+            Some(_) => return Err("A SIM item's files are indexes".to_string()),
+        };
+        if indexes.len() > SIM_ITEM_FILES_MAX
+            || indexes.iter().any(|index| {
+                index
+                    .as_u64()
+                    .is_none_or(|at| usize::try_from(at).map_or(true, |at| at >= files.len()))
+            })
+        {
+            return Err(format!(
+                "A SIM item's files are at most {SIM_ITEM_FILES_MAX} of the operation's"
+            ));
+        }
+        // a file is one item's (the server reads its copy once)
+        for index in &indexes {
+            if !used.insert(index.as_u64().unwrap_or(u64::MAX)) {
+                return Err("A SIM operation's file is one item's".to_string());
+            }
+        }
+        if text.trim().is_empty() && indexes.is_empty() {
+            return Err("A SIM item has a text or a file".to_string());
+        }
+    }
+    // the files' names and types as the host gives them, each one of the operation's files, in their order
+    let mut kept_files = Vec::new();
+    for (entry, name) in given
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .zip(files)
+    {
+        if entry["file"].as_str() != Some(name.as_str()) {
+            return Err(format!("A SIM operation's file {} is not its own", entry["file"]));
+        }
+        kept_files.push(json!({ "file": name, "name": entry["name"].as_str().unwrap_or(name),
+            "contentType": entry["contentType"].as_str().unwrap_or("application/octet-stream") }));
+    }
+    if kept_files.len() != files.len()
+        || given.get("files").and_then(Value::as_array).map_or(0, Vec::len) != files.len()
+    {
+        return Err("Each file of a SIM operation needs its name".to_string());
+    }
+    let mut kept = json!({ "installId": given["installId"], "items": items, "files": kept_files });
+    if given.get("importDone").and_then(Value::as_bool) == Some(true) {
+        kept["importDone"] = json!(true);
+    }
+    Ok((id, room.unwrap_or_default(), kept))
+}
+
+/// A `sim-sent`: its id, target (the delivery) and fields kept.
+fn sim_sent(given: &Map<String, Value>) -> Result<(String, String, Value), String> {
+    let delivery = match given.get("chatBridgeDeliveryId") {
+        Some(Value::Number(number)) => number.to_string(),
+        other => plain_id(other.unwrap_or(&Value::Null), "a chatBridgeDeliveryId")?,
+    };
+    let status = given.get("status").and_then(Value::as_str).unwrap_or("");
+    if !SIM_STATUSES.contains(&status) {
+        return Err(format!(
+            "A send's answer is sent, failed, uncertain or delivered, not {status}"
+        ));
+    }
+    let mut kept = json!({ "installId": given["installId"], "chatBridgeDeliveryId": delivery, "status": status });
+    match given.get("externalEventId") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(event)) if event.len() <= 255 && !event.chars().any(char::is_control) => {
+            kept["externalEventId"] = json!(event);
+        }
+        Some(_) => return Err("A send's answer's externalEventId is a provider row's id".to_string()),
+    }
+    match scalar(given.get("errorCode").unwrap_or(&Value::Null)) {
+        Ok(None) => {}
+        Ok(Some(code)) if code.len() <= 64 && !code.chars().any(char::is_control) => kept["errorCode"] = json!(code),
+        _ => return Err("A send's answer's errorCode is a short code".to_string()),
+    }
+    let id = new_client_ref().map_err(|err| err.to_string())?;
+    Ok((id, delivery, kept))
 }
 
 /// A place saved offline (`map-place`): its `clientRef`, its name (text) and its point (WGS84 degrees), as kept.
@@ -962,8 +1259,21 @@ pub fn retry(store: &Store, id: &str, now_ms: i64) -> Result<bool, String> {
     if matches!(op.state, OutboxState::Sending | OutboxState::Acked) {
         return Ok(true);
     }
-    if op.state == OutboxState::Conflict {
+    // a mail state change whose threads failed on the server (MD5-5), failed or in a conflict: its rounds start again,
+    // under a new request ref
+    if op.kind == MAIL_STATE && !payload_of(&op)["faultRounds"].is_null() {
         let mut payload = payload_of(&op);
+        if let Some(map) = payload.as_object_mut() {
+            map.remove("faultRounds");
+        }
+        payload["requestRef"] = json!(new_client_ref().map_err(|err| err.to_string())?);
+        store
+            .outbox_set_payload(id, &payload.to_string())
+            .map_err(|err| err.to_string())?;
+    }
+    if op.state == OutboxState::Conflict {
+        // the payload as it is now, the fault rounds above taken off it
+        let mut payload = store.outbox_get(id).map_or_else(|| payload_of(&op), |now| payload_of(&now));
         match op.kind.as_str() {
             MAIL_STATE => {
                 for target in payload["targets"].as_array_mut().into_iter().flatten() {

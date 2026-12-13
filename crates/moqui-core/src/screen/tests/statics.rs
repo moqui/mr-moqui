@@ -425,6 +425,19 @@ fn actions_answers_the_package_without_the_lists_and_with_plain_values() {
     }
 }
 
+/// A form-list's list is a request of its own and is left out of the package, unless the template reads it beside the form
+/// (a section's condition on its length), which then has it whole: else that condition reads undefined in the browser, as
+/// Settings › Chat's Mesh, allowed and blocked sections did.
+#[test]
+fn a_form_lists_list_the_template_also_reads_is_in_the_package() {
+    let context = ExecutionContextFactory::test_context();
+    let output = render(context.factory(), "/ReadList/actions", &[]);
+    assert_eq!(output.status, 200, "{}", output.body_text());
+    let package = json_of(&output);
+    assert_eq!(package["rowList"][0]["rowId"], "ZEBRA-L1", "{package}");
+    assert!(package.get("otherList").is_none(), "{package}");
+}
+
 #[test]
 fn a_form_request_answers_its_rows_and_page_keys() {
     let context = ExecutionContextFactory::test_context();
@@ -594,6 +607,28 @@ fn the_qvt_fixture_screens_become_templates_that_compile() {
             );
             assert!(html.contains(r#"class="q-my-sm big-row""#), "{html}");
             assert!(html.contains(r#"class="big-row-item""#), "{html}");
+            // a dynamic-options transition declared method="get" is asked with GET
+            assert_eq!(html.matches(r#"options-method="get""#).count(), 1, "{html}");
+        }
+        if name == "lists" {
+            // Find Options with a find field and no header-field submit gets a Find submit of its own (Dialog, DefaultSubmit);
+            // one that declares a header-field submit keeps its own alone (FindSubmit)
+            assert_eq!(html.matches(r#"class="m-find-submit""#).count(), 2, "{html}");
+            // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+            assert!(html.contains("XLSX"), "{html}");
+            assert!(!html.contains("XLS'") && !html.contains("XLS&#39;"), "{html}");
+            // an unpaginated list whose only tool is an export has its Export menu in its nav slot (COM-UI-006)
+            let list = &html[html
+                .find(r#"<m-static-form-list name="ExportOnly""#)
+                .expect("ExportOnly")..];
+            let nav = &list[..list.find(r#"<template v-slot:header"#).expect("its header slot")];
+            assert!(nav.contains("nv.exportUrl('csv')"), "{nav}");
+            // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
+            let row_submit = &html[html
+                .find(r#"<m-static-form-list name="DefaultSubmit""#)
+                .expect("DefaultSubmit")..];
+            let row_submit = &row_submit[..row_submit.find("</m-form-link>").unwrap()];
+            assert!(row_submit.contains(r#"class="m-find-submit""#), "{row_submit}");
         }
         if name == "cells" {
             assert!(
@@ -1731,6 +1766,17 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
         "{}/src/screen/testdata/Static/Static/Part.xml",
         env!("CARGO_MANIFEST_DIR")
     );
+    let form_part = dir.join("FormPart.xml");
+    std::fs::write(
+        &form_part,
+        r#"<screen><widgets><section name="QuickCreate"><widgets>
+            <form-single name="IncludedEdit" transition="apply">
+                <field name="save"><default-field><submit text="Save"/></default-field></field>
+            </form-single>
+        </widgets></section></widgets></screen>"#,
+    )
+    .unwrap();
+    let form_part = form_part.display();
     std::fs::write(
         dir.join("Root.xml"),
         "<screen require-authentication=\"false\"><widgets><subscreens-active/></widgets><subscreens default-item=\"Includer\"/></screen>",
@@ -1739,8 +1785,10 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
     std::fs::write(
         dir.join("Root/Includer.xml"),
         format!(
-            "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"before\"/>\
-             <include-screen location=\"{part}\"/><section-include name=\"Shared\" location=\"{part}\"/></widgets></screen>"
+            "<screen require-authentication=\"false\" server-static=\"qvt\"><transition name=\"apply\"><default-response url=\".\"/></transition>\
+             <widgets><label text=\"before\"/>\
+             <include-screen location=\"{part}\"/><section-include name=\"Shared\" location=\"{part}\"/>\
+             <section-include name=\"QuickCreate\" location=\"{form_part}\"/></widgets></screen>"
         ),
     )
     .unwrap();
@@ -1776,6 +1824,17 @@ fn include_screen_and_section_include_are_written_inline_with_their_actions_in_t
     let json = json_of(&package);
     assert_eq!(json["partValue"], "PART-ZEBRA-VALUE", "{json}");
     assert_eq!(json["sectionValue"], "SECTION-ZEBRA", "{json}");
+    let included_form_keys: Vec<_> = json
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("mqDisable_"))
+        .collect();
+    assert!(!included_form_keys.is_empty(), "{json}");
+    for (key, disabled) in included_form_keys {
+        assert_eq!(disabled, false, "{key} in {json}");
+        assert!(script.contains(key), "{key} missing from {script}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1904,10 +1963,24 @@ fn a_status_bar_and_expression_styles_are_bound_in_a_static_template() {
         r#"stages="EsNotStarted,EsRunning,EsComplete""#,
         r#":allowed-status-ids="(['EsComplete'])""#,
         r#"parameter-name="toStatusId""#,
+        // the keys of its buttons, a prop of m-status-bar (its buttons' data-shortcut)
+        r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#,
     ] {
         assert!(status.contains(expected), "{expected} in {status}");
     }
     assert!(!status.contains(":bar="), "the flow is not in the template: {status}");
+    // labels: the pairs as [value, title] pairs, each title localized; pairs with a ${} expanded as a whole over the scope,
+    // then split (as the server does); or the expression over the scope, no titles when it fails
+    let (labelled, _) = static_fixture("status-labels");
+    for expected in [
+        r#":labels="String(ec.resource.expandNoL10n('EsRunning:Going, EsComplete:${doneTitle}, EsNotStarted:',{'doneTitle':()=&gt;(doneTitle)})).split(',')"#,
+        r#".map((p) =&gt; [p.slice(0, p.indexOf(':')).trim(), ec.l10n.localize(p.slice(p.indexOf(':') + 1).trim())])""#,
+        r#":labels="[['EsRunning',ec.l10n.localize('Going')]]""#,
+        r#":labels="(() =&gt; { try { return (syncLabels); } catch { return null; } })()""#,
+        r#":labels="[['constructor',ec.l10n.localize('Builder')]]""#,
+    ] {
+        assert!(labelled.contains(expected), "{expected} in {labelled}");
+    }
     let (cells, _) = static_fixture("cells");
     for expected in [
         r#"v-bind="$mq.btnKind(ec.resource.expandNoL10n('${chip.on ? \'primary\' : \'\'}'"#,
@@ -1938,11 +2011,11 @@ fn a_row_selection_condition_and_a_move_condition_are_bound_in_a_static_template
         r#":selection-id-field="(() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? 'taskId' : null""#,
         r#":selection-id-field="(() =&gt; { try { return !!(noSuchThing.call()); } catch { return false; } })() ? 'taskId' : null""#,
-        r#"<div class="td" v-if="mqSel"><q-checkbox"#,
+        r#"<div role="gridcell" class="td" v-if="mqSel"><q-checkbox"#,
         r#"<template v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(!canBulk); } catch { return false; } })()"><span class="q-my-md">"#,
         r#"<template v-if="(() =&gt; { try { return !!(noSuchAction.call()); } catch { return false; } })()"><span class="q-my-md">"#,
-        r#"<div class="tr first"><div class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
+        r#"<div role="row" class="tr first"><div role="gridcell" class="td" v-if="(() =&gt; { try { return !!(canBulk); } catch { return false; } })()">&nbsp;</div>"#,
         "'transition':((() =&gt; { try { return !!(!canBulk); } catch { return false; } })() ? '/moveTask' : null)",
         "'transition':((() =&gt; { try { return !!(canBulk); } catch { return false; } })() ? '/moveTask' : null)",
     ] {
@@ -1976,6 +2049,10 @@ fn form_list_views_and_the_markdown_view_in_a_static_template() {
         "'createTransition':'/newTask'",
         "'colors':{'todo':'info','doing':'warning'}",
         r#"views-location="/#Tasks""#,
+        // column-labels: value:title pairs localized, or the expression over the scope, no titles when it fails
+        // a title with a quote and a backslash is one string literal
+        r"'columnLabels':{'todo':ec.l10n.localize('Owner\'s \\ part')}",
+        "'columnLabels':(() =&gt; { try { return (ownerTitles); } catch { return null; } })()",
         r#"<template v-slot:card="_ctx"><div class="m-card-head row no-wrap"><div class="m-card-title">"#,
         r#"<span class="m-card-label m-muted" v-text="ec.l10n.localize('Owner')"></span>"#,
         r#"<m-markdown id="Notes""#,
@@ -2101,4 +2178,122 @@ fn static_plain_temporal_values_keep_java_text_and_literal_urls_keep_inline_para
             "{row}"
         );
     }
+}
+
+/// BOSS CS-UI-007: a row's edit dialog (a form-single in a container-dialog in a form-list cell, Customer Service's Status
+/// categories) reads its availability from the row, as a link in a cell does: the row's answer holds the form's key, false
+/// for a user its transition is open to, so the Edit form is not disabled, and true for one it is refused.
+#[test]
+fn a_form_in_a_rows_dialog_gets_its_availability_from_the_row() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let factory = context.factory();
+    let dir = std::env::temp_dir().join(format!("moqui-static-row-dialog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        "<screen require-authentication=\"false\"><widgets><subscreens-active/></widgets><subscreens default-item=\"Edits\"/></screen>",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Edits.xml"),
+        r#"<screen require-authentication="false" server-static="qvt">
+    <parameter name="allowed"/>
+    <transition name="saveRow"><condition><expression>allowed === 'yes'</expression></condition><default-response url="."/></transition>
+    <actions><set field="canEdit" from="true"/><set field="rowList" from="[{rowId: 'R1', label: 'One'}, {rowId: 'R2', label: 'Two'}]"/></actions>
+    <widgets>
+        <form-list name="RowForm" list="rowList" skip-form="true" paginate="false">
+            <field name="label"><default-field title="Label"><display/></default-field></field>
+            <field name="actions"><default-field title="">
+                <container-dialog id="EditRow_${rowId}" button-text="Edit" title="Row ${label}" condition="canEdit">
+                    <form-single name="EditRowForm" transition="saveRow" map="{rowId:rowId, label:label}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="label"><default-field title="Label"><text-line size="30"/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
+            <field name="hiddenEdit"><default-field title="">
+                <container-dialog id="HiddenRow_${rowId}" button-text="Hidden" condition="!canEdit">
+                    <form-single name="HiddenRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </default-field></field>
+            <field name="nestedEdit"><default-field title="">
+                <container-dialog id="NestedRow_${rowId}" button-text="Nested">
+                    <container><form-single name="NestedRowForm" transition="saveRow" map="{rowId:rowId}">
+                        <field name="rowId"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single></container>
+                </container-dialog>
+            </default-field></field>
+        </form-list>
+    </widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let get = |path: &str, allowed: &str| {
+        let output = make_render(factory)
+            .root_screen(root.clone())
+            .screen_path(path)
+            .parameters(BTreeMap::from([("allowed".to_string(), Value::string(allowed))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{path}: {err}"));
+        assert_eq!(output.status, 200, "{path}: {}", output.body_text());
+        output
+    };
+    get("/Edits.qvt", "yes");
+    let location = dir.join("Root/Edits.xml").to_string_lossy().into_owned();
+    let def = ScreenFacade::of(factory).screen_def(factory, &location).unwrap();
+    let html = def
+        .generated()
+        .static_template("/Edits")
+        .expect("the template was cached")
+        .html
+        .clone();
+    // the key the template binds each dialog's form to
+    let key_of = |name: &str| {
+        let form = html
+            .split(&format!("name=\"{name}\""))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {name} in {html}"));
+        let key = form
+            .split_once(":disable=\"$scope['")
+            .unwrap_or_else(|| panic!("no availability on {name} in {html}"))
+            .1
+            .split("']")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(key.starts_with("mqDisable_"), "{name}: {key}");
+        key
+    };
+    let (key, hidden, nested) = (key_of("EditRowForm"), key_of("HiddenRowForm"), key_of("NestedRowForm"));
+    assert!(
+        key != hidden && key != nested && hidden != nested,
+        "each form has its own key"
+    );
+    for (allowed, disabled) in [("yes", false), ("no", true)] {
+        let rows = json_of(&get("/Edits/actions/RowForm", allowed));
+        let rows = rows["rowList"].as_array().unwrap_or_else(|| panic!("{rows}")).clone();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in &rows {
+            // a form in the dialog, and one in a container in the dialog, follow their transition
+            for form_key in [&key, &nested] {
+                assert_eq!(
+                    row.get(form_key),
+                    Some(&serde_json::Value::Bool(disabled)),
+                    "{form_key} for {allowed}: {row}"
+                );
+            }
+            // a dialog its condition leaves out gives nothing: its form's key is absent, which the template reads as
+            // disabled
+            assert!(row.get(&hidden).is_none(), "{hidden} for {allowed}: {row}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

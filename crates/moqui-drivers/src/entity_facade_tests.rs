@@ -556,7 +556,7 @@ fn a_held_update_of_a_locked_row_does_not_block_an_inner_force_new_on_postgres()
 
 /// A held update goes out through the pool as one the server fails when it changes no row (Round 18), so its commit
 /// waits once for both, and an update of a row gone since the frame read it still fails the commit
-/// (plans/Profiling3.md R54: the pooled connection had not passed `execute_deferred_update` on).
+/// (plans/archive/Profiling2.md R54: the pooled connection had not passed `execute_deferred_update` on).
 #[test]
 fn a_held_update_commits_in_one_round_trip_and_fails_for_a_row_gone_on_postgres() {
     use moqui_core::transaction::TransactionAttribute;
@@ -723,7 +723,7 @@ fn a_no_key_lock_does_not_block_a_child_insert_and_a_for_update_lock_does_on_pos
 
 /// A quiet create held in a cache frame (`create_if_missing`, as a create-or-update of a new row makes) goes out at the
 /// commit as one that writes nothing when another transaction made the row first, as it would have at once; a plain
-/// insert there failed the commit on the key (the racing first chat actor of plans/Profiling3.md R60).
+/// insert there failed the commit on the key (the racing first chat actor of plans/archive/Profiling2.md R60).
 #[test]
 fn a_held_quiet_create_of_a_row_made_meanwhile_commits_on_postgres() {
     use moqui_core::transaction::TransactionAttribute;

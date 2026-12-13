@@ -1,0 +1,456 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The framework's other Quasar themes (docs/ui/Qvt-Client.md, Themes), each built on the Default theme as Green Screen is
+     (WebrootQuasarThemeData.xml): it sets only what it changes, so the shell values the apps seed on DEFAULT_QUASAR (tray screens, counts,
+     hooks, logo) are its own too. Each lists the Default's style sheets in order and then its own (css/WebrootVue.qvt.<theme>.css, from
+     the tokens and scoped by its body class), a Quasar brand for the first paint, its body class, its own color schemes (before the
+     Default's in Appearance) and its default scheme. Every scheme passes get#SchemeContrast (test/QuasarThemes.spec.js).
+
+     Corporate, NeXT style, Windows style and KDE style come from the looks of ean/themes-on-extension-points (Corporate from its
+     corporate schemes' shared extra CSS, the styles from its OpenStep, Windows 11 and Plasma schemes); Lab is its Lab scheme. Paper and
+     Kiosk are new. -->
+<entity-facade-xml type="seed-initial">
+
+    <!-- Corporate: a brand-gradient header with light text, a page wash toward the brand, gradient primary buttons and the accent on the menu's
+         current screen, drawn from the scheme's brand colors. It has no schemes of its own: the Default's (Slate, its default, Ocean,
+         Crimson, ...) each become a corporate look -->
+    <moqui.screen.ScreenTheme screenThemeId="CORPORATE_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="Corporate"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.corporate.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#2563eb&quot;,&quot;secondary&quot;:&quot;#0f766e&quot;,&quot;accent&quot;:&quot;#7c3aed&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-corporate"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="CORPORATE_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="SLATE"/>
+
+    <!-- NeXT style: a late-80s workstation desktop. Blue-grey desktop, light grey panels, a charcoal title bar, square beveled buttons and a
+         white selection with black text; its dark mode is a charcoal variant -->
+    <moqui.screen.ScreenTheme screenThemeId="NEXT_STYLE_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="NeXT style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.next-style.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#5f5f5f&quot;,&quot;secondary&quot;:&quot;#6e6e6e&quot;,&quot;accent&quot;:&quot;#7d6433&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-next-style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="NEXT_GRAY"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="NEXT_GRAY" screenThemeId="NEXT_STYLE_QUASAR" sequenceNum="1" description="NeXT Gray"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#5f5f5f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#6e6e6e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#7d6433"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#3d7a3f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#a8322d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#2f5b91"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#8f5a0f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#8f94a8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#f3f3f5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#4a4b57"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#f5f5f7"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#b0b4c4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#141419"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#4b4d57"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#1f4e79"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#7a1f1a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#6a6c78"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#9698a4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#6a6a72"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#808088"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#b08a5a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#5a9e5e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#c25a52"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#5d8ab8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#c08a3e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#1b1b20"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#2a2a31"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#3a3a43"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#f0f0f3"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#232328"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#ececef"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#a8a8b0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#9dc3e6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#ffb4a8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#686870"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="NEXT_GRAY" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#484850"/>
+
+    <!-- Windows style: a current Windows desktop app. The grey window ground, white surfaces with 8px corners and soft depth, 4px controls,
+         flat grey buttons with a thin border and the accent's tint on the selection; Segoe UI where the system has it -->
+    <moqui.screen.ScreenTheme screenThemeId="WINDOWS_STYLE_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="Windows style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.windows-style.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#0067c0&quot;,&quot;secondary&quot;:&quot;#005b70&quot;,&quot;accent&quot;:&quot;#5b26b5&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-windows-style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="WINDOWS"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="WINDOWS" screenThemeId="WINDOWS_STYLE_QUASAR" sequenceNum="1" description="Windows" defaultFontBodyId="SEGOE_UI"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#0067c0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#005b70"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#5b26b5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#0e7006"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#c42b1c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#005f87"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#9d5d00"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#f3f3f3"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#f3f3f3"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#1a1a1a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#f3f3f3"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#1a1a1a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#5f5f5f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#005fb8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#b02a1d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#d6d6d6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#e5e5e5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#0078d4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#35c2a0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#c29fff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#63b363"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#ff99a4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#4cc2ff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#e8a33d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#202020"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#2b2b2b"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#202020"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#202020"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#c5c5c5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#60cdff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#ff99a4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#3d3d3d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="WINDOWS" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#333333"/>
+
+    <!-- KDE style: a Breeze desktop app. Light grey window, white surfaces with 3px corners, 2px controls, flat buttons with a thin border,
+         a solid blue selection with white text; Noto Sans -->
+    <moqui.screen.ScreenTheme screenThemeId="KDE_STYLE_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="KDE style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.kde-style.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#1d7ab5&quot;,&quot;secondary&quot;:&quot;#1e8449&quot;,&quot;accent&quot;:&quot;#7d51ad&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-kde-style"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KDE_STYLE_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="BREEZE"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="BREEZE" screenThemeId="KDE_STYLE_QUASAR" sequenceNum="1" description="Breeze" defaultFontBodyId="NOTO_SANS"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#1d7ab5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#1e8449"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#7d51ad"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#1e8449"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#da4453"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#2980b9"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#c8961e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#eff0f1"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#eff0f1"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#232629"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#eff0f1"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#232629"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#5c6266"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#1d6fa5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#b5202c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#bfc2c7"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#d1d3d6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#1d7ab5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#2ee197"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#c060d6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#43c6ac"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#ef5b6b"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#38b6d8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#f7c853"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#202326"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#292c30"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#202326"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#fcfcfc"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#202326"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#fcfcfc"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#a1a9b1"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#3daee9"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#f48791"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#4d5256"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="BREEZE" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#3a3e42"/>
+
+    <!-- Lab: the Moqui Labs look (moquilabs.com). Near-black surfaces with hot pink and cyan neon, a dark header with a pink-to-cyan
+         underline and glow, a neon wash on the page, glowing primary buttons; Orbitron headings and Barlow text. The light mode keeps the
+         brand's dark header -->
+    <moqui.screen.ScreenTheme screenThemeId="LAB_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="Lab"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.lab.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#c80068&quot;,&quot;secondary&quot;:&quot;#00819e&quot;,&quot;accent&quot;:&quot;#7b2ff7&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-lab"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="LAB_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="LAB"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="LAB" screenThemeId="LAB_QUASAR" sequenceNum="1" description="Lab" defaultFontHeadingId="ORBITRON" defaultFontBodyId="BARLOW"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#c80068"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#00819e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#7b2ff7"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#00824f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#d61f43"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#0078b8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#b86e00"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#f5f5fa"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#0a0a0f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#fbfbfe"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#16161e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#5c5c6e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#007c99"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#c21f45"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#d8d8e4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#e4e4ee"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#e0006f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#00c8d8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#b44cff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#00e676"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#ff1744"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#00b0ff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#ffab00"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#0a0a0f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#12121a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#0d0d14"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#f2f2f7"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#0e0e15"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#f2f2f7"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#9a9aab"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#00e5f0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#ff5c7a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#2a2a38"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="LAB" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#22222e"/>
+
+    <!-- Paper: a page to read, as on paper. No shadows, hairline rules, a header flush with the page, serif headings and a relaxed line
+         height. Paper is ivory and ink, Sepia an old book; their dark modes are dim and warm, for night reading and e-ink -->
+    <moqui.screen.ScreenTheme screenThemeId="PAPER_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="Paper"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.paper.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#34506b&quot;,&quot;secondary&quot;:&quot;#4d6b57&quot;,&quot;accent&quot;:&quot;#7a4a6b&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-paper"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="PAPER_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="PAPER"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="PAPER" screenThemeId="PAPER_QUASAR" sequenceNum="1" description="Paper" defaultFontHeadingId="BOOK_SERIF"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#34506b"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#4d6b57"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#7a4a6b"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#3f6b2f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#a3302a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#2f5b7a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#8a5a10"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#f7f3ea"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#fffdf8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#f7f3ea"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#1f1d1a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#f7f3ea"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#1f1d1a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#5d574d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#1f4e79"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#8f2520"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#d8d0bf"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#e6dfcf"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#4f6f8f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#6f8f79"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#a2789a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#86a86e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#d0766e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#7a9cbb"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#c8a060"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#1c1b19"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#23221f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#1c1b19"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#e6e1d6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#1c1b19"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#e6e1d6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#a9a296"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#9cbfe0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#e8a39c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#3d3a34"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="PAPER" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#2f2d29"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="SEPIA" screenThemeId="PAPER_QUASAR" sequenceNum="2" description="Sepia" defaultFontHeadingId="BOOK_SERIF" defaultFontBodyId="BOOK_SERIF"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#7f5126"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#5f6f3a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#8a3f3f"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#4f6b26"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#9e2f22"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#3f5f78"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#8a5a10"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#f1e7d0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#f8f1df"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#f1e7d0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#3b2f20"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#f1e7d0"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#3b2f20"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#66553e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#6e4210"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#8a2a1e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#d6c7a6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#e4d7b9"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#8f5f32"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#8a9a5a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#b07070"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#9ab070"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#d98070"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#8aa6bb"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#d2a65e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#1f1a14"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#29221a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#1f1a14"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#eadcc2"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#1f1a14"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#eadcc2"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#b4a385"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#e0b27a"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#eba393"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#463b2c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="SEPIA" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#352d22"/>
+
+    <!-- Kiosk: a touch station, a POS terminal or a shared screen read at arm's length. Every page has the handheld sizes (48px controls and
+         rows, 18px text), larger corners, a wide focus ring and a solid selection, in strong contrast -->
+    <moqui.screen.ScreenTheme screenThemeId="KIOSK_QUASAR" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="DEFAULT_QUASAR"
+            description="Kiosk"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="1" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/fontawesome/css/font-awesome.min.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="2" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-symbols/outlined.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="3" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/material-icons/material-icons.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="4" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/libs/quasar/quasar.prod.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="20" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="21" resourceTypeEnumId="STRT_STYLESHEET"
+            resourceValue="/css/WebrootVue.qvt.kiosk.css"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="50" resourceTypeEnumId="STRT_QUASAR_CONFIG"
+            resourceValue="{&quot;brand&quot;:{&quot;primary&quot;:&quot;#1d4ed8&quot;,&quot;secondary&quot;:&quot;#0f766e&quot;,&quot;accent&quot;:&quot;#7c3aed&quot;}}"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
+            resourceValue="m-theme-kiosk"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="110" resourceTypeEnumId="STRT_DEFAULT_COLOR_SCHEME"
+            resourceValue="KIOSK"/>
+    <!-- What a station's user may not change: the sizes, the density, the fonts and the motion stay the theme's. The theme choice stays
+         open, so a user who picked Kiosk can leave it. A station locks it all with a child theme of its own, assigned to the station's
+         user or group (UserGroupScreenTheme), that adds what this leaves open, for example:
+    <moqui.screen.ScreenTheme screenThemeId="STATION_KIOSK" screenThemeTypeEnumId="STT_INTERNAL_QUASAR" parentScreenThemeId="KIOSK_QUASAR"
+            description="Front counter"/>
+    <moqui.screen.ScreenThemeResource screenThemeId="STATION_KIOSK" sequenceNum="1" resourceTypeEnumId="STRT_APPEARANCE_POLICY"
+            resourceValue="{&quot;appearance&quot;:false,&quot;theme&quot;:false,&quot;mode&quot;:&quot;light&quot;}"/> -->
+    <moqui.screen.ScreenThemeResource screenThemeId="KIOSK_QUASAR" sequenceNum="120" resourceTypeEnumId="STRT_APPEARANCE_POLICY"
+            resourceValue="{&quot;density&quot;:false,&quot;sizes&quot;:false,&quot;fonts&quot;:false,&quot;motion&quot;:false}"/>
+    <moqui.screen.ScreenColorScheme colorSchemeId="KIOSK" screenThemeId="KIOSK_QUASAR" sequenceNum="1" description="Kiosk"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="primary" colorValue="#1d4ed8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="secondary" colorValue="#0f766e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="accent" colorValue="#7c3aed"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="positive" colorValue="#15803d"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="negative" colorValue="#b91c1c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="info" colorValue="#0369a1"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="warning" colorValue="#b45309"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="page-bg" colorValue="#eef1f5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="panel-bg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="header-bg" colorValue="#1f2937"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="header-fg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="drawer-bg" colorValue="#ffffff"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="text" colorValue="#111827"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="text-muted" colorValue="#374151"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="link" colorValue="#1d4ed8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="negative-text" colorValue="#b91c1c"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="border" colorValue="#9ca3af"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_LIGHT" colorName="divider" colorValue="#d1d5db"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="primary" colorValue="#2563eb"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="secondary" colorValue="#14b8a6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="accent" colorValue="#a78bfa"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="positive" colorValue="#22c55e"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="negative" colorValue="#f87171"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="info" colorValue="#38bdf8"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="warning" colorValue="#fbbf24"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="page-bg" colorValue="#0b0f17"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="panel-bg" colorValue="#151b26"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="header-bg" colorValue="#0b0f17"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="header-fg" colorValue="#f3f4f6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="drawer-bg" colorValue="#0b0f17"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="text" colorValue="#f3f4f6"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="text-muted" colorValue="#c7ccd4"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="link" colorValue="#93c5fd"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="negative-text" colorValue="#fca5a5"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="border" colorValue="#4b5563"/>
+    <moqui.screen.ScreenColorSchemeColor colorSchemeId="KIOSK" colorModeEnumId="SCM_DARK" colorName="divider" colorValue="#2d3644"/>
+</entity-facade-xml>

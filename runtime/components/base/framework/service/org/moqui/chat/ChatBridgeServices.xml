@@ -25,9 +25,13 @@ along with this software (see the LICENSE.md file). If not, see
     answered with the outcomes it had and does nothing again. Each item is worked in a transaction of its own
     (process#InboundItem), in order: a malformed item is rejected by its itemId and the rest go on. An item maps to a local
     event once (ChatEventExternal, unique on the bridge, the external room and the external event id): one seen before is a
-    duplicate, and one this server sent there (origin outbound) is an echo; both change nothing. An edit, reaction or delete
-    whose target has no mapping yet waits (CbiWaiting) and is worked again when later input maps it, so an edit stays behind
-    its send; one older than a day is rejected (targetMissing). An edit older than the last one applied is stale.
+    duplicate, and one this server sent there (origin outbound) is an echo; both change nothing. A message another server
+    relayed carries an origin mark between adapters that declare it (read#RelayMark; plans/archive/Chat-Mesh.md §4.13): it is
+    taken out of the text and kept in the mapping's metadata; one that holds this server's mark is an echo, and one that
+    began in an external room this room takes in directly (on a bridge that is not disabled) is a duplicate, both kept so
+    a repeat and their edits change nothing. An edit, reaction or delete whose target has no mapping yet waits
+    (CbiWaiting) and is worked again when later input maps it, so an edit stays behind its send; one older than a day is
+    rejected (targetMissing). An edit older than the last one applied is stale.
     Accepted items go through ChatServices' shared send, edit, reaction and redaction logic as the external actor
     (senderActorId), so unread counts, threads and agent dispatch work as for local events, and nothing goes back to the bridge
     it came from.
@@ -50,10 +54,16 @@ along with this software (see the LICENSE.md file). If not, see
             (millis), relatesToExternalEventId (an edit's, reaction's or delete's target), key (a reaction), replyToExternalEventId,
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
-            fetched by the bridge's adapter when the item is worked, store#BridgeMedia)}. transportVerified: the bridge's adapter
+            fetched by the bridge's adapter when the item is worked, store#BridgeMedia), ownerEcho (true: a message the
+            bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
+            with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
+            text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
+            transportVerified, else notVerified)}. A SIM bridge's (CbtSim) media may be sim:upload/(id), a file the phone
+            posted and the server keeps (SimServices.receive#SimItems), only with transportVerified, else notVerified.
+            transportVerified: the bridge's adapter
             checked the request's signature itself (its webhook, ChatBridgeAdapter::webhook), so no token is needed; honored
             only inside that bridge's webhook (chat_bridge::webhook marks the context), else badToken. A security failure rejects the whole batch (reasonCode unknownBridge,
-            bridgeDisabled, badToken, badTransaction, batchTooLarge or localIdentity; an error, nothing stored). Else the
+            bridgeDisabled, badToken, badTransaction, batchTooLarge, localIdentity or notVerified; an error, nothing stored). Else the
             batch is stored before this answers: accepted true, duplicate when the transaction id was sent before, and
             outcomeList [{itemId, outcome (accepted, duplicate, echo, waiting, stale, rejected), reasonCode, message, eventSeq}].</description>
         <in-parameters>
@@ -96,6 +106,18 @@ along with this software (see the LICENSE.md file). If not, see
             const LOCAL_KEYS = ['userId', 'senderUserId', 'localUserId', 'chatActorId', 'senderActorId']
             if (items.some((item) => item && typeof item === 'object' && LOCAL_KEYS.some((key) => item[key] != null))) {
                 refuse('localIdentity', 'An item from a bridge may not name a local user'); return }
+            // the owner's own message from another app of theirs (a JMP account's sent carbon): only from the adapter, on a
+            // bridge one person owns, which speaks for that person alone
+            if (items.some((item) => item && typeof item === 'object' && item.ownerEcho != null && item.ownerEcho !== false)) {
+                if (transportVerified !== true || !bridge.ownerUserId || items.some((item) => item && item.ownerEcho != null && item.ownerEcho !== true)) {
+                    refuse('localIdentity', 'An item from a bridge may not name a local user'); return }
+            }
+            // an old message kept at its own time and notifying nobody, and a file the phone posted to this server: only from
+            // the bridge's own transport (a SIM bridge's phone, checked by SimServices.receive#SimItems)
+            const serverFile = (file) => file && typeof file === 'object' && /^sim:/.test(String(file.url || ''))
+            if (transportVerified !== true && items.some((item) => item && typeof item === 'object' && ((item.backfill != null && item.backfill !== false)
+                    || (item.media != null && Array.from(item.media || []).some(serverFile))))) {
+                refuse('notVerified', 'Only a bridge\'s own transport sends this'); return }
 
             // stored before it is acknowledged; a transaction sent before is not worked again
             ec.message.pushErrors()
@@ -346,9 +368,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="process" noun="InboundItem" allow-remote="false" transaction="cache">
         <description>Internal: one item of a batch, in the caller's new transaction: checked, deduped, its external user and
             actor found or made (a member of the room from its first item on), then sent, edited, reacted or deleted through
-            ChatServices as that actor with the bridge as its source. Out: outcome (accepted, duplicate, echo, waiting, stale,
-            rejected), reasonCode (malformed, attachmentsUnsupported, noMapping, notInbound, notMember, archived, notOwn) and
-            message, and the local eventSeq. An error the shared logic adds (a refusal) rolls this item back.</description>
+            ChatServices as that actor with the bridge as its source. A message's or edit's origin mark is read first
+            (read#RelayMark): taken out of the text and kept in the mapping's metadataJson (relayMark); a message whose mark
+            holds this server's is an echo, and one that began in a room this room takes in directly a duplicate (kept with
+            relayDrop, so its edits, reactions and deletes are dropped as it was); its deliveries to the room it began in, or
+            to every mapping once it has passed the most servers, are taken out. Out: outcome (accepted, duplicate, echo,
+            waiting, stale, rejected), reasonCode (malformed, attachmentsUnsupported, noMapping, notInbound, notMember,
+            archived, notOwn) and message, and the local eventSeq. An error the shared logic adds (a refusal) rolls this item back.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="item" type="Map" required="true"/>
@@ -376,19 +402,24 @@ along with this software (see the LICENSE.md file). If not, see
             const type = field('type', 32)
             const externalRoomId = field('externalRoomId'), externalEventId = field('externalEventId'), externalUserId = field('externalUserId')
             const displayName = field('displayName'), avatarUrl = field('avatarUrl', 1024), relatesTo = field('relatesToExternalEventId')
-            const text = field('text', 65536), key = field('key', 64), replyTo = field('replyToExternalEventId')
+            let text = field('text', 65536)
+            const key = field('key', 64), replyTo = field('replyToExternalEventId'), relayMark = field('relayMark', 128)
             // a mention of the whole room from the network (GroupMe's @all): only @room, made of the text's first @all or @everyone
             const mentions = item.mentions == null ? [] : Array.isArray(item.mentions) || (item.mentions && typeof item.mentions.length === 'number') ? Array.from(item.mentions) : null
             if (mentions === null || mentions.some((value) => value !== '@room')) { reject('malformed', 'A mention from a bridge is @room only'); return }
             if (!TYPES.includes(type)) { reject('malformed', 'An item is a message, edit, reaction or redaction'); return }
             if (!externalRoomId || !externalEventId || !externalUserId) { reject('malformed', 'An item names its room, its event and its sender'); return }
-            if ([displayName, avatarUrl, relatesTo, text, key, replyTo].some((value) => value === undefined)) { reject('malformed', 'A field of the item is too long'); return }
+            if ([displayName, avatarUrl, relatesTo, text, key, replyTo, relayMark].some((value) => value === undefined)) { reject('malformed', 'A field of the item is too long'); return }
             if (item.attachments != null && Array.from(item.attachments || []).length) { reject('attachmentsUnsupported', 'Files from a bridge come as media'); return }
             // a message's files (C4-SMS: MMS), fetched below by the bridge's adapter
             const media = item.media == null ? [] : Array.isArray(item.media) || (item.media && typeof item.media.length === 'number') ? Array.from(item.media) : null
             if (media === null || media.length > 10 || (type !== 'message' && media.length)) { reject('malformed', 'A message has up to 10 files'); return }
-            if (media.some((file) => !file || typeof file !== 'object' || !/^https?:\/\//.test(String(file.url || '')) || String(file.url).length > 2048)) {
+            // a SIM bridge's file is one the phone posted to this server (sim:upload/id, read by its adapter), never an address
+            const simBridge = media.length > 0 && ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).one()?.typeEnumId === 'CbtSim'
+            const addressOk = (url) => simBridge ? /^sim:upload\/[A-Za-z0-9_-]{1,64}$/.test(url) : /^https?:\/\//.test(url) && url.length <= 2048
+            if (media.some((file) => !file || typeof file !== 'object' || !addressOk(String(file.url || '')))) {
                 reject('malformed', 'A file names its address'); return }
+            if (item.backfill != null && typeof item.backfill !== 'boolean') { reject('malformed', 'backfill is true or false'); return }
             if (type === 'edit' && !(text && text.trim())) { reject('malformed', 'A message or edit has text'); return }
             if (type === 'message' && !(text && text.trim()) && !media.length) { reject('malformed', 'A message or edit has text'); return }
             if (type !== 'message' && !relatesTo) { reject('malformed', 'An edit, reaction or redaction names what it is about'); return }
@@ -403,62 +434,137 @@ along with this software (see the LICENSE.md file). If not, see
             const chatRoomId = mapping.chatRoomId
             const known = ec.entity.find('moqui.chat.ChatEventExternal').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                     .condition('externalEventId', externalEventId).one()
-            if (known) { outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null; return }
+            // the time of the last edit applied to a message (its mapping's lastEditOriginDate): an edit not newer is stale
+            const editedAt = (target) => {
+                if (target && originMillis != null && (target.lastEditOriginDate == null || originMillis > Number(target.lastEditOriginDate))) {
+                    target.set('lastEditOriginDate', new Date(originMillis)); target.update() }
+            }
+            if (known) {
+                outcome = known.originEnumId === 'CeoOutbound' ? 'echo' : 'duplicate'; eventSeq = known.eventSeq ?? null
+                // an edit sent from here, come back: its time is the message's last edit's, so an older one coming later is stale
+                if (outcome === 'echo' && type === 'edit' && relatesTo) editedAt(ec.entity.find('moqui.chat.ChatEventExternal')
+                        .condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId).condition('externalEventId', relatesTo).one())
+                return
+            }
+
+            // a relayed message's origin mark (plans/archive/Chat-Mesh.md §4.13): out of the text, into the mapping's metadata
+            let relay = null
+            if (type === 'message' || type === 'edit') {
+                relay = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.read#RelayMark').parameters({chatRoomId: mapping.chatRoomId,
+                    chatBridgeId: chatBridgeId, text: text, relayMark: relayMark}).call()
+                if (ec.message.hasError()) return
+                if (relay.text != null) text = relay.text
+            }
+            // the network's metadata with the relay's keys, which are this server's alone (a network's own relayMark or
+            // relayDrop is dropped); over 4000 characters the network's part is left out and metadataCut set
+            const metadataOf = (extra) => {
+                const given = item.metadata != null ? JSON.parse(JSON.stringify(item.metadata)) : null
+                const base = given && typeof given === 'object' && !Array.isArray(given) ? given : given != null ? {metadata: given} : {}
+                delete base.relayMark
+                delete base.relayDrop
+                const keys = Object.assign(relay?.relayMark ? {relayMark: relay.relayMark} : {}, extra || {})
+                if (!Object.keys(base).length && !Object.keys(keys).length) return null
+                const json = JSON.stringify(Object.assign(base, keys))
+                return json.length <= 4000 ? json : JSON.stringify(Object.assign({metadataCut: true}, keys))
+            }
+            // one this server relayed before (an echo), or a copy of what came in from a room this room takes in (a
+            // duplicate): kept, without an event, so a repeat and its edits change nothing
+            if (type === 'message' && (relay.verdict === 'own' || relay.verdict === 'origin')) {
+                const dropped = ec.entity.makeValue('moqui.chat.ChatEventExternal')
+                dropped.setSequencedIdPrimary()
+                dropped.setFields({chatRoomId: mapping.chatRoomId, chatBridgeId: chatBridgeId, chatRoomBridgeId: mapping.chatRoomBridgeId,
+                    externalRoomId: externalRoomId, externalEventId: externalEventId, originEnumId: 'CeoInbound',
+                    originDate: originMillis != null ? new Date(originMillis) : now, metadataJson: metadataOf({relayDrop: relay.verdict}),
+                    createdDate: now}, true, null, null)
+                dropped.create()
+                outcome = relay.verdict === 'own' ? 'echo' : 'duplicate'
+                ec.logger.info(`Chat room ${mapping.chatRoomId}: a relayed message from bridge ${chatBridgeId} (${externalEventId}) dropped as ${outcome}, mark ${relay.relayMark}`)
+                return
+            }
 
             // what an edit, reaction or delete is about: it waits for its mapping
             let target = null
             if (type !== 'message') {
                 target = ec.entity.find('moqui.chat.ChatEventExternal').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                         .condition('externalEventId', relatesTo).one()
+                // about a relayed copy kept without an event: as that copy was
+                let dropped = null
+                if (target && target.eventSeq == null && target.metadataJson) {
+                    try { dropped = JSON.parse(target.metadataJson)?.relayDrop ?? null } catch (err) { dropped = null }
+                }
+                if (dropped === 'own' || dropped === 'origin') { outcome = dropped === 'own' ? 'echo' : 'duplicate'; return }
                 if (!target || target.eventSeq == null) { outcome = 'waiting'; return }
             }
 
-            // the sender: its external user and actor, and a member of the room. A new one is made under the bridge's row lock,
-            // looked for again, so two batches of one new person at once make one (a lock on a missing row locks nothing)
-            const findExternal = () => Array.from(ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
-                    .condition('externalUserId', externalUserId).list())[0]
-            let externalUser = findExternal()
-            if (!externalUser) {
-                ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
-                externalUser = findExternal()
+            // the bridge owner's own message from another app of theirs (ingest#Event let it in), or their edit or delete of
+            // one there (an iMessage edit or unsend on their iPhone): the owner's actor, a member of the room already; the
+            // bridge is its source, so it is not sent back
+            let ownerActorId = null
+            if (item.ownerEcho === true) {
+                const owner = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).one()?.ownerUserId
+                if (!owner) { reject('notMember', 'The bridge has no owner'); return }
+                const ownerActor = ec.service.sync().name('org.moqui.chat.ChatServices.get#LocalActors').parameter('userIdList', [owner])
+                        .call()?.actorMap?.[owner]
+                const ownerMember = ownerActor ? ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId)
+                        .condition('chatActorId', ownerActor).one() : null
+                if (!ownerMember || ownerMember.leftDate) { reject('notMember', 'The bridge owner is not in the room'); return }
+                const ownRoom = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
+                if (!ownRoom) { reject('noMapping', 'The mapped room is gone'); return }
+                if (ownRoom.archivedDate) { reject('archived', 'The room is archived'); return }
+                if (type === 'reaction') { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
+                ownerActorId = ownerActor
             }
-            if (!externalUser) {
-                externalUser = ec.entity.makeValue('moqui.chat.ChatExternalUser')
-                externalUser.setSequencedIdPrimary()
-                externalUser.setFields({chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
-                    avatarUrl: avatarUrl, createdDate: now}, true, null, null)
-                externalUser.create()
-            } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
-                if (displayName) externalUser.set('displayName', displayName)
-                if (avatarUrl) externalUser.set('avatarUrl', avatarUrl)
-                externalUser.update()
-            }
-            let actor = Array.from(ec.entity.find('moqui.chat.ChatActor').condition('chatExternalUserId', externalUser.chatExternalUserId).list())[0]
+            let actor = ownerActorId ? {chatActorId: ownerActorId} : null
             if (!actor) {
-                actor = ec.entity.makeValue('moqui.chat.ChatActor')
-                actor.setSequencedIdPrimary()
-                actor.setFields({kindEnumId: 'CakExternal', chatExternalUserId: externalUser.chatExternalUserId, createdDate: now}, true, null, null)
-                actor.create()
-            }
-            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
-            if (!room) { reject('noMapping', 'The mapped room is gone'); return }
-            if (room.archivedDate) { reject('archived', 'The room is archived'); return }
-            let member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-            if (member && member.leftDate) { reject('notMember', 'The sender was taken out of the room'); return }
-            if (!member) {
-                // as add#Member: the room's row lock, then a look again, so two first items make one member
-                ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('chatRoomId').forUpdate(true).one()
-                member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
-            }
-            if (!member) {
-                member = ec.entity.makeValue('moqui.chat.ChatRoomMember')
-                member.setFields({chatRoomId: chatRoomId, chatActorId: actor.chatActorId, userId: null, roleEnumId: 'CmrMember', joinedDate: now,
-                    lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlNone', isPinned: 'N', isMuted: 'N'}, true, null, null)
-                member.create()
-                ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
-                    senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
-                    sourceChatBridgeId: chatBridgeId}).call()
-                if (ec.message.hasError()) return
+                // the sender: its external user and actor, and a member of the room. A new one is made under the bridge's row lock,
+                // looked for again, so two batches of one new person at once make one (a lock on a missing row locks nothing)
+                const findExternal = () => Array.from(ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
+                        .condition('externalUserId', externalUserId).list())[0]
+                let externalUser = findExternal()
+                if (!externalUser) {
+                    ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
+                    externalUser = findExternal()
+                }
+                if (!externalUser) {
+                    externalUser = ec.entity.makeValue('moqui.chat.ChatExternalUser')
+                    externalUser.setSequencedIdPrimary()
+                    externalUser.setFields({chatBridgeId: chatBridgeId, externalUserId: externalUserId, displayName: displayName,
+                        avatarUrl: avatarUrl, createdDate: now}, true, null, null)
+                    externalUser.create()
+                } else if ((displayName && displayName !== externalUser.displayName) || (avatarUrl && avatarUrl !== externalUser.avatarUrl)) {
+                    if (displayName) externalUser.set('displayName', displayName)
+                    if (avatarUrl) externalUser.set('avatarUrl', avatarUrl)
+                    externalUser.update()
+                }
+                actor = Array.from(ec.entity.find('moqui.chat.ChatActor').condition('chatExternalUserId', externalUser.chatExternalUserId).list())[0]
+                if (!actor) {
+                    actor = ec.entity.makeValue('moqui.chat.ChatActor')
+                    actor.setSequencedIdPrimary()
+                    actor.setFields({kindEnumId: 'CakExternal', chatExternalUserId: externalUser.chatExternalUserId, createdDate: now}, true, null, null)
+                    actor.create()
+                }
+                const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
+                if (!room) { reject('noMapping', 'The mapped room is gone'); return }
+                if (room.archivedDate) { reject('archived', 'The room is archived'); return }
+                let member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                if (member && member.leftDate) { reject('notMember', 'The sender was taken out of the room'); return }
+                if (!member) {
+                    // as add#Member: the room's row lock, then a look again, so two first items make one member
+                    ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+                    member = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('chatActorId', actor.chatActorId).one()
+                }
+                if (!member) {
+                    member = ec.entity.makeValue('moqui.chat.ChatRoomMember')
+                    member.setFields({chatRoomId: chatRoomId, chatActorId: actor.chatActorId, userId: null, roleEnumId: 'CmrMember', joinedDate: now,
+                        lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlNone', isPinned: 'N', isMuted: 'N'}, true, null, null)
+                    member.create()
+                    ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetMembership',
+                        senderActorId: actor.chatActorId, content: {action: 'join', chatActorId: actor.chatActorId, external: true},
+                        // an old message's sender joins at its time, so a backfill does not date the room now
+                        sentDate: item.backfill === true && originMillis != null ? originMillis : null,
+                        sourceChatBridgeId: chatBridgeId}).call()
+                    if (ec.message.hasError()) return
+                }
             }
 
             // the mapping first: a second worker of the same item stops here, on the unique key
@@ -467,7 +573,7 @@ along with this software (see the LICENSE.md file). If not, see
             external.setFields({chatRoomId: chatRoomId, chatBridgeId: chatBridgeId, chatRoomBridgeId: mapping.chatRoomBridgeId,
                 externalRoomId: externalRoomId, externalEventId: externalEventId, originEnumId: 'CeoInbound',
                 originDate: originMillis != null ? new Date(originMillis) : now,
-                metadataJson: item.metadata ? JSON.stringify(item.metadata).slice(0, 4000) : null, createdDate: now}, true, null, null)
+                metadataJson: metadataOf(null), createdDate: now}, true, null, null)
             external.create()
 
             const common = {chatRoomId: chatRoomId, senderActorId: actor.chatActorId, sourceChatBridgeId: chatBridgeId}
@@ -504,20 +610,51 @@ along with this software (see the LICENSE.md file). If not, see
                 if (missed.length) bodyText = (bodyText ? bodyText + '\n' : '') + `[${missed.length === 1 ? 'A file' : missed.length + ' files'} not received: ${missed.join(', ')}]`
                 let body = bodyText.trim() ? htmlOf(bodyText) : null
                 if (body && mentions.includes('@room')) body = body.replace(/(^|[^\w@])(@(?:all|everyone))(?![\w])/i, '$1<span data-mention-id="@room">$2</span>')
+                // an old message (ingest#Event let it in): kept at its own time, notifying nobody
+                const backfill = item.backfill === true
                 out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters(Object.assign({body: body,
-                    replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds}, common)).call()
+                    replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds, ownerEcho: !!ownerActorId,
+                    sentDate: backfill && originMillis != null ? originMillis : null, backfill: backfill}, common)).call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
+                // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the
+                // rows in this transaction and the worker is woken after the commit, so none of these was sent
+                const skip = relay ? Array.from(relay.skipChatRoomBridgeIdList || []) : []
+                if (skip.length && eventSeq != null) ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatRoomId', chatRoomId)
+                        .condition('eventSeq', eventSeq).condition('chatRoomBridgeId', 'in', skip).disableAuthz().deleteAll()
             } else {
                 const targetEvent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', target.eventSeq).one()
                 if (!targetEvent) { reject('noMapping', 'What it is about is gone'); return }
+                // an edit older than the last one applied changes nothing
+                if (type === 'edit' && originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
+                    outcome = 'stale'; return }
+                // an edit or delete made here (by the owner, or by another user through the owner's account), come back on the
+                // owner's account before its send answered with its network id: an echo. Known by this bridge's delivery of
+                // that change still under way (claimed, tried and waiting to retry, uncertain, or accepted with no id or this
+                // one): a delete of the message, or an edit whose words, its bodyText as the adapter sends it, are these; else
+                // by an edit's words, already the message's. An edit of other words is the owner's own, however long one of
+                // ours stays uncertain. Checked before the sender is, as another user's change comes back as the owner's; an
+                // echo of an edit keeps its time, so an older edit coming later is stale
+                if (ownerActorId && (type === 'edit' || type === 'redaction')) {
+                    const words = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
+                    const changes = Array.from(ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId)
+                            .condition(type === 'edit' ? 'editsEventSeq' : 'relatesToEventSeq', Number(target.eventSeq))
+                            .condition('eventTypeEnumId', type === 'edit' ? 'CetEdit' : 'CetRedaction').list())
+                            .filter((row) => type !== 'edit' || words(row.bodyText) === words(text))
+                    const underWay = (row) => row.statusEnumId === 'CdsUncertain'
+                            || (row.statusEnumId === 'CdsPending' && (!!row.leaseOwner || Number(row.attemptCount || 0) > 0))
+                            || (row.statusEnumId === 'CdsAccepted' && (!row.remoteEventId || row.remoteEventId === externalEventId))
+                    const inFlight = changes.length > 0 && Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeId', chatBridgeId)
+                            .condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', changes.map((row) => Number(row.eventSeq))).list()).some(underWay)
+                    if (inFlight || (type === 'edit' && words(targetEvent.bodyText) === words(text))) {
+                        if (type === 'edit') editedAt(target)
+                        outcome = 'echo'; return
+                    }
+                }
                 if (type === 'edit') {
-                    // an edit older than the last one applied changes nothing
-                    if (originMillis != null && target.lastEditOriginDate != null && originMillis <= Number(target.lastEditOriginDate)) {
-                        outcome = 'stale'; return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.edit#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        body: htmlOf(text)}, common)).call()
+                        body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.editEventSeq
                     target.set('lastEditOriginDate', originMillis != null ? new Date(originMillis) : now)
@@ -528,7 +665,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (ec.message.hasError()) return
                     eventSeq = out.reactionEventSeq
                 } else if (targetEvent.eventTypeEnumId === 'CetReaction') {
-                    // a reaction taken back
+                    // a reaction taken back (the owner's goes through the adapter's own service, as IMessage.js receive#Tapback)
+                    if (ownerActorId) { reject('malformed', 'The owner\'s own items are messages, edits and deletes'); return }
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender takes a reaction back'); return }
                     let reactionKey = null
                     try { reactionKey = JSON.parse(targetEvent.contentJson || '{}').key } catch (err) { reactionKey = null }
@@ -538,8 +676,8 @@ along with this software (see the LICENSE.md file). If not, see
                     eventSeq = out.reactionEventSeq
                 } else {
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender deletes a message'); return }
-                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq)},
-                        common)).call()
+                    out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
+                        ownerEcho: !!ownerActorId}, common)).call()
                     if (ec.message.hasError()) return
                     eventSeq = out.redactionEventSeq
                 }
@@ -550,6 +688,30 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!authzWasDisabled) ec.artifactExecution.enableAuthz()
             }
         ]]></script></actions>
+    </service>
+
+    <service verb="read" noun="RelayMark" type="rust" location="moqui_core::service::chat_bridge::relay::read_relay_mark"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (process#InboundItem; plans/archive/Chat-Mesh.md §4.13, docs/interfaces/Chat-Bridges.md#relays): the
+            origin mark of an item that came in on chatBridgeId for room chatRoomId, from the network's metadata (relayMark)
+            or the text form at the end of text (" §origin.hop..."), read only when the bridge's adapter declares
+            relay_marks (else text comes back whole and the verdict is relay). Out: text without the text form, relayMark
+            (the mark, or none), verdict (relay: post and relay it; own: it holds this server's mark, an echo; origin: it
+            began in an external room this room takes in directly on a bridge that is not disabled, a copy of what came
+            from there; last: it has passed the most servers, post it and relay it nowhere) and skipChatRoomBridgeIdList
+            (the mappings it does not go out on: the room it began in, or every one for last).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="text"/>
+            <parameter name="relayMark"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="text"/>
+            <parameter name="relayMark"/>
+            <parameter name="verdict"/>
+            <parameter name="skipChatRoomBridgeIdList" type="List"/>
+        </out-parameters>
     </service>
 
     <service verb="lookup" noun="BridgeNumber" type="rust" location="moqui_core::service::chat_bridge::lookup_bridge_number"
@@ -777,7 +939,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="note" noun="DeliveryReceipt" allow-remote="false">
         <description>Internal (an adapter, for its network's delivery receipts): what became of message remoteEventId on bridge
             chatBridgeId: status sent, delivered, unconfirmed or failed (with error), at receiptDate. A failed one fails its
-            delivery (reasonCode deliveryFailed, retryable); the others are kept as its receipt (receiptStatus) on an accepted
+            delivery (reasonCode deliveryFailed, retryable; rcsOnlyFailed for an RCS only message, deliveryNote rcsOnly,
+            which did not go as SMS: plans/archive/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
             delivery. A receipt never takes a delivered message back to sent, and the same receipt again changes nothing. A
             group text has one receipt a recipient (recipientNumber; a network may name the delivery by its group's id or by
             otherRemoteEventId, its own): each recipient's is kept (recipientReceipts), and the delivery's receipt is theirs
@@ -841,8 +1004,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (status === 'read' && (row.receiptStatus === 'failed' || row.statusEnumId === 'CdsFailed')) return
             const fields = {receiptStatus: overall, receiptDate: receiptDate || ec.user.nowTimestamp}
             if (recipientsText) fields.recipientReceipts = recipientsText
-            if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: 'deliveryFailed',
-                lastErrorText: error ? String(error).slice(0, 2000) : ec.l10n.localize('The network could not deliver it')})
+            // an RCS only message (deliveryNote rcsOnly) did not go as SMS: its own reason, so the room says why
+            const rcsOnlyFailed = row.deliveryNote === 'rcsOnly'
+            if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: rcsOnlyFailed ? 'rcsOnlyFailed' : 'deliveryFailed',
+                lastErrorText: ((rcsOnlyFailed ? ec.l10n.localize('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') + (error ? ': ' : '') : '')
+                    + (error ? String(error) : rcsOnlyFailed ? '' : ec.l10n.localize('The network could not deliver it'))).slice(0, 2000)})
             row.setFields(fields, true, null, null)
             row.update()
             changed = true
@@ -901,7 +1067,8 @@ along with this software (see the LICENSE.md file). If not, see
             it; or deletedContentId, cleared from the delivery of remoteEventId (or chatBridgeDeliveryId) once deleted.
             Keeping a content, and renewLease, renew the lease of a delivery a worker holds (one more LEASE_MILLIS, 60 s),
             so a send of two steps is never taken for one cut off. noteCode and noteText say what the adapter changed of the
-            send (richRefused: the provider refused the cards and their text went), for its Info. In a transaction of its
+            send (richRefused: the provider refused the cards and their text went), for its Info; clearNoteCode clears a
+            note of that code left by an earlier try (rcsOnly, when a retry may fall back to SMS). In a transaction of its
             own. Out: found.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
@@ -912,6 +1079,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="renewLease" type="Boolean" default="false"/>
             <parameter name="noteCode"/>
             <parameter name="noteText" allow-html="any"/>
+            <parameter name="clearNoteCode"/>
         </in-parameters>
         <out-parameters><parameter name="found" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
@@ -929,9 +1097,55 @@ along with this software (see the LICENSE.md file). If not, see
             if (providerContentId) Object.assign(fields, {providerContentId: String(providerContentId).slice(0, 60), providerContentTries: null})
             else if (deletedContentId && row.providerContentId === deletedContentId) Object.assign(fields, {providerContentId: null, providerContentTries: null})
             if (noteCode) Object.assign(fields, {deliveryNote: String(noteCode).slice(0, 60), deliveryNoteText: noteText ? String(noteText).slice(0, 1000) : null})
+            else if (clearNoteCode && row.deliveryNote === clearNoteCode) Object.assign(fields, {deliveryNote: null, deliveryNoteText: null})
             if (!Object.keys(fields).length) return
             row.setFields(fields, true, null, null)
             row.update()
+        ]]></script></actions>
+    </service>
+
+    <service verb="set" noun="RoomRcsOnly">
+        <description>Whether a room's messages go as RCS only (ChatRoom.rcsOnly, plans/archive/Comms-Messaging2.md §1): rcsOnly Y (RCS
+            only: a phone without RCS gets nothing, and the delivery fails), N (they may fall back to SMS or MMS) or empty
+            (each RCS bridge's smsFallback). A message's own choice (send#Message rcsOnly) wins over it. Set by a member of
+            a room of a number (CrtExternal, whose members are its number's users), else by a moderator or owner. A change
+            is a system event {action: rcsOnly, rcsOnly: true, false or null} and a room change in the members' feeds.
+            Refused (reasonCode): notAllowed, archived, notRcs (the room has no RCS bridge), badValue. Out: rcsOnly.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="rcsOnly"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="rcsOnly"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            reasonCode = null
+            const refuse = (code, message) => { reasonCode = code; ec.message.addError(ec.l10n.localize(message)) }
+            const value = rcsOnly == null ? '' : String(rcsOnly).trim()
+            if (!['', 'Y', 'N'].includes(value)) { refuse('badValue', 'RCS only is Y, N or empty'); return }
+            const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+            if (ec.message.hasError()) return
+            if (!access || !access.isMember) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
+            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).disableAuthz().one()
+            // a number's room is its users' one conversation with the person: any of them, as in a direct room
+            if (room.roomTypeEnumId !== 'CrtExternal' && !access.canModerate) { refuse('notAllowed', 'Only a moderator or owner may change how the room\'s messages go'); return }
+            if (room.archivedDate) { refuse('archived', 'The room is archived'); return }
+            const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
+                    .selectField('chatBridgeId').disableAuthz().list()).map((row) => row.chatBridgeId)
+            if (!bridgeIds.length || !ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).condition('typeEnumId', 'CbtRcs').disableAuthz().count()) {
+                refuse('notRcs', 'This room has no RCS bridge'); return }
+            rcsOnly = value || null
+            if ((room.rcsOnly || null) === rcsOnly) return
+            room.set('rcsOnly', rcsOnly)
+            room.update()
+            ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId, eventTypeEnumId: 'CetSystem',
+                senderUserId: ec.user.userId, content: {action: 'rcsOnly', rcsOnly: rcsOnly === 'Y' ? true : rcsOnly === 'N' ? false : null}}).call()
+            if (ec.message.hasError()) return
+            const memberIds = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('leftDate', null)
+                    .selectField('userId').disableAuthz().list()).map((row) => row.userId).filter((id) => id)
+            ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameters({userIdList: memberIds, changeKind: 'room',
+                chatRoomId: chatRoomId, change: {reason: 'rcsOnly'}, pushMessage: {kind: 'room', action: 'changed', chatRoomId: chatRoomId}}).call()
         ]]></script></actions>
     </service>
 
@@ -952,6 +1166,26 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (ChatServices.mark#Read, asynchronously; plans/archive/Comms-Messaging2.md §1): user userId read room
+            chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
+            RCS: ChatBridgeAdapter::read) is told that the latest message from the other side was read, only when eventSeq
+            reached it (Sinch's receipt names no message and marks all of the person's read).
+            Only when the user chose to (the preference CHAT_RCS_READ_RECEIPTS Y, and CHAT_READ_RECEIPTS not N); once for each
+            message on this node; nothing is kept or retried, and a bridge whose receipt fails is logged. Out: sent (the
+            bridges asked), off (the user sends none).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Long" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="sent" type="Long"/>
+            <parameter name="off" type="Boolean"/>
+        </out-parameters>
+    </service>
+
     <service verb="clean" noun="ProviderContent" type="rust" location="moqui_core::service::chat_bridge::provider::clean_provider_content"
             allow-remote="false" transaction="ignore">
         <description>Internal (the delivery worker, once a day): delete the contents adapters made at their networks for sends
@@ -969,11 +1203,18 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
-            Out: outcome (accepted, retry, failed or uncertain), remoteEventId, reasonCode, error.</description>
+            rich (plans/archive/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
+            ChatRichServices.normalize#Rich as an app's (its own postbacks and template) and with no files, so no picture
+            and no carousel (a refusal is outcome failed with its reasonCode: badRich, badSuggestion, badImage, tooLong);
+            business RCS sends the cards, and its text form is the text every other bridge sends, in place of text.
+            rcsOnly: true RCS only, false RCS then SMS, empty the bridge's smsFallback. Out: outcome (accepted, retry,
+            failed or uncertain), remoteEventId, reasonCode, error.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="externalRoomId" required="true"/>
-            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="rich" type="Map"/>
+            <parameter name="rcsOnly" type="Boolean"/>
             <parameter name="idempotencyKey"/>
             <parameter name="senderUserId"/>
         </in-parameters>
@@ -1005,7 +1246,8 @@ along with this software (see the LICENSE.md file). If not, see
             statusId, statusText, lastErrorText, lastErrorDate, lastStatusDate, sendsPerMinute, hasToken, roomCount (active
             mappings), pendingCount, failedCount, uncertainCount, adapter (this build has one), refusedWebhookCount and
             refusedWebhookSince (the queued webhooks refused as not the network's and kept, ChatBridgeWebhookRefused, and
-            the first one's date)}; and the latest 50 deliveries
+            the first one's date), healthJson (what the adapter last read of the bridge's own server: an iMessage bridge's
+            Mac)}; and the latest 50 deliveries
             that failed or are uncertain (problemList: {chatBridgeDeliveryId, chatBridgeId, bridgeName, chatRoomId, roomName,
             eventSeq, state, reasonCode, error, attemptCount, lastAttemptDate}). The configuration is never returned.</description>
         <out-parameters>
@@ -1039,6 +1281,7 @@ along with this software (see the LICENSE.md file). If not, see
                     pendingCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsPending'}),
                     failedCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsFailed'}),
                     uncertainCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsUncertain'}),
+                    healthJson: row.healthJson ?? null,
                     refusedWebhookCount: count('moqui.chat.ChatBridgeWebhookRefused', {chatBridgeId: id}),
                     refusedWebhookSince: toMillis(Array.from(ec.entity.find('moqui.chat.ChatBridgeWebhookRefused').condition('chatBridgeId', id)
                         .orderBy('refusedDate').limit(1).disableAuthz().list())[0]?.refusedDate)})
@@ -1116,8 +1359,10 @@ along with this software (see the LICENSE.md file). If not, see
             configJson (JSON; its secrets are kept encrypted; empty keeps the old; its publicKey is also kept as
             webhookPublicKey, its webhookToleranceSeconds as webhookToleranceSeconds), inboundToken (its hash is kept; empty keeps the
             old), sendsPerMinute, disabled (Y stops its deliveries and input; N lets the worker start it). The worker is woken.
-            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...), and an RCS bridge has one number,
-            its home number (fallbackFrom or smsSender), never the system's (plans/archive/Comms-Messaging.md §16).
+            The network and the adapter agree (CbtRcs: rcs-...; CbtSms: sms or sms-...; CbtIMessage: bluebubbles, checked by
+            IMessageServices.check#Bridge, which asks the Mac when the configuration is new or changed), and an RCS bridge's home number
+            (fallbackFrom or smsSender) is one of its numbers when it has any, never the system's (plans/archive/Comms-Messaging.md
+            §16; several numbers: plans/archive/Comms-Messaging2.md §1).
             On an all-in-one node a new bridge's id skips the ids its paired node's bridges have, and a bridge a paired node
             holds is refused (EdgeClaims.secas.xml, plans/archive/Edge-Node.md §10).</description>
         <in-parameters>
@@ -1181,19 +1426,39 @@ along with this software (see the LICENSE.md file). If not, see
                 // the owner kept plain, so their own bridge is found without reading every configuration
                 row.set('ownerUserId', check.ownerUserId)
             }
-            // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10): one number, its home number, never the system's
+            // an iMessage bridge (plans/archive/Comms-Messaging2.md §5): one person's Apple ID through their Mac; its Mac asked only
+            // when the configuration is new or changed (not to enable or disable it)
+            if (row.typeEnumId === 'CbtIMessage') {
+                const check = ec.service.sync().name('org.moqui.chat.IMessageServices.check#Bridge').parameters({chatBridgeId: created ? null : row.chatBridgeId,
+                    adapterName: adapter, configJson: row.configJson, checkServer: created || !!configJson}).disableAuthz().call() || {}
+                if (check.reasonCode) { ec.message.addError(check.message || check.reasonCode); return }
+                row.set('ownerUserId', check.ownerUserId)
+                row.set('adapterName', check.adapterName)
+                // with its webhook's secret
+                row.set('configJson', check.configJson)
+            }
+            // a JMP number's bridge (plans/archive/JMP-Chat.md D-J6, D-J7): never the system's number, nor a number with rooms' text members
+            if (row.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(row.adapterName || '')) && !created) {
+                const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())
+                const system = (ec.entity.find('moqui.call.VoicePolicy').condition('voicePolicyId', 'DEFAULT').disableAuthz().one() || {}).smsSystemNumber
+                if (system && numbers.some((number) => number.phoneNumber === system)) {
+                    ec.message.addError(ec.l10n.localize('The system\'s number is on this bridge, and a JMP number sends no system texts: choose another system number first')); return }
+                if (numbers.some((number) => number.roomTextsEnabled === 'Y')) {
+                    ec.message.addError(ec.l10n.localize('A number on this bridge carries rooms\' text members, and a JMP number takes no automated texts: turn them off first')); return }
+            }
+            // an RCS bridge (plans/archive/Comms-Messaging.md §16, phase 10; Comms-Messaging2 §1): its home number one of its
+            // numbers, never the system's
             if (row.typeEnumId === 'CbtRcs' && !created) {
                 const numbers = Array.from(ec.entity.find('moqui.call.PhoneNumber').condition('messagingBridgeId', row.chatBridgeId).disableAuthz().list())
                         .map((number) => number.phoneNumber)
                 const system = (ec.entity.find('moqui.call.VoicePolicy').condition('voicePolicyId', 'DEFAULT').disableAuthz().one() || {}).smsSystemNumber
-                if (numbers.length > 1) { ec.message.addError(ec.l10n.localize('An RCS bridge has one number, its home number: move the others to an SMS bridge first')); return }
                 if (system && numbers.includes(system)) {
                     ec.message.addError(ec.l10n.localize('The system\'s number is on this bridge, and the system texts stay on an SMS bridge: choose another system number first')); return }
                 let config = {}
                 try { config = JSON.parse(String(row.configJson || '{}')) || {} } catch (err) { config = {} }
                 const home = String(config.fallbackFrom || config.smsSender || '').trim()
-                if (numbers.length === 1 && home !== numbers[0]) {
-                    ec.message.addError(ec.l10n.localize('An RCS bridge\'s home number (fallbackFrom on Twilio, smsSender on Sinch) is its number') + ': ' + numbers[0]); return }
+                if (numbers.length && !numbers.includes(home)) {
+                    ec.message.addError(ec.l10n.localize('An RCS bridge\'s home number (fallbackFrom on Twilio, smsSender on Sinch) is one of its numbers') + ': ' + numbers.sort().join(', ')); return }
             }
             if (created) row.create(); else row.update()
             chatBridgeId = row.chatBridgeId
@@ -1205,8 +1470,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Map a room to a room or conversation of a bridge's network (ChatBridgeAdmin): externalRoomId, its name and
             link, directionEnumId (CrbBoth by default, CrbIn, CrbOut). An external room has one active mapping per bridge
             (reasonCode mappingExists); a room of a direct conversation or an encrypted room is not bridged, nor one with
-            disappearing messages (reasonCode timerOn). With
-            chatRoomBridgeId, changes the mapping's name, link and direction.</description>
+            disappearing messages (reasonCode timerOn), nor a room to one person's own bridge, one with an ownerUserId (reasonCode
+            personalBridge: a SIM, iMessage, GroupMe or JMP bridge maps its rooms itself). With
+            chatRoomBridgeId, changes the mapping's name, link and direction. filterEnumId, digestMinutes and
+            priorityEnumId, when given, are its policy (store#RoomBridgePolicy).</description>
         <in-parameters>
             <parameter name="chatRoomBridgeId"/>
             <parameter name="chatRoomId"/>
@@ -1215,6 +1482,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalRoomName"/>
             <parameter name="externalRoomUrl"/>
             <parameter name="directionEnumId"/>
+            <parameter name="filterEnumId"/>
+            <parameter name="digestMinutes" type="Integer"/>
+            <parameter name="priorityEnumId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="chatRoomBridgeId"/>
@@ -1223,6 +1493,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             reasonCode = null
             if (!ec.user.hasPermission('ChatBridgeAdmin')) { ec.message.addError(ec.l10n.localize('Chat bridges are for administrators')); return }
+            // its policy, once the mapping is stored (CM4)
+            const storePolicy = (id) => {
+                if (filterEnumId == null && digestMinutes == null && priorityEnumId == null) return
+                reasonCode = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy').parameters({chatRoomBridgeId: id,
+                    filterEnumId: filterEnumId, digestMinutes: digestMinutes, priorityEnumId: priorityEnumId}).call()?.reasonCode || null
+            }
             const DIRECTIONS = ['CrbBoth', 'CrbIn', 'CrbOut']
             if (directionEnumId && !DIRECTIONS.includes(directionEnumId)) { ec.message.addError(`Unknown direction ${directionEnumId}`); return }
             if (chatRoomBridgeId) {
@@ -1232,6 +1508,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (externalRoomUrl != null) row.set('externalRoomUrl', externalRoomUrl || null)
                 if (directionEnumId) row.set('directionEnumId', directionEnumId)
                 row.update()
+                storePolicy(chatRoomBridgeId)
                 return
             }
             if (!chatRoomId || !chatBridgeId || !externalRoomId) { ec.message.addError(ec.l10n.localize('A mapping names a room, a bridge and the room there')); return }
@@ -1241,7 +1518,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (room.encrypted === 'Y') { reasonCode = 'encryptedRoom'; ec.message.addError(ec.l10n.localize('An encrypted room is not bridged: the server has no text to send')); return }
             // disappearing messages cannot be deleted on another network (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if ((reasonCode = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('checkBridge', {chatRoomId: chatRoomId}).reasonCode || null)) return
-            if (!ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).disableAuthz().one()) { ec.message.addError(`Chat bridge ${chatBridgeId} not found`); return }
+            const bridgeRow = ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).disableAuthz().one()
+            if (!bridgeRow) { ec.message.addError(`Chat bridge ${chatBridgeId} not found`); return }
+            // one person's own bridge (a phone's SIM texts, their iMessage, GroupMe or JMP number): its rooms are its adapter's,
+            // made by its own services, so no one maps a room to it and sends the room's messages from that person's account
+            if (bridgeRow.ownerUserId) { reasonCode = 'personalBridge'; ec.message.addError(ec.l10n.localize('A person\'s own bridge maps its rooms itself')); return }
             ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).forUpdate(true).disableAuthz().one()
             if (ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                     .condition('thruDate', null).disableAuthz().count()) {
@@ -1252,6 +1533,7 @@ along with this software (see the LICENSE.md file). If not, see
                 externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || 'CrbBoth', fromDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
             chatRoomBridgeId = row.chatRoomBridgeId
+            storePolicy(chatRoomBridgeId)
         ]]></script></actions>
     </service>
 
@@ -1263,6 +1545,82 @@ along with this software (see the LICENSE.md file). If not, see
             if (!ec.user.hasPermission('ChatBridgeAdmin')) { ec.message.addError(ec.l10n.localize('Chat bridges are for administrators')); return }
             ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).condition('thruDate', null)
                     .disableAuthz().updateAll({thruDate: ec.user.nowTimestamp})
+        ]]></script></actions>
+    </service>
+
+    <!-- ========== A mapping's policy (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy) ========== -->
+
+    <service verb="store" noun="RoomBridgePolicy">
+        <description>Set what goes out on a mapping (only the mesh acts on it now): filterEnumId (CrfAll, CrfMentions,
+            CrfTagged, CrfNone), digestMinutes (1 to 10080; 0 for no digest) and priorityEnumId (CrpDirect, CrpTagged,
+            CrpRest). An empty value clears the setting; one not given is left. A bridge administrator sets any mapping's;
+            the user whose own mapping it is (memberChatActorId, a radio's follow of a room) sets its filter and digest,
+            never its priority, which takes airtime from everyone else (reasonCode priorityAdmin). Out reasonCode.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="filterEnumId"/>
+            <parameter name="digestMinutes" type="Integer"/>
+            <parameter name="priorityEnumId"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script><![CDATA[
+            reasonCode = null
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).condition('thruDate', null)
+                    .forUpdate(true).disableAuthz().one()
+            const admin = ec.user.hasPermission('ChatBridgeAdmin')
+            const actor = row && row.memberChatActorId ? ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', row.memberChatActorId)
+                    .disableAuthz().one() : null
+            const own = !!(actor && actor.userId && ec.user.userId && actor.userId === ec.user.userId)
+            if (!row || (!admin && !own)) { reasonCode = 'notFound'; ec.message.addError(ec.l10n.localize('No such mapping')); return }
+            const FILTERS = ['CrfAll', 'CrfMentions', 'CrfTagged', 'CrfNone']
+            const PRIORITIES = ['CrpDirect', 'CrpTagged', 'CrpRest']
+            if (filterEnumId && !FILTERS.includes(filterEnumId)) { reasonCode = 'badFilter'; ec.message.addError(`Unknown filter ${filterEnumId}`); return }
+            if (priorityEnumId && !PRIORITIES.includes(priorityEnumId)) { reasonCode = 'badPriority'; ec.message.addError(`Unknown priority ${priorityEnumId}`); return }
+            if (priorityEnumId != null && !admin && (priorityEnumId || null) !== (row.priorityEnumId || null)) {
+                reasonCode = 'priorityAdmin'; ec.message.addError(ec.l10n.localize('A mapping\'s priority is set by a bridge administrator')); return }
+            if (digestMinutes != null && !(Number(digestMinutes) >= 0 && Number(digestMinutes) <= 10080)) {
+                reasonCode = 'badDigest'; ec.message.addError(ec.l10n.localize('A digest comes every 1 to 10080 minutes')); return }
+            if (filterEnumId != null) row.set('filterEnumId', filterEnumId || null)
+            if (digestMinutes != null) row.set('digestMinutes', Number(digestMinutes) > 0 ? Number(digestMinutes) : null)
+            if (priorityEnumId != null && admin) row.set('priorityEnumId', priorityEnumId || null)
+            row.update()
+        ]]></script></actions>
+    </service>
+
+    <service verb="add" noun="DigestCount" allow-remote="false">
+        <description>Internal (an adapter): one more message held back into a mapping's digest (digestCount), the first of
+            it at atMillis (digestSinceDate), the row locked so two counts do not lose one.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="atMillis" type="Long" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).forUpdate(true)
+                    .useCache(false).disableAuthz().one()
+            if (!row) return
+            const count = Number(row.digestCount || 0)
+            row.set('digestCount', count + 1)
+            if (count === 0 || !row.digestSinceDate) row.set('digestSinceDate', new Date(Number(atMillis)))
+            row.update()
+        ]]></script></actions>
+    </service>
+
+    <service verb="take" noun="DigestCount" allow-remote="false">
+        <description>Internal (an adapter): digestCount of a mapping's digest went out at atMillis; what was counted since
+            stays, from then. The row locked.</description>
+        <in-parameters>
+            <parameter name="chatRoomBridgeId" required="true"/>
+            <parameter name="digestCount" type="Long" required="true"/>
+            <parameter name="atMillis" type="Long" required="true"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const row = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).forUpdate(true)
+                    .useCache(false).disableAuthz().one()
+            if (!row) return
+            const left = Math.max(Number(row.digestCount || 0) - Number(digestCount), 0)
+            row.set('digestCount', left)
+            row.set('digestSinceDate', left > 0 ? new Date(Number(atMillis)) : null)
+            row.update()
         ]]></script></actions>
     </service>
 </services>

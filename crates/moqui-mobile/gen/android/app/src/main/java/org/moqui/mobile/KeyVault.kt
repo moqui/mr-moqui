@@ -11,6 +11,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.security.KeyStore
 import java.util.concurrent.CountDownLatch
@@ -37,7 +38,15 @@ object KeyVault {
     private const val ALIAS = "org.moqui.mobile.device-keys"
     private const val UNLOCKED_ALIAS = "org.moqui.mobile.unlocked-keys"
     private const val TAG_BITS = 128
+    private const val TAG = "moqui-keyvault"
     private const val AUTH_ALIAS = "org.moqui.mobile.vault-memory"
+
+    /**
+     * An activity of the app's own that asks for the vault key while the app's screen is not shown: the autofill's
+     * unlock (AutofillActivity, plans/archive/Autofill-Tools.md §3.12), while it is in front. It goes before the app's own
+     * activity, which is kept while it is in the background too, where a prompt would not show.
+     */
+    @Volatile var promptActivity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
     private fun key(alias: String = ALIAS): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -94,8 +103,11 @@ object KeyVault {
     /**
      * The vault's device memory key (plans/archive/Vault-Instances.md §3.5, V5): authentication for each use (no time window), by
      * a strong biometric or the lock screen through BiometricPrompt with the cipher as its CryptoObject, only while the
-     * phone is unlocked; a new biometric enrolled invalidates it. Android 11 and later, which takes the lock screen for
-     * such a key; a phone with no secure lock screen cannot make it, and the app then offers no device memory.
+     * phone is unlocked. A biometric enrolled later opens it too: Android invalidates on enrollment only a key bound to
+     * biometrics alone, and this one takes the lock screen, whose holder could enroll a finger anyway
+     * (docs/security/Vaults.md); removing the lock screen invalidates it. Android 11 and later, which takes the lock
+     * screen for such a key; a phone with no secure lock screen cannot make it, and the app then offers no device
+     * memory.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authKey(): SecretKey {
@@ -149,7 +161,7 @@ object KeyVault {
 
     /**
      * `sealed` opened by the device memory key, after the user confirms ([authenticated]): null when they do not, and
-     * an empty array when the Keystore invalidated the key (a new biometric, the lock screen removed), whose memories
+     * an empty array when the Keystore invalidated the key (the lock screen removed), whose memories
      * no longer open.
      */
     @RequiresApi(Build.VERSION_CODES.R)
@@ -177,7 +189,10 @@ object KeyVault {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun authenticated(cipher: Cipher): Cipher? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        val activity = CallManager.appActivity() ?: return null
+        val activity: android.app.Activity = promptActivity?.get() ?: CallManager.appActivity() ?: run {
+            Log.i(TAG, "No prompt for the vault key: the app's screen is not shown")
+            return null
+        }
         val answered = CountDownLatch(1)
         var confirmed: Cipher? = null
         val cancel = CancellationSignal()
@@ -196,16 +211,68 @@ object KeyVault {
                         activity.mainExecutor,
                         object : BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                // the person is here, awake: a sleep before is not counted against this unlock
+                                Native.noteAwake()
                                 confirmed = result.cryptoObject?.cipher
                                 answered.countDown()
                             }
 
                             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                Log.i(TAG, "The vault key's prompt ended unconfirmed: $errorCode $errString")
                                 answered.countDown()
                             }
                         },
                     )
             } catch (err: RuntimeException) {
+                Log.w(TAG, "The vault key's prompt did not show", err)
+                answered.countDown()
+            }
+        }
+        if (!answered.await(120, TimeUnit.SECONDS)) cancel.cancel()
+        return confirmed
+    }
+
+    /**
+     * The person verified now, with no key: BiometricPrompt over `activity` (a strong biometric or the lock screen),
+     * waited for up to two minutes; false when they do not confirm, the activity is going, or this is the main thread.
+     * The Credential Manager provider asks it before a passkey says its user was verified (CredentialActivity,
+     * plans/archive/Autofill-Tools.md §3.13) when the vault was already open. The activity is named by its caller, not taken
+     * from [promptActivity], which is set only once it is resumed: a call from its onCreate's work would find none.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun verify(activity: android.app.Activity, reason: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val answered = CountDownLatch(1)
+        var confirmed = false
+        val cancel = CancellationSignal()
+        activity.runOnUiThread {
+            try {
+                BiometricPrompt.Builder(activity)
+                    .setTitle(activity.getString(R.string.credential_verify_title))
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    .build()
+                    .authenticate(
+                        cancel,
+                        activity.mainExecutor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                Native.noteAwake()
+                                confirmed = true
+                                answered.countDown()
+                            }
+
+                            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                Log.i(TAG, "The verification ended unconfirmed: $errorCode $errString")
+                                answered.countDown()
+                            }
+                        },
+                    )
+            } catch (err: RuntimeException) {
+                Log.w(TAG, "The verification's prompt did not show", err)
                 answered.countDown()
             }
         }

@@ -456,6 +456,31 @@ fn a_legacy_hash_verifies_and_the_stored_value_becomes_an_argon2_string() {
     session::reset_session();
 }
 
+/// A stored argon2 hash under the conf's cost (the crate defaults, which this build wrote before the cost was a
+/// setting) is made again at that cost by the sign-in that proves the password.
+#[test]
+fn an_argon2_hash_under_the_confs_cost_is_made_again_at_the_next_sign_in() {
+    use argon2::password_hash::PasswordHasher as _;
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    let cheaper = argon2::Argon2::default()
+        .hash_password(b"Secret1!")
+        .unwrap()
+        .to_string();
+    assert!(cheaper.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{cheaper}");
+    create_user(&facade, "ada", "Secret1!", |value| {
+        value.set("currentPassword", Value::string(cheaper.clone()));
+        value.set("passwordSalt", Value::string(""));
+        value.set("passwordHashType", Value::string("argon2"));
+    });
+    login_user("ada", "Secret1!").unwrap();
+    let stored = text(&load_user(&facade, "ada"), "currentPassword");
+    assert!(stored.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{stored}");
+    assert!(passwords_match("Secret1!", &stored, "argon2", "", false).unwrap());
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn a_count_the_driver_gives_as_a_decimal_is_its_number() {
     // Postgres reads a NUMERIC(20,0) column, such as successiveFailedLogins, as a decimal
@@ -835,6 +860,35 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
     session::reset_session();
 }
 
+/// SEC-WEB-85: a failure and a success of one user in the same millisecond are both kept (the success's starts the
+/// new-device notice): each row has an id of its own (plans/Data-Model-Review.md, fault B10).
+#[test]
+fn a_failure_and_a_success_in_one_millisecond_leave_two_history_rows() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "tick", "Secret1!", |_| {});
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
+    ctx.set_effective_time(Some(now));
+    assert_eq!(login_user("tick", "wrong").unwrap_err().to_string(), INVALID_LOGIN);
+    login_user("tick", "Secret1!").unwrap();
+    ctx.set_effective_time(None);
+    let rows = facade
+        .find(USER_LOGIN_HISTORY)
+        .unwrap()
+        .eq("userId", Value::string("tick"))
+        .list()
+        .unwrap();
+    let mut kinds: Vec<String> = rows.iter().map(|row| text(row, "successfulLogin")).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["N", "Y"]);
+    let keys: Vec<String> = rows.iter().map(|row| text(row, "userLoginHistoryId")).collect();
+    assert!(!keys[0].is_empty() && keys[0] != keys[1], "{keys:?}");
+    logout().unwrap();
+    session::reset_session();
+}
+
 #[test]
 fn a_socket_key_check_is_read_only_and_observes_expiry_revocation_and_user_changes() {
     let (ctx, facade) = open_ctx();
@@ -959,7 +1013,8 @@ fn key_app_password_and_external_logins_leave_history_rows() {
 /// another user's or a revoked app password is refused.
 /// SEC-COM-21: an app password made for one protocol is taken by that protocol's login only, the check before a body
 /// too; one made before scopes is taken by each; an XMPP sign-in the protocol verified itself takes one made for XMPP
-/// or for none.
+/// or for none. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
+/// asks it for the address books).
 #[test]
 fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     use base64::Engine as _;
@@ -983,11 +1038,18 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     };
     let dav = made("AP_DAV", "dav");
     let any = made("AP_ANY", "");
+    let carddav = made("AP_CARDDAV", "carddav");
     for scope in super::APP_PASSWORD_SCOPES {
         assert_eq!(
             login_app_password("pat", &dav, scope).is_ok(),
-            scope == "dav",
+            scope == "dav" || scope == "carddav",
             "{scope}"
+        );
+        logout().unwrap();
+        assert_eq!(
+            login_app_password("pat", &carddav, scope).is_ok(),
+            scope == "carddav",
+            "a carddav password by {scope}"
         );
         logout().unwrap();
         assert!(
@@ -1016,6 +1078,15 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         pat,
         "any, for a check before the login"
     );
+    assert_eq!(
+        credential_user(None, None, Some(&basic(&carddav)), false, Some("dav")).unwrap(),
+        None,
+        "a carddav password opens no other DAV path"
+    );
+    assert_eq!(
+        credential_user(None, None, Some(&basic(&carddav)), false, Some("carddav")).unwrap(),
+        pat
+    );
     assert!(
         login_verified_app_password("pat", Some("AP_DAV")).is_err(),
         "not made for XMPP"
@@ -1023,6 +1094,68 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
     logout().unwrap();
     login_verified_app_password("pat", Some("AP_ANY")).unwrap();
     logout().unwrap();
+}
+
+/// The phone's contacts sync (plans/archive/Comms-Messaging2.md §4): an app password made for a device key (`deviceLoginKey`)
+/// is refused once that key's row is gone, past its `thruDate` or another user's, by the login and the check before a
+/// body alike, however the key ended; a live key's is taken.
+#[test]
+fn an_app_password_made_for_a_device_lives_only_as_long_as_its_key() {
+    use base64::Engine as _;
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    create_user(&facade, "dee", "Secret1!", |_| {});
+    let device_key = issue_device_key("dee", "Pixel").unwrap();
+    let hashed = password::hash_login_key(&device_key).unwrap();
+    let password = new_app_password().unwrap();
+    let mut row = facade.make_value(USER_APP_PASSWORD).unwrap();
+    row.set("appPasswordId", Value::string("AP_PHONE"));
+    row.set("userId", Value::string("dee"));
+    row.set(
+        "passwordHash",
+        Value::string(password::hash_login_key(&app_password_key(&password)).unwrap()),
+    );
+    row.set("scope", Value::string("carddav"));
+    row.set("deviceLoginKey", Value::string(&hashed));
+    row.create(&facade).unwrap();
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("dee:{password}"))
+    );
+    let taken = || {
+        let login = login_app_password("dee", &password, "carddav").is_ok();
+        logout().unwrap();
+        let check = credential_user(None, None, Some(&basic), false, Some("carddav"))
+            .unwrap()
+            .is_some();
+        assert_eq!(login, check, "the login and the check before a body agree");
+        login
+    };
+    let set_key = |fields: &[(&str, Value)]| {
+        facade
+            .find(USER_LOGIN_KEY)
+            .unwrap()
+            .eq("loginKey", Value::string(&hashed))
+            .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))
+            .unwrap();
+    };
+    assert!(taken(), "its key is live");
+    // ended (a revoke, revoke#AllAccess, an end of the credential) or expired: past its thruDate
+    set_key(&[("thruDate", stamp_value(now_millis() - 1000))]);
+    assert!(!taken(), "its key has ended");
+    set_key(&[("thruDate", stamp_value(now_millis() + 60_000))]);
+    assert!(taken(), "a thruDate still to come");
+    set_key(&[("userId", Value::string("someone.else"))]);
+    assert!(!taken(), "another user's key");
+    set_key(&[("userId", Value::string("dee"))]);
+    // deleted, as an expired key is at the next make_key
+    facade
+        .find(USER_LOGIN_KEY)
+        .unwrap()
+        .eq("loginKey", Value::string(&hashed))
+        .delete_all()
+        .unwrap();
+    assert!(!taken(), "its key is gone");
 }
 
 #[test]
@@ -2091,7 +2224,7 @@ fn narrow_bed(facade: &EntityFacade) -> String {
 
 /// A local sign-in in the middle of a narrow credential's request (an owner's or a service's own login, put back when
 /// its guard drops) leaves the request as it signed in: its scope and its scope's own sealed permission
-/// (plans/Sealed-Secrets.md §3.6).
+/// (plans/archive/Sealed-Secrets.md §3.6).
 #[test]
 fn a_local_sign_in_round_trip_keeps_the_narrow_scope() {
     let (ctx, facade) = open_ctx();
@@ -2155,6 +2288,7 @@ fn a_context_given_an_origins_floor_scope_keeps_the_credentials_scope() {
     }
     assert!(crate::user::has_permission("CONF_EDIT").unwrap());
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         agent_id: "assist".to_string(),
         run_id: Some("R1".to_string()),
         withheld: None,

@@ -22,7 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
     <entity entity-name="LlmEndpoint" package="moqui.llm" use="configuration" cache="true">
-        <description>A model server: its protocol (chat-completions, responses, anthropic-messages or fake), base URL and
+        <description>A model server: its protocol (chat-completions, responses, anthropic-messages, fake, or local for the
+            built-in engine in this process, which has no URL), base URL and
             path, and how to authenticate. The key is apiKey (encrypted); a property or environment variable can name it only
             in the conf (api-key-env). A row whose baseUrl moves the endpoint to another host does not send the conf's
             key: it needs its own. An endpoint URL is admin configuration and may be local (LM Studio, llama.cpp, Ollama);
@@ -30,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
             stays on the site, for agents limited to local endpoints.</description>
         <field name="endpointId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
-        <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages or fake</description></field>
+        <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages, fake or local</description></field>
         <field name="baseUrl" type="text-medium"/>
         <field name="path" type="text-medium"><description>Empty is the protocol's own (/v1/chat/completions,
             /v1/responses, /v1/messages)</description></field>
@@ -89,6 +90,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="intentPrefilter" type="text-short"><description>none or hint</description></field>
         <field name="sideCalls" type="text-indicator"><description>N: no calls besides a step's own (no intent hint, the
             deterministic compaction summary, no schema repair); the agent evaluation's replay model</description></field>
+        <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
+            prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
+            it, Chat Completions does not)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>
@@ -113,7 +117,8 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
-        <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, or a component's own),
+        <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
+            transcribe-live, speak, text-action, or a component's own),
             the model to fall back to when that one is disabled or not configured, and the reasoning level.</description>
         <field name="featureId" type="id" is-pk="true"/>
         <field name="modelId" type="id"/>
@@ -123,6 +128,56 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" title="Fallback" related="moqui.llm.LlmModel" short-alias="fallbackModel">
             <key-map field-name="fallbackModelId" related="modelId"/></relationship>
+    </entity>
+
+    <entity entity-name="LlmLocalModel" package="moqui.llm" use="configuration" cache="true">
+        <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/archive/Machine-Learning.md
+            §2.3 "A model added by hand", §2.4, D13; crates/moqui-llm/src/local/rows.rs). localModelId is the engine's name
+            of it, which LlmModel.providerModel on the local endpoint names. A model added by hand has its location (a
+            directory or a weight file under ml@models-location or ml@model-roots, resolved), its mode and its script: a
+            component's model script (component://...) or a .js file in the model's own directory, which runs only when
+            confirmed by a holder of ML_MODEL_ADMIN with the SHA-256 shown to them, and not after the file changes. A
+            catalog model's row has no location: only its settings, and filesLocation when its files are in a
+            directory of their own (another disk), read from there in place of its entry in the store and readable by
+            the model helper; set by a holder of ML_MODEL_ADMIN, checked (an existing directory outside the system's
+            trees and the runtime; one refused leaves the model with no files), and a change restarts the helper. The
+            settings, for either: settingsJson (merged over
+            the catalog entry's settings, the conf of the script's load), contextLength (the script's max_tokens), device
+            and dtype (where and at what the weights run), idleUnloadMinutes (shorter than ml@idle-unload-minutes unloads
+            it sooner).</description>
+        <field name="localModelId" type="id" is-pk="true"/>
+        <field name="description" type="text-medium"/>
+        <field name="location" type="text-long"><description>The directory or weight file of a model added by hand,
+            resolved; empty for a catalog model</description></field>
+        <field name="filesLocation" type="text-long"><description>The directory a catalog model's files are read from in
+            place of its entry in the store (ml@models-location/id), resolved; empty is the store</description></field>
+        <field name="filesMounted" type="text-indicator"><description>Y when filesLocation was a mount point (another
+            disk's) when it was set: it is refused while nothing is mounted on it, so a download never fills the disk
+            beneath</description></field>
+        <field name="mode" type="text-short"><description>embed, classify, stt, tts, vad or chat</description></field>
+        <field name="scriptLocation" type="text-long"><description>component://... or the path of a .js file in the
+            model's directory</description></field>
+        <field name="scriptSha256" type="id-long"><description>The SHA-256 the script was confirmed with</description></field>
+        <field name="confirmedByUserId" type="id"/>
+        <field name="confirmedDate" type="date-time"/>
+        <field name="settingsJson" type="text-long"/>
+        <field name="contextLength" type="number-integer"/>
+        <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
+        <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
+        <field name="idleUnloadMinutes" type="number-integer"/>
+        <field name="lastUpdatedByUserId" type="id"/>
+    </entity>
+
+    <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">
+        <description>What a built-in model did here when an admin last tried it in System › LLM and Agents › Models ›
+            Built-in, on one device: texts a second (embed, classify), times real time (stt, tts) or tokens a second
+            (chat).</description>
+        <field name="localModelId" type="id" is-pk="true"/>
+        <field name="device" type="text-short" is-pk="true"/>
+        <field name="rate" type="number-decimal"/>
+        <field name="rateUnit" type="text-short"><description>texts/s, x real time or tokens/s</description></field>
+        <field name="triedDate" type="date-time"/>
+        <field name="triedByUserId" type="id"/>
     </entity>
 
     <entity entity-name="LlmModelAlias" package="moqui.llm" use="configuration" cache="true">

@@ -135,7 +135,7 @@ const SRI_JS: &str = r#"(function (global, hidden) {
         "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticNote", "xlsxSheet", "xlsxHeader",
         "xlsxCell", "xlsxCellCount", "xlsxEndRow",
         "buildUrl", "buildUrlFromTarget", "getScreenUrlInstance", "getCurrentScreenUrl", "makeUrlByType",
-        "isAnchorLink"]) {
+        "isAnchorLink", "assetVersion"]) {
         sri[name] = wrapped[name] || hidden[name];
     }
     defineProperty(sri, "activeInCurrentMenu", { get: hidden.activeInCurrentMenu, enumerable: true });
@@ -1101,6 +1101,7 @@ fn get_menu_items(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 ("location", Value::String(item.location)),
                 ("menuIndex", item.menu_index.map_or(Value::Null, Value::I64)),
                 ("component", Value::String(item.component)),
+                ("group", Value::String(item.group)),
             ])
         })
         .collect();

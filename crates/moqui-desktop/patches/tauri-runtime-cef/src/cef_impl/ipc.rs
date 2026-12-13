@@ -8,7 +8,9 @@ use cef::*;
 use tauri_runtime::{UserEvent, webview::DetachedWebview};
 
 use crate::{
-  cef_impl::client::TauriCefBrowserClient, runtime::CefRuntime, webview::CefWebviewDispatcher,
+  cef_impl::{client::TauriCefBrowserClient, web_content},
+  runtime::CefRuntime,
+  webview::CefWebviewDispatcher,
 };
 
 const IPC_MESSAGE_NAME: &str = "tauri:ipc";
@@ -110,12 +112,25 @@ wrap_render_process_handler! {
   pub struct TauriRenderProcessHandler;
 
   impl RenderProcessHandler {
+    // MR Moqui patch: no `window.ipc` in the contexts of a browser of web content (`web_content.rs`). The browser
+    // process drops an IPC message of theirs anyway, as their client has no IPC handler.
+    fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+      web_content::browser_created(browser, extra_info);
+    }
+
+    fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+      web_content::browser_destroyed(browser);
+    }
+
     fn on_context_created(
       &self,
-      _browser: Option<&mut Browser>,
+      browser: Option<&mut Browser>,
       _frame: Option<&mut Frame>,
       context: Option<&mut V8Context>,
     ) {
+      if web_content::is_web_content(browser) {
+        return;
+      }
       install_ipc_post_message(context);
     }
   }

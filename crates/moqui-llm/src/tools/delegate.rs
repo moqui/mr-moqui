@@ -51,7 +51,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 /// The prefix of a delegate tool's name.
 pub const PREFIX: &str = "a2a__";
 /// The longest message a delegation sends.
-const MESSAGE_MAX: usize = 16_000;
+const MESSAGE_MAX: usize = 64_000;
 const QUESTION: &str = "moqui.agent.AgentQuestion";
 
 /// The states of an `AgentRemoteTask` that wait on the user.

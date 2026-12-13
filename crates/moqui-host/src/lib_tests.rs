@@ -382,14 +382,18 @@ fn the_main_stack_declared_is_the_limit_less_what_is_above_main() {
 }
 
 /// The sources of the crates the server binary links (the workspace crates less the browser, desktop and mobile
-/// clients, and the dev components), not counting tests: the repository root and each file.
+/// clients and the mobile app's plugins, and the dev components), not counting tests: the repository root and each
+/// file.
 fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    const CLIENTS: [&str; 5] = [
+    const CLIENTS: [&str; 7] = [
         "moqui-browser",
         "moqui-client",
         "moqui-client-tauri",
         "moqui-desktop",
         "moqui-mobile",
+        // the phone APK's Android plugins, which only moqui-mobile links
+        "tauri-plugin-sim-dialer",
+        "tauri-plugin-sim-sms",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = Vec::new();
@@ -520,7 +524,9 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),
-        // names of secrets, not their values
+        // names of secrets, not their values (the chat bridges' webhook digest header, kept out of the queued copy)
+        ("crates/moqui-core/src/service/chat_bridge_edge.rs", 1),
+        ("crates/moqui-core/src/service/chat_bridge_web.rs", 1),
         ("crates/moqui-host/src/manage_link/commands.rs", 2),
         ("crates/moqui-instance/src/provision.rs", 1),
         ("crates/moqui-instance/src/rotate/mod.rs", 1),
@@ -531,15 +537,18 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-host/src/acme/challenge.rs", 1),
         ("crates/moqui-host/src/acme/check.rs", 1),
         ("crates/moqui-host/src/acme/mod.rs", 1),
-        ("crates/moqui-host/src/tls_pin.rs", 1),
+        ("crates/moqui-lib/src/tls_pin.rs", 1),
         // an OpenID subject; a value checked after its MAC verified (MCP state); the mail client's own cached tokens
         ("crates/moqui-host/src/sso.rs", 1),
         ("crates/moqui-llm/src/mcp/state.rs", 1),
         ("crates/moqui-mail/src/implementation.rs", 1),
         ("crates/moqui-mail/src/oauth.rs", 2),
         ("crates/moqui-mail/src/sync.rs", 2),
-        // test fakes of a registry and of mail and OAuth servers
+        // a secret against its own encoded form, to scrub both from a text (the iMessage adapter's errors)
+        ("crates/moqui-channels/src/bluebubbles/mod.rs", 1),
+        // test fakes of a registry, of mail and OAuth servers and of a mesh radio
         ("crates/moqui-lib/src/docker/fake.rs", 2),
+        ("crates/moqui-mesh/src/fake/radio.rs", 1),
         ("crates/moqui-mail/src/fake_servers.rs", 4),
     ]
     .into_iter()
@@ -700,7 +709,7 @@ fn the_listening_line_names_http_then_https_then_none() {
     );
 }
 
-/// Secret handles (plans/Sealed-Secrets.md §3.1, S4): the server's own code reads a secret conf attribute by its handle
+/// Secret handles (plans/archive/Sealed-Secrets.md §3.1, S4): the server's own code reads a secret conf attribute by its handle
 /// (`conf_env::secret`, `secret_set`, `factory.secret`: a `Zeroizing` value the seal's store answers), not as a `String`
 /// through the conf shim. A call of `setting`, `setting_or_property` or `conf_value` whose selector, a literal or a
 /// `const` of the same file (else one of one value across the sources), names an attribute the conf marks secret, or

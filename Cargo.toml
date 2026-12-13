@@ -24,10 +24,34 @@ members = [
     "crates/moqui-calc",
     # Optional Overture data for Maps (plans/archive/Maps-Overture.md); the host links it under its overture feature.
     "crates/moqui-maps",
+    # Audio shared by calls, phone calls and moqui-ml: Opus, resampling, Ogg, WAV (plans/archive/Machine-Learning.md
+    # §2.1.1).
+    "crates/moqui-audio",
     "crates/moqui-rtc",
     "crates/moqui-sip",
     "crates/moqui-channels",
     "crates/moqui-xmpp",
+    # Mesh radios for Chat: the MeshCore codec, serial and TCP links, the fake radio (plans/archive/Chat-Mesh.md §4.1,
+    # CM2).
+    "crates/moqui-mesh",
+    # Helper processes speaking JSON lines: the framing and the supervisor the mesh and media helpers share
+    # (plans/archive/Media.md §2.3).
+    "crates/moqui-helper",
+    # The media helper's protocol (CC0, which moqui-gpl-helper links) and its fake (plans/archive/Media.md §2.2, M2).
+    "crates/moqui-media",
+    # The machine learning engine's native core: candle, weights, tokenizers, fused blocks, audio analysis
+    # (plans/archive/Machine-Learning.md §2.1, M5); no framework dependency.
+    "crates/moqui-ml",
+    # Without candle: the engine's catalog, model store, memory need and hardware detection, and the wire protocol of
+    # an engine helper process (plans/archive/ML-Helper.md §2.1, H-3).
+    "crates/moqui-ml-meta",
+    "crates/moqui-ml-proto",
+    # OpenAI's API for the built-in engine's models, which the gateway and the helper's serve mode both speak
+    # (plans/Candle-Vulkan.md §6, RH1); no candle and no framework.
+    "crates/moqui-ml-api",
+    # The engine in a helper process the server supervises (plans/archive/ML-Helper.md §2.1, H-4): the server links no
+    # candle.
+    "crates/moqui-ml-helper",
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
@@ -43,6 +67,9 @@ members = [
     "crates/moqui-tui",
     # The client of a remote server for the desktop app's client mode (plans/archive/Mobile-Desktop.md, MD3); no Tauri.
     "crates/moqui-client",
+    # Release tools, run by ./moq release-audit, release-test, release-version and release-tag (docs/Build-Test.md,
+    # Releasing); not linked into moqui.
+    "crates/moqui-release",
     # The framework's dev components, linked by crates/moqui under devtools; see crates/moqui/src/main.rs.
     "runtime/components/dev/dev-aide",
     "runtime/components/dev/example",
@@ -77,6 +104,9 @@ unexpected_cfgs = { level = "deny", priority = -1 }
 # (target/moqui-app, its own workspace) builds the same way as this one.
 
 [workspace.dependencies]
+# The apps' client, for moqui-host's tests and its own (its dev-dependency on itself turns on mesh and speech); the apps
+# outside the workspace name it by path.
+moqui-client = { path = "crates/moqui-client" }
 moqui-lib = { path = "crates/moqui-lib" }
 moqui-db = { path = "crates/moqui-db" }
 # The entity facade, the transaction manager and DbDriver, below moqui-core (plans/archive/Crate-Split.md).
@@ -114,18 +144,50 @@ moqui-vault-server = { path = "crates/moqui-vault-server" }
 # Managed instances: kinds, provisioning, deploys, rotation and the manager's transit (plans/archive/Vault-Instances.md §4);
 # the host links it under its instances feature.
 moqui-instance = { path = "crates/moqui-instance" }
+# Audio shared by calls, phone calls and the machine learning engine: Opus, the resampler, Ogg and WAV read and
+# written (plans/archive/Machine-Learning.md §2.1.1); no framework dependency and no SFU, so moqui-rtc, the host and
+# moqui-ml link it, and it builds for Android.
+moqui-audio = { path = "crates/moqui-audio" }
+# The machine learning engine (plans/archive/Machine-Learning.md §2.1); moqui-llm links it under its ml feature (§2.2).
+moqui-ml = { path = "crates/moqui-ml" }
+# The engine's catalog, model store, memory need and hardware detection without candle, and the protocol between the
+# server and an engine helper (plans/archive/ML-Helper.md §2.1, H-3).
+moqui-ml-meta = { path = "crates/moqui-ml-meta" }
+moqui-ml-proto = { path = "crates/moqui-ml-proto" }
+# OpenAI's API for the built-in engine: requests read, answers and streams written, tool calls read from a model's text
+# (plans/Candle-Vulkan.md §6); moqui-llm's gateway links it.
+moqui-ml-api = { path = "crates/moqui-ml-api" }
+# The engine's helper binary and its serve loop (plans/archive/ML-Helper.md §2.1, H-4); moqui-llm's tests run its loop
+# in their own process.
+moqui-ml-helper = { path = "crates/moqui-ml-helper" }
 # Calls: the WebRTC endpoint and the selective forwarding unit on str0m, sans-IO (plans/archive/Comms-Framework.md §6); the host
 # links it under its rtc feature and owns the sockets.
 moqui-rtc = { path = "crates/moqui-rtc" }
 # Business messaging channels: the SMS adapter on Telnyx (plans/archive/Comms-Framework.md §4.3, §5.6, C4-SMS); the host links it
 # under its channels feature.
-moqui-channels = { path = "crates/moqui-channels" }
+moqui-channels = { path = "crates/moqui-channels", default-features = false }
 # Phone calls: the SIP user agent and B2BUA over moqui-rtc's audio core (plans/archive/Comms-Framework.md §5.2, D-V1); the host
 # links it under its sip feature and owns the RTP sockets.
 moqui-sip = { path = "crates/moqui-sip" }
 # XMPP for local users: the client stream, SASL2, SCRAM and FAST, and the chat mapping (plans/archive/Comms-Framework.md §4.3,
 # C3a); the host links it under its xmpp feature, owns the listeners and runs the chat services it names.
 moqui-xmpp = { path = "crates/moqui-xmpp" }
+# Mesh radios for Chat: MeshCore's companion protocol with no I/O, serial and TCP links, the MeshNetwork trait and a fake
+# radio (plans/archive/Chat-Mesh.md §4.1, CM2); no framework dependency, so the server, the desktop app and Android link
+# it. default-features off so Android (moqui-client) leaves out the serial port.
+moqui-mesh = { path = "crates/moqui-mesh", default-features = false }
+# Helper processes speaking JSON lines: the line framing and version agreement (proto, which a helper links through its
+# protocol's crate) and the process supervisor (process) the mesh and media helpers share (plans/archive/Media.md §2.3); no
+# framework dependency.
+moqui-helper = { path = "crates/moqui-helper", default-features = false }
+# The media helper's protocol (helper-proto, CC0, which moqui-gpl-helper links) and a fake media helper (fake)
+# (plans/archive/Media.md §2.2, docs/interfaces/Media-Helper.md); no framework dependency.
+moqui-media = { path = "crates/moqui-media", default-features = false }
+# A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
+# feature): the process figures alone (system), MIT; in the lock already under Burn's cubecl-cpu.
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+# The names and cards a composed call recording shows (moqui-host src/media/cards.rs): glyphs drawn from a TTF.
+ab_glyph = "0.2"
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build.
 moqui-dav = { path = "crates/moqui-dav" }
@@ -147,14 +209,18 @@ example = { path = "runtime/components/dev/example" }
 moqui-tui = { path = "crates/moqui-tui", default-features = false }
 # Exact pin. default-features off so `async` (tokio) and `config` stay out.
 # moqui-tui turns on `markdown` only. Rust 1.95. Not a dependency of `moqui`.
-revue = { version = "=3.15.0", default-features = false }
+revue = { version = "=3.17.0", default-features = false }
 
 # --- moqui-lib ---
 # QR Model 2 and Data Matrix ECC 200, emitted as inline SVG by the print helpers.
 qrcodegen = "1.8.0"
 datamatrix = { version = "0.3.3", default-features = false }
-jiff = "0.2"
+# Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
+jiff = "1"
 regex = "1"
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+quick-xml = "0.42"
+semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
 rust_decimal = { version = "1", features = ["serde"] }
 indexmap = "2"
@@ -162,6 +228,14 @@ indexmap = "2"
 foldhash = "0.2"
 # The thread's CPU clock for the operation profile (moqui-core telemetry/profile.rs); already in the tree.
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
+# The machine learning helper holds itself to its directories on Linux (crates/moqui-ml-helper src/sandbox.rs,
+# plans/archive/ML-Helper.md §2.1), as moqui-gpl-helper's media does. MIT OR Apache-2.0; its enumflags2 is already in the
+# tree.
+landlock = "0.4"
+libc = "0.2"
+# And makes no socket once confined, which Landlock before its ABI 9 does not cover for pathname Unix sockets (a local
+# database's): a seccomp filter (rust-vmm's, Apache-2.0 OR BSD-3-Clause, on libc alone; its JSON front end left out).
+seccompiler = { version = "0.5", default-features = false }
 # A terminal session's screen as text (crates/moqui-host/src/term/screen.rs, plans/archive/Terminal-Fancy2.md §4.2), MIT; it
 # brings vte, unicode-width and itoa, of which unicode-width and itoa are in the tree already.
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }
@@ -249,8 +323,9 @@ mail-auth = { version = "0.16", default-features = false, features = ["aws-lc-rs
 # The DNS resolver mail-auth queries through, configured here (moqui-mail `dns`: MX, TXT, A and AAAA, for the MTA and
 # E10's DNS checks), and moqui-sip's SRV lookups of trunk hosts. Its defaults are system-config and the Tokio runtime.
 hickory-resolver = "0.26"
-# Direct so IMAP and POP3 can build a ClientConfig on aws-lc. ring stays off.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+# Direct so IMAP and POP3 can build a ClientConfig on aws-lc. ring stays off. prefer-post-quantum puts the hybrid
+# X25519MLKEM768 key exchange first for every TLS 1.3 listener and client; without it the group is offered last.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
 webpki-roots = "1"
 # The OS trust store for the desktop client's sockets (crates/moqui-client), as reqwest's rustls verifies its requests with.
 # Already in the graph under reqwest. On Android it needs its JVM init (rustls_platform_verifier::android).
@@ -258,9 +333,12 @@ rustls-platform-verifier = "0.7"
 # The query strings the desktop and mobile client reads and writes (crates/moqui-client offline, sync). Already in the
 # graph under reqwest.
 url = "2"
+# The standalone ML helper's settings file (crates/moqui-ml-helper src/standalone/settings.rs): parsing and serde only.
+# The helper's alone (the Burn builds had it under cubecl); not in the server's tree.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # TLS acceptor for the public HTTPS listener. aws-lc via the rustls entry above; ring stays off.
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
-# The public key of a presented certificate, which the edge link pins (moqui-host tls_pin.rs). Already in the graph
+# The public key of a presented certificate, which the edge link and the apps' LAN path pin (moqui-lib tls_pin.rs). Already in the graph
 # under rustls; no crypto provider of its own.
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
 # The Windows API, as the tree's other crates build it (moqui-client's free space, GetDiskFreeSpaceExW); each user names
@@ -269,12 +347,13 @@ windows-sys = { version = "0.61", default-features = false }
 # Self-signed cluster certificate. ring and pem stay off. aws-lc-rs is the crypto provider.
 # x509-parser and fips stay off. time is certificate validity only; clocks stay jiff.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-# The ACME client of System › Certificates (moqui-host src/acme, plans/Edge-Node2.md §4.8): aws-lc-rs, and its
+# The ACME client of System › Certificates (moqui-host src/acme, plans/archive/Edge-Node2.md §4.8): aws-lc-rs, and its
 # hyper-rustls client with the OS trust store, as reqwest verifies with; ring stays off. Its rcgen feature stays off: the
 # certificate's key and request are made with the rcgen above.
 instant-acme = { version = "0.8", default-features = false, features = ["aws-lc-rs", "hyper-rustls"] }
-# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash.
-argon2 = { version = "0.6", features = ["password-hash"] }
+# No std feature on 0.6. Defaults are alloc, getrandom, and password-hash. None here: each member names its features,
+# since a member cannot turn off one the workspace entry turns on (moqui-vault's wasm build leaves out getrandom).
+argon2 = { version = "0.6", default-features = false }
 csv = "1"
 # html only. The default set also links getopts for the crate's CLI.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
@@ -299,15 +378,15 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "ad56ffec86877daea9ea4b153912c812fac0bd23", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "a93acb6abd695539873c8a79a12fce73b4fbb09e", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
-oxc_parser = "0.159"
+oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
-oxc_allocator = "0.159"
+oxc_allocator = "0.161"
 # The ESTree JSON of a parsed expression, for the server-static compatibility walk. Already in the tree under oxc_parser.
-oxc_ast = { version = "0.159", features = ["serialize"] }
+oxc_ast = { version = "0.161", features = ["serialize"] }
 # Spans of parsed nodes, for the test harness power-assert rewrite. Already in the tree under oxc_parser.
-oxc_span = "0.159"
+oxc_span = "0.161"
 # HTML cleaning for allow-html="safe" service parameters. MIT OR Apache-2.0. Builder::default() is the
 # conservative maintained allow-list; there is no custom list in this repo.
 ammonia = "4"
@@ -324,13 +403,21 @@ ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "3a593862f7b9005ad
 rust_xlsxwriter = { version = "0.105", default-features = false }
 # read#Spreadsheet: xlsx, xlsm, xlsb, xls, and ods. Defaults are empty; chrono (dates) stays off, dates are read as
 # Excel serial numbers. Shares zip with ironcalc.
-calamine = { version = "0.38", default-features = false }
+calamine = { version = "0.39", default-features = false }
 # Zip data files for the entity data loader and writer. The zip and deflate (flate2 on zlib-rs) that calamine and
 # rust_xlsxwriter already build; zip64 is part of the crate.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The moqui-image port. Defaults (rayon, and every format including avif and exr) stay off; these are the formats the
-# Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG.
+# Java component read and wrote through ImageIO and TwelveMonkeys, less wbmp and SVG. rayon itself comes in with candle
+# for moqui-ml (plans/archive/Machine-Learning.md §2.1), not through image.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+# HEIC and HEIF read by the image module (plans/archive/Media.md §2.1, M0a): heifer's container and its own HEVC decoder, all
+# forbid(unsafe_code), MIT OR Apache-2.0. Pinned, since it releases often: review an upgrade. No encoder, no AVIF.
+# heifer-isobmff is named for the item properties (irot, imir), to know when the EXIF orientation applies.
+heifer = { version = "=1.2.0", default-features = false, features = ["heic"] }
+heifer-isobmff = "=1.2.0"
+# ICC profiles to sRGB for a HEIC (Display P3 on an iPhone); the version image already links.
+moxcms = "0.8.1"
 
 # Line diffs for DbResource version history (stored reverse deltas) and the version compare view. Apache-2.0, no
 # required dependencies; `inline` is the word-level highlight of a changed line.
@@ -341,7 +428,7 @@ yrs = { version = "0.28", default-features = false }
 # Git resource locations (git://, crates/moqui-git). gitoxide is pure Rust; libgit2 (git2) fails the
 # license gate and links OpenSSL. Defaults stay off; HTTPS fetch goes through the workspace reqwest 0.13 on rustls
 # (aws-lc). No push upstream yet, SSH remotes run the system ssh binary.
-gix = { version = "0.90", default-features = false, features = [
+gix = { version = "0.91", default-features = false, features = [
     "sha1",
     "parallel",
     "blocking-network-client",
@@ -353,20 +440,24 @@ gix = { version = "0.90", default-features = false, features = [
 notify = { version = "9" }
 # The pack writer (data::output, the `generate` feature) and a delta-base cache for the git server
 # (crates/moqui-git/src/server): gix reaches gix-pack without either. The version moves with gix's.
-gix-pack = { version = "0.77", default-features = false, features = ["generate", "pack-cache-lru-dynamic"] }
+gix-pack = { version = "0.78", default-features = false, features = ["generate", "pack-cache-lru-dynamic"] }
 # gzip request bodies of the git server (git compresses an upload-pack request over 1 KB). Already in the graph
 # through russh and zip; the miniz_oxide backend.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
 # --- moqui-host ---
-# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db).
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
+# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db). No
+# features here: each member names its own (moqui-lib's abortable HTTP open takes only rt, net and time).
+tokio = { version = "1" }
 # Defaults are tls-native-tls and theseus. No feature downloads or bundles the archive: crates/moqui-host/build.rs
 # stages it and db/embedded.rs unpacks it, so the crate's build script links no TLS stack.
 postgresql_embedded = { version = "0.22", default-features = false, features = ["blocking"] }
 # Unpacking the staged Postgres archive (crates/moqui-host/build.rs, db/embedded.rs). Already in the graph under
 # postgresql_embedded. xattr stays off.
 tar = { version = "0.4", default-features = false }
+# Links the libxml2 forwarding library of embedded-postgres at build time (crates/moqui-drivers/build/xmlshim.rs), so
+# an install needs no C compiler. Already in the graph as a build dependency of ring and others.
+cc = "1"
 # The Postgres wire protocol (message encoding and parsing, SCRAM) and its type oids, for moqui-host's blocking client.
 # Values are encoded and decoded by moqui-host, so no type features.
 postgres-protocol = "0.6"
@@ -406,26 +497,30 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 # SSH client and server. ring, des, and dsa stay off. aws-lc-rs matches the other TLS crates.
 russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "flate2", "rsa"] }
 # SFTP v3 subsystem. No dependency on russh; the host feeds it the channel bytes.
-russh-sftp = "3"
+russh-sftp = "4"
 # huskarl's HTTP request and body types, and the form encoding of the SSO callback. Already in the graph under it.
 http = "1"
 bytes = "1"
 form_urlencoded = "1"
-# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link.
-p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "pem", "std"] }
+# Apple's client secret JWT (ES256). The same p256 huskarl-crypto-native and russh link. No features here: each member
+# names its own (moqui-vault's wasm build leaves out std and pem).
+p256 = { version = "0.14", default-features = false }
 # OIDC and OAuth 2 client. Default feature is the native JWS verifier.
-# Loopback, metrics, and the experimental key-binding feature stay off.
-huskarl = "0.11"
+# Loopback, metrics, and the experimental key-binding feature stay off. Upstream main ahead of its next release, for
+# jiff 1 (huskarl-rs/huskarl#398); back to crates.io at that release (docs/Build-Test.md, Forks).
+huskarl = { git = "https://github.com/huskarl-rs/huskarl", rev = "35639c1537e230360bf8ccdf058e2297b04c0356" }
 # Web Push (RFC 8291 payload encryption, RFC 8292 VAPID) in moqui-core's web-push feature: P-256 ECDH and ES256 from the
 # p256 above, HKDF-SHA-256 and AES-128-GCM. The same RustCrypto generation as p256 0.14; web-push-native was set aside
 # as it links a second p256 (0.13), aes-gcm 0.10 and jwt-simple.
 hkdf = "0.13"
-# HPKE (RFC 9180) base mode, DHKEM(X25519), HKDF-SHA256, AES-256-GCM: the vault's public-key wraps
-# (plans/archive/Vault-Instances.md §3.2). On the same RustCrypto releases as aes-gcm, hkdf and sha2 here.
-hpke = { version = "0.15", default-features = false, features = ["x25519", "aes", "alloc"] }
+# HPKE (RFC 9180) base mode with the hybrid post-quantum KEM MLKEM768-X25519 (X-Wing, draft-ietf-hpke-pq), HKDF-SHA256
+# and AES-256-GCM: the vault's public-key wraps (plans/archive/Vault-Instances.md §3.2), and with ChaCha20-Poly1305
+# (moqui-lib's `age` feature) an age file's mlkem768x25519 recipient. On the same RustCrypto releases as aes-gcm, hkdf
+# and sha2 here; `mlkem` brings ml-kem, x-wing, sha3 and shake.
+hpke = { version = "0.15", default-features = false, features = ["mlkem", "x25519", "aes", "alloc"] }
 # Ed25519 signatures on vault wraps, key versions and leases (plans/archive/Vault-Instances.md §3.2).
 ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
-# Key material cleared on drop, and comparisons in constant time (plans/Sealed-Secrets.md §3.5, §3.6).
+# Key material cleared on drop, and comparisons in constant time (plans/archive/Sealed-Secrets.md §3.5, §3.6).
 zeroize = { version = "1.9", features = ["derive"] }
 subtle = { version = "2.6", default-features = false }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
@@ -447,11 +542,15 @@ turn-client-proto = { version = "0.8.0", default-features = false, features = ["
 # The host's interface addresses, which an XMPP user's TURN credential may not relay to (SEC-COM-18). Already in the
 # graph through rsipstack.
 if-addrs = "0.14"
+# DNS-SD on the LAN (plans/archive/Chat-Mesh.md §4.8, CM1): the server's `_moqui._tcp` responder (moqui-host `lan`, off by default
+# in production) and the apps' short browse for their paired server (crates/moqui-client lan.rs). Pure Rust with no async
+# runtime of its own (a thread and flume channels); default-features off leaves out its async channel and log.
+mdns-sd = { version = "0.22", default-features = false }
 # SFrame (RFC 9605) for the tests of encrypted calls only (W8): moqui-rtc's tests check the RFC's vectors, which the browser's
 # own SFrame (webroot js/WebrootSFrame.js) runs too, against this independent implementation. rust-crypto: the CTR suites
 # as well, on the aes-gcm, hkdf, sha2, ctr and cipher already in the graph; not ring.
 sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto"] }
-# Opus for the call audio core (moqui-rtc audio/, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
+# Opus for the call audio core (moqui-audio opus.rs, plans/archive/Comms-Framework.md §6.2 "The M0 gate"): a pure-Rust port of
 # libopus 1.6 with no dependencies, chosen over rusty-opus and opus-pure, and over libopus through `opus` and cmake.
 opus-rs = "0.1.40"
 # SIP for phone calls (moqui-sip, plans/archive/Comms-Framework.md §5.2, "The V1 gate"): transactions, dialogs and the UDP, TCP
@@ -473,6 +572,46 @@ jid = "0.12"
 tokio-xmpp = { version = "6", default-features = false }
 # The channel binding tokio-xmpp's connector hands its SASL client (the same release it resolves).
 sasl = { version = "0.5", default-features = false }
+# USB mesh radios (moqui-mesh's serial feature, plans/archive/Chat-Mesh.md §4.1): MPL-2.0, used unmodified, a deny.toml exception.
+# default-features off leaves out libudev (a C library); Linux lists ports from sysfs.
+serialport = { version = "4.10", default-features = false }
+
+# --- moqui-ml (plans/archive/Machine-Learning.md §2.1, §2.1.1) ---
+# The inference runtime, the default one (D9 as revised by plans/ML-Burn-Engine.md BE5; Burn's is a build option):
+# tensors, CPU kernels on gemm and rayon's global pool, the GGUF and k-quant loaders. MIT OR Apache-2.0, pure Rust. Defaults are empty; moqui-ml forwards metal, cuda and accelerate, never mkl.
+# candle-transformers is not linked: its models are references for model scripts, not code we call.
+candle-core = { version = "0.11.1", default-features = false }
+# The fused norms, softmax and RoPE kernels candle has (moqui-ml src/ops). The same release as candle-core.
+candle-nn = { version = "0.11.1", default-features = false }
+# The second engine under moqui-ml's tensor facade (plans/ML-Burn-Engine.md), chosen at run time by ml@engine: Burn's
+# device and the dispatch backend's ops on run-time shapes (burn-backend's op traits on burn-dispatch's tensor, burn-std's
+# data and its block_on for reading it). MIT OR Apache-2.0. Defaults off: moqui-ml's burn, burn-cuda and burn-vulkan
+# features pick Flex (the CPU), CubeCL's CUDA and its Vulkan.
+burn = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-backend = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-dispatch = { version = "=0.22.1", default-features = false, features = ["std"] }
+burn-std = { version = "=0.22.1", default-features = false, features = ["std"] }
+# Hugging Face tokenizers, as candle-core itself takes it: fancy-regex only, so no Oniguruma (C), and esaxx-rs without its
+# C++ (esaxx_fast off).
+tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
+# The real FFT of moqui-ml's STFT and mel spectrogram, on rustfft. MIT OR Apache-2.0, pure Rust.
+realfft = "3.5"
+# `ec.ml.chat_template` (moqui-ml src/js): the Jinja that Hugging Face's chat templates are written in, with loop controls,
+# `namespace`, insertion-ordered maps (tool schemas print in their own order) and fuel (a downloaded template is bounded in
+# work and in the bytes it makes). Apache-2.0, pure Rust, no serde.
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "adjacent_loop_items", "std_collections", "loop_controls", "preserve_order", "fuel"] }
+# Python's string, list and dict methods in those templates (`startswith`, `split`, `strip`, `items`), as Jinja under
+# transformers has them. Apache-2.0.
+minijinja-contrib = { version = "3.1", default-features = false, features = ["pycompat"] }
+# A tensor's storage as bytes for a typed array, one copy (moqui-ml src/js, plans §2.1.2 rule 5). Already in the graph
+# through candle. Zlib OR Apache-2.0 OR MIT.
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+# The compute pool candle, gemm and tokenizers run on, which moqui-ml sizes once (`ml@threads`, src/session/pool.rs).
+# MIT OR Apache-2.0; already in the tree under candle.
+rayon = "1.12"
+# The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
+# metal feature already links.
+objc2-metal = "0.3.2"
 
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the
@@ -482,6 +621,15 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # A dependency of a dependency (turn-server-proto's) held at moqui's fork (docs/Build-Test.md Forks). stun-types comes
 # from the same workspace, so both are patched to keep one copy in the graph.
 [patch.crates-io]
+# candle 0.11.1 at moqui's fork, its main: upstream's main with ours merged (docs/Build-Test.md Forks), for Qwen4
+# (crates/moqui-ml/src/ops/qwen4): the IQ4_NL and IQ4_XS quantizations, Q8_0 weights' activations quantized at Q8_0 on the x86 repack
+# path (it took Q8_K) and a partial last tile there, CPU paths for QTensor::indexed_moe_forward and a whole SwiGLU mixture of
+# experts (moe_swiglu_cpu) with an expert-major AVX-512 kernel for prompts, AVX2 quantization of activations to Q8_0 and
+# Q8_K, and fused ops for Gated DeltaNet,
+# hyper-connections, decoder steps and gated attention (candle_nn::gated_delta_net, hyper_connection, fused).
+# candle-nn comes from the same workspace.
+candle-core = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, branch moqui/0.28.2-decode-bounds (docs/Build-Test.md Forks): an update's values nest at

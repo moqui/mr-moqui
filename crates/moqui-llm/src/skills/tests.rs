@@ -86,6 +86,47 @@ fn front_matter_reads_lists_maps_and_comments() {
 }
 
 #[test]
+fn arguments_read_as_a_map_or_a_list_kept_through_the_row_and_the_editor() {
+    let read = parse_skill(
+        "---\nname: ship-order\ndescription: Use when shipping an order.\nkind: procedure\narguments:\n  orderId: The order to ship\n  \
+         note?: A note for the carrier\n---\nShip {{orderId}}.\n",
+    )
+    .unwrap();
+    let expected = vec![
+        SkillArgument {
+            name: "orderId".to_string(),
+            description: "The order to ship".to_string(),
+            required: true,
+        },
+        SkillArgument {
+            name: "note".to_string(),
+            description: "A note for the carrier".to_string(),
+            required: false,
+        },
+    ];
+    assert_eq!(read.arguments, expected);
+    // the editor's Markdown reads back the same, and so does the row's frontMatterJson
+    assert_eq!(parse_skill(&read.to_markdown()).unwrap().arguments, expected);
+    let front = read.front_matter_json();
+    assert_eq!(front["arguments"][1]["required"], false);
+    // a list names arguments with no description
+    let listed = parse_skill("---\nname: x\ndescription: Use when x.\narguments: [a, b?]\n---\n").unwrap();
+    assert_eq!(
+        listed
+            .arguments
+            .iter()
+            .map(|argument| (argument.name.as_str(), argument.required))
+            .collect::<Vec<_>>(),
+        [("a", true), ("b", false)]
+    );
+    let refused = parse_skill("---\nname: x\ndescription: Use when x.\narguments: [1st, a, a]\n---\n").unwrap_err();
+    assert!(
+        refused.contains("argument 1st is not a name") && refused.contains("argument a is named twice"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn front_matter_errors_name_what_is_wrong() {
     let error = |text: &str| parse_skill(text).unwrap_err();
     assert!(error("no front matter").contains("front matter"));

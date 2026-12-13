@@ -12,24 +12,25 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Voicemail's audio files (plans/archive/Comms-Framework.md §5.3, V2; docs/interfaces/Voicemail.md): Ogg Opus read and
-//! written with moqui-rtc's in-house Ogg writer (W5) and the M0 Opus codec, and WAV through `prompt.rs`. A message is
-//! recorded as Ogg Opus (`voicemail.rs`); a greeting is uploaded as WAV or Ogg Opus and kept as Ogg Opus, which the
-//! browser plays and the engine decodes for a caller. `org.moqui.call.VoicemailServices.convert#GreetingAudio` is the
-//! conversion, a Rust service this module registers as a framework extension (the `sip` feature).
+//! Voicemail's audio files (plans/archive/Comms-Framework.md §5.3, V2; docs/interfaces/Voicemail.md): Ogg Opus and WAV
+//! are read and written by moqui-audio (plans/archive/Machine-Learning.md §2.1.1: `moqui_audio::decode`,
+//! `moqui_audio::ogg`). A message is recorded as Ogg Opus (`voicemail.rs`); a greeting, an IVR prompt or a queue's
+//! audio is uploaded as WAV or Ogg Opus and kept as Ogg Opus, which the browser plays and the engine decodes for a
+//! caller. With the media helper (plans/archive/Media.md §2.5 "Phone audio") any other audio file is converted by it to Ogg
+//! Opus (`voice-ogg`, its loudness made even); without it such a file is answered `notAvailable` and the upload
+//! refused, as before. `org.moqui.call.VoicemailServices.convert#GreetingAudio` is the conversion, a Rust service this
+//! module registers as a framework extension (the `sip` feature).
 
 use std::collections::BTreeMap;
 
+use moqui_audio::decode::decode_48k;
+use moqui_audio::ogg::encode_opus;
+use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
-use moqui_rtc::audio::opus::{OpusDecoder, OpusEncoder, VOICE_BITRATE};
-use moqui_rtc::audio::FRAME;
-use moqui_rtc::record::ogg::OggOpusWriter;
 
-/// The encoder's delay in samples, which a player skips (RFC 7845 §4.2).
-pub(crate) const PRE_SKIP: u16 = 312;
 /// The rate everything here is in.
 const RATE: usize = 48_000;
 /// The longest greeting kept; longer is cut.
@@ -50,129 +51,6 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     Ok(())
 }
 
-/// The packets of an Ogg file's first logical stream, its headers included, whole across pages (RFC 3533).
-pub(crate) fn ogg_packets(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut packets = Vec::new();
-    let mut partial: Vec<u8> = Vec::new();
-    let mut serial = None;
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let header = rest.get(..27).ok_or("a short Ogg page")?;
-        if &header[..4] != b"OggS" {
-            return Err("not an Ogg page".to_string());
-        }
-        let segments = usize::from(header[26]);
-        let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
-        let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
-        let body = rest
-            .get(27 + segments..27 + segments + body_len)
-            .ok_or("a short Ogg page")?;
-        let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
-        rest = &rest[27 + segments + body_len..];
-        if *serial.get_or_insert(page_serial) != page_serial {
-            continue;
-        }
-        let mut at = 0;
-        for size in lacing {
-            let size = usize::from(*size);
-            partial.extend_from_slice(&body[at..at + size]);
-            at += size;
-            if size < 255 {
-                packets.push(std::mem::take(&mut partial));
-            }
-        }
-    }
-    Ok(packets)
-}
-
-/// An Ogg Opus file as 48 kHz mono, at most `max_seconds`: its `OpusHead`, its `OpusTags`, then its packets decoded,
-/// less the pre-skip.
-pub(crate) fn decode_ogg_opus(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
-    let packets = ogg_packets(bytes)?;
-    let head = packets.first().ok_or("an empty Ogg file")?;
-    if head.len() < 19 || &head[..8] != b"OpusHead" {
-        return Err("not Ogg Opus".to_string());
-    }
-    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
-    let mut decoder = OpusDecoder::new().map_err(|e| e.to_string())?;
-    let limit = max_seconds * RATE + pre_skip;
-    let mut out = Vec::new();
-    // the second packet is OpusTags
-    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
-        decoder.decode(packet, &mut out).map_err(|e| e.to_string())?;
-        if out.len() >= limit {
-            break;
-        }
-    }
-    out.truncate(limit);
-    Ok(out.split_off(pre_skip.min(out.len())))
-}
-
-/// A greeting or a message as 48 kHz mono: WAV (16-bit PCM, at most a minute) or Ogg Opus (at most `max_seconds`).
-pub(crate) fn decode_audio(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
-    if bytes.starts_with(b"RIFF") {
-        super::prompt::wav_pcm48(bytes)
-    } else if bytes.starts_with(b"OggS") {
-        decode_ogg_opus(bytes, max_seconds)
-    } else {
-        Err("neither WAV nor Ogg".to_string())
-    }
-}
-
-/// Writes 48 kHz mono audio as Ogg Opus, a frame (20 ms) at a time.
-pub(crate) struct OpusFile<W: std::io::Write> {
-    writer: OggOpusWriter<W>,
-    encoder: OpusEncoder,
-    frames: u64,
-}
-
-impl<W: std::io::Write> OpusFile<W> {
-    pub(crate) fn new(out: W, serial: u32) -> Result<Self, String> {
-        Ok(OpusFile {
-            writer: OggOpusWriter::new(out, serial, PRE_SKIP).map_err(|e| e.to_string())?,
-            encoder: OpusEncoder::new(VOICE_BITRATE).map_err(|e| e.to_string())?,
-            frames: 0,
-        })
-    }
-
-    /// One frame of [`FRAME`] samples (a shorter one is padded with silence).
-    pub(crate) fn push(&mut self, pcm: &[i16]) -> Result<(), String> {
-        let mut frame = [0i16; FRAME];
-        let n = pcm.len().min(FRAME);
-        frame[..n].copy_from_slice(&pcm[..n]);
-        let packet = self.encoder.encode(&frame).map_err(|e| e.to_string())?;
-        self.writer
-            .write(self.frames * FRAME as u64, FRAME as u32, packet)
-            .map_err(|e| e.to_string())?;
-        self.frames += 1;
-        Ok(())
-    }
-
-    /// The audio taken, in milliseconds.
-    pub(crate) fn duration_ms(&self) -> u64 {
-        self.frames * 20
-    }
-
-    /// The last page written, and the output back.
-    pub(crate) fn finish(mut self) -> Result<W, String> {
-        // the encoder's delay: a frame of silence flushes the last of the audio out of it
-        let silence = [0i16; FRAME];
-        if let Ok(packet) = self.encoder.encode(&silence) {
-            let _ = self.writer.write(self.frames * FRAME as u64, FRAME as u32, packet);
-        }
-        self.writer.finish().map(|(out, _)| out).map_err(|e| e.to_string())
-    }
-}
-
-/// 48 kHz mono audio as an Ogg Opus file.
-pub(crate) fn encode_ogg_opus(pcm: &[i16], serial: u32) -> Result<Vec<u8>, String> {
-    let mut file = OpusFile::new(Vec::new(), serial)?;
-    for frame in pcm.chunks(FRAME) {
-        file.push(frame)?;
-    }
-    file.finish()
-}
-
 /// Where the admin's IVR prompts and hold music are kept (V5, Ivr.js PROMPT_ROOT); converted as greetings are.
 const PROMPT_ROOT: &str = "dbresource://moqui/call/prompt/";
 
@@ -190,8 +68,124 @@ fn under(root: &str, location: &str) -> bool {
     })
 }
 
-/// `convert#GreetingAudio`: the greeting at `sourceLocation` (WAV or Ogg Opus) as Ogg Opus at `targetLocation`, both
-/// under the greetings' root; audio that does not read is the answer `badAudio`, not an error.
+/// How long an upload waits for a free media helper before it is answered busy (`mediaFailed`). The conversion runs in
+/// the upload's transaction, which holds the uploaded file (Voicemail.js `convertUpload`), so it is kept short: with the
+/// first minute converted, the job itself takes seconds, well inside the transaction's minute.
+const HELPER_WAIT_SECONDS: u64 = 5;
+
+/// Whether `bytes` are what this module reads itself: a WAV, or Ogg with Opus in it (the uploads' rule without the media
+/// helper, Voicemail.js and Ivr.js `audioKind`).
+pub(crate) fn in_process(bytes: &[u8]) -> bool {
+    let wav = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE");
+    let head = bytes.get(..96).unwrap_or(bytes);
+    let opus = bytes.starts_with(b"OggS")
+        && head
+            .windows(8)
+            .position(|window| window == b"OpusHead")
+            .is_some_and(|at| at < 80);
+    wav || opus
+}
+
+/// Why a file the media helper was to convert was not: the answer's reason code and its text, with nothing of the
+/// server's paths or the helper's words (those are in the log and System › Monitor › Media).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    pub(crate) reason: &'static str,
+    pub(crate) text: String,
+}
+
+/// The answer for a media job that did not make the file: `notAvailable` with no helper (the upload is refused under
+/// today's rule), `badAudio` for a file that is not sound it reads, `mediaFailed` for the rest (busy, a time limit).
+pub(crate) fn refusal_of(error: &crate::media::JobError) -> Refusal {
+    let reason = match error.reason_code() {
+        "notAvailable" => "notAvailable",
+        "badInput" | "unsupported" | "notFound" => "badAudio",
+        _ => "mediaFailed",
+    };
+    Refusal {
+        reason,
+        text: error.caller_message().to_string(),
+    }
+}
+
+/// How an upload is converted.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Read here: its 48 kHz audio.
+    Encode(Vec<i16>),
+    /// By the media helper; `unread` is why this reader refused a WAV or Ogg Opus (none for any other file).
+    Helper { unread: Option<String> },
+}
+
+/// The route of an upload from what this reader made of it (`decoded`: none for a file that is not WAV or Ogg Opus): a
+/// WAV it refuses (mu-law, A-law, 24-bit, float, over 48 kHz, over two channels) goes to the helper as any other audio.
+pub(crate) fn route(decoded: Option<Result<Vec<i16>, String>>) -> Route {
+    match decoded {
+        Some(Ok(pcm)) if !pcm.is_empty() => Route::Encode(pcm),
+        Some(Ok(_)) => Route::Helper {
+            unread: Some("no audio in it".to_string()),
+        },
+        Some(Err(why)) => Route::Helper { unread: Some(why) },
+        None => Route::Helper { unread: None },
+    }
+}
+
+/// The answer when the helper did not make a file: a WAV or Ogg Opus this reader refused, with no helper, is `badAudio`
+/// with the reader's words, as before the helper; anything else is the helper's refusal.
+pub(crate) fn helper_refused(unread: Option<String>, refused: Refusal) -> Refusal {
+    match unread {
+        Some(why) if refused.reason == "notAvailable" => Refusal {
+            reason: "badAudio",
+            text: why,
+        },
+        _ => refused,
+    }
+}
+
+/// Any audio at `source` as Ogg Opus at `target` by the media helper (`voice-ogg`, its loudness made even, EBU R128;
+/// the first minute kept), then read back as the engine reads it: its length in milliseconds. A file the engine cannot
+/// play is removed and refused.
+fn through_helper(factory: &ExecutionContextFactory, source: &str, target: &str) -> Result<u64, Refusal> {
+    let media_source = crate::media::MediaSource {
+        location: source.to_string(),
+        version_name: None,
+        queue_wait_seconds: Some(HELPER_WAIT_SECONDS),
+    };
+    let params = crate::media::MediaParams {
+        end_ms: Some(MAX_GREETING_SECONDS as u64 * 1000),
+        loudness: true,
+        ..crate::media::MediaParams::default()
+    };
+    let made = crate::media::transcode(factory, &media_source, "voice-ogg", &params, target).map_err(|error| {
+        tracing::info!("The phone audio {source} was not converted: {}", error.message());
+        refusal_of(&error)
+    })?;
+    let played = factory
+        .resource()
+        .location_bytes(target)
+        .ok()
+        .flatten()
+        .ok_or_else(|| "not stored".to_string())
+        .and_then(|bytes| decode_48k(&bytes, MAX_GREETING_SECONDS));
+    match played {
+        Ok(pcm) if !pcm.is_empty() => Ok(made.duration_ms.unwrap_or((pcm.len() / 48) as u64)),
+        other => {
+            let why = other.err().unwrap_or_else(|| "no audio in it".to_string());
+            tracing::warn!("The media helper's Ogg Opus of {source} does not play here: {why}");
+            if let Err(error) = factory.resource().delete(target) {
+                tracing::error!("The phone audio {target} was not removed: {}", error.message());
+            }
+            Err(Refusal {
+                reason: "badAudio",
+                text: "The converted audio does not play".to_string(),
+            })
+        }
+    }
+}
+
+/// `convert#GreetingAudio`: the greeting at `sourceLocation` as Ogg Opus at `targetLocation`, both under the greetings'
+/// root: a WAV or Ogg Opus converted here, any other audio by the media helper (`voice-ogg` with its loudness made even)
+/// where there is one. Audio that does not read is the answer `badAudio`, no helper `notAvailable`, not an error.
 fn convert_greeting_audio(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -221,17 +215,30 @@ fn convert_greeting_audio(
         .map_err(|e| LibError::new(format!("the greeting {source}: {}", e.message())))?
         .ok_or_else(|| LibError::new(format!("no greeting at {source}")))?;
     let mut out = BTreeMap::new();
-    let pcm = match decode_audio(&bytes, MAX_GREETING_SECONDS) {
-        Ok(pcm) if !pcm.is_empty() => pcm,
-        Ok(_) => {
-            out.insert("reasonCode".to_string(), Value::string("badAudio"));
-            out.insert("errorText".to_string(), Value::string("no audio in it"));
-            return Ok(out);
-        }
-        Err(err) => {
-            out.insert("reasonCode".to_string(), Value::string("badAudio"));
-            out.insert("errorText".to_string(), Value::string(&err));
-            return Ok(out);
+    let answer = |mut out: BTreeMap<String, Value>, reason: &str, text: &str| {
+        out.insert("reasonCode".to_string(), Value::string(reason));
+        out.insert("errorText".to_string(), Value::string(text));
+        Ok(out)
+    };
+    // a WAV or Ogg Opus is converted here; one this reader refuses (mu-law, 24-bit, float, over 48 kHz) and any other
+    // audio go to the media helper, its loudness made even (plans/archive/Media.md §2.5 "Phone audio")
+    let decoded = in_process(&bytes).then(|| decode_48k(&bytes, MAX_GREETING_SECONDS));
+    let pcm = match route(decoded) {
+        Route::Encode(pcm) => pcm,
+        Route::Helper { unread } => {
+            return match through_helper(&factory, &source, &target) {
+                Ok(duration_ms) => {
+                    out.insert(
+                        "durationMs".to_string(),
+                        Value::I64(i64::try_from(duration_ms).unwrap_or(i64::MAX)),
+                    );
+                    Ok(out)
+                }
+                Err(refused) => {
+                    let Refusal { reason, text } = helper_refused(unread, refused);
+                    answer(out, reason, &text)
+                }
+            };
         }
     };
     let pcm = &pcm[..pcm.len().min(MAX_GREETING_SECONDS * RATE)];
@@ -239,7 +246,7 @@ fn convert_greeting_audio(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(1);
-    let ogg = encode_ogg_opus(pcm, serial).map_err(LibError::new)?;
+    let ogg = encode_opus(pcm, serial).map_err(LibError::new)?;
     factory
         .resource()
         .write_bytes(&target, &ogg)
@@ -250,3 +257,7 @@ fn convert_greeting_audio(
     );
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod tests;

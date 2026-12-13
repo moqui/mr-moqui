@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Boards" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The boards of a component's HEMP set (plans/Dev-HEMP.md §7.6, H23 to H25): its board/ files and its
+        outlines' layout sketches, each with its preview and what its shapes link to, and the ways to start one. Under
+        the component picker, the help link and the read-only reason of every HEMP screen.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards/List.xml"/>
+    <section id="sb4lt" title="Head">
+        <element id="ehqw4" kind="button" label="New board">
+            <interaction>a name recorded and Open the new board clicked</interaction>
+            <response>the board editor on board/Name.excalidraw, which its first Save makes</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#NewBoard"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#newBoard:any"/>
+        </element>
+        <element id="e5xk1" kind="button" label="Draw sketch">
+            <interaction>a Screen Outline of the component picked and Draw sketch clicked</interaction>
+            <response>the board editor on outline/Screen.excalidraw: a frame per section and a wireframe shape per element,
+                each linked to its element, or, when the outline has a sketch, the sketch with Add what it lacks</response>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#DrawSketch"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#drawSketch:any"/>
+        </element>
+        <element id="e2bnv" kind="button" label="Open a story as a board">
+            <interaction>a Process Story picked and Open as board clicked</interaction>
+            <response>the board editor on board/StoryFlow.excalidraw with the story's flow, a lane per actor, each shape
+                linked to its activity</response>
+            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#StoryBoard"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Boards/List.xml#storyBoard:any"/>
+        </element>
+    </section>
+    <section id="s7qzc" title="Boards">
+        <element id="eq7lm" kind="table" label="Boards">
+            <shows>each board and layout sketch: the preview of its last Save, its name, its kind (a sketch with its
+                outline), the HEMP items and artifacts its shapes link to, and Text</shows>
+            <interaction>a board's name clicked; Text clicked</interaction>
+            <response>the board editor on it; the file in the Workspace</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+            <link type="designs" ref="story/DesignUserInterface#adb3r"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Boards/List.xml#BoardRows"/>
+        </element>
+    </section>
+</screen-outline>

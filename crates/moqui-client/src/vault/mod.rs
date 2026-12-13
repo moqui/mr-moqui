@@ -36,13 +36,14 @@
 //!   key replaced, or the device's key no longer taken. It also ends on the page's Lock with forget and on sign-out, and
 //!   while a session opened from it is open the app asks the server every few minutes and locks when the record ends.
 
+pub mod host;
 pub mod memory;
 mod seen;
 pub mod server;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -84,6 +85,29 @@ const ITEM_OPS: [&str; 3] = ["item_open", "item_summary", "item_otp"];
 /// open still locks at the idle time.
 const PASSIVE_OPS: [&str; 1] = ["item_otp"];
 
+/// How [`Vaults::call_as`] finds its session and counts the call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallMode {
+    /// Only an open session: refused when there is none (a lock came), never one made anew.
+    pub(crate) existing: bool,
+    /// Not the person's use: the idle clock stays where it was (the host reading its vaults again on its own).
+    pub(crate) passive: bool,
+}
+
+impl CallMode {
+    /// A page's call: its session made when there is none, the call its use.
+    pub(crate) const PAGE: CallMode = CallMode {
+        existing: false,
+        passive: false,
+    };
+}
+/// The module's refusals of a call that needs a key the page's session does not hold (`moqui_vault::ops`).
+const LOCKED_REFUSALS: [&str; 2] = ["refused: the personal key is locked", "refused: the vault is locked"];
+/// What such a refusal adds when the app locked the page's session on its own (the phone or computer locked, the app
+/// left the screen, the idle sweep, sign-out, a memory that ended): the page hears that its vault was locked
+/// (`VaultClient.js`), and the vault screens forget what they show.
+pub const LOCKED_BY_APP: &str = "(the vault was locked by the app)";
+
 /// A page's open session.
 struct Open {
     session: Session,
@@ -91,6 +115,9 @@ struct Open {
     used: i64,
     /// The device memory it was opened from or made, and when that ends (epoch millis): the session locks then too.
     memory: Option<(String, i64)>,
+    /// The host's session only ([`host::HOST_PAGE`]): the open vaults and their items' summaries, dropped with the
+    /// session when it locks.
+    host: Option<host::Held>,
 }
 
 /// A session by account and page (the webview's label).
@@ -110,6 +137,8 @@ pub enum Restore {
     NeedsUnlock,
     /// The server could not confirm the memory, or the page locked while it opened: it is kept, and not opened.
     Unconfirmed(String),
+    /// The person did not confirm the open in the app's own dialog: it is kept, and not opened.
+    Declined,
 }
 
 impl Restore {
@@ -121,6 +150,7 @@ impl Restore {
             Self::Ended(why) => json!({ "opened": false, "reason": "ended", "message": why }),
             Self::NeedsUnlock => json!({ "opened": false, "reason": "unlock" }),
             Self::Unconfirmed(why) => json!({ "opened": false, "reason": "unconfirmed", "message": why }),
+            Self::Declined => json!({ "opened": false, "reason": "declined" }),
         }
     }
 }
@@ -133,6 +163,9 @@ pub struct Vaults {
     idle: Mutex<HashMap<Slot, i64>>,
     /// Each account's lock count: an open from memory that ran across a lock does not leave a session behind.
     locks: Mutex<HashMap<String, u64>>,
+    /// The pages whose session the app locked on its own (not the page's Lock): a refusal for a key they no longer
+    /// hold says so ([`LOCKED_BY_APP`]), until the page locks or opens its personal key again.
+    locked_by_app: Mutex<HashSet<Slot>>,
     /// One device memory change at a time for an account (remember, restore, forget, the sweep).
     memory_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// One change of what was seen at a time.
@@ -140,6 +173,12 @@ pub struct Vaults {
     keys: OnceLock<Box<dyn MemoryKeys>>,
     /// The sweep's thread was started ([`start`]): once for the client, however often a host starts it.
     sweeping: AtomicBool,
+    /// When the sweep began its wait, on the monotonic clock ([`mono_ms`]), or -1 while it works, before it runs, and
+    /// once a late wait locked: a wait far past its period ([`SWEEP_LATE`]) means the process was frozen
+    /// ([`Vaults::lock_if_sweep_late`]).
+    sweep_waiting_since: AtomicI64,
+    /// Each load of the host's vaults takes the next number; a load stores only over an older one's (`host::load`).
+    pub(crate) load_generation: AtomicU64,
 }
 
 /// The time now, epoch millis.
@@ -159,11 +198,43 @@ impl Vaults {
             open: Mutex::new(HashMap::new()),
             idle: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
+            locked_by_app: Mutex::new(HashSet::new()),
             memory_locks: Mutex::new(HashMap::new()),
             seen_lock: Mutex::new(()),
             keys: OnceLock::new(),
             sweeping: AtomicBool::new(false),
+            sweep_waiting_since: AtomicI64::new(-1),
+            load_generation: AtomicU64::new(0),
         }
+    }
+
+    /// Lock every session when the sweep's wait has run far past its period ([`SWEEP_LATE`]) on the monotonic clock:
+    /// the process was paused while the device ran (a cached process the OS froze while the phone was locked and
+    /// unlocked with the CPU awake, a suspended VM, a debugger's stop, heavy swapping). The monotonic clock stands
+    /// still while the device sleeps, so a wake is not taken for a freeze: a sleep is the sweep's [`slept`] and the
+    /// hosts' notices. A request the OS just woke the process for checks this before it answers from a session, ahead
+    /// of the sweep's own check; one freeze locks once (the mark goes until the sweep waits again), so an unlock right
+    /// after it stays. It costs an unlock after a freeze. Whether it locked.
+    pub fn lock_if_sweep_late(&self) -> bool {
+        self.lock_if_sweep_late_at(mono_ms())
+    }
+
+    /// [`Self::lock_if_sweep_late`] at the monotonic time `now` ([`mono_ms`]).
+    pub(crate) fn lock_if_sweep_late_at(&self, now: i64) -> bool {
+        let since = self.sweep_waiting_since.load(Ordering::SeqCst);
+        if since < 0 || now.saturating_sub(since) <= SWEEP_LATE.as_millis() as i64 {
+            return false;
+        }
+        if self
+            .sweep_waiting_since
+            .compare_exchange(since, -1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        tracing::info!("The vault's sweep is late (the process was paused): the sessions are locked");
+        self.lock_all();
+        true
     }
 
     /// Where the memory keys are kept: set once by the host. With none, device memory is not offered.
@@ -205,6 +276,11 @@ impl Vaults {
             .or_insert(0) += 1;
     }
 
+    /// The sessions of `slots` were locked by the app, not by their page.
+    fn locked_by_app(&self, slots: impl IntoIterator<Item = Slot>) {
+        moqui_lib::sync::lock(&self.locked_by_app).extend(slots);
+    }
+
     /// One call of `account`'s page `page`: an op of the module (`ops::Session`), or the app's own `configure`
     /// (`{idle_minutes}`) and `revisions_seen` (`{vault_id, items: [{item_id, revision}]}`, answering `{older}`).
     ///
@@ -220,7 +296,21 @@ impl Vaults {
     /// # Errors
     ///
     /// The module's refusal, as its text.
-    pub fn call_at(&self, account: &str, page: &str, op: &str, mut args: Value, now: i64) -> Result<Value, String> {
+    pub fn call_at(&self, account: &str, page: &str, op: &str, args: Value, now: i64) -> Result<Value, String> {
+        self.call_as(account, page, op, args, now, CallMode::PAGE)
+    }
+
+    /// [`Self::call_at`] as `mode` says: whether a session is made when there is none, and whether the call counts as
+    /// the person's use (the idle clock).
+    pub(crate) fn call_as(
+        &self,
+        account: &str,
+        page: &str,
+        op: &str,
+        mut args: Value,
+        now: i64,
+        mode: CallMode,
+    ) -> Result<Value, String> {
         if !memory::plain_name(account) || page.is_empty() {
             return Err("not an account id".to_string());
         }
@@ -265,22 +355,36 @@ impl Vaults {
         moqui_vault::ops::shapes::scrub(&mut args);
         let answer = {
             let mut open = moqui_lib::sync::lock(&self.open);
-            let entry = open.entry(slot(account, page)).or_insert_with(|| Open {
-                session: Session::default(),
-                used: now,
-                memory: None,
-            });
-            if !PASSIVE_OPS.contains(&op) {
+            let entry = if mode.existing {
+                // a session locked meanwhile is not made again, empty, under the reader's feet
+                open.get_mut(&slot(account, page))
+                    .ok_or_else(|| "The vault locked while it was read".to_string())?
+            } else {
+                open.entry(slot(account, page)).or_insert_with(|| Open {
+                    session: Session::default(),
+                    used: now,
+                    memory: None,
+                    host: None,
+                })
+            };
+            if !mode.passive && !PASSIVE_OPS.contains(&op) {
                 entry.used = now;
             }
-            Zeroizing::new(entry.session.call(&request, &mut OsRng))
+            let answer = Zeroizing::new(entry.session.call(&request, &mut OsRng));
+            if entry.session.personal_key_id().is_some() {
+                moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
+            }
+            answer
         };
         let mut parsed: Value = serde_json::from_str(&answer).map_err(|err| err.to_string())?;
         if parsed["ok"] != Value::Bool(true) {
-            return Err(parsed["error"]
-                .as_str()
-                .unwrap_or("the vault module failed")
-                .to_string());
+            let error = parsed["error"].as_str().unwrap_or("the vault module failed");
+            if LOCKED_REFUSALS.contains(&error)
+                && moqui_lib::sync::lock(&self.locked_by_app).contains(&slot(account, page))
+            {
+                return Err(format!("{error} {LOCKED_BY_APP}"));
+            }
+            return Err(error.to_string());
         }
         let result = parsed["result"].take();
         if let Some(vault) = chain_vault {
@@ -340,39 +444,58 @@ impl Vaults {
 
     /// Lock one page's session: its keys are dropped, which zeroes them.
     pub fn lock_page(&self, account: &str, page: &str) {
-        moqui_lib::sync::lock(&self.open).remove(&slot(account, page));
+        // the lock count moves with the session, under the open sessions' lock: a restore checks it there
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.remove(&slot(account, page));
+        moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
         self.locked(account);
     }
 
     /// Lock the sessions of the page `page` of any account (the page left the vault screens, or closed).
     pub fn lock_label(&self, page: &str) {
         let mut accounts = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|(account, label), _| {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|(account, label), _| {
             let gone = label == page;
             if gone {
                 accounts.push(account.clone());
             }
             !gone
         });
+        self.locked_by_app(accounts.iter().map(|account| slot(account, page)));
         for account in accounts {
             self.locked(&account);
         }
     }
 
+    /// The page `page` (a window's webview) is gone: its sessions lock, and what the app kept of it (its idle time,
+    /// its marks of a lock by the app) goes with it.
+    pub fn page_closed(&self, page: &str) {
+        self.lock_label(page);
+        moqui_lib::sync::lock(&self.locked_by_app).retain(|(_, label)| label != page);
+        moqui_lib::sync::lock(&self.idle).retain(|(_, label), _| label != page);
+    }
+
     /// Lock every session of `account`.
     pub fn lock(&self, account: &str) {
-        moqui_lib::sync::lock(&self.open).retain(|(id, _), _| id != account);
+        let mut gone = Vec::new();
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|slot, _| {
+            let keep = slot.0 != account;
+            if !keep {
+                gone.push(slot.clone());
+            }
+            keep
+        });
+        self.locked_by_app(gone);
         self.locked(account);
     }
 
     /// Lock every session (the device locked or slept, the app's pages left the screen).
     pub fn lock_all(&self) {
-        let accounts: Vec<String> = {
-            let mut open = moqui_lib::sync::lock(&self.open);
-            let accounts = open.keys().map(|(account, _)| account.clone()).collect();
-            open.clear();
-            accounts
-        };
+        let mut open = moqui_lib::sync::lock(&self.open);
+        let accounts: Vec<String> = open.keys().map(|(account, _)| account.clone()).collect();
+        self.locked_by_app(open.drain().map(|(slot, _)| slot));
         let mut locks = moqui_lib::sync::lock(&self.locks);
         for account in accounts {
             *locks.entry(account).or_insert(0) += 1;
@@ -384,16 +507,14 @@ impl Vaults {
 
     /// Lock every session but `account`'s (another account became current).
     pub fn lock_others(&self, account: &str) {
-        let others: Vec<String> = {
-            let mut open = moqui_lib::sync::lock(&self.open);
-            let others = open
-                .keys()
-                .filter(|(id, _)| id != account)
-                .map(|(id, _)| id.clone())
-                .collect();
-            open.retain(|(id, _), _| id == account);
-            others
-        };
+        let mut open = moqui_lib::sync::lock(&self.open);
+        let others: Vec<String> = open
+            .keys()
+            .filter(|(id, _)| id != account)
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.locked_by_app(open.keys().filter(|(id, _)| id != account).cloned().collect::<Vec<_>>());
+        open.retain(|(id, _), _| id == account);
         for other in others {
             self.locked(&other);
         }
@@ -411,6 +532,8 @@ impl Vaults {
     pub fn signed_out(&self, account: &str) -> Option<String> {
         self.lock(account);
         moqui_lib::sync::lock(&self.idle).retain(|(id, _), _| id != account);
+        // signed out, the account's pages know: no mark of the app's lock is kept for them
+        moqui_lib::sync::lock(&self.locked_by_app).retain(|(id, _)| id != account);
         self.forget(account)
     }
 
@@ -444,15 +567,21 @@ impl Vaults {
     }
 
     /// End what is due at `now`: each device memory past its time (its file and key forgotten, the record read again
-    /// under the account's memory lock, so a newer one stays), each session idle past its page's idle time, and each
-    /// session opened under a memory that has ended.
+    /// under the account's memory lock, so a newer one stays; an account whose lock is held now is left to the next
+    /// pass), each session idle past its page's idle time, and each session opened under a memory that has ended.
     pub fn sweep_at(&self, now: i64) {
         for account in memory::accounts(&self.dir) {
             if !memory::load(&self.dir, &account).is_some_and(|record| record.until <= now) {
                 continue;
             }
+            // an account whose memory is busy (a restore waiting on the person's answer, a remember's round trip) is
+            // left to the next pass, so the sweep's idle locks of every account never wait on it
             let held = self.memory_lock(&account);
-            let _held = moqui_lib::sync::lock(&held);
+            let _held = match held.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => continue,
+            };
             if memory::load(&self.dir, &account).is_some_and(|record| record.until <= now) {
                 tracing::info!("The vault device memory of {account} reached its time and is forgotten");
                 self.forget_held(&account);
@@ -460,16 +589,18 @@ impl Vaults {
         }
         let idle = moqui_lib::sync::lock(&self.idle).clone();
         let mut ended = Vec::new();
-        moqui_lib::sync::lock(&self.open).retain(|slot, open| {
+        let mut open = moqui_lib::sync::lock(&self.open);
+        open.retain(|slot, open| {
             let limit = idle.get(slot).copied().unwrap_or(DEFAULT_IDLE_MINUTES * 60_000);
             let keep =
                 open.used.saturating_add(limit) > now && open.memory.as_ref().is_none_or(|(_, until)| *until > now);
             if !keep {
-                ended.push(slot.0.clone());
+                ended.push(slot.clone());
             }
             keep
         });
-        for account in ended {
+        self.locked_by_app(ended.iter().cloned());
+        for (account, _) in ended {
             self.locked(&account);
         }
     }
@@ -489,10 +620,19 @@ impl Vaults {
     /// The server said `account`'s memory `memory_id` is no longer live: the sessions opened from it lock, and it is
     /// forgotten here (when it is still the one kept).
     pub fn memory_ended(&self, account: &str, memory_id: &str) {
-        moqui_lib::sync::lock(&self.open).retain(|(id, _), open| {
-            id != account || open.memory.as_ref().is_none_or(|(memory, _)| memory != memory_id)
-        });
-        self.locked(account);
+        {
+            let mut gone = Vec::new();
+            let mut open = moqui_lib::sync::lock(&self.open);
+            open.retain(|slot, open| {
+                let keep = slot.0 != account || open.memory.as_ref().is_none_or(|(memory, _)| memory != memory_id);
+                if !keep {
+                    gone.push(slot.clone());
+                }
+                keep
+            });
+            self.locked_by_app(gone);
+            self.locked(account);
+        }
         let held = self.memory_lock(account);
         let _held = moqui_lib::sync::lock(&held);
         if memory::load(&self.dir, account).is_some_and(|record| record.memory_id == memory_id) {
@@ -591,7 +731,12 @@ impl Vaults {
 
     /// Open `account`'s personal key from device memory into its page `page`, with the server's half of the memory's
     /// key, which the server gives only while the memory is live. `signed_in`: whether the account still has its device
-    /// key here.
+    /// key here. `confirm`: the person's consent (the app's own dialog), asked under the account's memory lock once a
+    /// memory is kept and before the server is asked, so a memory a remember of another page records meanwhile is never
+    /// opened unasked; not asked when nothing is kept or the account is signed out. While it asks, the account's other
+    /// device memory changes wait (the sweep passes over the account), so `confirm` must end in bounded time. It answers
+    /// the time of the person's yes (the caller's clock), or none: a memory whose time ended by then, or by `now`, is
+    /// forgotten and never opened.
     pub fn restore_at(
         &self,
         account: &str,
@@ -599,6 +744,7 @@ impl Vaults {
         signed_in: bool,
         server: &dyn MemoryServer,
         now: i64,
+        confirm: &dyn Fn() -> Option<i64>,
     ) -> Restore {
         if !memory::plain_name(account) || page.is_empty() {
             return Restore::Nothing;
@@ -613,6 +759,24 @@ impl Vaults {
         if !signed_in {
             self.forget_held(account);
             return Restore::Ended("the account is signed out on this device".to_string());
+        }
+        let ended = |record: &Record, at: i64| {
+            (record.until <= at).then(|| {
+                tracing::info!("The vault device memory of {account} reached its time and is forgotten");
+                self.forget_held(account);
+                Restore::Ended("its time ended".to_string())
+            })
+        };
+        if let Some(ended) = ended(&record, now) {
+            return ended;
+        }
+        // the dialog may have been open a while: the memory's time is read again at the person's answer
+        let Some(answered) = confirm() else {
+            return Restore::Declined;
+        };
+        let now = now.max(answered);
+        if let Some(ended) = ended(&record, now) {
+            return ended;
         }
         let secret = match server.check(&record.memory_id) {
             Ok(Some(secret)) => secret,
@@ -653,16 +817,21 @@ impl Vaults {
         });
         match opened {
             Ok((session, mut answer)) => {
+                // the check and the insert under the open sessions' lock, which every lock holds while it counts: a
+                // lock between them would leave a session open after it
+                let mut open = moqui_lib::sync::lock(&self.open);
                 if self.lock_count(account) != locks_before {
                     return Restore::Unconfirmed("the vault was locked while the key opened".to_string());
                 }
                 answer["until"] = json!(record.until);
-                moqui_lib::sync::lock(&self.open).insert(
+                moqui_lib::sync::lock(&self.locked_by_app).remove(&slot(account, page));
+                open.insert(
                     slot(account, page),
                     Open {
                         session,
                         used: now,
                         memory: Some((record.memory_id.clone(), record.until)),
+                        host: None,
                     },
                 );
                 Restore::Opened(answer)
@@ -702,6 +871,22 @@ fn item_of(args: &Value) -> Option<(String, String, u64)> {
     let revision = args["revision"].as_u64()?;
     Some((vault.to_string(), item.to_string(), revision))
 }
+
+/// The sweep's period.
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// The monotonic clock in millis since the process's first read: it runs while a process is frozen and stands still
+/// while the device sleeps (`Instant`: CLOCK_MONOTONIC on Linux and Android, mach_absolute_time on macOS).
+pub(crate) fn mono_ms() -> i64 {
+    static ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
+    i64::try_from(ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// A sweep wait this far past its start is a freeze or a suspension: twice the period, so one tick delayed by load
+/// (a busy device, a slow wake-up of the wait) never locks, plus 15 s for a scheduler's worst delay; a frozen cached
+/// process stays frozen for minutes, so it is caught. The sweep's work (a memory check's requests) is not counted:
+/// the clock starts again at each wait.
+const SWEEP_LATE: Duration = Duration::from_secs(2 * 30 + 15);
 
 /// How far the wall clock may run ahead of the monotonic one between two sweeps before it is a sleep.
 const SLEEP_GAP: Duration = Duration::from_secs(60);
@@ -751,10 +936,13 @@ pub fn start(client: &Arc<Client>) {
             let mut checked = std::time::Instant::now();
             loop {
                 let (wall_before, before) = (std::time::SystemTime::now(), std::time::Instant::now());
-                if client.wait_stopped(Duration::from_secs(30)) {
+                client.vault().sweep_waiting_since.store(mono_ms(), Ordering::SeqCst);
+                if client.wait_stopped(SWEEP_EVERY) {
                     client.vault().lock_all();
                     return;
                 }
+                // a sleep the clocks show locks every session: one opened in the seconds after the wake, before this
+                // wait ended, is locked once more (where the OS's own notice of the sleep is missing)
                 if slept(
                     std::time::SystemTime::now().duration_since(wall_before).ok(),
                     before.elapsed(),
@@ -762,6 +950,9 @@ pub fn start(client: &Arc<Client>) {
                     tracing::info!("The device slept: the vault sessions are locked");
                     client.vault().lock_all();
                 }
+                // late on the monotonic clock: the process was paused (its clock ran, its threads did not)
+                client.vault().lock_if_sweep_late();
+                client.vault().sweep_waiting_since.store(-1, Ordering::SeqCst);
                 client.vault().sweep_at(now_ms());
                 if checked.elapsed() >= MEMORY_CHECK_EVERY {
                     checked = std::time::Instant::now();

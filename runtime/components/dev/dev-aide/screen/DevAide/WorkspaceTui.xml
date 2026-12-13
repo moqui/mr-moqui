@@ -12,16 +12,17 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Workspace's terminal form (plans/archive/design-dev-aide.md D14), in a dynamic container of Workspace.xml with its
-    parameters. A header with the root, the branch and its changes, a Git menu (Fetch, Pull, Push, Switch branch, New
-    branch) and Restart needed; then the tabs Code (the file tree, Go to file, Search, the file in the code component
-    with Save, its problems, a save conflict's diff, the file's actions), Changes (stage, unstage and discard the files
-    selected, the diff of one, the commit form, the contributor agreement) and Commits (a page of the log, a commit's
-    message, files and diffs, Cherry-pick and Revert). Each call is the service behind the Workspace's own transition
-    (WorkspaceServices, VcsServices, HostingServices), which checks the instance purpose, the user's tier and the root's
-    read only flag; git commands run to the end before the answer. Each write goes back to the Workspace with a message;
-    what a save or a conflict leaves for the page after it is kept in the session (DevAideTui.*). Branches, tags,
-    stashes, merge requests, sessions, review, blame and hunks are the browser's. -->
+<!-- The Workspace's terminal form (plans/archive/design-dev-aide.md D14), in a dynamic container of Workspace.xml
+    with its parameters. A header with the root, the branch and its changes, a Git menu (Fetch, Pull, Push, Switch
+    branch, New branch) and Restart needed; then the tabs Code (the file tree, Go to file, Search, the file in the
+    code component with Save, its problems, a save conflict's diff, the file's actions), Changes (stage, unstage and
+    discard the files selected, the diff of one, the commit form, the contributor agreement), Commits (a page of the
+    log, a commit's message, files and diffs, Cherry-pick and Revert) and Reloads (the reload log of every root).
+    Each call is the service behind the Workspace's own transition (WorkspaceServices, VcsServices,
+    HostingServices), which checks the instance purpose, the user's tier and the root's read only flag; git commands
+    run to the end before the answer. Each write goes back to the Workspace with a message; what a save or a
+    conflict leaves for the page after it is kept in the session (DevAideTui.*). Branches, tags, stashes, merge
+    requests, sessions, review, blame and hunks are the browser's. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Workspace" default-menu-include="false">
     <parameter name="rootId"/>
@@ -278,7 +279,25 @@ along with this software (see the LICENSE.md file). If not, see
                     const last = String(out.output || '').trim().split(/\r?\n/).pop()
                     ec.message.addMessage(out.message || (ec.l10n.localize(done[context.command]) + (last ? ': ' + last : '')), 'success')
                     if (out.extensionsAffected) ec.message.addMessage(out.extensionsAffected + ' ' +
-                        ec.l10n.localize('site extensions are affected: see Artifacts › Customizations'), 'warning')
+                        ec.l10n.localize('site extensions are affected: see Implementation › Customization'), 'warning')
+                    // beside them, the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md 3.5, H32), the first five
+                    if (out.hempLinksAffected) {
+                        const broken = Array.from(out.brokenHempLinks || [])
+                        // the links come from the whole index: each is named in the root whose path is the longest prefix of its file
+                        const bases = Array.from(ec.service.sync().name('org.moqui.devaide.WorkspaceServices.get#Roots').call()?.roots || [])
+                            .filter((root) => root.path).map((root) => ({label: String(root.label || root.id), prefix: String(root.path).replace(/\/+$/, '') + '/'}))
+                            .sort((a, b) => b.prefix.length - a.prefix.length)
+                        const placed = (path) => { const base = bases.find((one) => path.startsWith(one.prefix)); return base ? base.label + ' › ' + path.slice(base.prefix.length) : path }
+                        ec.message.addMessage(ec.l10n.localize('HEMP links broken') + ': ' + out.hempLinksAffected +
+                            (broken.length > 5 ? ' (' + ec.l10n.localize('the first five below') + ')' : ''), 'warning')
+                        for (const link of broken.slice(0, 5)) {
+                            const path = String(link.path || '')
+                            const target = String(link.target || '').replace(/^[^:]*:/, '')
+                            ec.message.addMessage(placed(path) + ':' + (link.line || 0) + ': ' +
+                                (link.refType == 'hemp-tag' ? 'the tag' : 'the link') + ' names ' + link.toName + ', which the pull removed or renamed' +
+                                (target ? ' (' + target + ')' : '') + (Array.from(link.movedTo || []).length ? '; moved to ' + Array.from(link.movedTo).join(' or ') + '?' : ''), 'warning')
+                        }
+                    }
                 }
             }
         ]]></script></actions>
@@ -355,7 +374,7 @@ along with this software (see the LICENSE.md file). If not, see
         rootValues = {rootId: rootId, tab: tab || 'code'}
         isGit = !!root && root.kind === 'git' && rootsOut.gitAvailable !== false
         canWrite = !!root && tier !== 'view' && !root.readOnly
-        tab = ['code', 'changes', 'commits'].includes(tab) ? tab : 'code'
+        tab = ['code', 'changes', 'commits', 'reloads'].includes(tab) ? tab : 'code'
         restartNeeded = ec.web.sessionAttributes['DevAideTui.restart'] === 'true'
 
         // the header: the branch, ahead and behind, the changes; and the tabs
@@ -368,7 +387,7 @@ along with this software (see the LICENSE.md file). If not, see
         operationText = status && status.operation ? ec.l10n.localize('A ' + status.operation + ' stopped at conflicts: resolve it in the browser\'s Workspace') : ''
         branchOptions = Array.from((status && status.branches) || []).filter((branch) => !branch.current)
             .map((branch) => ({name: branch.name, label: branch.name + (branch.upstream ? ' → ' + branch.upstream : '')}))
-        tabItems = [['code', 'Code'], ['changes', 'Changes'], ['commits', 'Commits']].map(([key, title]) => ({title: ec.l10n.localize(title),
+        tabItems = [['code', 'Code'], ['changes', 'Changes'], ['commits', 'Commits'], ['reloads', 'Reloads']].map(([key, title]) => ({title: ec.l10n.localize(title),
             url: workspaceUrl({rootId: rootId, tab: key, path: key === 'code' ? path : null, line: key === 'code' ? line : null}), active: tab === key}))
 
         // ---- Code ----
@@ -401,11 +420,23 @@ along with this software (see the LICENSE.md file). If not, see
         const keptProblems = kept('DevAideTui.problems')
         const problemList = file && keptProblems && keptProblems.rootId === rootId && keptProblems.path === path && keptProblems.hash === file.hash
             ? Array.from(keptProblems.problems || []) : []
-        problemRows = problemList.map((problem) => ({line: problem.line || '', severity: problem.severity || 'error', message: problem.message || '',
-            lineUrl: problem.line ? workspaceUrl({rootId: rootId, path: path, line: String(problem.line)}) : ''}))
+        // a problem's file in its root (the root whose path is the longest prefix of it): a save's can be about another
+        // file, a HEMP link elsewhere whose target the save removed; that file is named and its line opens it
+        const placeOf = (full) => {
+            const text = String(full || '').replace(/\\/g, '/')
+            const base = roots.filter((one) => one.path).map((one) => ({id: one.id, prefix: String(one.path).replace(/\\/g, '/').replace(/\/+$/, '') + '/'}))
+                .sort((a, b) => b.prefix.length - a.prefix.length).find((one) => text.startsWith(one.prefix))
+            return base ? {rootId: base.id, path: text.slice(base.prefix.length)} : {rootId: '', path: text}
+        }
+        const placed = problemList.map((problem) => Object.assign({place: problem.path ? placeOf(problem.path) : {rootId: rootId, path: path}}, problem))
+        const own = (problem) => problem.place.rootId === rootId && problem.place.path === path
+        problemRows = placed.map((problem) => ({line: problem.line || '', severity: problem.severity || 'error', message: problem.message || '',
+            file: own(problem) ? '' : problem.place.path,
+            lineUrl: problem.line && problem.place.rootId ? workspaceUrl({rootId: problem.place.rootId, path: problem.place.path, line: String(problem.line)}) : ''}))
+        anyOtherFile = problemRows.some((row) => row.file)
         editor = hasText ? {t: 'component', id: 'WorkspaceEditor', name: 'code', props: {text: file.text, language: language, readOnly: fileReadOnly,
             cursorLine: Number(line) || 1, form: 'WorkspaceFile', field: 'fileText', check: 'checkText', complete: language === 'xml' ? 'schemaDigest' : '',
-            parameters: {rootId: rootId, path: path}, problems: problemList.filter((problem) => problem.line > 0)
+            parameters: {rootId: rootId, path: path}, problems: placed.filter((problem) => problem.line > 0 && own(problem))
                 .map((problem) => ({line: problem.line, column: problem.column || 0, severity: problem.severity, message: problem.message}))}} : null
         // a conflict a save kept for this file: the disk's text against the one saved
         const conflict = kept('DevAideTui.conflict')
@@ -463,6 +494,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const sides = read('org.moqui.devaide.VcsServices.get#Diff', {rootId: rootId, path: commitPath, commitId: commitId})
                 commitDiff = sides ? diffText(sides.original, sides.modified, 'a/' + commitPath, 'b/' + commitPath) || ec.l10n.localize('No changes') : ''
             }
+        }
+        // ---- Reloads: what each save or outside edit reloaded, and its problems (the reload log, plans/Dev-HEMP.md H16) ----
+        reloadRows = []
+        if (tab === 'reloads') {
+            const reloaded = read('org.moqui.devaide.WorkspaceServices.get#Reloads', {})
+            reloadRows = Array.from((reloaded && reloaded.reloads) || []).map((entry) => ({atText: entry.at ? ec.l10n.format(new Date(entry.at), 'HH:mm:ss') : '',
+                pathText: (entry.rootLabel ? entry.rootLabel + ' › ' : '') + String(entry.path || '').split('/').slice(-3).join('/'), summary: entry.summary || '',
+                problemText: entry.problems ? entry.problems + ': ' + (entry.problem || '') : ''}))
         }
         commitTitle = commit && commit.commit ? commit.commit.shortId + ' ' + commit.commit.subject : String(commitId || '').slice(0, 9)
         commitByline = commit && commit.commit ? commit.commit.authorName + ' <' + commit.commit.authorEmail + '> · '
@@ -653,6 +692,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                         <section name="WorkspaceProblems" condition="problemRows.length"><widgets>
                             <form-list name="WorkspaceProblemList" list="problemRows" skip-form="true" paginate="false">
+                                <field name="file" hide="!anyOtherFile"><default-field title="File"><display/></default-field></field>
                                 <field name="line"><default-field title="Line">
                                     <link url="${lineUrl}" url-type="plain" text="${line}" link-type="anchor" condition="lineUrl"/>
                                 </default-field></field>
@@ -792,6 +832,18 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="{pageIndex:(logPage &gt; 1 ? String(logPage - 1) : ''), commitId:'', commitPath:''}"/>
                 <link url="../Workspace" text="Older commits" condition="logMore" parameter-map="{pageIndex:String(logPage + 1), commitId:'', commitPath:''}"/>
             </container>
+        </widgets></section>
+
+        <!-- ==== Reloads ==== -->
+        <section name="WorkspaceReloads" condition="tab == 'reloads'"><widgets>
+            <label text="No reloads yet. Saved or externally changed files appear here after they are reloaded." type="p" style="m-muted"
+                    condition="!reloadRows.length"/>
+            <form-list name="WorkspaceReloadList" list="reloadRows" skip-form="true" paginate="false">
+                <field name="atText"><default-field title="When"><display/></default-field></field>
+                <field name="pathText"><default-field title="File"><display/></default-field></field>
+                <field name="summary"><default-field title="What"><display/></default-field></field>
+                <field name="problemText"><default-field title="Problems"><display/></default-field></field>
+            </form-list>
         </widgets></section>
     </widgets>
 </screen>

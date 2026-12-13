@@ -48,14 +48,16 @@ fn the_vectors_are_what_the_code_makes() {
     );
 }
 
+/// The hybrid HPKE vector is of the suite's sizes (a 1216-byte public key, a 1120-byte encapsulated key, the plain
+/// text and a 16-byte tag) and opens to its plain text.
 #[test]
-fn the_cfrg_vector_is_computed_not_copied() {
+fn the_hybrid_vector_is_of_the_suites_sizes_and_opens() {
     let made = generate().unwrap();
-    let cfrg = &made["hpke_cfrg"];
-    assert_eq!(cfrg["computed_pkRm"], cfrg["pkRm"]);
-    assert_eq!(cfrg["computed_enc"], cfrg["enc"]);
-    assert_eq!(cfrg["computed_ct"], cfrg["ct"]);
-    assert_eq!(cfrg["computed_pt"], cfrg["pt"]);
+    let hybrid = &made["hpke_hybrid"];
+    assert_eq!(bytes(&hybrid["pkRm"]).len(), hpke::PUBLIC_LEN);
+    assert_eq!(bytes(&hybrid["enc"]).len(), hpke::ENC_LEN);
+    assert_eq!(bytes(&hybrid["ct"]).len(), bytes(&hybrid["pt"]).len() + 16);
+    assert_eq!(hybrid["opened"], hybrid["pt"]);
 }
 
 #[test]

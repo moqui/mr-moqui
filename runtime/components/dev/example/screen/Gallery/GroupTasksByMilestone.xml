@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The prototype (the Functional Wireframe) of the HEMP book's Group Tasks by Milestone Screen, made from its outline,
+    hemp/outline/GroupTasksByMilestone.xml, which names it with a prototype link; the tags name the outline and the
+    element each part is built for. Not a working screen: the drop-downs offer fixed choices and the tasks are sample
+    rows, with no Mantle data model behind them. Hidden from the gallery's menu (/qapps/gallery/GroupTasksByMilestone). -->
+<!-- hemp: example:outline/GroupTasksByMilestone -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Group Tasks by Milestone" default-menu-include="false">
+
+    <parameter name="projectId"/>
+    <parameter name="milestoneId"/>
+    <parameter name="groupId"/>
+
+    <actions>
+        <set field="taskList" from="[
+            {taskId: 'T100', taskName: 'Draft the release notes', column: 'Unassociated', purpose: 'Documentation', priority: 2, dueDate: '2026-12-18', estimatedHours: 4, actualHours: 0, status: 'In Planning'},
+            {taskId: 'T101', taskName: 'Fix the milestone drop-down default', column: 'Selected milestone', purpose: 'Bug', priority: 1, dueDate: '2026-12-11', estimatedHours: 2, actualHours: 1.5, status: 'In Progress'},
+            {taskId: 'T102', taskName: 'Review the group task list', column: 'Next milestone', purpose: 'Review', priority: 3, dueDate: '2027-01-08', estimatedHours: 3, actualHours: 0, status: 'Approved'}]"/>
+    </actions>
+    <widgets>
+        <label text="Group Tasks by Milestone" type="h5"/>
+        <form-single name="MilestoneGroupForm" transition=".">
+            <field name="projectId"><default-field title="Project">
+                <drop-down no-current-selected-key="P1"><option key="P1" text="Website relaunch"/><option key="P2" text="Warehouse move"/></drop-down>
+            </default-field></field>
+            <field name="milestoneId"><default-field title="Milestone">
+                <drop-down no-current-selected-key="M2"><option key="M1" text="December release"/><option key="M2" text="January release"/></drop-down>
+            </default-field></field>
+            <field name="groupId"><default-field title="Group">
+                <drop-down no-current-selected-key="G1"><option key="G1" text="Web team"/><option key="G2" text="Operations"/></drop-down>
+            </default-field></field>
+            <field name="submitButton"><default-field title="Select"><submit/></default-field></field>
+            <field-layout><field-row-big><field-ref name="projectId"/><field-ref name="milestoneId"/><field-ref name="groupId"/>
+                <field-ref name="submitButton"/></field-row-big></field-layout>
+        </form-single>
+
+        <!-- hemp: example:outline/GroupTasksByMilestone#e0go7 -->
+        <form-list name="MilestoneTasks" list="taskList" skip-form="true" paginate="false">
+            <field name="column"><header-field title="Column"/><default-field><display/></default-field></field>
+            <field name="taskId"><header-field title="Task ID"/><default-field><display/></default-field></field>
+            <field name="taskName"><header-field title="Task name"/><default-field><display/></default-field></field>
+            <field name="purpose"><header-field title="Task type"/><default-field><display/></default-field></field>
+            <field name="priority"><header-field title="Priority"/><default-field><display/></default-field></field>
+            <field name="dueDate"><header-field title="Due date"/><default-field><display/></default-field></field>
+            <field name="estimatedHours"><header-field title="Estimated hours"/><default-field><display/></default-field></field>
+            <field name="actualHours"><header-field title="Actual hours"/><default-field><display/></default-field></field>
+            <field name="status"><header-field title="Status"/><default-field><display/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="taskId"/><field-ref name="taskName"/></column>
+                <column><field-ref name="status"/><field-ref name="dueDate"/></column>
+            </columns>
+        </form-list>
+    </widgets>
+</screen>

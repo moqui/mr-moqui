@@ -217,6 +217,29 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) { ec.web.sendJsonResponse({}); return }
             // a disappearing message's file is kept in no cache (plans/archive/Comms-Messaging.md §18.3 phase 16)
             if (out.expiring) ec.web.response.setHeader('Cache-Control', 'no-store')
+            // a HEIC photo shows as its JPEG rendition (plans/archive/Media.md §2.1); the file itself downloads as it came
+            if (String(inline) === 'true' && out.renditionLocation) { ec.web.sendResourceResponse(out.renditionLocation, true); return }
+            // a video's poster (poster=true), and AMR or 3GP plays as its copy (plans/archive/Media.md §2.5), both made by the job
+            // after the upload (ChatServices make#AttachmentMedia)
+            if (String(poster) === 'true') {
+                if (out.posterLocation) ec.web.sendResourceResponse(out.posterLocation, true)
+                else ec.web.sendJsonResponse({})
+                return
+            }
+            if (String(inline) === 'true' && out.variantLocation) { ec.web.sendResourceResponse(out.variantLocation, true); return }
+            // AMR or 3GP whose playable copy is not made yet: the background job is asked for, once (no job runs here), and
+            // the player told it is not ready, so the room offers the download; with no helper it is served as it came
+            if (String(inline) === 'true' && out.variantPreset) {
+                const state = ec.service.sync().name('org.moqui.media.MediaServices.get#MediaVariant').parameters({location: out.location,
+                    preset: out.variantPreset, keptOnly: true}).disableAuthz().call() || {}
+                ec.message.clearErrors()
+                if (['notReady', 'preparing'].includes(state.reasonCode) || state.variantLocation) {
+                    if (state.reasonCode === 'notReady' && ec.factory.hasFeature('chat-media')) ec.service.async().name('org.moqui.chat.ChatServices.make#AttachmentMedia')
+                            .parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call()
+                    ec.web.sendJsonResponse({reasonCode: 'preparing'})
+                    return
+                }
+            }
             // inline: a picture the room shows, or a sound or video its player plays (a voice note); anything else is a download
             ec.web.sendResourceResponse(out.location, String(inline) === 'true'
                 && /^(image\/(png|jpe?g|gif|webp)|audio\/(webm|ogg|mpeg|mp4|aac|wav|x-m4a)|video\/(mp4|webm|ogg|quicktime))(\s*;.*)?$/i.test(out.contentType || ''))
@@ -285,7 +308,8 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.send#ChatMessage').parameters({chatRoomId: chatRoomId || '', body: body || null,
                 replyToEventSeq: number(replyToEventSeq), threadRootEventSeq: number(threadRootEventSeq), chatAttachmentIds: chatAttachmentIds || null,
                 clientRef: clientRef || null, forwardOfChatRoomId: forwardOfChatRoomId || null, forwardOfEventSeq: number(forwardOfEventSeq),
-                encrypted: sealed, mentionUserIdList: mentionList, viewOnce: String(viewOnce) === 'true'}).call()
+                encrypted: sealed, mentionUserIdList: mentionList, viewOnce: String(viewOnce) === 'true',
+                rcsOnly: String(rcsOnly) === 'true' ? true : String(rcsOnly) === 'false' ? false : null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out?.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: out.clientRef, duplicate: out.duplicate})
         ]]></script></actions>
         <default-response type="none"/>
@@ -355,7 +379,8 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList: Array.isArray(options) ? options.map((option) => String(option ?? '')) : [], anonymous: String(anonymous) === 'true',
                 multiple: String(multiple) === 'true', closesDate: closesDate ? Number(closesDate) : null,
                 threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call()
+                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || ''),
+                rcsOnly: String(rcsOnly) === 'true' ? true : String(rcsOnly) === 'false' ? false : null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -519,6 +544,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="upload">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.upload#ChatFiles').parameters({chatRoomId: chatRoomId || '', file: file || null,
+                voiceNote: String(voiceNote) === 'true',
                 uploadId: uploadId || null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {uploadList: out.uploadList, failedList: out.failedList,
                 messageInfos: (out.failedList || []).map((failed) => ({type: 'warning', message: failed.fileName + ': ' + failed.error}))})
@@ -603,6 +629,15 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- the user's room with the node, found or made (org.moqui.chat.ChatCommandServices.open#NodeRoom; docs/tools/Chat-Commands.md):
+        Server commands in the new-chat menu -->
+    <transition name="nodeRoom">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatCommandServices.open#NodeRoom').call() || {}
+            ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {chatRoomId: out.chatRoomId, created: out.created})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- whether a new room of the user and these people (userIds, comma-separated) is encrypted by default: one bit
         (org.moqui.chat.ChatKeyServices.get#EncryptionDefault, which names no device), for the unsaved first message's label,
         New room's toggle and Start an encrypted chat -->
@@ -675,6 +710,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatPeopleServices.reset#ChatPerson').parameter('personKey', personKey || '').call()
             ec.web.sendJsonResponse({})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- a person's mesh way (plans/archive/Chat-Mesh.md §4.13, CM14): my direct room with them, followed by their radio -->
+    <transition name="meshWay">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatPeopleServices.open#MeshWay').parameter('chatRoomId', chatRoomId || '').call() || {}
+            ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {chatRoomId: out.chatRoomId, followed: out.followed === true})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -799,7 +842,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.chat.ChatServices.update#Room').parameters({chatRoomId: chatRoomId || '',
                 roomName: roomName != null ? roomName : null, topic: topic != null ? topic : null, visibilityEnumId: visibilityEnumId || null,
-                archived: archived === 'true' ? true : (archived === 'false' ? false : null)}).call()
+                archived: archived === 'true' ? true : (archived === 'false' ? false : null),
+                federationEnabled: federationEnabled === 'true' ? true : (federationEnabled === 'false' ? false : null)}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {messageInfos: [{type: 'success', message: ec.l10n.localize('Saved')}]})
         ]]></script></actions>
         <default-response type="none"/>
@@ -813,7 +857,7 @@ along with this software (see the LICENSE.md file). If not, see
             const refused = ec.message.hasError()
             ec.message.clearErrors()
             ec.web.sendJsonResponse({bridgeList: refused ? [] : Array.from(out.bridgeList || []).filter((b) => b.statusId !== 'CbsDisabled')
-                .map((b) => ({chatBridgeId: b.chatBridgeId, name: b.name, networkName: b.networkName || b.typeEnumId || ''}))})
+                .map((b) => ({chatBridgeId: b.chatBridgeId, name: b.name, networkName: b.networkName || b.typeEnumId || '', adapterName: b.adapterName || ''}))})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -821,7 +865,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#RoomBridge').parameters({chatRoomBridgeId: chatRoomBridgeId || null,
                 chatRoomId: chatRoomId || '', chatBridgeId: chatBridgeId || null, externalRoomId: externalRoomId || null,
-                externalRoomName: externalRoomName || null, externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || null})
+                externalRoomName: externalRoomName || null, externalRoomUrl: externalRoomUrl || null, directionEnumId: directionEnumId || null,
+                // a mesh mapping's policy (CM4), when the form sends it
+                filterEnumId: filterEnumId || null, digestMinutes: digestMinutes == null || digestMinutes === '' ? null : Number(digestMinutes),
+                priorityEnumId: priorityEnumId || null})
                 .requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
@@ -841,6 +888,17 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the room's calls end-to-end encrypted, or not (W8: owners and moderators; org.moqui.call.CallServices) -->
+    <!-- whether the room's calls keep a transcript from their start (plans/archive/Machine-Learning.md §2.9): an owner or moderator -->
+    <transition name="setCallTranscript">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#RoomCallTranscript').parameters({chatRoomId: chatRoomId || '',
+                keep: String(keep) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, keep: !!out.keep})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="setCallEncryption">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.CallServices.set#RoomCallEncryption').parameters({chatRoomId: chatRoomId || '',
@@ -874,6 +932,17 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, seconds: out.seconds ?? null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- RCS only for the room (plans/archive/Comms-Messaging2.md §1; ChatBridgeServices.set#RoomRcsOnly): Y, N or empty for the bridge's -->
+    <transition name="setRoomRcsOnly">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly').parameters({chatRoomId: chatRoomId || '',
+                rcsOnly: rcsOnly || null}).requireNewTransaction(true).call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, rcsOnly: out.rcsOnly ?? null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

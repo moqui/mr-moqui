@@ -170,7 +170,7 @@ fn an_account_its_local_node_marked_full_is_answered_452() {
     );
 }
 
-/// Two pairings of one edge node (plans/Edge-Node2.md §4.1): each address goes to the pairing whose copies have it;
+/// Two pairings of one edge node (plans/archive/Edge-Node2.md §4.1): each address goes to the pairing whose copies have it;
 /// one both have is refused with 451 rather than given to either.
 #[test]
 fn an_address_two_pairings_hold_gets_451_and_each_other_goes_to_its_own() {

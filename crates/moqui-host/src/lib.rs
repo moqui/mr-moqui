@@ -61,15 +61,21 @@ use moqui_maps as _;
 #[cfg(feature = "channels")]
 use moqui_channels as _;
 
-// Certificates by ACME from System › Certificates (plans/Edge-Node2.md §4.8), with the HTTPS listener.
+// Certificates by ACME from System › Certificates (plans/archive/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
 mod acme;
+#[cfg(feature = "presenter")]
+pub mod browser_worker;
+#[cfg(feature = "presenter")]
+pub mod presenter;
 pub mod chromium;
 // The database drivers (crates/moqui-drivers), at their old path.
 pub use moqui_drivers as db;
 #[cfg(feature = "git")]
 mod ci_run;
 mod conf_cmd;
+// `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
+mod models_cmd;
 mod detach;
 mod devtools_cmd;
 #[cfg(feature = "tui")]
@@ -86,9 +92,14 @@ mod vault_cmd;
 #[cfg(not(feature = "vault"))]
 #[path = "vault_cmd_off.rs"]
 mod vault_cmd;
-// What the edge link and the manager link share: the role answer, the backoff, the link key's certificate.
-#[cfg(any(feature = "edge", feature = "manage"))]
+// What the edge link and the manager link share: the role answer, the backoff, the link key's certificate (which the
+// LAN path presents too).
+#[cfg(any(feature = "edge", feature = "manage", feature = "lan"))]
 mod link;
+// The apps' LAN path (plans/archive/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and local
+// addresses of the client config, and the DNS-SD responder.
+#[cfg(feature = "lan")]
+mod lan;
 // The manager link (plans/archive/Vault-Instances.md §4.4): a managed instance's dialer, and a manager's moqui-manage/1.
 mod embedded_checksum;
 mod embedded_files;
@@ -100,9 +111,12 @@ pub mod manage_link;
 #[path = "manage_link_off.rs"]
 mod manage_link;
 // The sealed start's host side: the gate of a server boot, the operator socket and `moqui operator`
-// (plans/Sealed-Secrets.md §3.3).
+// (plans/archive/Sealed-Secrets.md §3.3).
 #[cfg(unix)]
 pub mod operator;
+// The seal of a node the program that started it opens: the desktop app's (plans/archive/Sealed-Secrets.md §3.3).
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+pub mod parent_seal;
 // gRPC clients on HTTP/2 connections of our own: the cluster's, the PASS authority's and the edge link's.
 #[cfg(feature = "grpc")]
 mod grpc_client;
@@ -121,7 +135,20 @@ pub mod logging;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 #[doc(hidden)]
 pub mod lsp;
+// Media jobs (plans/archive/Media.md §2.3): the media helpers and org.moqui.media.MediaServices; without the media feature the
+// services answer not available.
+#[cfg(feature = "media")]
+pub mod media;
+#[cfg(not(feature = "media"))]
+#[path = "media_off.rs"]
+pub mod media;
+// The media of chat files (plans/archive/Media.md §2.5 "Chat"): ChatServices make#AttachmentMedia, in every build; what it does
+// in process needs the rtc feature's moqui-audio, the rest the media helper.
+mod chat_media;
 mod monitor;
+// A file's audio for a transcript (plans/archive/Machine-Learning.md §2.9): WAV and Ogg Opus in process, the rest
+// through the media helper; in every build.
+mod speech_audio;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 // The PASS authority over gRPC (plans/archive/Edge-Node.md §5.5): direct on the gRPC listener and on the edge link, and the
@@ -176,6 +203,9 @@ mod worker;
 
 mod cluster_edge;
 mod cluster_notify;
+// whether the kernel's clock is synchronized (plans/archive/Chat-Mesh.md §4.2), read where a server boots
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod clock_sync;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).
 #[cfg(any(feature = "ssh", all(feature = "devtools", feature = "tui")))]
 mod command;
@@ -198,13 +228,15 @@ mod guard_share;
 #[cfg(feature = "axum")]
 mod http;
 #[cfg(feature = "axum")]
+mod shed;
+#[cfg(feature = "axum")]
 pub mod in_process;
 // the listener registry (plans/archive/Runtime-Config.md §3.1), where a server boots: the boot starts and stops its listeners
 // through it
-#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
-mod listeners;
 #[cfg(all(feature = "axum", feature = "code"))]
 mod agentws;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod listeners;
 #[cfg(all(feature = "axum", feature = "llm"))]
 mod llm;
 #[cfg(feature = "axum")]
@@ -223,8 +255,6 @@ mod sip;
 mod sip;
 #[cfg(feature = "axum")]
 mod source_body;
-#[cfg(feature = "rtc")]
-mod speech_local;
 #[cfg(any(feature = "axum", all(feature = "git", feature = "ssh")))]
 mod stall;
 // the one block a server logs when it is ready
@@ -265,12 +295,15 @@ fn run_server(detached: bool) -> Result<(), moqui_lib::error::Error> {
         let cluster = runtime.join("db/embedded");
         if detached {
             logging::install_without_console();
+            // its terminal is not its own: the operator socket alone opens its seal
+            #[cfg(unix)]
+            operator::terminal::uninstall();
         } else {
             logging::install();
         }
-        // no core dump, and on Linux not readable by another process of the user (plans/Sealed-Secrets.md §3.5)
+        // no core dump, and on Linux not readable by another process of the user (plans/archive/Sealed-Secrets.md §3.5)
         moqui_core::seal::memory::harden_process();
-        // the binary's server starts sealed (plans/Sealed-Secrets.md §3.3): its boot opens the operator socket first;
+        // the binary's server starts sealed (plans/archive/Sealed-Secrets.md §3.3): its boot opens the operator socket first;
         // with no Unix socket, a production server starts only with its seal
         #[cfg(unix)]
         operator::require_gate();
@@ -494,6 +527,20 @@ impl Server {
     #[must_use]
     pub fn sip_address(&self) -> Option<std::net::SocketAddr> {
         sip::address(self.factory.as_ref()?)
+    }
+
+    /// The XMPP server's s2s port's address now (federation, `xmpp-server@s2s-enabled`), when this build has the `xmpp`
+    /// feature and its node runs with it.
+    #[must_use]
+    pub fn xmpp_s2s_address(&self) -> Option<std::net::SocketAddr> {
+        #[cfg(feature = "xmpp")]
+        {
+            self.factory.as_ref().and_then(|factory| xmpp::s2s_address(factory))
+        }
+        #[cfg(not(feature = "xmpp"))]
+        {
+            None
+        }
     }
 
     /// The XMPP listeners' addresses (STARTTLS, direct TLS) now, when this build has the `xmpp` feature and its XMPP
@@ -827,6 +874,9 @@ pub fn main() {
     if let Some(status) = terminal_helper(&args) {
         std::process::exit(status);
     }
+    // at a terminal, a boot asks there for what the seal needs instead of stopping (plans/archive/Sealed-Secrets.md §3.3)
+    #[cfg(unix)]
+    operator::terminal::install();
     match dispatch(args) {
         Ok(Some(line)) => println!("{line}"),
         Ok(None) => {}
@@ -844,14 +894,17 @@ pub fn main() {
 /// The browser terminal's helper modes (plans/archive/Terminal-Fancy.md §7.2): when the first argument names one, run
 /// it and answer its exit status, else `None`. `term-exec` becomes the program of a host session on its pty, and
 /// answers only when it could not; `term-hold` is the holder of host sessions (`term::hold`), which outlives the
-/// server. Every binary that hosts a server calls this before anything else: [`main`], and the Desktop app's, whose
-/// node in process starts its own executable. It takes no conf and starts no runtime.
+/// server; `browser-worker` runs the presenter's browsers (plans/archive/Assist-Presenter.md §2.2). Every binary that
+/// hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
+/// own executable. It takes no conf and starts no runtime.
 pub fn terminal_helper(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         #[cfg(all(feature = "tui", feature = "devtools", unix))]
         Some("term-exec") => Some(term::exec::term_exec()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]
         Some("term-hold") => Some(term::hold::term_hold()),
+        #[cfg(feature = "presenter")]
+        Some("browser-worker") => Some(browser_worker::main(&args[1..])),
         _ => None,
     }
 }
@@ -949,6 +1002,23 @@ where
             }
         }
         moqui_lib::env::set_property("MOQUI_INSTALLED_RUNTIME", runtime.to_string_lossy());
+    }
+    // the desktop app's sidecar node and its backups: stdin is the app's socket, which opens the seal (parent_seal)
+    #[cfg(all(unix, feature = "axum", any(feature = "postgres", feature = "mysql")))]
+    if args.first().is_some_and(|arg| arg == parent_seal::FLAG) {
+        let rest = args.split_off(1);
+        parent_seal::from_stdin()?;
+        match rest.first().map(String::as_str) {
+            Some("save-db" | "load-save") => parent_seal::open_for_tool(&runtime_framework_dirs().0)?,
+            _ if usage::is_server_invocation(&rest) => {}
+            _ => {
+                return Err(moqui_lib::error::Error::new(format!(
+                    "{} goes before a server's arguments, save-db or load-save",
+                    parent_seal::FLAG
+                )))
+            }
+        }
+        return dispatch(rest);
     }
     if let Some(help) = usage::help_request(&args) {
         return help.map(Some);
@@ -1073,6 +1143,10 @@ where
             conf_cmd::dispatch(rest)?;
             Ok(None)
         }
+        [command, rest @ ..] if command == "models" => {
+            models_cmd::dispatch(rest)?;
+            Ok(None)
+        }
         [command, rest @ ..] if command == "operator" => {
             #[cfg(unix)]
             {
@@ -1138,7 +1212,7 @@ where
         }
         [command, rest @ ..] if command == "test" => {
             moqui_lib::env::set_property("MOQUI_SHARED_RUNTIME", "off");
-            // its scratch runtimes and the server it serves take the dev seal (plans/Sealed-Secrets.md S4)
+            // its scratch runtimes and the server it serves take the dev seal (plans/archive/Sealed-Secrets.md S4)
             moqui_core::seal::set_test_run();
             test_cmd::dispatch_test(rest)?;
             Ok(None)
@@ -1587,7 +1661,7 @@ pub fn load_data(
 }
 
 /// Set by the `moqui load` command: a load on a production runtime with no seal yet, and no crypt pass the conf or the
-/// environment gives, is refused (plans/Sealed-Secrets.md S4): its encrypted fields would have no key to be written
+/// environment gives, is refused (plans/archive/Sealed-Secrets.md S4): its encrypted fields would have no key to be written
 /// under. A program that loads through [`load_data`] (a test) gets the refusal at its first encrypted field instead.
 static REFUSE_UNSEALED_LOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1620,7 +1694,7 @@ fn load_embedded(
         return Err(moqui_lib::error::Error::new(
             "moqui load refuses a production runtime with no seal yet: start the server and run `moqui operator init` \
              first (the load's encrypted fields need the crypt pass the seal keeps), or give entity-facade@crypt-pass \
-             in the environment (plans/Sealed-Secrets.md S4)",
+             in the environment (plans/archive/Sealed-Secrets.md S4)",
         ));
     }
     log_files_attached(&factory);
@@ -1948,7 +2022,7 @@ fn serve_thread(
             std::sync::Arc::new(move || tls::certificate_expiries(&cert_dir)),
         );
     }
-    // `moqui operator seal` stops the listener as a stop does (plans/Sealed-Secrets.md §3.5); sealed already, while the
+    // `moqui operator seal` stops the listener as a stop does (plans/archive/Sealed-Secrets.md §3.5); sealed already, while the
     // database opened and the data loaded, the listener does not open at all
     #[cfg(unix)]
     let (stop, _seal_watch) = operator::stop_on_seal(runtime, factory.runtime_dir(), stop);
@@ -2079,7 +2153,7 @@ enum Listeners {
     None,
 }
 
-/// Set by the binary's server on a host with no Unix socket (plans/Sealed-Secrets.md §3.3): its boots open the seal with
+/// Set by the binary's server on a host with no Unix socket (plans/archive/Sealed-Secrets.md §3.3): its boots open the seal with
 /// no operator, and a production server with no seal does not start.
 #[cfg(all(not(unix), feature = "axum", any(feature = "postgres", feature = "mysql")))]
 static NO_SOCKET_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2117,14 +2191,17 @@ fn boot_server_factory(
             Listeners::None => None,
         },
         test_confs: TEST_CONFS.load(std::sync::atomic::Ordering::Relaxed),
-        // the operator gate of the moqui binary's server, before the database and every listener
-        // (plans/Sealed-Secrets.md §3.3); none boots unattended
+        // the gate before the database and every listener (plans/archive/Sealed-Secrets.md §3.3): the app that started
+        // this node opens its seal (parent_seal), else the operator gate of the moqui binary's server; none boots
+        // unattended
         #[cfg(unix)]
-        unseal: operator::hook(),
+        unseal: parent_seal::hook().or_else(operator::hook),
         #[cfg(not(unix))]
-        unseal: NO_SOCKET_GATE
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| std::sync::Arc::new(moqui_core::seal::open_without_socket) as moqui_core::seal::UnsealHook),
+        unseal: parent_seal::hook().or_else(|| {
+            NO_SOCKET_GATE
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| std::sync::Arc::new(moqui_core::seal::open_without_socket) as moqui_core::seal::UnsealHook)
+        }),
         ..moqui_core::context::BootOptions::default()
     };
     let factory =
@@ -2308,6 +2385,8 @@ fn boot_server_factory(
     // the data of a component a load left for this start (System › Components, plans/archive/Component-Deploy.md), as the
     // seed data is loaded before the cluster starts
     moqui_devkit::deploy::load::load_pending(&factory);
+    // a purpose component new to this database (the dev components after a switch to dev): its data on a dev instance
+    moqui_devkit::deploy::load::load_new_purpose_components(&factory);
     // the deploys and updates of components kept in the database that other cluster members make
     moqui_devkit::deploy::git::install(&factory);
     // this member's own edge key on its row from the row's first write, so its edge node never reads it live without one
@@ -2358,12 +2437,19 @@ fn boot_server_factory(
         tracing::error!("The cluster port did not start, the server starts without it: {err}");
     }
     notws::install_push().map_err(moqui_lib::error::Error::from)?;
+    // whether the kernel's clock is synchronized: a mesh radio's clock is not set from an unsure one (Chat-Mesh §4.2)
+    clock_sync::install();
     #[cfg(feature = "ssh")]
     ssh::install_client(&factory, &runtime_dir);
     #[cfg(feature = "sso")]
     sso::install();
     #[cfg(all(feature = "axum", feature = "llm", feature = "tui"))]
     llm::screens::install(&factory);
+    // the Assist presenter's browser tool and its workers (calls/presenter@enabled)
+    #[cfg(feature = "presenter")]
+    presenter::install(&factory);
+    // the media helpers (media@enabled), so System › Monitor › Media and the readiness check know whether one answers
+    media::install(&factory);
     #[cfg(feature = "print")]
     ipp::install();
     // call media (media-server@enabled), after the cluster so the node registers under its instance id; phone calls
@@ -2460,6 +2546,8 @@ impl Drop for ServeProcess {
         if let Some(factory) = &self.factory {
             factory.shutdown();
         }
+        // the media helpers: their input closed, each killed after its grace
+        media::stop();
         self.pass_sender.take();
         self.pdf.take();
         if let Some(listeners) = self.listeners.take() {
@@ -2568,7 +2656,9 @@ pub fn build_features() -> Vec<&'static str> {
         ("test-client", cfg!(feature = "test-client")),
         ("devtools", cfg!(feature = "devtools")),
         ("rtc", cfg!(feature = "rtc")),
-        ("speech-local", cfg!(feature = "speech-local")),
+        ("ml", cfg!(feature = "ml")),
+        ("presenter", cfg!(feature = "presenter")),
+        ("media", cfg!(feature = "media")),
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),
         ("edge", cfg!(feature = "edge")),

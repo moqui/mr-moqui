@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<analysis story="story/Pack" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <overlap id="n1aaa"><text>The pick list screen.</text><link type="analysed" ref="story/Pack#p1aaa"/></overlap>
+    <overlap id="n2aaa" extent="partial"><text>Damage has no reason yet.</text><link type="analysed" ref="story/Pack#p2aaa"/></overlap>
+    <!-- a gap of an activity a partial overlap names too: the partial overlap counts -->
+    <gap id="n3aaa"><text>A reason for the damage.</text><link type="analysed" ref="story/Pack#p2aaa"/></gap>
+</analysis>

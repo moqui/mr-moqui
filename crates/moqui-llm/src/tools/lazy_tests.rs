@@ -338,7 +338,8 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
             ("enum_find", Classification::Read),
             ("enum_sneaky", Classification::Read),
             ("enum_update", Classification::Write),
-            // the framework's own add-on tool (phase 13.14)
+            // the framework's own add-on tools: a rule of the Constitution (AS32), Save as skill (phase 13.14)
+            ("rule", Classification::Read),
             ("save_skill", Classification::Read),
             ("test_lazy", Classification::Read),
         ],
@@ -825,6 +826,50 @@ fn the_admin_service_refuses_a_stale_exposure_edit() {
     ]);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(out.get("everyAgentUser"), Some(&Value::Bool(true)));
+    // an MCP App panel: one this server serves, and no other
+    let (out, errors) = store(&[
+        ("toolName", Value::string("enum_find_all")),
+        ("uiResourceUri", Value::string("ui://moqui/report-chart")),
+        ("lockVersion", Value::I64(1)),
+    ]);
+    assert!(
+        errors.is_empty() && out.get("lockVersion") == Some(&Value::I64(2)),
+        "{errors:?}"
+    );
+    let (_, errors) = store(&[
+        ("toolName", Value::string("enum_find_all")),
+        ("uiResourceUri", Value::string("ui://elsewhere/x")),
+        ("lockVersion", Value::I64(2)),
+    ]);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("is not a panel of this server")),
+        "{errors:?}"
+    );
+    // a panel goes only on a read: on a write service, and by a later change of its class, refused
+    let (_, errors) = store(&[
+        ("toolName", Value::string("enum_update")),
+        ("uiResourceUri", Value::string("ui://moqui/report-chart")),
+        ("lockVersion", Value::I64(2)),
+    ]);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("goes only on a tool that reads")),
+        "{errors:?}"
+    );
+    let (_, errors) = store(&[
+        ("toolName", Value::string("enum_find_all")),
+        ("classificationEnumId", Value::string("AgclWrite")),
+        ("lockVersion", Value::I64(2)),
+    ]);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("goes only on a tool that reads")),
+        "{errors:?}"
+    );
     let (_, errors) = store(&[
         ("toolName", Value::string("a2a__other")),
         ("serviceName", Value::string("x")),
@@ -1220,9 +1265,11 @@ fn find_ranks_only_what_the_user_may_run() {
                 classification: None,
                 expose_assistant: true,
                 expose_mcp: false,
+                mcp_approval: super::ApprovalMode::Ask,
                 preview: approval::PreviewMode::OnDemand,
                 lock_version: 1,
                 disabled: false,
+                ui_resource_uri: None,
             }),
             allowed: true,
             refusal: None,

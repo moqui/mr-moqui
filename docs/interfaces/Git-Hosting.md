@@ -425,6 +425,13 @@ Mantle-free: Mantle links merge requests to work items and comments to lines.
 | `get#GitCommitRefs` | the branches and tags that contain a commit ([below](#reachability)) |
 | `get#GitCommitPushers` | who brought commits to the repository ([below](#reachability)) |
 
+**Revisions.** A revision these services take is empty or `HEAD` (the repository's branch), a branch or tag name, a
+full ref name (`refs/heads/`, `refs/tags/`, `refs/merge-requests/<n>/head`), a full commit id or a unique start of one
+(at least 4 hex digits), each read as [Reachability](#reachability) says. Any of these may end in parent steps, as
+git reads them: `~N` is the first parent N times (`~` once), `^N` the Nth parent (`^` the first, `^0` the commit
+itself), chained as `main~2^2~1`. A step past a root commit, or to a parent a commit does not have, names nothing;
+steps through more than 10,000 commits in all are refused. `^{tree}`, `@{...}`, `:path` and ranges are not read.
+
 ### Blame and archive
 
 `get#GitBlame(repositoryId, revision, path, withLines)` answers `commitId` (the commit the revision names),
@@ -684,6 +691,18 @@ merge request`). Match the start of the error; the text after it may change.
 Over git the same texts are a ref's reason (`! [remote rejected] main -> main (GitProtectedBranch: protected branch:
 ...)`) or a `remote:` line.
 
+A refusal the provider makes carries its kind, so a service that records it answers 400, which a client does not
+retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)):
+`BadRequest` for an ambiguous start of an id, a bad path or location, a path that is not a directory, a revision
+expression where a ref's own name is wanted (a pipeline's or a deployment's `refName`); `NotFound` for a missing
+repository, revision, branch or file, or a branch missing from a source the caller named; `Conflict` for a write to a
+read-only mirror or an archived repository, a mirror that has not been fetched yet, a file already there, a path that
+is a directory where a file goes or a file where a directory goes, a directory that is not empty, and a branch that
+moved during an export; `Unprocessable` for a file that cannot be blamed or a tree too large to archive. A blame that
+runs out of time, an archive refused while others are being made or for want of disk, an I/O or storage failure, and
+configuration (a repository row or the conf, a branch missing from the repository's own `remoteUrl`) are faults, a
+500 a client may try again.
+
 ### Branch rules
 
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
@@ -870,19 +889,6 @@ authorization disabled):
   and 30 minutes for the push, its report at most 1 MiB. Over SSH the same: the refs at most 32 MiB, the report at
   most 1 MiB, 30 minutes for the whole command (each read at most 120 seconds), and at most 64 KiB of its stderr kept.
   Refused in sim mode.
-
-**The older push mirror.** A repository with a `pushMirrorRemoteId` is pushed to another server (GitHub, GitLab, another Moqui) after each push,
-fetch, import or write, by the framework's post-receive rule (`push#GitMirror`; Push Mirror Now on the repository's
-screen). The `SystemMessageRemote` holds where and how: `sendUrl` the SSH URL (`git@github.com:owner/repo.git` or
-`ssh://git@host:port/owner/repo.git`), `privateKey` and `publicKey` (a deploy key with write access), and
-`sshHostKeyFingerprint` to pin the host key, else it is trusted on first use (`runtime/conf/ssh_known_hosts`), as the
-backup's SFTP mirror does. `pushMirrorRefs` names the refs as `from:to` pairs (`master:mirror` pushes master to the
-mirror's `mirror` branch; `refs/tags/*:refs/tags/*`), every branch and tag when empty. Each is forced to the local one,
-and nothing is deleted. The rule runs the push async, outside the change's events, so a slow or unreachable mirror
-holds up no other rule; pushes of one repository take turns, and each sends the refs as they are when it runs.
-`lastPushMirrorDate` and `lastPushMirrorError` are on the row (a failure does not fail the `GitUpdate`); the next
-change, or Push Mirror Now, pushes again. A push ends as git's does: it waits for the mirror's `git-receive-pack` to
-end, so the mirror's own post-receive hooks finish.
 
 ### Fetching refs
 
@@ -1130,7 +1136,7 @@ call `GitServices`, `GitReviewServices` and `GitCiServices`.
 | `.../mergeRequests/{n}/close`, `/reopen`, `/reviews`, `/merge` | POST | `close#MergeRequest`, `reopen#MergeRequest`, `submit#MergeRequestReview`, `merge#MergeRequest` |
 | `.../mergeRequests/{n}/reviewers` | PUT | `set#MergeRequestReviewers` |
 | `.../mergeRequests/{n}/diff`, `/approvals` | GET | `get#MergeRequestDiff`, `get#MergeRequestApprovals` |
-| `git/{repositoryId}/pipelines/...`, `/jobs/...`, `/artifacts/...` | | [Pipelines](Pipelines.md#rest) |
+| `git/{repositoryId}/pipelines/...`, `/jobs/...`, `/artifacts/...`, `/environments`, `/deployments/...` | | [Pipelines](Pipelines.md#rest) |
 | `hosting/offer` | GET, with no credentials too | `get#HostingOffer`: what the server offers a client |
 | `hosting/repository` | GET `url` | `resolve#RepositoryUrl`: the repository a clone, SSH or page URL names, as `get#Repository` |
 | `hosting/mergeRequests` | GET | `find#MergeRequests` across the repositories the caller may view |
@@ -1179,7 +1185,8 @@ addresses, gate and conversation) names `git-server` `rest-write-check-service` 
 default). It is asked, with authorization off, before each write on a repository through this REST, with `repositoryId`,
 `operation` (`ref.create`, `ref.delete`, `commitStatus.create`, `mergeRequest.create`, `mergeRequest.update`,
 `mergeRequest.close`, `mergeRequest.reopen`, `mergeRequest.reviewers`, `mergeRequest.review`, `mergeRequest.merge`,
-`pipeline.run`, `pipeline.rerun`, `pipeline.cancel`, `pipeline.approve`, `job.retry`), `userId` and `mergeRequestId`,
+`pipeline.run`, `pipeline.rerun`, `pipeline.cancel`, `pipeline.approve`, `job.retry`, `deployment.request`,
+`deployment.decide`, `deployment.cancel`), `userId` and `mergeRequestId`,
 and answers `allowed`, `message`, `application` and `restUrl` (its own REST for the repository). `allowed` false (or
 `N`) refuses the write with `GitKeptByApplication: <message> (use <restUrl>)`; a service that fails refuses too. It is
 also asked with `operation` `read` by `get#Repository` and `resolve#RepositoryUrl`, whose `keptBy` then names the
@@ -1485,31 +1492,35 @@ cluster members an edge node balances, and an edge cluster.
 - Paths have no owners in the framework: the application decides who may rename and when a left path may be taken.
 - `anonymous-max-concurrent` is per node, as the git pool is, and is read when the node first serves such a request.
 - A merge reads no `.gitattributes` (no merge drivers, every file merged as text unless it is binary); revisions
-  are names and ids, not `main~1`.
+  are names and ids with parent steps (`main~1`, `main^2`), not git's other expressions ([Revisions](#browsing)).
 - Forks: a `remote` mirror is not forked, an archived repository is not forked, and a fork is of its parent's
   kind. A parent with forks is not deleted, and its objects are never made a fork's own. A `local` fork needs its
   parent's directory where it was relative to its own; git itself does not follow a relative alternate of an
   alternate, so a fork of a `local` fork is read by the server and not by `git` run in its directory. A `db`
   fork's LFS rows are not swept by a collection. A detached merge request is not attached again. The fork and
-  delete checks are under one node's lock: two nodes can still fork and delete one repository at once.
+  delete checks are under the repository's cluster lease (`shared.rs` `repository_lease`), so two members do not
+  fork and delete one repository at once.
 - The read services that take a revision also take `includeHidden`, honoured with authorization disabled only:
   `get#GitLog`, `get#GitCommit`, `get#GitCommitDiff`, `get#GitBlob`, `get#GitTree`, `get#GitCompare` and
   `merge#GitRefs`; blame and archive do not.
 - Reachability: what a push may name is the files of the commits it builds on and of the ref values it may read,
   not of their history, as a git client sends; a client that leaves out an object only an older commit has is
   refused, and so is a push for review that names a file more than `review-max-trees` trees into a very large
-  branch. A tag object is named only when a readable tag names it. The set of reached commits is per node; after
-  `set#MergeRequestHidden` another node may answer from its set for two seconds. A repository that has held a
+  branch. A tag object is named only when a readable tag names it. The set of reached commits is kept per node; after
+  `set#MergeRequestHidden`, a collection that released commits or a delete, the member tells the others once its
+  transaction commits (cluster topic `git-reach`), and each forgets its set; one that missed the message (its
+  transport was down) answers from its set for two seconds at most. A repository that has held a
   hidden merge request no longer answers a user with the update right for the commits a deleted or forced branch
   left (`reviewHiddenDate`; an administrator who knows its store holds nothing held may clear the field). A commit
   pushed for review is in the store for the moment between its push and its merge request's row, so a server
   that holds such text sets `review-start-hidden`, with which no commit is read by id but through a ref.
 - Push to review: a v0 client does not see `refs/merge-requests/*` by name. The caps count packs as sent, per node's
   clock, and a push refused after its pack came in still counted nothing toward the bytes; it counts as a refusal
-  (`review-max-refused`), which is kept in memory per node and forgotten at a restart. A user who may push is not
-  limited by these, but for `push-max-commands` and `push-max-request-bytes`. A push recorded and cut short by a
-  restart is logged as not made, though its merge request may have its head. `review-push` is one switch for the
-  server. A proposal of `commit#GitFiles` is always made on the branch's head, replacing the merge request's
+  (`review-max-refused`), which is a `GitReviewRefusal` row committed at once, so every member counts it for the hour
+  and a restart forgets nothing (an account's rows older than two hours go as it is refused again). A user who may
+  push is not limited by these, but for `push-max-commands` and `push-max-request-bytes`. A push recorded and cut
+  short by a restart is logged as not made, though its merge request may have its head. `review-push` is one switch
+  for the server. A proposal of `commit#GitFiles` is always made on the branch's head, replacing the merge request's
   earlier head rather than adding to it.
 - `get#GitCommitPushers` knows the first user whose change brought a commit to the repository, not who wrote it;
   a commit a fork already had is the user's who brought it to this repository (opened the merge request, or pushed).

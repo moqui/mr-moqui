@@ -187,6 +187,18 @@ pub(super) fn subscreen_entry(
     Ok(Some(Value::Map(entry)))
 }
 
+/// The help documents of the screen at `location` for its menu entry: each with its title and index, and the `path` of
+/// the screen whose `screenDoc` transition sends it, since the shell lists the documents of every level of the path.
+fn screen_docs(location: &str, path: &str) -> Result<Value, Error> {
+    let mut docs = super::saved_finds::screen_document_list(location)?;
+    for doc in &mut docs {
+        if let Value::Map(doc) = doc {
+            doc.insert("path".to_string(), text(path));
+        }
+    }
+    Ok(Value::List(docs))
+}
+
 /// The menu data for `path_names`, or None when a JSON error was sent instead: 401 without a user, 404
 /// for a path that names no screen, 403 for a screen the user may not view.
 ///
@@ -242,7 +254,7 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             frames.enter_screen(def, false)?;
             if index >= 1 {
                 if let Some(actions) = &def.always_actions {
-                    // an error they add is logged, not answered: it would make the menu data a 500
+                    // an error they add is logged, not answered: it would make the menu data an error answer
                     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
                     // a proposed screen's actions run with authorization required (SEC-AI-102)
                     let _required = super::render::require_if_proposed(def);
@@ -366,7 +378,18 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("renderModes".into(), render_modes(&cur_screen.render_modes));
         entry.insert("image".into(), image);
         entry.insert("imageType".into(), image_type);
+        // the path item's group, as its entry among the parent's subscreens has it: the drawer keeps it in its run
+        if !ssi.menu_group.is_empty() {
+            entry.insert("group".into(), text(&l10n::localize(&ssi.menu_group)?));
+        }
         insert_density(&mut entry, &cur_screen);
+        // a screen's help documents show on its subscreens too (a detail screen's on each of its tabs); an error reading
+        // them is logged and the level lists none
+        let docs = screen_docs(&cur_screen.location, &current_path).unwrap_or_else(|err| {
+            tracing::warn!("Error finding the screen documents of {}: {err}", cur_screen.location);
+            Value::List(Vec::new())
+        });
+        entry.insert("screenDocList".into(), docs);
         out.push(Value::Map(entry));
     }
 
@@ -413,10 +436,18 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     entry.insert("pathWithParams".into(), text(&current_path));
     entry.insert("image".into(), image);
     entry.insert("imageType".into(), image_type);
+    if let Some(item) = last_ssi.filter(|item| !item.menu_group.is_empty()) {
+        entry.insert("group".into(), text(&l10n::localize(&item.menu_group)?));
+    }
     entry.insert("extraPathList".into(), Value::List(extra_encoded));
+    // a path that ends in a transition whose response is no screen (a download, a record link's resolver): the shell has
+    // nothing to show for it and leaves it to the browser (setUrl in WebrootVue.qvt.js). It is not run here.
+    if info.target_transition_name.is_some() && !urls::info_is_screen_url(&info) {
+        entry.insert("leavesScreen".into(), Value::Bool(true));
+    }
     entry.insert(
         "screenDocList".into(),
-        Value::List(super::saved_finds::screen_document_list(&info.target_screen.location)?),
+        screen_docs(&info.target_screen.location, &last_path)?,
     );
     entry.insert("renderModes".into(), render_modes(&info.target_screen.render_modes));
     insert_density(&mut entry, &info.target_screen);

@@ -58,6 +58,8 @@ mod xmpp;
 #[cfg(not(feature = "xmpp"))]
 #[path = "xmpp_off.rs"]
 mod xmpp;
+#[cfg(all(feature = "xmpp", feature = "edge"))]
+mod xmpp_s2s;
 
 use std::fmt::Debug;
 use std::net::SocketAddr;
@@ -395,16 +397,25 @@ pub(crate) fn add_boot_entries(registry: &Registry) {
     registry.add(sip::Sip::new());
     registry.add(xmpp::Xmpp::new());
     registry.add(smtp::Smtp::new());
-    // the edge node's own ports, which only a node that takes links has (plans/Edge-Node2.md §4.3), by the role the
+    // the edge node's own ports, which only a node that takes links has (plans/archive/Edge-Node2.md §4.3), by the role the
     // edge link starts with (`edge_link::start`); first in the web stage, so a link HTTPS takes is told of them
     #[cfg(feature = "edge")]
     if moqui_core::edge::node_role_kind().takes_links() {
         registry.add(edge::EdgeTunnels::default());
+        // its paired nodes' XMPP federation (plans/archive/JMP-Chat.md J4)
+        #[cfg(feature = "xmpp")]
+        registry.add(xmpp_s2s::EdgeS2s);
     }
     registry.add(web::Http { named });
     registry.add(web::Https);
     #[cfg(feature = "grpc")]
     registry.add(web::Grpc::default());
+}
+
+/// The startup report's name of the edge node's XMPP federation (J4), whose address the offer names.
+#[cfg(feature = "xmpp")]
+pub(crate) const fn xmpp_s2s_name() -> &'static str {
+    "XMPP federation (edge)"
 }
 
 /// The address each listener of a factory's registry is bound to now, by its row's name, as the registry last published

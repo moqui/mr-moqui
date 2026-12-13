@@ -639,7 +639,7 @@
             // ---- SECA rules: Add writes into the site's secas file (D17) ----
             addSeca() {
                 const file = this.view && this.view.secasFile;
-                if (!file) { this.ctx.note(moqui.l10n.localize("Create a site component on Home first"), "warning"); return; }
+                if (!file) { this.ctx.note(moqui.l10n.localize("Create a site component in Repositories first"), "warning"); return; }
                 this.ctx.companion(file.rootId, file.path, ops.SECAS_TEXT).then((buffer) => {
                     this.secas = buffer;
                     return this.ctx.apply(ops.addRule(buffer.outline, ops.secaXml(this.name, "post-service")), buffer);
@@ -711,6 +711,7 @@
       <q-chip v-if="view.artifact" dense square :icon="view.artifact.upstream ? 'sym_o_lock' : 'sym_o_home'">{{view.artifact.component}}</q-chip>
       <span class="text-caption m-muted">used by {{view.usedByCount}}{{view.calls != null ? ' · ' + view.calls + ' calls in the last spec run' : ''}}</span>
     </div>
+    <m-dev-designed-by :base="ctx.base" :artifact-id="'service:' + name"></m-dev-designed-by>
     <div class="row q-gutter-sm q-my-sm text-caption">
       <label>authenticate <select class="m-dev-cell" :disabled="!canEdit" :value="service.authenticate" @change="setAttr('authenticate', $event.target.value)">
         <option>true</option><option>false</option><option>anonymous-view</option><option>anonymous-all</option></select></label>

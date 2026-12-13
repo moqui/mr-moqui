@@ -132,7 +132,7 @@ impl DbDriver for Closed {
 ///
 /// Returns an error when the conf does not parse or the datasource cannot be read.
 pub fn transactional_conf(factory: &ExecutionContextFactory) -> Result<DatasourceConf, Error> {
-    // the passwords from seal.json where the conf leaves them empty (plans/Sealed-Secrets.md S4)
+    // the passwords from seal.json where the conf leaves them empty (plans/archive/Sealed-Secrets.md S4)
     let conf = moqui_core::seal::secrets::conf_with_secrets(factory)?;
     let mut transactional = datasource_conf(&conf, "transactional")?;
     if transactional.kind == DatasourceKind::Embedded {
@@ -246,7 +246,7 @@ fn postgres_dyn_driver(_conf: &DatasourceConf) -> Result<Arc<dyn DbDriver>, Erro
     Err(Error::new("the postgres driver is not in this build"))
 }
 
-/// The embedded cluster's superuser password into `conf` (plans/Sealed-Secrets.md §3.1, S4), which is the
+/// The embedded cluster's superuser password into `conf` (plans/archive/Sealed-Secrets.md §3.1, S4), which is the
 /// transactional datasource's password: the one the conf, the environment or `seal.json` gives; else a `pgpass` file an
 /// earlier build left beside the cluster's data, moved into `seal.json` (and removed) once this runtime has a seal;
 /// else one made into `seal.json`. A boot with no seal (a tool or test on a production runtime before `moqui operator
@@ -312,14 +312,14 @@ pub fn sealed_cluster_password(
                 // the seal holds another cluster's password: this cluster's file stays, and serves this start
                 tracing::error!(
                     "{} holds another password than seal.json's {name}: the file is kept and used; put the right one \
-                     with `moqui operator secret put {name}` and remove the file (plans/Sealed-Secrets.md S4)",
+                     with `moqui operator secret put {name}` and remove the file (plans/archive/Sealed-Secrets.md S4)",
                     legacy.display()
                 );
                 return Ok(Some(left));
             }
             match std::fs::remove_file(&legacy) {
                 Ok(()) => tracing::warn!(
-                    "Moved the embedded cluster's password from {} into seal.json (plans/Sealed-Secrets.md S4)",
+                    "Moved the embedded cluster's password from {} into seal.json (plans/archive/Sealed-Secrets.md S4)",
                     legacy.display()
                 ),
                 Err(err) => tracing::error!("Could not remove {}: {err}", legacy.display()),

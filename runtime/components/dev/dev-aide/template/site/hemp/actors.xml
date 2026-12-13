@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The actors of @component@'s stories: an actor element for each, with its name as the stories show it and a
+    description (nature="system" for another system, never the one being built). -->
+<actors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+</actors>

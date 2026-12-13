@@ -89,7 +89,7 @@ fn the_retained_signing_key_can_only_issue_loopback_server_identities() {
     }
     let before = fs::read_to_string(second.join("localhost.crt")).unwrap();
     let renewal = UNIX_EPOCH + Duration::from_secs(until(&before).unwrap() - 29 * DAY);
-    issue(&second, &shared.join("cert/dev-ca"), false, renewal).unwrap();
+    issue(&second, &shared.join("cert/dev-ca"), renewal).unwrap();
     assert_ne!(fs::read_to_string(second.join("localhost.crt")).unwrap(), before);
     let key = PrivateKeyDer::from_pem_file(signer.join("issuer.key")).unwrap();
     let signer = Issuer::new(authority(true), KeyPair::try_from(&key).unwrap());
@@ -144,6 +144,79 @@ fn an_older_self_signed_pair_is_refused_naming_replace_and_replace_moves_it_asid
     // a managed pair is not moved again
     ensure_with(&runtime, Some(dir.join("shared")), replace).unwrap();
     assert_eq!(fs::read_to_string(runtime.join("localhost.crt")).unwrap(), leaf);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The mode of a file, on unix.
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// `./moq clean-dev` drops the database and keeps runtime/cert: the managed leaves are there and their key is not (an
+/// earlier build kept it in the seal). They are issued again, with the key a private file beside each certificate.
+#[test]
+fn managed_leaves_whose_key_is_gone_are_issued_again() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-keygone").unwrap();
+    let runtime = dir.join("checkout/cert");
+    ensure(&runtime, None, false).unwrap();
+    let first = fs::read_to_string(runtime.join("localhost.crt")).unwrap();
+    for stem in STEMS {
+        fs::remove_file(runtime.join(format!("{stem}.key"))).unwrap();
+    }
+    ensure(&runtime, None, false).unwrap();
+    let issuer = fs::read_to_string(runtime.join("dev-ca/signer/issuer.crt")).unwrap();
+    let key = fs::read_to_string(runtime.join("localhost.key")).unwrap();
+    for stem in STEMS {
+        let crt = runtime.join(format!("{stem}.crt"));
+        let leaf_key = runtime.join(format!("{stem}.key"));
+        assert!(
+            fs::read_to_string(&crt).unwrap().ends_with(&issuer),
+            "{stem}: a managed leaf"
+        );
+        assert_eq!(
+            fs::read_to_string(&leaf_key).unwrap(),
+            key,
+            "{stem}: one key for both leaves"
+        );
+        #[cfg(unix)]
+        assert_eq!(mode(&leaf_key), 0o600, "{stem}");
+        assert!(
+            super::super::read_certified_key(&crt, &super::super::KeyFrom::File(leaf_key)).is_ok(),
+            "{stem}"
+        );
+    }
+    assert_ne!(
+        fs::read_to_string(runtime.join("localhost.crt")).unwrap(),
+        first,
+        "issued again"
+    );
+    assert!(manages_key(&runtime, &key));
+    assert!(!manages_key(&runtime, "another key"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A key the seal still holds under tls-key/localhost (runtime/cert removed, the database kept) is not this issuer's:
+/// the issue goes ahead, and the key file it writes is the one served.
+#[test]
+fn a_key_held_for_a_dev_stem_neither_refuses_nor_serves() {
+    let dir = private_fs::new_dir_in(&std::env::temp_dir(), "moqui-dev-held").unwrap();
+    let runtime = dir.join("checkout/cert");
+    fs::create_dir_all(&runtime).unwrap();
+    for stem in STEMS {
+        crate::tls::hold_key(&runtime, stem, Some("an earlier build's key"));
+    }
+    ensure(&runtime, None, false).unwrap();
+    ensure(&runtime, None, false).unwrap();
+    for stem in STEMS {
+        let found = super::super::find_pair(&runtime, stem);
+        assert!(
+            matches!(found, Some((_, super::super::KeyFrom::File(_)))),
+            "{stem}: the key file is served"
+        );
+        crate::tls::hold_key(&runtime, stem, None);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

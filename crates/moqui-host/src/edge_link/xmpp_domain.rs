@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The XMPP domain a client connection names, read before it goes anywhere (plans/Edge-Node2.md §4.1 "XMPP", E16),
+//! The XMPP domain a client connection names, read before it goes anywhere (plans/archive/Edge-Node2.md §4.1 "XMPP", E16),
 //! so one pair of ports serves every pairing's domain: on the direct TLS port the ClientHello's server name (SNI,
 //! XEP-0368), on the STARTTLS port the `to` of the stream header the client sends in the clear (RFC 6120 §4.7.2). What
 //! was read is kept and handed on first ([`Prefixed`]), so the node that serves the stream sees it whole and ends the

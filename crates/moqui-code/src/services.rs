@@ -26,7 +26,9 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::json::{from_json, to_json};
 use moqui_lib::object::Value;
 
-use crate::support::{add_error, current_user, has_permission, now_millis, out, stamp, text, Parameters};
+use crate::support::{
+    add_caught, add_error, add_fault, current_user, has_permission, now_millis, out, stamp, text, Parameters,
+};
 use crate::{command, effect, environment, settings, shell, ADMIN_PERMISSION, USE_PERMISSION};
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -85,7 +87,12 @@ fn dispatch_command(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("replayed", Value::Bool(receipt.replayed)),
         ])),
         Err(err) => {
-            add_error(err.to_string());
+            // a command that failed (a database error) is a fault; the others are refusals the command decided
+            if err.code == "failed" {
+                add_fault(err.to_string());
+            } else {
+                add_error(err.to_string());
+            }
             Ok(out([("errorCode", Value::string(err.code))]))
         }
     }
@@ -151,7 +158,7 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ))),
     };
     if let Err(err) = written {
-        add_error(err.to_string());
+        add_caught(&err);
     }
     Ok(BTreeMap::new())
 }

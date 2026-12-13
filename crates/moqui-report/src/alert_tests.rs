@@ -251,3 +251,100 @@ fn a_contact_is_asked_again_at_each_send_as_the_rules_owner() {
         None
     );
 }
+
+/// A notification group is sent at least once: a claim (`sendingSince`, on the wall clock) is committed before the
+/// send and cleared after it, with `lastSent`. A fresh claim is another evaluator sending now, so the group is not
+/// sent beside it and its row is not written back; a claim older than the send bound was left by one that stopped
+/// mid-send, and the group is sent again. An effective time ahead of the wall clock changes neither.
+#[test]
+fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("ALERT_OWNER"));
+    account.set("username", Value::string("alert.owner"));
+    account.set("disabled", Value::string("N"));
+    account.create(&facade).unwrap();
+    let mut topic = facade.make_value("moqui.security.user.NotificationTopic").unwrap();
+    topic.set("topic", Value::string(CONTACT_TOPIC));
+    topic.set("reportAlertTopic", Value::string("Y"));
+    topic.create(&facade).unwrap();
+
+    let definition = json!({"id": "CLAIMED_RULE", "title": "Claimed", "ownerId": "ALERT_OWNER"});
+    let body =
+        json!({"contactPoints": [{"id": "c", "type": "notification", "userId": "ALERT_OWNER", "groupWaitSeconds": 0}]});
+    let events = [json!({"seriesId": "s1", "state": "Firing", "labels": {}})];
+    let group = moqui_lib::json::canonical_sha256(&json!({}));
+    let hash = moqui_lib::json::canonical_sha256(&json!([{"seriesId": "s1", "state": "Firing"}]));
+    // claims are on the wall clock; the evaluation's effective time is a day ahead of it
+    let wall = moqui_core::user::now_millis();
+    let now = wall + 86_400_000;
+    let row = || {
+        facade
+            .find("moqui.report.AlertNotification")
+            .unwrap()
+            .eq("definitionId", Value::string("CLAIMED_RULE"))
+            .one()
+            .unwrap()
+            .expect("the group's row")
+    };
+    let empty = |row: &moqui_core::entity::EntityValue, field: &str| row.get(field).is_none_or(|value| value.is_null());
+    // a claim left with nothing sent yet
+    let mut claimed = facade.make_value("moqui.report.AlertNotification").unwrap();
+    for (field, value) in [
+        ("definitionId", Value::string("CLAIMED_RULE")),
+        ("contactId", Value::string("c")),
+        ("groupId", Value::string(&group)),
+        ("stateHash", Value::string(&hash)),
+        ("firstPending", stamp(now - 600_000).unwrap()),
+        ("sendingSince", stamp(wall - 1_000).unwrap()),
+    ] {
+        claimed.set(field, value);
+    }
+    claimed.create(&facade).unwrap();
+
+    // fresh on the wall clock, though a day old by the effective time: another evaluator is sending it, and its row is
+    // left to that sender, so the rule's state write gets nothing of this group
+    let saved = notify(&ctx, &definition, &body, &events, now, None).unwrap();
+    let fresh = row();
+    assert_eq!(
+        millis(fresh.get("lastSent")),
+        0,
+        "a group another evaluator is sending was sent beside it"
+    );
+    assert_eq!(millis(fresh.get("sendingSince")), wall - 1_000);
+    assert!(
+        saved.is_empty(),
+        "a skipped group's row went to the state write: {saved:?}"
+    );
+    // a new state while it is being sent: only that state's fields go to the state write, never the claim or lastSent
+    let resolved = [json!({"seriesId": "s1", "state": "Normal", "labels": {}})];
+    let saved = notify(&ctx, &definition, &body, &resolved, now, None).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert!(
+        empty(&saved[0], "sendingSince") && empty(&saved[0], "lastSent"),
+        "{saved:?}"
+    );
+
+    // old on the wall clock: its evaluator stopped mid-send, so it is sent again, and the send clears the claim
+    let mut abandoned = row();
+    abandoned.set("sendingSince", stamp(wall - SEND_CLAIM_MS - 1_000).unwrap());
+    abandoned.update(&facade).unwrap();
+    notify(&ctx, &definition, &body, &events, now, None).unwrap();
+    let sent = row();
+    assert_eq!(
+        millis(sent.get("lastSent")),
+        now,
+        "an abandoned claim was not sent again"
+    );
+    assert_eq!(sent.get("lastSentHash").and_then(Value::as_str), Some(hash.as_str()));
+    assert!(empty(&sent, "sendingSince"), "{sent:?}");
+}

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The edge members' own link names on a front node (plans/Edge-Node2.md §4.7, E19). Each member of an edge cluster
+//! The edge members' own link names on a front node (plans/archive/Edge-Node2.md §4.7, E19). Each member of an edge cluster
 //! behind a front has a name of its own, its `edge@link-url`'s host, where local nodes dial it (§4.6). The name points
 //! at the front, which passes its connections through untouched to that member alone, so a local node's link (its
 //! ALPN `moqui-edge/1` and client certificate) reaches the member as if dialed directly.

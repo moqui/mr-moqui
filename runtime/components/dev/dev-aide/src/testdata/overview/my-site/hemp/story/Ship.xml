@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<process-story title="Ship" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="s1aaa" actors="Carrier"><action>collects the shipment</action></activity>
+    <activity id="s2aaa" removed="true"/>
+</process-story>

@@ -240,7 +240,7 @@ impl Remote {
     }
 
     /// The file here of a location the server names (`component://...`), else the text as a path.
-    fn local(&self, file: &str) -> PathBuf {
+    pub fn local(&self, file: &str) -> PathBuf {
         let Some((name, rest)) = file.strip_prefix("component://").and_then(|rest| rest.split_once('/')) else {
             return PathBuf::from(file);
         };
@@ -273,7 +273,7 @@ impl Remote {
     }
 
     pub fn uses(&self, id: &str) -> Vec<(PathBuf, u32)> {
-        self.refs(id, "in")
+        self.refs(id, "in", "")
             .map(|answer| {
                 answer["refs"]
                     .as_array()
@@ -290,12 +290,14 @@ impl Remote {
             .unwrap_or_default()
     }
 
-    /// The `refs` answer of the artifact tool: `{artifact, direction, count, refs: [{how, file, line, artifact | name}]}`.
-    pub fn refs(&self, id: &str, direction: &str) -> Result<Json, Error> {
-        self.call(
-            "artifact",
-            json!({ "action": "refs", "id": id, "direction": direction }),
-        )
+    /// The `refs` answer of the artifact tool: `{artifact, direction, count, truncated, refs: [{how, file, line,
+    /// artifact | name}]}`, of the reference types `ref_type` when not empty.
+    pub fn refs(&self, id: &str, direction: &str, ref_type: &str) -> Result<Json, Error> {
+        let mut args = json!({ "action": "refs", "id": id, "direction": direction });
+        if !ref_type.is_empty() {
+            args["refType"] = json!(ref_type);
+        }
+        self.call("artifact", args)
     }
 
     /// [`Remote::refs`] of every artifact the local file `path` defines.
@@ -303,17 +305,51 @@ impl Remote {
     /// # Errors
     ///
     /// Returns the server's error, or that the file is in no component.
-    pub fn file_refs(&self, path: &Path, direction: &str) -> Result<Json, Error> {
+    pub fn file_refs(&self, path: &Path, direction: &str, ref_type: &str) -> Result<Json, Error> {
         let file = self.file_arg(path).ok_or_else(|| {
             Error::new(format!(
                 "{} is in no component (no component.xml above it)",
                 path.display()
             ))
         })?;
-        self.call(
-            "artifact",
-            json!({ "action": "refs", "file": file, "direction": direction }),
-        )
+        let mut args = json!({ "action": "refs", "file": file, "direction": direction });
+        if !ref_type.is_empty() {
+            args["refType"] = json!(ref_type);
+        }
+        self.call("artifact", args)
+    }
+
+    /// The `trace` answer of the artifact tool (plans/Dev-HEMP.md §3.5): the trace's JSON from the artifact `id`
+    /// (looked up exactly), `toward` requirements or implementation when given, at most `limit` artifacts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error (a name that is no artifact's id names the candidates), or why the answer did not come.
+    pub fn trace(&self, id: &str, toward: Option<&str>, limit: usize) -> Result<Json, Error> {
+        let mut args = json!({ "action": "trace", "id": id, "limit": limit });
+        if let Some(toward) = toward {
+            args["toward"] = json!(toward);
+        }
+        self.call("artifact", args)
+    }
+
+    /// [`Remote::trace`] from every artifact the local file `path` defines.
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error, or that the file is in no component.
+    pub fn file_trace(&self, path: &Path, toward: Option<&str>, limit: usize) -> Result<Json, Error> {
+        let file = self.file_arg(path).ok_or_else(|| {
+            Error::new(format!(
+                "{} is in no component (no component.xml above it)",
+                path.display()
+            ))
+        })?;
+        let mut args = json!({ "action": "trace", "file": file, "limit": limit });
+        if let Some(toward) = toward {
+            args["toward"] = json!(toward);
+        }
+        self.call("artifact", args)
     }
 
     pub fn find(&self, text: &str, kinds: &[String], limit: usize) -> Vec<Target> {

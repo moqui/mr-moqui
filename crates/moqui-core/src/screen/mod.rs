@@ -30,6 +30,7 @@ pub mod form;
 mod frame;
 pub mod gate;
 pub mod generate;
+pub mod home_widgets;
 pub(crate) mod html_text;
 pub mod index;
 pub mod info;
@@ -41,6 +42,7 @@ mod qvue_bundle;
 pub use public_site::hosts as public_site_hosts;
 pub use public_site::is_site_host as is_public_site_host;
 pub use public_site::screen_path_names;
+pub use public_site::site_ids as public_site_ids;
 mod render;
 pub(crate) mod saved_finds;
 pub(crate) mod scan;
@@ -159,7 +161,7 @@ pub fn root_for_request(
     info::root_for_host(factory, host, webapp_name).map(|root| root_for_path(factory, &root, path))
 }
 
-/// The root a request is served under on a host whose root screen is `root` (plans/Edge-Node2.md §4.2): the host's
+/// The root a request is served under on a host whose root screen is `root` (plans/archive/Edge-Node2.md §4.2): the host's
 /// root, or the default root ([`info::default_root`], `webroot.xml`) for a first path name the host's root does not
 /// have, a subscreen, transition or file: a shared static file (`/js`, `/css`, `/libs`, `/images`) on any host, and
 /// any name with `framework-routes="include"`.
@@ -339,11 +341,17 @@ fn handle(
         Ok(user::device::DeviceRequest::Active(device)) => Some(device),
         Ok(user::device::DeviceRequest::Refused(refusal)) => {
             // a browser's page (a wall display) gets a plain page it can show, an API client the JSON error
+            let status = refusal.status();
             let mut response = if takes_html(request) {
-                device_page(403, refusal.page_text())
+                device_page(status, refusal.page_text())
             } else {
-                web::json_error(403, refusal.message())
+                web::json_error(status, refusal.message())
             };
+            if status == 503 {
+                response
+                    .headers
+                    .push(("Retry-After".to_string(), user::device::RETRY_AFTER_SECONDS.to_string()));
+            }
             if refusal.ends_cookie() {
                 response
                     .headers
@@ -404,6 +412,11 @@ fn handle(
         Some(_) => (None, false),
         None => authenticate(request, parameters)?,
     };
+    // a presenter's content tab (plans/archive/Assist-Presenter.md §2.3, D22): every request of its web session runs in
+    // the read fence, so whatever its account's groups allow, it writes nothing and reaches nothing outside
+    let _presenter_fence = user::session::presenter_mark()
+        .filter(|mark| mark.starts_with("content:"))
+        .map(|mark| crate::entity::fence::enter(format!("presenter {mark}")));
     // A session that did not come with the request was made for it, and its token was never sent to the client.
     let new_session = presented.as_deref() != Some(guard.session_id().as_str());
     let scripts = factory.webapp_scripts();
@@ -707,7 +720,7 @@ fn dispatch_request(
         }
     }
     // A public site's path is routed once, here, to its site's root with the site bound by the conf (also when the
-    // host's root screen is the site's root, plans/Edge-Node2.md §4.2). Any other request has no bound site: a
+    // host's root screen is the site's root, plans/archive/Edge-Node2.md §4.2). Any other request has no bound site: a
     // `resolvedSiteId` it sends is not one.
     let routed_request;
     let routed_root;
@@ -769,8 +782,18 @@ fn dispatch_request(
         new_session,
         started: Instant::now(),
         options: &BROWSER,
+        screens_only: false,
     };
     if let Err(err) = render::run_job(factory, &job) {
+        // An authorization refusal of a request with no user is a sign-in to ask for, a 401 (a client's outbox holds it
+        // for a sign-in), as the REST paths answer it; not a 403 it would fail as not allowed (MD5-5).
+        // Only the artifact authorization's own refusal, which names its artifact (across a script too): a screen's
+        // configuration (allow-web-request, an item not available) stays a 403.
+        let err = if err.denied().is_some() && user::current_username().ok().flatten().is_none() {
+            Error::of_kind(crate::context::ErrorKind::AuthenticationRequired, err.message())
+        } else {
+            err
+        };
         // Only a kind names a client error. A script or load failure is a 500 whatever it says, unless the database
         // was unavailable under it (a 503).
         let status = web::status_for(&err);
@@ -957,7 +980,7 @@ fn error_page(
     );
     context.insert("showErrorDetail".to_string(), Value::Bool(!production && signed_in));
     let path = format!("/{page}");
-    // the root screen a host's root-screen names (a wrapper root, plans/Edge-Node2.md §4.2), without this error screen,
+    // the root screen a host's root-screen names (a wrapper root, plans/archive/Edge-Node2.md §4.2), without this error screen,
     // shows the default root's
     let default_root;
     let host_root = info::root_for_host(factory, request.header("host").unwrap_or(""), "webroot")
@@ -983,6 +1006,7 @@ fn error_page(
         new_session: false,
         started: Instant::now(),
         options: &BROWSER,
+        screens_only: false,
     };
     if let Err(failure) = render::run_job(factory, &job) {
         tracing::warn!("could not render the error page {page}: {failure}");
@@ -1084,7 +1108,7 @@ fn head_hook(parts: HeadParts) -> web::stream::HeadHook {
         if !(choice.discard || choice.declined) {
             // the cookie of a new session goes now, before the request ends: its row first, on a member of a pool
             // behind an edge node, whose next request (a page's own files, fetched while it streams) can go to another
-            // member (plans/Edge-Node2.md §4.4)
+            // member (plans/archive/Edge-Node2.md §4.4)
             if parts.presented.as_deref() != Some(parts.cookies.session_id().as_str()) {
                 user::session::write_new_first();
             }
@@ -1210,7 +1234,7 @@ fn authenticate(request: &WebRequest, parameters: &BTreeMap<String, Value>) -> R
 }
 
 /// Whether a password given by HTTP Basic or the `authUsername` parameters signed the request in: with a second factor
-/// waiting, its row of the factor table (plans/Sealed-Secrets.md §3.6) leaves the request signed out.
+/// waiting, its row of the factor table (plans/archive/Sealed-Secrets.md §3.6) leaves the request signed out.
 fn basic_signed_in() -> bool {
     let pending = user::session::session_attribute_flag(user::AUTHC_FACTOR_REQUIRED);
     user::signin_core::after_password(user::signin_core::path::HTTP_BASIC, pending)

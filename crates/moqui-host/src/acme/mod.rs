@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Certificates by ACME, from System › Certificates and never on their own (plans/Edge-Node2.md §4.8, decision 12).
+//! Certificates by ACME, from System › Certificates and never on their own (plans/archive/Edge-Node2.md §4.8, decision 12).
 //!
 //! A name an operator set up there (`moqui.server.AcmeName`) is ordered from its authority ([`order`]) with the
 //! TLS-ALPN-01 challenge, which needs no port 80: the authority opens a TLS connection to the name on port 443 offering
@@ -20,7 +20,7 @@
 //! the order gets is a row (`AcmeCertificate`, its key encrypted) that every member of a cluster writes as
 //! `runtime/cert/<name>/fullchain.pem` ([`store::sync_files`]), certbot's layout, which the HTTPS listener's
 //! [`crate::tls::CertStore`] reads; the key is served from the row and held in memory only, never written to the
-//! directory (plans/Sealed-Secrets.md §3.1, S4). The renewal job renews only names set up there.
+//! directory (plans/archive/Sealed-Secrets.md §3.1, S4). The renewal job renews only names set up there.
 //!
 //! Where the challenge is answered:
 //! - the HTTPS listener ([`accept`], from `crate::http`), before any other settings are picked: a handshake that offers

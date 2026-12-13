@@ -979,7 +979,7 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
     assert_page(
         address,
         &john,
-        "/System/Data/Imports?fromDate=2026-01-01&thruDate=2026-02-01",
+        "/System/Data/Imports?startedDate_from=2026-01-01&startedDate_thru=2026-01-31",
         &[
             "Entity data of the instance itself, in Tools",
             "/apps/tools/Data/Load",
@@ -991,7 +991,7 @@ fn the_groovy_specs_text_is_on_the_screens_and_the_rest_api(gate: &crate::common
     );
     // and not for one who opens System but not Tools (the import above is not theirs: they see the targets)
     let system_only = basic("gate.system", "moqui");
-    let imports = "/System/Data/Imports?fromDate=2026-01-01&thruDate=2026-02-01";
+    let imports = "/System/Data/Imports?startedDate_from=2026-01-01&startedDate_thru=2026-01-31";
     let (status, page) = get(address, &system_only, imports);
     assert_eq!(status, 200, "{}", failure(imports, status, &page));
     assert!(

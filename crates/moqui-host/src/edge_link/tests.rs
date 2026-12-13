@@ -184,7 +184,7 @@ fn an_edge_member_is_the_one_dialed_and_never_this_node() {
     // on a link to the URL this node paired with, any member of the edge cluster: they share the pinned link key
     assert!(check_edge_member(None, "edge-1", "local-1").is_ok());
     assert!(check_edge_member(None, "edge-2", "local-1").is_ok());
-    // on a link dialed for a member of the list, that member alone (plans/Edge-Node2.md §4.6)
+    // on a link dialed for a member of the list, that member alone (plans/archive/Edge-Node2.md §4.6)
     assert!(check_edge_member(Some("edge-1"), "edge-1", "local-1").is_ok());
     assert!(check_edge_member(Some("edge-1"), "edge-2", "local-1").is_err_and(|err| err.contains("dialed as edge-1")));
     assert!(check_edge_member(None, "local-1", "local-1").is_err_and(|err| err.contains("own instance id")));
@@ -220,7 +220,7 @@ fn each_role_offers_only_its_own_sets() {
         }),
         ..Default::default()
     };
-    // plans/Edge-Node2.md §4.3: a front node web access and ports only, an edge node behind a front none of them
+    // plans/archive/Edge-Node2.md §4.3: a front node web access and ports only, an edge node behind a front none of them
     let mut front = full();
     super::offer::for_role(&mut front, NodeRole::Front);
     assert!(front.web.as_ref().is_some_and(|web| !web.modes.is_empty()));

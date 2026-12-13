@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- The front node of the full stack (conf/full-stack/README.md; plans/Edge-Node2.md §3, §4.7): the front option set
+<!-- The front node of the full stack (conf/full-stack/README.md; plans/archive/Edge-Node2.md §3, §4.7): the front option set
     alone (instance@node-role front) before an edge cluster, whose members pair with it once and each dial it, as one pairing
     and its pool. It is conf/front/MoquiFrontConf.xml, whose comments say what each setting does; this one says what the
     full stack adds. Nothing of it is set here by hand: the names and the link names come from the edge members, and the

@@ -339,6 +339,22 @@ impl Session {
     }
 
     pub(super) fn submit_on_select(&mut self, field: &str) {
+        // a date period's from and thru are shown and focused only with no period chosen
+        if field.ends_with("#period") && matches!(self.field_widget(field), Some(Widget::DatePeriod { .. })) {
+            self.rebuild_focus();
+            return;
+        }
+        // a time range's quick range (`from|thru`) fills its two texts
+        if let Some(id) = field.strip_suffix("#range") {
+            if matches!(self.field_widget(field), Some(Widget::TimeRange { .. })) {
+                let chosen = self.buffer(field).to_string();
+                if let Some((from, thru)) = chosen.split_once('|') {
+                    self.set_buffer(&format!("{id}#from"), from.to_string());
+                    self.set_buffer(&format!("{id}#thru"), thru.to_string());
+                }
+                return;
+            }
+        }
         if matches!(
             self.field_widget(field),
             Some(Widget::DropDown {
@@ -375,7 +391,7 @@ impl Session {
             Key::Down => picker.date.checked_add(days(7)).ok(),
             Key::PageUp => picker.date.checked_add(jiff::Span::new().months(-1)).ok(),
             Key::PageDown => picker.date.checked_add(jiff::Span::new().months(1)).ok(),
-            Key::Home | Key::Char('t') => Some(jiff::Zoned::now().date()),
+            Key::Home | Key::Char('t') => Some(jiff::ZonedDateTime::now().date()),
             Key::Enter => {
                 self.overlays.pop();
                 if let Some((format, date_type)) = self.date_format(&picker.key) {
@@ -506,6 +522,8 @@ impl Session {
     }
 
     pub(super) fn ask_login(&mut self) {
+        // whoever signs in starts without the list walked before ([ and ], F5); the walk is never kept past the process
+        self.walk = None;
         if !self.overlays.iter().any(|overlay| matches!(overlay, Overlay::Login(_))) {
             // The SSH login name starts the dialog at the password, as an `ssh user@host` prompt would.
             let (username, at) = match (&self.shell.user, &self.login_name) {

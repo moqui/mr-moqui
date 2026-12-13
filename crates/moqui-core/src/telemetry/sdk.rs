@@ -50,6 +50,24 @@ fn duration_histogram(meter: &opentelemetry::metrics::Meter, name: &str) -> open
         .build()
 }
 
+/// Sizes in bytes, from 1 MiB to 1 GiB, so documents of one series merge: the script heap peaks of
+/// `moqui.script.heap_peak` against the heap cap (64 MiB by default).
+fn bytes_histogram(meter: &opentelemetry::metrics::Meter, name: &str) -> opentelemetry::metrics::Histogram<f64> {
+    const MIB: f64 = 1024.0 * 1024.0;
+    meter
+        .f64_histogram(name.to_string())
+        .with_unit("By")
+        .with_boundaries(
+            [
+                1.0, 2.0, 4.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0, 256.0, 512.0, 1024.0,
+            ]
+            .iter()
+            .map(|mib| mib * MIB)
+            .collect(),
+        )
+        .build()
+}
+
 pub(super) struct Runtime {
     provider: SdkTracerProvider,
     tracer: SdkTracer,
@@ -244,7 +262,7 @@ impl Runtime {
         sample_ratio: f64,
     ) -> Span {
         // An unsampled span of a trace whose root is open on this thread waits there as a record, made a span only if
-        // the trace is kept (plans/Profiling3.md R60): most such traces are dropped whole at their root.
+        // the trace is kept (plans/archive/Profiling2.md R60): most such traces are dropped whole at their root.
         if let Some(parent) = parent
             .as_ref()
             .filter(|parent| parent.local && !retain && started.is_none())
@@ -334,9 +352,29 @@ impl Runtime {
         instrument.record(seconds, &self.metric_attributes(name, attributes));
     }
 
+    /// A size in bytes on the bytes histogram named `name` ([`bytes_histogram`]), made at its first use; nothing past
+    /// the cap of 32 histograms.
+    pub(super) fn record_bytes(&self, name: &str, bytes: u64, attributes: Document) {
+        let instrument = {
+            let mut histograms = lock(&self.histograms);
+            if let Some(instrument) = histograms.get(name) {
+                instrument.clone()
+            } else {
+                if histograms.len() >= 32 {
+                    return;
+                }
+                let instrument = bytes_histogram(&self.meter, name);
+                histograms.insert(name.to_string(), instrument.clone());
+                instrument
+            }
+        };
+        #[allow(clippy::cast_precision_loss)] // A heap size fits a double.
+        instrument.record(bytes as f64, &self.metric_attributes(name, attributes));
+    }
+
     /// `moqui.operation.duration` (for a run that ended) and `moqui.operation.runs` of one run, with the attribute sets
     /// made once per operation and outcome (`key` hashes both) and kept by the thread as an artifact's are: each call
-    /// that begins its transaction is a run (plans/Profiling3.md R55).
+    /// that begins its transaction is a run (plans/archive/Profiling2.md R55).
     pub(super) fn record_operation(&self, key: u64, seconds: Option<f64>, attributes: impl Fn() -> Document) {
         if let Some(seconds) = seconds.filter(|seconds| seconds.is_finite() && *seconds >= 0.0) {
             let duration = self.artifact_attributes(2, key, OPERATION_DURATION, &attributes);
@@ -747,8 +785,15 @@ impl Drop for PendingSpan {
 }
 
 impl super::tail::Waiting for DoneSpan {
+    type Id = SpanId;
     fn important(&self) -> bool {
         self.important
+    }
+    fn span_id(&self) -> SpanId {
+        self.span_id
+    }
+    fn parent_id(&self) -> Option<SpanId> {
+        (self.parent != SpanId::INVALID).then_some(self.parent)
     }
 }
 
@@ -791,7 +836,7 @@ struct Tail {
 }
 
 thread_local! {
-    /// The roots open on this thread and the spans waiting under each (plans/Profiling3.md R60).
+    /// The roots open on this thread and the spans waiting under each (plans/archive/Profiling2.md R60).
     static TAILS: std::cell::RefCell<Vec<Tail>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The id the next span made gets ([`PresetIds`]): a pending span keeps the id its children named.
     static PRESET_SPAN_ID: std::cell::Cell<Option<SpanId>> = const { std::cell::Cell::new(None) };
@@ -824,7 +869,7 @@ fn close_tail(trace: &[u8; 16]) -> Tail {
 }
 
 /// Add an ended pending span to its trace's tail; the span back when its root is not open on this thread. A full tail
-/// drops the span, or for an important one the latest ordinary span it holds.
+/// drops the span, or for a parent of a held span or an important one a held leaf (tail.rs).
 fn add_to_tail(done: DoneSpan) -> Option<DoneSpan> {
     let trace = done.trace.to_bytes();
     TAILS.with_borrow_mut(|tails| match tails.iter_mut().rev().find(|tail| tail.trace == trace) {
@@ -927,9 +972,11 @@ fn safe_key(key: &str) -> bool {
             | "moqui.visit.id"
             | "http.route"
             | "moqui.operation.name"
+            | "moqui.job.name"
             | "moqui.edgelink.kind"
             | "moqui.edgelink.direction"
             | "moqui.edgelink.set"
+            | "moqui.mesh.radio"
             | "moqui.operation.outcome"
             | "system.filesystem.mountpoint"
     )
@@ -1056,6 +1103,8 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     // a transaction's cache mode: off, hold or read-through (moqui.transaction.duration)
     "moqui.transaction.cache",
     "moqui.operation.name",
+    // a ServiceJob's name (moqui.script.heap_peak): from its record, with a queued call's id cut off
+    "moqui.job.name",
     // the edge link's queue and replication (plans/archive/Edge-Node.md §5.9): names from its conf, never from a request
     "moqui.edgelink.kind",
     "moqui.edgelink.direction",

@@ -7,7 +7,7 @@ TAURI_CLI_VERSION=3.0.0-alpha.6
 # Where the AppImage step gets the helper sources quick-sharun.sh compiles in (task_desktop).
 ANYLINUX_APPIMAGES_LIB=https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib
 
-# cargo, and the Tauri CLI of TAURI_CLI_VERSION.
+# cargo, and the Tauri CLI of TAURI_CLI_VERSION (on macOS run as cargo-tauri, tauri_cli).
 need_tauri_cli() {
     need_cargo
     local version
@@ -15,6 +15,38 @@ need_tauri_cli() {
         || die "the Tauri CLI is not installed: cargo install tauri-cli --version $TAURI_CLI_VERSION --locked"
     [ "${version##* }" = "$TAURI_CLI_VERSION" ] \
         || die "the Tauri CLI is ${version##* }, the app needs $TAURI_CLI_VERSION: cargo install tauri-cli --version $TAURI_CLI_VERSION --locked"
+    if [ "$(uname -s)" = Darwin ]; then
+        version=$(cargo-tauri tauri --version 2>/dev/null) || die "no cargo-tauri on PATH, the Tauri CLI cargo tauri runs"
+        [ "${version##* }" = "$TAURI_CLI_VERSION" ] \
+            || die "the cargo-tauri on PATH is ${version##* }, the app needs $TAURI_CLI_VERSION"
+    fi
+}
+
+# cargo tauri "$@". On macOS the CLI is run as cargo-tauri with CARGO naming scripts/cef-helper-cargo.sh: the bundler
+# builds the executable of the CEF helper apps with $CARGO, and that script builds the app's own
+# (crates/moqui-desktop/cef-helper) in its place, which gives a web tab's render processes no window.ipc (SEC-CLI-132).
+# A dev run bundles the app to launch it, so it gets the helper too. Through cargo tauri, cargo would set CARGO to
+# itself.
+tauri_cli() {
+    if [ "$(uname -s)" = Darwin ]; then
+        run_cmd env CARGO="$ROOT/scripts/cef-helper-cargo.sh" cargo-tauri tauri "$@"
+    else
+        run_cmd cargo tauri "$@"
+    fi
+}
+
+# Each CEF helper executable of the macOS app bundles in $1 is the app's own (crates/moqui-desktop/cef-helper, which
+# carries the web content key), not the bundler's (SEC-CLI-132).
+check_desktop_cef_helpers() {
+    local dir=$1 exe found=
+    dry_run && return 0
+    for exe in "$dir"/*.app/Contents/Frameworks/*" Helper"*.app/Contents/MacOS/*; do
+        [ -f "$exe" ] || continue
+        found=1
+        LC_ALL=C grep -q -a 'mr-moqui:web-content' "$exe" \
+            || die "$(rel "$exe") is the Tauri bundler's CEF helper, not the app's (crates/moqui-desktop/cef-helper)"
+    done
+    [ -n "$found" ] || die "no CEF helper in an app bundle in $(rel "$dir")"
 }
 
 # cef-dll-sys runs cmake with the Ninja generator. On Windows, download a pinned CMake once
@@ -23,7 +55,7 @@ need_tauri_cli() {
 ensure_cmake() {
     local script=$ROOT/scripts/cmake.sh dir
     [ -f "$script" ] || die "missing $(rel "$script")"
-    dir=$("$script" ensure | tr -d '\r') || die "could not get CMake"
+    dir=$(bash "$script" ensure | tr -d '\r') || die "could not get CMake"
     [ -n "$dir" ] || return 0
     export PATH="$dir:$PATH"
 }
@@ -33,7 +65,7 @@ ensure_cmake() {
 ensure_ninja() {
     local script=$ROOT/scripts/ninja.sh dir
     [ -f "$script" ] || die "missing $(rel "$script")"
-    dir=$("$script" ensure | tr -d '\r') || die "could not get Ninja"
+    dir=$(bash "$script" ensure | tr -d '\r') || die "could not get Ninja"
     [ -n "$dir" ] || return 0
     export PATH="$dir:$PATH"
 }
@@ -50,13 +82,14 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release=
+    local command=dev release= no_gpl_helper=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             dev | build) command=$1 ;;
             --release) release=1 ;;
+            --no-gpl-helper) no_gpl_helper=0 ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -92,7 +125,21 @@ task_desktop() {
         stage_client_shell "$ROOT/target/desktop-shell"
         stage_desktop_sidecar "$ROOT/target/desktop-bin"
         stage_desktop_notices "$app/Cargo.lock" "$ROOT/target/desktop-notices"
-        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":["../../target/desktop-bin/moqui"]}}')
+        # the GPL helper beside the sidecar, where the server looks for it, built as a package's (its media subcommand
+        # too), with its source offer in the notices; unless --no-gpl-helper or MOQ_PACKAGE_GPL_HELPER=0
+        # (plans/archive/Media.md D30)
+        local external='"../../target/desktop-bin/moqui"'
+        # the built-in engine's CPU helper (Metal on a Mac) beside the app's executable and the sidecar, where the node
+        # in either looks for it (plans/archive/ML-Helper.md H-5)
+        stage_desktop_ml_helper "$ROOT/target/desktop-bin"
+        external="$external,\"../../target/desktop-bin/moqui-ml-helper\""
+        if gpl_helper_packaged release "$no_gpl_helper"; then
+            stage_desktop_gpl_helper "$ROOT/target/desktop-bin" "$ROOT/target/desktop-notices"
+            external="$external,\"../../target/desktop-bin/moqui-gpl-helper\""
+        else
+            run_cmd rm -f "$ROOT/target/desktop-bin"/moqui-gpl-helper-* "$ROOT/target/desktop-notices/moqui-gpl-helper-SOURCE-OFFER.txt"
+        fi
+        tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
         local updater
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
@@ -123,9 +170,83 @@ task_desktop() {
         check_cef_archives "$app/Cargo.lock"
         return
     fi
-    (cd "$app" && run_cmd cargo tauri "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
+    if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
+        desktop_dev_sandbox "$app" "$release" ${cargo_args[@]+"${cargo_args[@]}"}
+    fi
+    if [ "$command" = dev ] && [ "${MOQ_ML_HELPER:-}" != 0 ]; then
+        # the CPU ML helper beside the dev app's executable (target/debug, or target/release with --release), where its
+        # node looks for it to run local models: a cargo no-op when it is fresh (MOQ_ML_HELPER=0 skips it)
+        build_ml_helper "$([ -n "$release" ] && echo release || echo debug)" ${cargo_args[@]+"${cargo_args[@]}"}
+    fi
+    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
+    if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
+        check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
+    fi
     check_cef_archives "$app/Cargo.lock"
+}
+
+# Chromium's sandbox for a Linux dev run. Where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and
+# later) or there are none, Chromium needs a root-owned setuid chrome-sandbox. A dev build places none beside the
+# binary (crates/moqui-desktop/build.rs, SANDBOX_HELPER), so Chromium takes CHROME_DEVEL_SANDBOX: a usable one given, or
+# an installed browser's helper. An earlier build's copy, which Chromium would take first and refuse, is removed. With
+# no helper the run stops and says how to make one. $1 is the app's crate, $2 whether the run is --release, the rest
+# the cargo arguments (for a --target).
+desktop_dev_sandbox() {
+    local app=$1 release=$2 dir restrict max helper= candidate triple=
+    shift 2
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --target) triple=${2:-} && shift ;;
+            --target=*) triple=${1#--target=} ;;
+        esac
+        shift
+    done
+    dir=$ROOT/target${triple:+/$triple}/$([ -n "$release" ] && echo release || echo debug)
+    restrict=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)
+    max=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 1)
+    [ "$restrict" = 1 ] || [ "$max" = 0 ] || return 0
+    # a helper the developer made setuid root beside the binary is Chromium's first choice, and a good one
+    ! setuid_root_helper "$dir/chrome-sandbox" || return 0
+    [ ! -e "$dir/chrome-sandbox" ] || run_cmd rm -f "$dir/chrome-sandbox" || die "could not remove $(rel "$dir")/chrome-sandbox"
+    if [ -n "${CHROME_DEVEL_SANDBOX:-}" ]; then
+        if setuid_root_helper "$CHROME_DEVEL_SANDBOX"; then
+            helper=$CHROME_DEVEL_SANDBOX
+        else
+            warn "CHROME_DEVEL_SANDBOX=$CHROME_DEVEL_SANDBOX is not a root-owned setuid helper: looking for an installed one"
+        fi
+    fi
+    if [ -z "$helper" ]; then
+        for candidate in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox \
+            /usr/lib/chromium-browser/chrome-sandbox /opt/microsoft/msedge/msedge-sandbox; do
+            if setuid_root_helper "$candidate"; then helper=$candidate && break; fi
+        done
+    fi
+    [ -n "$helper" ] || die "unprivileged user namespaces are restricted, and there is no setuid chrome-sandbox for" \
+        "Chromium's sandbox, so it would not start. Install Chrome or Chromium (the dev run takes its helper), or make" \
+        "one: sudo install -o root -g root -m 4755 $(cef_distribution_dir)/<version>/cef_linux_<arch>/chrome-sandbox" \
+        "/usr/local/lib/moqui-chrome-sandbox, then CHROME_DEVEL_SANDBOX=/usr/local/lib/moqui-chrome-sandbox"
+    export_var CHROME_DEVEL_SANDBOX "$helper"
+    info "Chromium's sandbox: unprivileged user namespaces are restricted, so the dev run uses the setuid helper $helper"
+}
+
+# Whether $1 is a chrome-sandbox Chromium takes: owned by root, setuid, executable.
+setuid_root_helper() {
+    [ -f "$1" ] && [ -u "$1" ] && [ "$(stat -c %u "$1")" = 0 ] && [ -x "$1" ]
+}
+
+# The bundle directory of a release build with the cargo arguments given: target/release/bundle, or
+# target/<triple>/release/bundle for a --target.
+desktop_bundle_dir() {
+    local triple=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --target) triple=${2:-} && shift ;;
+            --target=*) triple=${1#--target=} ;;
+        esac
+        shift
+    done
+    printf '%s\n' "$ROOT/target${triple:+/$triple}/release/bundle"
 }
 
 # The SHA-256 of each CEF archive the desktop app was built from, by its file name (plans/archive/Security-Review.md
@@ -189,13 +310,16 @@ ANDROID_AVD_DEFAULT=moqui-36
 ANDROID_AVD_API=36
 
 task_android() {
-    local command= release= window=
+    local command= release= window= phone= nospeech=
     local -a tauri_args
     tauri_args=()
     while [ $# -gt 0 ]; do
         case $1 in
             --release) release=1 ;;
             --window) window=1 ;;
+            --phone) phone=1 ;;
+            --speech) ;; # the default since D40
+            --no-speech) nospeech=1 ;;
             --)
                 shift
                 tauri_args+=("$@")
@@ -218,6 +342,8 @@ task_android() {
     command=${command:-dev}
     case $command in emulator | init) [ -z "$release" ] || warn "--release is ignored for $command" ;; esac
     [ "$command" = emulator ] || [ -z "$window" ] || warn "--window is ignored for $command"
+    case $command in emulator | init) [ -z "$phone" ] || warn "--phone is ignored for $command" ;; esac
+    case $command in emulator | init) [ -z "$nospeech" ] || warn "--no-speech is ignored for $command" ;; esac
     # The SDK, the JDK, and for a build the NDK and its compilers; the emulator needs only the SDK.
     local ANDROID_ENV_NO_NDK=
     [ "$command" != emulator ] || ANDROID_ENV_NO_NDK=1
@@ -269,6 +395,26 @@ task_android() {
         args+=(--config "{\"version\":\"$version\"}")
         info "The app's version: $version"
     fi
+    if [ -n "$phone" ] && [ "$command" != init ]; then
+        # The phone APK (plans/archive/Comms-Messaging2.md §2): the SIM texts and the default phone app (crates/tauri-plugin-sim-*),
+        # whose Android libraries only this build merges, under its own id and name through the "Another app" variables
+        # (unless they are set), so it installs beside a Play copy of the default APK; the default APK's id goes to the
+        # sim-sms library's <queries>, so the phone APK sees one installed beside it.
+        tauri_args+=(--features phone)
+        export_var MOQUI_ANDROID_APP_ID "${MOQUI_ANDROID_APP_ID:-org.moqui.phone}"
+        export_var MOQUI_ANDROID_APP_LABEL "${MOQUI_ANDROID_APP_LABEL:-MR Moqui Phone}"
+        export_var MOQUI_ANDROID_DEFAULT_APP_ID "${MOQUI_ANDROID_DEFAULT_APP_ID:-org.moqui.mobile}"
+        info "The phone APK: $MOQUI_ANDROID_APP_ID (\"$MOQUI_ANDROID_APP_LABEL\"), with the SIM texts and the phone app"
+        # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
+        [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
+    fi
+    if [ -n "$nospeech" ] && [ "$command" != init ]; then
+        # Dictation and reading aloud on the phone (plans/archive/Machine-Learning.md §2.10, M9) are the app's default
+        # feature (D40); this leaves the built-in engine out (the app has no other default feature)
+        tauri_args+=(--no-default-features)
+        info "Without speech on the device (the shell uses the server's)"
+    fi
+    [ -n "$phone" ] || [ "$command" = init ] || android_without_phone "$app"
     if [ "$command" = build ] && [ -n "$release" ]; then
         android_signing_info || exit 1
         # no Gradle daemon left running with the signing passwords in its environment
@@ -276,6 +422,22 @@ task_android() {
     fi
     (cd "$app" && run_cmd cargo tauri android "$command" ${args[@]+"${args[@]}"} \
         ${tauri_args[@]+"${tauri_args[@]}"}) || die "cargo tauri android $command failed"
+}
+
+# A build without --phone ($1 the app's crate directory) after a --phone one or scripts/check-android.sh: gen/android's
+# Gradle settings (written by tauri-build in the cargo run before Gradle) may still name the phone APK's plugins, and
+# tauri-build writes them again only when its build script runs, which cargo may not ask for: the APK would then merge
+# the SIM libraries and their permissions. So the two files go, and the app's build script is marked changed (its
+# build.rs touched: cargo clean -p refuses a target/ that has no CACHEDIR.TAG, as this one), so it runs and writes them
+# for this build; a Gradle run without them fails, never merging the plugins.
+android_without_phone() {
+    local android=$1/gen/android
+    grep -qs "':tauri-plugin-sim-" "$android/tauri.settings.gradle" || return 0
+    warn "gen/android's Gradle settings name the phone APK's plugins (a --phone build or scripts/check-android.sh):" \
+        "written again for this build"
+    run_cmd rm -f "$android/tauri.settings.gradle" "$android/app/tauri.build.gradle.kts" \
+        || die "could not remove gen/android's Gradle settings"
+    run_cmd touch "$1/build.rs" || die "could not mark the app's build script changed"
 }
 
 # Dies unless every wry in the mobile app's dependency tree ($1, its crate directory) is its patched copy
@@ -569,21 +731,61 @@ stage_desktop_notices() {
 }
 
 # The moqui binary a bundled desktop app runs as its sidecar node (crates/moqui-desktop/src/node/sidecar.rs), in $1 as
-# moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui.
-# It is the Maximal package's binary, the package the app links, built first so it is not stale.
+# moqui-<host triple>, the name bundle.externalBin looks for; the bundle puts it beside the app's executable as moqui,
+# and the .deb installs it as /usr/bin/moqui.
+# It is the Maximal package's binary, the package the app links, built first so it is not stale, with the CPU ML helper
+# beside it (stage_desktop_ml_helper).
 stage_desktop_sidecar() {
     local stage=$1 bin triple
-    bin=$(moqui_binary release) || exit 1
+    bin=$(ML_HELPER_NEEDED=1 moqui_binary release) || exit 1
     triple=$(rustc -vV | sed -n 's/^host: //p')
     [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$bin" "$stage/moqui-$triple" || die "could not stage $(rel "$bin") for the bundle"
 }
 
+# The ML helper (the Maximal package's CPU helper, built with the sidecar by stage_desktop_sidecar; Metal and Accelerate
+# on macOS) in $1 as moqui-ml-helper-<host triple> (.exe on Windows), the name bundle.externalBin looks for, so the
+# bundle puts it beside the app's executable and the sidecar moqui: the node in either runs the built-in engine in it,
+# found beside its executable.
+stage_desktop_ml_helper() {
+    local stage=$1 helper triple
+    helper=$(ml_helper_beside "$(binary_path release)") || exit 1
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
+    run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
+    run_cmd cp "$helper" "$stage/$(desktop_ml_helper_name "$triple")" || die "could not stage $(rel "$helper") for the bundle"
+}
+
+# The helper's name in the bundle's staging for the target triple $1: moqui-ml-helper-<triple>, .exe for Windows.
+desktop_ml_helper_name() {
+    case $1 in
+        *-windows-*) printf 'moqui-ml-helper-%s.exe\n' "$1" ;;
+        *) printf 'moqui-ml-helper-%s\n' "$1" ;;
+    esac
+}
+
+# The GPL helper (the Maximal package's, built by gpl_helper_for_package) in $1 as moqui-gpl-helper-<host triple>,
+# the name bundle.externalBin looks for, so the bundle puts it beside the sidecar moqui, which looks for it there; its source
+# offer (GPL-3.0 §6) in the notices $2.
+stage_desktop_gpl_helper() {
+    local stage=$1 notices=$2 helper triple suffix=''
+    helper=$(gpl_helper_for_package release) || exit 1
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$triple" ] || die "could not get the host target triple from rustc -vV"
+    ! moq_on_windows || suffix=.exe
+    run_cmd mkdir -p "$stage" "$notices" || die "could not create $(rel "$stage")"
+    run_cmd cp "$helper" "$stage/moqui-gpl-helper-$triple$suffix" || die "could not stage $(rel "$helper") for the bundle"
+    dry_run || gpl_helper_source_offer "$notices/moqui-gpl-helper-SOURCE-OFFER.txt" "$helper" ||
+        die "could not write the GPL helper's source offer"
+}
+
 # The client's shell, in $1, in the layout moqui_client::assets reads (crates/moqui-client/src/assets.rs): the shell's
 # page and scripts as shell/, and the webroot's client and the libraries the shell loads as webroot/js, webroot/css and
-# webroot/libs/<id>. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app
-# embedded as its Tauri assets (target/mobile-shell, its frontendDist).
+# webroot/libs/<id>; and the framework's model scripts with their catalog as ml/, which speech on the device runs
+# (moqui_client::speech, plans/archive/Machine-Learning.md §2.10): versioned with the app, only the weights are
+# downloaded. Both apps carry it: a desktop bundle in its resources (target/desktop-shell), the mobile app embedded as
+# its Tauri assets (target/mobile-shell, its frontendDist).
 stage_client_shell() {
     ensure_js
     js_report_fonts || return 1
@@ -600,6 +802,8 @@ stage_client_shell() {
         run_cmd rsync -a --delete --delete-excluded --exclude '.DS_Store' --exclude '/vault/' "$webroot/$lib/" "$stage/webroot/$lib/" \
             || die "could not stage webroot/$lib"
     done
+    run_cmd rsync -a --delete --exclude '.DS_Store' "$ROOT/runtime/$BASE_SET/framework/ml/" "$stage/ml/" \
+        || die "could not stage the framework's model scripts"
     local part files
     while IFS= read -r lib; do
         case $lib in '' | '#'*) continue ;; esac
@@ -641,7 +845,9 @@ stage_desktop_runtime() {
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
             --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' ${no_tests[@]+"${no_tests[@]}"} \
+            # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
+            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \
+                --exclude moqui-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"
@@ -777,7 +983,9 @@ on Chromium (CEF). The node runs in the app's own process, or as the moqui binar
 configurations 1 and 2). With MOQUI_DESKTOP_NODE=client, or the tray's client item, there is no node:
 the app is a client of a remote server, with its bundled shell in crates/moqui-desktop/shell
 (configuration 3), whose files build stages in the bundle too. dev's sidecar is target/release/moqui, else target/debug/moqui (./moq build);
-build puts the Maximal binary in the bundle. It first writes target/moqui-app, the crate that links
+build puts the Maximal binary in the bundle, with the built-in engine's CPU helper, moqui-ml-helper
+(Metal on a Mac), beside it and the app, and the GPL helper, moqui-gpl-helper, beside it; dev builds that helper beside the dev app in target/debug
+(target/release with --release), unless MOQ_ML_HELPER=0. It first writes target/moqui-app, the crate that links
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
 
@@ -804,6 +1012,9 @@ and the app has no updates:
 
 Options:
       --release        Optimized (build always is)
+      --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
+                       sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
+                       its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
 EOF
 }
 
@@ -826,6 +1037,18 @@ client crate (plans/archive/Mobile-Desktop.md, MD6). Commands:
 dev and build stage the client's shell, which the app embeds, in target/mobile-shell first. The
 app's version name is the crate's version (crates/moqui-mobile/Cargo.toml), and its version code
 major*1000000 + minor*1000 + patch.
+
+--phone builds the phone APK, a direct download: the default APK and the phone's SIM texts and
+default phone app (cargo feature phone, crates/tauri-plugin-sim-sms and -sim-dialer), as
+org.moqui.phone, "MR Moqui Phone" (MOQUI_ANDROID_APP_ID and MOQUI_ANDROID_APP_LABEL when set),
+so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, default
+org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
+--phone. Native push needs the phone APK's id in google-services.json too.
+
+Speech on the device is in every build (cargo feature speech, the app's default; plans/archive/Machine-Learning.md
+§2.10, D40): dictation and reading aloud by the built-in engine on the CPU while the app is in front,
+its models downloaded as the person allows. --no-speech leaves it out (about 20 MB less in the APK);
+the shell then uses the server's speech.
 
 A release build is signed with the upload key from these variables, else it is unsigned (with a
 warning: an unsigned APK does not install, and Play takes only a signed AAB):
@@ -853,6 +1076,8 @@ against on its first build. See crates/moqui-mobile/README.md.
 
 Options:
       --release        Optimized, for dev and build
+      --phone          dev and build: the phone APK (the SIM texts and the default phone app)
+      --speech         dev and build: speech on the device (dictation and reading aloud, off by default)
       --window         emulator: show the emulator's window
 EOF
 }

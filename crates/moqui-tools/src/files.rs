@@ -35,7 +35,7 @@ use moqui_core::entity::EntityFacade;
 
 use crate::etl::access;
 use crate::etl::source::{csv_text_bytes, is_csv};
-use crate::group_db::{add_error, Out};
+use crate::group_db::{add_caught, add_error, Out};
 
 /// The most the sheet cache holds, by the size of its cells' text.
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -640,7 +640,7 @@ pub(crate) fn get_grid_file_info(
                 Value::List(rows.into_iter().map(Value::Map).collect()),
             );
         }
-        Err(err) => add_error(err.to_string()),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }

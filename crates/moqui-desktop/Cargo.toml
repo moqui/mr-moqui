@@ -21,13 +21,21 @@ path = "src/main.rs"
 [features]
 # With the dev tools, as the server's own build: the Dev AIDE and the browser terminal's command line and shells, used
 # when the tray's Developer tools makes the node a dev instance (off by default).
-default = ["maximal", "devtools"]
+default = ["maximal", "devtools", "mesh", "speech"]
 # The package of the node, as in crates/moqui. Maximal has the edge link and calls.
 maximal = ["moqui-app/maximal"]
 # The Dev package, commented out: the release build (Maximal with the dev tools) is the default now; likely to be
 # removed.
 # dev = ["moqui-app/dev"]
 devtools = ["moqui-app/devtools"]
+# The client's mesh radio (plans/archive/Chat-Mesh.md §4.7, moqui-client's mesh): an account's own radio on USB or TCP, a path to
+# its server when IP cannot reach it. In the default build.
+mesh = ["moqui-client/mesh", "moqui-client/mesh-serial"]
+# Dictation and reading aloud on this computer in the client mode (plans/archive/Machine-Learning.md §2.10, M9): the
+# built-in engine (moqui-ml) with no node, through moqui-client-tauri's speech commands. The node's own engine comes
+# with
+# `maximal`; this links it for the client whatever the node's package. In the default build.
+speech = ["moqui-client-tauri/speech"]
 
 [dependencies]
 moqui-app = { path = "../../target/moqui-app", default-features = false }
@@ -39,12 +47,15 @@ moqui-lib = { path = "../moqui-lib", features = ["age"] }
 moqui-client = { path = "../moqui-client" }
 # The client's Tauri glue the mobile app shares: the shell's commands, the outbox and drafts commands, the schemes' answer.
 moqui-client-tauri = { path = "../moqui-client-tauri" }
+# The fill's rules (plans/archive/Autofill-Tools.md §3.4), already linked through moqui-client: a site's name as people read it, the
+# passkeys' relying party check.
+moqui-vault = { path = "../moqui-vault", features = ["fill"] }
 # The client's device keys in the OS key store (src/client/keystore.rs): keyring-core, with the store of each OS below,
 # as keyring 4 advises an app that picks its stores.
 keyring-core = "1"
 moqui-core = { path = "../moqui-core", default-features = false }
 # Backup names and the last backup's time (src/backup.rs), as the framework's.
-jiff = "0.2"
+jiff = "1"
 # The backup folder and restore dialogs (src/backup.rs). Not tauri-plugin-dialog: its script replaces window.alert
 # and window.confirm on every page, the node's too. On Linux the portal, not GTK 3, which the GTK 4 app cannot load.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
@@ -62,11 +73,21 @@ tauri = { version = "=3.0.0-alpha.6", features = ["unstable", "tray-icon"] }
 tauri-runtime = "=3.0.0-alpha.5"
 # Native notifications for the page bridge (src/bridge.rs), with clicks; notify-rust under it on desktop.
 tauri-plugin-notification = "=3.0.0-alpha.3"
-# The webview runtime: Chromium (CEF) on every desktop OS, in place of the platform WebViews.
-tauri-runtime-cef = "=3.0.0-alpha.7"
+# The quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs, plans/archive/Autofill-Tools.md §3.7).
+tauri-plugin-clipboard-manager = "=3.0.0-alpha.3"
+# The app's global keys (src/tools/keys.rs): the quick viewer's, later the call's mute and push-to-talk.
+tauri-plugin-global-shortcut = "=3.0.0-alpha.3"
+# The webview runtime: Chromium (CEF) on every desktop OS, in place of the platform WebViews. `unstable` for its
+# builder extensions of a child webview (`WebviewBuilderCefExt`: frame events, browser settings), which the web tabs
+# of plans/archive/Autofill-Tools.md §3.1 use.
+tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 # Updates from the update feed a bundle is built with (src/updates.rs); registered only when it has one.
 tauri-plugin-updater = "=3.0.0-alpha.3"
 tracing = "0.1"
+# Forms and paths of the tools' requests to the node (src/tools/host.rs); the version tauri and moqui-client take.
+url = "2"
+# The tools' vault values and keys, zeroed when dropped (src/tools/); the version moqui-client takes.
+zeroize = "1.9"
 
 # The Keychain on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -113,8 +134,11 @@ close_fds = "0.3"
 [build-dependencies]
 tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
-# Its own workspace: not a member of the repository's. The patched crates are not members.
+# Its own workspace: not a member of the repository's. The patched crates are not members. The macOS CEF helper is, so
+# it links the cef crate this workspace's lock resolves; the app does not depend on it, and a build here does not
+# build it (scripts/cef-helper-cargo.sh does, at the bundle step).
 [workspace]
+members = ["cef-helper"]
 exclude = ["patches"]
 
 # The repository's crate patches (its Cargo.toml's [patch.crates-io]), which cargo takes only from the root manifest of
@@ -123,6 +147,9 @@ exclude = ["patches"]
 [patch.crates-io]
 # tauri-runtime-cef with a grant of the one desktop capture the app's own picker chose, for macOS (patches/README.md)
 tauri-runtime-cef = { path = "patches/tauri-runtime-cef" }
+# candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
+candle-core = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "f267b7c593b839638d215ab5f453f9fe559e12fc" }
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 stun-types = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }
 # yrs 0.28.2 at moqui's fork, its decode depth and reservations bounded (docs/Build-Test.md Forks; SEC-TLS-95, -117),
@@ -131,7 +158,8 @@ yrs = { git = "https://github.com/moqui/y-crdt", rev = "3832ef26988a6115672e4b00
 
 # As in the repository's workspace and target/moqui-app: a debug build leaves the framework and component crates at
 # opt-level 0 with full debug info and optimizes the other dependencies (.cargo/config.toml). Here they are not
-# workspace members, so they are named.
+# workspace members, so they are named. moqui-ml is left off this list on purpose: its STFT, mel and sampling loops build
+# at level 3 as the repository's profile has it (plans/archive/Machine-Learning.md §2.1), which `*` gives it here.
 [profile.dev.package.moqui-app]
 opt-level = 0
 debug = true

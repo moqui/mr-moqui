@@ -21,7 +21,7 @@ use gix::ObjectId;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::{add_error, add_refusal, flag, out, provider_and_id, text};
+use super::{add_caught, add_error, add_refusal, flag, out, provider_and_id, text};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
@@ -92,7 +92,7 @@ fn commit_files(
         authorized("update")
     };
     if let Err(err) = right {
-        add_error(err.message());
+        add_caught(err.message(), &err);
         return none();
     }
     let Some(message) = text(parameters, "message") else {
@@ -126,7 +126,7 @@ fn commit_files(
             match read {
                 Some(Ok(bytes)) => puts.push((segments(path), bytes)),
                 Some(Err(err)) => {
-                    add_error(format!("{location} was not read: {}", err.message()));
+                    add_caught(format!("{location} was not read: {}", err.message()), &err);
                     return none();
                 }
                 None => return none(),

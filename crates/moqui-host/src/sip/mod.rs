@@ -57,10 +57,10 @@
 //!   as a normal node's, and its paired node's as an edge node's, each item by its owner: the trunks of both sides,
 //!   an inbound call by the number called, a phone by the domain it registers to, a call's services and its fallback
 //!   by the call's owner. It registers its own `SipNode` and advertises the paired node's domain over the link.
-//! - **Several pairings** (plans/Edge-Node2.md §4.1, E16): every pairing's trunks load, each keyed by its node; an
+//! - **Several pairings** (plans/archive/Edge-Node2.md §4.1, E16): every pairing's trunks load, each keyed by its node; an
 //!   inbound call goes by the number called to the pairing whose copies have it, and a phone by its pairing's domain;
 //!   a number or a domain two pairings claim is refused. A message recorded is queued to its call's pairing.
-//! - **An edge cluster** (plans/Edge-Node2.md §4.6, E18): every member runs an engine and loads every trunk, but only
+//! - **An edge cluster** (plans/archive/Edge-Node2.md §4.6, E18): every member runs an engine and loads every trunk, but only
 //!   the holder of a lock row registers them (`trunk_lock.rs`). A phone's binding names the member it registered with
 //!   (its `SipRegistration.instanceId`, this engine's own id), so a call to the phone goes to that member. The
 //!   registrar's nonces and their counts, and the fallback's forward counts, are each member's own.
@@ -69,6 +69,8 @@ mod audio;
 mod edge;
 mod fallback;
 mod ivr;
+mod jingle;
+mod jingle_media;
 mod leg;
 mod owners;
 mod phones;
@@ -441,6 +443,47 @@ enum Command {
     EndCalls {
         done: std::sync::mpsc::SyncSender<()>,
     },
+    /// J5: a Jingle iq or JMI message for a number: from the federation router (to the number's JID) or a bridge's
+    /// client session (JMP-Chat2 JC2).
+    Jingle {
+        from: moqui_core::comms::JingleFrom,
+        stanza: Box<moqui_xmpp::minidom::Element>,
+    },
+    /// An outbound Jingle proposal rang its time.
+    JingleRingTimeout {
+        leg: String,
+    },
+}
+
+/// Hand a Jingle iq or a JMI message from `domain` to a number's JID to this process's SIP engine (J5): false when
+/// none runs or the stanza is not one, which the router then refuses.
+pub(crate) fn jingle_stanza(domain: &str, stanza: &moqui_xmpp::minidom::Element) -> bool {
+    let from = moqui_core::comms::JingleFrom::Federation {
+        domain: domain.to_string(),
+    };
+    to_engine(&from, stanza)
+}
+
+/// A Jingle stanza from a bridge's client session (JMP-Chat2 JC2), as `moqui_core::comms::jingle_to_engine` hands it
+/// over: false when no engine runs here or it is not one.
+fn bridge_jingle(from: &moqui_core::comms::JingleFrom, stanza_xml: &str) -> bool {
+    stanza_xml
+        .parse::<moqui_xmpp::minidom::Element>()
+        .is_ok_and(|stanza| to_engine(from, &stanza))
+}
+
+fn to_engine(from: &moqui_core::comms::JingleFrom, stanza: &moqui_xmpp::minidom::Element) -> bool {
+    if !moqui_xmpp::jingle::is_jingle(stanza) {
+        return false;
+    }
+    lock(engine()).as_ref().is_some_and(|(_, engine)| {
+        engine
+            .send(Command::Jingle {
+                from: from.clone(),
+                stanza: Box::new(stanza.clone()),
+            })
+            .is_ok()
+    })
 }
 
 /// The engine's command channel while one runs, with its generation: a stop clears it only while it is its own, so
@@ -947,6 +990,8 @@ impl SipNode {
         let stopping = Arc::new(AtomicBool::new(false));
         let (commands_tx, commands) = unbounded_channel();
         *lock(engine()) = Some((generation, commands_tx.clone()));
+        // a bridge's client session hands its Jingle stanzas to the engine of its process
+        moqui_core::comms::install_jingle_sink(bridge_jingle);
         let signal = {
             let factory = Arc::downgrade(factory);
             let commands = commands_tx.clone();
@@ -1011,6 +1056,7 @@ impl SipNode {
             forwards: HashMap::new(),
             abandoned: HashMap::new(),
             forward_counts: HashMap::new(),
+            jingle: HashMap::new(),
             trunk_lock: Arc::new(AtomicBool::new(false)),
         };
         runtime.spawn(engine.run(events, commands));
@@ -1177,13 +1223,23 @@ async fn call_service(
     })
 }
 
-/// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file; one that does not read is logged and
-/// the notice plays its tones only.
+/// The recorded audio of a notice, 48 kHz mono, when its property names a WAV file, else its text localized
+/// ([`prompt::notice_text`]) and spoken (`prompt-text`, [`prompt::text_audio`]); one that does not read or speak is
+/// logged and the notice plays its tones only.
 async fn notice_audio(factory: &Arc<ExecutionContextFactory>, notice: prompt::Notice) -> Option<Vec<i16>> {
     let property = notice.audio_property();
     let location = moqui_core::context::conf_env::setting_or_property(property);
     if location.is_empty() {
-        return None;
+        let text = moqui_core::context::conf_env::setting(notice.text_property());
+        if text.trim().is_empty() {
+            return None;
+        }
+        let factory = Arc::clone(factory);
+        let spoken = tokio::task::spawn_blocking(move || {
+            let text = prompt::notice_text(&factory, &text);
+            prompt::text_audio(&factory, &text, 60, None, "prompt:notice")
+        });
+        return spoken.await.ok().flatten();
     }
     let factory = Arc::clone(factory);
     let read = tokio::task::spawn_blocking(move || {
@@ -1286,6 +1342,8 @@ struct Engine {
     trunk_lock: Arc<AtomicBool>,
     /// E8: the forwards the fallback made, by number: those going on, and when each of the last day began.
     forward_counts: HashMap<String, fallback::ForwardCount>,
+    /// J5: the Jingle legs' signalling, by leg (the rest are SIP's).
+    jingle: HashMap<String, jingle::JingleSignal>,
 }
 
 /// The ring timers of the inbound legs (V3): a leg has at most one that counts, the one armed last, so a timer a later step
@@ -1467,7 +1525,7 @@ impl Engine {
             let Some(entry) = self.legs.remove(&leg) else {
                 continue;
             };
-            self.ua.hangup(&leg);
+            self.hangup(&leg);
             let parameters = serde_json::json!({"callSessionId": entry.room, "callLegId": leg, "event": "ended",
                 "sipCode": null, "reasonText": "the SIP engine stopped"});
             if edge::is_fallback(&entry.room) {
@@ -1490,6 +1548,13 @@ impl Engine {
             tracing::warn!(
                 "SIP: the voice services were not all told of the calls the stop ended within {END_CALLS_WAIT:?}"
             );
+        }
+    }
+
+    /// Hang a leg up toward its far end: a Jingle session's terminate (J5), else the user agent's BYE or CANCEL.
+    fn hangup(&mut self, leg: &str) {
+        if !self.jingle_hangup(leg) {
+            self.ua.hangup(leg);
         }
     }
 
@@ -1716,7 +1781,7 @@ impl Engine {
             UaEvent::Answered { leg, answer } => {
                 let Some(entry) = self.legs.get(&leg) else {
                     // the leg was hung up here as the answer came: end the answered call too
-                    self.ua.hangup(&leg);
+                    self.hangup(&leg);
                     return;
                 };
                 let room = entry.room.clone();
@@ -1729,7 +1794,7 @@ impl Engine {
                     }
                     Err(err) => {
                         tracing::warn!("SIP leg {leg}: the answer did not settle: {err}");
-                        self.ua.hangup(&leg);
+                        self.hangup(&leg);
                         self.legs.remove(&leg);
                         self.note_leg(&room, &leg, "failed", Some(488), &err.to_string());
                     }
@@ -2012,7 +2077,7 @@ impl Engine {
                 self.voicemail.remove(&leg);
                 self.forget_ivr(&leg);
                 if self.legs.remove(&leg).is_some() {
-                    self.ua.hangup(&leg);
+                    self.hangup(&leg);
                 }
             }
             Command::Note(LegNote::Digit { leg, digit }) => {
@@ -2079,6 +2144,8 @@ impl Engine {
                 });
             }
             Command::ReadPairings => {}
+            Command::Jingle { from, stanza } => self.jingle(&from, *stanza).await,
+            Command::JingleRingTimeout { leg } => self.jingle_ring_timeout(&leg),
             Command::EndCalls { done } => {
                 self.end_calls().await;
                 let _ = done.send(());
@@ -2097,6 +2164,8 @@ impl Engine {
     async fn control(&mut self, body: &Json) {
         let leg = text(body, "callLegId");
         match body.get("action").and_then(Json::as_str).unwrap_or_default() {
+            // J5: a number whose calls are by its JMP bridge: Jingle through the gateway
+            "dial" if flag(body, "jingle") => self.dial_jingle(body).await,
             "dial" => self.dial(body),
             "answer" => {
                 let Some(entry) = self.legs.get_mut(&leg) else {
@@ -2137,7 +2206,7 @@ impl Engine {
             "move" => self.move_leg(&leg, &text(body, "callSessionId")),
             "hangup" => {
                 self.legs.remove(&leg);
-                self.ua.hangup(&leg);
+                self.hangup(&leg);
             }
             "dtmf" => {
                 if let Some(entry) = self.legs.get(&leg) {
@@ -2151,6 +2220,10 @@ impl Engine {
                 entry.media.send(LegCommand::Mute(action == "hold"));
                 let music = (action == "hold").then_some(ivr::LoopKind::Music(None));
                 self.set_loop(&leg, music);
+                // J5: a Jingle leg says so in a session-info, with no new offer
+                if self.jingle_hold(&leg, action == "hold") {
+                    return;
+                }
                 let Some(entry) = self.legs.get_mut(&leg) else { return };
                 entry.local.direction = if action == "hold" {
                     Direction::SendOnly
@@ -2217,7 +2290,8 @@ impl Engine {
         }
     }
 
-    /// An outbound call the services placed, checked again here before it goes to a trunk.
+    /// An outbound call the services placed, checked again here before it goes to a trunk (a Jingle dial is
+    /// [`Self::dial_jingle`]'s).
     fn dial(&mut self, body: &Json) {
         let room = text(body, "callSessionId");
         let leg = text(body, "callLegId");

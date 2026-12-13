@@ -10,6 +10,7 @@ const A = "REC_SPEC_A"
 const B = "REC_SPEC_B"
 const C = "REC_SPEC_C"
 const D = "REC_SPEC_D"
+const AGENT = "REC_SPEC_AGENT"
 const NODE = "rec-spec-node"
 const EDGE_NODE = "rec-spec-edge-node"
 const RECORDING = "moqui.call.CallRecording"
@@ -170,6 +171,34 @@ feature("a late joiner gets the notice when its leg is bound, logged for its leg
         rows.some(r => r.callLegId == joined.callLegId && r.noticeMethodEnumId == "CnmWeb")
         seenByC.myConsent.noticed == true
         seenByC.recording.state == "recording"
+    }
+})
+
+feature("the Assist presenter's call tab, bound while the call records, is no one to tell: no notice and no phone prompt", {
+    when() {
+        makeUser(AGENT)
+        const legId = sys(() => {
+            const participant = ec.entity.makeValue("moqui.call.CallParticipant")
+            participant.setSequencedIdPrimary()
+            participant.setFields({callSessionId: callId, userId: AGENT, roleEnumId: "CprMember", admissionStatusId: "CasAdmitted",
+                identityKindEnumId: "CikLocal"}, true, null, null)
+            participant.create()
+            const leg = ec.entity.makeValue("moqui.call.CallLeg")
+            leg.setSequencedIdPrimary()
+            leg.setFields({callSessionId: callId, callParticipantId: participant.callParticipantId, legTypeEnumId: "CltBrowser",
+                statusId: "ClsAnswered", mediaNodeId: NODE}, true, null, null)
+            leg.create()
+            return leg.callLegId
+        })
+        const before = consents(recId).length
+        const bound = as(AGENT, calls("bind#Connection"), {callSessionId: callId, callLegId: legId})
+        return {legId, bound, before, rows: consents(recId)}
+    },
+    then({legId, bound, before, rows}) {
+        bound.errors == ""
+        bound.generation == 1
+        rows.length == before
+        !rows.some(r => r.callLegId == legId)
     }
 })
 

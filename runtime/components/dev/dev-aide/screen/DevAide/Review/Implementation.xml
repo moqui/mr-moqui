@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Implementation Review (plans/Dev-HEMP.md 7.5): a story's review, hemp/review/(Story).xml (get#HempReview).
+    Start a round writes a round with an item for each activity of the story and its detailed stories, from the HEAD
+    commit of the story's root; the current round's items each with the activity's sentence and derived state, the
+    Business Analyst's mark (functionally supported, not supported, or not applicable: Coarchy's "Condition not met")
+    with a note, and the Expert User's acceptance, each with who and when; filters by mark, acceptance and text; the
+    earlier rounds below. Every write is one operation of HempServices given the review's hash as read. There are no
+    roles: any user who may write the component marks, and the file records who did. XML form-lists and dialogs, so the
+    terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/ReviewImplementation -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Implementation Review" default-menu-index="2">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="story"/>
+    <parameter name="showMark"/>
+    <parameter name="showAcceptance"/>
+    <parameter name="filter"/>
+
+    <transition name="startRound">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('start#HempReviewRound', {component, rootId, hash: hash || '', story})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/ReviewImplementation#ercr2 -->
+    <transition name="markItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('mark#HempReviewItem', {component, rootId, hash: hash || '', story, itemId, support: support || '', note: note == null ? '' : note})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/ReviewImplementation#ercr2 -->
+    <transition name="acceptItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('accept#HempReviewItem', {component, rootId, hash: hash || '', story, itemId, accepted: accepted || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="restoreItem">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            found = lib.read('get#HempReview', {component: pick.component, rootId: pick.rootId, story: story || '',
+                support: showMark || '', accepted: showAcceptance || '', filter: filter || ''})
+            hempHead = lib.head(pick, Object.assign({}, found, {path: found.exists ? found.path : ''}), '', 'Implementation Review')
+            mayWrite = !found.error && !found.readOnly
+            storyName = found.story || ''
+            storyOptions = (found.stories || []).map(item => ({value: item.name, label: item.label}))
+            reviewHash = found.hash || ''
+            const rounds = found.rounds || []
+            current = rounds.length ? rounds[rounds.length - 1] : null
+            const when = (by, date) => by ? by + (date ? ', ' + date : '') : ''
+            roundText = current ? 'Round ' + current.number + ', started ' + current.started + (current.startedBy ? ' by ' + current.startedBy : '') +
+                (current.commit ? ' from commit ' + current.commitShort : '') : ''
+            countsText = current ? current.itemCount + ' activities: ' + current.supported + ' functionally supported, ' + current.notSupported +
+                ' not supported, ' + current.notApplicable + ' not applicable, ' + current.unmarked + ' not marked; ' + current.accepted + ' accepted' : ''
+            itemRows = (found.items || []).map(item => Object.assign({}, item, {itemId: item.id, briefText: lib.brief(item.activityText),
+                markWho: when(item.supportBy, item.supportDate), acceptedWho: when(item.acceptedBy, item.acceptedDate),
+                mayAccept: item.support == 'supported' || item.support == 'not-applicable'}))
+            removedItems = found.removedItems || []
+            earlierRounds = rounds.slice(0, -1).reverse().map(round => Object.assign({}, round, {
+                startedText: round.started + (round.startedBy ? ' by ' + round.startedBy : ''),
+                countsText: round.supported + ' supported, ' + round.notSupported + ' not supported, ' + round.notApplicable +
+                    ' not applicable, ' + round.unmarked + ' not marked; ' + round.accepted + ' accepted'}))
+            earlierRows = (found.earlierItems || []).map(item => Object.assign({}, item, {
+                markText: item.supportText + (item.supportBy ? ' (' + when(item.supportBy, item.supportDate) + ')' : ''),
+                acceptText: item.acceptedText ? item.acceptedText + ' (' + when(item.acceptedBy, item.acceptedDate) + ')' : ''}))
+            filtered = !!(showMark || showAcceptance || filter)
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, showMark: showMark || '',
+                showAcceptance: showAcceptance || '', filter: filter || ''}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <label type="p" style="m-muted" condition="!storyOptions.length &amp;&amp; !hempHead.error" id="ReviewNoStory"
+                text="${hempHead.component} has no Process Story yet. A review checks the implementation against a story's activities (Requirements › Process Story)."/>
+        <section name="ReviewOfStory" condition="storyName"><widgets>
+            <container style="row items-center q-mx-sm q-mb-xs" id="ReviewHeader">
+                <form-single name="ReviewStory" transition=".">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="story" from="storyName"><default-field title="Story"><drop-down>
+                        <list-options list="storyOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
+                    <field name="submitButton"><default-field title="Show"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="story"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                </form-single>
+                <container style="col"/>
+                <container-dialog id="StartRoundDialog" button-text="Start a round" type="primary" disable-condition="!mayWrite"
+                        disable-message="${hempHead.readOnlyReason || 'This component cannot be written here'}">
+                    <label type="p" text="A round has an item for each activity of ${found.storyTitle} and of its detailed stories, to be marked functionally supported, not supported or not applicable, and then accepted or not. It records the commit the review starts from, and who started it. Marks go on the newest round's items, and each activity's state follows its newest item."/>
+                    <!-- hemp: dev-aide:outline/ReviewImplementation#e5stn -->
+                    <form-single name="StartRound" transition="startRound">
+                        <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                        <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                        <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                        <field name="hash" from="reviewHash"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Start round ${(current ? current.number : 0) + 1}"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </container>
+            <label type="h5" text="Implementation Review of ${found.storyTitle}" style="q-my-none"/>
+            <label type="p" text="${found.storyReference}" style="text-caption m-muted"/>
+            <label type="p" style="m-muted" condition="!current" id="ReviewNoRound"
+                    text="No round yet. Start a round when the implementation is ready for review: the Business Analyst performs the story's activities and marks each, and the Expert User accepts what is functionally supported."/>
+
+            <section name="CurrentRound" condition="current"><widgets>
+                <label type="p" text="${roundText}" id="ReviewRound" style="text-subtitle1"/>
+                <label type="p" text="${countsText}" id="ReviewCounts" style="text-caption"/>
+                <form-single name="ReviewFilter" transition=".">
+                    <field name="component" from="pageParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="pageParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="story" from="storyName"><default-field><hidden/></default-field></field>
+                    <field name="showMark" from="pageParams.showMark"><default-field title="Mark"><drop-down allow-empty="true">
+                        <option key="unmarked" text="not marked"/><option key="supported" text="functionally supported"/>
+                        <option key="not-supported" text="not supported"/><option key="not-applicable" text="not applicable"/></drop-down></default-field></field>
+                    <field name="showAcceptance" from="pageParams.showAcceptance"><default-field title="Acceptance"><drop-down allow-empty="true">
+                        <option key="open" text="not decided"/><option key="accepted" text="accepted"/>
+                        <option key="not-accepted" text="not accepted"/></drop-down></default-field></field>
+                    <field name="filter" from="pageParams.filter"><default-field title="Text"><text-line size="20"/></default-field></field>
+                    <field name="submitButton"><default-field title="Filter"><submit/></default-field></field>
+                    <field-layout><field-row-big><field-ref name="showMark"/><field-ref name="showAcceptance"/><field-ref name="filter"/>
+                        <field-ref name="submitButton"/></field-row-big></field-layout>
+                </form-single>
+                <label type="p" style="m-muted" condition="filtered &amp;&amp; !itemRows.length" text="No item of this round passes the filters."/>
+                <!-- hemp: dev-aide:outline/ReviewImplementation#ercr2 -->
+                <form-list name="ReviewItems" list="itemRows" transition="markItem" paginate="false">
+                    <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
+                        <parameter name="story" from="storyName"/><parameter name="hash" from="reviewHash"/></hidden-parameters>
+                    <field name="itemId"><default-field><hidden/></default-field></field>
+                    <field name="number"><default-field title="#"><display/></default-field></field>
+                    <field name="activityText"><default-field title="Activity"><display/></default-field></field>
+                    <field name="stateText"><default-field title="State" tooltip="The activity's derived state: its newest review item, else its analysis, design and implementation"><display/></default-field></field>
+                    <field name="support">
+                        <conditional-field condition="mayWrite" title="Mark"><drop-down allow-empty="true">
+                            <option key="supported" text="functionally supported"/><option key="not-supported" text="not supported"/>
+                            <option key="not-applicable" text="not applicable (condition not met)"/></drop-down></conditional-field>
+                        <default-field title="Mark"><display text="${supportText}"/></default-field></field>
+                    <field name="note">
+                        <conditional-field condition="mayWrite" title="Note"><text-line size="24"/></conditional-field>
+                        <default-field title="Note"><display/></default-field></field>
+                    <field name="submitButton">
+                        <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>
+                        <default-field title=""><display text=""/></default-field></field>
+                    <field name="markWho"><default-field title="Marked by"><display/></default-field></field>
+                    <field name="acceptedText"><default-field title="Acceptance"><display text="${acceptedText}${acceptedWho ? ' (' + acceptedWho + ')' : ''}"/></default-field></field>
+                    <field name="rowActions" align="right"><default-field title="">
+                        <container style="row no-wrap justify-end items-center">
+                            <link url="acceptItem" text="Accept" link-type="hidden-form" condition="mayWrite &amp;&amp; mayAccept &amp;&amp; accepted != 'true'"
+                                    tooltip="The Expert User accepts the activity as delivered"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, story: storyName, hash: reviewHash, itemId: id, accepted: 'true'}"/>
+                            <link url="acceptItem" text="Not accepted" link-type="hidden-form" condition="mayWrite &amp;&amp; mayAccept &amp;&amp; accepted != 'false'"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, story: storyName, hash: reviewHash, itemId: id, accepted: 'false'}"/>
+                            <link url="acceptItem" text="Undecided" link-type="hidden-form" condition="mayWrite &amp;&amp; accepted"
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, story: storyName, hash: reviewHash, itemId: id, accepted: ''}"/>
+                            <link url="deleteItem" text="" icon="sym_o_delete" tooltip="Delete" btn-type="danger" link-type="hidden-form" condition="mayWrite"
+                                    confirmation="Delete the item of “${briefText}”? It is kept, marked deleted, with its marks, and can be restored."
+                                    parameter-map="{component: pageParams.component, rootId: pageParams.rootId, story: storyName, hash: reviewHash, reference: reference}"/>
+                        </container>
+                    </default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="number"/><field-ref name="activityText"/><field-ref name="stateText"/></column>
+                        <column><field-ref name="support"/><field-ref name="note"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="markWho"/><field-ref name="acceptedText"/><field-ref name="rowActions"/></column>
+                    </columns>
+                </form-list>
+                <section name="RemovedItems" condition="removedItems.length"><widgets>
+                    <container-box><box-header title="Deleted items"/><box-body>
+                        <form-list name="RemovedItemRows" list="removedItems" skip-form="true" paginate="false">
+                            <field name="activityText"><default-field title="Activity"><display/></default-field></field>
+                            <field name="supportText"><default-field title="Mark"><display/></default-field></field>
+                            <field name="restore" align="right"><default-field title="">
+                                <link url="restoreItem" text="Restore" link-type="hidden-form" condition="mayWrite"
+                                        parameter-map="{component: pageParams.component, rootId: pageParams.rootId, story: storyName, hash: reviewHash, reference: reference}"/></default-field></field>
+                            <columns type="mobile">
+                                <column><field-ref name="activityText"/><field-ref name="supportText"/></column>
+                                <column><field-ref name="restore"/></column>
+                            </columns>
+                        </form-list>
+                    </box-body></container-box>
+                </widgets></section>
+            </widgets></section>
+
+            <section name="EarlierRounds" condition="earlierRounds.length"><widgets>
+                <label type="h6" text="Earlier rounds" id="ReviewEarlier"/>
+                <!-- hemp: dev-aide:outline/ReviewImplementation#e0rnd -->
+                <form-list name="EarlierRoundRows" list="earlierRounds" skip-form="true" paginate="false">
+                    <field name="number"><default-field title="Round"><display/></default-field></field>
+                    <field name="startedText"><default-field title="Started"><display/></default-field></field>
+                    <field name="commitShort"><default-field title="Commit"><display/></default-field></field>
+                    <field name="countsText"><default-field title="Marks"><display/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="number"/><field-ref name="startedText"/></column>
+                        <column><field-ref name="commitShort"/><field-ref name="countsText"/></column>
+                    </columns>
+                </form-list>
+                <form-list name="EarlierItemRows" list="earlierRows" skip-form="true" paginate="false">
+                    <field name="round"><default-field title="Round"><display/></default-field></field>
+                    <field name="activityText"><default-field title="Activity"><display/></default-field></field>
+                    <field name="markText"><default-field title="Mark"><display/></default-field></field>
+                    <field name="note"><default-field title="Note"><display/></default-field></field>
+                    <field name="acceptText"><default-field title="Acceptance"><display/></default-field></field>
+                    <columns type="mobile">
+                        <column><field-ref name="round"/><field-ref name="activityText"/></column>
+                        <column><field-ref name="markText"/><field-ref name="acceptText"/></column>
+                    </columns>
+                </form-list>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

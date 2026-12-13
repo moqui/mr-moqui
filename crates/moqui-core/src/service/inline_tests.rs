@@ -377,8 +377,8 @@ fn a_builder_changes_in_place_and_an_in_map_of_the_context_passes_it() {
 }
 
 /// An in-map of the context reads only the declared in-parameters for a service that validates its input
-/// (plans/Profiling3.md W2): a list the script just built arrives, a default still sees the caller's names, and an
-/// undeclared name does not reach the body, while a service that does not validate still gets every name.
+/// (plans/archive/Profiling3.md W2): a list the script just built arrives, a default still sees the caller's names, and
+/// an undeclared name does not reach the body, while a service that does not validate still gets every name.
 #[test]
 fn an_in_map_of_the_context_passes_the_declared_names_or_all_without_validation() {
     let (_facade, ctx) = inline_context();
@@ -700,6 +700,7 @@ fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
     super::async_call("inline#Probe", &probe("PR1")).unwrap();
     super::call_future("inline#Probe", &probe("PR2")).unwrap();
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("PROBE_RUN".to_string()),
@@ -740,6 +741,7 @@ fn tx_commit_rules_of_a_narrowed_run_keep_the_narrowing() {
     let _entered = ctx.enter();
     crate::user::internal_login_user("prober").unwrap();
     ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        mesh_session: None,
         floor_scope: None,
         agent_id: "assist".to_string(),
         run_id: Some("PROBE_RUN".to_string()),
@@ -874,6 +876,25 @@ fn a_service_call_the_user_may_not_make_fails_the_calling_service() {
     assert_eq!(medium(&facade, "NESTED"), None);
 }
 
+/// The framework's denial of an entity write in a called service's script crosses that script and the caller's (MD5-5):
+/// it is still the framework's, which names the artifact it refused, so it passes the caller's ignore-error and the
+/// outer call is that error too, recording nothing, where an application's own Unauthorized would be recorded.
+#[test]
+fn a_denial_that_crossed_two_scripts_is_still_the_frameworks() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncok").unwrap();
+    let err = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(err.kind(), crate::context::ErrorKind::Unauthorized, "{err}");
+    let denied = err.denied().expect("the refused artifact, carried across both scripts");
+    assert_eq!(denied.artifact_type, "AT_ENTITY", "{denied:?}");
+    assert_eq!(denied.name, "moqui.test.TestEntity", "{denied:?}");
+    assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
+    crate::user::logout().unwrap();
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "NESTED"), None);
+}
+
 /// As Java's `validateCall`, input that fails validation is an error in the caller's message facade, and nothing runs.
 #[test]
 fn an_async_call_with_invalid_input_reports_it_when_queued() {
@@ -992,9 +1013,9 @@ fn tx_commit_rules_run_under_the_authorization_of_their_call() {
     assert_eq!(medium(&facade, "RULE-OPEN"), None);
 }
 
-/// A bare name read often in a script is bound on the global object (plans/Profiling3.md S2): what the script writes
-/// to it is on the stack after the run and when `context` reads it meanwhile, a service the script calls does not see
-/// it (its own context), the binding has its value again after the call, and `delete context.name` unbinds it.
+/// A bare name read often in a script is bound on the global object (plans/archive/Profiling3.md S2): what the script
+/// writes to it is on the stack after the run and when `context` reads it meanwhile, a service the script calls does
+/// not see it (its own context), the binding has its value again after the call, and `delete context.name` unbinds it.
 #[test]
 fn a_bound_name_writes_back_and_stays_out_of_a_nested_run() {
     let (_facade, ctx) = inline_context();

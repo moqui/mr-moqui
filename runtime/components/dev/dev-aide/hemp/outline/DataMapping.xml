@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Data Mapping" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Technical Design › Data Mapping (plans/Dev-HEMP.md §7.3): a read view by entity of every screen outline
+        and system interface field that maps to one of its fields.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataMapping.xml"/>
+    <link type="code" file="src/hemp/mapping.rs"/>
+    <section id="st79m" title="Mappings">
+        <element id="emk8q" kind="table" label="Fields mapped, by entity">
+            <shows>the entities with their mapped fields and counts; for an entity, each entity field with the outline or
+                interface field mapped to it, and a field the model no longer has</shows>
+            <interaction>an entity picked; a mapping's outline or interface opened</interaction>
+            <response>the mappings of that entity; the outline's file, or the interface on System Interfaces</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataMapping.xml#Mappings"/>
+            <link type="designs" ref="story/TechnicalDesign#a1dbm"/>
+            <link type="designs" ref="story/TechnicalDesign#aieqk"/>
+            <link type="designs" ref="story/TechnicalDesign#a1z5i"/>
+        </element>
+    </section>
+</screen-outline>

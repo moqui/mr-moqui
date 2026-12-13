@@ -1,8 +1,8 @@
 // BasicComms and chat bridges (plans/archive/Comms-Framework.md §4.3, C1): a room mapped to a network that is not connected (no
 // adapter of it in this build) shows the bridge and "not connected" in the room list, the room and its terminal twin; an
 // external member from that network has its badge and its message its network; a message of the room shows that it waits to
-// be sent, and System, Chat Bridges lists the bridge with its last error and the delivery that failed, with Send again, for
-// an administrator only; the terminal's Info of the message says its delivery per network and who has read up to it. The
+// be sent, and System, Chat Bridges lists the bridge with its last error and the delivery that failed, with Send again, and
+// a mesh radio in its Mesh section, for an administrator only; the terminal's Info of the message says its delivery per network and who has read up to it. The
 // delivery itself and its failures are crates/moqui-core/src/service/chat_bridge_tests.rs.
 // Run: ./moq test basic-comms --spec BasicCommsBridges
 const root = "component://basic-comms/screen/BasicComms.xml"
@@ -85,8 +85,20 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         call("org.moqui.chat.ChatServices.mark#Read", {chatRoomId: room})
         ec.user.internalLoginUser("john.doe")
         const tuiFailed = render(root, "ChatTui", "tui", {chatRoomId: room, infoSeq: sent.eventSeq})
+        // a mesh radio (docs/interfaces/Chat-Mesh.md), on a disabled bridge so nothing opens it: its section shows it, and
+        // the rows go after the renders
+        sys(() => {
+            ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: "SPEC_MESH", name: "Spec mesh bridge", typeEnumId: "CbtMeshCore",
+                adapterName: "meshcore", statusId: "CbsDisabled"}).create()
+            ec.entity.makeValue("moqui.chat.MeshRadio").setAll({meshRadioId: "SPEC_MESH_RADIO", chatBridgeId: "SPEC_MESH", networkEnumId: "MnMeshCore",
+                connectionKind: "serial", serialPath: "/dev/mesh-spec-none", statusId: "MrsNotConnected"}).create()
+        })
         const adminQvt = render(systemRoot, "ChatBridges", "qvt", {})
         const adminTui = render(systemRoot, "ChatBridges", "tui", {})
+        sys(() => {
+            ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", "SPEC_MESH_RADIO").deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", "SPEC_MESH").deleteAll()
+        })
         const delivery = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", room).one())
         ec.user.internalLoginUser("basic.comms.bridges")
         const strangerList = call(BRIDGES + ".find#Bridges", {})
@@ -135,6 +147,7 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         adminQvt.output.includes("Spec SMS line")
         adminQvt.output.includes("No chat bridge adapter sms-spec-missing")
         adminQvt.output.includes("Spec refusal")
+        adminQvt.output.includes("Spec mesh bridge") && adminQvt.output.includes("USB /dev/mesh-spec-none") && adminQvt.output.includes("Send a test")
         !adminTui.broken
         adminTui.output.includes("Spec SMS line")
         adminTui.output.includes("Send again")
@@ -198,5 +211,73 @@ feature("a bridge administrator maps a room to a bridge in its settings, changes
         memberEnd.errors.includes("Chat bridges are for administrators")
         ended.errors == null
         after.room.bridges.length == 0
+    },
+})
+
+// iMessage through BlueBubbles Server on the user's Mac (plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): the
+// network's seed and labels; an administrator's plain-http Mac on a public host refused; a user's private address refused (or
+// notAvailable in a build without the adapter); the owner's own tapback from their iPhone is theirs and goes back nowhere,
+// once by its guid, and our send's echo is left. The adapter's walk is crates/moqui-channels/src/bluebubbles/tests.rs.
+feature("an iMessage bridge refuses a Mac it cannot reach safely, and the owner's own tapback is theirs once", {
+    when() {
+        const IM = "org.moqui.chat.IMessageServices"
+        ec.user.internalLoginUser("john.doe")
+        const owner = ec.user.userId
+        const seed = sys(() => ec.entity.find("moqui.basic.Enumeration").condition("enumId", "CbtIMessage").one())
+        const plainHttp = call(BRIDGES + ".store#Bridge", {name: "Spec Mac", typeEnumId: "CbtIMessage",
+            configJson: JSON.stringify({serverUrl: "http://mac.example.com", password: "spec-pass", ownerUserId: owner})})
+        const built = call("org.moqui.chat.ChatServices.get#BridgeCapabilities", {adapterNameList: ["bluebubbles"]}).adapterMap?.bluebubbles === true
+        const privateMac = call(IM + ".connect#MyIMessage", {serverUrl: "https://192.168.1.20:1234", password: "spec-pass"})
+        // a bridge with no Mac (it never connects), a direct room, and Riley's message by the bridge's token
+        sys(() => {
+            if (!ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", "SPEC_IMSG").count()) {
+                const hash = ec.service.sync().name(BRIDGES + ".check#BridgeToken").parameters({token: "spec-imsg-token", hashOnly: true}).call().tokenHash
+                ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: "SPEC_IMSG", name: "Spec iMessage", typeEnumId: "CbtIMessage",
+                    adapterName: "bluebubbles", ownerUserId: owner, statusId: "CbsNotConnected", inboundTokenHash: hash,
+                    configJson: JSON.stringify({ownerUserId: owner})}).create()
+            }
+        })
+        const ensured = call(IM + ".ensure#Room", {chatBridgeId: "SPEC_IMSG", externalRoomId: "dm:+15550123", kind: "direct", chatGuid: "iMessage;-;+15550123"})
+        const ingested = call(BRIDGES + ".ingest#Event", {chatBridgeId: "SPEC_IMSG", token: "spec-imsg-token", transactionId: "bb:SPEC-IN-1",
+            itemList: [{itemId: "m1", type: "message", externalRoomId: "dm:+15550123", externalEventId: "SPEC-IN-1", externalUserId: "+15550123",
+                text: "Lunch?"}]})
+        const tapback = (guid, add) => call(IM + ".receive#Tapback", {chatBridgeId: "SPEC_IMSG", externalRoomId: "dm:+15550123", tapbackGuid: guid,
+            targetGuid: "SPEC-IN-1", key: "❤️", add, fromMe: true})
+        const loved = tapback("SPEC-TB-1", true)
+        const again = tapback("SPEC-TB-1", true)
+        // our own send's echo: the owner has the heart here already
+        const echo = tapback("SPEC-TB-2", true)
+        const unknown = call(IM + ".receive#Tapback", {chatBridgeId: "SPEC_IMSG", externalRoomId: "dm:+15550123", tapbackGuid: "SPEC-TB-3",
+            targetGuid: "SPEC-NONE", key: "❤️", add: true, fromMe: true})
+        const seq = ingested.outcomeList?.[0]?.eventSeq
+        const hearts = () => sys(() => Array.from(ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", ensured.chatRoomId)
+            .condition("eventTypeEnumId", "CetReaction").condition("relatesToEventSeq", seq).condition("redactedDate", null).list())
+            .map((row) => row.senderUserId))
+        const lovedBy = hearts()
+        const deliveries = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", ensured.chatRoomId).count())
+        const removed = tapback("SPEC-TB-4", false)
+        const after = hearts()
+        ec.user.internalLoginUser("john.doe")
+        const rooms = call("org.moqui.chat.ChatServices.find#Rooms", {})
+        return {owner, seed, plainHttp, built, privateMac, ensured, ingested, loved, again, echo, unknown, lovedBy, deliveries, removed, after, rooms}
+    },
+    then({owner, seed, plainHttp, built, privateMac, ensured, ingested, loved, again, echo, unknown, lovedBy, deliveries, removed, after, rooms}) {
+        seed.enumCode == "imessage" && seed.description == "iMessage" && Number(seed.sequenceNum) == 15
+        plainHttp.errors.includes("https")
+        privateMac.reasonCode == (built ? "privateAddress" : "notAvailable")
+        ensured.errors == "" && ensured.chatRoomId != null
+        ingested.outcomeList[0].outcome == "accepted"
+        loved.outcome == "sent"
+        again.outcome == "duplicate"
+        echo.outcome == "left"
+        unknown.outcome == "unknownMessage"
+        lovedBy.length == 1 && lovedBy[0] == owner
+        // the owner's tapback came from the Mac: it goes back nowhere
+        deliveries == 0
+        removed.outcome == "sent"
+        after.length == 0
+        // the room's network and its label's name
+        rooms.roomList.some(item => item.chatRoomId == ensured.chatRoomId && item.bridgeNetworks.some(bridge => bridge.network == "imessage"
+            && bridge.networkName == "iMessage" && bridge.encryption == (built ? "BridgeDecrypted" : "None")))
     },
 })

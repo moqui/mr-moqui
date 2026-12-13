@@ -25,6 +25,7 @@ use super::{Answer, Caller, DrawerError, Params};
 use crate::approval::{self, ApprovalView};
 use crate::prompt::Surface;
 use crate::run::{self, quietly, AgentDef, RunRow, RunState};
+use crate::skills::Skill;
 use crate::tools::PauseKind;
 use crate::{int_of, millis_of, text_of};
 use moqui_core::entity::{EntityFacade, EntityValue};
@@ -68,6 +69,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::RemoteTask => "remote-task",
         PauseKind::Auth => "auth",
         PauseKind::Budget => "budget",
+        PauseKind::Worker => "worker",
     }
 }
 
@@ -133,9 +135,18 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 .into_iter()
                 .map(|tier| tier.as_str())
                 .collect();
+            // the user's own name for Assist (crate::name), else the agent's
+            let user_name = (agent.agent_id == crate::name::AGENT_ID)
+                .then(|| crate::name::user_name(&caller.user_id))
+                .flatten();
+            let name = match user_name {
+                Some(name) => name,
+                None if agent.name.is_empty() => agent.agent_id.clone(),
+                None => agent.name.clone(),
+            };
             json!({
                 "agentId": agent.agent_id,
-                "name": if agent.name.is_empty() { agent.agent_id.clone() } else { agent.name.clone() },
+                "name": name,
                 "description": text_of(row, "description"),
                 "tier": agent.tier.map(|tier| tier.as_str()),
                 "tierFixed": agent.tier.is_some(),
@@ -153,14 +164,17 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
         .map(|(agent, _)| agent.agent_id.clone());
     let conf = llm.conf();
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
+    let speak = registry.bindings.contains_key(crate::speak::FEATURE)
+        && registry.resolve_feature(crate::speak::FEATURE).is_ok();
     let username = moqui_core::user::current_username().ok().flatten();
-    let locale = moqui_core::user::locale().ok().flatten();
+    // the user's choice, else the browser's, else the server's (instance@default-locale), as every screen
+    let locale = Some(moqui_core::l10n::locale());
     Ok(json!({
         "user": {
             "userId": caller.user_id,
             "username": username,
             "locale": locale,
-            "timeZone": moqui_core::user::time_zone().ok().flatten(),
+            "timeZone": moqui_core::l10n::time_zone().iana_name().unwrap_or("UTC"),
             "weekStart": super::state::week_start(locale.as_deref().unwrap_or_default()),
         },
         "agents": agent_list,
@@ -177,11 +191,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // dictation through the model bound to transcribe; else the browser's speech API only when the admin allows it
             "transcribe": transcribe,
             "browserDictation": !transcribe && conf.assist.browser_dictation,
+            // reading answers aloud through the model bound to speak (POST speak)
+            "speak": speak,
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),
                 ..crate::registry::Want::default()
             }).is_ok(),
+            // what a Translate may target, the user's language first (the text action proposal's select)
+            "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
             "admin": caller.has_permission("AgentAdmin"),
@@ -193,7 +211,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "maxFormValues": super::state::MAX_FORM_VALUES,
             "maxValueChars": super::state::MAX_VALUE_CHARS,
             "approvalTtlMinutes": conf.limits.approval_ttl_minutes,
-            "maxSteps": conf.limits.max_steps,
+            // the user's Turns allowed, else the conf's (an agent may set its own)
+            "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
             "maxAttachmentBytes": conf.assist.max_attachment_bytes,
             "maxAttachments": conf.assist.max_attachments,
@@ -215,6 +234,18 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "sandbox": "/assist/sandboxHost",
         },
     }))
+}
+
+/// The languages a Translate may target (`[{code, name}]`), the user's own (`locale`) first, then the rest in their order.
+pub(crate) fn languages(locale: Option<&str>) -> Json {
+    let own = locale.and_then(crate::prompt::language_code).unwrap_or("en");
+    let mut list: Vec<&(&str, &str)> = crate::prompt::LANGUAGES.iter().collect();
+    list.sort_by_key(|(code, _)| *code != own);
+    Json::Array(
+        list.into_iter()
+            .map(|(code, name)| json!({"code": code, "name": name}))
+            .collect(),
+    )
 }
 
 /// The user preference that lets a Vue SFC canvas reach other sites (its links and images); off unless the user set it.
@@ -285,8 +316,10 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
         .map_or(PAGE_SIZE, |size| size.min(MAX_PAGE_SIZE));
     let page_index = params.int("pageIndex").filter(|index| *index >= 0).unwrap_or(0);
     let filter = params.text("filter").unwrap_or_else(|| "all".to_string());
+    // a worker's conversation (AS30) is its manager's to show, not the history's
     let mut find = quietly(|| facade.find(run::CONVERSATION))?
         .eq("userId", Value::string(&caller.user_id))
+        .condition(Condition::is_null("parentRunId"))
         .disable_authz();
     match filter.as_str() {
         "all" => {}
@@ -623,6 +656,13 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         .iter()
         .map(|row| run_json(&RunRow::of(row), Some(row), admin))
         .collect();
+    // the cards of the runs and of their workers' runs: a worker's approval or question is decided here (AS30)
+    let mut card_run_ids = run_ids.clone();
+    card_run_ids.extend(
+        quietly(|| run::workers::worker_runs(facade, &run_ids))?
+            .into_iter()
+            .map(Value::string),
+    );
     let active_id = text_of(&row, "activeRunId");
     let active_row = active_id
         .as_ref()
@@ -685,11 +725,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
     let mut approvals = Vec::new();
     let mut decided: HashMap<String, Json> = HashMap::new();
     let mut approval_rows: HashMap<String, EntityValue> = HashMap::new();
-    if !run_ids.is_empty() {
+    if !card_run_ids.is_empty() {
         let rows = quietly(|| {
             facade
                 .find(APPROVAL)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .order_by("createdDate", false)
                 .disable_authz()
@@ -736,6 +776,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 "createdDate": millis(message, "createdDate"),
                 "compacted": text_of(message, "compacted").as_deref() == Some("Y"),
                 "feedback": metadata.get("feedback").cloned().unwrap_or(Json::Null),
+                "chips": metadata.get("chips").filter(|chips| chips.is_object()).cloned().unwrap_or(Json::Null),
                 "parts": parts,
             })
         })
@@ -743,7 +784,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
 
     // the cards that wait for the user
     let (mut questions, mut handoffs) = (Vec::new(), Vec::new());
-    if !run_ids.is_empty() {
+    if !card_run_ids.is_empty() {
         let budget_refs: BTreeSet<String> = run_rows
             .iter()
             .map(RunRow::of)
@@ -753,7 +794,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         let rows = quietly(|| {
             facade
                 .find(run::QUESTION)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .eq("statusId", Value::string("AgqOpen"))
                 .order_by("createdDate", false)
@@ -767,7 +808,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         let rows = quietly(|| {
             facade
                 .find(HANDOFF)?
-                .condition(Condition::is_in("runId", run_ids.clone()))
+                .condition(Condition::is_in("runId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
                 .condition(Condition::is_in(
                     "statusId",
@@ -838,7 +879,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "queued": queued,
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
-        "context": context_meter(caller, &run_ids),
+        "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {
             "clientId": follow_client,
@@ -849,9 +890,11 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// The context meter (plan 4.11): the tokens of the conversation's last model call (its prompt and its reply) against
-/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated}`, or null
-/// before any call. A read that fails is logged and gives null.
-fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
+/// the window of its model: `{usedTokens, windowTokens, budgetTokens, percent, compactAt, modelId, estimated,
+/// agentWindowTokens, short}`, or null before any call. `agentWindowTokens` is the window the conversation's agent needs
+/// (its `minContextWindow`), assumed when the model gives none; `short` is true when the model's own window is less. A
+/// read that fails is logged and gives null.
+fn context_meter(caller: &Caller, run_ids: &[Value], agent_id: Option<&str>) -> Json {
     if run_ids.is_empty() {
         return Json::Null;
     }
@@ -891,7 +934,14 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         .and_then(|id| registry.models.get(id))
         .map(|model| model.conf.clone());
     let model = model.unwrap_or_else(|| crate::conf::ModelConf::new("", "", ""));
-    let window = crate::tokens::Window::for_model(&model, None, false);
+    let agent_window = agent_id
+        .and_then(|id| {
+            quietly(|| crate::run::AgentDef::load(&caller.facade, id))
+                .ok()
+                .flatten()
+        })
+        .and_then(|agent| agent.min_context_window);
+    let window = crate::tokens::Window::for_agent(&model, None, false, agent_window);
     let percent = (used * 100).checked_div(window.budget).unwrap_or(0).min(999);
     json!({
         "usedTokens": used,
@@ -901,6 +951,8 @@ fn context_meter(caller: &Caller, run_ids: &[Value]) -> Json {
         "compactAt": window.high,
         "modelId": model_id,
         "estimated": text_of(call, "usageEstimated").as_deref() == Some("Y"),
+        "agentWindowTokens": agent_window,
+        "short": agent_window.is_some_and(|needed| window.context < needed),
     })
 }
 
@@ -1145,18 +1197,14 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
                 surface: Some(crate::prompt::Surface::Drawer),
             },
         );
-        for skill in &index.skills {
-            let on_page = skill.kind == "procedure"
-                && skill
-                    .screens
-                    .iter()
-                    .any(|screen| !screen.is_empty() && (path == screen || path.starts_with(&format!("{screen}/"))));
-            if on_page && out.len() < MAX_PROMPTS {
-                out.push(
-                    json!({"promptId": Json::Null, "label": skill.title, "text": format!("@{} ", skill.name),
-                    "send": false, "source": "skill"}),
-                );
+        for skill in page_skills(&index.skills, path) {
+            if out.len() >= MAX_PROMPTS {
+                break;
             }
+            out.push(
+                json!({"promptId": Json::Null, "label": skill.title, "text": format!("@{} ", skill.name),
+                "send": false, "source": "skill"}),
+            );
         }
     }
     out.truncate(MAX_PROMPTS);
@@ -1183,6 +1231,28 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
         })
         .collect();
     Ok(json!({"prompts": out, "responseActions": actions, "pageActions": page_actions}))
+}
+
+/// The procedure skills whose `screens` hold `path` (an `/apps` path), for the drawer's chips: the most specific first,
+/// by the longest of its screens that holds the page, then in the index's order. A role skill of `/apps/dev/Requirements`
+/// comes before a recipe of every app's page (`/apps`), so the cut at [`MAX_PROMPTS`] keeps the page's own skills.
+pub(super) fn page_skills<'a>(skills: &'a [Skill], path: &str) -> Vec<&'a Skill> {
+    let mut found: Vec<(usize, &Skill)> = skills
+        .iter()
+        .filter(|skill| skill.kind == "procedure")
+        .filter_map(|skill| {
+            skill
+                .screens
+                .iter()
+                .filter(|screen| !screen.is_empty() && (path == *screen || path.starts_with(&format!("{screen}/"))))
+                .map(String::len)
+                .max()
+                .map(|longest| (longest, skill))
+        })
+        .collect();
+    // a stable sort: skills as specific as each other keep the index's order
+    found.sort_by_key(|(longest, _)| std::cmp::Reverse(*longest));
+    found.into_iter().map(|(_, skill)| skill).collect()
 }
 
 /// Whether an app's assist prompt applies on `path` (an `/apps` path) for a record of `entity`: its page is the path or

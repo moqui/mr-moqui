@@ -32,7 +32,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
 
-use super::services::{add_error, admin, json_value, parameter};
+use super::services::{add_caught, add_error, admin, json_value, parameter};
 
 /// The permission that reads and saves the conf files.
 pub const EDIT_PERMISSION: &str = "CONF_EDIT";
@@ -64,7 +64,7 @@ fn file_at(
     let files = match view::files(factory) {
         Ok(files) => files,
         Err(err) => {
-            add_error(format!("The conf files could not be listed: {err}"));
+            add_caught(format!("The conf files could not be listed: {err}"), &err);
             return None;
         }
     };
@@ -120,7 +120,7 @@ fn get_conf_view(
         Ok(found) => {
             out.insert("view".to_string(), json_value(&found));
         }
-        Err(err) => add_error(format!("The conf files do not merge: {err}")),
+        Err(err) => add_caught(format!("The conf files do not merge: {err}"), &err),
     }
     out.insert(
         "canEdit".to_string(),
@@ -146,7 +146,10 @@ fn get_conf_file(
     let text = match std::fs::read_to_string(&files[index].path) {
         Ok(text) => text,
         Err(err) => {
-            add_error(format!("{} could not be read: {err}", files[index].path.display()));
+            add_caught(
+                format!("{} could not be read: {err}", files[index].path.display()),
+                &err,
+            );
             return Ok(out);
         }
     };
@@ -274,7 +277,7 @@ fn save_conf_file(
         return Ok(out);
     }
     if let Err(err) = write_replacing(path, &text) {
-        add_error(format!("{} could not be written: {err}", path.display()));
+        add_caught(format!("{} could not be written: {err}", path.display()), &err);
         return Ok(out);
     }
     let user = moqui_core::user::session::current_user_id()

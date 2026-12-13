@@ -750,6 +750,7 @@ fn received(form: &Form, rcs: Option<&Config>) -> Result<SmsEvent, WebhookRespon
     else {
         return Err(WebhookResponse::text(400, "a text names its message and both numbers"));
     };
+    let to_agent = rcs.is_some() && ours.starts_with(rcs::PREFIX);
     let (theirs, ours) = match rcs {
         Some(config) => (rcs::their_number(theirs), rcs::our_number(config, ours)?),
         None => (theirs.to_string(), ours.to_string()),
@@ -781,6 +782,7 @@ fn received(form: &Form, rcs: Option<&Config>) -> Result<SmsEvent, WebhookRespon
         location: rcs.and_then(|_| rcs::location_of(form)),
         postback: rcs.and_then(|_| postback_of(form.get("ButtonPayload"))),
         account: form.get("AccountSid").map(str::to_string),
+        to_agent,
         ..Inbound::default()
     }))
 }

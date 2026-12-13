@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EdgeClientActive" toStatusId="EdgeClientRevoked" transitionName="Revoke"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EdgeClientRevoked" toStatusId="EdgeClientActive" transitionName="Pair Again"/>
 
-    <!-- A new node took a pairing over with none of its members linked (a standby, plans/Edge-Node2.md §4.5), or is held
+    <!-- A new node took a pairing over with none of its members linked (a standby, plans/archive/Edge-Node2.md §4.5), or is held
         for approval: told to the edge node's administrators -->
     <moqui.security.user.NotificationTopic topic="EdgeMemberTakeover" inboxEnumId="NinUpdates" description="Edge node: a new node took over a pairing"
             typeString="warning" showAlert="Y" persistOnSend="Y" receiveNotifications="N" isPrivate="Y"
@@ -67,6 +67,12 @@ along with this software (see the LICENSE.md file). If not, see
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.chat.ChatBridgeServices.store#EdgeMedia"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
+    <!-- XMPP federation through the edge node (plans/archive/JMP-Chat.md J4): xmppIn's handler on a local node, xmppOut's on an
+        edge node; each refuses a call that is not its queue's -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.chat.XmppServices.receive#QueuedStanza"
+            nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.chat.XmppServices.send#QueuedStanza"
+            nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
     <!-- attaching a local node (E10): the Test step's round trips, on both ends -->
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.edge.EdgeServices.receive#EdgeEcho"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
@@ -79,6 +85,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.call.CallCaptionServices.store#CallTranscript"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"
+            nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.call.CallCaptionServices.hear#CallAssist"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="EDGE_DELEGATE" artifactName="org.moqui.call.CallRecordingServices.receive#EdgeRecording"
             nameIsPattern="N" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"/>

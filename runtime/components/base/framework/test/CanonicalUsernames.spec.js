@@ -1,4 +1,4 @@
-// The UserAccountCanonicalUsername rule (Security.eecas.xml; plans/Sealed-Secrets.md §3.6, S7b) as the server runs it:
+// The UserAccountCanonicalUsername rule (Security.eecas.xml; plans/archive/Sealed-Secrets.md §3.6, S7b) as the server runs it:
 // a seed load keeps two names of one form with no form on either, an update of such an account's other fields works,
 // and a new name of that form is refused.
 // Run: ./moq test framework --spec CanonicalUsernames

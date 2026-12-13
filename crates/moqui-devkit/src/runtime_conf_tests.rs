@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The example confs under `runtime/conf/`, the topology directories included (plans/Edge-Node2.md §4.9): each one
+//! The example confs under `runtime/conf/`, the topology directories included (plans/archive/Edge-Node2.md §4.9): each one
 //! parses, merges over the default conf as boot merges a runtime conf, and passes the schema. Schema problems are
 //! warnings in `moqui check`, by design; here, for the confs shipped as examples, they fail. Only the files git tracks
 //! are checked when git answers, so a developer's own untracked conf there does not fail the run.
@@ -155,13 +155,13 @@ fn every_runtime_conf_parses_merges_over_the_default_and_passes_the_schema() {
     for dir in &dirs {
         assert!(
             dir.join("README.md").is_file(),
-            "{} has no README.md (plans/Edge-Node2.md §4.9: the diagram, which file each node runs, the .env names, the commands)",
+            "{} has no README.md (plans/archive/Edge-Node2.md §4.9: the diagram, which file each node runs, the .env names, the commands)",
             dir.display()
         );
     }
 }
 
-/// Less attack surface (plans/Sealed-Secrets.md §3.9 and S12, plans/archive/Runtime-Config.md §3.9): the default conf opens
+/// Less attack surface (plans/archive/Sealed-Secrets.md §3.9 and S12, plans/archive/Runtime-Config.md §3.9): the default conf opens
 /// HTTPS and SSH and nothing else. Every listener with a switch has it written off but those two; the cluster port
 /// opens only while there is a cluster; the edge node's conf tunnel ports are empty; and the gRPC services, which the
 /// dedicated gRPC port serves, are off.

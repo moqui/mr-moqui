@@ -467,6 +467,22 @@ pub trait WebviewBuilderCefExt {
     self,
     callback: F,
   ) -> Self;
+
+  /// MR Moqui patch: the webview shows content nobody chose to trust (a web tab): no initialization script, no IPC
+  /// in any frame, none of the app's URI schemes, no drag-drop bridge, and a certificate error cancels the request.
+  /// Give it a `data_directory` of its own (or `incognito`): a request context shared with the app's pages shares
+  /// their storage.
+  #[must_use]
+  fn web_content(self) -> Self;
+
+  /// MR Moqui patch: every request of the webview's frames goes past `filter` first; `false` cancels it.
+  #[must_use]
+  fn request_filter<F: Fn(&url::Url) -> bool + Send + Sync + 'static>(self, filter: F) -> Self;
+
+  /// MR Moqui patch: the application's hooks of a web content browser (keys before the page, find results,
+  /// permission requests with their origin, HTTP authentication), for this webview and its popups.
+  #[must_use]
+  fn web_hooks(self, hooks: crate::WebContentHooks) -> Self;
 }
 
 #[cfg(feature = "unstable")]
@@ -518,6 +534,29 @@ where
     let callback = Arc::new(callback);
     with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
       attributes.browser_settings_callback = Some(callback.clone());
+    });
+    self
+  }
+
+  fn web_content(mut self) -> Self {
+    with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
+      attributes.web_content = true;
+    });
+    self
+  }
+
+  fn request_filter<F: Fn(&url::Url) -> bool + Send + Sync + 'static>(mut self, filter: F) -> Self {
+    let filter: Arc<crate::WebRequestFilter> = Arc::new(filter);
+    with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
+      attributes.request_filter = Some(filter.clone());
+    });
+    self
+  }
+
+  fn web_hooks(mut self, hooks: crate::WebContentHooks) -> Self {
+    let hooks = Arc::new(hooks);
+    with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
+      attributes.web_hooks = Some(hooks.clone());
     });
     self
   }

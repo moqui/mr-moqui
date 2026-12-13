@@ -129,6 +129,16 @@ const FIXTURES: [(&str, ProtocolId); 12] = [
     ("anthropic-overloaded", ProtocolId::AnthropicMessages),
 ];
 
+/// Clears the installed HTTP sender when it is dropped, so no other test of the process goes through it once its test
+/// ended, passed or not.
+struct ClearSender;
+
+impl Drop for ClearSender {
+    fn drop(&mut self) {
+        outbound::clear_http_sender();
+    }
+}
+
 #[test]
 fn every_fixture_decodes_to_its_golden_events_through_an_installed_sender() {
     let _turn = moqui_core::user::session::cookie_property_lock();
@@ -136,6 +146,7 @@ fn every_fixture_decodes_to_its_golden_events_through_an_installed_sender() {
         seen: Mutex::new(Vec::new()),
     });
     outbound::install_http_sender(server.clone());
+    let _installed = ClearSender;
     // every fixture is listed
     let mut files: Vec<String> = std::fs::read_dir(testdata())
         .unwrap()
@@ -330,6 +341,45 @@ fn chat_completions_encodes_the_history_the_replay_and_the_patches() {
     let mut later = request.clone();
     later.history.push(Message::user("And the closed ones?"));
     assert!(later.replays(&target)[3].is_none());
+}
+
+/// The conversation's id goes as `prompt_cache_key` by the model's `prompt-cache-key` (the helper's serve mode keys its
+/// prompt cache by it): Chat Completions only when it is true, Responses unless it is false. It goes in the clear, and as
+/// a hash when it has characters the field does not take or is already shaped as one. The flag is not a body field: a
+/// boolean `prompt_cache_key` in an api-config is taken out when the conf is read (`conf::take_cache_key_flag`).
+#[test]
+fn the_cache_key_is_sent_by_the_models_prompt_cache_key() {
+    let mut target = target("chat", ProtocolId::ChatCompletions, "http://127.0.0.1:8090");
+    let mut request = simple_request();
+    request.cache_key = Some("100250".to_string());
+    let body = |target: &Target, request: &ModelRequest| ChatCompletions.encode(request, target).unwrap().body;
+    assert!(body(&target, &request).get("prompt_cache_key").is_none());
+    target.model.behavior.prompt_cache_key = Some(true);
+    assert_eq!(body(&target, &request)["prompt_cache_key"], "100250");
+    request.cache_key = Some("a conversation, with spaces".to_string());
+    let hashed = body(&target, &request)["prompt_cache_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(hashed.starts_with("sha256:") && hashed.len() == 39, "{hashed}");
+    assert_eq!(body(&target, &request)["prompt_cache_key"], hashed.as_str());
+    // an id shaped as a hash is hashed again, so it never stands for another id
+    request.cache_key = Some(hashed.clone());
+    let again = body(&target, &request)["prompt_cache_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(again.starts_with("sha256:") && again != hashed, "{again}");
+    request.cache_key = None;
+    assert!(body(&target, &request).get("prompt_cache_key").is_none());
+
+    // Responses sends it unless the model says false
+    let mut responses = self::target("resp", ProtocolId::Responses, "https://api.openai.com");
+    request.cache_key = Some("100250".to_string());
+    let body = |target: &Target| Responses.encode(&request, target).unwrap().body;
+    assert_eq!(body(&responses)["prompt_cache_key"], "100250");
+    responses.model.behavior.prompt_cache_key = Some(false);
+    assert!(body(&responses).get("prompt_cache_key").is_none());
 }
 
 #[test]
@@ -528,6 +578,123 @@ fn fast<'a>(source: CallSource) -> CallOptions<'a> {
     let mut options = CallOptions::new(source);
     options.idle = Some(Duration::from_millis(300));
     options
+}
+
+#[test]
+fn chat_on_the_built_in_engine_is_not_built_in_without_it_and_a_scripted_fake_answers() {
+    let mut target = target("local-chat", ProtocolId::Local, "");
+    let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
+    let Finish::Error(error) = &reply.finish else {
+        panic!("{:?}", reply.finish);
+    };
+    assert_eq!(error.class, ErrorClass::BadRequest);
+    assert_eq!(error.code.as_deref(), Some("notBuiltIn"));
+    assert_eq!(reply.attempts, 1, "a refusal is not tried again");
+    fake::clear("local-chat");
+    target.model.name = "fake".to_string();
+    let reply = call(&target, &simple_request(), &mut fast(CallSource::Test));
+    assert_eq!(reply.finish, Finish::Stop);
+    assert_eq!(reply.text, "Fake reply to: Find the open orders");
+    assert_eq!(fake::requests("local-chat").len(), 1);
+}
+
+/// The `chat` mode of the local protocol on the fake engine (`fake:chat`): the engine's text streamed, its tool call
+/// read into the facade's own events per template family, a response schema, the cache between turns in the usage,
+/// and the engine's failure as a server error.
+#[test]
+fn the_local_protocols_chat_mode_on_the_fake_engine() {
+    let mut target = target("local-engine-chat", ProtocolId::Local, "");
+    target.model.name = "fake:chat".to_string();
+    let mut options = fast(CallSource::Test);
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(reply.finish, Finish::Stop);
+    assert_eq!(reply.text, "Fake local reply to: Find the open orders");
+    assert!(reply.text_deltas > 3, "streamed in pieces");
+    assert!(fake::requests("local-engine-chat").is_empty(), "not the scripted fake");
+
+    // Qwen's family: <tool_call> and its JSON, read as a call
+    let mut request = simple_request();
+    request.history = vec![Message::user("Use search to find them")];
+    request.cache_key = Some("local-conversation".to_string());
+    let reply = call(&target, &request, &mut options);
+    assert_eq!(reply.finish, Finish::ToolCalls);
+    assert_eq!(reply.text, "");
+    assert_eq!(reply.tool_calls.len(), 1);
+    assert_eq!(reply.tool_calls[0].name, "search");
+    assert_eq!(reply.tool_calls[0].arguments, json!({}));
+    // the next turn's prompt starts with this one's: the engine had it cached
+    request.history.push(reply.assistant_message());
+    request
+        .history
+        .push(Message::tool_result(&reply.tool_calls[0].id, "search", "3 orders"));
+    let after = call(&target, &request, &mut options);
+    assert!(
+        after.usage.cached_input > 0 && after.usage.cached_input < after.usage.input,
+        "{:?}",
+        after.usage
+    );
+
+    // Llama 3's family: the reply is the call's JSON
+    let mut llama = target.clone();
+    llama.model.api_config = Some(json!({"tool_format": "llama3"}));
+    request.history = vec![Message::user("Use search to find them")];
+    let reply = call(&llama, &request, &mut options);
+    assert_eq!(reply.finish, Finish::ToolCalls);
+    assert_eq!(reply.tool_calls[0].name, "search");
+
+    // a response schema: the engine's sample of it is the reply
+    let mut structured = simple_request();
+    structured.tools.clear();
+    structured.response_schema = Some(ResponseSchema {
+        name: "label".to_string(),
+        schema: json!({"type": "object", "properties": {"label": {"enum": ["a", "b"]}}, "required": ["label"]}),
+        strict: true,
+    });
+    let reply = call(&target, &structured, &mut options);
+    let value: Json = serde_json::from_str(&reply.text).unwrap();
+    assert_eq!(value["label"], "a");
+
+    // the engine failing is a server error of its code
+    let mut failing = target.clone();
+    failing.model.api_config = Some(json!({"fail": true}));
+    let reply = call(&failing, &simple_request(), &mut fast(CallSource::Test));
+    let Finish::Error(error) = &reply.finish else {
+        panic!("{:?}", reply.finish);
+    };
+    assert_eq!(error.class, ErrorClass::Server);
+    assert_eq!(error.code.as_deref(), Some("failed"));
+}
+
+/// A usage the local protocol marks estimated (a chat its caller stopped and its script did not answer) reaches the
+/// reply as estimated, which the `LlmCall` keeps as `usageEstimated`.
+#[test]
+fn an_estimated_usage_event_marks_the_reply() {
+    use super::fake::FakeDecoder;
+    let target = target("local-estimated", ProtocolId::Local, "");
+    let read = |usage: Json| {
+        let mut decoder = FakeDecoder::default();
+        let mut events = Vec::new();
+        for data in [usage, json!({"type": "finish", "reason": "stop"})] {
+            let frame = sse::Frame {
+                event: None,
+                data: data.to_string(),
+                id: None,
+            };
+            decoder.frame(&frame, &mut events);
+        }
+        let mut assembler = Assembler::new();
+        for event in &events {
+            assembler.add(event);
+        }
+        assembler.finish(&target)
+    };
+    let estimated = read(json!({"type": "usage", "input": 40, "output": 3, "reasoning": 1, "estimated": true}));
+    assert!(estimated.usage_estimated);
+    assert_eq!(
+        (estimated.usage.input, estimated.usage.output, estimated.usage.reasoning),
+        (40, 3, 1)
+    );
+    assert!(!read(json!({"type": "usage", "input": 40, "output": 3})).usage_estimated);
 }
 
 #[test]
@@ -1069,6 +1236,97 @@ fn a_cancel_while_waiting_for_a_slot_is_canceled() {
     let reply = call(&target, &simple_request(), &mut options);
     assert_eq!((reply.finish.clone(), reply.attempts), (Finish::Canceled, 1));
     assert_eq!(busy.join().unwrap(), Finish::Stop);
+}
+
+/// Read one HTTP request from `stream`: its head and as much body as its `content-length` says.
+fn read_request(stream: &mut std::net::TcpStream) {
+    use std::io::Read;
+    let mut seen = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    while let Ok(count) = stream.read(&mut chunk) {
+        if count == 0 {
+            return;
+        }
+        seen.extend_from_slice(&chunk[..count]);
+        let text = String::from_utf8_lossy(&seen);
+        if let Some(at) = text.find("\r\n\r\n") {
+            let length: usize = text[..at]
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())?
+                })
+                .unwrap_or(0);
+            if seen.len() >= at + 4 + length {
+                return;
+            }
+        }
+    }
+}
+
+/// A canceled call closes its request's connection, so a model server with one slot (a local llama.cpp) stops working
+/// on it, and gives the endpoint's slot back then, not when the server would have answered: the next call on an endpoint
+/// of one slot goes out at once.
+#[test]
+fn a_canceled_call_frees_its_slot_for_the_next_call() {
+    use std::io::Write;
+    // an installed sender has no streaming and no abort; the fixtures' test installs one under this lock
+    let _turn = moqui_core::user::session::cookie_property_lock();
+    outbound::clear_http_sender();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (closed, closes) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // the first request is worked on until its connection closes
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        read_request(&mut stream);
+        let mut buffer = [0_u8; 1024];
+        while std::io::Read::read(&mut stream, &mut buffer).is_ok_and(|count| count > 0) {}
+        let _ = closed.send(());
+        // the second is answered
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        read_request(&mut stream);
+        let body = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let mut target = target("slot-free", ProtocolId::ChatCompletions, &url);
+    target.endpoint.max_concurrent = Some(1);
+
+    let mut options = fast(CallSource::Test);
+    options.idle = Some(Duration::from_secs(30));
+    options.max_attempts = 1;
+    let cancel = options.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        cancel.cancel();
+    });
+    let started = Instant::now();
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(reply.finish, Finish::Canceled);
+    closes
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the canceled request's connection was closed");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+
+    // the slot is free: a call that may wait for one only briefly goes out and is answered
+    let mut options = fast(CallSource::Test);
+    options.max_attempts = 1;
+    options.deadline = Some(Instant::now() + Duration::from_secs(3));
+    let reply = call(&target, &simple_request(), &mut options);
+    assert_eq!(
+        (reply.finish.clone(), reply.text.as_str()),
+        (Finish::Stop, "ok"),
+        "{reply:?}"
+    );
 }
 
 #[test]

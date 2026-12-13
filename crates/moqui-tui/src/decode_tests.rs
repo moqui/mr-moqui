@@ -32,6 +32,10 @@ fn xterm_and_gnome_function_keys() {
 fn kitty_unicode_keys_and_alt() {
     assert_eq!(keys(b"\x1b[13u"), vec![key(Key::Enter)]);
     assert_eq!(keys(b"\x1b[97;3u"), vec![alt(Key::Char('a'))]);
+    // a letter is the character typed: Shift or Caps Lock (65) makes the capital, both the small letter
+    assert_eq!(keys(b"\x1b[98;2u"), vec![key(Key::Char('B'))]);
+    assert_eq!(keys(b"\x1b[98;65u"), vec![key(Key::Char('B'))]);
+    assert_eq!(keys(b"\x1b[98;66u"), vec![key(Key::Char('b'))]);
 }
 
 #[test]

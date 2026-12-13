@@ -1,10 +1,14 @@
 // BasicComms Calls (screen/BasicComms/Calls.xml, Calls/History, Calls/Call and its terminal twin; plans/archive/Comms-Framework.md
 // W1): a user with no party calls john.doe through the Calls transitions the page's call store posts to, john.doe answers
 // and both see the call in History; a user who is not in the call is refused the same post that works for john.doe, through
-// either mount (IronStone's /qapps/Comms when it is installed); the terminal twin shows the call and leaves it; a stored
-// recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for its owner.
-// An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and the terminal twin
-// shows its encryption without Answer.
+// either mount (IronStone's /qapps/Comms when it is installed); a member on hold sees captions off and no Transcript menu
+// (the services the terminal twin reads); the terminal twin, rendered once, shows the call with a kept transcript's
+// notice and the host's Transcript menu (plans/archive/Machine-Learning.md §2.9), answers, saves and stops it, and john leaves; a
+// stored recording (W5) plays for the one who recorded it and is nothing for anyone else; so does a voicemail (V2), for
+// its owner. An end-to-end encrypted call (W8) is answered only with the browser's device, refuses recording, and says
+// it is encrypted in get#Call. The phone APK (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's
+// numbers and pages by beforeDate; silenceUnknown is the user's setting; phoneScreening answers the Blocked list to a
+// device key alone.
 // Run: ./moq test basic-comms --spec BasicCommsCalls
 const root = "component://basic-comms/screen/BasicComms.xml"
 const bossRoot = "component://mr-boss/screen/Comms.xml"
@@ -63,6 +67,7 @@ spec({
         sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
     },
     cleanupSpec() {
+        speechProvider(false)
         sys(() => ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll())
     }
 })
@@ -177,30 +182,125 @@ feature("a user who is not in the call is refused what works for john.doe, throu
     }
 })
 
-feature("the terminal twin shows the call, its captions with Turn on while the policy allows them, a person on hold, and leaves it", {
+/** A speech provider for the captions' policy check only: a loopback endpoint nothing here calls. */
+const SPEECH = "basic-comms-calls-spec-speech"
+function speechProvider(present) {
+    sys(() => {
+        ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: SPEECH}).deleteAll()
+        ec.entity.find("moqui.llm.LlmModel").condition("modelId", SPEECH).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", SPEECH).deleteAll()
+        if (!present || ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
+        for (const [entity, fields] of [
+            ["moqui.llm.LlmEndpoint", {endpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: SPEECH, endpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: SPEECH, reasoningLevel: "none"}]]) {
+            const row = ec.entity.makeValue(entity)
+            row.setFields(fields, true, null, null)
+            row.create()
+        }
+    })
+}
+
+/** A captions service as the signed-in user, as the terminal twin's transitions call it: its out, and its reasonCode. */
+function captionService(verb, parameters) {
+    const out = sys(() => ec.service.sync().name("org.moqui.call.CallCaptionServices." + verb)
+        .parameters(Object.assign({callSessionId: callId}, parameters || {})).call()) || {}
+    ec.message.clearErrors()
+    return out
+}
+
+// Before the terminal twin's render, through the services its view reads (in every build): john puts himself on hold;
+// captions are off and may be turned on (the view's "Turn on captions"); a member's view has no Transcript menu
+// (transcriptAllowed false), and a member asking to keep a transcript is refused.
+feature("a person on hold, captions off with Turn on, and a member's view without the Transcript menu", {
     when() {
         login("john.doe")
         const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
-        const shown = withConf("calls/captions@enabled", "true", () =>
-            sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null)))
-        const text = String(shown.output || "")
-        ec.message.clearErrors()
-        request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
-        const after = request(root, "Calls/callState", {callSessionId: callId}, null).json
-        return {held, text, after}
+        return withConf("calls/captions@enabled", "true", () => ({
+            held,
+            state: captionService("get#CaptionState"),
+            memberKeeps: captionService("start#CallTranscript"),
+        }))
     },
-    then({held, text, after}) {
+    then({held, state, memberKeeps}) {
         held.errors == null && held.call.participants.some(p => p.onHold)
+        state.captions.allowed == true
+        state.captions.on == false
+        state.captions.transcriptAllowed == false
+        state.captions.transcript == null
+        memberKeeps.reasonCode == "notAllowed"
+    }
+})
+
+// The terminal twin rendered once, as the host while a transcript is kept (plans/archive/Machine-Learning.md §2.9): the
+// call, its captions, the person on hold, the transcript's notice with Withdraw consent, and the Transcript menu with
+// Stop keeping and the save dialog (Knowledge or Files, no summary model, the copy outliving the call's). Its
+// transitions: john withdraws and consents again, the host saves to Knowledge and stops keeping. A speech provider is a
+// row of the agent runtime, so this part needs llm.
+feature("the terminal twin shows the call, its captions, a kept transcript's notice and the host's Transcript menu, and a person on hold", {
+    requires: ["llm"],
+    when() {
+        speechProvider(true)
+        return withConf("calls/captions@enabled", "true", () => {
+            const tui = (name, parameters) => request(root, "Calls/CallTui/" + name, Object.assign({callSessionId: callId}, parameters || {}), "post")
+            const consent = () => sys(() => {
+                const johnLeg = Array.from(ec.entity.find("moqui.call.CallLeg").condition({callSessionId: callId, statusId: "ClsAnswered"}).list())
+                    .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === john())
+                return johnLeg ? ec.entity.find("moqui.call.CallTranscriptConsent").condition({callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
+            })
+            ec.user.internalLoginUser("basic.comms.caller")
+            tui("startTranscript")
+            const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
+            const text = String(shown.output || "")
+            ec.message.clearErrors()
+            login("john.doe")
+            tui("withdrawTranscript")
+            const withdrawn = consent()
+            tui("ackTranscript")
+            const again = consent()
+            ec.user.internalLoginUser("basic.comms.caller")
+            const callerId = ec.user.userId
+            tui("saveTranscript", {target: "knowledge", pageName: "Spec call transcript", summary: "false"})
+            const page = sys(() => ec.entity.find("moqui.resource.wiki.WikiPage").condition({wikiSpaceId: "NOTES_" + callerId}).list())
+            tui("stopTranscript")
+            const stopped = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).one())
+            return {text, withdrawn, again, page: Array.from(page).map((p) => String(p.pagePath || "")), stopped}
+        })
+    },
+    then({text, withdrawn, again, page, stopped}) {
         text.includes("On hold")
         text.includes("not live in the terminal")
         text.includes("Calls basic.comms.caller")
-        text.includes("Captions are off")
-        text.includes("Turn on captions")
+        text.includes("Captions are on")
+        text.includes("Turn off captions")
+        text.includes("The hosts of this call keep a transcript of it (Calls basic.comms.caller turned it on).")
+        text.includes("Withdraw consent")
+        text.includes("Stop keeping the transcript")
+        !text.includes("Keep a transcript")
+        text.includes("Save the transcript")
+        text.includes("A page in Knowledge")
+        text.includes("A Markdown file in your Files")
+        text.includes("No model is set up to summarize.")
+        text.includes("it stays when the call's transcript expires")
+        withdrawn.withdrawnDate != null
+        again.withdrawnDate == null
+        page.some(p => p.includes("Spec call transcript"))
+        stopped.transcriptOn == "N"
+    }
+})
+
+feature("john leaves the call through the terminal twin, which ends it", {
+    when() {
+        login("john.doe")
+        request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
+        return {after: request(root, "Calls/callState", {callSessionId: callId}, null).json}
+    },
+    then({after}) {
         after.call.status == "ended"
     }
 })
 
-feature("an end-to-end encrypted call through the transitions: a browser without its device does not answer; the terminal twin shows the encryption and no Answer; Call back from History is encrypted again", {
+feature("an end-to-end encrypted call through the transitions: john's view of it says it is encrypted; a browser without its device does not answer; Call back from History is encrypted again", {
     when() {
         // a device of john.doe's with its keys uploaded (opaque here); the browser names it with RTCRtpScriptTransform
         const johnId = john()
@@ -216,9 +316,8 @@ feature("an end-to-end encrypted call through the transitions: a browser without
         const started = post(root, "startCall", {calleeUserIdList: johnId, video: "true", requireE2ee: "true"})
         const encryptedId = started.json.callSessionId
         login("john.doe")
-        const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: encryptedId}, null))
-        const text = String(shown.output || "")
-        ec.message.clearErrors()
+        // the call as john's views read it (get#Call): the terminal twin's encrypted state is its render's, checked once above
+        const view = request(root, "Calls/callState", {callSessionId: encryptedId}, null).json
         const plainly = post(root, "answerCall", {callSessionId: encryptedId})
         const answered = post(root, "answerCall", {callSessionId: encryptedId, cryptoDeviceId: "BCCSPECDEV", scriptTransform: "true"})
         const recording = post(root, "startRecording", {callSessionId: encryptedId})
@@ -235,16 +334,17 @@ feature("an end-to-end encrypted call through the transitions: a browser without
         const calledBack = sys(() => Array.from(ec.entity.find("moqui.call.CallSession").condition("startedByUserId", johnId)
             .condition("startedDate", ">=", new Date(before)).orderBy("-startedDate").limit(1).list())[0])
         if (calledBack) post(root, "endCall", {callSessionId: calledBack.callSessionId})
-        return {started, text, plainly, answered, recording, row, calledBack}
+        return {started, view, plainly, answered, recording, row, calledBack}
     },
-    then({started, text, plainly, answered, recording, row, calledBack}) {
+    then({started, view, plainly, answered, recording, row, calledBack}) {
         row.e2ee == true
         calledBack.callSessionId != encryptedId
         calledBack.encryptionMode == "e2ee-sframe"
         started.json.call.e2ee == true
         started.json.call.encryptionMode == "e2ee-sframe"
-        text.includes("End-to-end encrypted")
-        text.includes("answer it in a browser")
+        view.call.e2ee == true
+        view.call.encryptionMode == "e2ee-sframe"
+        view.call.status != "ended"
         plainly.json.reasonCode == "unsupportedClient"
         answered.json.errors == null
         answered.json.call.e2ee == true
@@ -441,5 +541,191 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
         skip || !mine.contactList.some((c) => c.sourceId == "gallery.callContextFailing")
         skip || stranger.reasonCode == "notFound"
         skip || JSON.stringify(stranger.contactList) == "[]"
+    }
+})
+
+// The phone APK's one call log (plans/archive/Comms-Messaging2.md §3): find#Calls gives a phone call's numbers (its phone legs',
+// not a forward's) in otherNumberList, so the phone meets a provider call with the same number's SIM calls, and pages by
+// time with beforeDate (only rows logged earlier).
+feature("find#Calls has a phone call's numbers in otherNumberList and pages by beforeDate", {
+    when() {
+        const me = john()
+        // two calls of john's at a time no other call of his has
+        const at = Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 1e9)
+        const ids = ["BCC_PHONE_NEW", "BCC_PHONE_OLD"]
+        const make = (entity, fields) => {
+            const value = ec.entity.makeValue(entity)
+            value.setFields(fields, true, null, null)
+            value.create()
+        }
+        const clean = () => {
+            for (const entity of [
+                "moqui.call.CallUserLog",
+                "moqui.call.CallLeg",
+                "moqui.call.CallParticipant",
+                "moqui.call.CallSession"
+            ]) {
+                ec.entity.find(entity).condition("callSessionId", "in", ids).deleteAll()
+            }
+        }
+        sys(() => {
+            clean()
+            ids.forEach((id, index) => {
+                const when = new Date(at - index * 1000)
+                make("moqui.call.CallSession", {
+                    callSessionId: id,
+                    kindEnumId: "CskPhone",
+                    statusId: "CssEnded",
+                    startedDate: when
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_ME",
+                    callSessionId: id,
+                    identityKindEnumId: "CikLocal",
+                    userId: me,
+                    roleEnumId: "CprMember"
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_PH",
+                    callSessionId: id,
+                    identityKindEnumId: "CikPhone",
+                    displayName: "Ana",
+                    roleEnumId: "CprMember"
+                })
+                make("moqui.call.CallParticipant", {
+                    callParticipantId: id + "_FW",
+                    callSessionId: id,
+                    identityKindEnumId: "CikPhone",
+                    displayName: "Fwd",
+                    roleEnumId: "CprForward"
+                })
+                make("moqui.call.CallLeg", {
+                    callLegId: id + "_L1",
+                    callSessionId: id,
+                    callParticipantId: id + "_PH",
+                    legTypeEnumId: "CltPstn",
+                    phoneNumber: "+18015550142",
+                    offeredDate: when,
+                    statusId: "ClsLeft"
+                })
+                make("moqui.call.CallLeg", {
+                    callLegId: id + "_L2",
+                    callSessionId: id,
+                    callParticipantId: id + "_FW",
+                    legTypeEnumId: "CltPstn",
+                    phoneNumber: "+18015550177",
+                    offeredDate: when,
+                    statusId: "ClsCanceled"
+                })
+                make("moqui.call.CallUserLog", {
+                    callSessionId: id,
+                    userId: me,
+                    roleEnumId: "CurCaller",
+                    outcomeEnumId: "CuoPlaced",
+                    logDate: when,
+                    durationSeconds: 30
+                })
+            })
+        })
+        ec.user.internalLoginUser("john.doe")
+        // through the Dialer's dialRecents, as the phone's Recents ask it
+        const page = beforeDate =>
+            request(root, "Calls/Dialer/dialRecents", {beforeDate: String(beforeDate), pageSize: "1"}, "get").json
+        const first = page(at + 1)
+        const next = page(at)
+        sys(clean)
+        return {first: first.callList || [], next: next.callList || []}
+    },
+    then({first, next}) {
+        first.length == 1
+        first[0].callSessionId == "BCC_PHONE_NEW"
+        JSON.stringify(first[0].otherNumberList) == '["+18015550142"]'
+        first[0].otherNames.includes("Ana")
+        next.length == 1
+        next[0].callSessionId == "BCC_PHONE_OLD"
+    }
+})
+
+const LOGIN_KEY = "moqui.security.UserLoginKey"
+// a key of john's as the REST login's createLoginKey with deviceName makes it: the key, and the hash that is stored
+function deviceKey(deviceName) {
+    ec.user.logoutLocal()
+    ec.user.internalLoginUser("john.doe")
+    const hashes = () =>
+        sys(() =>
+            ec.entity
+                .find(LOGIN_KEY)
+                .condition("userId", john())
+                .list()
+                .map(row => row.loginKey)
+        )
+    const before = hashes()
+    const key = ec.user.getLoginKey()
+    const hash = hashes().find(found => !before.includes(found))
+    sys(() => {
+        const row = ec.entity.find(LOGIN_KEY).condition("loginKey", hash).one()
+        row.deviceName = deviceName
+        row.update()
+    })
+    return {key, hash}
+}
+// a /qapps post as the phone sends it, signed in by its device key, or by john's internal login alone
+function qapps(transition, key) {
+    ec.user.logoutLocal()
+    ec.user.internalLoginUser("john.doe")
+    if (key && !ec.user.loginUserKey(key)) {
+        ec.message.clearErrors()
+        return {status: 401, json: null}
+    }
+    let test = ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+    if (key) test = test.header("login_key", key)
+    const str = test.render("qapps/" + transition, {}, "post")
+    ec.message.clearErrors()
+    let json = null
+    try {
+        json = JSON.parse(String(str.output || ""))
+    } catch (err) {
+        json = null
+    }
+    return {status: str.status, json}
+}
+
+// The phone's call screening (plans/archive/Comms-Messaging2.md §3): silenceUnknown is the user's own setting, off by default;
+// phoneScreening answers the user's Blocked list and it to the phone app's device key alone.
+feature("silenceUnknown is the user's setting, and phoneScreening answers the Blocked list and it to a device key alone", {
+    when() {
+        const BLOCKED = "+18015550199"
+        ec.user.internalLoginUser("john.doe")
+        const handling = (name, parameters) =>
+            ec.service
+                .sync()
+                .name("org.moqui.call.CallHandlingServices." + name)
+                .parameters(parameters || {})
+                // as the Call handling screen calls them: they act for the current user alone
+                .disableAuthz()
+                .call() || {}
+        const before = handling("get#CallHandling").settings || {}
+        const on = handling("update#CallHandlingSetting", {silenceUnknown: "true"}).settings || {}
+        handling("block#PhoneNumber", {phoneNumber: BLOCKED})
+        const phone = deviceKey("Calls spec phone")
+        const plain = qapps("phoneScreening", null)
+        const keyed = qapps("phoneScreening", phone.key)
+        ec.user.logoutLocal()
+        ec.user.internalLoginUser("john.doe")
+        handling("unblock#PhoneNumber", {phoneNumber: BLOCKED})
+        const off = handling("update#CallHandlingSetting", {silenceUnknown: "false"}).settings || {}
+        ec.message.clearErrors()
+        sys(() => ec.entity.find(LOGIN_KEY).condition("loginKey", phone.hash).deleteAll())
+        return {before, on, off, plain, keyed, blocked: BLOCKED}
+    },
+    then({before, on, off, plain, keyed, blocked}) {
+        before.silenceUnknown == false
+        on.silenceUnknown == true
+        off.silenceUnknown == false
+        plain.status == 403
+        keyed.status == 200
+        keyed.json.silenceUnknown == true
+        keyed.json.blockedList.some(entry => entry.phoneNumber == blocked)
+        keyed.json.blockedList.every(entry => Object.keys(entry).join() == "phoneNumber")
     }
 })

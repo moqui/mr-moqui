@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Web Protection (plans/Edge-Node2.md §4.3): what this server's web protection (the webroot webapp's <web-protection>,
+<!-- Web Protection (plans/archive/Edge-Node2.md §4.3): what this server's web protection (the webroot webapp's <web-protection>,
     in memory per server) is limiting, denying and banning, from org.moqui.admin.OperationServices.get#WebProtection
     (ADMIN_OPERATION_VIEW): the counts, each rule with its hosts and what it refused since the server started, and the
     clients banned now with what banned them. Lift ends every ban of an address on this server and tells the other

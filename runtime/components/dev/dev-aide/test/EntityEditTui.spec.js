@@ -1,4 +1,4 @@
-// The entity modeler's terminal twin (screen/DevAide/Entities/EditTui.xml, plans/archive/design-dev-aide.md D14): Add field by
+// The entity modeler's terminal twin (screen/DevAide/TechnicalDesign/DataModel/EditTui.xml, plans/archive/design-dev-aide.md D14): Add field by
 // kind stages a Picklist's field and relationship in the entity's file and its records in the site's seed file, an
 // attribute edit and a Remove stage theirs, and nothing is written; the twin's one tui render (its own tui texts: the
 // tabs) shows the pending line, the staged field and Remove's question with what uses the field; Save of a throw-away
@@ -47,12 +47,12 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
         const before = ec.resource.getLocationText(entitiesFile, false)
         const twin = dev()
         const picklist = twin.render(
-            "Entities/EditTui/addField",
+            "TechnicalDesign/DataModel/EditTui/addField",
             {artifact: EXAMPLE, fieldKind: "Picklist", fieldWords: "Priority", fieldValues: "High\nLow"},
             "post"
         )
         const described = twin.render(
-            "Entities/EditTui/updateField",
+            "TechnicalDesign/DataModel/EditTui/updateField",
             {artifact: EXAMPLE, fieldName: "exampleName", fieldType: "text-medium", description: "What the example is called"},
             "post"
         )
@@ -74,14 +74,14 @@ feature("edits are staged, not written, and the twin in the terminal shows them 
             .call().files
         const r = twin
             .renderMode("tui")
-            .render("Entities/EditTui", {artifact: EXAMPLE, tab: "fields", confirmRemove: "exampleName"}, null)
-        const removed = dev().render("Entities/EditTui/removeField", {artifact: EXAMPLE, fieldName: "exampleName"}, "post")
+            .render("TechnicalDesign/DataModel/EditTui", {artifact: EXAMPLE, tab: "fields", confirmRemove: "exampleName"}, null)
+        const removed = dev().render("TechnicalDesign/DataModel/EditTui/removeField", {artifact: EXAMPLE, fieldName: "exampleName"}, "post")
         const afterRemove = ec.service
             .sync()
             .name("org.moqui.devaide.WorkspaceServices.get#EditBuffer")
             .parameters({target: EXAMPLE, files: JSON.stringify([{rootId: view.target.rootId, path: view.target.path}])})
             .call().files[0].text
-        dev().render("Entities/EditTui/discardBuffer", {artifact: EXAMPLE}, "post")
+        dev().render("TechnicalDesign/DataModel/EditTui/discardBuffer", {artifact: EXAMPLE}, "post")
         return {
             before,
             picklist,
@@ -142,7 +142,7 @@ feature("a seed record's Edit, Add row and Remove are staged in the site's seed 
         const twin = dev()
         // the type is record 0, the enumeration record 1
         const edited = twin.render(
-            "Entities/EditTui/setSeedValue",
+            "TechnicalDesign/DataModel/EditTui/setSeedValue",
             {
                 artifact: EXAMPLE,
                 seedPath: "1",
@@ -154,12 +154,12 @@ feature("a seed record's Edit, Add row and Remove are staged in the site's seed 
             "post"
         )
         const stale = twin.render(
-            "Entities/EditTui/setSeedValue",
+            "TechnicalDesign/DataModel/EditTui/setSeedValue",
             {artifact: EXAMPLE, seedPath: "1", seedEntity: "moqui.basic.EnumerationType", seed_description: "Wrong"},
             "post"
         )
         const added = twin.render(
-            "Entities/EditTui/addSeedRecord",
+            "TechnicalDesign/DataModel/EditTui/addSeedRecord",
             {
                 artifact: EXAMPLE,
                 seedEntity: "moqui.basic.Enumeration",
@@ -171,7 +171,7 @@ feature("a seed record's Edit, Add row and Remove are staged in the site's seed 
         )
         const afterAdd = f.staged(EXAMPLE, [seed]).files[0].text
         const removed = twin.render(
-            "Entities/EditTui/removeSeedRecord",
+            "TechnicalDesign/DataModel/EditTui/removeSeedRecord",
             {artifact: EXAMPLE, seedPath: "0", seedEntity: "moqui.basic.EnumerationType"},
             "post"
         )
@@ -245,7 +245,7 @@ feature("Save writes a throw-away root's seed file and loads its records after i
             })
             .call()
         f.guard(EXAMPLE, ROOT)
-        const saved = dev().render("Entities/EditTui/saveBuffer", {artifact: EXAMPLE}, "post")
+        const saved = dev().render("TechnicalDesign/DataModel/EditTui/saveBuffer", {artifact: EXAMPLE}, "post")
         const loaded = ec.entity.find("moqui.basic.Enumeration").condition("enumId", "SpecGuidedOne").disableAuthz().one()
         return {saved, text: f.read(ROOT, "data/GuidedSeed.xml"), loaded, pending: stagedFiles()}
     },
@@ -261,15 +261,15 @@ feature("Save writes a throw-away root's seed file and loads its records after i
 feature("a table change is planned for the full tier and runs only with the table's name typed back", {
     when() {
         const twin = dev()
-        twin.render("Entities/EditTui/planDdl", {artifact: EXAMPLE, ddlAction: "drop-column", columnName: "old_column"}, "post")
+        twin.render("TechnicalDesign/DataModel/EditTui/planDdl", {artifact: EXAMPLE, ddlAction: "drop-column", columnName: "old_column"}, "post")
         const plan = JSON.parse(ec.web.sessionAttributes["DevAideGuided.ddl.moqui.example.Example"] || "{}")
         const refused = twin.render(
-            "Entities/EditTui/runDdl",
+            "TechnicalDesign/DataModel/EditTui/runDdl",
             {artifact: EXAMPLE, ddlAction: "drop-column", columnName: "old_column", confirmTable: "wrong"},
             "post"
         )
         const left = JSON.parse(ec.web.sessionAttributes["DevAideGuided.ddl.moqui.example.Example"] || "null")
-        twin.render("Entities/EditTui/cancelDdl", {artifact: EXAMPLE}, "post")
+        twin.render("TechnicalDesign/DataModel/EditTui/cancelDdl", {artifact: EXAMPLE}, "post")
         return {plan, refused, left, cancelled: ec.web.sessionAttributes["DevAideGuided.ddl.moqui.example.Example"]}
     },
     then({plan, refused, left, cancelled}) {

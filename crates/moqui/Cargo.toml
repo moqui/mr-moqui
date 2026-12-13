@@ -20,12 +20,18 @@ maximal = ["moqui-host/maximal"]
 inbound-smtp = ["moqui-host/inbound-smtp"]
 # Calls (crates/moqui-rtc), in Enterprise, Maximal and Debug.
 rtc = ["moqui-host/rtc"]
-# Local speech to text (not built yet; off in every package).
-speech-local = ["moqui-host/speech-local"]
+# The built-in machine learning engine, in Enterprise, Maximal and Debug: run in the helper process moqui-ml-helper
+# (crates/moqui-ml-helper, plans/archive/ML-Helper.md H1), so this binary links no candle or Burn; the GPU builds are
+# the helper's (its cuda and burn-vulkan features, docs/Build-Test.md).
+ml = ["moqui-host/ml"]
+# The Assist presenter (plans/archive/Assist-Presenter.md), in Enterprise and Maximal.
+presenter = ["moqui-host/presenter"]
 # Phone calls (crates/moqui-sip), in Enterprise, Maximal and Debug.
 sip = ["moqui-host/sip"]
 # Business messaging channels (crates/moqui-channels: SMS on Telnyx), in Enterprise and Maximal.
 channels = ["moqui-host/channels"]
+# The iMessage adapter (BlueBubbles Server on the user's Mac), in Maximal only.
+imessage = ["moqui-host/imessage"]
 # XMPP for local users (crates/moqui-xmpp), in Enterprise, Maximal and Debug.
 xmpp = ["moqui-host/xmpp"]
 # The edge link (plans/archive/Edge-Node.md), in Enterprise and Maximal.
@@ -57,6 +63,11 @@ example = { workspace = true, optional = true }
 # The global allocator (src/main.rs). tikv-jemallocator does not build for MSVC, which keeps the system's.
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true }
+# On Linux (glibc) jemalloc's background threads purge freed memory while the process is idle, so the resident size
+# falls back after a large import (about 8 s where it otherwise stayed high until the allocator was busy again).
+# Not on macOS or musl, where jemalloc has no background threads.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+tikv-jemallocator = { workspace = true, features = ["background_threads"] }
 
 [lints]
 workspace = true

@@ -29,10 +29,33 @@ file in the app's config directory, which the tray's node and client items write
 process.
 
 - **The sidecar binary:** `MOQUI_DESKTOP_MOQUI`; in a development run `target/release/moqui`, else
-  `target/debug/moqui` (`./moq build`); in a bundle, `moqui` beside the app's executable (`bundle.externalBin`).
+  `target/debug/moqui` (`./moq build`); in a bundle, `moqui` beside the app's executable (`bundle.externalBin`), which
+  the .deb installs as `/usr/bin/moqui`.
 - **Start:** `MOQUI_RUNTIME` and the listen properties as `-D` arguments; started at its `Listening on` line once
   `/health` answers ready. Its output goes to the app's log. It runs in a process group of its own, so a ctrl-c to the
   app's group reaches only the app.
+- **Seal:** the app opens the node's seal in both modes (`src/node/unlock.rs`, `moqui_host::parent_seal`). A production
+  node's first start makes a passphrase seal with a passphrase the app generates and keeps in the OS wallet (Keychain,
+  Credential Manager, Secret Service; a development run only with `MOQUI_DESKTOP_KEY_STORE=os`), and the splash page
+  shows the recovery shares once, until the person says they are saved; they open the node where the wallet no longer
+  holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
+  that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for the
+  passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. Opened by
+  its recovery shares, the seal gets a new passphrase at once (`rekey`, authorized by those shares), from the wallet or
+  chosen, so the shares are not asked for again. A dev node's seal is the dev seal, which opens by itself; when the
+  Developer tools go off, the production start replaces it as at a first run (`rekey` off the dev seal: a new root key,
+  the recovery shares shown once), unless the wallet already keeps a production passphrase for this node, when the
+  person is asked first, since the seal file may have been swapped. The sidecar gets the answers over its stdin, a
+  Unix socket (`moqui --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names,
+  starts as a plain server, which needs a seal that opens with no operator.
+- **A Windows sidecar and the seal:** the app has no channel to a Windows sidecar's seal: Rust's standard library makes
+  no `socketpair` there, and the protocol (`moqui_host::parent_seal`, length-prefixed JSON frames) would need a named
+  pipe the app creates for the child, with an ACL of the user's own (not built). Such a sidecar runs as the `moqui`
+  binary's server does on a host with no Unix socket: a production node with a passphrase seal, or none yet, does not
+  start, and the splash page shows why ("is opened by an operator on the server's operator socket", or "a production
+  server starts only with its seal, and this host has no operator socket to make one"). Run the node in process there
+  (the default; the tray's node item switches back), which the app opens as on the other systems, or give the runtime a
+  seal of an automatic method that needs no operator (`seal@method` `kms` or `transit`, Run-Deploy, Sealed start).
 - **Stop:** the app holds the node's stdin open, and the node runs with `moqui_stop_on_stdin_close=true`
   (`crates/moqui-host/src/http.rs`), so closing it, or the app ending however it ends, stops the node gracefully.
   Then SIGTERM after 30 seconds, then a kill after 10 more.
@@ -118,6 +141,9 @@ device key the host keeps. The full description is [docs/ui/Desktop-Client.md](.
 - **Device mode:** `personal`, `shared` or `choose` from `<client-conf>` (below), kept with the account
   (`moqui_client::modes`): a shared account's data and entry are deleted on sign-out or revocation, a personal one's
   kept until it is removed.
+- **Mesh radio:** an account's own MeshCore radio on USB or the local network (the account menu's Mesh radio,
+  `client_mesh`; the `mesh` feature, in the default build), its path to the server when IP cannot reach it
+  (`moqui_client::mesh`, [Desktop-Client](../../docs/ui/Desktop-Client.md#the-mesh-radio)).
 - **Store and offline:** one SQLite store per account (`moqui_client::stores`); the comms transitions' answers and rows
   kept and answered offline, marked `X-Moqui-Offline` (`moqui_client::offline`); the chat pushes folded in
   (`moqui_client::sync::push`); the mirror reads ahead when the shell's socket opens (`moqui_client::sync::mirror`).
@@ -132,6 +158,11 @@ device key the host keeps. The full description is [docs/ui/Desktop-Client.md](.
   screens only, with its device memory keys in the OS key store (`keystore.rs`); a window's session locks when it closes
   and, on macOS, when the screen locks or the computer sleeps (`client/screen_lock.rs`)
   ([Vaults](../../docs/security/Vaults.md#the-desktop-and-mobile-apps)).
+- **Speech:** dictation and reading aloud on this computer with no node (the `speech` feature, in the default build;
+  `moqui_client_tauri::speech`): the framework's model scripts staged with the shell (`shell-assets/ml/`), the models
+  in the node's own store (`runtime/models/`, shared with the node's mode), downloaded from the account menu's Speech on this computer, the engine shut
+  down at Quit; the shell's `moqui.speech` uses it first, then the server's gateway, then the browser's where the server
+  allows it ([Desktop-Client](../../docs/ui/Desktop-Client.md#speech-on-this-computer)).
 - **Crypto and calls:** the shell owns the account's chat crypto device and its calls; an app window makes no device
   (`elsewhere`) and opens encrypted rooms and calls in the shell (`open_in_shell`).
 
@@ -148,6 +179,76 @@ The defaults, in `MoquiDefaultConf.xml`:
 
 The attributes are in `mr-moqui-conf.xsd` and
 [Desktop-Client](../../docs/ui/Desktop-Client.md#device-modes-and-client-conf).
+
+## The app's tools
+
+`src/tools/` ([Autofill-Tools](../../plans/archive/Autofill-Tools.md)): the app's own pages and commands beside the pages it
+shows, never a server's page.
+
+- **The host's vault session** (`tools/host.rs`, §3.5): `moqui_client::vault::host` run for the page label `host`, so it
+  locks as a page's session does. In the client mode it is the current account's; in the node modes the app is a
+  client of its own node (D9): the quick viewer signs in once (`/rest/login` with `createLoginKey`, a key named in the
+  user's device list) and the key is kept in the key store under `node-vault/` of the app's config directory; the
+  vault REST is reached in process (`InProcess::request`) or on the sidecar's loopback port. A key the node no longer
+  takes is forgotten. The node modes' sessions lock on the computer's lock and sleep as the client's do.
+- **The quick viewer** (`tools/viewer.rs`, `splash/viewer.html`, §3.7): the tray's "Quick access…" or the global key
+  (`CmdOrCtrl+Alt+Shift+V` by default; the app's keys are chosen in the chrome's settings, `tools/keys.rs`) shows a small
+  window, with the sign-ins for the web tab in front's site first, on top of the other applications: sign in (node
+  modes), unlock with the vault key's passphrase, device memory or a vault's own password, then search the open
+  personal vaults' items, copy a username, password or code (the host copies; the clipboard is cleared after 30
+  seconds if it still holds it), show a password while Show is held, and open an item in the vault screen. Its
+  window is kept out of screen captures, closes after a minute with no input, and only its page in its webview may call
+  its `viewer_*` commands.
+- **The call controls** (`tools/call.rs`, `splash/call.html`, §3.9): the main window's page tells the host its call
+  (`call_state`) and microphone (`call_status`), from WebrootCall.js through `moquiDesktop.callState`/`callStatus`.
+  While a call is live and the main window is not focused, a mini window on top shows the call, the microphone and
+  Leave; the global call key (`CmdOrCtrl+Alt+Shift+M`) mutes, or with push-to-talk talks while held. The host asks the
+  page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
+  `call_mini_*` commands.
+
+## Web tabs
+
+`src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
+pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
+`browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
+IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
+`*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
+or incognito for a private tab) and its new windows tabs. The runtime's hooks (`web_hooks`, `browser/site.rs`) give the
+chrome a tab's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘T, ⌘W), the find's count, its permission requests with
+their origin (camera, microphone and location asked in the chrome, answered once, for the site or blocked, kept in the
+profile's `permissions.json`; anything else refused) and a server's HTTP authentication (the vault's sign-ins for that
+origin, or typed). An account's tabs close when it signs out. On macOS the render processes are the
+helper apps, whose executable is `cef-helper/`, the bundler's helper with the patch's renderer half (no `window.ipc` in
+a tab), which the bundle step builds in place of the bundler's (`scripts/cef-helper-cargo.sh`, SEC-CLI-132). The layout (`browser::layout`)
+covers the app's webview under the tab in front, never hides it, or shows it as a 400 px column (the shell hears
+`moqui-browse` and opens its tray). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
+stays_on`) open in a tab unless the setting says the system browser. History, bookmarks and the settings are JSON
+under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off
+(`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
+tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
+
+The fill (`browser/fill.rs`, §3.6) is the host's, over the tab's DevTools: the frame tree and origins from
+`Page.getFrameTree`, the fields found and focused in an isolated world (`FIND_SCRIPT`) of each frame of the page's site,
+the values typed by `Input.insertText` after the frame and its document are read again; the picker is the chrome's,
+the matches the host session's (`host_matches`), a site added by `host_add_uri`, a shared vault's use recorded by
+`host_record_use`. A details or card form's fields are found by their autocomplete tokens and filled from an identity,
+a contact or a card (`token_value`, a `<select>` by its option); a form's sign-in is saved (`save_sign_in`) and a new
+password generated (`generate`). An operational vault's item is listed by its clear columns and revealed at the
+pick (`host_reveal`); a card's fields are read in a frame of another site through its own target (both sites named);
+a one-time-code field is offered the codes of the user's recent texts (`moqui/fill/codes`). The vault is the tab's
+passkey provider (`browser/passkey.rs`, §3.13): a script in the page's main world wraps `navigator.credentials` and
+asks by a DevTools binding; the origin is Chromium's, the relying party checked, the pick the chrome's, the key the
+vault module's. Keeping a page (`browser/capture.rs`, §3.10): the selection's or the page's HTML read in an isolated world of the top
+document, made markdown in the host (`moqui_lib::html_md`, the article picked), sent with the account's key to
+`/rest/s1/moqui/wiki/capture` (`capture#WikiPage`, the host transport's `send_rest`) with the images the tab loaded, to
+today's note, a page changed last or found (`capture/recent`, `capture/search`) or a new page; a screenshot or a PDF to
+Files (`moqui/files/capture`); the page as quick create's context by `moqui-page-context`, to Assist by
+`moqui-assist-context`, and shared to a chat room through the Comms app's Chat (`shareText`).
+
+The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop dev` (node in process,
+`MOQUI_DESKTOP_DEVTOOLS_PORT=9333`) against its own site (`acceptance/site/`, two origins); run it alone.
+`.taurignore` keeps `acceptance/` out of the dev watch, so a walk's edit does not restart the app under it, and
+`cef-helper/`, which the bundle step of each launch builds.
 
 ## OS integration
 
@@ -166,7 +267,12 @@ The attributes are in `mr-moqui-conf.xsd` and
   the window opens the attach wizard (`/qapps/system/EdgeNode/Pair`) once, kept by a marker file; the wizard can be
   left.
 - **macOS:** `Info.plist` has the microphone and camera prompts, and `entitlements.plist` the entitlements calls need
-  under the hardened runtime.
+  under the hardened runtime. The app asks macOS for the camera and microphone from its own process before a page has
+  them (the runtime patch's `media_access.rs`). macOS charges a process's devices to the app responsible for it: a dev
+  run that a terminal or another app's shell starts gets that app's answer (silently refused where it has the
+  microphone off), so for the camera and microphone launch the dev bundle by itself:
+  `open -n --env MOQUI_DESKTOP_NODE=client target/debug/bundle/macos/MR-Moqui.app` (its own prompt, once per build,
+  the dev bundle being signed ad hoc).
 
 ## Backups, restore and sleep
 
@@ -189,10 +295,15 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
   database's dump is refused), and starts it again. A sealed dump is opened with the key from the store, or a key file
   the user picks when that is not the key it was sealed to, checked before anything stops; the key goes to `moqui
   load-save --identity -` on its stdin.
+- **The seal of `save-db` and `load-save`:** they run with the node's purpose, and on Linux and macOS with
+  `--parent-seal`, so the app opens the seal from the wallet, or the passphrase typed at this run's start, never with a
+  prompt; the restore's key follows on the same socket. A node in process on Windows restores in the app's process,
+  whose seal is open.
 - **Sleep:** `src/wake.rs` compares the wall clock with the monotonic one; after a sleep it asks the node's `/health`
   again and logs the answer. A nightly backup missed in a sleep runs once soon after the wake.
 
-The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog).
+The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog), one of which the `.deb` depends on
+(`tauri.conf.json`).
 
 ## Signing and updates
 

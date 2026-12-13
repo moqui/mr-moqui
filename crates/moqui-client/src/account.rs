@@ -14,7 +14,9 @@
 
 //! The accounts of this device: a server and a user on it, each with its own device key (kept apart, in
 //! [`crate::keys`]). The list and the current account are `accounts.json` in a directory the host gives, so they
-//! survive a restart; the keys never go in it.
+//! survive a restart; the keys never go in it. Each account also keeps what its LAN path needs
+//! (plans/archive/Chat-Mesh.md §4.8, [`crate::lan`]): the pin of its server's key and the local addresses to try when
+//! the server's name cannot be reached; and its own mesh radio, when it has one (§4.7, [`crate::mesh`]).
 
 use std::path::{Path, PathBuf};
 
@@ -25,7 +27,7 @@ use sha2::{Digest, Sha256};
 use crate::conf::DeviceMode;
 
 /// One server and one user signed in on it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     /// Stable for the server and username ([`account_id`]): the key store's name and the page's storage scope.
@@ -50,6 +52,98 @@ pub struct Account {
         deserialize_with = "device_mode_of"
     )]
     pub device_mode: Option<DeviceMode>,
+    /// The SHA-256 of each key the server presents on a local address (hex), learned from its client config over the
+    /// public name, the last first, up to eight (the nodes behind one name may each have their own). Empty until then,
+    /// and an account with none never uses a local address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
+    /// Local addresses the user entered (`host:port`, `host`), for a routed network with no multicast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_addresses: Vec<String>,
+    /// The local addresses the server announced in its client config.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_local: Vec<String>,
+    /// The local addresses that answered with the pinned key, the last first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_local: Vec<String>,
+    /// The account's own mesh radio, its path to the server when IP cannot reach it (plans/archive/Chat-Mesh.md §4.7,
+    /// [`crate::mesh`]); none when the user set none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<RadioSetting>,
+}
+
+/// How the app reaches the account's mesh radio, and how it uses it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadioSetting {
+    /// `serial` (a USB companion, by its device path) or `tcp` (a Wi-Fi companion on the local network); on a phone
+    /// also `usb` (a USB companion through Android's USB host API) and `ble` (a Bluetooth companion), the host app's
+    /// own links (plans/archive/Chat-Mesh.md §4.7, CM10).
+    pub kind: String,
+    /// The serial device (`/dev/ttyACM0`, `COM5`); for `usb` the device's vendor and product ids (`6790:29987`), for
+    /// `ble` the radio's Bluetooth address.
+    #[serde(default)]
+    pub path: String,
+    /// A USB or Bluetooth radio's name as the phone found it, for the dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The Wi-Fi companion's host and port (5000 by default).
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_radio_port")]
+    pub port: u16,
+    /// Ask the radio for its waiting messages on a timer while the app runs (plans/archive/Chat-Mesh.md §4.7, decided
+    /// 2026-12-01); off, they are read when the radio says some wait.
+    #[serde(default = "default_true")]
+    pub poll: bool,
+    /// The timer's period, seconds.
+    #[serde(default = "default_poll_seconds")]
+    pub poll_seconds: u32,
+    /// On a phone: the radio is kept, and polled, while the app is in the background, by a foreground service with
+    /// its notification (off by default, plans/archive/Chat-Mesh.md §4.7); off, it is read only while the app is in
+    /// front, and not polled.
+    #[serde(default)]
+    pub background: bool,
+    /// Send this device's position as the radio's own advert position (plans/archive/Chat-Mesh.md §4.11, CM16): public
+    /// to everyone on the mesh who hears it, so off by default. On a phone the position is its location share's while
+    /// it sends one; on the desktop the one entered below ([`crate::mesh`] `own_position`).
+    #[serde(default)]
+    pub position_out: bool,
+    /// The position entered by hand, millionths of a degree (MeshCore's unit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude_e6: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude_e6: Option<i32>,
+}
+
+impl Default for RadioSetting {
+    fn default() -> Self {
+        RadioSetting {
+            kind: "tcp".to_string(),
+            path: String::new(),
+            name: String::new(),
+            host: String::new(),
+            port: default_radio_port(),
+            poll: true,
+            poll_seconds: default_poll_seconds(),
+            background: false,
+            position_out: false,
+            latitude_e6: None,
+            longitude_e6: None,
+        }
+    }
+}
+
+fn default_poll_seconds() -> u32 {
+    30
+}
+
+fn default_radio_port() -> u16 {
+    5000
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// What `accounts.json` holds.
@@ -116,12 +210,26 @@ impl Accounts {
     }
 
     /// Add the account with its device mode, or replace the one with its id. A replaced account keeps a mode that
-    /// keeps more ([`kept_mode`]): a personal account signed in again as shared stays personal.
+    /// keeps more ([`kept_mode`]): a personal account signed in again as shared stays personal. It keeps its LAN path
+    /// (the pins, the addresses entered, announced and remembered) where the new one has none.
     pub fn put(&mut self, mut account: Account) {
         account.device_mode = account.device_mode.filter(|mode| *mode != DeviceMode::Choose);
         match self.stored.accounts.iter_mut().find(|kept| kept.id == account.id) {
             Some(kept) => {
                 account.device_mode = kept_mode(kept.device_mode, account.device_mode);
+                for (new, old) in [
+                    (&mut account.pins, &mut kept.pins),
+                    (&mut account.local_addresses, &mut kept.local_addresses),
+                    (&mut account.server_local, &mut kept.server_local),
+                    (&mut account.remembered_local, &mut kept.remembered_local),
+                ] {
+                    if new.is_empty() {
+                        *new = std::mem::take(old);
+                    }
+                }
+                if account.radio.is_none() {
+                    account.radio = kept.radio.take();
+                }
                 *kept = account;
             }
             None => self.stored.accounts.push(account),
@@ -140,6 +248,44 @@ impl Accounts {
         let changed = next != kept.device_mode;
         kept.device_mode = next;
         changed
+    }
+
+    /// Set the local addresses the user entered for `id` (blank ones dropped, each once); false when there is no such
+    /// account.
+    pub fn set_local_addresses(&mut self, id: &str, addresses: &[String]) -> bool {
+        let Some(kept) = self.stored.accounts.iter_mut().find(|kept| kept.id == id) else {
+            return false;
+        };
+        let mut entered: Vec<String> = Vec::new();
+        for address in addresses
+            .iter()
+            .map(|address| address.trim())
+            .filter(|address| !address.is_empty())
+        {
+            if !entered.iter().any(|known| known == address) {
+                entered.push(address.to_string());
+            }
+        }
+        kept.local_addresses = entered;
+        true
+    }
+
+    /// Set the account's mesh radio (none: no radio); false when there is no such account.
+    pub fn set_radio(&mut self, id: &str, radio: Option<RadioSetting>) -> bool {
+        let Some(kept) = self.stored.accounts.iter_mut().find(|kept| kept.id == id) else {
+            return false;
+        };
+        kept.radio = radio;
+        true
+    }
+
+    /// The accounts on the server `base`, to change.
+    pub(crate) fn on_server(&mut self, base: &str) -> impl Iterator<Item = &mut Account> {
+        let base = base.to_string();
+        self.stored
+            .accounts
+            .iter_mut()
+            .filter(move |account| account.server == base)
     }
 
     /// Remove the account; when it was current, no account is.

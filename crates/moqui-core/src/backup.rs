@@ -502,7 +502,7 @@ fn rescue_one(items: &[Item], delete: &mut HashSet<String>, name: &str, seen: &m
 }
 
 fn period_key(stamp: Timestamp, zone: &TimeZone, period: Period) -> (i16, i16) {
-    let date = stamp.to_zoned(zone.clone()).date();
+    let date = stamp.to_zoned_datetime(zone.clone()).date();
     match period {
         Period::Week => {
             let week = date.iso_week_date();
@@ -514,7 +514,7 @@ fn period_key(stamp: Timestamp, zone: &TimeZone, period: Period) -> (i16, i16) {
 }
 
 fn format_stamp(stamp: Timestamp) -> String {
-    let zoned = stamp.to_zoned(TimeZone::UTC);
+    let zoned = stamp.to_zoned_datetime(TimeZone::UTC);
     let date = zoned.date();
     let time = zoned.time();
     format!(
@@ -541,7 +541,12 @@ fn parse_stamp(text: &str) -> Option<Timestamp> {
     let second: i8 = text.get(13..15)?.parse().ok()?;
     let date = Date::new(year, month, day).ok()?;
     let time = Time::new(hour, minute, second, 0).ok()?;
-    Some(date.to_datetime(time).to_zoned(TimeZone::UTC).ok()?.timestamp())
+    Some(
+        date.to_datetime(time)
+            .to_zoned_datetime(TimeZone::UTC)
+            .ok()?
+            .timestamp(),
+    )
 }
 
 #[cfg(test)]

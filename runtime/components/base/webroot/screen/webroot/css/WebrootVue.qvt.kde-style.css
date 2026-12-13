@@ -1,0 +1,33 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The KDE style theme (KDE_STYLE_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css
+   in that theme only: the look of a Breeze desktop app. The light grey window, white surfaces with 3px corners, 2px controls, flat
+   buttons with a thin border and the blue on hover, and a solid blue selection with white text. Its Breeze scheme's colors and Noto
+   Sans come with the theme; the shapes are here, from the tokens. */
+body.m-theme-kde-style {
+    --m-card-radius:3px; --m-btn-radius:2px; --m-field-radius:2px;
+    --m-card-border:1px solid var(--m-border);
+    --m-card-shadow:0 1px 2px rgba(0,0,0,.12);
+    --m-header-border:1px solid var(--m-border);
+    --m-selection-bg:var(--q-primary); --m-selection-fg:#ffffff;
+    --m-drawer-current-bg:var(--q-primary); --m-drawer-current-fg:#ffffff;
+    --m-drawer-path-bg:color-mix(in srgb, var(--q-primary) 10%, transparent);
+    --m-kde-control-bg:color-mix(in srgb, var(--m-text) 4%, var(--m-panel-bg)); }
+body.m-theme-kde-style:where(.body--dark) { --m-card-shadow:0 1px 2px rgba(0,0,0,.5); }
+
+body.m-theme-kde-style:not(.m-radius-square):not(.m-radius-round) :is(.q-menu, .q-table__card, .q-date, .q-time, .m-record-header,
+    .m-board-card, .m-board-col, .m-rich-text-box) { border-radius:3px; }
+body.m-theme-kde-style:not(.m-radius-square):not(.m-radius-round) .q-chip { border-radius:2px; }
+body.m-theme-kde-style .q-header .q-btn { border:0; }
+body.m-theme-kde-style .q-header .q-btn:hover { background:color-mix(in srgb, var(--q-primary) 18%, transparent); }
+/* a flat button on the page has the grey face and thin border of a Breeze push button, and the blue's tint on hover */
+body.m-theme-kde-style :is(.q-page-container, .q-dialog) .q-btn--flat:not(.m-link):not(.q-btn--round) {
+    background:var(--m-kde-control-bg); border:1px solid var(--m-border); }
+body.m-theme-kde-style :is(.q-page-container, .q-dialog) .q-btn--flat:not(.m-link):not(.q-btn--round):hover {
+    background:color-mix(in srgb, var(--q-primary) 12%, var(--m-panel-bg)); border-color:var(--q-primary); }
+/* the selection is the solid blue with white text (rows and the menu are the tokens) */
+body.m-theme-kde-style :is(.q-page-container, .q-dialog, .q-menu) .q-item:is(.q-item--active, .q-router-link--active),
+body.m-theme-kde-style .q-tree__node--selected > .q-tree__node-header,
+body.m-theme-kde-style .m-board-card--selected { background:var(--m-selection-bg); color:var(--m-selection-fg); }
+body.m-theme-kde-style .m-drawer > .q-item.m-drawer-current { box-shadow:none; }
+body.m-theme-kde-style :focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }

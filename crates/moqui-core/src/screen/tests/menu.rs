@@ -690,7 +690,8 @@ fn a_suite_from_a_screen_extend_lays_out_the_apps_of_its_component() {
 }
 
 /// An app's menu item shows the app's own image: the image of its default subscreen,
-/// which the walk reaches but the path does not name, does not replace it.
+/// which the walk reaches but the path does not name, does not replace it. Its title is localized, so a `##` key
+/// shows its words.
 #[test]
 fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let dir = std::env::temp_dir().join(format!("moqui-menu-image-{}", std::process::id()));
@@ -710,7 +711,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
         r#"<screen require-authentication="false">
             <subscreens default-item="List">
                 <subscreens-item name="List" menu-include="false" location="{dir}/Root/Apps/List.xml"/>
-                <subscreens-item name="App" menu-title="App" location="{dir}/Root/Apps/App.xml"/>
+                <subscreens-item name="App" menu-title="App##Apps" location="{dir}/Root/Apps/App.xml"/>
             </subscreens>
             <widgets><subscreens-active/></widgets>
         </screen>"#,
@@ -721,7 +722,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     );
     write(
         "Root/Apps/List.xml",
-        r#"<screen require-authentication="false"><widgets><render-mode><text type="html"><![CDATA[<#list sri.getMenuItems("/Apps") as item>[${item.name}:${item.image}:${item.imageType}]</#list><#list sri.getMenuItems("/Apps", true) as item>[all:${item.name}]</#list>]]></text></render-mode></widgets></screen>"#,
+        r#"<screen require-authentication="false"><widgets><render-mode><text type="html"><![CDATA[<#list sri.getMenuItems("/Apps") as item>[${item.name}:${item.title}:${item.image}:${item.imageType}]</#list><#list sri.getMenuItems("/Apps", true) as item>[all:${item.name}]</#list>]]></text></render-mode></widgets></screen>"#,
     );
     write(
         "Root/Apps/App.xml",
@@ -741,7 +742,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let response = serve_at(&world.factory, request("GET", "/Apps/List"), &root);
     let body = response.body_text();
     assert_eq!(response.status, 200, "{body}");
-    assert!(body.contains("[App:fa fa-cogs:icon]"), "{body}");
+    assert!(body.contains("[App:App:fa fa-cogs:icon]"), "{body}");
     assert!(body.contains("[all:List]") && !body.contains("[List:"), "{body}");
     assert!(!body.contains("[all:Restricted]"), "{body}");
     // A standalone request renders only its last screen, but a built URL resolves with `lastStandalone` 0,
@@ -751,7 +752,7 @@ fn menu_items_take_the_image_of_the_named_screen_not_its_default_subscreen() {
     let response = serve_at(&world.factory, standalone, &root);
     let body = response.body_text();
     assert_eq!(response.status, 200, "{body}");
-    assert!(body.contains("[App:fa fa-cogs:icon]"), "{body}");
+    assert!(body.contains("[App:App:fa fa-cogs:icon]"), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -800,6 +801,37 @@ fn menu_data_takes_the_image_of_a_default_subscreen_at_an_apps_root() {
     assert_eq!(status, 200, "{menu}");
     assert_eq!(menu[1]["name"], "Plain");
     assert_eq!(menu[1]["image"], "sym_o_hub", "{menu}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A path that ends in a transition that answers no screen (a download, a plain redirect) says so, for the shell to leave
+/// it to the browser, and is not run; a transition that goes to a screen, and a screen, do not.
+#[test]
+fn menu_data_says_when_a_path_leaves_the_screens() {
+    let (dir, root) = tree("leaves");
+    std::fs::write(
+        dir.join("Root/App/Open.xml"),
+        r#"<screen require-authentication="true" default-menu-title="Open">
+            <transition name="download" read-only="true"><actions><script>throw new Error('run')</script></actions>
+                <default-response type="none"/></transition>
+            <transition name="record" read-only="true"><actions><set field="to" value="/x"/></actions>
+                <default-response url="${to}" url-type="plain"/></transition>
+            <transition name="other" read-only="true"><actions><set field="to" value="x"/></actions>
+                <default-response url="../Needs"/></transition>
+            <widgets><label text="open"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let world = World::open("");
+    world.user("plain", None);
+    let leaves = |path: &str| {
+        let (status, menu) = get_menu(&world, &root, Some("plain"), path);
+        assert_eq!(status, 200, "{path} {menu}");
+        menu.as_array().unwrap().last().unwrap().get("leavesScreen").cloned()
+    };
+    assert_eq!(leaves("/menuData/App/Open/download"), Some(serde_json::json!(true)));
+    assert_eq!(leaves("/menuData/App/Open/record"), Some(serde_json::json!(true)));
+    assert_eq!(leaves("/menuData/App/Open/other"), None);
+    assert_eq!(leaves("/menuData/App/Open"), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1061,5 +1093,129 @@ fn a_screen_condition_leaves_the_screen_out_where_it_is_not_offered() {
         !direct.contains("Elsewhere page") && !direct.contains("Elsewhere actions ran"),
         "{direct}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A screen on the path has the group of its own entry among its parent's subscreens, so the drawer, which draws that
+/// path entry in its entry's place, keeps it in the run of its group: the item's menu-group over the target's
+/// default-menu-group, for the path's screens and the last one alike; a screen in no group has no group.
+#[test]
+fn a_screen_on_the_path_keeps_the_group_of_its_menu_entry() {
+    let dir = std::env::temp_dir().join(format!("moqui-menu-group-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/App/Section")).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text.replace("{dir}", &base)).unwrap();
+    write("Root.xml", ROOT);
+    write(
+        "Root/App.xml",
+        r#"<screen require-authentication="false" default-menu-title="The App">
+            <subscreens default-item="Plain">
+                <subscreens-item name="Section" menu-title="Section" menu-group="Work" location="{dir}/Root/App/Section.xml"/>
+                <subscreens-item name="Plain" menu-title="Plain" location="{dir}/Root/App/Plain.xml"/>
+            </subscreens>
+            <widgets><subscreens-active/></widgets>
+        </screen>"#,
+    );
+    write(
+        "Root/App/Section.xml",
+        r#"<screen require-authentication="false" default-menu-title="Section" default-menu-group="Other">
+            <subscreens default-item="Leaf">
+                <subscreens-item name="Leaf" menu-title="Leaf" location="{dir}/Root/App/Section/Leaf.xml"/>
+            </subscreens>
+            <widgets><subscreens-active/></widgets>
+        </screen>"#,
+    );
+    write(
+        "Root/App/Section/Leaf.xml",
+        r#"<screen require-authentication="false" default-menu-group="Leaves"><widgets/></screen>"#,
+    );
+    write(
+        "Root/App/Plain.xml",
+        r#"<screen require-authentication="false"><widgets/></screen>"#,
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    world.user("plain", None);
+    let sibling = |entry: &serde_json::Value, name: &str| -> serde_json::Value {
+        entry["subscreens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == name)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let (status, menu) = get_menu(&world, &root, Some("plain"), "/menuData/App/Section/Leaf");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(sibling(&menu[0], "Section")["group"], "Work", "{menu}");
+    assert_eq!(menu[1]["name"], "Section", "{menu}");
+    assert_eq!(menu[1]["group"], "Work", "{menu}");
+    assert_eq!(sibling(&menu[1], "Leaf")["group"], "Leaves", "{menu}");
+    assert_eq!(menu[2]["name"], "Leaf", "{menu}");
+    assert_eq!(menu[2]["group"], "Leaves", "{menu}");
+
+    let (status, menu) = get_menu(&world, &root, Some("plain"), "/menuData/App/Plain");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(menu[1]["name"], "Plain", "{menu}");
+    assert!(menu[1].get("group").is_none(), "{menu}");
+    assert!(sibling(&menu[0], "Plain").get("group").is_none(), "{menu}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A screen's help documents are in the menu data at its own level, each with the path of the screen whose `screenDoc`
+/// sends it, so the shell's help on a subscreen (a detail screen's tab) also lists the documents of the screens above.
+#[test]
+fn menu_data_lists_the_documents_of_each_level_with_the_path_that_sends_them() {
+    use moqui_lib::object::Value;
+    let (dir, root) = tree("docs");
+    let world = World::open("");
+    world.user("admin", Some("ADMIN"));
+    let doc = |screen: &str, title: &str, file: &str, text: &str| {
+        std::fs::write(dir.join(file), text).unwrap();
+        let mut row = world.facade.make_value("moqui.screen.ScreenDocument").unwrap();
+        row.set(
+            "screenLocation",
+            Value::string(dir.join(screen).to_string_lossy().into_owned()),
+        );
+        row.set("docIndex", Value::I64(100));
+        row.set("docTitle", Value::string(title));
+        row.set(
+            "docLocation",
+            Value::string(dir.join(file).to_string_lossy().into_owned()),
+        );
+        row.create(&world.facade).unwrap();
+    };
+    doc("Root/App.xml", "App guide", "AppGuide.html", "<h2>The app</h2>");
+    doc(
+        "Root/App/Open.xml",
+        "Open help",
+        "OpenHelp.html",
+        "<h2>The open screen</h2>",
+    );
+
+    let (status, menu) = get_menu(&world, &root, Some("admin"), "/menuData/App/Open");
+    assert_eq!(status, 200, "{menu}");
+    assert_eq!(
+        menu[0]["screenDocList"],
+        serde_json::json!([{"title": "App guide", "index": 100, "path": "/App"}]),
+        "{menu}"
+    );
+    let last = menu.as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last["screenDocList"],
+        serde_json::json!([{"title": "Open help", "index": 100, "path": "/App/Open"}]),
+        "{menu}"
+    );
+    // each path's screenDoc sends its own screen's document
+    let send = |path: &str| {
+        let mut get = request("GET", path);
+        get.query.push(("docIndex".to_string(), "100".to_string()));
+        get.set_header("authorization", basic("admin"));
+        serve_at(&world.factory, get, &root).body_text()
+    };
+    assert!(send("/App/screenDoc").contains("The app"));
+    assert!(send("/App/Open/screenDoc").contains("The open screen"));
     let _ = std::fs::remove_dir_all(&dir);
 }

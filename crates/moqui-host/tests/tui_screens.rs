@@ -625,7 +625,7 @@ fn render_gallery(link: &HostLink) {
 /// Its Changed column is when the seed template was loaded, which may be a day before today, so it is `<stamp>`.
 /// [`list_order_holds_in_any_collation`] fails when a row of that type would sort differently in the two.
 fn snapshot_gallery(link: &HostLink) {
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let stamps: Vec<(String, String)> = vec![
         (today.strftime("%Y-%m-%d").to_string(), "<today>".to_string()),
         (today.strftime("%a %b %-d").to_string(), "<today>".to_string()),

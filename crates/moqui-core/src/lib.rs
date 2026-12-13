@@ -41,10 +41,10 @@ pub mod print;
 pub mod resource;
 pub mod screen;
 pub mod script;
-/// The sealed start: the root key, seal.json and its unseal methods (plans/Sealed-Secrets.md §3.3).
+/// The sealed start: the root key, seal.json and its unseal methods (plans/archive/Sealed-Secrets.md §3.3).
 pub mod seal;
 pub mod search;
-/// Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12).
+/// Security events for alerts outside the server (plans/archive/Sealed-Secrets.md §3.12).
 pub mod secret_log;
 pub mod security_events;
 pub mod service;

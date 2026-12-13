@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use super::Cron;
 
@@ -20,7 +20,7 @@ fn cron(text: &str) -> Cron {
     Cron::parse(text).unwrap_or_else(|err| panic!("{text}: {err}"))
 }
 
-fn at(text: &str) -> Zoned {
+fn at(text: &str) -> ZonedDateTime {
     text.parse().unwrap()
 }
 

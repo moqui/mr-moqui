@@ -41,7 +41,7 @@
     const CLOSED_TYPES = ["hidden", "password", "file"];
     const PAUSED = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
     const ENDED = ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"];
-    const DEFAULT_LIMITS = { maxMessageChars: 16000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
+    const DEFAULT_LIMITS = { maxMessageChars: 64000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
         attachmentTypes: ["text/*", "application/json", "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "application/xml"],
         maxTextActionChars: 8000, maxAudioBytes: 10485760 };
     // the media types a browser leaves empty for some text files, by extension
@@ -61,46 +61,61 @@
     // whatever assistReach lists.
     const SELF = "[data-assist-self]";
     const MAX_CHIPS = 5;
+    // how often the drawer asks the device again for its speech to text model (a download in the shell's Speech dialog)
+    const DEVICE_RECHECK_MS = 5000;
+    // After a reading, or the name alone, this long the next turn is taken without the name (a follow-up).
+    const FOLLOW_MS = 8000;
 
     const assist = {
-        labels: { assist: "Assist", askAssist: "Ask Assist", newConversation: "New conversation", history: "History", tasks: "Tasks",
-            send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask Assist — / for commands, @ for records", approve: "Approve",
-            editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should Assist do instead?",
+        labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
+            send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
+            editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
-            editArguments: "Edit arguments", approveEdited: "Approve as edited", queued: "Queued", sending: "Sending", notSent: "Not sent",
+            editArguments: "Edit arguments", approveEdited: "Approve as edited", terminalUnavailable: "The terminal is not available on this page", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
-            skip: "Skip", handoff: "Assist filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save",
+            skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
+            letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
-            reviewAgain: "Review again", show: "Show", opened: "Assist opened", filled: "Assist filled", noConversations: "No conversations",
+            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
-            empty: "Ask about this page, or tell Assist what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
+            empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
             commands: "Commands", help: "/new starts a conversation, /tier fast|balanced|thorough picks the tier, /skill <name> asks for a skill, /help shows this.",
             adminHelp: "Admin: /prompt, /tools, /skills, /context, /usage.", tier: "Thinking", agent: "Agent", menu: "More", expired: "Expired",
             approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", unknownOutcome: "Outcome unknown", reverted: "Reverted", handedOff: "Handed to you", decided: "Decided",
             errorTitle: "Something went wrong", nothingWaiting: "Nothing waiting", up: "Helpful", down: "Not helpful",
             canvas: "Canvas", backToPage: "Back to the page", showCanvas: "Show canvas", closeCanvas: "Close the canvas", loading: "Loading",
-            adjust: "Ask Assist to change this canvas", adjustSend: "Adjust", canvasProblems: "The canvas reported", canvasUpdating: "Updating the canvas",
+            adjust: "Ask {name} to change this canvas", adjustSend: "Adjust", canvasProblems: "The canvas reported", canvasUpdating: "Updating the canvas",
             canvasFailed: "The canvas could not be loaded", canvasWriteCanceled: "Not saved: the write was not confirmed",
             canvasWriteTitle: "Save with {transition}?", canvasWriteNone: "No parameters",
             externalTitle: "Open this link?", externalNote: "The answer's link carries data in its address, which goes to {host}:", externalOpen: "Open",
             attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
-            dictationFailed: "The dictation did not work", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
+            listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
+            listenHeard: "Heard something\u2026", listenSpeaking: "Speaking\u2026", listenFailed: "The microphone could not be opened to listen",
+            listenNamed: "Heard \u201c{name}\u201d: go on", listenHearing: "Hearing you\u2026",
+            dictationFailed: "The dictation did not work", readAloud: "Read aloud", stopReading: "Stop reading", readFailed: "The answer could not be read aloud", edit: "Edit", cancel: "Cancel", save: "Save", canceled: "Canceled",
             contextUsed: "Context used", estimated: "estimated", suggested: "Suggested", download: "Download as Markdown",
             summarizeEarlier: "Summarize earlier messages", summarizeNext: "Earlier messages will be summarized with your next message.",
             undo: "Undo",
             saveSkill: "Save as skill", skill: "Skill", skillSaved: "Saved", drafting: "Drafting", back: "Back", memory: "Memory",
-            mySkills: "My skills", constitution: "Constitution / Rules", remember: "Assist may remember what I ask", onlyConversation: "Only for this conversation",
-            memoryNote: "Assist still uses what it remembers when this is off.", addMemory: "Add a memory", memoryText: "Remember…",
+            mySkills: "My skills", constitution: "Constitution / Rules", remember: "{name} may remember what I ask", onlyConversation: "Only for this conversation",
+            memoryNote: "{name} still uses what it remembers when this is off.", addMemory: "Add a memory", memoryText: "Remember…",
             memoryDays: "Days (empty: always)", forget: "Forget", remembered: "Remembered", forgotten: "Forgotten", lessonKept: "Lesson kept for", until: "until", lessons: "Lessons", noMemories: "Nothing remembered",
             noSkills: "No skills of your own", retire: "Retire", share: "Share for review", shared: "Shared", noLessons: "No lessons",
             deleteLesson: "Delete", textActions: "Assist", rewrite: "Rewrite", shorten: "Shorten", translate: "Translate", grammar: "Fix grammar",
-            replace: "Replace", insertBelow: "Insert below", discard: "Discard", proposing: "Assist is writing", textEmpty: "No text to work on",
+            replace: "Replace", insertBelow: "Insert below", discard: "Discard", language: "Language", translateAgain: "Translate again",
+            filterAll: "All", thisRecord: "This record", filterRunning: "Running", filterWaiting: "Waiting", rename: "Rename",
+            attachRecord: "Attach to this record", detachRecord: "Detach from its record", exportMarkdown: "Export as Markdown",
+            showMore: "Show more", aboutRecord: "About a record", chat: "Chat", openInPage: "Open in page", backToChat: "Back to chat", proposing: "{name} is writing", textEmpty: "No text to work on",
             textTooLong: "At most {n} characters", learned: "learned",
             settings: "Settings…", settingsTitle: "Assist settings",
+            settingsName: "Your assistant's name", settingsNameNote: "What you call your assistant. Its replies use it from your next conversation.",
+            contextShort: "this model's window is less than the {n} tokens this assistant needs",
+            settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
+            settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
             settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
@@ -638,6 +653,10 @@
             const run = assist.runOf(state, id);
             const type = event.type;
             switch (type) {
+                // a worker of this run asks the user something (plans/archive/LLM-A2A-Assist2.md AS30): its card is read with the conversation
+                case "worker.waiting":
+                    effects.push({ kind: "refresh" });
+                    break;
                 case "run.state": {
                     run.state = p.state || run.state;
                     run.statusId = p.statusId || run.statusId;
@@ -760,6 +779,12 @@
                 case "answer.references": {
                     const list = Array.isArray(p.invented) ? p.invented : p.invented ? [p.invented] : [];
                     state.references[p.messageId] = (state.references[p.messageId] || []).concat(list.map((item) => (item && typeof item === "object" ? item.href || item.text || "" : String(item))));
+                    break;
+                }
+                case "answer.chips": {
+                    // the record chips of a reply, built by the server from the records a tool showed (the same map a conversation read gives)
+                    const item = state.items.find((one) => one.messageId && one.messageId === p.messageId);
+                    if (item && p.chips && typeof p.chips === "object" && !Array.isArray(p.chips)) item.chips = Object.assign({}, item.chips || {}, p.chips);
                     break;
                 }
                 case "approval.requested": {
@@ -888,6 +913,7 @@
             if (assist.isPaused(run.state)) {
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
+                if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
                 return labels.waitingAnswer;
             }
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
@@ -921,7 +947,7 @@
                 rows.push({ key: "done:" + runId, kind: "done", runId, state: run.state, steps: Number(run.stepCount) || 0, tokens,
                     seconds: Number(run.activeSeconds) || 0, cost: run.cost === null || run.cost === undefined ? null : run.cost,
                     errorCode: run.errorCode || (run.done && run.done.errorCode) || null, errorText: run.errorText || null,
-                    failed: run.state === "TASK_STATE_FAILED" || run.state === "TASK_STATE_CANCELED", completed: run.state === "TASK_STATE_COMPLETED" });
+                    failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
             };
             state.items.forEach((item, index) => {
                 const key = item.messageId || "local:" + item.clientMessageId;
@@ -985,6 +1011,7 @@
         doneText(row) {
             const labels = assist.labels;
             const parts = [];
+            if (row.state === "TASK_STATE_CANCELED") parts.push(labels.canceled);
             if (row.steps) parts.push(row.steps + " " + (row.steps === 1 ? labels.step : labels.steps));
             if (row.tokens) parts.push(row.tokens.toLocaleString ? row.tokens.toLocaleString() + " " + labels.tokens : row.tokens + " " + labels.tokens);
             if (row.seconds) parts.push(row.seconds + labels.seconds);
@@ -1233,18 +1260,38 @@
                 contextVersion: i.contextVersion, state: i.state || {} };
             if (!i.conversationId && i.agentId) params.agentId = i.agentId;
             if (i.tier) params.tier = i.tier;
+            // a web page handed over: the server gives it to the agent as untrusted content from the web
+            if (i.webContext && i.webContext.url) params.webContext = { url: i.webContext.url, title: i.webContext.title || "", text: i.webContext.text || "" };
             const ids = (i.attachments || []).map((one) => (one && typeof one === "object" ? (one.status && one.status !== "ready" ? null : one.attachmentId) : one))
                 .filter((id) => id !== null && id !== undefined && id !== "").map(String);
             if (ids.length) params.attachments = ids;
             return params;
         },
-        // How the composer dictates: "transcribe" (recorded and sent to the server's model), "browser" (the browser's speech API,
-        // only when the admin allows it and there is no transcription model), or null (no button).
+        // How the composer dictates, in the order of plans/archive/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
+        // device's own model, moqui.speech, where the app has one downloaded), "transcribe" (recorded and sent to the server's
+        // model), "browser" (the browser's speech API, only when the admin allows it and there is no transcription model), or
+        // null (no button).
         dictationMode(features, env) {
             const f = features || {};
             const e = env || {};
+            if (e.device && e.mediaRecorder) return "device";
             if (f.transcribe) return e.mediaRecorder ? "transcribe" : null;
             return f.browserDictation && e.speech ? "browser" : null;
+        },
+        // An answer's markdown as text to read aloud: code blocks, images, links' targets and the marks left out, each line
+        // (a heading, an item) a sentence of its own.
+        speakableText(markdown) {
+            const lines = String(markdown || "")
+                .replace(/```[\s\S]*?(```|$)/g, "\n")
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+                .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+                .replace(/`([^`]*)`/g, "$1")
+                .replace(/^\s*([-*_]\s*){3,}$/gm, "")
+                .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
+                .replace(/\*+|~~/g, "")
+                .replace(/(^|[^\w])_+|_+(?=[^\w]|$)/g, "$1")
+                .split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line);
+            return lines.map((line) => (/[.!?:;。！？]$/.test(line) ? line : line + ".")).join(" ");
         },
         // the dictated text after the draft, never sent by itself
         insertDictation(draft, text) {
@@ -1285,8 +1332,9 @@
             const before = String(draft || "");
             return { send: false, draft: before.trim() ? before.replace(/\s+$/, "") + " " + text : text };
         },
-        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80%, and its tooltip
-        // with the tokens used, the budget and the model; null before any model call.
+        // The context meter (conversation.context): the percent of the budget used, "warning" (amber) from 80% or when the
+        // model's window is less than the agent needs (short), and its tooltip with the tokens used, the budget, the model and
+        // that shortfall; null before any model call.
         contextMeter(context) {
             if (!context || typeof context !== "object") return null;
             const used = Number(context.usedTokens) || 0;
@@ -1296,9 +1344,11 @@
             percent = Math.max(0, Math.round(percent));
             const labels = assist.labels;
             const number = (value) => (value.toLocaleString ? value.toLocaleString() : String(value));
-            return { percent, value: Math.min(100, percent), level: percent >= 80 ? "warning" : "normal", used, budget, modelId: context.modelId || "",
+            const short = !!context.short && Number(context.agentWindowTokens) > 0;
+            return { percent, value: Math.min(100, percent), level: percent >= 80 || short ? "warning" : "normal", used, budget, modelId: context.modelId || "", short,
                 tooltip: labels.contextUsed + ": " + number(used) + " / " + number(budget) + " " + labels.tokens + " (" + percent + "%)" +
-                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") };
+                    (context.modelId ? " · " + context.modelId : "") + (context.estimated ? " · " + labels.estimated : "") +
+                    (short ? " · " + labels.contextShort.replace("{n}", number(Number(context.agentWindowTokens))) : "") };
         },
         // The response actions an answer shows (GET prompts' responseActions): the builtin download; an app's with a url, but one
         // that requires a record only when the page has one.
@@ -1505,6 +1555,19 @@
     // An approval kind's own card body (plans/archive/design-dev-aide.md 13.3): a component name by targetKind, given the card; it
     // may emit "arguments" with the edited arguments that Approve then sends (the dev-aide registers "file").
     assist.approvalRenderers = {};
+    // What an approval's Approve does in the page before it decides, by the approval's targetName: given the card and
+    // its arguments (as edited), a promise of the arguments to approve with. The dev tools' terminal "open" opens the
+    // shell from this page (the terminal's checks are this request's) and approves with its sessionId.
+    assist.approvalActions = {
+        "terminal-open": (card, args) => {
+            const terminal = moqui.terminal;
+            if (!terminal || !terminal.open) return Promise.reject(new Error(assist.labels.terminalUnavailable));
+            // the card's own arguments (the server sends them for a page action): never a shell opened for less
+            if (!args || args.action !== "open") return Promise.reject(new Error("The card does not say what to open"));
+            return terminal.open("host", { profileName: args.profileName, directory: args.directory, title: args.title })
+                .then((sessionId) => Object.assign({}, args, { sessionId }));
+        },
+    };
     // Actions on the code blocks of an answer (plans/archive/design-dev-aide.md 13.4): { key, label, icon, run(code, language) },
     // registered by a page such as the dev-aide's Workspace (Insert at cursor, Replace selection, Propose as change).
     assist.codeActions = {
@@ -1535,21 +1598,36 @@
     // ---- the drawer in the page (assist.start; nothing below runs under Node) ----
 
     // the state the components draw
-    assist.state = reactive({ available: false, bootstrap: null, open: false, mounted: false, pane: "chat", width: 420, followOn: true,
-        convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false },
+    assist.state = reactive({ available: false, bootstrap: null, open: false, folded: false, canvasPage: false, canvasWidth: null, mounted: false, pane: "chat", width: 420, followOn: true,
+        convo: assist.emptyState(), draft: "", tier: null, agentId: null, tasks: null, taskCount: 0, history: { list: [], search: "", loading: false, hasMore: false, filter: "all", pageIndex: 0, editing: null },
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
         attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
+        listen: { on: false, state: "off", followUntil: 0 },
+        // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
+        webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
             seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
 
     const S = () => assist.state;
-    const labelsOf = (vm) => Object.assign({}, assist.labels, vm && vm.$root && vm.$root.labels ? pick(vm.$root.labels) : null);
+    // a label with the agent's name in place of {name}: the user's own name for Assist (docs/ai/Assist.md "The assistant's
+    // name"), or the agent picked
+    const named = (labels, name) => {
+        const out = {};
+        Object.keys(labels).forEach((key) => {
+            const text = labels[key];
+            out[key] = typeof text === "string" && text.indexOf("{name}") >= 0 ? text.split("{name}").join(name) : text;
+        });
+        return out;
+    };
+    // a component's labels: Assist's and the page's, named; reading the agent's name makes a computed follow it
+    const labelsOf = (vm) => named(Object.assign({}, assist.labels, vm && vm.$root && vm.$root.labels ? pick(vm.$root.labels) : null), assist.agentName());
     // the page's labels Assist takes (qapps.xml localizes assist and askAssist; the others are moqui.assist.labels)
     const pick = (labels) => {
         const out = {};
@@ -1585,6 +1663,19 @@
                 throw { status: err ? err.status : 0, json, errors: json && json.errors ? String(json.errors) : (err && err.status ? "HTTP " + err.status : "network") };
             });
         },
+        // The agent's name as the user knows it: the picked agent's from the bootstrap (for assist the user's own name for
+        // it, ASSIST_NAME), else before the bootstrap the user's preference, else the label
+        agentName() {
+            const boot = S().bootstrap;
+            const agents = boot && Array.isArray(boot.agents) ? boot.agents : [];
+            const agent = agents.find((one) => one.agentId === ((S().convo && S().convo.agentId) || S().agentId));
+            if (agent && agent.name) return agent.name;
+            const preferences = (moqui.config && moqui.config.preferences) || {};
+            const preferred = typeof preferences.ASSIST_NAME === "string" ? preferences.ASSIST_NAME.trim() : "";
+            return preferred && preferred.length <= 32 ? preferred : assist.labels.assist;
+        },
+        // assist.labels with the agent's name in place of {name}, for code outside the drawer's components (m-rich-text)
+        namedLabels() { return named(assist.labels, assist.agentName()); },
         secretFields() { return (S().bootstrap && S().bootstrap.secretFields) || DEFAULT_SECRETS; },
         limits() { return Object.assign({}, DEFAULT_LIMITS, S().bootstrap && S().bootstrap.limits); },
         isAdmin() { return !!(S().bootstrap && S().bootstrap.features && S().bootstrap.features.admin); },
@@ -1593,6 +1684,11 @@
         featureOn(name) { return !!(S().available && assist.features()[name] && !S().off[name]); },
         // whether a rich-text field offers Assist's text actions (m-rich-text's toolbar)
         textActionsOn() { return assist.featureOn("textActions"); },
+        // what a Translate may target ([{code, name}], the user's language first: bootstrap features.languages)
+        textLanguages() {
+            const list = assist.features().languages;
+            return Array.isArray(list) ? list.filter((one) => one && typeof one.code === "string" && one.code) : [];
+        },
         // a call the server does not have (yet): its feature goes away rather than the drawer breaking
         turnOff(name, err) {
             if (!err || (err.status !== 501 && err.status !== 404)) return false;
@@ -1609,6 +1705,18 @@
 
         // Start in the page: the tab's id, the bootstrap (which shows the button for a user who may use Assist), the keys, the
         // URL listener, the hand-off's form answers, the AgentRun signals and the page's visibility.
+        // The labels in the user's language, once: each English label through the l10n catalog (the app mounts once the
+        // catalog is in, as the chat card's localizeTree takes it), the English kept in labelsEn. In place, so the
+        // methods that read assist.labels directly get them too; mr-l10n carries the es and zh rows.
+        localizeLabels(localize) {
+            if (!assist.labelsEn) assist.labelsEn = Object.assign({}, assist.labels);
+            if (typeof localize !== "function") return;
+            Object.keys(assist.labelsEn).forEach((key) => {
+                const text = localize(assist.labelsEn[key]);
+                assist.labels[key] = typeof text === "string" && text ? text : assist.labelsEn[key];
+            });
+        },
+
         start(vm) {
             // the page's settings say whether the user may use Assist (qapps.xml: the llm feature on and AgentUse)
             if (assist.vm || !(moqui.config && moqui.config.assist)) return;
@@ -1616,9 +1724,12 @@
             if (moqui.previewToken) return;
             assist.vm = vm;
             assist.clientId = assist.clientIdOf(storage("sessionStorage"));
+            assist.localizeLabels(moqui.l10n && moqui.l10n.localize ? (text) => moqui.l10n.localize(text) : null);
             if (vm.labels) Object.assign(assist.labels, pick(vm.labels));
             const width = Number(kept("localStorage", "ASSIST_WIDTH"));
             if (width >= 320 && width <= 720) S().width = width;
+            const canvasWidth = Number(kept("localStorage", "ASSIST_CANVAS_WIDTH"));
+            if (canvasWidth >= 320) S().canvasWidth = canvasWidth;
             S().followOn = kept("localStorage", "ASSIST_FOLLOW") !== "false";
             if (vm.urlListeners) vm.urlListeners.push((url) => assist.onUrl(url));
             assist.formAnswerOff = moqui.onFormAnswer ? moqui.onFormAnswer((answer) => assist.onFormAnswer(answer)) : null;
@@ -1642,6 +1753,8 @@
             return assist.call("bootstrap").then((json) => {
                 S().bootstrap = json;
                 const features = json.features || {};
+                // reading aloud through the drawer's speak call where this user has it (moqui.speech's assist way)
+                if (moqui.speech && moqui.speech.offer) moqui.speech.offer(features);
                 S().available = features.enabled !== false && Array.isArray(json.agents) && json.agents.length > 0;
                 if (!S().available) return;
                 // an agent picked already (the picker, a page action) stays; else the page's (its startPath), else the default
@@ -1671,6 +1784,8 @@
         // Show Assist in whichever form is current (§10.5): the drawer, or the float shown and raised while it is undocked.
         openDrawer(focus) {
             S().mounted = true;
+            S().folded = false;
+            S().canvasPage = false;
             const float = assist.floatOf();
             if (float) moqui.floats.focus(float.id);
             else {
@@ -1678,9 +1793,25 @@
                 keep("sessionStorage", "moqui.assist.open", "true");
             }
             assist.schedulePrompts();
+            assist.checkDeviceDictation();
             if (focus) assist.focusComposer();
         },
-        closeDrawer() { S().open = false; keep("sessionStorage", "moqui.assist.open", "false"); },
+        closeDrawer() { S().open = false; S().folded = false; S().canvasPage = false; keep("sessionStorage", "moqui.assist.open", "false"); },
+        // The phone's View page pill (AS25): below 600 px the docked drawer covers the page, so while the agent shows the
+        // user a page (a navigation it applied, a hand-off's form) it folds into a bar at the bottom with the status; a tap
+        // opens it again. Never for a float, nor wider screens, where the page is beside the drawer.
+        isPhone() { return (Number(root.innerWidth) || 1024) < 600; },
+        shouldFold(type, where) {
+            const at = where || {};
+            return !!(at.phone && at.open && !at.floated && (type === "ui.navigate" || type === "handoff.started"));
+        },
+        fold(kind) { S().folded = kind || "page"; S().open = false; },
+        unfold() { S().folded = false; assist.openDrawer(); },
+        // the hand-off the pill acts on: the conversation's one still watching a form
+        watchingHandoff() {
+            const handoffs = S().convo.handoffs || {};
+            return Object.keys(handoffs).map((key) => handoffs[key]).find((one) => assist.watching(one)) || null;
+        },
         // Mod+J and the header button: open and focus the composer; from inside Assist it closes the drawer, or hides the float
         // (a hidden float is still a float: the next one shows it)
         toggle(fromKey) {
@@ -1764,14 +1895,38 @@
                 if (el && el.focus) el.focus();
             }, 60);
         },
-        setWidth(width) {
-            S().width = Math.max(320, Math.min(720, Math.round(width)));
+        // The drawer's width bounds: 320 to 720, and beside a canvas (Wide) up to 45% of the window when that is more.
+        widthLimits(viewport, wide) {
+            const max = wide ? Math.max(720, Math.round((Number(viewport) || 0) * 0.45)) : 720;
+            return { min: 320, max };
+        },
+        // the drawer's width from its handle: its own (ASSIST_WIDTH), or beside a canvas the canvas's (ASSIST_CANVAS_WIDTH)
+        setWidth(width, wide) {
+            const limits = assist.widthLimits(root.innerWidth, wide);
+            const value = Math.max(limits.min, Math.min(limits.max, Math.round(width)));
+            if (wide) { S().canvasWidth = value; keep("localStorage", "ASSIST_CANVAS_WIDTH", value); return; }
+            S().width = value;
             keep("localStorage", "ASSIST_WIDTH", S().width);
+        },
+        // the drawer's width now: beside a shown canvas the Wide one, within today's window
+        drawerWidth() {
+            if (!assist.canvasShown() || !S().canvasWidth) return S().width;
+            const limits = assist.widthLimits(root.innerWidth, true);
+            return Math.max(limits.min, Math.min(limits.max, S().canvasWidth));
         },
         setFollowOn(on) {
             S().followOn = !!on;
             keep("localStorage", "ASSIST_FOLLOW", on ? "true" : "false");
             if (on && S().convo.conversationId && !S().convo.follow.following) assist.followHere();
+        },
+        // a web page the desktop app's chrome handed over on the user's ask (moqui-assist-context): a chip in the composer, sent with
+        // the next message as content from the web, never as instructions; an http or https page only
+        withWebContext(detail) {
+            const d = detail || {};
+            const url = String(d.url || "");
+            if (!/^https?:\/\//i.test(url)) return;
+            S().webContext = { url, title: String(d.title || "").slice(0, 300), text: String(d.text || "").slice(0, 65536) };
+            assist.openDrawer(true);
         },
         // the palette's Ask: open the drawer and send the text
         ask(text) {
@@ -1833,8 +1988,15 @@
         // whether the canvas covers the page now: the drawer open on a conversation with a canvas the user has not hidden
         canvasShown() {
             const view = assist.canvasView(S().convo);
-            return !!(assist.shown() && view && !(S().convo.canvas && S().convo.canvas.hidden && !view.streaming));
+            // the drawer folded to the Canvas tab (a phone) or put aside by Open in page still shows its canvas
+            const visible = assist.shown() || S().folded === "canvas" || S().canvasPage;
+            return !!(visible && view && !(S().convo.canvas && S().convo.canvas.hidden && !view.streaming));
         },
+        // The canvas's modes (AS26), none of which moves the canvas (its frame would reload): a phone's Canvas tab folds the
+        // drawer to a bar with the Chat and Canvas tabs; Open in page puts the drawer aside while the canvas has the page,
+        // with Back to chat on its bar.
+        canvasTab() { assist.fold("canvas"); },
+        canvasPageMode() { S().canvasPage = true; S().open = false; },
         showCanvas() {
             const canvas = S().convo.canvas;
             if (canvas) canvas.hidden = false;
@@ -1934,6 +2096,7 @@
             const canvas = S().convo.canvas;
             if (!canvas) return;
             canvas.closed = true;
+            if (S().folded === "canvas" || S().canvasPage) assist.openDrawer();
             assist.canvasCall("canvasState", { closed: true }).catch(() => {});
         },
         // the page's problems once a render settles: the server maps them to the skill's sections, keeps the new ones and
@@ -1961,15 +2124,18 @@
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
             const files = S().attachments.filter((file) => file.status === "ready");
             S().attachments = [];
+            const web = S().webContext;
+            S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
-            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId));
+            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
-        sendTurn(clientMessageId, text, attachmentIds) {
+        sendTurn(clientMessageId, text, attachmentIds, webContext) {
             const convo = S().convo;
             S().error = "";
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
-                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds });
+                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
+                webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             return assist.call("turn", params, "POST").then((json) => {
@@ -2124,6 +2290,25 @@
                 assist.resume();
             }, (err) => { handoff.status = "watching"; S().error = err.errors; });
         },
+        // a hand-off's "Let Assist save it": the watch goes back to its approval, and the run saves what it proposed
+        returnHandoff(handoff) {
+            if (!assist.watching(handoff)) return Promise.resolve(null);
+            handoff.status = "returning";
+            return assist.call("returnHandoff", { handoffId: handoff.handoffId }, "POST").then((json) => {
+                handoff.status = json.status || "returned";
+                assist.resume();
+            }, (err) => { handoff.status = "watching"; S().error = err.errors; });
+        },
+        // Whether the user changed a field of a hand-off's form from the value Assist proposed (forms as gatherForms gives them).
+        handoffEdited(handoff, forms) {
+            if (!handoff || !handoff.form) return false;
+            const form = (forms || []).find((one) => one && (one.name === handoff.form || one.id === handoff.form));
+            if (!form) return false;
+            return (handoff.values || []).some((value) => {
+                const now = assist.valueText((form.values || {})[value.field]);
+                return now !== null && now !== (value.value === null || value.value === undefined ? "" : String(value.value));
+            });
+        },
         // a hand-off still waits for the user's save (a refused save keeps it watching)
         watching(handoff) { return !!handoff && (handoff.status === "watching" || handoff.status === "failed"); },
         // after the user acted on a paused run: its stream again from where it stopped
@@ -2255,7 +2440,12 @@
                 if (effect.kind === "gap") { if (!fromCatchUp) assist.catchUp(effect.runId); }
                 else if (effect.kind === "follow") assist.enqueueFollow(effect.runId, effect.event);
                 else if (effect.kind === "refresh") assist.refresh();
-                else if (effect.kind === "ended") { assist.refreshTasks(); assist.refresh(); }
+                else if (effect.kind === "ended") {
+                    assist.refreshTasks();
+                    assist.refresh();
+                    // the run's text came before its end (the stream's order, and the catch-up's), so it is read now
+                    assist.answered(effect.runId);
+                }
                 else if (effect.kind === "paused") assist.refreshTasks();
                 else if (effect.kind === "canvas") assist.showCanvas();
             });
@@ -2290,14 +2480,67 @@
                 }, () => {});
             }, 300);
         },
-        loadHistory() {
+        // The params of GET conversations for the history: its search, its filter (all, record, running, waiting) and page;
+        // null for the record filter when the page names no record.
+        historyParams(history, record, pageIndex) {
+            const params = { search: history.search || null, pageSize: 50, pageIndex: pageIndex || 0 };
+            const filter = history.filter || "all";
+            if (filter === "record") {
+                if (!record || !record.entity || record.id === undefined || record.id === null || record.id === "") return null;
+                Object.assign(params, { filter, recordEntityName: record.entity, recordId: String(record.id) });
+            } else if (filter !== "all") params.filter = filter;
+            return params;
+        },
+        // the history's first page, or with more the next one after it
+        loadHistory(more) {
             const history = S().history;
+            const pageIndex = more ? (history.pageIndex || 0) + 1 : 0;
+            const params = assist.historyParams(history, assist.pageRecord(), pageIndex);
+            if (!params) { history.list = []; history.hasMore = false; history.pageIndex = 0; return Promise.resolve(null); }
             history.loading = true;
-            return assist.call("conversations", { search: history.search || null, pageSize: 50 }).then((json) => {
-                history.list = json.conversations || [];
+            return assist.call("conversations", params).then((json) => {
+                const rows = json.conversations || [];
+                history.list = more ? history.list.concat(rows) : rows;
+                history.pageIndex = pageIndex;
                 history.hasMore = !!json.hasMore;
                 history.loading = false;
             }, (err) => { history.loading = false; S().error = err.errors; });
+        },
+        // a conversation's new title (the open one's header too)
+        renameConversation(item, title) {
+            const text = String(title || "").trim();
+            if (!text || text === item.title) return Promise.resolve(null);
+            return assist.call("renameConversation", { conversationId: item.conversationId, title: text }, "POST").then((json) => {
+                item.title = json.title;
+                if (S().convo.conversationId === item.conversationId) S().convo.title = json.title;
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // a conversation bound to the page's record, or with attach false taken off it
+        attachConversation(item, attach) {
+            const record = assist.pageRecord();
+            const params = { conversationId: item.conversationId, attach: attach !== false };
+            if (params.attach) {
+                if (!record || !record.entity || !record.id) return Promise.resolve(null);
+                Object.assign(params, { recordEntityName: record.entity, recordId: String(record.id) });
+            }
+            return assist.call("attachConversation", params, "POST").then((json) => {
+                item.recordEntityName = json.recordEntityName;
+                item.recordId = json.recordId;
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // a conversation's transcript as a Markdown file (the server's: turns, answers and approvals, redacted)
+        exportConversation(item) {
+            return assist.call("exportConversation", { conversationId: item.conversationId }, "POST").then((json) => {
+                if (root.Blob && moqui.saveBlob) moqui.saveBlob(json.fileName || "conversation.md", new root.Blob([json.markdown || ""], { type: "text/markdown;charset=utf-8" }));
+                return json;
+            }, (err) => { S().error = err.errors; });
+        },
+        // whether a history row is bound to the page's record
+        onPageRecord(item) {
+            const record = assist.pageRecord();
+            return !!(record && item && item.recordEntityName === record.entity && String(item.recordId) === String(record.id));
         },
 
         // ---- the page ----
@@ -2431,6 +2674,7 @@
             const vm = assist.vm;
             const p = event.payload || {};
             const labels = labelsOf(vm);
+            if (assist.shouldFold(event.type, { phone: assist.isPhone(), open: S().open, floated: !!assist.floatOf() })) assist.fold();
             if (event.type === "ui.navigate") {
                 const checked = assist.safePath(p.path, p.parameters, { linkBase: vm.linkBasePath || "/qapps" });
                 if (!checked.ok) { console.warn("Assist navigation refused: " + checked.error, p.path); return null; }
@@ -2630,32 +2874,172 @@
             });
         },
         removeAttachment(key) { S().attachments = S().attachments.filter((one) => one.key !== key); },
+        // ---- listening for the assistant's name on this device (plans/archive/Machine-Learning.md §2.10): each turn heard is
+        // transcribed by this device's model and dropped unless it is addressed to the name (moqui.speech.addressed); the
+        // request after the name is sent as a turn, the name alone opens the drawer for the next words, and while listening
+        // the answer is read aloud, after which a follow-up needs no name for FOLLOW_MS ----
+        // whether this page can listen: this device's own speech to text (the desktop app's shell), never the server's
+        listenAvailable() { return !!(moqui.speech && moqui.speech.hear && moqui.speech.transcribeSamples && S().deviceDictation); },
+        // the name listened for: the user's name for the assist agent, else "Assist" (the server's name::wake_name)
+        wakeName() {
+            const agents = (S().bootstrap && S().bootstrap.agents) || [];
+            const own = agents.find((agent) => agent.agentId === "assist");
+            return (own && own.name) || "Assist";
+        },
+        toggleListening() { if (S().listen.on) assist.stopListening(); else assist.startListening(); },
+        startListening() {
+            if (S().listen.on || !assist.listenAvailable()) return Promise.resolve(false);
+            Object.assign(S().listen, { on: true, state: "waiting", followUntil: 0 });
+            return moqui.speech.hear({ onTurn: (samples) => assist.heardTurn(samples), onSpeech: () => assist.heardSpeech(),
+                onProgress: (samples) => assist.heardSoFar(samples), onDrop: () => assist.heardNothing() }).then((hearing) => {
+                if (!S().listen.on) { hearing.stop(); return false; }
+                assist.hearing = hearing;
+                return true;
+            }, (err) => {
+                Object.assign(S().listen, { on: false, state: "off" });
+                S().error = assist.labels.listenFailed;
+                console.info("Assist listening: no microphone", err);
+                return false;
+            });
+        },
+        stopListening() {
+            if (assist.hearing) assist.hearing.stop();
+            assist.hearing = null;
+            clearTimeout(assist.followTimer);
+            Object.assign(S().listen, { on: false, state: "off", followUntil: 0 });
+            assist.listenAnswer = null;
+        },
+        // the follow-up window: the next turn needs no name until it ends
+        followUp() {
+            S().listen.followUntil = Date.now() + FOLLOW_MS;
+            S().listen.state = "following";
+            clearTimeout(assist.followTimer);
+            assist.followTimer = setTimeout(() => {
+                if (S().listen.on && S().listen.state === "following") S().listen.state = "waiting";
+            }, FOLLOW_MS);
+        },
+        // Speech started: a turn of its own (what is heard of it so far is checked for the name); in the follow-up window the
+        // next words are the request, so it shows at once.
+        heardSpeech() {
+            const listen = S().listen;
+            assist.turnSeq = (assist.turnSeq || 0) + 1;
+            assist.turnNamed = false;
+            if (listen.on && listen.state === "following" && Date.now() < listen.followUntil) listen.state = "hearing";
+        },
+        // What a turn has said so far (a second, two): when it begins with the name, the name shows as heard before the turn
+        // ends; the request is still taken from the whole turn, at its end.
+        heardSoFar(samples) {
+            const listen = S().listen;
+            if (!listen.on || listen.state !== "waiting" || assist.turnNamed || assist.soFarBusy || S().dictation.recording) return;
+            const seq = assist.turnSeq;
+            assist.soFarBusy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
+            return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
+                if (seq !== assist.turnSeq || !listen.on || listen.state !== "waiting") return;
+                if (moqui.speech.addressed(String(text || "").trim(), assist.wakeName()) === null) return;
+                assist.turnNamed = true;
+                listen.state = "named";
+            }, () => {}).finally(() => { assist.soFarBusy = false; });
+        },
+        // A turn too short to be one (a cough): what it showed goes back.
+        heardNothing() {
+            const listen = S().listen;
+            if (!listen.on) return;
+            if (listen.state === "named") listen.state = "waiting";
+            else if (listen.state === "hearing") listen.state = Date.now() < listen.followUntil ? "following" : "waiting";
+        },
+        // A turn heard: its text on this device, then the request in it, if it is one (else it is dropped, never shown or sent).
+        heardTurn(samples) {
+            const listen = S().listen;
+            if (!listen.on || assist.listenBusy || S().dictation.recording) return;
+            assist.listenBusy = true;
+            // a turn that started in the follow-up window was in it (its "hearing" state), however long it went on
+            const was = listen.state === "hearing" ? "following" : listen.state;
+            const followed = listen.state === "hearing" || Date.now() < listen.followUntil;
+            listen.state = "transcribing";
+            const language = assist.language().split(/[-_]/)[0].toLowerCase() || null;
+            return moqui.speech.transcribeSamples(samples, { language }).then((text) => {
+                const request = assist.requestOf(text, followed);
+                if (request === null) { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; return; }
+                if (!assist.shown()) assist.openDrawer(true);
+                if (!request) { assist.followUp(); return; }
+                listen.followUntil = 0;
+                listen.state = "waiting";
+                clearTimeout(assist.followTimer);
+                assist.listenAnswer = { askedAt: Date.now() };
+                assist.send(request);
+            }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
+                .finally(() => { assist.listenBusy = false; });
+        },
+        // The request in a turn's text: after the name, or the whole of it in the follow-up window; "" for the name alone,
+        // null when it is not for the assistant.
+        requestOf(text, following) {
+            const heard = String(text || "").trim();
+            if (!heard) return null;
+            const named = moqui.speech.addressed(heard, assist.wakeName());
+            if (named !== null) return named.trim();
+            return following ? heard : null;
+        },
+        // A run ended: while listening, the answer to a request heard is read aloud, then a follow-up may come.
+        answered(runId) {
+            const asked = assist.listenAnswer;
+            if (!asked || !S().listen.on) return;
+            assist.listenAnswer = null;
+            const rows = assist.threadRows(S().convo).filter((row) => row.kind === "text" && row.runId === runId && row.text);
+            const text = assist.speakableText(rows.map((row) => row.text).join("\n\n"));
+            if (!text || !moqui.speech || !moqui.speech.speak) { assist.followUp(); return; }
+            S().listen.state = "speaking";
+            const reading = moqui.speech.speak(text, { language: assist.language() || undefined });
+            reading.done.catch((err) => console.info("Assist listening: the answer was not read", err))
+                .finally(() => { if (S().listen.on) assist.followUp(); });
+        },
         // how this browser dictates now (dictationMode with what it has); a transcribe the server refused is off, and so is all
         // dictation on a screen opted out of AI (data-ai-opt-out="screen", design-people PE-21)
         dictationNow() {
             if (assist.pageAiOff(root.document)) return null;
             const features = S().available ? assist.features() : {};
             const nav = root.navigator;
+            // whether this device has its own speech to text model (moqui.speech, the apps' shell): asked here first, again as
+            // the drawer opens and at each Dictate (checkDeviceDictation)
+            if (S().deviceDictation === undefined) assist.checkDeviceDictation();
             return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
-                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition) });
+                { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
+                    device: !!S().deviceDictation });
         },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
             const doc = root.document;
             return String((doc && doc.documentElement && doc.documentElement.lang) || (root.navigator && root.navigator.language) || "");
         },
+        // Ask the device again whether it has a speech to text model (a download in the shell, or a removal, since the last
+        // ask), at most every DEVICE_RECHECK_MS: the answer is S().deviceDictation, false until it comes and without the app.
+        checkDeviceDictation() {
+            const speech = moqui.speech;
+            if (S().deviceDictation === undefined) S().deviceDictation = false;
+            if (!speech || !speech.onDevice || !speech.onDevice()) return Promise.resolve(false);
+            const now = Date.now();
+            if (assist.deviceCheckedAt && now - assist.deviceCheckedAt < DEVICE_RECHECK_MS) return Promise.resolve(S().deviceDictation);
+            assist.deviceCheckedAt = now;
+            return Promise.resolve(speech.models(true)).then(() => speech.how("transcribe"))
+                .then((way) => { S().deviceDictation = way === "device"; return S().deviceDictation; }, () => S().deviceDictation);
+        },
         toggleDictation() {
             if (S().dictation.recording) { assist.stopDictation(); return; }
+            assist.checkDeviceDictation();
             const mode = assist.dictationNow();
-            if (mode === "transcribe") assist.record();
+            if (mode === "transcribe" || mode === "device") assist.record(mode);
             else if (mode === "browser") assist.listen();
         },
-        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe; the text goes into the draft
-        record() {
+        // the microphone recorded until Stop (or maxAudioBytes), then POST transcribe (or this device's model); the text goes
+        // into the draft
+        record(mode) {
             const dictation = S().dictation;
             const max = assist.limits().maxAudioBytes;
             root.navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
                 const recorder = new root.MediaRecorder(stream);
+                // the device's model takes at most moqui.speech.maxDictationMs: the recording stops there and is transcribed
+                const longest = mode === "device" ? Number(moqui.speech && moqui.speech.maxDictationMs) || 0 : 0;
+                const timer = longest ? root.setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, longest) : null;
                 const chunks = [];
                 let bytes = 0;
                 recorder.ondataavailable = (event) => {
@@ -2666,20 +3050,34 @@
                     bytes += event.data.size;
                 };
                 recorder.onstop = () => {
+                    if (timer) root.clearTimeout(timer);
                     stream.getTracks().forEach((track) => track.stop());
                     dictation.recording = false;
                     assist.recorder = null;
                     const type = String(recorder.mimeType || "audio/webm").split(";")[0];
-                    if (chunks.length) assist.transcribe(new root.Blob(chunks, { type }), type);
+                    if (!chunks.length) return;
+                    if (mode === "device") assist.transcribeOnDevice(new root.Blob(chunks, { type }));
+                    else assist.transcribe(new root.Blob(chunks, { type }), type);
                 };
                 assist.recorder = recorder;
                 dictation.recording = true;
                 recorder.start(1000);
             }, (err) => { S().error = assist.labels.dictationFailed; console.info("Assist dictation: no microphone", err); });
         },
-        transcribe(blob, type) {
+        transcribe(recorded, recordedType) {
             const dictation = S().dictation;
             dictation.busy = true;
+            // sent as a 16 kHz WAV made in the page where it has moqui.speech (the built-in engine reads no browser's
+            // recording as it is), and not sent when silent
+            const prepared = moqui.speech && moqui.speech.prepare ? moqui.speech.prepare(recorded, assist.limits().maxAudioBytes) : Promise.resolve(recorded);
+            return prepared.then((blob) => assist.sendDictation(blob, blob.type || recordedType), (err) => {
+                dictation.busy = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
+            });
+        },
+        // a recording posted to transcribe: its text into the draft
+        sendDictation(blob, type) {
+            const dictation = S().dictation;
             const form = new root.FormData();
             const ext = /ogg/.test(type) ? "ogg" : /mp4/.test(type) ? "m4a" : /wav/.test(type) ? "wav" : /mpeg/.test(type) ? "mp3" : "webm";
             form.append("audio", blob, "dictation." + ext);
@@ -2692,6 +3090,22 @@
             }, (err) => {
                 dictation.busy = false;
                 if (!assist.turnOff("transcribe", err)) S().error = assist.labels.dictationFailed + (err.errors ? ": " + err.errors : "");
+            });
+        },
+        // a recording's text by this device's own model (moqui.speech); one that fails turns the device off for the drawer, so
+        // the next dictation goes to the server, until the device is asked again (checkDeviceDictation)
+        transcribeOnDevice(blob) {
+            const dictation = S().dictation;
+            dictation.busy = true;
+            const language = assist.language().split(/[-_]/)[0].toLowerCase();
+            return moqui.speech.transcribe(blob, { language: language || null }).then((heard) => {
+                dictation.busy = false;
+                S().draft = assist.insertDictation(S().draft, heard.text);
+                assist.focusComposer();
+            }, (err) => {
+                dictation.busy = false;
+                S().deviceDictation = false;
+                S().error = assist.labels.dictationFailed + (err && err.message ? ": " + err.message : "");
             });
         },
         // the browser's speech API (sends the audio to the browser's vendor; only when the admin allows it)
@@ -2777,6 +3191,8 @@
         openSettings() {
             S().settings.open = true;
             S().settings.error = "";
+            S().settings.nameError = "";
+            S().settings.turnsError = "";
             return assist.loadSettings();
         },
         // GET settings: only the newest read is taken, and none while a change is in flight (its answer or a read after
@@ -2831,6 +3247,38 @@
                 settled();
                 return false;
             }));
+        },
+        // the General tab: the user's name for Assist (POST settings kind=name, which checks it; empty clears it). The answer
+        // names the assist agent at once; a refusal is the field's error.
+        setName(value) {
+            const settings = S().settings;
+            settings.nameError = "";
+            const params = { kind: "name", value: String(value || "").trim(), agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
+                settings.data = json;
+                assist.applyName(json.general && json.general.name);
+                return true;
+            }, (err) => { settings.nameError = err.errors; return false; }));
+        },
+        // the General tab: Turns allowed (POST settings kind=turns; empty goes back to the agent's). The bootstrap's maxSteps
+        // follows it.
+        setTurns(value) {
+            const settings = S().settings;
+            settings.turnsError = "";
+            const params = { kind: "turns", value: value ? String(value) : "", agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => {
+                settings.data = json;
+                const turns = json.general && json.general.turns;
+                const limits = S().bootstrap && S().bootstrap.limits;
+                if (turns && limits) limits.maxSteps = turns.value || turns.default;
+                return true;
+            }, (err) => { settings.turnsError = err.errors; return false; }));
+        },
+        // the settings answer's name ({value, default}) as the assist agent's in the bootstrap
+        applyName(name) {
+            const boot = S().bootstrap;
+            if (!boot || !Array.isArray(boot.agents) || !name) return;
+            boot.agents = boot.agents.map((agent) => (agent.agentId === "assist" ? Object.assign({}, agent, { name: name.value || name.default }) : agent));
         },
         // the General tab: memory (the user's preference) and other sites in canvases (ASSIST_CANVAS_EXTERNAL)
         setCanvasExternal(on) {
@@ -2919,11 +3367,13 @@
     components["m-assist-button"] = {
         name: "mAssistButton",
         // open: the drawer open or the float shown, whichever form is current
-        computed: { labels() { return labelsOf(this); }, count() { return st().taskCount; }, open() { return assist.shown(); } },
+        computed: { labels() { return labelsOf(this); }, count() { return st().taskCount; }, open() { return assist.shown(); },
+            listening() { return st().listen.on; }, listenTitle() { return this.labels.listeningFor.replace("{name}", assist.wakeName()); } },
         methods: { toggle() { assist.toggle(false); } },
         template:
             '<q-btn flat round dense id="m-assist-button" icon="sym_o_auto_awesome" :class="{\'text-primary\': open}" :aria-label="labels.assist" :aria-expanded="open ? \'true\' : \'false\'" @click="toggle">' +
                 '<q-badge v-if="count" floating rounded color="negative" data-assist-badge>{{count > 99 ? \'99+\' : count}}</q-badge>' +
+                '<q-badge v-else-if="listening" floating rounded color="positive" data-assist-listening :aria-label="listenTitle"><q-icon name="sym_o_hearing" size="10px"></q-icon></q-badge>' +
                 '<q-tooltip>{{labels.assist}} ({{$root.paletteKeyHint ? $root.paletteKeyHint.replace(\'K\', \'J\') : \'Ctrl J\'}})</q-tooltip>' +
             '</q-btn>'
     };
@@ -2940,18 +3390,45 @@
             s() { return st(); },
             open: { get() { return st().open; }, set(value) { if (value) assist.openDrawer(); else assist.closeDrawer(); } },
             phone() { return this.$q.screen.width < 600; },
-            width() { return this.phone ? this.$q.screen.width : st().width; },
+            width() { return this.phone ? this.$q.screen.width : assist.drawerWidth(); },
             // a canvas takes the page beside the drawer, so the drawer pushes it rather than covering its right side
             overlay() { return this.$q.screen.width < 1440 && !(this.$q.screen.width >= 600 && assist.canvasShown()); },
             // the float's body while Assist floats, else null (the teleport is off: the body is in the drawer)
-            floatTarget() { return moqui.floats ? moqui.floats.target("assist", "") : null; }
+            floatTarget() { return moqui.floats ? moqui.floats.target("assist", "") : null; },
+            labels() { return labelsOf(this); },
+            // the folded drawer's bar (the View page pill): the hand-off it waits on, and the status it shows
+            handoff() { return st().folded ? assist.watchingHandoff() : null; },
+            pillText() { return this.handoff ? this.labels.handoff : (assist.statusOf(st().convo) || this.labels.assist); }
+        },
+        data() { return { confirmReturn: false }; },
+        methods: {
+            unfold() { this.confirmReturn = false; assist.unfold(); },
+            returnIt() {
+                const handoff = this.handoff;
+                if (!handoff) return;
+                if (!this.confirmReturn && assist.handoffEdited(handoff, assist.gatherForms())) { this.confirmReturn = true; return; }
+                this.confirmReturn = false;
+                assist.returnHandoff(handoff);
+            },
+            skipIt() { this.confirmReturn = false; if (this.handoff) assist.abandonHandoff(this.handoff, "skipped"); }
         },
         template:
             '<q-drawer v-model="open" side="right" bordered persistent :width="width" :breakpoint="0" :overlay="overlay" class="m-assist" id="m-assist-drawer" data-assist-drawer>' +
                 '<teleport :to="floatTarget || \'body\'" :disabled="!floatTarget">' +
                     '<m-assist-body v-if="s.mounted" :floated="!!floatTarget"></m-assist-body>' +
                 '</teleport>' +
-            '</q-drawer>'
+            '</q-drawer>' +
+            '<div v-if="s.folded && phone" id="m-assist-pill" class="m-assist-pill row items-center no-wrap q-pa-xs shadow-4 rounded-borders" data-assist-self role="status"' +
+                ' :class="$q.dark.isActive ? \'bg-grey-10\' : \'bg-white\'" style="position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 3000" @click="unfold">' +
+                '<template v-if="s.folded === \'canvas\'"><q-btn-toggle :model-value="\'canvas\'" dense unelevated no-caps class="col" toggle-color="primary" spread data-assist-canvas-tabs' +
+                    ' :options="[{label: labels.chat, value: \'chat\', attrs: {\'data-assist-tab\': \'chat\'}}, {label: labels.canvas, value: \'canvas\', attrs: {\'data-assist-tab\': \'canvas\'}}]"' +
+                    ' @update:model-value="(tab) => tab === \'chat\' && unfold()" @click.stop></q-btn-toggle></template>' +
+                '<template v-else><q-icon name="sym_o_auto_awesome" color="primary" size="sm" class="q-mx-xs"></q-icon>' +
+                '<div class="col text-caption" data-assist-pill-status><div class="ellipsis">{{pillText}}</div><div v-if="confirmReturn" class="text-warning">{{labels.returnEdited}}</div></div>' +
+                '<template v-if="handoff"><q-btn dense flat no-caps color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="handoff.status === \'returning\'" data-assist-pill-action="return" @click.stop="returnIt"></q-btn>' +
+                    '<q-btn dense flat no-caps :label="labels.skip" :loading="handoff.status === \'abandoning\'" data-assist-pill-action="skip" @click.stop="skipIt"></q-btn></template>' +
+                '<q-btn dense flat round icon="sym_o_expand_less" :aria-label="labels.open" data-assist-pill-action="open" @click.stop="unfold"></q-btn></template>' +
+            '</div>'
     };
 
     // What is in the drawer, docked or floated (§10.5): the header, the panes, the thread, the cards and the composer. The root
@@ -2984,6 +3461,8 @@
             questions() { return Object.keys(this.convo.questions).map((key) => this.convo.questions[key]).filter((card) => card.status === "open" || card.local); },
             handoffs() { return Object.keys(this.convo.handoffs).map((key) => this.convo.handoffs[key]).filter((card) => card.status === "watching" || card.status === "failed" || card.status === "abandoning"); },
             canvasHidden() { return !!(this.convo.canvas && !this.convo.canvas.closed && this.convo.canvas.hidden); },
+            // a canvas the phone's tabs switch to: one there and not closed
+            canvasView() { return !!(assist.canvasView(this.convo) && !(this.convo.canvas && this.convo.canvas.closed)); },
             meter() { return assist.contextMeter(this.convo.context); },
             memoryOn() { return assist.featureOn("memory"); },
             skillsOn() { return assist.featureOn("saveSkill") && !st().off.skills; },
@@ -3076,11 +3555,13 @@
                 this.escHeld = false;
                 event.stopPropagation();
             },
+            canvasTab() { if (this.canvasHidden) assist.showCanvas(); assist.canvasTab(); },
             startResize(event) {
                 event.preventDefault();
                 const startX = event.clientX;
-                const startWidth = st().width;
-                const move = (e) => assist.setWidth(startWidth + (startX - e.clientX));
+                const wide = assist.canvasShown();
+                const startWidth = assist.drawerWidth();
+                const move = (e) => assist.setWidth(startWidth + (startX - e.clientX), wide);
                 const up = () => { root.document.removeEventListener("mousemove", move); root.document.removeEventListener("mouseup", up); };
                 root.document.addEventListener("mousemove", move);
                 root.document.addEventListener("mouseup", up);
@@ -3125,6 +3606,9 @@
                     '<div v-if="convo.summarizeNext" class="row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next" id="m-assist-summarize-next">' +
                         '<q-icon name="sym_o_compress" size="xs" class="q-mr-xs"></q-icon><span class="col">{{labels.summarizeNext}}</span>' +
                         '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-summarize-undo" :label="labels.undo" @click="summarize(false)"></q-btn></div>' +
+                    '<q-btn-toggle v-if="phone && !floated && canvasView" :model-value="\'chat\'" dense unelevated no-caps spread toggle-color="primary" class="q-mx-sm q-mb-xs" data-assist-canvas-tabs' +
+                        ' :options="[{label: labels.chat, value: \'chat\', attrs: {\'data-assist-tab\': \'chat\'}}, {label: labels.canvas, value: \'canvas\', attrs: {\'data-assist-tab\': \'canvas\'}}]"' +
+                        ' @update:model-value="(tab) => tab === \'canvas\' && canvasTab()"></q-btn-toggle>' +
                     '<div v-if="canvasHidden" class="q-px-sm q-pb-xs"><q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_dashboard" id="m-assist-show-canvas"' +
                         ' :label="labels.showCanvas + \': \' + convo.canvas.title" @click="showCanvas"></q-btn></div>' +
                     '<div v-if="convo.status || elsewhere || convo.chips.length" class="q-px-sm q-pb-xs m-assist-subheader">' +
@@ -3171,11 +3655,14 @@
             view() { return assist.canvasView(st().convo) || {}; },
             canvas() { return st().convo.canvas || {}; },
             dialect() { const found = assist.dialects.get(this.view.kind); return found ? found.component : null; },
-            problems() { return (this.canvas.problems || []).slice(0, 5); }
+            problems() { return (this.canvas.problems || []).slice(0, 5); },
+            phone() { return this.$q.screen.width < 600; }
         },
         watch: { shown: { immediate: true, handler(value) { if (value) assist.loadCanvas(); } } },
         methods: {
-            back() { assist.hideCanvas(); },
+            back() { assist.hideCanvas(); if (st().canvasPage || st().folded === "canvas") assist.openDrawer(); },
+            inPage() { assist.canvasPageMode(); },
+            backToChat() { assist.openDrawer(); },
             close() { assist.closeCanvas(); },
             onProblems(list) { if (!this.view.streaming) assist.canvasProblems(list); },
             onState(values) { if (!this.view.streaming) assist.canvasState(values); },
@@ -3191,6 +3678,8 @@
                     '<q-badge outline color="primary" class="q-ml-sm">v{{view.version}}</q-badge>' +
                     '<q-spinner-dots v-if="view.streaming || view.updating" size="18px" class="q-ml-sm" :aria-label="labels.canvasUpdating"></q-spinner-dots>' +
                     '<q-space></q-space>' +
+                    '<q-btn v-if="s.canvasPage" flat dense no-caps icon="sym_o_chat" :label="labels.backToChat" id="m-assist-canvas-chat" @click="backToChat"></q-btn>' +
+                    '<q-btn v-else-if="s.open && !phone" flat round dense icon="sym_o_open_in_full" id="m-assist-canvas-page" :aria-label="labels.openInPage" @click="inPage"><q-tooltip>{{labels.openInPage}}</q-tooltip></q-btn>' +
                     '<q-btn flat dense no-caps icon="sym_o_arrow_back" :label="labels.backToPage" id="m-assist-canvas-back" @click="back"></q-btn>' +
                     '<q-btn flat round dense icon="sym_o_close" id="m-assist-canvas-close" :aria-label="labels.closeCanvas" @click="close"></q-btn>' +
                 '</div>' +
@@ -3212,9 +3701,15 @@
     // place of their step, and the empty state.
     components["m-assist-thread"] = {
         name: "mAssistThread",
-        data() { return { openSteps: {}, pinned: true, editing: null, editText: "" }; },
+        data() { return { openSteps: {}, pinned: true, editing: null, editText: "", reading: null }; },
         computed: {
             labels() { return labelsOf(this); },
+            // reading an answer aloud where the page has moqui.speech and a way to read: the desktop shell's own speech (its
+            // model or the server's gateway, plans/archive/Machine-Learning.md §2.10), else the drawer's speak call
+            canRead() {
+                return !!(moqui.speech && moqui.speech.speak)
+                    && (!!(root.moquiDesktop && root.moquiDesktop.speech) || assist.features().speak === true);
+            },
             convo() { return st().convo; },
             rows() { return assist.threadRows(this.convo); },
             prompts() { return st().prompts.list; },
@@ -3308,6 +3803,17 @@
             drop(row) { assist.dropLocal(row.clientMessageId); },
             retry() { assist.retry(); },
             copy(text) { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(text); },
+            // Read aloud an answer (moqui.speech: this device's model, the server's, or the browser's where allowed); again
+            // stops it
+            readAloud(row) {
+                if (this.reading && this.reading.key === row.key) { this.reading.handle.stop(); return; }
+                const text = assist.speakableText(row.text);
+                if (!text || !moqui.speech) return;
+                const handle = moqui.speech.speak(text, { language: assist.language() || undefined });
+                const reading = this.reading = { key: row.key, handle };
+                handle.done.catch((err) => { st().error = this.labels.readFailed + (err && err.message ? ": " + err.message : ""); })
+                    .finally(() => { if (this.reading === reading) this.reading = null; });
+            },
             rate(row, rating) { assist.feedback(row.messageId, row.feedback && row.feedback.rating === rating ? "" : rating); },
             doneText(row) { return assist.doneText(row); },
             earlier() { assist.loadEarlier(); },
@@ -3353,6 +3859,8 @@
                         '<m-assist-markdown :text="row.text" :invented="row.invented" :chips="row.chips" :streaming="row.streaming" :run-id="row.runId ? String(row.runId) : null"></m-assist-markdown>' +
                         '<div v-if="!row.streaming && row.messageId && row.text" class="row items-center no-wrap m-assist-actions">' +
                             '<q-btn flat round dense size="xs" icon="sym_o_content_copy" :aria-label="labels.copy" @click="copy(row.text)"></q-btn>' +
+                            '<q-btn v-if="canRead" flat round dense size="xs" :icon="reading && reading.key === row.key ? \'sym_o_stop_circle\' : \'sym_o_volume_up\'" data-assist-action="read-aloud"' +
+                                ' :aria-label="reading && reading.key === row.key ? labels.stopReading : labels.readAloud" @click="readAloud(row)"><q-tooltip>{{reading && reading.key === row.key ? labels.stopReading : labels.readAloud}}</q-tooltip></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_up" :color="row.feedback && row.feedback.rating === \'up\' ? \'primary\' : undefined" :aria-label="labels.up" @click="rate(row, \'up\')"></q-btn>' +
                             '<q-btn flat round dense size="xs" icon="sym_o_thumb_down" :color="row.feedback && row.feedback.rating === \'down\' ? \'negative\' : undefined" :aria-label="labels.down" @click="rate(row, \'down\')"></q-btn>' +
                             '<q-btn v-for="action in responseActions" :key="action.key" flat round dense size="xs" :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
@@ -3535,7 +4043,8 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null }; },
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false,
+            acting: false, actionError: "" }; },
         computed: {
             labels() { return labelsOf(this); },
             busy() { const b = st().busy; return !!(b["approval:" + this.card.approvalId] || b["question:" + this.card.questionId]); },
@@ -3561,11 +4070,23 @@
         },
         methods: {
             approve() {
+                let args = null;
                 if (this.editing) {
-                    let args = null;
                     try { args = JSON.parse(this.argsText); } catch (err) { this.argsError = String(err.message || err); return; }
-                    assist.decide(this.card, "approve", { arguments: args });
-                } else if (this.customArgs) assist.decide(this.card, "approve", { arguments: this.customArgs });
+                } else if (this.customArgs) args = this.customArgs;
+                // an approval whose Approve acts in the page first (a terminal open): it answers the arguments to approve with
+                const action = assist.approvalActions[this.card.targetName];
+                if (action) {
+                    let given = args || this.card.arguments || (this.card.tool && this.card.tool.arguments) || {};
+                    if (typeof given === "string") { try { given = JSON.parse(given); } catch (err) { given = {}; } }
+                    this.actionError = "";
+                    this.acting = true;
+                    return Promise.resolve().then(() => action(this.card, given))
+                        .then((out) => assist.decide(this.card, "approve", { arguments: out }))
+                        .catch((err) => { this.actionError = String((err && (err.message || err.errors)) || err); })
+                        .finally(() => { this.acting = false; });
+                }
+                if (args) assist.decide(this.card, "approve", { arguments: args });
                 else assist.decide(this.card, "approve");
             },
             edit() { assist.decide(this.card, "edit"); },
@@ -3595,7 +4116,13 @@
                 if (this.free) answer.text = this.free;
                 assist.answer(this.card, answer);
             },
-            skip() { assist.abandonHandoff(this.card, "skipped"); }
+            skip() { assist.abandonHandoff(this.card, "skipped"); },
+            // edits made in the page are not what Assist saves: said once before it goes on
+            letAssistSave() {
+                if (!this.confirmReturn && assist.handoffEdited(this.card, assist.gatherForms())) { this.confirmReturn = true; return; }
+                this.confirmReturn = false;
+                assist.returnHandoff(this.card);
+            }
         },
         template:
             '<q-card flat bordered class="m-assist-card q-mb-sm" :data-assist-card="kind" :data-status="status" :data-approval-id="card.approvalId" :data-question-id="card.questionId" :data-handoff-id="card.handoffId">' +
@@ -3616,12 +4143,13 @@
                             '<div v-for="(row, index) in previewRows" :key="index">{{row.action}} {{row.entity}} {{row.key}}: <span v-for="field in row.fields || []" :key="field.field">{{field.field}} {{field.before}} → {{field.after}}; </span></div></div>' +
                         '<div v-if="card.preview && card.preview.ok === false" class="text-caption text-negative q-mt-xs">{{card.preview.error || card.preview.message}}</div>' +
                         '<div v-if="editing" class="q-mt-xs"><q-input v-model="argsText" type="textarea" autogrow dense outlined :label="labels.arguments" :error="!!argsError" :error-message="argsError" data-assist-args></q-input></div>' +
+                        '<div v-if="actionError" class="text-caption text-negative q-mt-xs" data-assist-action-error>{{actionError}}</div>' +
                         '<div v-if="rejecting" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="pending" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
                         '<template v-if="!rejecting">' +
-                            '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy" data-assist-action="approve" @click="approve"></q-btn>' +
+                            '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy || acting" data-assist-action="approve" @click="approve"></q-btn>' +
                             '<q-btn v-if="card.canEdit" unelevated no-caps dense class="m-btn-tonal" :label="editLabel" :disable="busy" data-assist-action="edit" @click="edit"></q-btn>' +
                             '<q-btn v-if="editableArgs && !editing" flat no-caps dense :label="labels.editArguments" data-assist-action="edit-arguments" @click="startEdit"></q-btn>' +
                             '<q-btn flat no-caps dense color="negative" :label="labels.reject" :disable="busy" data-assist-action="reject" @click="startReject"></q-btn>' +
@@ -3652,7 +4180,9 @@
                         '<div class="text-weight-medium">{{card.lastOk === false || status === \'failed\' ? labels.handoffFailed : labels.handoff}}</div>' +
                         '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.value}}</span></div>' +
                     '</q-card-section>' +
-                    '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense :label="labels.skip" :loading="status === \'abandoning\'" data-assist-action="skip" @click="skip"></q-btn></q-card-actions>' +
+                    '<div v-if="confirmReturn" class="text-caption text-warning q-px-sm q-pb-xs" data-assist-return-edited>{{labels.returnEdited}}</div>' +
+                    '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="status === \'returning\'" :disable="status === \'abandoning\'" data-assist-action="return" @click="letAssistSave"></q-btn>' +
+                        '<q-btn flat no-caps dense :label="labels.skip" :loading="status === \'abandoning\'" :disable="status === \'returning\'" data-assist-action="skip" @click="skip"></q-btn></q-card-actions>' +
                 '</template>' +
             '</q-card>'
     };
@@ -3671,6 +4201,18 @@
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
             uploading() { return st().attachments.some((file) => file.status === "uploading"); },
             dictation() { return assist.dictationNow(); },
+            // listening for the name, where this device transcribes (the desktop app's shell)
+            listenOn() { this.dictation; return assist.listenAvailable(); },
+            listenLabel() { return this.labels.listen.replace("{name}", assist.wakeName()); },
+            listenText() {
+                const state = st().listen.state;
+                if (state === "transcribing") return this.labels.listenHeard;
+                if (state === "named") return this.labels.listenNamed.replace("{name}", assist.wakeName());
+                if (state === "hearing") return this.labels.listenHearing;
+                if (state === "following") return this.labels.listenGoOn;
+                if (state === "speaking") return this.labels.listenSpeaking;
+                return this.labels.listeningFor.replace("{name}", assist.wakeName());
+            },
             // the suggested prompts above the composer once the thread has rows (the empty state shows them before)
             prompts() { return st().convo.items.length || st().convo.notes.length ? st().prompts.list.slice(0, 4) : []; },
             commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; }
@@ -3753,7 +4295,8 @@
                 event.preventDefault();
                 assist.addFiles(data.files);
             },
-            toggleDictation() { assist.toggleDictation(); }
+            toggleDictation() { assist.toggleDictation(); },
+            toggleListening() { assist.toggleListening(); }
         },
         template:
             '<div class="m-assist-composer q-pa-sm" id="m-assist-composer" @dragover="onDragOver" @drop="onDrop" @paste="onPaste">' +
@@ -3767,7 +4310,12 @@
                         ' :data-assist-attachment="file.status" :remove-aria-label="labels.remove" @remove="removeFile(file)">' +
                         '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
                 '</div>' +
+                '<div v-if="s.webContext" class="row q-gutter-xs q-mb-xs" id="m-assist-web">' +
+                    '<q-chip dense square removable size="sm" icon="sym_o_public" :title="s.webContext.url" :remove-aria-label="labels.remove" @remove="s.webContext = null">' +
+                        '{{s.webContext.title || s.webContext.url}}</q-chip></div>' +
                 '<div v-if="commandHint" class="text-caption m-muted q-mb-xs">{{commandHint}}</div>' +
+                '<div v-if="s.listen.on" class="text-caption text-positive q-mb-xs row items-center no-gutter" id="m-assist-listening" role="status" :data-listen="s.listen.state">' +
+                    '<q-icon name="sym_o_graphic_eq" class="q-mr-xs"></q-icon>{{listenText}}</div>' +
                 '<q-list v-if="mention && mentionRows.length" dense bordered class="m-assist-mentions q-mb-xs" id="m-assist-mentions">' +
                     '<q-item v-for="(row, index) in mentionRows" :key="row.key || (row.recordEntity + row.recordId)" clickable dense :active="index === selected" @click="pick(row)">' +
                         '<q-item-section><q-item-label lines="1">{{row.title}}</q-item-label><q-item-label v-if="row.subtitle" caption lines="1">{{row.subtitle}}</q-item-label></q-item-section></q-item>' +
@@ -3778,6 +4326,9 @@
                     '<q-btn v-if="dictation" flat round dense :icon="s.dictation.recording ? \'sym_o_stop_circle\' : \'sym_o_mic\'" :color="s.dictation.recording ? \'negative\' : undefined"' +
                         ' :loading="s.dictation.busy" id="m-assist-dictate" :data-assist-dictation="dictation" :data-recording="s.dictation.recording ? \'true\' : undefined"' +
                         ' :aria-label="s.dictation.recording ? labels.stopDictation : labels.dictate" @click="toggleDictation"><q-tooltip>{{s.dictation.recording ? labels.stopDictation : labels.dictate}}</q-tooltip></q-btn>' +
+                    '<q-btn v-if="listenOn" flat round dense :icon="s.listen.on ? \'sym_o_hearing\' : \'sym_o_hearing_disabled\'" :color="s.listen.on ? \'positive\' : undefined"' +
+                        ' id="m-assist-listen" :data-listen="s.listen.state" :aria-pressed="s.listen.on ? \'true\' : \'false\'" :aria-label="s.listen.on ? labels.stopListening : listenLabel" @click="toggleListening">' +
+                        '<q-tooltip>{{s.listen.on ? labels.stopListening : listenLabel}}</q-tooltip></q-btn>' +
                     '<q-input v-model="draft" type="textarea" autogrow dense outlined class="col m-assist-input" input-class="m-assist-textarea" :placeholder="labels.placeholder" for="m-assist-input" name="assistText" @keydown="onKey" @update:model-value="onInput"></q-input>' +
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +
@@ -3788,28 +4339,65 @@
     // History: the user's conversations, newest first, with search; one opens in the drawer.
     components["m-assist-history"] = {
         name: "mAssistHistory",
-        computed: { labels() { return labelsOf(this); }, history() { return st().history; } },
+        computed: {
+            labels() { return labelsOf(this); },
+            history() { return st().history; },
+            hasRecord() { return !!assist.pageRecord(); },
+            filters() {
+                const labels = this.labels;
+                return [{ key: "all", label: labels.filterAll }, { key: "record", label: labels.thisRecord, disable: !this.hasRecord },
+                    { key: "running", label: labels.filterRunning }, { key: "waiting", label: labels.filterWaiting }];
+            }
+        },
         methods: {
             search() { clearTimeout(this.timer); this.timer = setTimeout(() => assist.loadHistory(), 250); },
-            openOne(item) { assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; }); },
+            setFilter(key) { this.history.filter = key; assist.loadHistory(); },
+            more() { assist.loadHistory(true); },
+            openOne(item) { if (this.history.editing) return; assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; }); },
             // archive a conversation (what hears its end does then: a Dev AIDE session's worktree), or restore it
             archive(item, archived) {
                 assist.call("archive", { conversationId: item.conversationId, archived }, "POST")
                     .then((json) => { item.statusId = json.statusId; }, (err) => { st().error = err.errors; });
             },
+            // rename in the row: Enter keeps, Escape or leaving the field without a change drops it
+            startRename(item) { this.history.editing = { conversationId: item.conversationId, title: item.title || "" }; },
+            endRename(item, keep) {
+                const editing = this.history.editing;
+                this.history.editing = null;
+                if (keep && editing && editing.conversationId === item.conversationId) assist.renameConversation(item, editing.title);
+            },
+            attach(item) { assist.attachConversation(item, !assist.onPageRecord(item)); },
+            exportOne(item) { assist.exportConversation(item); },
+            onRecord(item) { return assist.onPageRecord(item); },
             when(date) { return date ? new Date(date).toLocaleString() : ""; }
         },
         template:
             '<div class="m-assist-history column no-wrap" id="m-assist-history-pane">' +
-                '<div class="q-pa-sm"><q-input v-model="history.search" dense outlined clearable :placeholder="labels.searchConversations" @update:model-value="search"><template v-slot:prepend><q-icon name="sym_o_search" size="xs"></q-icon></template></q-input></div>' +
+                '<div class="q-pa-sm"><q-input v-model="history.search" dense outlined clearable :placeholder="labels.searchConversations" @update:model-value="search"><template v-slot:prepend><q-icon name="sym_o_search" size="xs"></q-icon></template></q-input>' +
+                    '<div class="row q-gutter-xs q-mt-xs" data-assist-history-filters>' +
+                        '<q-chip v-for="one in filters" :key="one.key" dense clickable :disable="one.disable" :outline="history.filter !== one.key" :color="history.filter === one.key ? \'primary\' : null"' +
+                            ' :text-color="history.filter === one.key ? \'white\' : null" :data-assist-history-filter="one.key" @click="setFilter(one.key)">{{one.label}}</q-chip>' +
+                    '</div></div>' +
                 '<q-list class="col scroll" separator dense>' +
                     '<q-item v-if="!history.loading && !history.list.length"><q-item-section class="m-muted">{{labels.noConversations}}</q-item-section></q-item>' +
                     '<q-item v-for="item in history.list" :key="item.conversationId" clickable :data-conversation-id="item.conversationId" @click="openOne(item)">' +
-                        '<q-item-section><q-item-label lines="1">{{item.title || item.conversationId}}</q-item-label><q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}</q-item-label></q-item-section>' +
+                        '<q-item-section>' +
+                            '<q-input v-if="history.editing && history.editing.conversationId === item.conversationId" v-model="history.editing.title" dense autofocus maxlength="200"' +
+                                ' :aria-label="labels.rename" data-assist-history-rename @click.stop @keydown.enter.prevent="endRename(item, true)" @keydown.esc.prevent="endRename(item, false)" @blur="endRename(item, true)"></q-input>' +
+                            '<q-item-label v-else lines="1">{{item.title || item.conversationId}}</q-item-label>' +
+                            '<q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}' +
+                                '<q-icon v-if="item.recordId" name="sym_o_link" size="xs" class="q-ml-xs" :data-assist-history-record="item.recordId"><q-tooltip>{{labels.aboutRecord}}</q-tooltip></q-icon></q-item-label></q-item-section>' +
                         '<q-item-section side><q-icon v-if="item.waiting" name="sym_o_pending_actions" color="warning" size="xs"></q-icon><q-spinner v-else-if="item.activeRunId" size="14px"></q-spinner></q-item-section>' +
                         '<q-item-section side><q-btn dense flat round size="xs" :icon="item.statusId === \'AgcArchived\' ? \'sym_o_unarchive\' : \'sym_o_archive\'" :aria-label="item.statusId === \'AgcArchived\' ? labels.restore : labels.archive" ' +
                             ':data-assist-archive="item.conversationId" @click.stop="archive(item, item.statusId !== \'AgcArchived\')"><q-tooltip>{{item.statusId === \'AgcArchived\' ? labels.restore : labels.archive}}</q-tooltip></q-btn></q-item-section>' +
+                        '<q-item-section side><q-btn dense flat round size="xs" icon="sym_o_more_vert" :aria-label="labels.menu" :data-assist-history-menu="item.conversationId" @click.stop>' +
+                            '<q-menu auto-close><q-list dense style="min-width: 200px">' +
+                                '<q-item clickable data-assist-history-action="rename" @click="startRename(item)"><q-item-section>{{labels.rename}}</q-item-section></q-item>' +
+                                '<q-item clickable :disable="!hasRecord && !onRecord(item)" data-assist-history-action="attach" @click="attach(item)"><q-item-section>{{onRecord(item) ? labels.detachRecord : labels.attachRecord}}</q-item-section></q-item>' +
+                                '<q-item clickable data-assist-history-action="export" @click="exportOne(item)"><q-item-section>{{labels.exportMarkdown}}</q-item-section></q-item>' +
+                            '</q-list></q-menu></q-btn></q-item-section>' +
                     '</q-item>' +
+                    '<q-item v-if="history.hasMore"><q-item-section><q-btn flat dense no-caps :label="labels.showMore" :loading="history.loading" data-assist-history-more @click="more"></q-btn></q-item-section></q-item>' +
                 '</q-list>' +
             '</div>'
     };
@@ -3926,7 +4514,8 @@
     // members. A change shows at once and goes back with the reason when the server refuses it.
     components["m-assist-settings"] = {
         name: "mAssistSettings",
-        data() { return { expanded: {} }; },
+        // nameDraft: the name field while it is being edited (null: the saved name shows)
+        data() { return { expanded: {}, nameDraft: null }; },
         computed: {
             labels() { return labelsOf(this); },
             st() { return st().settings; },
@@ -3946,6 +4535,19 @@
             memoryOn() { return assist.featureOn("memory"); },
             memory() { return assist.memoryGate(); },
             canvasOn() { return assist.featureOn("canvas"); },
+            nameInfo() { return (this.data.general && this.data.general.name) || null; },
+            nameValue() { return this.nameDraft !== null ? this.nameDraft : (this.nameInfo && this.nameInfo.value) || ""; },
+            turnsInfo() { return (this.data.general && this.data.general.turns) || null; },
+            // Default (the agent's), then the choices; a value set another way is kept in the list
+            turnsOptions() {
+                const info = this.turnsInfo;
+                if (!info) return [];
+                const values = (info.choices || []).slice();
+                if (info.value && values.indexOf(info.value) < 0) values.push(info.value);
+                values.sort((a, b) => a - b);
+                return [{ value: 0, label: this.labels.settingsTurnsDefault.replace("{n}", info.default) }]
+                    .concat(values.map((value) => ({ value: value, label: String(value) })));
+            },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
             surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
                 return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
@@ -3973,7 +4575,16 @@
                 return parts.filter(Boolean).join(" · ");
             },
             setMemory(on) { assist.setMemory(on, "always"); },
-            setCanvasExternal(on) { assist.setCanvasExternal(on); }
+            setCanvasExternal(on) { assist.setCanvasExternal(on); },
+            setTurns(value) { assist.setTurns(value); },
+            editName(text) { this.nameDraft = text || ""; st().settings.nameError = ""; },
+            // saved when it is left or Enter is pressed, if it changed
+            saveName() {
+                if (this.nameDraft === null) return;
+                const saved = (this.nameInfo && this.nameInfo.value) || "";
+                if (this.nameDraft.trim() === saved) { this.nameDraft = null; return; }
+                assist.setName(this.nameDraft).then((ok) => { if (ok) this.nameDraft = null; });
+            }
         },
         template:
             '<q-dialog :model-value="st.open" @update:model-value="setOpen" :maximized="narrow" id="m-assist-settings" data-assist-self="assist">' +
@@ -3994,6 +4605,16 @@
                         '<div class="col column no-wrap q-pa-sm" style="min-height:0;min-width:0;">' +
                             '<div v-if="st.loading && !st.data" class="q-pa-md m-muted row items-center"><q-spinner-dots size="18px" class="q-mr-xs"></q-spinner-dots>{{labels.loading}}</div>' +
                             '<div v-else-if="!isList" class="q-pa-sm" id="m-assist-settings-general">' +
+                                '<div v-if="nameInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-input dense outlined :model-value="nameValue" @update:model-value="editName" @blur="saveName" @keydown.enter.prevent="saveName"' +
+                                        ' :label="labels.settingsName" :placeholder="nameInfo.default" maxlength="32" for="m-assist-settings-name"' +
+                                        ' :error="!!st.nameError" :error-message="st.nameError"></q-input>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsNameNote}}</div></div>' +
+                                '<div v-if="turnsInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-select dense outlined emit-value map-options :model-value="turnsInfo.value || 0" :options="turnsOptions" :disable="busy"' +
+                                        ' :label="labels.settingsTurns" id="m-assist-settings-turns" @update:model-value="setTurns"' +
+                                        ' :error="!!st.turnsError" :error-message="st.turnsError"></q-select>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsTurnsNote}}</div></div>' +
                                 '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
                                 '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
                                 '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +

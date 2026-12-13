@@ -281,6 +281,9 @@ fn serve_on(
     // the server stops on a signal now, and the scratch runtime goes after it
     super::interrupt::server_started();
     let url = format!("http://{}", server.address());
+    // a presenter's browser opens this server where it serves (calls/presenter@server-url empty)
+    #[cfg(feature = "presenter")]
+    crate::presenter::note_served_origin(&url);
     println!("Serving {url} (Ctrl-C to stop)");
     if let Some(path) = ready_file {
         // Written whole and renamed, so a reader never sees part of the URL. The SSH listener, when there is one, is

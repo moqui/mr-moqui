@@ -153,6 +153,13 @@ The job's script (`crates/moqui-git/src/ci/builtin-component.sh`) needs an image
 read only), copies the checkout to `runtime/components/addon/<name>`, gets what the component depends on with
 `./moq component-get <name>`, and runs the tests with their JUnit files as the job's report.
 
+The server's own image (`podman/Containerfile`) is not one, and the built-in pipeline does not default to it (checked for
+plans/Dogfood.md D11, Dec 4, 2026): it has the `moqui` binary with its embedded Postgres, but no `moq`, `scripts/`,
+`addons.xml`, git or Node, and its binary and conf are read only under user 1000, so neither `component-get` nor
+`./moq test` (which may build the JavaScript first) runs there. `moqui test <component>` alone would, given the
+component's dependencies already in place. An image between the two, the server's binary with the tree's scripts,
+git and the built JavaScript but no Rust toolchain, would be smaller than `moqui-build`; it is not built.
+
 The framework version: a `component.xml` that names one (`<depends-on name="framework" version="4.2.0"/>`) is tested
 only in an image of that version, and the job fails when they differ. `git-ci` `builtin-image` may carry
 `{frameworkVersion}` (`registry.example.com/moqui-build:{frameworkVersion}`; `latest` for a component that names
@@ -509,6 +516,11 @@ as without REST, and the writes ask the application that keeps the repository fi
 | `jobs/{jobRunId}` | GET | `get#JobRun`: the steps, the failed tests with their files and lines, the artifacts |
 | `jobs/{jobRunId}/log` | GET | `get#JobLog`: `afterChunkSeq` while it runs, `offset` once ended, as a page tails it |
 | `jobs/{jobRunId}/retry` | POST | `GitRestServices.retry#JobRun`, of a job of this repository's runs |
+| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs a maintainer's only |
+| `deployments` | GET, POST | `find#GitDeployments`; `GitRestServices.request#Deployment` (`deployment.request`) |
+| `deployments/{deploymentId}` | GET | `GitRestServices.get#Deployment`, of a deployment of this repository (one of another is not found) |
+| `deployments/{deploymentId}/decide` | POST | `GitRestServices.decide#Deployment` (`deployment.decide`): `decision`, `reason`, `leaseApproval` |
+| `deployments/{deploymentId}/cancel` | POST | `GitRestServices.cancel#Deployment` (`deployment.cancel`) |
 | `artifacts/{artifactId}` | GET | `GitRestServices.get#RunArtifact`: a piece (`offset`, `maxBytes`) as `base64` |
 
 This is not [the runner REST](#the-runner-rest), which a runner calls with its own token.
@@ -537,7 +549,7 @@ result is ended by the server ([the engine](#the-engine)).
 
 ## Deployments
 
-A deployment puts the head of a branch on another instance, after the environment's pipeline passed for it and, when
+A deployment puts a commit of a branch on another instance (its head, or a tag's or an older commit: DG13), after the environment's pipeline passed for it and, when
 the environment requires one, an approver approved it (Dogfood §8.6). The code is `crates/moqui-git/src/ci/deploy.rs`
 and `attest.rs`; the target's side is Component-Deploy's ([the gate](../tools/Component-Deploy.md#the-gate)).
 
@@ -556,8 +568,15 @@ and `attest.rs`; the target's side is Component-Deploy's ([the gate](../tools/Co
 | `dataTypes` | The data types the target loads of the component's data files, comma separated, signed in each attestation; empty for the target's defaults (those of Deploy and Update). |
 
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
-branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head
-(`commitId`, when given, must be that head: Component-Deploy fetches a branch). It writes a `GitDeployment`
+branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
+`commitId` when given, a commit of that branch older than its head (a rollback, say). With `refName` a tag
+(`refs/tags/...`) it deploys the tag's commit along the branch `branch` (the default branch when empty), on which the
+commit must be; the tag too must be protected or named by `allowedRefs` (`refs/tags/v*`), and the deployment records
+it (`tagName`). A commit that is not the branch's head deploys only to a target that fetches from this server (no
+`cloneUrl`, no `InstanceEnvironment`): Component-Deploy fetches a branch, and the deploy step's fetch token gives it the
+branch at that commit (below). An owner's environment (`ownerId`, a group's) serves a repository with none of that
+name when the application asks with the owner (authorization disabled): Smithy passes a repository's top-level group,
+whose Owner keeps the group's environments (DG13). It writes a `GitDeployment`
 (`requested`, with `approvalRequired` Y when the environment requires approval or no branch rule protects the branch)
 and queues `requiredPipeline` for the commit with the `deploy` event through the engine's queue, as the requester, so
 the run check decides trust and approval as for any run (`waiting-pipeline`; `failed` at once when the commit has no
@@ -585,7 +604,14 @@ the deployment: `decide#GitDeployment` is the one approval step (as approving op
    lease, or the environment's machine access), and asks the outbound check (`git-server` `outbound-check-service`,
    kind `deploy`, the environment as its event; [Git-Hosting](Git-Hosting.md#outbound-check));
 3. posts `{attestation, signature}` to `<targetUrl>/rest/s1/moqui/components/deploy` (`deploy#AttestedComponent`):
-   no redirect followed, at most `deploy-timeout-seconds` (600), 1 MiB of answer read;
+   no redirect followed, at most `deploy-timeout-seconds` (600), 1 MiB of answer read. With no `cloneUrl`, `fetchToken`
+   goes beside them (never in the signed text): a token (`mqcd_`) whose hash the deployment holds (`fetchTokenHash`,
+   committed at once) while the step posts, until `deploy-timeout-seconds`, and cleared when the post ends. With it the
+   target's fetch of the repository over git HTTP is served the deployment's branch (and `HEAD`) at the deployment's
+   commit with that commit's history, and nothing else: an upload-pack of that repository only, every `want` that
+   commit, a commit still the repository's to give (as a job token's: [job tokens](#job-tokens)). A private
+   repository is fetched so, and a tag's or an older commit arrives as the branch's head, which the target deploys. The
+   target stores the token nowhere;
 4. records the answer: `deployed` with `deployResult` (`status` deployed or up-to-date, `component`, `commitId`,
    `problems`), the environment's `lastCommitId`, `lastDeploymentId` and `lastDeployDate`; or `failed` with the
    target's errors in `errorText`, which `get#` and `find#GitDeployment(s)` answer to a maintainer (the delete right)
@@ -862,9 +888,9 @@ container through the driver's services, inspects it, and removes it.
 
 ## Not built
 
-- **Deployments**: an owner's environment (a repository's only); a private repository's fetch by the target (it
-  fetches with no credential, so the clone URL must be one the target reads); a tag, or a commit that is not its
-  branch's head; the REST of the hosting API for deployments (the services are there); building a framework archive
+- **Deployments**: a tag's or an older commit to a target that fetches
+  from elsewhere (a `cloneUrl`) or to managed instances (their rollback is to recorded versions); building a framework
+  archive
   or image, which a framework deployment only reports as not deployable here (a new image is deployed to managed
   instances by hand, from System › Instances).
 - **A small static runner** for an image without the `moqui` binary.

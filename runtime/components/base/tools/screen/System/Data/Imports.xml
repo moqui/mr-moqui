@@ -31,18 +31,23 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Imports" default-menu-index="1" menu-image="sym_o_upload_file" menu-image-type="icon">
     <parameter name="targetId"/>
     <parameter name="state"/>
-    <parameter name="fromDate"/>
-    <parameter name="thruDate"/>
+    <parameter name="startedDate_period"/><parameter name="startedDate_poffset"/><parameter name="startedDate_pdate"/>
+    <parameter name="startedDate_from"/><parameter name="startedDate_thru"/>
     <parameter name="pageIndex"/>
 
     <actions>
+        <!-- the date-period's range, [from, thru) as millis, which the service reads -->
+        <script>const periodRange = ec.user.getPeriodRange('startedDate', context); periodFrom = periodRange[0] == null ? null : ec.user.timestampMillis(periodRange[0])
+            periodThru = periodRange[1] == null ? null : ec.user.timestampMillis(periodRange[1])</script>
         <!-- a refusal is shown as its reason (AdminCalls.read; ignore-error would clear it) -->
         <set field="called" from="ec.resource.script('component://framework/service/org/moqui/admin/AdminCalls.js').read('org.moqui.admin.DataTransferServices.find#ImportRuns',
-                {targetId:(targetId || null), state:(state || null), fromDate:(fromDate || null), thruDate:(thruDate || null),
+                {targetId:(targetId || null), state:(state || null), fromDate:periodFrom, thruDate:periodThru,
                     pageIndex:Math.max(Number(pageIndex) || 0, 0)}, 'they could not be read')"/>
         <set field="found" from="called.out"/>
         <set field="failure" from="called.failure"/>
-        <set field="findValues" from="{targetId:targetId, state:state, fromDate:fromDate, thruDate:thruDate}"/>
+        <set field="findValues" from="{targetId:targetId, state:state, startedDate_period:startedDate_period,
+            startedDate_poffset:startedDate_poffset, startedDate_pdate:startedDate_pdate, startedDate_from:startedDate_from,
+            startedDate_thru:startedDate_thru}"/>
     </actions>
     <widgets>
         <!-- what the parts below show of found (find#ImportRuns' answer) and failure; a section's actions, so a screen of an
@@ -55,7 +60,8 @@ along with this software (see the LICENSE.md file). If not, see
                     available = !!found?.transferList
                     const mountLib = ec.resource.script('component://tools/template/AdminMount.js')
                     const routes = mountLib.state().routes
-                    const ownEmpty = Object.assign({targetId: '', state: '', fromDate: '', thruDate: '', pageIndex: ''},
+                    const ownEmpty = Object.assign({targetId: '', state: '', startedDate_period: '', startedDate_poffset: '',
+                        startedDate_pdate: '', startedDate_from: '', startedDate_thru: '', pageIndex: ''},
                         Object.fromEntries(Object.keys(findValues || {}).map(name => [name, ''])))
                     // a route's link as a row's fields: a plain route by its href, a screen path by its url and parameters
                     const linkFields = (prefix, link) => ({[prefix + 'Href']: link?.plain ? link.href : '', [prefix + 'Url']: link && !link.plain ? link.url : '',
@@ -109,13 +115,15 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="state">
                         <default-field title="State"><drop-down allow-empty="true"><list-options list="stateOptions" key="${value}" text="${label}"/></drop-down></default-field>
                     </field>
-                    <field name="fromDate"><default-field title="From" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-time type="date"/></default-field></field>
-                    <field name="thruDate"><default-field title="Before"><date-time type="date"/></default-field></field>
+                    <field name="startedDate"><default-field title="Started" tooltip="Empty shows the last ${found.defaultDays} days; at most ${found.rangeDays} days at a time"><date-period/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                     <field-layout>
-                        <field-row-big><field-ref name="targetId"/><field-ref name="state"/><field-ref name="fromDate"/><field-ref name="thruDate"/><field-ref name="submitButton"/></field-row-big>
+                        <field-row-big><field-ref name="targetId"/><field-ref name="state"/><field-ref name="startedDate"/><field-ref name="submitButton"/></field-row-big>
                     </field-layout>
                 </form-single>
+                <!-- a period longer than the service reads at a time is cut to its last rangeDays days: say so -->
+                <label type="p" style="text-caption text-warning" condition="periodFrom != null &amp;&amp; found?.fromDate &amp;&amp; periodFrom &lt; Date.parse(found.fromDate)"
+                        text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <section name="ImportNotes">
                     <widgets>
                         <label type="p" style="text-warning" condition="!!unansweredText" text="Not answered just now, so their imports are not listed: ${unansweredText}."/>

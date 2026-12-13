@@ -190,7 +190,7 @@ pub fn on_apply_with_cause(
 pub enum Kept {
     /// In `runtime/.env` under the attribute's environment name, which the conf merge reads at the next start.
     DotEnv,
-    /// In the seal's store: a secret (plans/Sealed-Secrets.md S4).
+    /// In the seal's store: a secret (plans/archive/Sealed-Secrets.md S4).
     SealStore,
     /// As a process property until the process ends: the OS environment names the attribute, which `runtime/.env`
     /// does not outrank, so the environment sets it again at the next start.
@@ -446,6 +446,15 @@ fn set_with(
     set_with_holding(factory, settings, persist, inputs, None)
 }
 
+/// No conf setting, the mesh admin switches among them, is changed or reloaded by a command over a mesh
+/// (plans/archive/Chat-Mesh.md §4.6).
+fn refuse_over_mesh() -> Result<(), Error> {
+    if crate::service::mesh_admin::mesh_origin().is_some() {
+        return Err(Error::new("the conf is not changed by a command over a mesh"));
+    }
+    Ok(())
+}
+
 /// [`set_with`], running no hook of `holding`.
 fn set_with_holding(
     factory: &ExecutionContextFactory,
@@ -454,6 +463,7 @@ fn set_with_holding(
     inputs: &Inputs<'_>,
     holding: Option<Group>,
 ) -> Result<Vec<SetOutcome>, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     let running = MNode::parse_text("running", &factory.conf_text())?;
@@ -587,7 +597,7 @@ fn plan(
 ) -> Result<Planned, Error> {
     let path = AttrPath::parse(selector).map_err(|err| Error::new(format!("{selector}: {err}")))?;
     let failed = |err: PathError| Error::new(format!("{selector}: {err}"));
-    // a secret kept goes to the seal's store, never runtime/.env (plans/Sealed-Secrets.md S4); a test's factory keeps
+    // a secret kept goes to the seal's store, never runtime/.env (plans/archive/Sealed-Secrets.md S4); a test's factory keeps
     // it in .env as before
     let to_store = persist && conf_env::attribute_secret(&path) && !inputs.secrets_in_env;
     // the first element the running conf lacks, by its depth: the set adds it, as a reload adds an element
@@ -842,6 +852,7 @@ pub fn preview(factory: &ExecutionContextFactory) -> Result<ConfReport, Error> {
 ///
 /// When a conf file does not parse; the running conf stays.
 pub fn apply(factory: &ExecutionContextFactory) -> Result<ConfReport, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     let disk = merged_from_files(factory, &factory.components())?;
@@ -865,6 +876,7 @@ pub fn preview_conf(factory: &ExecutionContextFactory, disk: &MNode) -> Result<C
 ///
 /// When the running conf does not parse.
 pub fn apply_conf(factory: &ExecutionContextFactory, disk: &MNode) -> Result<ConfReport, Error> {
+    refuse_over_mesh()?;
     let applying = factory.extension(|_| Applying::default());
     let held = lock(&applying.0);
     run(factory, disk, Some(held))

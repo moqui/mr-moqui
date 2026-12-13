@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Balancing a pool's traffic by protocol (plans/Edge-Node2.md §4.4): which member of a pairing takes a request, a
+//! Balancing a pool's traffic by protocol (plans/archive/Edge-Node2.md §4.4): which member of a pairing takes a request, a
 //! connection or a call, and each member's health. The edge node's registry (`accept.rs`) gives the members that take
 //! work; this chooses among them.
 //!
@@ -198,7 +198,7 @@ pub(crate) fn address_key(ip: IpAddr) -> String {
     moqui_lib::source_guard::source_key(ip).to_string()
 }
 
-/// The conversation a delegated call belongs to (plans/Edge-Node2.md §4.4): its call session's id, else its phone call's
+/// The conversation a delegated call belongs to (plans/archive/Edge-Node2.md §4.4): its call session's id, else its phone call's
 /// (`sipCallId`, before a session is made), else its leg's; `None` for a call of none, which goes to the member with
 /// the fewest in flight. The two calls that name a `sipCallId` (`receive#PhoneCall`, `receive#DeviceCall`) name no
 /// session, and the calls after name the session, so a call's first event and the rest may reach two members. That is

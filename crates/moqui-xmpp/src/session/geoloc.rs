@@ -243,6 +243,21 @@ impl Session {
         }
     }
 
+    /// When this session first asks for user location notifications: the last stored position of each share its user is
+    /// an XMPP contact of (get#XmppLastPositions), sent as that share's push would be, so a client that connects after a
+    /// share's last report shows it rather than waiting for the next one.
+    pub(super) async fn geoloc_last(&mut self) {
+        let Ok(found) = self.call(services::LOCATION_LAST, json!({})).await else {
+            return;
+        };
+        let Some(Json::Array(positions)) = found.get("positionList").cloned() else {
+            return;
+        };
+        for message in &positions {
+            self.geoloc_out(message).await;
+        }
+    }
+
     /// The shares whose end has come by `now` (Unix milliseconds), each sent its empty item, as an ended share's.
     pub(super) async fn geoloc_expire(&mut self, now: i64) {
         let ended: Vec<(String, String)> = self

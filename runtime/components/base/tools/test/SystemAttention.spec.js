@@ -107,7 +107,7 @@ feature("a failed job run is a check that is not ready, and left out for a user 
         // its fix place is the list of the failed runs, from the day they are counted from
         item.link == "/apps/system/Operations/JobRuns"
         item.parameters.state == "failed"
-        ;/^\d{4}-\d{2}-\d{2}$/.test(item.parameters.fromDate)
+        ;/^\d{4}-\d{2}-\d{2}$/.test(item.parameters.startTime_from)
         // the same call for a user who may call the service and read nothing else: it answers, without the item
         limited.errors == ""
         limited.checked

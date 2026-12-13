@@ -2,7 +2,7 @@
 
 > Archived 2026-11-29: phases 0 to 22 are built (§18.3, 2026-11-16 to 18); the header, the parts table and §17 below
 > predate phases 10 to 22 and say "designed" for what was then built. The phases' follow-ups, the SIM texts, the
-> default phone app, the Android contacts sync and the iMessage adapter are in [Comms-Messaging2](../Comms-Messaging2.md);
+> default phone app, the Android contacts sync and the iMessage adapter were built in [Comms-Messaging2](Comms-Messaging2.md);
 > the checks on a real phone (§18.4) and with live providers in [Testing-Needed](../Testing-Needed.md#comms-on-a-phone);
 > the Signal adapter, history imports, encrypted polls and events, GIF search, personal RCS and what the phases left out
 > in [Future-Plans](../Future-Plans.md#comms). §1 is the state of
@@ -1002,7 +1002,7 @@ yet). The sidecar's license applies to the sidecar, not to MR Moqui; a legal che
 - Its phone number role moves to the SMS and SIP provider (decided). Its XMPP role stays: the user's XMPP contacts on this server reach the
   user in the app; XMPP apps (including Cheogram itself) can still sign in to this server.
 - C3b federation brings contacts on other XMPP servers.
-- A JMP number on this server's federation and its SIP, as the personal path beside porting: [JMP-Chat](../JMP-Chat.md)
+- A JMP number on this server's federation and its SIP, as the personal path beside porting: [JMP-Chat](JMP-Chat.md)
   (planned 2026-12-01).
 
 ### 13.4 The RCS conflict

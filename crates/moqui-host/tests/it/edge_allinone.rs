@@ -42,7 +42,8 @@
 //!   checks a phone of the server's domain here and one of the node's domain on the local node.
 //!
 //! Not covered here: the error the SMTP listener logs for an address on both sides (the child's log is not read),
-//! the chat media 409 for an id on both sides (only its webhook), and SIP phones of the same username in both domains
+//! the chat media 409 for an id on both sides (its webhook's is; the media route's needs a delivered file on one side,
+//! and is unit tested in `chat_bridge_edge_tests`), and SIP phones of the same username in both domains
 //! (create#SipDevice generates a random username; the two phones here share their device id instead). The local node
 //! keeps the node's SIP domain from the Configure's answer; the server's engine reads it from the kept Configure every
 //! few seconds, so the test waits for its offer.

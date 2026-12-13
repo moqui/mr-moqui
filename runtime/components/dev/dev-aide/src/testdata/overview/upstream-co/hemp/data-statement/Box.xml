@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<data-concept title="Box" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="d1aaa"><text>Box has many Items.</text><link type="designs" ref="story/Pack#p1aaa"/></statement>
+    <statement id="d2aaa"><text>Stock has a count.</text><link type="designs" ref="story/Other#q1aaa"/></statement>
+</data-concept>

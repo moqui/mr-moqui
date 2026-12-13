@@ -12,13 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `seal.json` (plans/Sealed-Secrets.md §3.1, §6 "What the root key wraps before S1"): versioned JSON in the data
+//! `seal.json` (plans/archive/Sealed-Secrets.md §3.1, §6 "What the root key wraps before S1"): versioned JSON in the data
 //! directory holding only wrapped values. The unseal method and its public metadata with the root key wrapped by it;
 //! the root key wrapped by a recovery key whose shares are issued, with a salted hash of each share so a wrong one is
 //! refused on entry; the bootstrap secrets, sealed under a key derived from the root key; and one data key for
 //! `SecretValue`, wrapped by the root key. A write goes to a temporary file, is synced, and is renamed over the old
 //! file (a first one only where there is none, under the file's lock), so a reader sees the old file or the new one, never
 //! part of one, and a crash before the rename leaves the old file in use.
+//!
+//! Every field outside the wrapped values is plain text, so the file carries a MAC under a key from the root key
+//! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and keyring
+//! generations are not changed by a writer of the file who has not the root key. Each write the keeper makes sets it
+//! ([`stage`]); each unseal checks it (`super::check_root`).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -68,13 +73,17 @@ pub struct SealFile {
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub v2_only: std::collections::BTreeSet<String>,
-    /// The node's zone (S6, plans/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
+    /// The node's zone (S6, plans/archive/Sealed-Secrets.md §1), fixed at init: `inner`, `outer` or `all-in-one`. None in a
     /// seal written before zones, which is all-in-one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// HMAC-SHA256 of the rest of the file under a key from the root key ([`SealFile::mac_for`]), base64. None in a seal
+    /// written before it, which its first unseal gives one (the dev seal, or one opened by its recovery shares).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
 }
 
-/// The keyring's part of the seal (plans/Sealed-Secrets.md §3.1): the data keys themselves are
+/// The keyring's part of the seal (plans/archive/Sealed-Secrets.md §3.1): the data keys themselves are
 /// `moqui.security.SecretKeyring` rows in the database, each wrapped under `key` with its purpose, state and generation
 /// as associated data; `generations` is the newest generation of each purpose, so a row dropped from the database, or
 /// put back to an earlier one, is seen.
@@ -89,7 +98,7 @@ pub struct KeyringSeal {
     pub generations: BTreeMap<String, u64>,
     /// The floor of each signing purpose: the lowest generation that may still verify, raised at a rotation (to the
     /// oldest version still verifying then), an emergency rotation and a reset (to the new version), and never lowered,
-    /// so a version below it that a writer of the database puts back verifies nothing (plans/Sealed-Secrets.md §3.11).
+    /// so a version below it that a writer of the database puts back verifies nothing (plans/archive/Sealed-Secrets.md §3.11).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub floors: BTreeMap<String, u64>,
 }
@@ -112,7 +121,7 @@ impl std::fmt::Debug for SealFile {
     }
 }
 
-/// The recovery key's part of the seal: `threshold` of `shares` recover it (plans/Sealed-Secrets.md §3.3).
+/// The recovery key's part of the seal: `threshold` of `shares` recover it (plans/archive/Sealed-Secrets.md §3.3).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Recovery {
     pub threshold: u8,
@@ -134,6 +143,30 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The MAC of this file as `root` writes it: HMAC-SHA256, under HKDF(root, "file-mac/1"), of the file's text with no
+    /// MAC.
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: every field serializes.
+    pub(super) fn mac_for(&self, root: &super::RootKey) -> Result<String, Error> {
+        use hmac::{KeyInit as _, Mac as _};
+        let mut bare = self.clone();
+        bare.mac = None;
+        let text = bare.to_text()?;
+        let key = moqui_vault::kdf::hkdf_sha256(root.expose(), b"moqui-seal", b"file-mac/1");
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes())
+            .map_err(|err| Error::new(format!("the seal file's MAC key: {err}")))?;
+        mac.update(text.as_bytes());
+        Ok(super::encode(&mac.finalize().into_bytes()))
+    }
+
+    /// Whether `mac` is this file's MAC under `root`, compared in constant time.
+    pub(super) fn mac_matches(&self, mac: &str, root: &super::RootKey) -> Result<bool, Error> {
+        use subtle::ConstantTimeEq as _;
+        Ok(bool::from(self.mac_for(root)?.as_bytes().ct_eq(mac.as_bytes())))
+    }
+
     /// The zone the seal was made for: all-in-one for a seal written before zones, or one naming none it knows.
     #[must_use]
     pub fn zone(&self) -> super::Zone {
@@ -188,7 +221,7 @@ impl SealFile {
     }
 }
 
-/// Where `seal.json` is: in the data directory, `<runtime>/db` (plans/Sealed-Secrets.md §6 "Where seal.json and the
+/// Where `seal.json` is: in the data directory, `<runtime>/db` (plans/archive/Sealed-Secrets.md §6 "Where seal.json and the
 /// socket are").
 #[must_use]
 pub fn path_in(runtime_dir: &Path) -> PathBuf {
@@ -229,12 +262,23 @@ fn temp_path(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
-/// Write `file` beside `target` and sync it.
+/// Write `file` beside `target` and sync it, with its MAC under `root` set first (in `file` too).
 ///
 /// # Errors
 ///
 /// The directory cannot be made or the file cannot be written.
-pub fn stage(target: &Path, file: &SealFile) -> Result<Staged, Error> {
+pub fn stage(target: &Path, file: &mut SealFile, root: &super::RootKey) -> Result<Staged, Error> {
+    file.mac = Some(file.mac_for(root)?);
+    stage_as_is(target, file)
+}
+
+/// [`stage`] with the file's MAC as it is: a recovery bundle's seal put in place with no root key open (`restore`),
+/// which its first unseal checks.
+///
+/// # Errors
+///
+/// The directory cannot be made or the file cannot be written.
+pub fn stage_as_is(target: &Path, file: &SealFile) -> Result<Staged, Error> {
     let text = file.to_text()?;
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)

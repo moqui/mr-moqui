@@ -1,0 +1,25 @@
+<screen require-authentication="false">
+    <transition name="hold"><default-response type="none"/></transition>
+    <transition name="release"><actions><set field="released" from="true"/></actions><default-response type="none"/></transition>
+    <transition name="edit"><default-response type="none"/></transition>
+    <transition name="update"><actions><set field="updated" from="true"/></actions><default-response type="none"/></transition>
+    <transition name="clone"><default-response type="none"/></transition>
+    <transition name="open"><default-response type="none"/></transition>
+    <actions><set field="rows" from="[{id: 'R1'}, {id: 'R2'}]"/></actions>
+    <widgets>
+        <link url="hold" text="Hold" link-type="anchor-button" shortcut="h"/>
+        <link url="release" text="Release" shortcut="R"/>
+        <link url="hold" text="Bad key" link-type="anchor" shortcut="ctrl+s"/>
+        <container-dialog id="EditDialog" button-text="Edit" shortcut="d">
+            <form-single name="EditOrder" transition="update">
+                <field name="note"><default-field><text-line/></default-field></field>
+                <field name="saveButton"><default-field title="Save"><submit shortcut="w"/></default-field></field>
+            </form-single>
+        </container-dialog>
+        <dynamic-dialog id="Look" button-text="Look" transition="edit" shortcut="l"/>
+        <button-menu text="More"><link url="clone" text="Clone" link-type="anchor" shortcut="y"/></button-menu>
+        <form-list name="Rows" list="rows" skip-form="true">
+            <field name="id"><default-field><link url="open" text="Open ${id}" link-type="anchor" shortcut="x"/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

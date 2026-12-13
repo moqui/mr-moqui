@@ -1,5 +1,6 @@
 // Dated DbForms and their dependencies (docs/ui/Db-Forms.md; org.moqui.impl.ScreenServices, DbForms.js): an undated
-// form keeps update#DbFormField's delete and recreate; on a dated form a draft is left out until it is published, an
+// form keeps update#DbFormField's delete and recreate, a field named from its title (create#DbFormField refuses a title
+// that names nothing or a field the form has); on a dated form a draft is left out until it is published, an
 // edit is in place and audit-logged, a published field keeps its type and a successor field from a date takes a new
 // one, an answered field or option is ended and never deleted, and a response reads the form as of its date. A
 // dependency's operator is from the allowlist, an equals has a value, a cycle is refused, and evaluate#DbFormDependencies checks a submit on
@@ -85,6 +86,25 @@ feature('an undated form keeps update#DbFormField: the field is made again, name
         updated.errors == ''
         names.length == 1
         names[0] == 'newTitle'
+    },
+})
+
+feature('a field is named from its title: a title that names nothing or a field the form has is refused', {
+    when() {
+        const blank = invoke('create#DbFormField', { formId: LEGACY, title: '  ', fieldTypeEnumId: 'DBFFT_text-line' })
+        const added = invoke('create#DbFormField', { formId: LEGACY, title: 'Second Field', fieldTypeEnumId: 'DBFFT_text-line' })
+        const again = invoke('create#DbFormField', { formId: LEGACY, title: 'Second field', fieldTypeEnumId: 'DBFFT_text-line' })
+        const blanked = invoke('update#DbFormField', { formId: LEGACY, fieldName: 'secondField', title: '', fieldTypeEnumId: 'DBFFT_text-line' })
+        const onto = invoke('update#DbFormField', { formId: LEGACY, fieldName: 'secondField', title: 'New Title', fieldTypeEnumId: 'DBFFT_text-line' })
+        return { blank, added, again, blanked, onto, names: fieldNames(LEGACY) }
+    },
+    then({ blank, added, again, blanked, onto, names }) {
+        blank.errors.includes('FIELD_NAME_EMPTY')
+        added.errors == '' && added.fieldName == 'secondField'
+        again.errors.includes('FIELD_NAME_TAKEN')
+        blanked.errors.includes('FIELD_NAME_EMPTY')
+        onto.errors.includes('FIELD_NAME_TAKEN')
+        names.length == 2 && names.includes('newTitle') && names.includes('secondField')
     },
 })
 

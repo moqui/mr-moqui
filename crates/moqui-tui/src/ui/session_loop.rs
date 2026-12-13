@@ -160,7 +160,7 @@ fn run<L: ScreenLink + 'static, W: Write>(
     view.session_mut().set_log_offered(options.log);
     view.session_mut().set_login_name(options.login_name.clone());
     let input_queued = options.input_queued.clone();
-    let mut minute = jiff::Zoned::now().minute();
+    let mut minute = jiff::ZonedDateTime::now().minute();
     settle(&mut view, &link, &done, options.notes, out)?;
     send_frames(&mut view, pushes);
     screen.draw(&view, out)?;
@@ -248,7 +248,7 @@ fn run<L: ScreenLink + 'static, W: Write>(
             }
         }
         changed |= view.session_mut().on_time(now);
-        let current = jiff::Zoned::now().minute();
+        let current = jiff::ZonedDateTime::now().minute();
         changed |= current != minute;
         minute = current;
         changed |= view.session().is_busy();
@@ -363,7 +363,7 @@ pub(super) fn send_frames<L: ScreenLink>(view: &mut AppView<Arc<L>>, pushes: Opt
 
 /// When the clock on the title line next changes.
 fn next_minute(now: Instant) -> Instant {
-    let clock = jiff::Zoned::now();
+    let clock = jiff::ZonedDateTime::now();
     let into = u64::try_from(clock.second()).unwrap_or(0) * 1000
         + u64::try_from(clock.subsec_nanosecond() / 1_000_000).unwrap_or(0);
     now + Duration::from_millis(60_000 - into.min(59_999))

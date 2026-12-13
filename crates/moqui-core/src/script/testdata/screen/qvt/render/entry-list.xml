@@ -1,0 +1,29 @@
+<screen require-authentication="false">
+    <!-- A form-list's focus-field and its add row (plans/archive/MR-Upgrade-Framework.md, Round 2): Lines names a field only its last
+         row takes input in, so that add row has the cursor as the page is drawn; Counts names a field of its rows, so the first
+         row's form has it and the add row comes back to it after its own save -->
+    <transition name="updateLine"><default-response url="."/></transition>
+    <transition name="addLine"><default-response url="."/></transition>
+    <actions><set field="lines" from="[{lineId: 'L1', productId: 'P1', quantity: 2}, {lineId: 'L2', productId: 'P2', quantity: 3}]"/></actions>
+    <widgets>
+        <!-- a box is remembered by the screen that holds it (memory-key, a hash of this screen's location) -->
+        <container-box id="Notes" initial="closed"><box-header title="Notes"/><box-body><label text="notes"/></box-body></container-box>
+        <form-list name="Lines" list="lines" transition="updateLine" transition-last-row="addLine" focus-field="productId">
+            <field name="lineId"><default-field title="Line"><display/></default-field></field>
+            <field name="productId"><default-field title="Product"><display/></default-field>
+                <last-row-field><text-line size="12"/></last-row-field></field>
+            <field name="quantity"><default-field title="Qty"><text-line size="5"/></default-field>
+                <last-row-field><text-line size="5"/></last-row-field></field>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field>
+                <last-row-field title="Add"><submit/></last-row-field></field>
+        </form-list>
+        <form-list name="Counts" list="lines" transition="updateLine" transition-last-row="addLine" focus-field="quantity">
+            <field name="lineId"><default-field title="Line"><display/></default-field>
+                <last-row-field><hidden default-value="NEW"/></last-row-field></field>
+            <field name="quantity"><default-field title="Qty"><text-line size="5"/></default-field>
+                <last-row-field><text-line size="5"/></last-row-field></field>
+            <field name="submitButton"><default-field title="Save"><submit/></default-field>
+                <last-row-field title="Add"><submit/></last-row-field></field>
+        </form-list>
+    </widgets>
+</screen>

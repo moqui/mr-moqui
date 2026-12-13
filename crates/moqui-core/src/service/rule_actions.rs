@@ -88,7 +88,7 @@ pub(crate) fn run_stored_actions(
     crate::script::run_actions_at(&format!("<actions>{trimmed}</actions>"), source)
 }
 
-/// [`run_stored_actions`] with the rule's prepared script kept in `prepared` (plans/Profiling3.md W1).
+/// [`run_stored_actions`] with the rule's prepared script kept in `prepared` (plans/archive/Profiling3.md W1).
 pub(crate) fn run_prepared_actions(
     actions: &str,
     prepared: &crate::script::PreparedActions,

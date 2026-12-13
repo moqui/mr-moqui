@@ -329,5 +329,5 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
     let probe = rt.block_on(xmpp_probe(Arc::clone(&factory), url.clone(), tunnel_port, false));
     assert!(probe.is_err(), "the probe with the link down: {probe:?}");
     drop(edge);
-    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+    moqui_lib::test_budget::assert_within(started);
 }

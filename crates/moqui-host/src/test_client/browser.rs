@@ -527,9 +527,13 @@ impl At<'_> {
             }
             self.driver.pump(Duration::from_millis(50))?;
         };
+        // the point locate.js chose (a client rectangle of a wrapped inline element), else the middle of the box
         let rect = &state["box"];
-        let x = rect["x"].as_f64().unwrap_or(0.0) + rect["width"].as_f64().unwrap_or(0.0) / 2.0;
-        let y = rect["y"].as_f64().unwrap_or(0.0) + rect["height"].as_f64().unwrap_or(0.0) / 2.0;
+        let middle_x = rect["x"].as_f64().unwrap_or(0.0) + rect["width"].as_f64().unwrap_or(0.0) / 2.0;
+        let middle_y = rect["y"].as_f64().unwrap_or(0.0) + rect["height"].as_f64().unwrap_or(0.0) / 2.0;
+        let point = &state["point"];
+        let x = point["x"].as_f64().unwrap_or(middle_x);
+        let y = point["y"].as_f64().unwrap_or(middle_y);
         match action.as_str() {
             "click" => self.driver.click_at(x, y)?,
             "hover" => self.driver.hover_at(x, y)?,
@@ -651,21 +655,38 @@ impl At<'_> {
     /// A PNG of the page into `path`: the viewport, or the whole page with `full`.
     fn screenshot(&mut self, path: &Path, full: bool) -> Result<(), String> {
         self.driver.use_tab(&self.page.session);
-        let mut params = json!({ "format": "png" });
-        if full {
-            let metrics = self.driver.call("Page.getLayoutMetrics", json!({}))?;
-            let size = &metrics["cssContentSize"];
-            let width = size["width"].as_f64().unwrap_or(f64::from(VIEWPORT.0)).ceil();
-            let height = size["height"]
-                .as_f64()
-                .unwrap_or(f64::from(VIEWPORT.1))
-                .ceil()
-                .min(16_000.0);
-            params["captureBeyondViewport"] = Value::Bool(true);
-            params["clip"] = json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": 1 });
+        if !full {
+            let shot = self.driver.call("Page.captureScreenshot", json!({ "format": "png" }))?;
+            return write_base64(path, shot["data"].as_str().unwrap_or(""));
         }
-        let shot = self.driver.call("Page.captureScreenshot", params)?;
+        // A capture beyond the viewport has no scrollbars, and the page reflows the wider for it: the clip is measured
+        // with them hidden, or its right edge is cut by a scrollbar's width. They come back after the capture.
+        self.driver
+            .call("Emulation.setScrollbarsHidden", json!({ "hidden": true }))?;
+        let shot = self.full_page_shot();
+        let shown = self
+            .driver
+            .call("Emulation.setScrollbarsHidden", json!({ "hidden": false }));
+        let shot = shot?;
+        shown?;
         write_base64(path, shot["data"].as_str().unwrap_or(""))
+    }
+
+    /// The capture of the whole page, its scrollbars hidden: clipped to the content as it is laid out then, and never
+    /// narrower than the window (`innerWidth`, which counts a scrollbar's width the layout may still hold).
+    fn full_page_shot(&mut self) -> Result<Value, String> {
+        self.driver.pump(Duration::from_millis(50))?;
+        let metrics = self.driver.call("Page.getLayoutMetrics", json!({}))?;
+        let window = self.eval("window.innerWidth").ok().and_then(|width| width.as_f64());
+        let (width, height) = full_page_size(&metrics, window);
+        self.driver.call(
+            "Page.captureScreenshot",
+            json!({
+                "format": "png",
+                "captureBeyondViewport": true,
+                "clip": { "x": 0, "y": 0, "width": width, "height": height, "scale": 1 },
+            }),
+        )
     }
 
     fn pdf(&mut self, path: &Path, landscape: bool) -> Result<Value, String> {
@@ -722,6 +743,26 @@ fn url_path(url: &str) -> &str {
         Some((_, rest)) => rest.find('/').and_then(|slash| rest.get(slash..)).unwrap_or("/"),
         None => url,
     }
+}
+
+/// The width and height of a full-page capture from `Page.getLayoutMetrics` and the window's width: the content's
+/// size, at least the layout viewport's and the window's (the capture has no scrollbar, so a page laid out beside one is
+/// shot to the window's whole width), at most 16,000 pixels high.
+fn full_page_size(metrics: &Value, window: Option<f64>) -> (f64, f64) {
+    let content = &metrics["cssContentSize"];
+    let viewport = &metrics["cssLayoutViewport"];
+    let width = content["width"]
+        .as_f64()
+        .unwrap_or(f64::from(VIEWPORT.0))
+        .max(viewport["clientWidth"].as_f64().unwrap_or(0.0))
+        .max(window.unwrap_or(0.0))
+        .ceil();
+    let height = content["height"]
+        .as_f64()
+        .unwrap_or(f64::from(VIEWPORT.1))
+        .ceil()
+        .min(16_000.0);
+    (width, height)
 }
 
 fn same_box(a: &Value, b: &Value) -> bool {
@@ -1298,6 +1339,41 @@ fn failure_files(at: &mut At<'_>, feature: &str, number: usize, problems: &[Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full-page capture is the content's size, never narrower than the layout viewport or the window, and at most
+    /// 16,000 high.
+    #[test]
+    fn a_full_page_capture_is_at_least_the_viewport_wide() {
+        let metrics = |content: (f64, f64), client_width: f64| {
+            json!({ "cssContentSize": { "width": content.0, "height": content.1 },
+                "cssLayoutViewport": { "clientWidth": client_width } })
+        };
+        assert_eq!(
+            full_page_size(&metrics((1024.0, 3000.5), 1024.0), None),
+            (1024.0, 3001.0)
+        );
+        assert_eq!(
+            full_page_size(&metrics((1009.0, 3000.0), 1024.0), None),
+            (1024.0, 3000.0)
+        );
+        // laid out beside a 15 px scrollbar the capture drops: the window's width
+        assert_eq!(
+            full_page_size(&metrics((1009.0, 3000.0), 1009.0), Some(1024.0)),
+            (1024.0, 3000.0)
+        );
+        assert_eq!(
+            full_page_size(&metrics((1400.2, 900.0), 1024.0), Some(1024.0)),
+            (1401.0, 900.0)
+        );
+        assert_eq!(
+            full_page_size(&metrics((800.0, 90_000.0), 800.0), None),
+            (800.0, 16_000.0)
+        );
+        assert_eq!(
+            full_page_size(&json!({}), None),
+            (f64::from(VIEWPORT.0), f64::from(VIEWPORT.1))
+        );
+    }
 
     #[test]
     fn the_path_of_a_url_keeps_its_query() {

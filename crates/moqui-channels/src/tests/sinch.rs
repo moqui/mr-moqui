@@ -578,12 +578,17 @@ fn a_sinch_bridge_refuses_a_group_room() {
         html: None,
         sender_name: None,
         sender_user_id: Some("alice".to_string()),
+        origin_network: None,
+        relay_mark: None,
         attachments: Vec::new(),
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: None,
         text_form: None,
+        poll: None,
+        rcs_only: None,
         attempt: 1,
     };
     match adapter.deliver(&bridge, &request) {

@@ -59,6 +59,20 @@ fn the_bridge_defines_the_adapter_on_the_apps_two_origins_only() {
     assert!(super::BRIDGE.contains("shellAsk(\"client_state\")"));
 }
 
+/// The vault's device memory takes no consent from the page: the bridge sends the action and minutes only (no
+/// `gesture`, which a page's script could forge by calling the IPC itself); the app's own dialog asks the person.
+#[test]
+fn the_vault_memory_call_carries_no_consent_from_the_page() {
+    let memory = super::BRIDGE
+        .split("ask(\"vault_memory\"")
+        .nth(1)
+        .and_then(|rest| rest.split("})").next())
+        .unwrap();
+    assert!(memory.contains("action:") && memory.contains("minutes:"), "{memory}");
+    assert!(!super::BRIDGE.contains("gesture"));
+    assert!(!super::BRIDGE.contains("userActivation"));
+}
+
 #[test]
 fn the_device_is_named_for_the_phones_model() {
     assert_eq!(super::named_device(Some("Pixel 7")), "MR Moqui on Pixel 7");

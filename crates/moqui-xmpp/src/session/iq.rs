@@ -39,7 +39,11 @@ pub(crate) enum Target {
     Rooms,
     Room(String, Option<String>),
     Upload,
-    /// A JID this server does not serve (another server: federation is C3b) or that does not exist.
+    /// A JID of another server while federation is on: its bare JID and resource.
+    Remote(String, Option<String>),
+    /// A phone number's JID on this server (a localpart beginning with +, plans/archive/JMP-Chat.md D-J3), never a user's.
+    Number,
+    /// A JID this server does not serve (another server while federation is off) or that does not exist.
     Unknown,
 }
 
@@ -55,6 +59,7 @@ impl Session {
         if address.domain == config.domain {
             return match address.node {
                 None => Target::Server,
+                Some(node) if node.starts_with('+') => Target::Number,
                 Some(node) if address.resource.is_none() && format!("{node}@{}", address.domain) == self.my_bare() => {
                     Target::Own
                 }
@@ -75,6 +80,9 @@ impl Session {
         if address.domain == config.upload_domain && address.node.is_none() {
             return Target::Upload;
         }
+        if config.federation && address.domain != config.rooms_domain && address.domain != config.upload_domain {
+            return Target::Remote(address.bare(), address.resource);
+        }
         Target::Unknown
     }
 
@@ -83,7 +91,9 @@ impl Session {
         let to = attr(&iq, "to");
         if kind == "result" || kind == "error" {
             if let Some(ver) = self.caps_asked.remove(&attr(&iq, "id")) {
-                self.caps_answered(&ver, &iq);
+                if self.caps_answered(&ver, &iq) {
+                    self.geoloc_last().await;
+                }
                 return;
             }
         }
@@ -91,6 +101,10 @@ impl Session {
         if let Target::User(user_id, Some(resource)) = &target {
             // to another user's resource (Jingle, a disco of their client): routed as it is
             return self.route_to(user_id, Some(resource), iq).await;
+        }
+        if let Target::Remote(..) = &target {
+            // to another server (a disco, Jingle, an answer to its iq): sent as it is
+            return self.send_remote(iq);
         }
         if kind != "get" && kind != "set" {
             return;
@@ -131,6 +145,7 @@ impl Session {
             }
             (Target::Room(room, Some(nick)), "ping", ns::PING) => self.self_ping(&iq, &room, &nick),
             (Target::Unknown, ..) => self.refuse(&iq, "cancel", "remote-server-not-found", None),
+            (Target::Number, ..) => self.refuse(&iq, "cancel", "item-not-found", Some("a phone number's address")),
             _ => self.refuse(&iq, "cancel", "service-unavailable", None),
         }
     }
@@ -350,8 +365,11 @@ impl Session {
             let Some(item) = payload.get_child("item", ns::ROSTER) else {
                 return self.refuse(iq, "modify", "bad-request", None);
             };
+            let target = self.target(&attr(item, "jid")).await;
+            if let Target::Remote(jid, None) = target {
+                return self.roster_remote(iq, item, &jid).await;
+            }
             if attr(item, "subscription") != "remove" {
-                let target = self.target(&attr(item, "jid")).await;
                 let Target::User(user_id, None) = target else {
                     return self.refuse(iq, "cancel", "item-not-found", Some("only this server's users"));
                 };
@@ -379,8 +397,58 @@ impl Session {
             .filter_map(Json::as_str)
             .map(str::to_string)
             .collect();
-        let query = self.roster_query(&user_ids).await;
+        let mut query = self.roster_query(&user_ids).await;
+        for remote in backend::list(&found, "remoteList") {
+            query.append_child(remote_item(remote));
+        }
+        self.remote_subscribers = subscribers_of(&found);
         self.send(iq_result(iq).c(query).build());
+    }
+
+    /// A roster set of a JID on another server: added (with its name) or removed, and pushed to the user's session.
+    async fn roster_remote(&mut self, iq: &Element, item: &Element, jid: &str) {
+        let remove = attr(item, "subscription") == "remove";
+        let stored = if remove {
+            self.call(services::REMOVE_ROSTER_ITEM, json!({"jid": jid})).await
+        } else {
+            self.call(
+                services::STORE_ROSTER_ITEM,
+                json!({"jid": jid, "name": attr(item, "name")}),
+            )
+            .await
+        };
+        if let Err(err) = stored {
+            return self.refuse(iq, "cancel", "not-allowed", Some(&err.0));
+        }
+        let pushed = if remove {
+            E::new("item", ns::ROSTER)
+                .a("jid", jid)
+                .a("subscription", "remove")
+                .build()
+        } else {
+            let found = self.call(services::ROSTER, json!({})).await.unwrap_or(Json::Null);
+            self.remote_subscribers = subscribers_of(&found);
+            backend::list(&found, "remoteList")
+                .iter()
+                .find(|remote| backend::text(remote, "jid") == jid)
+                .map_or_else(
+                    || {
+                        E::new("item", ns::ROSTER)
+                            .a("jid", jid)
+                            .a("subscription", "none")
+                            .build()
+                    },
+                    remote_item,
+                )
+        };
+        self.send(
+            E::new("iq", ns::CLIENT)
+                .a("type", "set")
+                .a("id", super::xml::random_id())
+                .c(E::new("query", ns::ROSTER).c(pushed))
+                .build(),
+        );
+        self.send(iq_result(iq).build());
     }
 
     async fn roster_query(&mut self, user_ids: &[String]) -> Element {
@@ -615,9 +683,11 @@ impl Session {
         self.send(iq);
     }
 
-    fn caps_answered(&mut self, _ver: &str, iq: &Element) {
+    /// Keep the notifications the client's capabilities ask for; true when user location's is newly among them, for the
+    /// shares' last positions to be sent ([`Session::geoloc_last`]).
+    fn caps_answered(&mut self, _ver: &str, iq: &Element) -> bool {
         let Some(query) = iq.get_child("query", ns::DISCO_INFO) else {
-            return;
+            return false;
         };
         let wanted: std::collections::HashSet<String> = query
             .children()
@@ -636,6 +706,33 @@ impl Session {
                 }
             })
             .collect();
-        *moqui_lib::sync::lock(&self.notify) = wanted;
+        let mut notify = moqui_lib::sync::lock(&self.notify);
+        let newly = wanted.contains(ns::GEOLOC) && !notify.contains(ns::GEOLOC);
+        *notify = wanted;
+        newly
     }
+}
+
+/// The roster item of a JID on another server, from `get#Roster`'s remoteList.
+fn remote_item(remote: &Json) -> Element {
+    let mut item = E::new("item", ns::ROSTER)
+        .a("jid", backend::text(remote, "jid"))
+        .a("subscription", backend::text(remote, "subscription"));
+    let name = backend::text(remote, "name");
+    if !name.is_empty() {
+        item = item.a("name", name);
+    }
+    if backend::flag(remote, "askOut") {
+        item = item.a("ask", "subscribe");
+    }
+    item.build()
+}
+
+/// The JIDs of other servers subscribed to the user's presence (`from` or `both`), from `get#Roster`'s answer.
+pub(crate) fn subscribers_of(found: &Json) -> Vec<String> {
+    backend::list(found, "remoteList")
+        .iter()
+        .filter(|remote| matches!(backend::text(remote, "subscription").as_str(), "from" | "both"))
+        .map(|remote| backend::text(remote, "jid"))
+        .collect()
 }

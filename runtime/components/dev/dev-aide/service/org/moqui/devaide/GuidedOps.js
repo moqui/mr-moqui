@@ -1,12 +1,12 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The operation builders of the terminal's guided editors (plans/archive/design-dev-aide.md D14; the twins Entities/EditTui,
-// Services/EditTui and Screens/DesignTui): the browser views' pure builders (moqui.devAide.entityOps, serviceOps and
-// screenOps in screen/devstatic/DevAideEntity.js, DevAideService.js and DevAideScreen.js), ported as they are so a
-// terminal edit makes the operations a browser edit does. test/GuidedOps.spec.js runs the browser page specs' cases
-// (test/client/pages/DevAide*.page.js and test/vectors/entity-view-vectors.json) against them. Each builder takes an
-// outline as get#XmlOutline answers it and answers a list of operations of the lossless XML layer
-// (apply#EditBufferOps applies them on the buffered text).
+// The operation builders of the terminal's guided editors (plans/archive/design-dev-aide.md D14; the twins
+// TechnicalDesign/DataModel/EditTui, Implementation/Services/EditTui and Implementation/Screens/DesignTui): the browser
+// views' pure builders (moqui.devAide.entityOps, serviceOps and screenOps in screen/devstatic/DevAideEntity.js,
+// DevAideService.js and DevAideScreen.js), ported as they are so a terminal edit makes the operations a browser edit
+// does. test/GuidedOps.spec.js runs the browser page specs' cases (test/client/pages/DevAide*.page.js and
+// test/vectors/entity-view-vectors.json) against them. Each builder takes an outline as get#XmlOutline answers it and
+// answers a list of operations of the lossless XML layer (apply#EditBufferOps applies them on the buffered text).
 //
 // A screen calls it as ec.resource.script("component://dev-aide/service/org/moqui/devaide/GuidedOps.js").entity.addField(...).
 

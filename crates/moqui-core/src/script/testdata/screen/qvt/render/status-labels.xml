@@ -1,0 +1,24 @@
+<screen require-authentication="false">
+    <transition name="setStatus"><default-response type="none"/></transition>
+    <actions>
+        <set field="syncId" value="S1"/>
+        <set field="statusId" from="statusId || 'EsRunning'"/>
+        <set field="doneTitle" value="Done"/>
+        <set field="syncLabels" from="{EsRunning: 'Released', EsComplete: ''}"/>
+    </actions>
+    <widgets>
+        <!-- value:title pairs, a ${} in a title expanded; an empty title and a status not named keep their descriptions; the
+            Plain flow's transition to EsComplete has no name, so it takes the title, and the named Reset keeps its name -->
+        <status-bar id="Paired" status-id="${statusId}" status-flow-id="Plain" transition="setStatus" title="Sync ${syncId}"
+                labels="EsRunning:Going, EsComplete:${doneTitle}, EsNotStarted:"/>
+        <!-- one expression of a map, an empty title keeping the description -->
+        <status-bar id="Mapped" status-id="EsRunning" status-flow-id="Plain" transition="setStatus" labels="${syncLabels}"/>
+        <!-- one expression of a list of [value, title] pairs and value:title texts -->
+        <status-bar id="Listed" status-id="EsRunning" read-only="true" labels="${[['EsComplete', 'Finished'], 'EsRunning:Under way']}"/>
+        <!-- an expression that fails: logged, every stage keeps its description -->
+        <status-bar id="Failed" status-id="EsRunning" read-only="true" labels="${noSuchLabels.call()}"/>
+        <!-- a status that names an Object member: no inherited title, and one the labels name -->
+        <status-bar id="Member" status-id="toString" read-only="true" labels="EsRunning:Going"/>
+        <status-bar id="Builder" status-id="constructor" read-only="true" labels="constructor:Builder"/>
+    </widgets>
+</screen>

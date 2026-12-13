@@ -661,6 +661,60 @@ fn past_the_cap_the_least_read_go_and_the_outbox_and_drafts_stay() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The size cap's running totals stay what a measure of the rows and files gives, through writes, replacements,
+/// removals, a unit undone and a reopen, so a check need not measure (docs/ui/Desktop-Client.md, the store's cap).
+#[test]
+fn the_caps_running_totals_keep_to_the_rows_and_files() {
+    let dir = dir("cap-totals");
+    let check = |store: &Store, at: &str| {
+        let (running, measured) = (store.bytes(), store.measure().unwrap());
+        assert_eq!(
+            (running.reads, running.pinned),
+            (measured.reads, measured.pinned),
+            "{at}"
+        );
+    };
+    let store = Store::open(&dir, "a", 1 << 30).unwrap();
+    check(&store, "empty");
+    store.put_answer("/a", "", "application/json", &[b'x'; 500]).unwrap();
+    store.put_answer("/a", "", "application/json", &[b'x'; 900]).unwrap();
+    store.put_answer("/b", "", "application/json", &[b'x'; 300]).unwrap();
+    store.put_chat_room(&room("R1", 1)).unwrap();
+    store.put_chat_events(&events("R1", 1..=5)).unwrap();
+    store.put_mail_threads(&[thread("INBOX", "T1", 1)]).unwrap();
+    store.put_mail_messages(&[message("T1", "M1", 1)]).unwrap();
+    let mut queued = op("ref-1", "chat-send", "R1", 1);
+    queued.payload = "y".repeat(700);
+    queued.files = vec![store.save_file("a.txt", &[b'z'; 2000]).unwrap()];
+    store.outbox_add(&queued).unwrap();
+    store.outbox_set_payload("ref-1", &"y".repeat(100)).unwrap();
+    store.put_draft("d", &"w".repeat(400), &[]).unwrap();
+    store.put_draft("d", &"w".repeat(40), &[]).unwrap();
+    check(&store, "written");
+    // a unit undone undoes its counts too
+    let undone: Result<(), Error> = store.atomic(|store| {
+        store.put_answer("/c", "", "application/json", &[b'x'; 5000])?;
+        store.remove_draft("d")?;
+        Err(Error::new("undone"))
+    });
+    assert!(undone.is_err());
+    check(&store, "undone");
+    store.remove_answer("/b", "").unwrap();
+    store.remove_chat_room("R1").unwrap();
+    store.outbox_remove("ref-1").unwrap();
+    assert_eq!(store.files_bytes(), 0, "the outbox's file went with it");
+    let loose = store.save_file("b.txt", &[b'z'; 300]).unwrap();
+    assert_eq!(store.files_bytes(), 300);
+    check(&store, "removed");
+    store.remove_file(&loose).unwrap();
+    check(&store, "file removed");
+    drop(store);
+    let store = Store::open(&dir, "a", 1 << 30).unwrap();
+    check(&store, "reopened");
+    assert!(store.size_bytes() > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn writes_past_the_cap_evict_on_their_own() {
     let dir = dir("cap-writes");
@@ -901,7 +955,8 @@ fn a_store_of_step_one_moves_to_step_two_with_its_rows() {
             .conn
             .execute_batch(
                 "DROP TABLE sync_cursor; DROP TABLE upload; ALTER TABLE outbox DROP COLUMN status;
-                ALTER TABLE outbox DROP COLUMN current; PRAGMA user_version = 1;",
+                ALTER TABLE outbox DROP COLUMN current; DROP TABLE mesh_message; DROP TABLE mesh_state;
+                PRAGMA user_version = 1;",
             )
             .unwrap();
         dir.join("data/a.db")
@@ -1183,5 +1238,110 @@ fn each_accounts_store_keeps_its_own_servers_clock() {
     b.learn_server_time(1);
     assert!((b.server_now() - now_ms()).abs() < 5_000);
     drop((a, b));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD4 check 9: a personal store is held to `mirror-days` after each mirror run, not only what the mirror reads next.
+#[test]
+fn the_store_is_pruned_to_the_mirror_bound_and_an_offline_page_stops_where_it_was() {
+    let dir = dir("prune");
+    let store = Store::open(&dir, "a", 1 << 20).unwrap();
+    let sent = |room: &str, seq: i64, sent_ms: Option<i64>| ChatEvent {
+        chat_room_id: room.to_string(),
+        event_seq: seq,
+        event: match sent_ms {
+            Some(ms) => format!("{{\"eventSeq\":{seq},\"sentDate\":{ms}}}"),
+            None => format!("{{\"eventSeq\":{seq}}}"),
+        },
+        thread_seq: None,
+    };
+    // R1: the whole timeline, 1..=6 sent long ago and 7..=10 lately; R2: three old events, its latest page;
+    // R3: an event with no date, then an old one, then two new; R4: an old event with no date alone among new ones
+    let r1: Vec<ChatEvent> = (1..=10)
+        .map(|seq| sent("R1", seq, Some(if seq <= 6 { 100 } else { 1_000 })))
+        .collect();
+    store
+        .put_chat_page("R1", &page(None, None, 10), &r1, false, false)
+        .unwrap();
+    let r2: Vec<ChatEvent> = (1..=3).map(|seq| sent("R2", seq, Some(100))).collect();
+    store
+        .put_chat_page("R2", &page(None, None, 10), &r2, false, false)
+        .unwrap();
+    let r3 = [
+        sent("R3", 1, None),
+        sent("R3", 2, Some(100)),
+        sent("R3", 3, Some(1_000)),
+        sent("R3", 4, Some(1_000)),
+    ];
+    store
+        .put_chat_page("R3", &page(None, None, 10), &r3, false, false)
+        .unwrap();
+    let r4 = [
+        sent("R4", 1, Some(1_000)),
+        sent("R4", 2, None),
+        sent("R4", 3, Some(1_000)),
+        sent("R4", 4, Some(1_000)),
+    ];
+    store
+        .put_chat_page("R4", &page(None, None, 10), &r4, false, false)
+        .unwrap();
+    // mail: INBOX's T1 and T2 old, T3 new; T2 is also in Archive, alone there
+    store
+        .put_mail_threads(&[
+            thread("INBOX", "T1", 100),
+            thread("INBOX", "T2", 200),
+            thread("INBOX", "T3", 1_000),
+            thread("Archive", "T2", 200),
+        ])
+        .unwrap();
+    store
+        .put_mail_messages(&[
+            message("T1", "M1", 100),
+            message("T2", "M2", 200),
+            message("T3", "M3", 1_000),
+        ])
+        .unwrap();
+
+    // the bound at 500, each room's newest 2 events and each folder's newest thread kept
+    let pruned = store.prune_mirror(500, 2, 1).unwrap();
+    assert_eq!(
+        pruned,
+        Pruned {
+            events: 6 + 1 + 2,
+            threads: 2
+        }
+    );
+    // R1: 1..=6 gone; the stretch held starts at 7, so a page before 9 stops at a gap, not at the timeline's start
+    let r1_left = store.chat_events("R1", &page(None, None, 20));
+    assert_eq!(seqs(&r1_left), (7..=10).collect::<Vec<_>>());
+    let edge = store.chat_events("R1", &page(Some(9), None, 10));
+    assert_eq!(seqs(&edge), [7, 8]);
+    assert!(
+        edge.gap_before && !edge.has_more_before,
+        "older events are on the server, not gone"
+    );
+    // R2: all old, but its newest 2 stay (the latest page the mirror reads anyway); 1 goes
+    assert_eq!(seqs(&store.chat_events("R2", &page(None, None, 20))), [2, 3]);
+    // R3: up to the old dated event goes, the undated one before it too (the timeline is by seq, and the stretch held
+    // now starts at 3); R4: an event with no date sets no bound, so nothing of R4 goes
+    assert_eq!(seqs(&store.chat_events("R3", &page(None, None, 20))), [3, 4]);
+    assert_eq!(seqs(&store.chat_events("R4", &page(None, None, 20))), [1, 2, 3, 4]);
+    // mail: INBOX keeps T3 (the newest) and loses T1 and T2; Archive keeps T2 (its newest), so M2 stays, M1 goes
+    let ids = |folder: &str| -> Vec<String> {
+        store
+            .mail_threads(folder, None, 10)
+            .into_iter()
+            .map(|kept| kept.thread_id)
+            .collect()
+    };
+    assert_eq!(ids("INBOX"), ["T3"]);
+    assert_eq!(ids("Archive"), ["T2"]);
+    assert!(
+        store.mail_message("M1").is_none(),
+        "a thread's messages go with its last row"
+    );
+    assert!(store.mail_message("M2").is_some() && store.mail_message("M3").is_some());
+    // again: nothing more
+    assert_eq!(store.prune_mirror(500, 2, 1).unwrap(), Pruned::default());
     let _ = std::fs::remove_dir_all(&dir);
 }

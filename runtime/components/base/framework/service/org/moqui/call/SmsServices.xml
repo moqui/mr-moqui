@@ -157,7 +157,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="SmsKeyword" allow-remote="false">
         <description>Internal: a person sent keyword STOP (opted out of our number), START (back in) or HELP (kept). A STOP
-            or START whose messageMillis is older than the pair's last change is stale and changes nothing.</description>
+            or START whose messageMillis is older than the pair's last change is stale and changes nothing. On a number of an
+            RCS bridge it is kept for every number of the bridge: the person has one thread with the agent for all of them.</description>
         <in-parameters>
             <parameter name="ourNumber" required="true"/>
             <parameter name="theirNumber" required="true"/>
@@ -192,6 +193,35 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('noteOptSignal', context))</script></actions>
     </service>
 
+    <service verb="receive" noun="JmpStanza" type="rust" location="moqui_channels::jmp::receive_jmp_stanza" authenticate="anonymous-all" allow-remote="false"
+            transaction="ignore">
+        <description>Internal (the host's XMPP federation router, plans/archive/JMP-Chat.md J3): a message from the authenticated remote
+            domain to a phone number's JID on this server. The number's sms-jmp bridge takes it when domain is the bridge's
+            gateway: a text from +outside@gateway goes through receive#Sms's path (the pair room, keywords, the spam judge,
+            ingest#Event), oobList its files' links and addressList a group text's numbers (XEP-0033); receivedId, a receipt
+            (XEP-0184) for the delivery of that stanza id; type error with errorCondition, a sent text refused, fails the
+            delivery of that stanza id; a message from the bare gateway (JMP's bot) goes to the number's bot room
+            (JmpServices.ensure#BotRoom). outcome accepted, or refused with reasonCode notFound (no JMP bridge has the
+            number), badDomain or notTaken.</description>
+        <in-parameters>
+            <parameter name="domain" required="true"/>
+            <parameter name="number" required="true"/>
+            <parameter name="from" required="true"/>
+            <parameter name="stanza" default-value="message"/>
+            <parameter name="type"/>
+            <parameter name="id"/>
+            <parameter name="body" allow-html="any"/>
+            <parameter name="receivedId"/>
+            <parameter name="oobList" type="List"/>
+            <parameter name="addressList" type="List"/>
+            <parameter name="errorCondition"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
     <service verb="receive" noun="Sms" allow-remote="false" transaction="ignore">
         <description>Internal (an SMS adapter's webhook, after it checked the provider's signature): a text from theirNumber to
             ourNumber on bridge chatBridgeId, the provider's webhook eventId (the ingest transaction: a repeated webhook does
@@ -202,7 +232,11 @@ along with this software (see the LICENSE.md file). If not, see
             group's, of the sender and the others. externalThreadId, the provider's conversation the text came in (a Twilio
             Conversation): the room of the bridge's mapping that keeps it (store#MappingThread), whoever writes. metadata, an
             RCS message's place (location: latitude, longitude, label, address) and tapped suggestion (postback), kept on the
-            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).</description>
+            message; a place with no words is said as its text with a map link (an RCS bridge's: plans/archive/Comms-Messaging.md §16).
+            ownerEcho: a text the number's owner sent from another app of theirs (a JMP account's sent carbon,
+            plans/JMP-Chat2.md JC1), stored in the pair room as the bridge owner's, unjudged and not sent again. toAgent: an
+            RCS message to the business agent, which names no number (ourNumber is the bridge's home number): ours is the
+            person's own number of the RCS bridge, the one of their latest conversation on it, else the home number.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="eventId" required="true"/>
@@ -215,6 +249,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mediaList" type="List"/>
             <parameter name="originMillis" type="Long"/>
             <parameter name="metadata" type="Map" allow-html="any"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
+            <parameter name="toAgent" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>

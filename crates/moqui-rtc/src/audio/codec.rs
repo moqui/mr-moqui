@@ -20,17 +20,9 @@ use super::g711::{Alaw, Mulaw};
 use super::g722::G722;
 use super::opus::OpusCodec;
 
-/// A codec failed on a payload (a malformed packet) or a frame (a length it cannot code).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodecError(pub String);
-
-impl std::fmt::Display for CodecError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CodecError {}
+/// A codec failed on a payload (a malformed packet) or a frame (a length it cannot code); moqui-audio's, which Opus
+/// returns too.
+pub use moqui_audio::CodecError;
 
 /// A codec with its state: PCM at [`Codec::rate`] in and out, one RTP payload at a time.
 pub trait Codec: Send {

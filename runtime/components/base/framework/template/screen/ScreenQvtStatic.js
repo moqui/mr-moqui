@@ -180,11 +180,22 @@
         // A string expression for a text with ${} in it. localize says whether the pattern is localized first, as
         // ec.resource.expand does. The table maps each expression text to a function over the scope, so the browser never
         // compiles code, and a localized pattern can use the expressions the original has.
+        // A text with no ${} whose localization has them (a LocalizedMessage template such as ProductNameTemplate, "${pseudoId||
+        // productId}: ${productName||name||''}") is expanded as such, its table made of the localized pattern's expressions (in
+        // the locale the template is built in), so each row shows its own values; ec.l10n.localize alone left the ${} as text.
+        const localizedPattern = (text) => {
+            try { return typeof ec !== "undefined" && ec && ec.l10n ? String(ec.l10n.localize(text) || "") : text; } catch (err) { return text; }
+        };
         const exp = (text, n, attrName, localize) => {
-            if (!isDynamic(text)) return localize ? "ec.l10n.localize(" + sq(text) + ")" : sq(text);
+            let pattern = text;
+            if (!isDynamic(text)) {
+                if (!localize) return sq(text);
+                pattern = localizedPattern(text);
+                if (!isDynamic(pattern)) return "ec.l10n.localize(" + sq(text) + ")";
+            }
             const seen = {};
             const entries = [];
-            split(text).forEach((part) => {
+            split(pattern).forEach((part) => {
                 if (part.expr === undefined) return;
                 const key = part.expr.trim();
                 if (seen[key]) return;
@@ -426,7 +437,9 @@
             const found = sri.staticUrl(transition, "transition");
             const deps = {};
             kids(holder, "depends-on").forEach((dep) => { deps[at(dep, "parameter") || at(dep, "field")] = at(dep, "field"); });
-            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps) };
+            // a transition declared method="get" answers GET alone, so the drop-down asks with GET (ScreenQvt.js remote)
+            return { url: found.path, params: allParams(holder, null, withInline(found, found.parameters)), dependsOn: js_(deps),
+                method: found.method === "get" ? "get" : null };
         };
 
         // ---- the values a field starts with ----
@@ -486,6 +499,8 @@
                 out.push([name + "_thru", "$mq.fmt(" + scopeRef(name + "_thru") + "||" + (at(widget, "default-value-thru") ? exp(at(widget, "default-value-thru"), widget, "default-value-thru", false) : "''") + "," + sq(format) + "," + type + ")"]);
             } else if (kind === "date-period") {
                 ["_poffset", "_period", "_pdate", "_from", "_thru"].forEach((suffix) => out.push([name + suffix, "$mq.nul(" + scopeRef(name + suffix) + ")"]));
+            } else if (kind === "time-range") {
+                timeRangeValues(widget).forEach((pair) => out.push(pair));
             } else if (kind === "range-find") {
                 out.push([name + "_from", "$mq.nul(" + scopeRef(name + "_from") + ")"]);
                 out.push([name + "_thru", "$mq.nul(" + scopeRef(name + "_thru") + ")"]);
@@ -552,7 +567,7 @@
                 Object.assign(out, {
                     name, form: owner(), "allow-empty": true, "server-search": true, "server-min-length": at(n, "ac-min-length") || null,
                     "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null, "options-url": info.url,
-                    ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
+                    "options-method": info.method, ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
                 });
                 labelAttr(n, out);
                 tipOf(n, out);
@@ -675,6 +690,16 @@
         const btnKind = (btnType, ...extra) => (btnType === "primary" ?
             { color: "primary", class: cls(...extra) } :
             { class: tonal(quasarColor(btnType || "primary") || null, ...extra) });
+        // A screen action's key (shortcut; docs/ui/Qvt-Client.md, Keys), as ScreenQvt.js writes it: data-shortcut on the element the
+        // shell's keymap clicks, and an m-kbd hint; none in a list cell.
+        const KEY_BAD = /[\s\x00-\x1f\x7f-\x9f]/;
+        const keyOf = (n) => {
+            if (st.inList) return "";
+            const chars = Array.from(String(at(n, "shortcut") || "").trim());
+            return chars.length === 1 && !KEY_BAD.test(chars[0]) ? chars[0] : "";
+        };
+        const keyAttrs = (key) => (key ? { "data-shortcut": key, "aria-keyshortcuts": key !== key.toLowerCase() ? "Shift+" + key : key } : {});
+        const keyHint = (key) => (key ? '<span class="m-kbd m-shortcut" aria-hidden="true">' + e(key) + "</span>" : "");
         // The same for the btn-type of an element, which may be a ${} expression: then the browser picks the kind ($mq.btnKind) in
         // each row or entry, as the server render does.
         const btnKindOf = (n, ...extra) => {
@@ -702,7 +727,7 @@
                 dense: true, ":outline": st.inForm ? "!formProps.hasFieldsChanged" : null, ":unelevated": st.inForm ? "formProps.hasFieldsChanged" : null,
                 unelevated: st.inForm ? null : true, "no-caps": true, type: "submit",
                 name: nameOf(n), value: nameOf(n), color: quasarColor(at(n, "type") || "primary") || null, form: owner()
-            }, idAttrs(n));
+            }, idAttrs(n), keyAttrs(keyOf(n)));
             if (at(n, "confirmation")) textAttr(out, "data-confirm", at(n, "confirmation"), n, true);
             const image = first(n, "image");
             const iconClass = at(n, "icon");
@@ -710,7 +735,7 @@
             if (image) {
                 body += "<img" + A({ ":src": exp(at(image, "url"), image, "url", false), ":alt": exp(at(image, "alt") || "image", image, "alt", true), width: at(image, "width") || null, height: at(image, "height") || null }) + ">";
             } else body += "<span v-text=\"" + e(at(n, "text") ? exp(at(n, "text"), n, "text", true) : titleExpr(n.parent)) + "\"></span>";
-            w("<q-btn" + A(out) + ">" + body + "</q-btn>");
+            w("<q-btn" + A(out) + ">" + body + keyHint(keyOf(n)) + "</q-btn>");
         };
 
         // ---- dates ----
@@ -731,6 +756,22 @@
             tipOf(n, out);
             Object.assign(out, bindOnly(n, field, "$mq.fmt(" + baseValue(field, at(n, "default-value")) + "," + sq(format) + "," + sq(at(n, "type") || "date-time") + ")"));
             w("<m-date-time" + A(out) + "></m-date-time>");
+        };
+
+        // A time-range's from and thru (date math) as [name, expression], as asked for, else its defaults.
+        const timeRangeNames = (n) => [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+        const timeRangeValues = (n) => {
+            const names = timeRangeNames(n);
+            const value = (name, attrName, fallback) => "$mq.str(" + scopeRef(name) + "||" + exp(at(n, attrName) || fallback, n, attrName, false) + ")";
+            return [[names[0], value(names[0], "default-from", "now-7d")], [names[1], value(names[1], "default-thru", "now")]];
+        };
+        const timeRange = (n) => {
+            const names = timeRangeNames(n);
+            const out = Object.assign({ name: nameOf(n), "from-name": names[0], "thru-name": names[1], form: owner() }, idAttrs(n));
+            labelAttr(n, out);
+            tipOf(n, out);
+            out[":fields"] = st.inForm ? "formProps.fields" : "{" + timeRangeValues(n).map((pair) => sq(pair[0]) + ":" + pair[1]).join(",") + "}";
+            w("<m-time-range" + A(out) + "></m-time-range>");
         };
 
         const dateFind = (n) => {
@@ -809,7 +850,7 @@
             if (dyn) {
                 const info = remote(dyn, at(dyn, "transition"));
                 Object.assign(out, {
-                    "options-url": info.url, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
+                    "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
                     "server-search": at(dyn, "server-search") === "true" ? true : null, ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
@@ -856,6 +897,8 @@
             return "$mq.str(" + base + ")";
         };
 
+        // a format of a date or a time (yyyy-MM-dd HH:mm), not of a number (#,##0.00)
+        const dateFormat = (format) => !!format && /[yMdHhms]/.test(format) && !/[#0]/.test(format);
         const displayWidget = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
@@ -865,9 +908,12 @@
             const [style, boundStyle] = styleOf(n);
             const out = Object.assign({
                 name, "label-wrapper": labelWrapper || null,
-                class: cls(at(n, "currency-unit-field") ? "currency" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
+                // an id (m-id, in the mono font) and a date or time by its format (m-date), which a list cell keeps on their line
+                class: cls(at(n, "currency-unit-field") ? "currency" : null, !at(n, "text") && !at(n, "currency-unit-field") && /I[dD]$/.test(name) ? "m-id" : null,
+                    dateFormat(at(n, "format")) ? "m-date" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (labelWrapper) labelAttr(n, out);
+            if (labelWrapper && st.textBox) out["compact-text"] = true;
             tipOf(n, out);
             if (dyn) {
                 const info = remote(n, at(n, "dynamic-transition"));
@@ -898,9 +944,12 @@
             const [style, boundStyle] = styleOf(n);
             const out = Object.assign({
                 name, "label-wrapper": formKind === "form-single" || null,
-                class: cls(align === "center" ? "text-center" : align === "right" ? "text-right" : null, style), ":class": boundStyle
+                // a status word (m-status), which a list cell keeps on its line
+                class: cls(/(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, align === "center" ? "text-center" : align === "right" ? "text-right" : null, style),
+                ":class": boundStyle
             }, st.inRow ? { ":id": sq((st.fieldForm || at(formOf(n), "name")) + "_" + name) + "+'_'+rowIndex+'_display'" } : { id: (st.fieldForm || at(formOf(n), "name")) + "_" + name + "_display" });
             if (formKind === "form-single") labelAttr(n, out);
+            if (formKind === "form-single" && st.textBox) out["compact-text"] = true;
             tipOf(n, out);
             const text = "$mq.str(" + scopeRef(name + "_display") + ")";
             if (st.inForm) {
@@ -1021,13 +1070,17 @@
                 const textLink = st.textLinks || linkType === "anchor" || (st.inList && linkType !== "anchor-button");
                 const attrs = Object.assign({ ":href": href, ":disable": disable, ":aria-label": accessibleLabel, target: at(n, "target-window") || null, "load-id": at(n, "dynamic-load-id") || null, class: textLink ? cls("m-link-text", style) : null }, confirmAttr);
                 if (!toScreen) {
+                    // a transition (a download) is the browser's to follow, as in ScreenQvt
+                    if (found && found.isTransition) attrs["data-browser-navigation"] = true;
                     attrs[":href"] = "(" + disable + ")?undefined:(" + href + ")";
                     attrs[":aria-disabled"] = disable;
                     attrs[":tabindex"] = "(" + disable + ")?-1:undefined";
                     attrs["@click"] = "(" + disable + ") && $event.preventDefault()";
                 }
                 plainAttr(attrs, "id", at(n, "id"), n);
-                out = "<" + tag + A(attrs) + ">" + (textLink ? tooltip + body : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, ":disable": disable, ":aria-label": accessibleLabel }, btnKindOf(n, "m-link", style))) + ">" + tooltip + body + "</q-btn>") + "</" + tag + ">";
+                const key = keyOf(n);
+                Object.assign(attrs, keyAttrs(key));
+                out = "<" + tag + A(attrs) + ">" + (textLink ? tooltip + body + keyHint(key) : "<q-btn" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, ":disable": disable, ":aria-label": accessibleLabel }, btnKindOf(n, "m-link", style))) + ">" + tooltip + body + keyHint(key) + "</q-btn>") + "</" + tag + ">";
             } else {
                 const fieldsInitial = allParams(n, null, found && !noParam ? withInline(found, found.parameters) : null);
                 const isForm = found ? !found.isScreen : true;
@@ -1036,7 +1089,7 @@
                 const button = img ?
                     "<input" + A({ type: "image", ":disabled": disable, ":src": exp(at(img, "url"), img, "url", false), ":alt": exp(at(img, "alt") || "image", img, "alt", true) }) + ">" :
                     "<q-btn" + A(Object.assign({ dense: true, "no-caps": true, type: "submit", ":disable": disable, ":aria-label": accessibleLabel, flat: hiddenLink ? true : null, unelevated: hiddenLink ? null : true },
-                        hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr)) + ">" + tooltip + body + "</q-btn>";
+                        hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr, keyAttrs(keyOf(n)))) + ">" + tooltip + body + keyHint(keyOf(n)) + "</q-btn>";
                 const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null };
                 if (dynamic) {
                     delete attrs.action;
@@ -1053,7 +1106,7 @@
             }
             if (unavailable) out = unavailableWrap(n, unavailable, out, at(n, "text") ? exp(at(n, "text"), n, "text", true) : accessibleLabel);
             const wrapper = inField && linkType === "anchor" && n.parent && n.parent.parent && n.parent.parent.parent && n.parent.parent.parent.name === "form-single";
-            if (wrapper) out = "<m-field" + A({ ":label": titleExpr(n.parent) }) + ">" + out + "</m-field>";
+            if (wrapper) out = "<m-field" + A({ ":label": titleExpr(n.parent), "compact-text": st.textBox || null }) + ">" + out + "</m-field>";
             w(withCondition(n, out + (inField ? "" : "\n")));
         };
         const fieldName = (n) => (n.parent && n.parent.parent ? at(n.parent.parent, "name") : "");
@@ -1117,8 +1170,11 @@
         // disable-condition the disabled button in its place while it holds.
         const containerDialog = (n) => {
             const inCell = st.inList;
-            const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null };
+            const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
+                shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            // keep-values: a ${} is bound over the scope, as ScreenQvt.js expands it
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
@@ -1147,8 +1203,10 @@
         const dynamicDialog = (n) => {
             const found = sri.staticUrl(at(n, "transition"), "transition");
             const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null,
-                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null) };
+                "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null,
+                "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
+            if (at(n, "keep-open") === "true") plainAttr(out, "keep-values", at(n, "keep-values"), n);
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
@@ -1217,21 +1275,25 @@
             const head = key ? "(" + entry + ", " + key + ", " + idx + ")" : "(" + entry + ", " + idx + ")";
             return '<template v-for="' + e(head + " in " + list) + '" :key="' + idx + '">';
         };
+        // A list row is a slot scope. Vue injection crosses the slot to the screen, so give a scope opened in the row its lexical parent.
+        const rowScopeParent = () => st.inRow ? ' :parent-scope="$scope"' : "";
         const sectionIterateOpen = (n) => {
             const scopes = scopeRef("mqSection_" + at(n, "name"));
             const extra = "(" + scopes + "||[])[" + at(n, "entry") + "_index]";
-            return vFor(n) + '<m-scope :extra="' + e(extra) + '" v-slot="_ctx">';
+            return vFor(n) + '<m-scope' + rowScopeParent() + ' :extra="' + e(extra) + '" v-slot="_ctx">';
         };
 
         // ---- forms ----
 
         // The form around the fields of a form-single: the scope of its map, then the m-form that holds the values.
         const formSingleOpen = (n) => {
+            const parent = rowScopeParent();
             push();
             st.formName = at(n, "name");
             st.fieldForm = at(n, "name");
             st.owner = at(n, "owner-form");
             st.inForm = true;
+            st.textBox = false;
             st.inRow = false;
             st.inList = false;
             const skipStart = at(n, "skip-start") === "true" || !!st.owner;
@@ -1251,7 +1313,7 @@
             if (at(n, "body-parameters")) attrs[":body-parameter-names"] = js_(at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item));
             // a row action of a form-list with row-selection posts the selected rows: the checkbox set is the selection slot's mqSelSet
             if (st.selectedForm && isForm) attrs[":parent-checkbox-set"] = "mqSelSet";
-            w('<m-scope :value="' + e(X(map, n, "map")) + '" :extra="' + e("$scope[" + sq("mqExtra_" + at(n, "name")) + "]") + '" v-slot="_ctx">');
+            w('<m-scope' + parent + ' :value="' + e(X(map, n, "map")) + '" :extra="' + e("$scope[" + sq("mqExtra_" + at(n, "name")) + "]") + '" v-slot="_ctx">');
             w(skipStart ? "" : '<div class="q-my-md"><' + tag + A(attrs) + ">");
             return { skipStart, tag };
         };
@@ -1275,12 +1337,20 @@
             const shown = first(n.parent, "visible-when");
             return { ":required": "$mq.holds(" + whenArgs(requireWhen) + ")" + (shown ? "&&$mq.holds(" + whenArgs(shown) + ")" : "") };
         };
-        const fieldBox = (when, containerStyle, big, aiOff) => {
+        // A field sub whose widgets only show a value, as TemplateSupport's showsOnly: this code builds the template when it is first
+        // asked for, where neither T nor S is bound, so it keeps its own copy (display, display-entity, an anchor link).
+        const showsOnly = (sub) => {
+            const widgets = (sub.children || []).filter((kid) => kid.name && kid.name !== "set" && kid.name !== "visible-when" && kid.name !== "require-when");
+            return widgets.length > 0 && widgets.every((kid) => kid.name === "display" || kid.name === "display-entity" || (kid.name === "link" && at(kid, "link-type") === "anchor"));
+        };
+        // shows: the field only shows a value (showsOnly): m-field-ro, as ScreenQvt.js writes it
+        const fieldBox = (when, containerStyle, big, aiOff, shows) => {
+            st.textBox = !!shows && !big;
             let style = null;
             if (when) style = "$mq.shown(" + whenArgs(when) + ")";
-            const box = big ? "big-row-item" : cls("q-ma-sm", containerStyle || null);
+            const box = big ? "big-row-item" : cls("q-ma-sm", shows ? "m-field-ro" : null, containerStyle || null);
             const attrs = Object.assign({ class: box, ":style": style }, aiOff ? { "data-ai-opt-out": "field", "data-ai-field": String(aiOff) } : {});
-            if (containerStyle && isDynamic(containerStyle)) { delete attrs.class; attrs[":class"] = "'q-ma-sm '+" + exp(containerStyle, null, "container-style", false); }
+            if (containerStyle && isDynamic(containerStyle)) { delete attrs.class; attrs[":class"] = "'q-ma-sm " + (shows ? "m-field-ro " : "") + "'+" + exp(containerStyle, null, "container-style", false); }
             w("<div" + A(attrs) + ">");
         };
         const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, style || null) }) + ">");
@@ -1317,7 +1387,7 @@
 
         // The cells of one column header: the title and the links that sort by the field.
         const headerCell = (column, cfg) => {
-            w('<div class="th text-left">');
+            w('<div role="columnheader" class="th text-left">');
             column.forEach((f) => headerFieldCell(f, cfg));
             w("</div>");
         };
@@ -1385,12 +1455,27 @@
                 const headerFields = kids(n, "field").filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
                 if (headerFields.length && at(n, "header-dialog") !== "true") attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
             }
+            // the priorities the fields declare for the columns chosen by width (moqui.listColumns): by field for a list whose columns the
+            // component lays out (the user's or the template's), else for each column, the smallest of its fields'
+            const declared = (field) => (Number(at(field, "priority")) > 0 ? Number(at(field, "priority")) : 0);
+            if (columnsMode) {
+                const byField = {};
+                kids(n, "field").forEach((field) => { if (declared(field)) byField[at(field, "name")] = declared(field); });
+                if (Object.keys(byField).length) attrs[":column-priorities"] = js_(byField);
+            } else {
+                const list = cols.map((fields) => fields.reduce((least, field) => (declared(field) && (!least || declared(field) < least) ? declared(field) : least), 0));
+                if (list.some((priority) => priority > 0)) attrs[":column-priorities"] = js_(list);
+                // the field names of each column, by which a find parameter keeps it
+                attrs[":column-names"] = js_(cols.map((fields) => fields.map((field) => at(field, "name"))));
+            }
             if (cfg.selection) {
                 if (cfg.selection.condition) attrs[":selection-id-field"] = held(cfg.selection.condition, cfg.selection.node, "condition") + " ? " + sq(cfg.selection.idField) + " : null";
                 else attrs["selection-id-field"] = cfg.selection.idField;
                 attrs["selection-parameter"] = cfg.selection.parameter || null;
                 attrs[":selection-list-mode"] = cfg.selection.listMode ? "true" : "false";
             }
+            // the focus-field and the rows that draw it (m-static-form-list picks the first that is there)
+            if (cfg.focus) { attrs["focus-field"] = cfg.focus.name; attrs[":focus-rows"] = js_(cfg.focus.rows); }
             const kinds = Object.keys(cfg.special || {});
             if (kinds.length) {
                 attrs[":special-rows"] = "{" + kinds.map((kind) => {
@@ -1419,14 +1504,17 @@
             // The rows of a multi form bind to the one m-form of the list; formProps in the row scope maps a name to name_rowIndex.
             if (st.multi) return false;
             const initial = layeredInitial([hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(name)], ["pageIndex", "$mq.str(" + scopeRef("pageIndex") + "||0)"]])]);
-            w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial, "v-slot:default": "formProps" }) + ">");
+            w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial,
+                ":focus-field": cfg.focus ? "rowFocusField" : null, "v-slot:default": "formProps" }) + ">");
             return true;
         };
 
         const cellStyle = (style, align) => cls("form-group", style || null, align === "right" ? "text-right" : align === "center" ? "text-center" : null);
         // a list cell's attributes: its classes, and data-ai-opt-out="field" for an ai-opt-out field (ScreenQvt.js rowCellOpen)
+        // and data-row-open for the list's row-open-field, whose link Enter on the row follows (moqui.listKeys)
         const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), at(field, "align")) },
-            at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {});
+            at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {},
+            field.parent && field.parent.name === "form-list" && at(field.parent, "row-open-field") && at(field.parent, "row-open-field") === at(field, "name") ? { "data-row-open": true } : {});
 
         // The widgets of the field in a cell: the branch that holds, as a chain of v-if templates.
         const cellBody = (field, emitSub) => {
@@ -1449,7 +1537,7 @@
 
         const widgetFns = {
             "text-line": textLine, "lookup": textLine, "scan-input": scanInput, "text-area": textArea, "password": password, "file": file, "hidden": hidden, "reset": reset_, "submit": submit,
-            "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
+            "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "time-range": timeRange, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
             "check": (n) => checkOrRadio(n, "checkbox"), "radio": (n) => checkOrRadio(n, "radio"), "display": displayWidget, "display-entity": displayEntity,
             "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable
         };
@@ -1476,7 +1564,7 @@
             if (at(n, "encode") === "false") note("encode-false", n, "button-menu with encode=false writes text as html");
             let out = (at(n, "condition") ? '<template v-if="' + e(X(at(n, "condition"), n, "condition")) + '">' : "") +
                 // the menu's name for assistive technology: its text (Quasar names a slot-labelled dropdown "Expand"; ACC-UI-041)
-                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true,
+                "<q-btn-dropdown" + A(Object.assign({ dense: true, unelevated: true, "no-caps": true, "content-class": "m-button-menu",
                     ":toggle-aria-label": text ? textOf(n) : at(n, "tooltip") ? exp(at(n, "tooltip"), n, "tooltip", true) : "ec.l10n.localize('Menu')" },
                     btnKindOf(n, at(n, "style") || null))) + "><template v-slot:label>";
             if (at(n, "tooltip")) out += '<q-tooltip><span v-text="' + e(exp(at(n, "tooltip"), n, "tooltip", true)) + '"></span></q-tooltip>';
@@ -1489,8 +1577,9 @@
             return out + "</template><q-list>";
         };
         // A button-menu item does not use v-close-popup: that closes an enclosing dialog as well as the menu.
-        // the row is no second focus stop around its button or link (ACC-UI-041)
-        const buttonMenuItem = (kid) => "<q-item clickable tabindex=\"-1\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
+        // The row is a plain one around its button or link, the one entry of the action, and the menu's keyboard moves
+        // between those (ACC-UI-041, ScreenQvt.js buttonMenuMacro).
+        const buttonMenuItem = (kid) => "<q-item class=\"m-button-menu-item\"" + (at(kid, "condition") ? ' v-if="' + e(X(at(kid, "condition"), kid, "condition")) + '"' : "") + "><q-item-section>";
         const buttonMenuClose = (n) => "</q-list></q-btn-dropdown>" + (at(n, "condition") ? "</template>" : "") + "\n";
 
         // An XML condition element as one expression, as XmlActions.js writes it for an if: and, or and not join their parts, an expression
@@ -1599,8 +1688,10 @@
             const box = (sub) => {
                 if (kids(sub, "ignored").length) return;
                 if (kids(sub, "hidden").length) { subWidgets(sub); return; }
-                fieldBox(first(sub, "visible-when"), at(sub, "container-style"), big, at(field, "ai-opt-out") === "true" ? at(field, "name") || "field" : "");
+                fieldBox(first(sub, "visible-when"), at(sub, "container-style"), big, at(field, "ai-opt-out") === "true" ? at(field, "name") || "field" : "", showsOnly(sub));
                 subWidgets(sub);
+                // the box closes: a widget after it, outside any box, never draws as text
+                st.textBox = false;
                 w("</div>");
             };
             conds.forEach((sub, index) => {
@@ -1676,15 +1767,18 @@
             formSingleClose(opened);
         };
 
+        const NOT_FIND_WIDGETS = new Set(["set", "hidden", "ignored", "submit", "reset", "label", "link", "image", "display", "display-entity"]);
         // A column: the fields it holds as {name, align, ...} with the pieces of the head and the cell.
         const columnOf = (n, fields) => fields.map((field) => {
             const header = first(field, "header-field") || first(field, "default-field") || kids(field, "conditional-field")[0];
             const headerField = first(field, "header-field");
             const orderBy = header && (at(header, "show-order-by") === "true" || at(header, "show-order-by") === "case-insensitive") ? at(header, "show-order-by") : "";
             const finds = headerField && headerField.children.filter((x) => x.name !== "set").length && !kids(headerField, "hidden").length && !kids(headerField, "ignored").length;
+            // one the user fills in to find, as ScreenSupport's headerFindField
+            const findField = !!finds && !kids(headerField, "submit").length && headerField.children.some((x) => !NOT_FIND_WIDGETS.has(x.name));
             return {
                 name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
-                submit: !!(header && kids(header, "submit").length), title: titleExpr(header), field,
+                submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
             };
         });
@@ -1725,7 +1819,7 @@
             if (flags.csv || flags.xlsx || flags.text || flags.pdf) {
                 w('<q-btn-dropdown dense flat no-caps icon="download"' + A({ ":label": loc("Export") }) + "><q-list dense>");
                 if (flags.csv) w(exportItem("nv.exportUrl('csv')", "CSV"));
-                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLS"));
+                if (flags.xlsx) w(exportItem("nv.exportUrl('xlsx')", "XLSX"));
                 if (flags.text) textExportDialog(name);
                 if (flags.pdf) w(exportItem("nv.printUrl()", "Print", "_blank"));
                 w("</q-list></q-btn-dropdown>");
@@ -1786,6 +1880,10 @@
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
             fields.forEach((f) => { if (f.find && f.submit) f.find(); });
+            // find fields and no header-field submit: a Find submit of its own, styled as a declared one (plans/Parity-Diffs.md)
+            if (!fields.some((f) => f.find && f.submit) && fields.some((f) => f.findField)) {
+                w('<q-btn dense :outline="!formProps.hasFieldsChanged" :unelevated="formProps.hasFieldsChanged" no-caps color="primary" class="m-find-submit" type="submit"' + A({ ":label": loc("Find") }) + "></q-btn>");
+            }
             w("</div></m-form-link></div>");
             pop();
         };
@@ -1855,7 +1953,7 @@
         // The checkbox of a row of a form-list with row-selection, bound to the checkbox set (mqSel in the row's scope), written when the row has
         // an id, as Java's.
         // With a condition the cell is there only when the list has its checkbox set (mqSel, which the row's scope has only then).
-        const selectionCell = (selection) => '<div class="td"' + (selection.condition ? ' v-if="mqSel"' : "") + '><q-checkbox dense size="sm"' + A({ "v-if": "$mq.str(" + scopeRef(selection.idField) + ")" }) +
+        const selectionCell = (selection) => '<div role="gridcell" class="td"' + (selection.condition ? ' v-if="mqSel"' : "") + '><q-checkbox dense size="sm"' + A({ "v-if": "$mq.str(" + scopeRef(selection.idField) + ")" }) +
             ' :model-value="!!mqSel.checkboxStates[rowIndex]" @update:model-value="(value, event) => { mqSel.clickCheckbox(event || {}, rowIndex); mqSel.checkboxStates[rowIndex] = value; }"></q-checkbox></div>';
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
@@ -1977,6 +2075,27 @@
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
                 return "@@" + (exprs.length - 1) + "@@";
             };
+            // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
+            // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
+            // are not expanded (noted, as column-order's are); null when not given
+            const columnLabels = (el) => {
+                const text = of(el, "column-labels");
+                if (!text) return null;
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
+                if (whole) {
+                    exprs.push("(() => { try { return " + X(whole[1], el, "column-labels") + "; } catch { return null; } })()");
+                    return "@@" + (exprs.length - 1) + "@@";
+                }
+                const out = {};
+                names(literal(el, "column-labels")).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                    const title = pair.slice(pair.indexOf(":") + 1).trim();
+                    if (!title) return;
+                    exprs.push("ec.l10n.localize(" + sq(title) + ")");
+                    Object.defineProperty(out, pair.slice(0, pair.indexOf(":")).trim(),
+                        { value: "@@" + (exprs.length - 1) + "@@", enumerable: true, writable: true, configurable: true });
+                });
+                return out;
+            };
             const base = sri.staticUrl(".", "transition").path || "";
             const formRequest = base && base !== "#" ? base.replace(/\/$/, "") + "/actions/" + encodeURIComponent(at(n, "name")) : null;
             const groupNames = [of(board, "group-field")].concat(names(of(board, "group-fields"))).filter((name, index, all) => name && all.indexOf(name) === index);
@@ -1986,6 +2105,7 @@
                 statusTypeId: literal(board, "status-type-id") || null, statusFlowId: literal(board, "status-flow-id") || null,
                 transition: movePath(board), parameters: {}
             } : null;
+            if (boardCfg && of(board, "column-labels")) boardCfg.columnLabels = columnLabels(board);
             const calendarCfg = calendar ? {
                 startField: at(calendar, "start-field"), endField: of(calendar, "end-field") || null, titleField: of(calendar, "title-field") || titleName,
                 colorField: of(calendar, "color-field") || null, allDayField: of(calendar, "all-day-field") || null, resourceField: of(calendar, "resource-field") || null,
@@ -2040,7 +2160,7 @@
             if (multi) Object.assign(st, { inForm: false, multi: false, owner: "" });
             const formOpened = multi ? false : rowFormOpen(n, cfg, kids(n, "field"), opened);
             fieldLists.forEach((fields, index) => {
-                w('<div class="td">');
+                w('<div role="gridcell" class="td">');
                 if (index === 0) w('<div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">');
                 fields.forEach((field) => cellBody(field, (sub) => {
                     if (kids(sub, "ignored").length) return;
@@ -2096,6 +2216,19 @@
                 const tag = kind + "-row-field";
                 if (allFields.some((f) => { const sub = first(f, tag); return sub && sub.children.length; })) cfg.special[kind] = { tag, transition: at(n, "transition-" + kind + "-row") };
             });
+            // focus-field (docs/ui/Qvt-Client.md, Keys): the rows that draw it, in order, a special row only when it is a form of its own
+            const focusName = at(n, "focus-field");
+            if (focusName) {
+                // a sub-node with a widget that takes input (ScreenSupport takesInput; this file has no S)
+                const INPUTS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
+                    "time-range", "range-find", "text-find", "password", "file"];
+                const takesInput = (sub) => !!sub && sub.children.some((widget) => INPUTS.includes(widget.name));
+                const draws = (kind) => cfg.special[kind] && cfg.special[kind].transition &&
+                    allFields.some((f) => at(f, "name") === focusName && takesInput(first(f, kind + "-row-field")));
+                const inRows = columnFieldLists.some((fields) => fields.some((f) => at(f, "name") === focusName &&
+                    [first(f, "default-field")].concat(kids(f, "conditional-field")).some(takesInput)));
+                cfg.focus = { name: focusName, rows: ["first", "second"].filter(draws).concat(inRows ? ["r"] : [], draws("last") ? ["last"] : []) };
+            }
             const selection = first(n, "row-selection");
             // condition: evaluated by the template over the scope, as a section's; when it does not hold the list has no selection column,
             // checkbox set or actions (the component has no selection-id-field)
@@ -2149,11 +2282,18 @@
             st.inRow = true;
             // the show-total row, which the component draws after the rows, is bold as the server-merged one is
             // in a list with a peek-url the row's index, by which the peek pane finds its key
-            w('<div class="tr" :class="{\'text-weight-bold\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") + ">");
+            // the roving tabindex of the row keys (moqui.listKeys): the first row 0, the others -1, the total row none; the row they act on
+            // is aria-selected, or with selection (the component's checkbox set, mqSel) the checked rows are and that row is aria-current
+            const ariaSelected = cfg.selection
+                ? ' :aria-selected="_moquiRowType === \'total\' ? undefined : (mqSel ? !!mqSel.checkboxStates[rowIndex] : rowIndex === 0) ? \'true\' : \'false\'"' +
+                    ' :aria-current="_moquiRowType !== \'total\' && mqSel && rowIndex === 0 ? \'true\' : undefined"'
+                : ' :aria-selected="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? \'true\' : \'false\'"';
+            w('<div role="row" class="tr" :class="{\'text-weight-bold m-total-row\': _moquiRowType === \'total\'}"' + (opened.views && at(n, "peek-url") ? ' :data-row="rowIndex"' : "") +
+                ' :tabindex="_moquiRowType === \'total\' ? undefined : rowIndex === 0 ? 0 : -1"' + ariaSelected + ">");
             if (cfg.selection) w(selectionCell(cfg.selection));
             const formOpened = rowFormOpen(n, cfg, kids(n, "field"), opened);
             columnFieldLists.forEach((fields) => {
-                w('<div class="td">');
+                w('<div role="gridcell" class="td">');
                 fields.forEach((field) => {
                     cellBody(field, (sub) => {
                         if (kids(sub, "ignored").length) return;
@@ -2175,9 +2315,9 @@
                 w('<template v-slot:row_' + kind + '="_ctx">');
                 push();
                 Object.assign(st, { inRow: false, inForm: !!transition, fieldForm: name + "_" + kind, owner: "" });
-                w('<div class="tr ' + kind + '">' + (!cfg.selection ? "" : cfg.selection.condition ?
-                    '<div class="td" v-if="' + e(held(cfg.selection.condition, cfg.selection.node, "condition")) + '">&nbsp;</div>' : '<div class="td">&nbsp;</div>'));
-                columnFieldLists.forEach((fields) => { w('<div class="td">'); fields.forEach((field) => specialCell(field, tag)); w("</div>"); });
+                w('<div role="row" class="tr ' + kind + '">' + (!cfg.selection ? "" : cfg.selection.condition ?
+                    '<div role="gridcell" class="td" v-if="' + e(held(cfg.selection.condition, cfg.selection.node, "condition")) + '">&nbsp;</div>' : '<div role="gridcell" class="td">&nbsp;</div>'));
+                columnFieldLists.forEach((fields) => { w('<div role="gridcell" class="td">'); fields.forEach((field) => specialCell(field, tag)); w("</div>"); });
                 w("</div>");
                 pop();
                 w("</template>");
@@ -2196,8 +2336,15 @@
             plainAttr(out, "id", at(n, "id"), n);
             w("<" + (at(n, "type") || "div") + A(out) + ">");
         };
+        // The key a box's state is remembered by (ScreenQvt.js screenKey): the screen that holds it, as the template is built.
+        const screenKey = () => {
+            const location = String((sri.getActiveScreenDef() || {}).location || "");
+            let hash = 0x811c9dc5;
+            for (let i = 0; i < location.length; i++) hash = Math.imul(hash ^ location.charCodeAt(i), 0x01000193) >>> 0;
+            return location ? "s" + hash.toString(36) : null;
+        };
         const boxOpen = (n, header) => {
-            const out = { type: at(n, "type") || "default", ":initial-open": at(n, "initial") === "closed" ? "false" : null };
+            const out = { type: at(n, "type") || "default", ":initial-open": at(n, "initial") === "closed" ? "false" : null, "memory-key": at(n, "id") ? screenKey() : null };
             plainAttr(out, "id", at(n, "id"), n);
             if (header && at(header, "title")) out[":title"] = exp(at(header, "title"), header, "title", true);
             w("<m-container-box" + A(out) + ">");
@@ -2390,6 +2537,24 @@
             };
             listAttr("stages");
             listAttr("allowed-status-ids");
+            // labels: one ${} expression over the scope (no titles when it fails), or value:title pairs, each title localized, as
+            // [value, title] pairs m-status-bar reads with moqui.listViews.labels. Pairs with a ${} in them are expanded over the scope
+            // as a whole first and then split, as the server does (ScreenSupport columnLabelsCode)
+            const labels = at(n, "labels");
+            if (labels) {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(labels);
+                if (whole) out[":labels"] = "(() => { try { return " + X(whole[1], n, "labels") + "; } catch { return null; } })()";
+                else if (isDynamic(labels)) {
+                    out[":labels"] = "String(" + exp(labels, n, "labels", false) + ").split(',').filter((p) => p.indexOf(':') > 0)" +
+                        ".map((p) => [p.slice(0, p.indexOf(':')).trim(), ec.l10n.localize(p.slice(p.indexOf(':') + 1).trim())])";
+                } else {
+                    const pairs = labels.split(",").map((pair) => pair.trim()).filter((pair) => pair.indexOf(":") > 0).map((pair) => {
+                        const title = pair.slice(pair.indexOf(":") + 1).trim();
+                        return title ? "[" + sq(pair.slice(0, pair.indexOf(":")).trim()) + ",ec.l10n.localize(" + sq(title) + ")]" : null;
+                    }).filter((pair) => pair);
+                    if (pairs.length) out[":labels"] = "[" + pairs.join(",") + "]";
+                }
+            }
             const readOnly = at(n, "read-only");
             if (readOnly && isDynamic(readOnly)) out[":read-only"] = "String(" + exp(readOnly, n, "read-only", false) + ")==='true'";
             else if (readOnly === "true") out["read-only"] = true;
@@ -2402,7 +2567,10 @@
             }
             if (at(n, "parameter-name") && at(n, "parameter-name") !== "statusId") out["parameter-name"] = at(n, "parameter-name");
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
-            if (at(n, "confirm") === "false") out[":confirm"] = "false";
+            if (at(n, "confirm") && isDynamic(at(n, "confirm"))) out[":confirm"] = "String(" + exp(at(n, "confirm"), n, "confirm", false) + ") !== 'false'";
+            else if (at(n, "confirm") === "false") out[":confirm"] = "false";
+            // the keys of its buttons by status (fixed text, as a shortcut; m-status-bar reads the pairs)
+            if (at(n, "shortcuts") && !st.inList) out.shortcuts = at(n, "shortcuts");
             plainAttr(out, "class", at(n, "style"), n);
             w(withCondition(n, "<m-status-bar" + A(out) + "></m-status-bar>\n"));
         };

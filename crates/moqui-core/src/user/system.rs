@@ -33,7 +33,7 @@ pub fn as_system<T>(work: impl FnOnce() -> T) -> Result<T, Error> {
         (
             std::sync::Arc::clone(ec.factory()),
             ec.effective_time(),
-            ec.agent_origin(),
+            ec.carried_origin(),
         )
     })
     .ok_or_else(|| Error::new("runAsSystem needs an execution context"))?;

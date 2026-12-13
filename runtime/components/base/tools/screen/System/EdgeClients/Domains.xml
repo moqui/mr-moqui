@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Edge Clients › Domains (plans/Edge-Node2.md §4.1, §4.10): what each pairing claims on this node. Host names
+<!-- Edge Clients › Domains (plans/archive/Edge-Node2.md §4.1, §4.10): what each pairing claims on this node. Host names
     (org.moqui.edge.EdgeServices.get#EdgeHosts, add#EdgeHost, remove#EdgeHost) are the public names this node answers
     for a pairing, each passthrough or terminate; a name another pairing has is refused ("another node has this
     name": the first claim holds) and this list shows which one. What each pairing claims (get#EdgeDomains) is what its
@@ -20,7 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     domain, SIP realm, chat bridges and PASS sites, with the numbers its replicated copies have. Replica conflicts
     (get#ReplicaConflicts, recheck#ReplicaConflicts) are the records of a pairing's sets not applied because each claims
     an item another owner holds: on an all-in-one node the server itself, and between pairings the one that claimed it
-    first. A terminate host's requests are balanced over its pairing's members sticky by a cookie (plans/Edge-Node2.md
+    first. A terminate host's requests are balanced over its pairing's members sticky by a cookie (plans/archive/Edge-Node2.md
     §4.4): its own (EdgeHost.stickyCookie, add#EdgeHost's stickyCookie, set in the add dialog or a row's Sticky cookie)
     or the edge conf's sticky-cookie; a passthrough host's connections are sticky by the client's address. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"

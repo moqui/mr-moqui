@@ -37,7 +37,7 @@
 //! removed by the retention pass. Content counts toward the size cap with the payload.
 //!
 //! A local node's rows are keyed by one id for its whole cluster ([`local_node_id`], its pairing), so every member that links sends
-//! the outbox and any member's receipt makes an item applied once (plans/Edge-Node2.md §4.4, "Work from the pool to the
+//! the outbox and any member's receipt makes an item applied once (plans/archive/Edge-Node2.md §4.4, "Work from the pool to the
 //! edge node"): each claims a head by its lease, so the items of one key still go one at a time and in order, and a
 //! member that starts delivering lets go only of its own earlier leases ([`release_leases`]).
 
@@ -166,7 +166,7 @@ pub fn inbound(settings: &EdgeSettings) -> &'static str {
 #[derive(Default)]
 struct LinkedPairing(Mutex<String>);
 
-/// Keep the pairing this server's edge link said it is (plans/Edge-Node2.md §4.4): what [`local_node_id`] answers from
+/// Keep the pairing this server's edge link said it is (plans/archive/Edge-Node2.md §4.4): what [`local_node_id`] answers from
 /// then on.
 pub fn set_pairing_id(factory: &ExecutionContextFactory, pairing: &str) {
     let slot = factory.extension(|_| LinkedPairing::default());
@@ -174,7 +174,7 @@ pub fn set_pairing_id(factory: &ExecutionContextFactory, pairing: &str) {
 }
 
 /// A local node's own id in its queue rows and receipts: the pairing it is known by on the edge node, so every member
-/// of its cluster, and a standby that takes over, sends the same outbox and finds the same receipts (plans/Edge-Node2.md
+/// of its cluster, and a standby that takes over, sends the same outbox and finds the same receipts (plans/archive/Edge-Node2.md
 /// §4.4). As its link said it ([`set_pairing_id`]), else as pairing wrote it (`edge/node@pairing`, in the `.env` every
 /// member shares), else its instance id (a node paired before E17, which the edge node keys by the id it paired with).
 pub fn local_node_id(factory: &ExecutionContextFactory) -> String {
@@ -222,7 +222,7 @@ pub(super) fn transaction<T>(
         .run(attribute, Some(Duration::from_secs(30)), body)
 }
 
-/// The paired node an item that names none is for, on a node that takes links (plans/Edge-Node2.md §4.1): the node of
+/// The paired node an item that names none is for, on a node that takes links (plans/archive/Edge-Node2.md §4.1): the node of
 /// the [`super::owner::with`] scope this thread runs in, else the only active paired node. With several paired and no
 /// scope it cannot be told, and is refused.
 pub(crate) fn owner_node(facade: &EntityFacade) -> Result<String, Error> {
@@ -535,7 +535,7 @@ pub fn due_heads(facade: &EntityFacade, node: &str, direction: &str, now: i64) -
 /// its attempt count goes up by one. The item with its payload, or `None` when another holds it.
 ///
 /// The row is read `FOR UPDATE` and checked before it is written, in one transaction: a member that reads it at the same
-/// time waits for this one's commit and then finds it held (plans/Edge-Node2.md §4.4). An entity `update_all` with the
+/// time waits for this one's commit and then finds it held (plans/archive/Edge-Node2.md §4.4). An entity `update_all` with the
 /// same conditions is not enough: it reads the rows and then updates each by its key, so two members could both claim.
 pub fn claim(facade: &EntityFacade, item: &QueueItem, owner: &str, now: i64) -> Result<Option<QueueItem>, Error> {
     transaction(facade, TransactionAttribute::ForceNew, || {
@@ -670,7 +670,7 @@ fn remove_content(resources: &ResourceFacade, facade: &EntityFacade, location: &
 /// Let go of the leases on `node`'s items going `direction` whose owner starts with `owner_prefix`: a delivery starting
 /// on a new link takes over from one an ended link of the same sender cut off, whose items would otherwise wait for
 /// their leases to run out. Another member's leases, which name it, are left: its delivery may be on its way
-/// (plans/Edge-Node2.md §4.4). One delivery runs per sender, node and direction at a time.
+/// (plans/archive/Edge-Node2.md §4.4). One delivery runs per sender, node and direction at a time.
 pub fn release_leases(facade: &EntityFacade, node: &str, direction: &str, owner_prefix: &str) -> Result<i64, Error> {
     transaction(facade, TransactionAttribute::ForceNew, || {
         let held = facade
@@ -781,7 +781,7 @@ pub fn fail_pending(
 }
 
 /// Deliver again the items for pairing `paired_node_id` that were delivered at or after `since` (epoch milliseconds),
-/// in this node's outbound direction (plans/Edge-Node2.md §4.5, "Deliver again since"): after a standby is restored
+/// in this node's outbound direction (plans/archive/Edge-Node2.md §4.5, "Deliver again since"): after a standby is restored
 /// from a backup, its database lacks what was delivered since. Each goes back to pending in its key's order, its
 /// attempts counted from none; the receiver's receipts make an item it still has applied do nothing. Delivered items
 /// are kept for the retention period, so what is older than that is gone. The number of items queued again.
@@ -1653,7 +1653,7 @@ pub fn clean(
             break;
         }
     }
-    // the size cap, per pairing (plans/Edge-Node2.md §4.1): one grouped sum by node, so one pairing's backlog fails
+    // the size cap, per pairing (plans/archive/Edge-Node2.md §4.1): one grouped sum by node, so one pairing's backlog fails
     // only its own oldest items
     let totals = transaction(facade, TransactionAttribute::UseOrBegin, || {
         Ok(facade

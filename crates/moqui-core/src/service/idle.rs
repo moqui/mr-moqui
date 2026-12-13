@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The workers of a pool waiting for work, the one idle most recently on top (plans/Profiling3.md W13).
+//! The workers of a pool waiting for work, the one idle most recently on top (plans/archive/Profiling3.md W13).
 //!
 //! A pool wakes the worker idle most recently for each item it queues, instead of every idle worker. Work then stays
 //! on the few threads a light load needs, their script runtimes stay warm, and the others wait out their idle time and

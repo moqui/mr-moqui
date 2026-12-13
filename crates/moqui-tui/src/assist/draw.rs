@@ -108,7 +108,8 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     } else {
         thread.title.as_str()
     };
-    let used = paint.fixed(x, top, "Assist", Look::role(Role::Primary).bold(), room);
+    let name = assist.agent_name();
+    let used = paint.fixed(x, top, &name, Look::role(Role::Primary).bold(), room);
     paint.fixed(
         x + u16::try_from(used).unwrap_or(0),
         top,
@@ -128,7 +129,13 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let inner = room.saturating_sub(display_width(&mark));
     let text_x = x + u16::try_from(display_width(&mark)).unwrap_or(2);
     if assist.composer.is_empty() && !on_composer {
-        paint.fixed(text_x, composer_row, "Ask Assist (F2)", Look::role(Role::Muted), inner);
+        paint.fixed(
+            text_x,
+            composer_row,
+            &format!("Ask {name} (F2)"),
+            Look::role(Role::Muted),
+            inner,
+        );
     } else {
         // the end of a long message, the cursor shown
         let chars: Vec<char> = assist.composer.chars().collect();
@@ -173,8 +180,8 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let lines = thread_lines(&thread.rows(), room);
     let shown = usize::from(cards_top.saturating_sub(thread_top));
     if lines.is_empty() && shown > 0 {
-        let hint = "Ask about this screen, or tell Assist what to do.";
-        for (at, line) in wrap(hint, room).iter().enumerate().take(shown) {
+        let hint = format!("Ask about this screen, or tell {name} what to do.");
+        for (at, line) in wrap(&hint, room).iter().enumerate().take(shown) {
             let row = thread_top + u16::try_from(at).unwrap_or(0);
             paint.fixed(x, row, line, Look::role(Role::Muted), room);
         }
@@ -308,7 +315,11 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
             Card::Handoff(at) => {
                 let card = &thread.handoffs[at];
                 push(
-                    &format!("Assist filled {} — review, then Enter on Save", card.form),
+                    &format!(
+                        "{} filled {} — review, then Enter on Save",
+                        assist.agent_name(),
+                        card.form
+                    ),
                     Look::role(Role::Warning).bold().focused(focused),
                 );
                 for (label, value) in &card.values {

@@ -1,0 +1,7 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- A sign-in that goes to another page of the site a moment after it loads: a fill picked before goes nowhere. -->
+<html><head><meta charset="utf-8"><title>Walk moving</title></head><body>
+<form onsubmit="return false"><input id="user" autocomplete="username"><input id="pass" type="password" autocomplete="current-password"></form>
+<script>setTimeout(() => { location.href = "login.html?moved=1"; }, 2500);</script>
+</body></html>

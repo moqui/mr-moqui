@@ -10,7 +10,13 @@ set -o pipefail
 # Every command below belongs to the throwaway fixture. A caller's runtime can contain directory symlinks into a
 # live workspace, and its worker override changes the defaults these checks exercise. Explicit env overrides on
 # individual checks still work; unsetting these here affects only this self-test process and its children.
-unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED
+unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED MOQ_GPL_HELPER_URL
+# A build here never clones the GPL helper from GitHub: the checks that build it set MOQ_GPL_HELPER= (the default rule)
+# and give it a local repository or a dry run.
+export MOQ_GPL_HELPER=0
+# Nor the CPU ML helper unless a check asks (MOQ_ML_HELPER=, the default rule), so the checks of moqui's own build see
+# its cargo run alone.
+export MOQ_ML_HELPER=0
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # The physical path: moq resolves its root with cd -P, so its output names /private/var/... on macOS, where TMPDIR is
@@ -28,6 +34,16 @@ case "$FIX" in
         ;;
 esac
 trap 'rm -rf "$FIX"' EXIT
+# glslc is a stub here, with every extension candle's shaders take, so the ML helper's builds have candle's Vulkan (and
+# the archive takes them); the checks of the build's own cargo runs (mlh) name none: the lookup takes GLSLC alone when
+# it is set (docs/Build-Test.md, The ML helpers). The old one (Debian 13's) compiles a compute shader but not one with
+# GL_EXT_bfloat16; the broken one compiles none.
+mkdir -p "$FIX/glslc/bin" "$FIX/glslc-old" "$FIX/glslc-broken"
+printf '#!/bin/sh\necho "shaderc v2026.1 glslc"\n' >"$FIX/glslc/bin/glslc"
+printf '#!/bin/sh\nif [ "$1" = -fshader-stage=compute ]; then ! grep -q GL_EXT_bfloat16; exit; fi\necho "shaderc v2025.2"\n' >"$FIX/glslc-old/glslc"
+printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || exit 1\necho "shaderc v1"\n' >"$FIX/glslc-broken/glslc"
+chmod +x "$FIX/glslc/bin/glslc" "$FIX/glslc-old/glslc" "$FIX/glslc-broken/glslc"
+export GLSLC=$FIX/glslc/bin/glslc
 pass=0
 fail=0
 skipped=
@@ -114,8 +130,10 @@ touch "$webroot/screen/webroot/libs/NOTICES.md"
 printf '{"output": "screen/webroot/libs", "projects": [], "script": "noop.sh"}\n' >"$webroot/build/js-build.json"
 : >"$webroot/build/noop.sh"
 echo '{"notices":{"path":"NOTICES.md","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},"libraries":[]}' >"$webroot/screen/webroot/libs/MANIFEST.json"
-mkdir -p "$R/crates/moqui-embedded" "$R/.cargo"
+mkdir -p "$R/crates/moqui-embedded" "$R/crates/moqui-ml-helper" "$R/.cargo"
 cp "$SRC/crates/moqui-embedded/archive-excludes.txt" "$R/crates/moqui-embedded/"
+# the sample settings the ML helper's downloads carry (archive --ml-helper-downloads)
+cp "$SRC/crates/moqui-ml-helper/helper.sample.toml" "$R/crates/moqui-ml-helper/"
 cp "$SRC/.cargo/config.toml" "$R/.cargo/"
 cat >"$R/target/release/moqui" <<'EOF'
 #!/bin/sh
@@ -137,12 +155,57 @@ echo "cargo: $*" >>"$(dirname "$0")/../cargo.log"
 echo "wrapper: ${RUSTC_WRAPPER-unset}" >>"$(dirname "$0")/../wrapper.log"
 [ -z "${CARGO_STUB_FAIL:-}" ] || exit 1
 [ "$1" != clean ] || exit 0
+all="$*"
 p=debug
+t=
+pkg=
+features=
+out=
 while [ $# -gt 0 ]; do
-    case $1 in --release) p=release ;; --profile) p=$2; shift ;; esac
+    case $1 in --release) p=release ;; --profile) p=$2; shift ;; --target-dir) t=$2; shift ;; -p) pkg=$2; shift ;; --features) features=$2; shift ;; --out) out=$2; shift ;; esac
     shift
 done
 [ "$p" != dev ] || p=debug
+if [ "$pkg" = moqui-release ]; then
+    # the release tools: a report or the notices written where --out says, naming the command
+    [ -z "${CARGO_STUB_NOTICES_FAIL:-}" ] || exit 1
+    [ -z "$out" ] || printf 'moqui-release stub: %s\n' "$all" >"$out"
+    exit 0
+fi
+if [ "$pkg" = moqui-ml-helper ]; then
+    # the ML helper: in the workspace's target (the CPU one) or a target directory of its own (a GPU one)
+    [ -z "${CARGO_STUB_ML_FAIL:-}" ] || exit 1
+    d=${t:-$(dirname "$0")/../target}/$p
+    mkdir -p "$d"
+    # its --version names what it was built with, as the helper's does
+    built=cpu
+    [ -z "$features" ] || built="cpu, $features"
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision stub, built with %s)"\n' "$built" >"$d/moqui-ml-helper"
+    chmod +x "$d/moqui-ml-helper"
+    exit 0
+fi
+if [ "${t##*/}" = gpl-helper ]; then
+    # the GPL helper's build, in its clone: the moqui-mesh patch rewrites its lock, and the binary lands in target/gpl-helper
+    echo patched >>Cargo.lock
+    [ -z "${CARGO_STUB_HELPER_FAIL:-}" ] || exit 1
+    # an interrupted build: the signal (INT or TERM) to the subshell that started cargo and to cargo, as a Ctrl-C to
+    # them both would be
+    if [ -n "${CARGO_STUB_HELPER_KILL:-}" ]; then
+        if [ "$CARGO_STUB_HELPER_KILL" = group ]; then
+            # Ctrl-C: SIGINT to the whole process group, moq among them
+            kill -INT 0
+        else
+            kill -"$CARGO_STUB_HELPER_KILL" "$PPID"
+            kill -"$CARGO_STUB_HELPER_KILL" $$
+        fi
+        sleep 1
+        exit 1
+    fi
+    mkdir -p "$t/$p"
+    printf '#!/bin/sh\necho helper\n' >"$t/$p/moqui-gpl-helper"
+    chmod +x "$t/$p/moqui-gpl-helper"
+    exit 0
+fi
 mkdir -p "$(dirname "$0")/../target/$p"
 cp "$(dirname "$0")/../target/release/moqui.keep" "$(dirname "$0")/../target/$p/moqui"
 EOF
@@ -297,6 +360,208 @@ check "build --enterprise" 0 'cargo build --profile enterprise --no-default-feat
     dry "$M" build --enterprise
 check "build two packages" 1 'ask for two packages' -- dry "$M" build --release --enterprise
 check "build passes cargo args" 0 'moqui --features x$' -- dry "$M" build --debug -- --features x
+# The GPL helper (docs/Build-Test.md, The GPL helper): a package with the mesh clones it when it is not there, builds it
+# against this checkout's moqui-mesh, puts its lock back and links it beside moqui; Lite and --no-gpl-helper do not.
+gplh() {
+    env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$@"
+}
+check "build clones the GPL helper" 0 "env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= clone --quiet https://github.com/moqui/mr-gpl-helper $R/helpers/mr-gpl-helper" -- \
+    gplh "$M" build
+check "build builds the GPL helper against this moqui-mesh" 0 \
+    "cargo build --profile release --target-dir [^ ]*gpl-helper --config .*patch.*https://github.com/moqui/mr-moqui.*moqui-mesh.path=.*$R/crates/moqui-mesh" -- \
+    gplh "$M" build
+check "build puts the GPL helper's lock back" 0 "git -C $R/helpers/mr-gpl-helper checkout -- Cargo.lock" -- \
+    gplh "$M" build
+check "build links the GPL helper beside moqui" 0 "ln -f $R/target/gpl-helper/release/moqui-gpl-helper(\.exe)? $R/target/release/moqui-gpl-helper" -- \
+    gplh "$M" build
+check "build --debug builds a debug GPL helper" 0 "ln -f $R/target/gpl-helper/debug/moqui-gpl-helper(\.exe)? $R/target/debug/moqui-gpl-helper" -- \
+    gplh "$M" build --debug
+check "build --enterprise puts a release GPL helper beside it" 0 \
+    "ln -f $R/target/gpl-helper/release/moqui-gpl-helper(\.exe)? $R/target/enterprise/moqui-gpl-helper" -- gplh "$M" build --enterprise
+lacks "build --lite has no GPL helper" 'gpl-helper' -- gplh "$M" build --lite
+lacks "build --no-gpl-helper skips it" 'gpl-helper' -- gplh "$M" build --no-gpl-helper
+lacks "MOQ_GPL_HELPER=0 skips it" 'gpl-helper' -- env MOQ_GPL_HELPER=0 MOQ_DRY_RUN=1 "$M" build
+check "build --lite --gpl-helper builds it" 0 "ln -f $R/target/gpl-helper/release/moqui-gpl-helper(\.exe)? $R/target/lite/moqui-gpl-helper" -- \
+    gplh "$M" build --lite --gpl-helper
+check "MOQ_GPL_HELPER takes 0 or 1" 1 'MOQ_GPL_HELPER is 0' -- env MOQ_GPL_HELPER=yes MOQ_DRY_RUN=1 "$M" build
+check "an offline build does not clone the GPL helper" 0 'An offline build: the GPL helper' -- \
+    gplh env CARGO_NET_OFFLINE=true "$M" build
+lacks "an offline build shows no clone" 'git clone' -- gplh env CARGO_NET_OFFLINE=true "$M" build
+check "help build tells of --no-gpl-helper" 0 'no-gpl-helper' -- "$M" help build
+# The ML helpers (docs/Build-Test.md, The ML helpers): the CPU one beside moqui in its profile for a package with ml,
+# with only the cargo arguments that say how cargo runs; the GPU ones asked for, each in a target directory of its own
+# and linked beside moqui by its name; the CUDA one only with nvcc no newer than the driver.
+mlh() {
+    env MOQ_ML_HELPER= MOQ_DRY_RUN=1 GLSLC="$FIX/no-glslc" "$@"
+}
+check "build builds the ML helper beside moqui" 0 'cargo build --profile release -p moqui-ml-helper$' -- mlh "$M" build
+check "build --debug builds a debug ML helper" 0 'cargo build --profile dev -p moqui-ml-helper$' -- mlh "$M" build --debug
+check "build --enterprise builds the ML helper in its profile" 0 'cargo build --profile enterprise -p moqui-ml-helper$' -- \
+    mlh "$M" build --enterprise
+lacks "build --lite has no ML helper" 'ml-helper' -- mlh "$M" build --lite
+lacks "build --no-ml-helper skips it" 'moqui-ml-helper' -- mlh "$M" build --no-ml-helper
+lacks "MOQ_ML_HELPER=0 skips it" 'moqui-ml-helper' -- env MOQ_ML_HELPER=0 MOQ_DRY_RUN=1 "$M" build
+check "MOQ_ML_HELPER takes 0 or 1" 1 'MOQ_ML_HELPER is 0' -- env MOQ_ML_HELPER=yes MOQ_DRY_RUN=1 "$M" build
+check "the ML helper gets how cargo runs" 0 'cargo build --profile release -p moqui-ml-helper --offline -j 2 --locked$' -- \
+    mlh "$M" build -- --features x --offline -j 2 -p y --locked
+lacks "the ML helper gets none of the server's features" 'moqui-ml-helper.*(--features|-p y)' -- \
+    mlh "$M" build -- --features x --offline -j 2 -p y --locked
+check "build --ml-helper vulkan is gone, naming the default helper's Vulkan" 1 \
+    'ml-helper vulkan is gone: the default helper has candle.s Vulkan where glslc is found' -- mlh "$M" build --ml-helper vulkan
+check "build --ml-helper takes cuda" 1 'takes cuda \(the default helper' -- mlh "$M" build --ml-helper gpu
+check "build --ml-helper needs a kind" 1 'needs cuda' -- mlh "$M" build --ml-helper
+check "build --lite --ml-helper is refused" 1 'Lite package has no built-in engine' -- mlh "$M" build --lite --ml-helper cuda
+# candle's Vulkan in the default helper where glslc is found (plans/Candle-Vulkan.md VK2): GLSLC when set, else the
+# PATH; without it a warning naming each system's package, and the helper without Vulkan
+if [ "$(uname -s)" != Darwin ]; then
+    check "build gives the ML helper Vulkan with GLSLC" 0 \
+        "env GLSLC=$FIX/glslc/bin/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build
+    check "build finds glslc on the PATH" 0 \
+        "env GLSLC=$FIX/glslc/bin/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env -u GLSLC PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "a bare GLSLC is looked for on the PATH" 0 \
+        "env GLSLC=glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env GLSLC=glslc PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "the ML helper with Vulkan still gets how cargo runs" 0 \
+        'cargo build --profile release -p moqui-ml-helper --features vulkan --offline -j 2$' -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build -- --offline -j 2
+    check "run builds the ML helper with Vulkan too" 0 'cargo build --profile release -p moqui-ml-helper --features vulkan$' -- \
+        mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" run
+    check "without glslc the build warns how to install it" 0 'sudo apt install glslc' -- mlh "$M" build
+    check "the warning names each system" 0 'Debian, Ubuntu: *sudo apt install glslc.*sudo dnf install glslc.*sudo pacman -S shaderc.*sudo zypper install shaderc.*winget install KhronosGroup.VulkanSDK.*set GLSLC' -- \
+        sh -c "env MOQ_ML_HELPER= MOQ_DRY_RUN=1 GLSLC='$FIX/no-glslc' '$M' build 2>&1 | paste -sd' ' -"
+    check "a GLSLC that does not run is named" 0 "GLSLC is set to $FIX/no-glslc, which does not run" -- mlh "$M" build
+    lacks "a GLSLC that does not run is not passed over for the PATH" 'features vulkan' -- \
+        mlh env PATH="$FIX/glslc/bin:$PATH" "$M" build
+    check "a glslc that compiles no compute shader is named with its version" 0 \
+        "$FIX/glslc-broken/glslc \\(shaderc v1\\) does not compile a compute shader" -- \
+        mlh env GLSLC="$FIX/glslc-broken/glslc" "$M" build
+    lacks "a glslc that compiles no compute shader builds the helper without Vulkan" 'features vulkan' -- \
+        mlh env GLSLC="$FIX/glslc-broken/glslc" "$M" build
+    # Debian 13's glslc has no GL_EXT_bfloat16: Vulkan all the same, less the variant that needs it, said
+    check "a glslc without GL_EXT_bfloat16 still builds Vulkan" 0 \
+        "env GLSLC=$FIX/glslc-old/glslc cargo build --profile release -p moqui-ml-helper --features vulkan$" -- \
+        mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    check "it names the variant left out" 0 \
+        "$FIX/glslc-old/glslc \\(shaderc v2025.2\\) has no GL_EXT_bfloat16: candle.s Vulkan is built without its matmul_cm_bf16 shader variant" -- \
+        mlh env GLSLC="$FIX/glslc-old/glslc" "$M" build
+    lacks "a glslc with every extension names no variant" 'shader variant' -- mlh env GLSLC="$FIX/glslc/bin/glslc" "$M" build
+    # a helper of a plain cargo build (no Vulkan) beside moqui, which --nobuild runs: said, glslc being here
+    rm -f "$R/cargo.log"
+    env MOQ_ML_HELPER= GLSLC="$FIX/no-glslc" "$M" build >/dev/null 2>&1
+    check "--nobuild names a helper built without Vulkan though glslc is here" 0 \
+        'moqui-ml-helper was built without candle.s Vulkan though glslc is here' -- "$M" run --nobuild
+    env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    lacks "--nobuild says nothing of a helper with Vulkan" 'built without candle.s Vulkan' -- "$M" run --nobuild
+fi
+lacks "a lite build says nothing of glslc" 'glslc' -- mlh "$M" build --lite
+lacks "--no-ml-helper says nothing of glslc" 'glslc' -- mlh "$M" build --no-ml-helper
+# nvcc and nvidia-smi stubs: a toolkit's release line, and the driver's CUDA version
+cuda_stubs() {
+    mkdir -p "$FIX/cuda-$1/bin"
+    printf '#!/bin/sh\necho "Cuda compilation tools, release %s, V%s.80"\n' "$1" "$1" >"$FIX/cuda-$1/bin/nvcc"
+    printf '#!/bin/sh\necho "| NVIDIA-SMI 595.00    Driver Version: 595.00    CUDA Version: 13.2 |"\n' >"$FIX/cuda-$1/bin/nvidia-smi"
+    chmod +x "$FIX/cuda-$1/bin/nvcc" "$FIX/cuda-$1/bin/nvidia-smi"
+}
+cuda_stubs 13.1
+cuda_stubs 13.0
+cuda_stubs 13.3
+# the PATH without any directory that has an nvcc, so the lookup's later places are the ones tried
+nonvcc_path=
+for dir in $(printf '%s\n' "$PATH" | tr ':' ' '); do
+    [ -e "$dir/nvcc" ] || nonvcc_path=${nonvcc_path:+$nonvcc_path:}$dir
+done
+check "build --ml-helper cuda needs nvcc" 1 'needs the CUDA toolkit.s nvcc' -- \
+    env -u CUDA_HOME -u CUDA_PATH NVCC="$FIX/no-nvcc" MOQ_TEST_CUDA_DIRS= PATH="$nonvcc_path" MOQ_DRY_RUN=1 "$M" build --ml-helper cuda
+check "build --ml-helper cuda finds nvcc in CUDA_HOME, as candle's build does" 0 "CUDA toolkit 13\.1 \($FIX/cuda-13\.1/bin/nvcc\)" -- \
+    mlh env -u NVCC -u CUDA_PATH CUDA_HOME="$FIX/cuda-13.1" MOQ_TEST_CUDA_DIRS= PATH="$nonvcc_path" "$M" build --ml-helper cuda
+check "build --ml-helper cuda finds nvcc in the usual directories" 0 "CUDA toolkit 13\.0 \($FIX/cuda-13\.0/bin/nvcc\)" -- \
+    mlh env -u NVCC -u CUDA_HOME -u CUDA_PATH MOQ_TEST_CUDA_DIRS="$FIX/no-cuda $FIX/cuda-13.0" PATH="$nonvcc_path" "$M" build --ml-helper cuda
+check "build --ml-helper cuda takes NVCC first" 0 "CUDA toolkit 13\.0 \($FIX/cuda-13\.0/bin/nvcc\)" -- \
+    mlh env NVCC="$FIX/cuda-13.0/bin/nvcc" PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda says the toolkit and the driver" 0 'CUDA toolkit 13\.1 .*the driver.s CUDA 13\.2' -- \
+    mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda builds it in its own target" 0 \
+    "cargo build --profile release --target-dir $R/target/ml-helper-cuda -p moqui-ml-helper --features cuda$" -- \
+    mlh env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "build --ml-helper cuda refuses a toolkit newer than the driver" 1 'toolkit \(13\.3.*newer than the driver.s CUDA \(13\.2\)' -- \
+    mlh env PATH="$FIX/cuda-13.3/bin:$PATH" "$M" build --ml-helper cuda
+check "help build tells of --ml-helper" 0 'ml-helper cuda' -- "$M" help build
+check "complete build --ml-helper" 0 '^cuda$' -- "$M" __complete 3 build --ml-helper c
+rm -f "$R/cargo.log"
+check "build puts the ML helper beside moqui" 0 'The ML helper is at target/release/moqui-ml-helper' -- \
+    env MOQ_ML_HELPER= "$M" build
+check "the ML helper is there" 0 '' -- test -x "$R/target/release/moqui-ml-helper"
+check "a failed ML helper build stops the build" 1 'cargo build of the ML helper' -- \
+    env MOQ_ML_HELPER= CARGO_STUB_ML_FAIL=1 "$M" build
+check "build --ml-helper cuda puts it beside moqui" 0 'The cuda ML helper is at target/release/moqui-ml-helper-cuda' -- \
+    env PATH="$FIX/cuda-13.1/bin:$PATH" "$M" build --ml-helper cuda
+check "the CUDA helper is there" 0 '' -- test -x "$R/target/release/moqui-ml-helper-cuda"
+check "another toolkit cleans candle's kernels" 0 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+check "cargo cleaned candle's kernels in the CUDA helper's target" 0 \
+    "cargo: clean --profile release --target-dir $R/target/ml-helper-cuda -p candle-kernels" -- cat "$R/cargo.log"
+lacks "the same toolkit cleans nothing" 'cleaning candle-kernels' -- env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+check "the CUDA helper's stamp is the toolkit's version alone" 0 '^13\.0$' -- cat "$R/target/ml-helper-cuda/nvcc-used-release"
+mkdir -p "$FIX/cuda-other"
+cp -R "$FIX/cuda-13.0/bin" "$FIX/cuda-other/bin"
+lacks "the same toolkit by another path cleans nothing" 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-other/bin:$PATH" "$M" build --ml-helper cuda
+printf '%s 13.0\n' "$FIX/cuda-13.0/bin/nvcc" >"$R/target/ml-helper-cuda/nvcc-used-release"
+lacks "an earlier moq's stamp of the same toolkit cleans nothing" 'cleaning candle-kernels' -- \
+    env PATH="$FIX/cuda-13.0/bin:$PATH" "$M" build --ml-helper cuda
+rm -rf "$R/target/ml-helper-cuda" "$R/target/release/moqui-ml-helper-cuda" "$R/cargo.log" "$FIX/cuda-other"
+# helpers beside moqui that a build did not make and that are older than moqui are named; a GPU one is not removed
+touch -t 200001010000 "$R/target/release/moqui-ml-helper"
+check "build --no-ml-helper names the older CPU helper" 0 \
+    'target/release/moqui-ml-helper is older than target/release/moqui and was not built now: rebuild it \(./moq build without --no-ml-helper\)' -- \
+    env MOQ_ML_HELPER= "$M" build --no-ml-helper
+lacks "a build that makes the CPU helper does not name it" 'moqui-ml-helper is older' -- env MOQ_ML_HELPER= "$M" build
+printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-cuda"
+touch -t 200001010000 "$R/target/release/moqui-ml-helper-cuda"
+check "build names an older GPU helper and how to rebuild it" 0 \
+    'target/release/moqui-ml-helper-cuda is older than target/release/moqui .*\(./moq build --ml-helper cuda\) or remove it' -- \
+    env MOQ_ML_HELPER= "$M" build
+check "the older GPU helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-cuda"
+printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-vulkan"
+check "build names Burn's old Vulkan helper as no longer used" 0 \
+    'target/release/moqui-ml-helper-vulkan \(Burn.s Vulkan helper\) is no longer used' -- env MOQ_ML_HELPER= "$M" build
+check "the old Vulkan helper is kept" 0 '' -- test -f "$R/target/release/moqui-ml-helper-vulkan"
+rm -f "$R/target/release/moqui-ml-helper-vulkan"
+lacks "a dry run names no helper" 'is older than' -- mlh "$M" build
+rm -f "$R/target/release/moqui-ml-helper-cuda"
+# run, test and the rest build the CPU helper with moqui (not with --nobuild or MOQ_ML_HELPER=0)
+check "run builds the ML helper with moqui" 0 'cargo build --profile release -p moqui-ml-helper$' -- mlh "$M" run
+check "run --debug builds a debug ML helper" 0 'cargo build --profile dev -p moqui-ml-helper$' -- mlh "$M" run --debug
+lacks "run --nobuild builds no ML helper" 'moqui-ml-helper' -- mlh "$M" run --nobuild
+lacks "run --lite builds no ML helper" 'moqui-ml-helper' -- mlh "$M" run --lite
+lacks "MOQ_ML_HELPER=0 run builds no ML helper" 'moqui-ml-helper' -- env MOQ_ML_HELPER=0 MOQ_DRY_RUN=1 "$M" run
+# the desktop bundle's helper: moqui-ml-helper-<triple>, .exe for a Windows triple, the one beside the release moqui
+mkdir -p "$FIX/rustc-win"
+printf '#!/bin/sh\necho "host: x86_64-pc-windows-msvc"\n' >"$FIX/rustc-win/rustc"
+chmod +x "$FIX/rustc-win/rustc"
+# moq's own functions, run alone: the scripts sourced as moq sources them, with this fixture as the root
+cat >"$FIX/moq-fn.sh" <<'EOF'
+ROOT=$1
+RUNTIME_DIR=$1/runtime
+shift
+for part in core build desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+"$@"
+EOF
+check "the desktop bundle stages the ML helper by its triple, .exe on Windows" 0 '' -- \
+    env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
+check "the staged ML helper is the release moqui's" 0 '' -- \
+    cmp "$FIX/desktop-bin/moqui-ml-helper-x86_64-pc-windows-msvc.exe" "$R/target/release/moqui-ml-helper"
+check "the desktop helper's name on Linux" 0 '^moqui-ml-helper-x86_64-unknown-linux-gnu$' -- \
+    bash "$FIX/moq-fn.sh" "$R" desktop_ml_helper_name x86_64-unknown-linux-gnu
+check "the desktop helper's name on macOS" 0 '^moqui-ml-helper-aarch64-apple-darwin$' -- \
+    bash "$FIX/moq-fn.sh" "$R" desktop_ml_helper_name aarch64-apple-darwin
+mv "$R/target/release/moqui-ml-helper" "$FIX/mlh.keep"
+check "the desktop bundle refuses a missing ML helper" 1 'no ML helper beside target/release/moqui' -- \
+    env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
+mv "$FIX/mlh.keep" "$R/target/release/moqui-ml-helper"
+rm -rf "$FIX/desktop-bin"
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -493,7 +758,12 @@ check "complete alias task" 0 '^seed$' -- "$M" __complete 2 lP se
 mkdir -p "$R/.agents/skills/sk1"
 printf -- '---\nname: sk1\ndescription: x\n---\n' >"$R/.agents/skills/sk1/SKILL.md"
 check "complete harness task" 0 '^claude-code$' -- "$M" __complete 1 claude-c
-check "task list has the harnesses on one line" 0 'agent harnesses +claude-code, claude-desktop' -- "$M" help
+check "help heading" 0 '^moq: MR Moqui tasks$' -- "$M" help
+check "task list has the harnesses on one line" 0 'agent harnesses +claude-code, claude-desktop, codex-cli, codex-desktop' -- "$M" help
+for harness in codex-cli codex-desktop; do
+    check "$harness explains project discovery" 0 'AGENTS\.md.*\.agents/skills' -- "$M" "$harness"
+    check "$harness rejects arguments" 1 "$harness takes no arguments" -- "$M" "$harness" extra
+done
 check "claude-code links a skill" 0 'claude/skills/sk1 -> ../../.agents/skills/sk1' -- "$M" claude-code
 check "claude-code made the link" 0 '^../../.agents/skills/sk1$' -- readlink "$R/.claude/skills/sk1"
 ln -s ../../.agents/skills/gone "$R/.claude/skills/gone"
@@ -941,7 +1211,7 @@ check "help chromium-download" 0 'AppArmor profile' -- "$M" help chromium-downlo
 check "help test-all" 0 'whole regression suite' -- "$M" help test-all
 check "test-all dry run offline webroot" 0 'moqui test-client webroot --offline$' -- dry "$M" test-all
 check "test-all dry run offline dev-aide" 0 'moqui test-client runtime/components/dev/dev-aide --offline$' -- dry "$M" test-all
-check "test-all dry run turns the demo component on" 0 'moq test --nobuild -D demo_disabled=false demo$' -- dry "$M" test-all
+check "test-all dry run turns the demo component on" 0 'moq test --release --nobuild -D demo_disabled=false demo$' -- dry "$M" test-all
 check "test-all dry run runs cargo test" 0 'cargo test --workspace$' -- dry "$M" test-all
 lacks "test-all dry run has no node suite" 'node --test' -- dry "$M" test-all
 lacks "test-all dry run runs no acceptance test" 'gate3|client_browser|tui_screens|test-slow|--slow|--acceptance' -- dry "$M" test-all
@@ -955,8 +1225,19 @@ lacks "test-apps runs no cargo" 'cargo|moq-test.sh' -- dry "$M" test-apps
 lacks "test-framework runs no app suite" '\(apps\)' -- dry "$M" test-framework
 # the client crates: moqui-client in the workspace, the others each in a workspace of its own
 check "help test-clients" 0 'crates/moqui-client-tauri' -- "$M" help test-clients
+check "help test-baseline" 0 'baseline-reference.json' -- "$M" help test-baseline
+check "test-baseline runs the baseline test alone" 0 \
+    'cargo test -p moqui-host --test it baseline:: -- --ignored --test-threads=1 --nocapture$' -- dry "$M" test-baseline
+check "test-baseline refuses another option" 1 'test-baseline takes --record' -- "$M" test-baseline --nope
+check "test-framework runs the speed baseline first" 0 '^== speed baseline' -- \
+    sh -c "MOQ_DRY_RUN=1 '$M' test-framework 2>&1 | grep '^== ' | head -n 1"
+check "test-framework skips the baseline with a pinned speed" 0 'not run: MOQUI_TEST_SPEED is 2' -- \
+    sh -c "MOQUI_TEST_SPEED=2 MOQ_DRY_RUN=1 '$M' test-framework 2>&1"
 check "test-clients runs the client's tests" 0 'cargo test -p moqui-client$' -- dry "$M" test-clients
 check "test-clients runs the apps' tests" 0 'cargo test --manifest-path crates/moqui-mobile/Cargo.toml$' -- dry "$M" test-clients
+check "test-clients runs the phone APK's and its plugins' tests" 0 \
+    'cargo test --manifest-path crates/moqui-mobile/Cargo.toml --workspace --features moqui-mobile/phone$' -- \
+    dry "$M" test-clients mobile
 check "test-clients builds into target/" 0 "export CARGO_TARGET_DIR=$R/target\$" -- dry "$M" test-clients tauri
 check "test-clients starts a crate's lock from the repository's" 0 \
     "cp $R/Cargo.lock $R/crates/moqui-client-tauri/Cargo.lock\$" -- dry "$M" test-clients tauri
@@ -999,9 +1280,9 @@ printf 'suite(["Walk"], { server: { components: ["app-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/client/Page.spec.js"
 printf '// No server: offline\nsuite(["Page"])\n' >"$R/runtime/components/addon/app-y/test/client/suite.js"
 : >"$R/runtime/components/base/fw-x/test/Fw.spec.js"
-check "test-apps runs the app specs" 0 'moq test --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
-check "test-apps serves the app client specs" 0 'moq test-client --nobuild -- --serve app-x$' -- dry "$M" test-apps
-check "test-framework runs the framework specs" 0 'moq test -- fw-x --workers 4$' -- dry "$M" test-framework
+check "test-apps runs the app specs" 0 'moq test --release --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
+check "test-apps serves the app client specs" 0 'moq test-client --release --nobuild -- --serve app-x$' -- dry "$M" test-apps
+check "test-framework runs the framework specs" 0 'moq test --release -- fw-x --workers 4$' -- dry "$M" test-framework
 lacks "test-framework leaves the app specs out" 'app-x' -- dry "$M" test-framework
 # security proofs: their own tree, in the regression suites, never among the server specs
 mkdir -p "$R/runtime/components/base/fw-x/test/proofs" "$R/runtime/components/addon/app-y/test/proofs"
@@ -1009,12 +1290,28 @@ mkdir -p "$R/runtime/components/base/fw-x/test/proofs" "$R/runtime/components/ad
 printf 'suite(["V3Web"], { server: { components: ["fw-x"] } })\n' >"$R/runtime/components/base/fw-x/test/proofs/suite.js"
 : >"$R/runtime/components/addon/app-y/test/proofs/V8Access.spec.js"
 printf 'suite(["V8Access"], { server: { components: ["app-y"] } })\n' >"$R/runtime/components/addon/app-y/test/proofs/suite.js"
-check "test-framework serves the framework proofs" 0 'moq test-client --nobuild -- --serve --proofs fw-x$' -- dry "$M" test-framework
-check "test-apps serves the app proofs" 0 'moq test-client --nobuild -- --serve --proofs app-y$' -- dry "$M" test-apps
-lacks "test-apps runs no server spec of a component with only proofs" 'moq test --nobuild -- .*app-y' -- dry "$M" test-apps
+check "test-framework serves the framework proofs" 0 'moq test-client --release --nobuild -- --serve --proofs fw-x$' -- dry "$M" test-framework
+check "test-apps serves the app proofs" 0 'moq test-client --release --nobuild -- --serve --proofs app-y$' -- dry "$M" test-apps
+lacks "test-apps runs no server spec of a component with only proofs" 'moq test --release --nobuild -- .*app-y' -- dry "$M" test-apps
 lacks "accept runs no proof" '--proofs' -- dry "$M" accept
-check "test-all runs both" 0 'moq test --nobuild -- app-x --workers 4$' -- dry "$M" test-all
-check "MOQ_TEST_WORKERS sets the workers" 0 'moq test --nobuild -- app-x --workers 2$' -- env MOQ_TEST_WORKERS=2 MOQ_DRY_RUN=1 "$M" test-apps
+check "test-all runs both" 0 'moq test --release --nobuild -- app-x --workers 4$' -- dry "$M" test-all
+# with no package, every step runs the binary named as the suite starts, not the newer one when each runs: the suite's
+# cargo test writes target/debug/moqui, which the specs after it would otherwise take
+mkdir -p "$R/target/release" "$R/target/debug"
+printf '#!/bin/sh\n' >"$R/target/release/moqui"
+printf '#!/bin/sh\n' >"$R/target/debug/moqui"
+chmod +x "$R/target/release/moqui" "$R/target/debug/moqui"
+touch -t 202001010000 "$R/target/release/moqui"
+touch -t 202001010001 "$R/target/debug/moqui"
+check "test-apps --nobuild pins the newer debug binary for every step" 0 'moq test-client --debug --nobuild.* -- --serve app-x$' -- \
+    dry "$M" test-apps --nobuild
+touch -t 202001010002 "$R/target/release/moqui"
+check "test-apps --nobuild pins the newer release binary" 0 'moq test --release --nobuild.* -- app-x --workers 4$' -- \
+    dry "$M" test-apps --nobuild
+check "test-framework --nobuild names the package to its specs" 0 'moq test --release --nobuild.* -- fw-x --workers 4$' -- \
+    dry "$M" test-framework --nobuild
+rm -f "$R/target/release/moqui" "$R/target/debug/moqui"
+check "MOQ_TEST_WORKERS sets the workers" 0 'moq test --release --nobuild -- app-x --workers 2$' -- env MOQ_TEST_WORKERS=2 MOQ_DRY_RUN=1 "$M" test-apps
 # acceptance: its own tree, run only by accept and accept-all
 mkdir -p "$R/runtime/components/addon/app-x/test/acceptance/client"
 : >"$R/runtime/components/addon/app-x/test/acceptance/Sweep.spec.js"
@@ -1023,7 +1320,7 @@ printf 'suite(["Scenario"], { server: { components: ["app-x"] } })\n' >"$R/runti
 lacks "test-apps runs no acceptance spec" '--acceptance' -- dry "$M" test-apps
 mkdir -p "$R/runtime/components/addon/app-y/test/acceptance"
 : >"$R/runtime/components/addon/app-y/test/acceptance/Only.spec.js"
-check "test-apps leaves out test/acceptance" 0 'moq test --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
+check "test-apps leaves out test/acceptance" 0 'moq test --release --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
 rm -r "$R/runtime/components/addon/app-y/test/acceptance"
 check "accept runs the acceptance specs" 0 'moq test -- app-x --acceptance$' -- dry "$M" accept
 check "accept serves the acceptance client specs" 0 'moq test-client --nobuild -- --serve --acceptance app-x$' -- dry "$M" accept app-x
@@ -1041,6 +1338,43 @@ check "accept-all runs the opt-in host tests" 0 'cargo test -p moqui-host --test
 check "accept-all runs gate3_browser" 0 'cargo test -p moqui-host --test gate3_browser$' -- dry "$M" accept-all
 check "accept-all writes a dated junit directory" 0 '--junit .*/junit/[0-9]{8}-[0-9]{6}$' -- dry "$M" accept-all --junit junit
 check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all app-x
+# the release tasks (scripts/moq/release.sh): crates/moqui-release does the work, release-test runs the suites with their
+# output kept for its report
+check "help release-audit names its report" 0 'release-audit-<version>.md' -- "$M" help release-audit
+check "release-audit needs a version without a workspace" 1 'give --version' -- dry "$M" release-audit
+check "release-audit runs the audit with the apps, writing here" 0 \
+    'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+    dry "$M" release-audit --version 9.9.9
+check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
+check "release-test writes its report from the results directory" 0 \
+    'moqui-release -- test-report --root .* --dir .*/target/release-test/9.9.9-[0-9]{8}-[0-9]{6} --version 9.9.9 --out .*/release-test-9.9.9.md$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+check "release-test archives into its results directory" 0 'moq archive .*/target/release-test/9.9.9-[0-9-]+/mr-moqui-9.9.9.zip$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+check "release-test writes the ML helpers' downloads with the archive" 0 'moq archive --ml-helper-downloads .*/mr-moqui-9.9.9.zip$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+if [ "$(uname -s)" != Darwin ]; then
+    # a release's helper has candle's Vulkan (plans/Candle-Vulkan.md RH5): no glslc stops release-test before its steps
+    check "release-test refuses to start without glslc" 1 \
+        "must have candle.s Vulkan: GLSLC is set to $FIX/no-glslc, which does not run \(--skip build runs the rest\)" -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    check "its refusal says how to install glslc" 1 'sudo apt install glslc' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    lacks "release-test runs no step before refusing" 'cargo|results in' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip regression,acceptance,clients,android,source
+    check "release-test takes a glslc without GL_EXT_bfloat16 (Debian 13's)" 0 'moq archive --ml-helper-downloads' -- \
+        env GLSLC="$FIX/glslc-old/glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,source
+    check "release-test --skip build needs no glslc" 0 'skipped release build \(--skip build\)' -- \
+        env GLSLC="$FIX/no-glslc" MOQ_DRY_RUN=1 "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+fi
+check "release-test lists a skipped step" 0 'skipped acceptance suite \(--skip acceptance\)' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test keeps each suite's JUnit" 0 'demo --junit .*/target/release-test/9.9.9-[0-9-]+/junit/moqui-test-demo$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,acceptance,clients,android,build,source
+check "release-version needs a version" 1 'needs the version' -- dry "$M" release-version
+check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
+    dry "$M" release-version 1.0.0 mr-x --check
+check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full
@@ -1242,6 +1576,85 @@ EOF
 
     check "git in each repo" 0 '== runtime/components/addon/comp-a \(master\)' -- "$M" git rev-parse --abbrev-ref HEAD
     check "git failure exit" 1 'git failed in:' -- "$M" git rev-parse --verify nope
+
+    # The GPL helper's clone, helpers/mr-gpl-helper: a repository of its own that the git tasks include, and that a
+    # build builds (the cargo stub) with its tracked lock put back.
+    mkdir -p "$FIX/src/mr-gpl-helper"
+    printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
+    printf '# tracked lock\n' >"$FIX/src/mr-gpl-helper/Cargo.lock"
+    (cd "$FIX/src/mr-gpl-helper" && git init -q && git add . && git commit -qm init) || exit 1
+    git clone -q --bare "$FIX/src/mr-gpl-helper" "$FIX/repos/mr-gpl-helper.git"
+    git clone -q "$FIX/repos/mr-gpl-helper.git" "$R/helpers/mr-gpl-helper"
+    check "git includes the helper repos" 0 '== helpers/mr-gpl-helper \(master\)' -- "$M" git rev-parse HEAD
+    check "git-status includes the helper repos" 0 '== helpers/mr-gpl-helper  master' -- "$M" git-status
+    check "build builds the GPL helper beside moqui" 0 'The GPL helper is at target/debug/moqui-gpl-helper' -- \
+        env MOQ_GPL_HELPER= "$M" build --debug
+    check "the GPL helper is beside moqui" 0 '' -- test -x "$R/target/debug/moqui-gpl-helper"
+    check "cargo built the GPL helper against this moqui-mesh" 0 \
+        "cargo: build --profile dev --target-dir [^ ]*gpl-helper --config patch.\"https://github.com/moqui/mr-moqui\".moqui-mesh.path=\"$R/crates/moqui-mesh\"" -- \
+        cat "$R/cargo.log"
+    check "the GPL helper's lock is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    rm -f "$R/target/debug/moqui-gpl-helper"
+    check "a GPL helper that does not build is a warning" 0 'cargo build of the GPL helper .* failed' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_FAIL=1 "$M" build --debug
+    check "moqui is built when the GPL helper is not" 0 '' -- test -x "$R/target/debug/moqui"
+    check "the failed GPL helper's lock is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    check "a GPL helper asked for that does not build stops the build" 1 'cargo build of the GPL helper .* failed' -- \
+        env CARGO_STUB_HELPER_FAIL=1 "$M" build --debug --gpl-helper
+    printf 'helper update\n' >>"$FIX/src/mr-gpl-helper/Cargo.toml"
+    (cd "$FIX/src/mr-gpl-helper" && git commit -qam "helper update" && git push -q "$FIX/repos/mr-gpl-helper.git" master)
+    # an interrupted helper build stops ./moq build (it is not a warning), with the lock put back by the EXIT trap
+    check "a SIGINT to the GPL helper's build stops the build" 130 'was interrupted' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=INT "$M" build --debug
+    check "the GPL helper's lock is put back after a SIGINT" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    check "a SIGTERM to the GPL helper's build stops the build" 143 'was interrupted' -- \
+        env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=TERM "$M" build --debug
+    check "the GPL helper's lock is put back after a SIGTERM" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    if have setsid && setsid -w true 2>/dev/null; then
+        check "a Ctrl-C during the GPL helper's build stops ./moq build" 130 '' -- \
+            setsid -w env MOQ_GPL_HELPER= CARGO_STUB_HELPER_KILL=group "$M" build --debug
+        check "the GPL helper's lock is put back after a Ctrl-C" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    else
+        skipped="$skipped gpl-helper-ctrl-c"
+    fi
+    # a lock with changes of its own is never "put back": it is left as the build writes it
+    printf '# my change\n' >>"$R/helpers/mr-gpl-helper/Cargo.lock"
+    check "a GPL helper lock with changes of its own is left alone" 0 'Cargo.lock has changes of its own' -- \
+        env MOQ_GPL_HELPER= "$M" build --debug
+    check "the changed lock keeps its change and the build's" 0 'my change' -- cat "$R/helpers/mr-gpl-helper/Cargo.lock"
+    check "the changed lock is not checked out" 0 'patched' -- cat "$R/helpers/mr-gpl-helper/Cargo.lock"
+    git -C "$R/helpers/mr-gpl-helper" checkout -q -- Cargo.lock
+    printf 'helper update\n' >>"$FIX/src/mr-gpl-helper/Cargo.toml"
+    (cd "$FIX/src/mr-gpl-helper" && git commit -qam "helper update" && git push -q "$FIX/repos/mr-gpl-helper.git" master)
+    check "git-pull pulls the helper repos" 1 'helper update' -- "$M" git-pull
+    # a git worktree of this checkout clones the main checkout's helper, then points its origin at GitHub
+    (cd "$R" && git worktree add -q "$FIX/wt" 2>/dev/null) || bad "git worktree add"
+    cp -R "$R/scripts" "$FIX/wt/"
+    check "a worktree clones the main checkout's GPL helper, its master" 0 \
+        "git -c credential.helper= clone --quiet --branch master $R/helpers/mr-gpl-helper $FIX/wt/helpers/mr-gpl-helper" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    check "then sets its origin to GitHub" 0 \
+        "git -C $FIX/wt/helpers/mr-gpl-helper remote set-url origin https://github.com/moqui/mr-gpl-helper" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    check "and fetches from it" 0 "git -c credential.helper= -C $FIX/wt/helpers/mr-gpl-helper fetch --quiet --prune origin" -- \
+        env MOQ_GPL_HELPER= MOQ_DRY_RUN=1 "$FIX/wt/moq" build --debug
+    # For real, the "GitHub" URL the local bare repository (MOQ_GPL_HELPER_URL): the main checkout's clone on a branch
+    # of its own that the remote does not have, which the worktree's clone neither checks out nor keeps as origin/*.
+    git -C "$R/helpers/mr-gpl-helper" checkout -q -b local-only
+    cp -R "$R/runtime" "$R/crates" "$R/.cargo" "$FIX/wt/"
+    check "a worktree build clones the main checkout's GPL helper" 0 'The GPL helper is at target/debug/moqui-gpl-helper' -- \
+        env MOQ_GPL_HELPER= MOQ_GPL_HELPER_URL="file://$FIX/repos/mr-gpl-helper.git" "$FIX/wt/moq" build --debug
+    check "the worktree's helper clone has origin at the helper's URL" 0 "^file://$FIX/repos/mr-gpl-helper.git\$" -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" remote get-url origin
+    check "the worktree's helper clone is on master" 0 '^master$' -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" rev-parse --abbrev-ref HEAD
+    lacks "the worktree's helper clone keeps none of the main checkout's own branches" 'local-only' -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" branch -a
+    check "its origin/master is the helper repository's" 0 "^$(git -C "$FIX/repos/mr-gpl-helper.git" rev-parse master)\$" -- \
+        git -C "$FIX/wt/helpers/mr-gpl-helper" rev-parse origin/master
+    git -C "$R/helpers/mr-gpl-helper" checkout -q master
+    (cd "$R" && git worktree remove --force "$FIX/wt")
+    rm -rf "$R/helpers"
     echo change >>"$R/runtime/components/addon/comp-a/component.xml"
     check "git-status shows change" 0 ' M component.xml' -- "$M" git-status
     lacks "git-status -s hides clean repos" 'comp-b' -- "$M" git-status -s
@@ -1371,6 +1784,10 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/cert/dev-ca/signer/issuer.key"
     : >"$R/runtime/cert/dev-ca/ca.crt"
     echo 'secret=1' >"$R/runtime/.env"
+    # a seal with no embedded database beside it: left out, as the database it keeps the keys of is not in the archive
+    mkdir -p "$R/runtime/db"
+    echo '{"format":"moqui-seal"}' >"$R/runtime/db/seal.json"
+    : >"$R/runtime/db/seal.json.lock"
     echo '<moqui-conf dev-override=""/>' >"$R/runtime/MoquiConf.xml"
     # tests and the dev set stay out of a production archive; a deeper directory named test stays in
     mkdir -p "$R/runtime/components/base/fw-z/test/acceptance" "$R/runtime/components/base/fw-z/service/z/test" \
@@ -1391,6 +1808,16 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/components/base/fw-z/script/__pycache__/x.pyc"
     : >"$R/runtime/components/base/fw-z/src/target/Keep.rs"
     : >"$R/runtime/components/base/fw-z/screen/Edit.xml~"
+    # The GPL helper goes beside moqui, built by the archive (the cargo stub) from its clone, with its source offer
+    # (plans/archive/Media.md D30); a copy put in the runtime stays out, at its top and deeper.
+    mkdir -p "$FIX/gplh-src"
+    printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/gplh-src/Cargo.toml"
+    printf '# tracked lock\n' >"$FIX/gplh-src/Cargo.lock"
+    (cd "$FIX/gplh-src" && git init -q && git add . && git commit -qm init) || exit 1
+    rm -rf "$R/helpers"
+    git clone -q "$FIX/gplh-src" "$R/helpers/mr-gpl-helper"
+    printf '#!/bin/sh\necho runtime copy\n' >"$R/runtime/moqui-gpl-helper"
+    printf '#!/bin/sh\necho runtime copy\n' >"$R/runtime/components/base/fw-z/moqui-gpl-helper"
     check "archive default name" 0 "Created $O/mr-moqui-[0-9]{8}\.zip .*expands to mr-moqui-[0-9]{8}/" -- \
         sh -c "cd '$O' && '$M' archive"
     # the name moq gave it, so a run across midnight checks the day moq saw
@@ -1409,8 +1836,9 @@ if have zip && have unzip && have tar && have gzip; then
     fi
     for kind in $kinds; do
         if [ "$kind" = zip ]; then list=$zip_list top=$today; else list=$tgz_list top=$tgz_today; fi
-        for want in "$top/moqui" "$top/MoquiConf.xml" "$top/README.txt" "$top/conf/MoquiDevConf.xml" \
-            "$top/components/base/" "$top/cert/dev-ca/ca.crt" "$top/db/instance_id" "$top/.env" "$top/opensearch/data/nodes/x"; do
+        for want in "$top/moqui" "$top/moqui-ml-helper" "$top/moqui-gpl-helper" "$top/moqui-gpl-helper-SOURCE-OFFER.txt" \
+            "$top/MoquiConf.xml" "$top/README.txt" \
+            "$top/conf/MoquiDevConf.xml" "$top/components/base/" "$top/cert/dev-ca/ca.crt" "$top/db/instance_id" "$top/.env" "$top/opensearch/data/nodes/x"; do
             check "$kind has $want" 0 '' -- grep -qF " $want" <<<"$list"
         done
         check "$kind keeps a deeper test directory" 0 '' -- grep -qF " $top/components/base/fw-z/service/z/test/Keep.xml" <<<"$list"
@@ -1418,7 +1846,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
             cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
-            fw-z/target/ __pycache__ 'Edit\.xml~'; do
+            fw-z/target/ __pycache__ 'Edit\.xml~' fw-z/moqui-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
         rm -rf "$O/x"
@@ -1429,10 +1857,23 @@ if have zip && have unzip && have tar && have gzip; then
             tar -xzf "$O/$top.tgz" -C "$O/x"
         fi
         check "$kind binary is executable" 0 '' -- test -x "$O/x/$top/moqui"
+        check "$kind ML helper is executable" 0 '' -- test -x "$O/x/$top/moqui-ml-helper"
+        check "$kind GPL helper is the one built, not the runtime's copy" 0 '^echo helper$' -- cat "$O/x/$top/moqui-gpl-helper"
+        check "$kind GPL helper is executable" 0 '' -- test -x "$O/x/$top/moqui-gpl-helper"
+        check "$kind has the GPL helper once" 0 '^1$' -- sh -c "printf '%s\n' \"\$1\" | grep -c ' $top/moqui-gpl-helper\$'" _ "$list"
+        check "$kind GPL helper's offer names its revision" 0 "at revision $(git -C "$R/helpers/mr-gpl-helper" rev-parse HEAD)" -- \
+            cat "$O/x/$top/moqui-gpl-helper-SOURCE-OFFER.txt"
+        check "$kind GPL helper's offer names the source release" 0 'helpers/mr-gpl-helper' -- \
+            cat "$O/x/$top/moqui-gpl-helper-SOURCE-OFFER.txt"
+        check "$kind readme names the GPL helper" 0 'moqui-gpl-helper \(GPL-3.0' -- cat "$O/x/$top/README.txt"
+        check "$kind readme names the ML helper" 0 'moqui-ml-helper is the built-in engine.s program' -- \
+            cat "$O/x/$top/README.txt"
         check "$kind conf is the production conf, not the runtime's" 0 '' -- \
             cmp "$O/x/$top/MoquiConf.xml" "$R/runtime/conf/MoquiProductionConf.xml"
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
+            cat "$O/x/$top/README.txt"
+        check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"
     done
     rm -f "$R/runtime/MoquiConf.xml"
@@ -1449,6 +1890,90 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive into a directory" 0 "Created $O/x/mr-moqui-[0-9]{8}\.zip" -- "$M" archive "$O/x/"
     check "archive --with-save" 0 ' saved/save/t1/moqui.dump' -- sh -c "'$M' archive --with-save '$O/saved.zip' && unzip -l '$O/saved.zip'"
     check "archive --conf" 0 'Created' -- "$M" archive -c conf/MoquiDevConf.xml "$O/dev.zip"
+    # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/Candle-Vulkan.md VK3)
+    if [ "$(uname -s)" != Darwin ]; then
+        check "archive says the ML helper has Vulkan" 0 'The ML helper packaged has candle.s Vulkan' -- \
+            "$M" archive "$O/vk.zip"
+        check "archive refuses an ML helper without Vulkan" 1 'has no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive "$O/novk.zip"
+        check "archive --cpu-ml-helper packages it, said" 0 'no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive --cpu-ml-helper "$O/novk.zip"
+        env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    fi
+    # --ml-helper-downloads: each ML helper beside the archive on its own (plans/Candle-Vulkan.md §6, RH5), with its
+    # sample settings, README, licence, notices (moqui-release notices: the cargo stub here) and SHA-256
+    rm -f "$R/target/release/moqui-ml-helper-cuda"
+    mkdir -p "$O/dl"
+    kind=vulkan
+    [ "$(uname -s)" != Darwin ] || kind=metal
+    check "archive --ml-helper-downloads writes the helper's download" 0 \
+        "Created $O/dl/moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-$kind\.tar\.gz \(.*\) and its \.sha256" -- \
+        "$M" archive --ml-helper-downloads "$O/dl/server.zip"
+    check "the server's archive is written with it" 0 '' -- test -f "$O/dl/server.zip"
+    dl=$(cd "$O/dl" && ls moqui-ml-helper-*-$kind.tar.gz 2>/dev/null | head -n 1)
+    dl_top=${dl%.tar.gz}
+    for part in moqui-ml-helper helper.toml README.txt THIRD-PARTY-NOTICES.txt; do
+        check "the download holds $part" 0 "^$dl_top/$part\$" -- tar -tzf "$O/dl/$dl"
+    done
+    check "the download's helper.toml is the sample" 0 '^listen = "127\.0\.0\.1:8090"$' -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/helper.toml"
+    check "the download's notices are its build's" 0 \
+        "moqui-release stub: .*notices .*--package moqui-ml-helper --features $([ "$kind" = vulkan ] && echo vulkan) " -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/THIRD-PARTY-NOTICES.txt"
+    check "the README says how to check the download" 0 "sha256sum -c $dl\.sha256" -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/README.txt"
+    check "the README says how to serve" 0 '\./moqui-ml-helper serve --config helper\.toml' -- \
+        tar -xzOf "$O/dl/$dl" "$dl_top/README.txt"
+    check "the .sha256 is the download's" 0 "^[0-9a-f]{64}  $dl\$" -- cat "$O/dl/$dl.sha256"
+    if have sha256sum; then
+        check "the .sha256 checks the download" 0 "$dl: OK" -- sh -c "cd '$O/dl' && sha256sum -c '$dl.sha256'"
+    fi
+    check "a download there already is refused before the archive" 1 'is there already; -f replaces it and its \.sha256' -- \
+        "$M" archive --ml-helper-downloads "$O/dl/again.zip"
+    check "the refused archive is not written" 1 '' -- test -e "$O/dl/again.zip"
+    lacks "archive without --ml-helper-downloads writes none" 'moqui-ml-helper-0' -- "$M" archive "$O/dl/plain.zip"
+    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+        check "the download's files belong to no one of this machine" 0 " 0/0 .*$dl_top/helper\.toml" -- tar -tzvf "$O/dl/$dl"
+    fi
+    # the notices are made before anything is written: one that fails leaves no archive
+    check "notices that fail stop the archive" 1 'could not write the notices of moqui-ml-helper-' -- \
+        env CARGO_STUB_NOTICES_FAIL=1 "$M" archive -f --ml-helper-downloads "$O/dl/nonotices.zip"
+    check "no archive is written when the notices fail" 1 '' -- test -e "$O/dl/nonotices.zip"
+    # the CUDA helper of the same build gets its own download; one of another build is refused
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision stub, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
+    chmod +x "$R/target/release/moqui-ml-helper-cuda"
+    mkdir -p "$R/target/ml-helper-cuda"
+    echo 13.1 >"$R/target/ml-helper-cuda/nvcc-used-release"
+    check "archive --binary --ml-helper-downloads -f writes the CUDA helper's too" 0 \
+        "Created $O/dl/moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-cuda\.tar\.gz" -- \
+        "$M" archive --binary -f --ml-helper-downloads "$O/dl/bin.gz"
+    dl_cuda=$(cd "$O/dl" && ls moqui-ml-helper-*-cuda.tar.gz 2>/dev/null | head -n 1)
+    check "the CUDA download holds moqui-ml-helper-cuda" 0 "^${dl_cuda%.tar.gz}/moqui-ml-helper-cuda\$" -- \
+        tar -tzf "$O/dl/$dl_cuda"
+    check "the CUDA download's notices are the CUDA build's" 0 '--features cuda ' -- \
+        tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/THIRD-PARTY-NOTICES.txt"
+    check "the CUDA download's README names the runtime of its toolkit" 0 'cuda-cudart-13-1' -- \
+        tar -xzOf "$O/dl/$dl_cuda" "${dl_cuda%.tar.gz}/README.txt"
+    rm -rf "$R/target/ml-helper-cuda"
+    printf '#!/bin/sh\n' >"$R/target/release/moqui-ml-helper-cuda"
+    check "a CUDA helper that does not say its build is refused" 1 \
+        'moqui-ml-helper-cuda is of another build \(revision unknown\)' -- \
+        "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
+    printf '#!/bin/sh\necho "moqui-ml-helper 0.1.0 (revision other, built with cpu, cuda)"\n' >"$R/target/release/moqui-ml-helper-cuda"
+    check "a CUDA helper of another build is refused" 1 \
+        'moqui-ml-helper-cuda is of another build \(revision other\) than target/release/moqui-ml-helper \(stub\)' -- \
+        "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
+    rm -f "$R/target/release/moqui-ml-helper-cuda"
+    if [ "$(uname -s)" != Darwin ]; then
+        check "a helper packaged without Vulkan is a cpu download" 0 'moqui-ml-helper-0\.1\.0-[a-z]+-[a-z0-9_]+-cpu\.tar\.gz' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive -f --cpu-ml-helper --ml-helper-downloads "$O/dl/server.zip"
+        check "a helper without Vulkan is refused its download too" 1 'has no candle.s Vulkan .*--cpu-ml-helper' -- \
+            env GLSLC="$FIX/no-glslc" "$M" archive -f --ml-helper-downloads "$O/dl/server.zip"
+        env MOQ_ML_HELPER= "$M" build >/dev/null 2>&1
+    fi
+    check "archive --lite --ml-helper-downloads is refused" 1 'Lite package has no built-in engine' -- \
+        "$M" archive --lite --ml-helper-downloads "$O/dl/lite.zip"
+    rm -rf "$O/dl"
     check "archive --with-tests keeps the tests" 0 ' tested/components/base/fw-z/test/acceptance/Walk.spec.js' -- \
         sh -c "'$M' archive --with-tests '$O/tested.zip' && unzip -l '$O/tested.zip'"
     check "archive --with-tests keeps the test set" 0 ' tested/components/test/tc/component.xml' -- unzip -l "$O/tested.zip"
@@ -1463,6 +1988,61 @@ if have zip && have unzip && have tar && have gzip; then
     for unwanted in clean/db clean/.env opensearch/data; do
         lacks "archive --no-data leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
     done
+    check "archive --no-data readme names the ML helper" 0 'moqui-ml-helper is the built-in engine.s program' -- \
+        unzip -p "$O/clean.zip" clean/README.txt
+    : >"$R/cargo.log"
+    lacks "archive --no-gpl-helper leaves the GPL helper out" 'moqui-gpl-helper' -- \
+        sh -c "'$M' archive --no-gpl-helper '$O/nogpl.zip' && unzip -l '$O/nogpl.zip'"
+    lacks "archive --no-gpl-helper does not build it" 'gpl-helper' -- cat "$R/cargo.log"
+    check "archive --no-gpl-helper readme says how to have it" 0 'left out by --no-gpl-helper' -- \
+        unzip -p "$O/nogpl.zip" nogpl/README.txt
+    lacks "MOQ_PACKAGE_GPL_HELPER=0 leaves it out" 'moqui-gpl-helper' -- \
+        sh -c "MOQ_PACKAGE_GPL_HELPER=0 '$M' archive '$O/nogpl2.zip' && unzip -l '$O/nogpl2.zip'"
+    lacks "archive --lite has no GPL helper" 'moqui-gpl-helper' -- \
+        sh -c "'$M' archive --lite '$O/litegpl.zip' && unzip -l '$O/litegpl.zip'"
+    check "archive builds the GPL helper as asked for" 0 'target-dir [^ ]*gpl-helper' -- \
+        sh -c ": >'$R/cargo.log' && '$M' archive '$O/gplbuilt.zip' >/dev/null 2>&1; cat '$R/cargo.log'"
+    check "archive stops when the GPL helper does not build" 1 'cargo build of the GPL helper .* failed' -- \
+        env CARGO_STUB_HELPER_FAIL=1 "$M" archive "$O/gplfail.zip"
+    check "archive with a failed GPL helper writes nothing" 1 '' -- test -e "$O/gplfail.zip"
+    echo change >>"$R/helpers/mr-gpl-helper/Cargo.toml"
+    check "archive refuses a GPL helper built from local changes" 1 'built from a helper tree with local changes' -- \
+        "$M" archive "$O/gpldirty.zip"
+    git -C "$R/helpers/mr-gpl-helper" checkout -q -- Cargo.toml
+    "$M" build --release --gpl-helper >/dev/null 2>&1
+    sed -i.bak 's/^media-wanted=0$/media-wanted=1/' "$R/target/release/moqui-gpl-helper.rev" && rm -f "$R/target/release/moqui-gpl-helper.rev.bak"
+    check "archive --nobuild refuses a GPL helper built without its media" 1 'built without its media subcommand' -- \
+        "$M" archive --nobuild --release "$O/gplnomedia.zip"
+    rm -f "$R/target/release/moqui-gpl-helper.rev"
+    check "archive --nobuild refuses a GPL helper with no build record" 1 'has no build record' -- \
+        "$M" archive --nobuild --release "$O/gplnorec.zip"
+    "$M" build --release --gpl-helper >/dev/null 2>&1
+    lacks "archive --no-data readme has no .env paragraph" '\.env holds' -- unzip -p "$O/clean.zip" clean/README.txt
+    # --nobuild with a newer debug binary: the helper beside it, never the release one, and nothing built. The release
+    # binary is made clearly older for these checks (macOS's bash 3.2 compares -nt in whole seconds, and both are made
+    # within one), and its time put back after them.
+    mkdir -p "$R/target/debug"
+    touch -r "$R/target/release/moqui" "$R/release.mtime"
+    touch -t 200001010000 "$R/target/release/moqui"
+    # the debug GPL helper the git checks built from a lock with changes of its own: --nobuild builds one from the clone
+    rm -f "$R/target/debug/moqui-gpl-helper" "$R/target/debug/moqui-gpl-helper.rev"
+    cp "$R/target/release/moqui.keep" "$R/target/debug/moqui"
+    touch "$R/target/debug/moqui"
+    : >"$R/cargo.log"
+    check "archive --nobuild refuses a debug binary with no ML helper beside it" 1 \
+        'no ML helper beside target/debug/moqui \(target/debug/moqui-ml-helper\).*--debug' -- \
+        "$M" archive --nobuild "$O/nb.zip"
+    lacks "archive --nobuild builds no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
+    printf '#!/bin/sh\necho "debug ml helper (built with cpu, vulkan)"\n' >"$R/target/debug/moqui-ml-helper"
+    chmod +x "$R/target/debug/moqui-ml-helper"
+    check "archive --nobuild takes the debug binary's ML helper" 0 'debug ml helper' -- \
+        sh -c "'$M' archive --nobuild '$O/nb.zip' && unzip -p '$O/nb.zip' nb/moqui-ml-helper"
+    check "archive --binary --nobuild takes the debug binary's ML helper" 0 'debug ml helper' -- \
+        sh -c "mkdir -p '$O/nbbin' && '$M' archive --binary --nobuild '$O/nbbin/nb.gz' && gzip -dc '$O/nbbin/nb-ml-helper.gz'"
+    lacks "archive --nobuild built no ML helper" 'moqui-ml-helper' -- cat "$R/cargo.log"
+    rm -rf "$R/target/debug" "$O/nbbin" "$O/nb.zip"
+    touch -r "$R/release.mtime" "$R/target/release/moqui"
+    rm -f "$R/release.mtime"
     check "archive refuses inside runtime" 1 'is inside runtime' -- "$M" archive "$R/runtime/x.zip"
     ln -s "$R" "$FIX/root-link"
     check "archive refuses inside runtime through a symlink" 1 'is inside runtime' -- "$M" archive "$FIX/root-link/runtime/x.zip"
@@ -1482,15 +2062,34 @@ if have zip && have unzip && have tar && have gzip; then
     kill "$live" 2>/dev/null
     wait "$live" 2>/dev/null
     rm -f "$R/runtime/db/embedded/data/postmaster.pid"
+    # with the embedded database made, the seal goes in with it
+    echo 18 >"$R/runtime/db/embedded/data/PG_VERSION"
+    check "archive with the database keeps the seal" 0 ' withdb/db/seal.json' -- \
+        sh -c "'$M' archive '$O/withdb.zip' && unzip -l '$O/withdb.zip'"
+    check "archive with the database keeps its data" 0 ' withdb/db/embedded/data/PG_VERSION' -- unzip -l "$O/withdb.zip"
+    lacks "archive --no-data still leaves out the seal" 'db/seal.json' -- \
+        sh -c "'$M' archive --no-data '$O/nodata.zip' && unzip -l '$O/nodata.zip'"
+    rm -rf "$R/runtime/db/embedded" "$R/runtime/db/seal.json" "$R/runtime/db/seal.json.lock"
     rm -f "$R/cargo.log"
     check "archive --binary" 0 "Created $O/bin/moqui-[0-9]{8}\.gz .*production runtime built in" -- \
         sh -c "mkdir -p '$O/bin' && '$M' archive --binary '$O/bin/'"
     check "archive --binary builds with the production runtime" 0 'embed-production -p moqui$' -- cat "$R/cargo.log"
-    bin_gz=$(ls "$O/bin/"moqui-*.gz)
+    bin_gz=$(ls "$O/bin/"moqui-[0-9]*[0-9].gz)
     check "archive --binary gzips the binary" 0 '' -- sh -c "gzip -dc '$bin_gz' | cmp - '$R/target/release/moqui'"
     check "archive --binary writes its checksums" 0 '  runtime$' -- cat "${bin_gz%.gz}.sha256"
     check "archive --binary checksum of the .gz" 0 "  $(basename "$bin_gz")\$" -- cat "${bin_gz%.gz}.sha256"
-    check "archive --binary exists" 1 'there already; -f replaces them' -- "$M" archive --binary "$bin_gz"
+    check "archive --binary gzips the ML helper beside it" 0 '' -- \
+        sh -c "gzip -dc '${bin_gz%.gz}-ml-helper.gz' | cmp - '$R/target/release/moqui-ml-helper'"
+    check "archive --binary gzips the GPL helper beside it" 0 '' -- \
+        sh -c "gzip -dc '${bin_gz%.gz}-gpl-helper.gz' | cmp - '$R/target/release/moqui-gpl-helper'"
+    check "archive --binary writes the GPL helper's offer beside it" 0 'source offer' -- \
+        cat "${bin_gz%.gz}-gpl-helper-SOURCE-OFFER.txt"
+    check "archive --binary --lite has no ML helper" 0 '' -- \
+        sh -c "'$M' archive --binary --lite '$O/bin/lite.gz' && test ! -e '$O/bin/lite-ml-helper.gz'"
+    check "archive --binary --lite has no GPL helper" 0 '' -- test ! -e "$O/bin/lite-gpl-helper.gz"
+    check "archive --binary --no-gpl-helper has no GPL helper" 0 '' -- \
+        sh -c "'$M' archive --binary --no-gpl-helper '$O/bin/nogpl.gz' && test ! -e '$O/bin/nogpl-gpl-helper.gz'"
+    check "archive --binary exists" 1 'there already; -f replaces' -- "$M" archive --binary "$bin_gz"
     check "archive --binary --with-tests builds all" 0 'embed-all' -- \
         sh -c "'$M' archive --binary --with-tests -f '$O/bin/all.gz' && cat '$R/cargo.log'"
     check "archive --binary refuses --tgz" 1 'writes the binary alone' -- "$M" archive --binary --tgz
@@ -1555,6 +2154,10 @@ check "image runtime directory root's and sticky" 0 '' -- \
 lacks "image gives moqui no binary or runtime directory" 'chown (-R )?moqui:moqui /opt/moqui( |$)|chown .*moqui:moqui .*/opt/moqui/moqui' -- \
     cat "$SRC/podman/Containerfile"
 lacks "entrypoint leaves the runtime directory's owner" 'chown .*"\$runtime"' -- cat "$SRC/podman/entrypoint.sh"
+
+# The Windows tool scripts (cmake.sh, ninja.sh, nasm.sh) are kept without the executable bit, and moq runs them on every
+# OS (they print nothing off Windows): run through bash, never as a command (a macOS desktop build stopped on it).
+lacks "the tool scripts are run through bash" '\$\("\$script" ' -- cat "$SRC/scripts/moq/desktop.sh" "$SRC/scripts/moq/core.sh"
 
 printf '%d passed, %d failed%s (bash %s)\n' "$pass" "$fail" "${skipped:+, skipped:$skipped}" "$BASH_VERSION"
 [ "$fail" -eq 0 ]

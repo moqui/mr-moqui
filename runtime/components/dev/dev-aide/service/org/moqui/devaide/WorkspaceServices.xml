@@ -27,8 +27,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="shared" type="Boolean"/>
         </out-parameters>
     </service>
+    <service verb="get" noun="Reloads" type="rust" location="dev_aide::workspace::get_reloads" allow-remote="false" read-only="true">
+        <description>The reload log alone, for the Workspace's Reloads: the last reports, newest first, a row per file with
+            its root (rootId, rootLabel) and its path in that root, what was reloaded and its problems. No git command runs.</description>
+        <out-parameters>
+            <parameter name="reloads" type="List"/>
+        </out-parameters>
+    </service>
     <service verb="get" noun="Overview" type="rust" location="dev_aide::workspace::get_overview" allow-remote="false" read-only="true">
-        <description>What Home shows: each root with its branch and changes, the reload log, whether a restart is pending, the
+        <description>What the Overview shows: each root with its branch and changes, the reload log, whether a restart is pending, the
             unpublished changes of the site components.</description>
         <out-parameters>
             <parameter name="roots" type="List"/><parameter name="reloads" type="List"/>
@@ -42,9 +49,12 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="path"/>
+            <parameter name="missingOk" type="Boolean"><description>A directory that is not there answers no entries and
+                missing rather than an error: an optional directory, such as a HEMP set's board/ before its first board.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="entries" type="List"/>
+            <parameter name="missing" type="Boolean"/>
         </out-parameters>
     </service>
     <service verb="get" noun="File" type="rust" location="dev_aide::workspace::get_file" allow-remote="false" read-only="true">
@@ -352,8 +362,13 @@ along with this software (see the LICENSE.md file). If not, see
             flag and publish branch. The full tier.</description>
         <in-parameters>
             <parameter name="location" required="true"/><parameter name="label"/>
-            <parameter name="readOnly" type="Boolean"/><parameter name="publishBranch"/>
+            <parameter name="readOnly" type="Boolean"/>
+            <parameter name="developed" type="Boolean"><description>The root holds what this instance develops (an app or
+                the framework): its components are changed in place, as a site component's, and are not upstream</description></parameter>
+            <parameter name="publishBranch"/>
             <parameter name="publishBranchRequired" type="Boolean"/>
+            <parameter name="flagsShown" type="Boolean"><description>The form shows every flag (readOnly, developed,
+                publishBranchRequired): one not sent was left unticked, and is off. Without it, a flag not sent is kept.</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="rootId"/></out-parameters>
     </service>

@@ -42,7 +42,7 @@ struct RootEntry {
 }
 
 /// What a host's root screen serves beside its own screens: the `root-screen` `framework-routes` attribute
-/// (plans/Edge-Node2.md §4.2, docs/Run-Deploy.md "Several sites by host name").
+/// (plans/archive/Edge-Node2.md §4.2, docs/Run-Deploy.md "Several sites by host name").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameworkRoutes {
     /// Not set, as Moqui Java: the root's own screens. The shared static files (`/js`, `/css`, `/libs`, `/images`) come
@@ -120,6 +120,25 @@ pub fn all_root_screen_locations(factory: &ExecutionContextFactory) -> Vec<Strin
     {
         if !location.is_empty() && !out.contains(&location) {
             out.push(location);
+        }
+    }
+    out
+}
+
+/// The `root-screen`s of every `webapp` in the conf, in conf order: each location once (the first of two hosts that
+/// share a root) with its `framework-routes`, for a reader of the screens that resolves an absolute link from the root
+/// the screen it is in sits under (the artifact index).
+pub fn all_roots(factory: &ExecutionContextFactory) -> Vec<(String, FrameworkRoutes)> {
+    let Ok(webapps) = &root_screens(factory).0 else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, FrameworkRoutes)> = Vec::new();
+    for root in webapps.iter().flat_map(|(_, roots)| roots) {
+        let Some(location) = root.location.as_ref().filter(|location| !location.is_empty()) else {
+            continue;
+        };
+        if !out.iter().any(|(known, _)| known == location) {
+            out.push((location.clone(), root.framework_routes));
         }
     }
     out

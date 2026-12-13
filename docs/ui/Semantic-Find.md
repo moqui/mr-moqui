@@ -54,28 +54,60 @@ The list under the input shows the matches, best first. Click one to go to it.
 
 ## Configure the model
 
-The ranking uses the search facade's embedder. A small local model is enough. EmbeddingGemma-300M in llama.cpp embeds
-about 100 sentences in 2.5 seconds on a laptop CPU:
+The ranking uses the search facade's embedder, the model bound to the `embed` feature. A small model is enough.
+
+### The built-in model
+
+The server runs Qwen3-Embedding-0.6B itself, on the built-in engine's `local` endpoint
+([Built-in models](../ai/Built-In-Models.md)), with no other service to run. Download its files once (about 1.2 GB,
+Apache-2.0) into the runtime's `models/`:
 
 ```sh
-llama-server -m embeddinggemma-300M-Q8_0.gguf --embedding -c 8192 -ub 8192 -b 8192 --port 18291
+moqui models fetch qwen3-embedding-0.6b
+```
+
+Then bind the feature to it and turn the semantic search on:
+
+```xml
+<llm-facade>
+    <model id="embed" endpoint="local" name="qwen3-embedding-0.6b"/>
+    <bind feature="embed" model="embed"/>
+</llm-facade>
+<search-facade>
+    <semantic enabled="true" embedder="llm" dimensions="1024"
+            query-prefix="Instruct: Given a web search query, retrieve relevant passages that answer the query&#10;Query:"
+            document-prefix=""/>
+</search-facade>
+```
+
+The model's `name` is its id in the framework's model catalog. Its vectors have 1024 dimensions, the setting's
+default. The query prefix is the instruction the model was trained with (the catalog entry has it), and a document has
+none; the newline in it is `&#10;` in XML. A binding row (System › LLM and Agents › Models) does the same as the conf
+above. Until the files are downloaded the embedder answers that the model is not downloaded, the bar finds by words,
+and System's home lists the feature under "Needs attention". With `ml@download="auto"` the server fetches the files
+itself at the first use.
+
+### An external server
+
+Any OpenAI-compatible embeddings endpoint works the same way, such as `llama-server` from llama.cpp with
+Qwen3-Embedding-0.6B in GGUF:
+
+```sh
+llama-server -m Qwen3-Embedding-0.6B-Q8_0.gguf --embedding --pooling last -c 8192 -ub 8192 -b 8192 --port 18291
 ```
 
 ```xml
 <llm-facade>
     <endpoint id="embed" url="http://127.0.0.1:18291" local="true"/>
-    <model id="embed" endpoint="embed" name="embeddinggemma"/>
+    <model id="embed" endpoint="embed" name="qwen3-embedding"/>
     <bind feature="embed" model="embed"/>
 </llm-facade>
-<search-facade>
-    <semantic enabled="true" embedder="llm" dimensions="768"
-            query-prefix="task: search result | query: " document-prefix="title: none | text: "/>
-</search-facade>
 ```
 
-`query-prefix` and `document-prefix` are the instructions the model was trained with. Use the ones of your model.
-Without them a model ranks worse: in a test page of 107 sentences, the sentence wanted was first with the prefixes and
-fifth without them for Qwen3-Embedding-0.6B. See [the LLM embedder](../ai/Gateway.md#the-llm-embedder).
+with the same `search-facade` settings. `query-prefix` and `document-prefix` are the instructions the model was
+trained with. Use the ones of your model, and its dimensions. Without them a model ranks worse: in a test page of 107
+sentences, the sentence wanted was first with the prefixes and fifth without them for Qwen3-Embedding-0.6B. See
+[the LLM embedder](../ai/Gateway.md#the-llm-embedder).
 
 `semantic enabled="true"` on the Postgres backend also tries `CREATE EXTENSION vector`. Without pgvector, stored
 semantic search stays off and a warning says so; the find still works, because it stores nothing.

@@ -1,5 +1,25 @@
 # MR Moqui — UI review: System monitoring and recovery
 
+## December 5 follow-up
+
+At desktop and phone widths, System → Monitor → Artifacts rendered the report and its filters. With sparse data, the report repeated notices for partial and empty time buckets before the Type filter. At 390 px the native report area measured 366 CSS px across with 692 px of content. This is a presentation finding even when the filter values are correct.
+
+The December 4 Tools handoff remains the verification for the artifact/service filters and seven-day range. The new cross-app check followed System home’s link into Dashboards and Back. That is a separate entry point. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| MON-01/05 · Filtered entry from Tools | Schema/Entity, Service/ServiceDetail and Monitor/{Artifacts,Services,Operations} since `bc4a5dd57` | Use the Tools handoff in TOOL-11/15. Record the selected filter and time range at the destination and inspect a matching operation when data exists. Switch appearance while the report is mounted and check that its series and labels remain readable. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| MON-01/05 | Passed filter and time-range retest | From Tools, Monitor Artifacts displayed the matching AgentApproval list hit. The clean#GalleryNote handoff retained the service filter and displayed an empty time range in the applicable panels. The mounted theme-switch observation is recorded under DASH-01/03. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 28.** [MON-UI-003 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [MON-B04](#mon-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.

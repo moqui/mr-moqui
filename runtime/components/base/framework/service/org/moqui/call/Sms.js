@@ -419,6 +419,13 @@ function sentToday(counterKey, day) {
   return row ? Number(row.sentCount || 0) : 0
 }
 
+/** Whether a number's texts go through a JMP bridge (sms-jmp, sms-jmp-client: plans/archive/JMP-Chat.md D-J7), a person's number. */
+function isJmpNumber(number) {
+  if (!number || blank(number.messagingBridgeId)) return false
+  const bridge = one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
+  return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
+}
+
 /** Whether a promotional text may go: an sms-consent provider says yes, none says no and none failed. */
 function consented(fromNumber, toNumber) {
   ec.message.pushErrors()
@@ -456,6 +463,8 @@ function checkSend(p) {
   if (dest.destinationClass === 'emergency') return no('emergency', 'Texts to emergency numbers are not sent from here; call them')
   const chatRoomId = blank(p.chatRoomId) ? null : String(p.chatRoomId)
   if (chatRoomId && number.roomTextsEnabled !== 'Y') return no('roomTextsOff', 'This number no longer carries rooms\' texts')
+  // a JMP number takes no automated texts (plans/archive/JMP-Chat.md D-J6): no room's text member, whatever its row says
+  if (chatRoomId && isJmpNumber(number)) return no('jmpNoAutomation', 'A JMP number carries no rooms\' text members')
   // room mode: the room's texts to its member go on the moderator who added them, with their grant, their permissions and
   // their day; when the adder can no longer text, the member's texts stop and the room's moderators hear of it
   let userId = blank(p.userId) ? null : p.userId
@@ -491,8 +500,10 @@ function checkSend(p) {
   }
   const classRefusal = destinationRefusal(dest, userId)
   if (classRefusal) return no(classRefusal.reasonCode, classRefusal.text)
-  const optOut = one(OPT_OUT, { phoneNumber: from, otherNumber: dest.number })
-  if (optOut && optOut.optedOut === 'Y') return no('optedOut', 'This person replied STOP; texts to them are not sent until they reply START')
+  // a STOP to any number of an RCS bridge holds for all of them (optOutNumbers)
+  const optedOut = find(OPT_OUT).condition('phoneNumber', 'in', optOutNumbers(from)).condition('otherNumber', dest.number)
+    .condition('optedOut', 'Y').count() > 0
+  if (optedOut) return no('optedOut', 'This person replied STOP; texts to them are not sent until they reply START')
   const promotional = isTrue(p.isPromotional)
   if (promotional) {
     if (!consented(from, dest.number)) return no('consentRequired', 'A promotional text needs the person\'s consent, and none is recorded')
@@ -582,33 +593,51 @@ function keywordOf(text) {
 }
 
 /**
- * Internal: keep a pair's opt-out after a keyword (in a transaction of its own). With messageMillis (the provider's
- * time of the message, which its signature covers) a STOP or START older than the message of the last STOP or START
- * applied by its time (keywordDate) is stale and changes nothing, so an old signed request posted again cannot undo a
- * later keyword (SEC-COM-90). Only a STOP or START with its message time sets keywordDate: a HELP, or a STOP the
- * provider refused a send for, which have no time of the person's, never make a later keyword stale. changedDate is
- * when this server changed the row. outcome noted or stale.
+ * The numbers of ours a person's keyword to ours covers: ours, and on an RCS bridge every number of the bridge
+ * (Comms-Messaging2 §1): the person writes to one agent for all of them, and a fallback text may come from any, so a
+ * STOP to one stops them all and a START starts them all again. Sorted, so rows are locked in one order.
+ */
+function optOutNumbers(ours) {
+  const number = blank(ours) ? null : one(NUMBER, { phoneNumber: ours })
+  const bridge = number && !blank(number.messagingBridgeId) ? one(BRIDGE, { chatBridgeId: number.messagingBridgeId }) : null
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs') return [ours]
+  const all = new Set(rows(NUMBER, { messagingBridgeId: bridge.chatBridgeId }).map((row) => row.phoneNumber))
+  all.add(ours)
+  return Array.from(all).sort()
+}
+
+/**
+ * Internal: keep a pair's opt-out after a keyword (in a transaction of its own), for each of optOutNumbers(ourNumber).
+ * With messageMillis (the provider's time of the message, which its signature covers) a STOP or START older than the
+ * message of the last STOP or START applied by its time (keywordDate) is stale and changes nothing, so an old signed
+ * request posted again cannot undo a later keyword (SEC-COM-90). Only a STOP or START with its message time sets
+ * keywordDate: a HELP, or a STOP the provider refused a send for, which have no time of the person's, never make a later
+ * keyword stale. changedDate is when this server changed the row. outcome noted, or stale when no row changed.
  */
 function noteKeyword(p) {
   const keyword = p.keyword
   if (!['STOP', 'START', 'HELP'].includes(keyword)) return {}
-  const row = find(OPT_OUT).condition({ phoneNumber: p.ourNumber, otherNumber: p.theirNumber }).forUpdate(true).one()
   const at = p.messageMillis != null && !Number.isNaN(Number(p.messageMillis)) ? Number(p.messageMillis) : null
-  const fields = { lastKeyword: keyword, changedDate: ec.user.nowTimestamp }
-  if (keyword !== 'HELP') {
-    if (row && at != null && row.keywordDate != null && at < Number(row.keywordDate)) return { outcome: 'stale' }
-    fields.optedOut = keyword === 'STOP' ? 'Y' : 'N'
-    if (at != null) fields.keywordDate = new Date(at)
+  let noted = false
+  for (const ours of optOutNumbers(p.ourNumber)) {
+    const row = find(OPT_OUT).condition({ phoneNumber: ours, otherNumber: p.theirNumber }).forUpdate(true).one()
+    const fields = { lastKeyword: keyword, changedDate: ec.user.nowTimestamp }
+    if (keyword !== 'HELP') {
+      if (row && at != null && row.keywordDate != null && at < Number(row.keywordDate)) continue
+      fields.optedOut = keyword === 'STOP' ? 'Y' : 'N'
+      if (at != null) fields.keywordDate = new Date(at)
+    }
+    if (row) {
+      row.setFields(fields, true, null, null)
+      row.update()
+    } else {
+      const created = ec.entity.makeValue(OPT_OUT)
+      created.setFields(Object.assign({ phoneNumber: ours, otherNumber: p.theirNumber, optedOut: 'N' }, fields), true, null, null)
+      created.create()
+    }
+    noted = true
   }
-  if (row) {
-    row.setFields(fields, true, null, null)
-    row.update()
-  } else {
-    const created = ec.entity.makeValue(OPT_OUT)
-    created.setFields(Object.assign({ phoneNumber: p.ourNumber, otherNumber: p.theirNumber, optedOut: 'N' }, fields), true, null, null)
-    created.create()
-  }
-  return { outcome: 'noted' }
+  return { outcome: noted ? 'noted' : 'stale' }
 }
 
 /**
@@ -675,6 +704,30 @@ function placeText(place) {
 }
 
 /**
+ * The number of ours an RCS message from theirs to the agent of bridge chatBridgeId comes to (it names none): of the
+ * bridge's numbers, the one of the person's latest conversation on the bridge (its room's last event, theirs or ours),
+ * so a bridge of several numbers answers each person from the number they know; null when they have none (the bridge's
+ * home number, the adapter's ourNumber, then takes it).
+ */
+function agentNumberOf(chatBridgeId, theirs) {
+  const bridge = one(BRIDGE, { chatBridgeId })
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs' || !isE164(theirs)) return null
+  const numbers = rows(NUMBER, { messagingBridgeId: chatBridgeId }).map((row) => row.phoneNumber).sort()
+  if (!numbers.length) return null
+  const mappings = Array.from(find(MAPPING).condition('chatBridgeId', chatBridgeId).condition('externalRoomId', 'in', numbers.map((ours) => pairKey(ours, theirs)))
+    .condition('thruDate', null).list())
+  let best = null
+  let bestAt = -1
+  for (const mapping of mappings) {
+    const room = one(ROOM, { chatRoomId: mapping.chatRoomId })
+    const at = room ? ms(room.lastEventDate) || 0 : 0
+    const ours = String(mapping.externalRoomId).split('/')[0]
+    if (at > bestAt || (at === bestAt && best != null && ours < best)) { best = ours; bestAt = at }
+  }
+  return best
+}
+
+/**
  * Internal (the adapter's webhook, after it checked the provider's signature): a text from theirNumber to ourNumber.
  * ourNumber must have messaging through chatBridgeId (else outcome ignored, reasonCode unknownNumber). A STOP, START or HELP
  * keeps the pair's opt-out (STOP and START once for the message). The pair room is found or made, then the text goes through ingest#Event as the provider's
@@ -684,6 +737,11 @@ function receive(p) {
   let ours = voice('toE164', { phoneNumber: p.ourNumber }).number
   const theirs = voice('toE164', { phoneNumber: p.theirNumber }).number || String(p.theirNumber || '').replace(/[^0-9+]/g, '').slice(0, 20)
   let number = ours ? one(NUMBER, { phoneNumber: ours }) : null
+  // an RCS message to the agent (toAgent: ourNumber is the bridge's home number): the person's own number of the bridge
+  if (isTrue(p.toAgent)) {
+    const own = agentNumberOf(p.chatBridgeId, theirs)
+    if (own && own !== ours) { ours = own; number = one(NUMBER, { phoneNumber: own }) }
+  }
   // a group text (recipientList: every number it went to): our number is the one of them on this bridge
   const recipients = numberSet(p.recipientList)
   if ((!number || number.messagingBridgeId !== p.chatBridgeId) && recipients.length) {
@@ -703,6 +761,7 @@ function receive(p) {
   }
   if (!number || number.messagingBridgeId !== p.chatBridgeId) return { outcome: 'ignored', reasonCode: 'unknownNumber' }
   if (!theirs) return { outcome: 'ignored', reasonCode: 'badNumber' }
+  if (p.ownerEcho === true) return receiveOwn(p, ours, theirs)
   const threadList = threadNumbers && threadNumbers.length === 2 && threadNumbers[0] === ours ? threadNumbers[1].split(',').filter((n) => n) : null
   // the others it went to: a group's room, the sender and them. Our numbers are left out (two of ours in one group are
   // both ours), the sender is kept whatever is cut (then at most the bridge's group maximum less one others), and a
@@ -874,6 +933,29 @@ function receive(p) {
     duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
 }
 
+/**
+ * A text the number's owner sent from another app of theirs (receive with ownerEcho: a JMP account's sent carbon,
+ * plans/JMP-Chat2.md JC1): their message in the pair room, never judged, keyword-checked, counted or sent again.
+ * ingest#Event takes it as the bridge owner's (ownerEcho), only on a bridge with an owner.
+ */
+function receiveOwn(p, ours, theirs) {
+  const pair = ec.service.sync().name('org.moqui.call.SmsServices.ensure#PairRoom').parameters({ ourNumber: ours, theirNumber: theirs })
+    .requireNewTransaction(true).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: pair.reasonCode || 'failed' }
+  if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
+  const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
+    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    ownerEcho: true, media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null,
+      fileName: file.fileName || null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
+  const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: p.chatBridgeId,
+    transactionId: String(p.eventId), transportVerified: true, itemList: [item] }).disableAuthz().call() || {}
+  if (ec.message.hasError()) return { outcome: 'failed', reasonCode: out.reasonCode || 'failed' }
+  const first = Array.from(out.outcomeList || [])[0] || {}
+  if (first.outcome === 'rejected') ec.logger.warn(`SMS ${p.messageId} (the owner's) on ${p.chatBridgeId} was rejected: ${first.reasonCode} ${first.message || ''}`)
+  return { outcome: out.duplicate === true ? 'duplicate' : first.outcome || 'waiting', reasonCode: first.reasonCode || null, message: first.message || null,
+    duplicate: out.duplicate === true, chatRoomId: pair.chatRoomId, eventSeq: first.eventSeq ?? null }
+}
+
 /** A text member's text (receive): into its room, or null for the pair room (no member, a failure, a refusal). */
 function memberText(p, ours, theirs, keyword, sub) {
   let mapping = null
@@ -925,7 +1007,9 @@ function contactOf(p) {
 /**
  * org.moqui.SmsServices.send#SmsMessage: a text from fromNumber (the system's number, VoicePolicy.smsSystemNumber, when
  * empty) to the contact number, sent by userId when given (their grants and limits; else the system's), straight to the
- * provider and kept in no room. successful, messageId (the provider's), errorMessage and reasonCode; a refusal is also an
+ * provider and kept in no room. rich: a text with buttons or a card (no pictures), checked by normalize#Rich as an app's,
+ * sent as cards on business RCS and as its text form elsewhere, in place of message; rcsOnly as send#BridgeDirect's.
+ * successful, messageId (the provider's), errorMessage and reasonCode; a refusal is also an
  * error. deliveryOutcome, as send#EmailTemplate's, for a caller that keeps its own ledger: retryable (the day's limit, or
  * the provider asked to try later), permanent (refused before the provider, or by it), uncertain (the provider's answer
  * was lost: it may have been sent, so it is never sent again on its own).
@@ -935,15 +1019,32 @@ function sendMessage(p) {
     ec.message.addError(message)
     return { successful: false, messageId: null, errorMessage: message, reasonCode, deliveryOutcome: deliveryOutcome || 'permanent' }
   }
+  // a rich message (plans/archive/Comms-Messaging2.md §1): checked first, as an app's and with no files, so a bad one counts for
+  // nothing; its text form is the text, which every network but business RCS sends
+  let rich = null
+  if (p.rich != null && typeof p.rich === 'object' && Object.keys(p.rich).length) {
+    const checked = ec.service.sync().name('org.moqui.chat.ChatRichServices.normalize#Rich').parameters({ rich: p.rich, attachmentTypeList: [],
+      allowProviderContent: true }).disableAuthz().call() || {}
+    if (ec.message.hasError()) {
+      const message = ec.message.errorsString
+      ec.message.clearErrors()
+      return fail(checked.reasonCode || 'badRich', message)
+    }
+    rich = checked.rich
+  } else if (blank(p.message)) return fail('empty', ec.l10n.localize('A text needs its words'))
   const fromNumber = blank(p.fromNumber) ? smsPolicy().smsSystemNumber : p.fromNumber
   if (blank(fromNumber)) return fail('noMessaging', ec.l10n.localize('No number to send texts from: set the system number in Voice, Fraud'))
+  // the system's own texts never go from a JMP number, a person's (plans/archive/JMP-Chat.md D-J6)
+  const sender = one(NUMBER, { phoneNumber: voice('toE164', { phoneNumber: fromNumber }).number || fromNumber })
+  if (sender && isJmpNumber(sender)) return fail('jmpNoAutomation', ec.l10n.localize('The system does not text from a JMP number, a person\'s number'))
   // checked and counted in a transaction of its own (its lock is not held while the provider answers)
   const check = ec.service.sync().name('org.moqui.call.SmsServices.check#SmsSend').parameters({ fromNumber, toNumber: contactOf(p),
     userId: p.userId || null, isPromotional: p.isPromotional, reserve: true }).requireNewTransaction(true).disableAuthz().call() || {}
   if (ec.message.hasError()) return fail('failed', ec.message.errorsString, 'retryable')
   if (!check.allowed) return fail(check.reasonCode, check.message, check.reasonCode === 'dailyLimit' ? 'retryable' : 'permanent')
   const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.send#BridgeDirect').parameters({ chatBridgeId: check.chatBridgeId,
-    externalRoomId: pairKey(check.ourNumber, check.theirNumber), text: String(p.message || ''), senderUserId: p.userId || null }).disableAuthz().call() || {}
+    externalRoomId: pairKey(check.ourNumber, check.theirNumber), text: String(p.message || ''), rich, senderUserId: p.userId || null,
+    rcsOnly: p.rcsOnly === true || p.rcsOnly === false ? p.rcsOnly : null }).disableAuthz().call() || {}
   if (out.outcome !== 'accepted' && out.outcome !== 'uncertain') {
     ec.service.sync().name('org.moqui.call.SmsServices.release#SmsSend').parameters({ userId: p.userId || null, counterDay: check.counterDay,
       fromNumber: check.ourNumber, isPromotional: p.isPromotional }).requireNewTransaction(true).disableAuthz().call()
@@ -953,6 +1054,18 @@ function sendMessage(p) {
   return fail(out.reasonCode || out.outcome || 'failed', out.outcome === 'uncertain'
     ? ec.l10n.localize('The text may not have been sent; the provider did not answer') : String(out.error || ec.l10n.localize('The text was not sent')),
   out.outcome === 'uncertain' ? 'uncertain' : out.outcome === 'retry' ? 'retryable' : 'permanent')
+}
+
+/**
+ * org.moqui.SmsServices.check#SystemSender: whether the system has a number to text from, as sendMessage picks it with no
+ * fromNumber: VoicePolicy.smsSystemNumber, on a messaging bridge that is on and not a person's JMP number.
+ */
+function systemSender() {
+  const fromNumber = smsPolicy().smsSystemNumber
+  const number = fromNumber ? one(NUMBER, { phoneNumber: voice('toE164', { phoneNumber: fromNumber }).number || fromNumber }) : null
+  if (!number || blank(number.messagingBridgeId) || isJmpNumber(number)) return { available: false }
+  const bridge = one(BRIDGE, { chatBridgeId: number.messagingBridgeId })
+  return { available: !!bridge && bridge.statusId !== 'CbsDisabled' }
 }
 
 // ---------- the user's numbers ----------
@@ -1019,7 +1132,7 @@ const operations = {
     const dest = voice('classify', { phoneNumber: p.phoneNumber })
     return (dest.number ? destinationRefusal(dest, blank(p.userId) ? null : p.userId) : null) || {}
   },
-  ensurePairRoom, pairRoomFor, openPairRoom, checkSend, noteSent, releaseSend, noteKeyword, noteOptSignal, receive, sendMessage, myTextNumbers,
+  ensurePairRoom, pairRoomFor, openPairRoom, checkSend, noteSent, releaseSend, noteKeyword, noteOptSignal, receive, sendMessage, systemSender, myTextNumbers,
   syncNumberRooms, phoneNames,
   keyword: (p) => ({ keyword: keywordOf(p.text) }),
 }

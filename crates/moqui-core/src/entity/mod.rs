@@ -28,7 +28,7 @@ pub fn open_for_factory(
     default_group: &str,
     groups: Vec<EntityGroup>,
 ) -> Result<EntityFacade, Error> {
-    // the crypt pass from seal.json when the conf leaves it at CHANGEME (plans/Sealed-Secrets.md S4)
+    // the crypt pass from seal.json when the conf leaves it at CHANGEME (plans/archive/Sealed-Secrets.md S4)
     let conf = crate::seal::secrets::conf_with_secrets(factory)?;
     // the framework component's entities: a Java Moqui checkout's own when the artifact tools boot on one
     let facade = EntityFacade::open_components_with_conf(
@@ -39,13 +39,13 @@ pub fn open_for_factory(
         &conf,
     )?;
     facade.crypt_from_conf(&conf)?;
-    // the field keys from the keyring under the seal, once a row is there (plans/Sealed-Secrets.md S1)
+    // the field keys from the keyring under the seal, once a row is there (plans/archive/Sealed-Secrets.md S1)
     if let Some(keeper) = factory.seal_keeper() {
         // the "v2 only" marks of the entities the rewrap moved (S1.5)
         crate::seal::v2_only::install(&facade, keeper.clone());
         crate::seal::keyring::install(&facade, keeper);
     }
-    // each read of an encrypted field, and each use of a secret handle, logged (plans/Sealed-Secrets.md §3.10)
+    // each read of an encrypted field, and each use of a secret handle, logged (plans/archive/Sealed-Secrets.md §3.10)
     crate::secret_log::install(&facade);
     // statement stats: entity-facade@query-stats, read once here
     moqui_entity::entity::query_stats::configure(&conf);

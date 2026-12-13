@@ -135,7 +135,7 @@ pub fn after_read(facade: &EntityFacade, entity: &EntityDefinition, values: Fiel
 }
 
 /// A `v2` value a read left as it is stored: the name the row holds it by and the primary key its value is bound to,
-/// taken when the row was read (plans/Sealed-Secrets.md §3.2: a value keeps the entity and key it was read under).
+/// taken when the row was read (plans/archive/Sealed-Secrets.md §3.2: a value keeps the entity and key it was read under).
 #[derive(Debug, Clone)]
 pub(crate) struct SealedRead {
     pub name: Arc<str>,
@@ -143,7 +143,7 @@ pub(crate) struct SealedRead {
 }
 
 /// A row as a find reads it, with each `v2` value left as it is stored, to be opened when its field is read
-/// ([`open_sealed`], plans/Sealed-Secrets.md §3.5): so the entity cache holds ciphertext and a find that never reads an
+/// ([`open_sealed`], plans/archive/Sealed-Secrets.md §3.5): so the entity cache holds ciphertext and a find that never reads an
 /// encrypted field decrypts nothing. A value in a format of Moqui Java is decrypted here, as [`after_read`] does.
 pub(crate) fn seal_read(
     facade: &EntityFacade,
@@ -206,7 +206,7 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
     if !has_encrypted(entity) {
         return Ok(values);
     }
-    // a blind index is the facade's alone to write: one a caller gives is dropped (plans/Sealed-Secrets.md §3.2)
+    // a blind index is the facade's alone to write: one a caller gives is dropped (plans/archive/Sealed-Secrets.md §3.2)
     for field in entity.fields.iter().filter(|field| field.blind_index) {
         values.remove(blind_index_name(&field.name).as_str());
     }
@@ -272,7 +272,7 @@ fn encrypt_fields(facade: &EntityFacade, entity: &EntityDefinition, mut values: 
         };
         // A value as a read left it ([`seal_read`]), written back to the row it was read from, or a backup's or a
         // replica's stored text loaded on its own row: it opens here, so it is kept as it is stored
-        // (plans/Sealed-Secrets.md §3.5, §3.10). A whole envelope that does not open (another keyring's, or one moved to
+        // (plans/archive/Sealed-Secrets.md §3.5, §3.10). A whole envelope that does not open (another keyring's, or one moved to
         // another row) is refused, naming the field, never sealed again as if its text were the value; the value's
         // own reads never hand one to a write.
         let kept = is_v2(&plain).then(|| counted_open(&keys, &ad, &plain).ok()).flatten();
@@ -414,7 +414,7 @@ fn open_read(
             continue;
         }
         // An entity marked "v2 only" holds no value in a format of Moqui Java: one there now was put by a writer of
-        // the database, and is neither Java's ciphertext nor plaintext (plans/Sealed-Secrets.md §3.2, No fallback).
+        // the database, and is neither Java's ciphertext nor plaintext (plans/archive/Sealed-Secrets.md §3.2, No fallback).
         if facade.is_v2_only(field.entity) {
             tracing::error!(
                 "Field {name} of entity {} holds a value that is not v2, and {} is marked v2 only: not read",
@@ -462,7 +462,7 @@ fn open_read(
     Ok((values, sealed))
 }
 
-/// A find condition on an encrypted field (plans/Sealed-Secrets.md §3.2, Conditions). A `v2` value has a random nonce,
+/// A find condition on an encrypted field (plans/archive/Sealed-Secrets.md §3.2, Conditions). A `v2` value has a random nonce,
 /// so nothing compares it in the database: a field found by value (`index="blind"`) is compared through its blind index,
 /// by `equals` and `in` only, under every key version held; a comparison with null (`is null`, `is not null`) is kept;
 /// any other comparison of an encrypted field is refused, naming the field. A condition that names another entity's
@@ -560,7 +560,7 @@ impl ConditionSeal<'_> {
             "only is null and is not null"
         };
         Error::new(format!(
-            "field {} of entity {} is encrypted: a find cannot {what} it, {how} (plans/Sealed-Secrets.md §3.2)",
+            "field {} of entity {} is encrypted: a find cannot {what} it, {how} (plans/archive/Sealed-Secrets.md §3.2)",
             field.name, self.entity
         ))
     }
@@ -762,7 +762,7 @@ fn compared_field(condition: &Condition) -> Option<&FieldRef> {
 }
 
 /// The encrypted field `name` of `entity` names, when it is one: a find refuses to order or group by it
-/// (plans/Sealed-Secrets.md §3.2).
+/// (plans/archive/Sealed-Secrets.md §3.2).
 pub(super) fn is_encrypted_name(entity: &EntityDefinition, name: &str) -> bool {
     encrypted_fields(entity).iter().any(|field| field.name == name)
 }
@@ -820,7 +820,7 @@ fn encrypted_fields(entity: &EntityDefinition) -> Vec<EncryptedField<'_>> {
 }
 
 /// The names a find of `entity` must read beside `selected` so each encrypted field selected can be decrypted: the
-/// primary key its `v2` value is bound to (plans/Sealed-Secrets.md §3.2). Empty when `selected` is empty (every field)
+/// primary key its `v2` value is bound to (plans/archive/Sealed-Secrets.md §3.2). Empty when `selected` is empty (every field)
 /// or names no encrypted field.
 pub(super) fn key_names_for(entity: &EntityDefinition, selected: &[String]) -> Vec<String> {
     if selected.is_empty() {
@@ -866,6 +866,9 @@ fn is_hex_ciphertext(value: &str) -> bool {
     bytes.len().is_multiple_of(2) && bytes.iter().all(u8::is_ascii_hexdigit)
 }
 
+/// The audit log of a write (plans/Data-Model-Review.md F6, fault S8): one `EntityAuditLog` row a logged field, as Java
+/// writes them, and also for a delete (a row a field with a stored value, its value as the old one), which Java does
+/// not log. The rows of one write share a `changeId`, the first row's id, a `changeOperation` and one `changedDate`.
 fn audit_log(
     facade: &EntityFacade,
     entity: &EntityDefinition,
@@ -873,7 +876,7 @@ fn audit_log(
     values: &FieldMap,
     stored: Option<&FieldMap>,
 ) -> Result<(), Error> {
-    if operation == "delete" || facade.flags().disable_audit_log || facade.sim_active() {
+    if facade.flags().disable_audit_log || facade.sim_active() {
         return Ok(());
     }
     if entity.full_name == AUDIT_ENTITY {
@@ -891,20 +894,39 @@ fn audit_log(
     if pk_names.is_empty() || pk_names.iter().any(|name| values.get(*name).is_none_or(Value::is_null)) {
         return Ok(());
     }
+    let delete = operation == "delete";
     let old = match stored {
         Some(row) if operation == "update" => row.clone(),
-        _ if operation == "update" => stored_row(facade, entity, values)?,
+        _ if operation == "update" || delete => stored_row(facade, entity, values)?,
         _ => BTreeMap::new(),
+    };
+    // a delete of a row that is not there logs nothing
+    if delete && old.is_empty() {
+        return Ok(());
+    }
+    let mut change = AuditChange {
+        id: None,
+        operation,
+        date: changed_now(),
     };
     for field in &entity.fields {
         let Some(flag) = field.enable_audit_log.as_deref() else {
             continue;
         };
-        if !field_selected(operation, flag) || !values.contains_key(field.name.as_str()) {
+        if !field_selected(operation, flag) {
             continue;
         }
-        let new_value = values.get(field.name.as_str());
-        let old_value = old.get(field.name.as_str());
+        let (new_value, old_value) = if delete {
+            (None, old.get(field.name.as_str()))
+        } else {
+            if !values.contains_key(field.name.as_str()) {
+                continue;
+            }
+            (values.get(field.name.as_str()), old.get(field.name.as_str()))
+        };
+        if delete && old_value.is_none_or(Value::is_null) {
+            continue;
+        }
         if operation == "create" && new_value.is_none_or(Value::is_null) {
             continue;
         }
@@ -916,29 +938,54 @@ fn audit_log(
             continue;
         }
         // An encrypted field's copy is bound to the audit row it is written in, whose key is taken first
-        // (plans/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
-        let audit_id = if field.encrypt {
+        // (plans/archive/Sealed-Secrets.md §3.2): a copy put back into the live row, or into another audit row, does not open.
+        // The first row's key is taken first too: it is the change's id.
+        let audit_id = if field.encrypt || change.id.is_none() {
             Some(super::sequence::assign_primary(facade, AUDIT_ENTITY, &FieldMap::new())?.1)
         } else {
             None
         };
-        let bound = audit_id.as_deref().map(|audit_id| AuditBound {
-            entity: &entity.full_name,
-            field: &field.name,
-            audit_id,
-        });
+        if change.id.is_none() {
+            change.id.clone_from(&audit_id);
+        }
+        let bound = audit_id
+            .as_deref()
+            .filter(|_| field.encrypt)
+            .map(|audit_id| AuditBound {
+                entity: &entity.full_name,
+                field: &field.name,
+                audit_id,
+            });
         let new_text = audit_text(facade, bound.as_ref(), AuditSide::New, new_value)?;
         let old_text = audit_text(facade, bound.as_ref(), AuditSide::Old, old_value)?;
-        insert_audit(facade, entity, &field.name, values, audit_id, new_text, old_text)?;
+        insert_audit(
+            facade,
+            entity,
+            &field.name,
+            values,
+            &change,
+            audit_id,
+            new_text,
+            old_text,
+        )?;
     }
     Ok(())
 }
 
+/// What the audit rows of one write share.
+struct AuditChange<'a> {
+    /// The first row's `auditHistorySeqId`, once it is taken.
+    id: Option<String>,
+    operation: &'a str,
+    date: Value,
+}
+
+/// Whether a field with the audit `flag` is logged on `operation`. Every flag logs a delete: the values it removes.
 fn field_selected(operation: &str, flag: &str) -> bool {
     match flag {
-        "true" => operation == "create" || operation == "update",
-        "create" => operation == "create",
-        "update" => operation == "update",
+        "true" => operation == "create" || operation == "update" || operation == "delete",
+        "create" => operation == "create" || operation == "delete",
+        "update" => operation == "update" || operation == "delete",
         _ => false,
     }
 }
@@ -1001,7 +1048,7 @@ impl AuditSide {
 }
 
 /// The marker an audit row holds in place of a sealed copy longer than its column takes, with the copy's length: a
-/// ciphertext is never clipped, since a clipped one opens to nothing (plans/Sealed-Secrets.md §3.2).
+/// ciphertext is never clipped, since a clipped one opens to nothing (plans/archive/Sealed-Secrets.md §3.2).
 pub const AUDIT_TOO_LONG: &str = "_ENCRYPTED_VALUE_NOT_KEPT_:";
 
 /// The entity a copy of a field of `entity` in the audit log is bound to: `audit:<entity>`, apart from the live row's.
@@ -1117,11 +1164,13 @@ fn audit_stack() -> String {
     String::from_utf16_lossy(&names.encode_utf16().take(TEXT_LIMIT).collect::<Vec<_>>())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_audit(
     facade: &EntityFacade,
     entity: &EntityDefinition,
     field_name: &str,
     values: &FieldMap,
+    change: &AuditChange<'_>,
     audit_id: Option<String>,
     new_text: Option<String>,
     old_text: Option<String>,
@@ -1135,7 +1184,11 @@ fn insert_audit(
         Value::string(entity.full_name.as_str()),
     );
     row.insert("changedFieldName".to_string(), Value::string(field_name));
-    row.insert("changedDate".to_string(), changed_now());
+    row.insert("changedDate".to_string(), change.date.clone());
+    row.insert("changeOperation".to_string(), Value::string(change.operation));
+    if let Some(change_id) = &change.id {
+        row.insert("changeId".to_string(), Value::string(change_id));
+    }
     row.insert("artifactStack".to_string(), Value::string(audit_stack()));
     // Java stamps the acting user and visit on each audit row.
     if let Some(user_id) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {

@@ -641,7 +641,7 @@ fn a_log_lines_stamp_is_its_instant_in_utc() {
     };
     let utc = jiff::Timestamp::from_millisecond(millis)
         .unwrap()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%Y-%m-%d %H:%M:%S%.3f")
         .to_string();
     assert!(line.starts_with(&format!("{utc} WARN")), "{line} at {utc}");

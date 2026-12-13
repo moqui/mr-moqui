@@ -692,27 +692,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attempts" type="number-integer"/>
     </entity>
 
-    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="clientId" type="id" is-pk="true"/>
-        <field name="clientName" type="text-medium"/>
-        <field name="redirectUrisJson" type="text-very-long"/>
-        <field name="createdDate" type="date-time"/>
-        <field name="registeredByAddress" type="text-medium"/>
-    </entity>
-
-    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="grantId" type="id" is-pk="true"/>
-        <field name="clientId" type="id"/>
-        <field name="userId" type="id"/>
-        <field name="accessEnumId" type="id"/>
-        <field name="scopeText" type="text-long"/>
-        <field name="codeHash" type="text-medium"/>
-        <field name="codeExpireDate" type="date-time"/>
-        <field name="loginKey" type="text-medium"/>
-        <field name="approvedDate" type="date-time"/>
-        <field name="revokedDate" type="date-time"/>
-    </entity>
-
     <entity entity-name="AgentCodeSetting" package="moqui.agent.code" use="transactional" cache="never">
         <field name="settingName" type="text-medium" is-pk="true"/>
         <field name="settingValue" type="text-very-long"/>

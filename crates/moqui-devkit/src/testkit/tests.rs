@@ -933,7 +933,7 @@ fn template_specs_run_with_no_entity_facade() {
     for (name, count) in [
         ("ScreenHtml", 16),
         ("ScreenQvt", 18),
-        ("DatePeriod", 6),
+        ("DatePeriod", 8),
         ("FieldTitle", 6),
     ] {
         let path = framework.join(format!("test/{name}.spec.js"));

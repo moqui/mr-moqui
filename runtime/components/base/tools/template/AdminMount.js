@@ -38,7 +38,7 @@ const systemLocation = "component://tools/screen/System.xml"
 // org.moqui.admin.ReadinessServices). Those of the framework's own registrations are here: the lists a check or a card
 // opens (adminJobRuns, adminSystemMessages, adminUsers, adminTopics, adminMessageTypes, adminVisits), a connection's
 // page with its two parameters (adminConnectionDetail), the protocols' home (adminProtocols), Monitor and its sources,
-// the Constitution, the email templates in Tools' data grid, Maps' Configuration (mapsConfiguration, the Maps readiness
+// the Constitution, the LLM models (llmModels, the built-in models' readiness), the email templates in Tools' data grid, Maps' Configuration (mapsConfiguration, the Maps readiness
 // checks'), Health narrowed to a provider (adminHealth) and the support summary. Monitor, the Constitution and the visits are System's own screens beside the areas; an app that
 // shows them elsewhere gives its route. An app's own registrations name keys only its mount gives, so System links
 // none of them.
@@ -69,7 +69,9 @@ const frameworkRoutes = {
     adminVisits: {url: "../../Visit"},
     monitor: {url: "../../Monitor"},
     monitorSources: {url: "../../Monitor/Sources"},
+    monitorMedia: {url: "../../Monitor/Media"},
     constitution: {url: "../../Constitution"},
+    llmModels: {url: "../../Llm/Models"},
     emailTemplates: {url: "//apps/tools/Data/Grid", parameters: {entityName: "moqui.basic.email.EmailTemplate"}},
     mapsConfiguration: {url: "//apps/maps/Configuration"}
 }
@@ -104,6 +106,10 @@ function state() {
 // A route's link for one record: {url, parameters, plain, href} with the record's id under the route's parameter and what
 // else the link carries (more), or null when the mount has no place for the key. A screen shows it with one of two link
 // widgets: a plain route by href (the URL with its query string, url-type="plain"), a screen path by url and parameters.
+// A plain route to this server's screens (/qapps/Comms/Voice, /apps/...) is a screen path from the root (//apps/...),
+// as the framework's own routes are written, so the screen writes a screen link the shell follows in place, not a plain
+// anchor that leaves the page (BOSS UI review).
+const SCREEN_PATH = /^\/q?apps(\/[^?#]*)$/
 function link(routes, key, id, more) {
     const route = key ? (routes || {})[key] : null
     if (!route) return null
@@ -114,8 +120,10 @@ function link(routes, key, id, more) {
     const query = Object.keys(parameters)
         .map(name => encodeURIComponent(name) + "=" + encodeURIComponent(String(parameters[name])))
         .join("&")
-    const url = String(route.url)
-    return {url, parameters, plain: route.plain === true, href: query ? url + (url.includes("?") ? "&" : "?") + query : url}
+    const screen = route.plain === true ? SCREEN_PATH.exec(String(route.url)) : null
+    const url = screen ? "//apps" + screen[1] : String(route.url)
+    const plain = route.plain === true && !screen
+    return {url, parameters, plain, href: query ? url + (url.includes("?") ? "&" : "?") + query : url}
 }
 // A framework route as System's own place, for what is not a screen under a root (the System home's attention list,
 // moqui.tools.SystemHomeServices.get#SystemAttention): {link, parameters}, link a route under /apps, or null for a key

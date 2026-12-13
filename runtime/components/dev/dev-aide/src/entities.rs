@@ -313,7 +313,7 @@ fn list_entities(
             let mut out = shown(&context, row);
             out["extensions"] = json!(extended.get(&row.id).copied().unwrap_or(0));
             out["package"] = json!(row.name.rsplit_once('.').map_or("", |(package, _)| package));
-            out["editUrl"] = json!(format!("/qapps/dev/Entities/Edit?artifact={}", row.id));
+            out["editUrl"] = json!(format!("/qapps/dev/TechnicalDesign/DataModel/Edit?artifact={}", row.id));
             out
         })
         .collect();
@@ -477,10 +477,10 @@ fn get_entity_view(
         .iter()
         .filter(|entry| !matches!(entry.ref_type.as_str(), "extend" | "anchor"))
         .count();
-    // where the view's edits go
+    // where the view's edits go: in place in a site component's or a developed root's
     let defining_site = defining
         .as_ref()
-        .is_some_and(|row| row["site"].as_bool().unwrap_or(false));
+        .is_some_and(|row| row["site"].as_bool().unwrap_or(false) || row["developed"].as_bool().unwrap_or(false));
     let in_place = defining_site || context.upstream_edits();
     let site_name = context.settings.default_site().map(str::to_string);
     let class = site_name.as_deref().map(site::class_of).unwrap_or_default();

@@ -514,6 +514,68 @@ feature("an occurrence run again sends to nobody who was sent it, and leaves an 
     }
 })
 
+// BOSS INS-UI-001: a message refused before it reaches any transport (no From address on the report's email template; no
+// recipient in the server's allowed domains, which adds no error at all) is not sent: each recipient's delivery says so as
+// a failure that may be retried, and none is left "not known" with Reconcile offered
+feature("a message that fails before it is sent is a failure, never an outcome that is not known", {
+    when() {
+        const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)
+        const change = (entityName, idField, id, field, value) =>
+            sys(() => {
+                const row = ec.entity.find(entityName).condition(idField, id).one()
+                row[field] = value
+                row.update()
+            })
+        const template = from => change("moqui.basic.email.EmailTemplate", "emailTemplateId", "RDA_REPORT", "fromAddress", from)
+        const domains = allowed => change("moqui.basic.email.EmailServer", "emailServerId", "RDA_MAIL", "allowedToDomains", allowed)
+        const run = (refuse, restore) => {
+            refuse()
+            capture.clear()
+            let sent
+            try {
+                sent = as("rda.owner", "send#Report", {screenScheduledId: scheduleId})
+            } finally {
+                restore()
+            }
+            const found = as("rda.owner", "find#ReportOccurrences", {screenScheduledId: scheduleId})
+            const occurrence = Array.from(found.out?.occurrences || [])[0] || {}
+            const detail = as("rda.owner", "get#ReportOccurrence", {occurrenceId: occurrence.occurrenceId})
+            const deliveries = Array.from(detail.out?.deliveries || [])
+            return {
+                sentError: sent.error || "",
+                messages: capture.count(),
+                occurrence: detail.out?.occurrence || {},
+                states: deliveries
+                    .map(delivery => [delivery.userId, delivery.statusId, delivery.reasonCode].join(":"))
+                    .sort()
+                    .join(","),
+                uncertain: deliveries.filter(delivery => delivery.uncertain).length
+            }
+        }
+        return {
+            noFrom: run(() => template(""), () => template("reports@example.test")),
+            noDomain: run(() => domains("example.org"), () => domains(null))
+        }
+    },
+    then({noFrom, noDomain}) {
+        const notSent =
+            "RDA_EQUAL:RptDlvFailed:not-sent,RDA_FRENCH:RptDlvFailed:not-sent," +
+                "RDA_NEXT:RptDlvFailed:not-sent,RDA_OTHER:RptDlvSkipped:scope-differs,RDA_OWNER:RptDlvFailed:not-sent"
+        noFrom.sentError.includes("RECIPIENTS_FAILED")
+        noFrom.messages == 0
+        noFrom.uncertain == 0
+        noFrom.occurrence.uncertainCount == 0
+        noFrom.occurrence.statusId == "RptOccIncomplete"
+        noFrom.states == notSent
+        noDomain.sentError.includes("RECIPIENTS_FAILED")
+        noDomain.messages == 0
+        noDomain.uncertain == 0
+        noDomain.occurrence.uncertainCount == 0
+        noDomain.occurrence.statusId == "RptOccIncomplete"
+        noDomain.states == notSent
+    }
+})
+
 feature("a disabled owner's schedule pauses until a qualified owner takes it and its recipients pass the new owner's check", {
     when() {
         const scheduleId = String(one("moqui.screen.ScreenScheduled", {reportOwnerId: "RDA_OWNER"}).screenScheduledId)

@@ -336,7 +336,7 @@ fn an_all_in_one_node_reserves_the_domains_of_its_own_receiving_accounts() {
     assert_eq!(own("www.local.example"), None);
 }
 
-/// E16 (plans/Edge-Node2.md §4.1): on a dedicated edge node with several pairings the first claim holds. A Configure
+/// E16 (plans/archive/Edge-Node2.md §4.1): on a dedicated edge node with several pairings the first claim holds. A Configure
 /// loses an XMPP domain, a SIP domain or a PASS site another pairing named first, told only that another node has it;
 /// a chat bridge id two pairings have is kept (the request's host name tells them apart), and so is a mail domain
 /// (split by address). A pairing never loses its own.
@@ -412,4 +412,44 @@ fn a_configure_loses_what_another_pairing_named_first() {
     );
     assert_eq!(ClaimKind::from_id("PassSite"), Some(ClaimKind::PassSite));
     assert_eq!(HELD_BY_ANOTHER, "another node has this name");
+}
+
+/// On an all-in-one node the server's own PASS sites (its `public-site` routes) are its own: mr-pass runs a site no
+/// pairing names in its local mode there, so a Configure naming one loses it (plans/archive/Edge-Node2.md §4.1); another site
+/// is kept, and a dedicated edge node has no sites of its own.
+#[test]
+fn an_all_in_one_node_keeps_its_own_pass_sites() {
+    let ctx = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot">
+            <public-site host="own.example" site-id="OWN_SITE" screen-location="component://webroot/screen/webroot.xml"><mount path="/" screen="Page"/></public-site>
+        </webapp></webapp-list></moqui-conf>"#,
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let factory = ctx.factory();
+    assert_eq!(crate::screen::public_site_ids(factory), vec!["OWN_SITE".to_string()]);
+    crate::edge::conf::settings_as(factory, crate::edge::NodeRole::AllInOne);
+    assert_eq!(
+        own_claim(factory, &facade, ClaimKind::PassSite, "own_site")
+            .unwrap()
+            .as_deref(),
+        Some("the server's PASS site OWN_SITE")
+    );
+    assert_eq!(
+        own_claim(factory, &facade, ClaimKind::PassSite, "LOCAL_SITE").unwrap(),
+        None
+    );
+    paired(&facade, "local-a", r#"{"passSites":["OWN_SITE","LOCAL_SITE"]}"#);
+    let mut setup = serde_json::json!({"passSites": ["OWN_SITE", "LOCAL_SITE"]});
+    let found = check_setup_claims(factory, &facade, "local-a", &mut setup);
+    assert_eq!(setup["passSites"], serde_json::json!(["LOCAL_SITE"]));
+    assert_eq!(found.refused.len(), 1, "{:?}", found.refused);
+    assert!(!found.refused[0].by_pairing);
+    crate::edge::conf::settings_as(factory, crate::edge::NodeRole::FrontEdge);
+    let mut setup = serde_json::json!({"passSites": ["OWN_SITE"]});
+    let found = check_setup_claims(factory, &facade, "local-a", &mut setup);
+    assert!(
+        found.refused.is_empty(),
+        "a dedicated edge node has no sites of its own"
+    );
 }

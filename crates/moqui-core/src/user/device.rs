@@ -79,6 +79,9 @@ pub struct DeviceScope {
     pub parameter: Option<(String, String)>,
 }
 
+/// The `Retry-After` of a request refused for now ([`Refusal::status`]).
+pub const RETRY_AFTER_SECONDS: u64 = 60;
+
 /// Why a device's request was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -97,6 +100,17 @@ impl Refusal {
     /// The refused browser no longer has a use for its cookie.
     pub fn ends_cookie(self) -> bool {
         !matches!(self, Self::Address | Self::Account)
+    }
+
+    /// The status a refused request is answered with (MD5-5): a refusal for now (an address, the display account) is a
+    /// 503 with [`RETRY_AFTER_SECONDS`], which a client's outbox tries again, not a 403 it would fail as not allowed; an
+    /// unknown, revoked or ended registration is a 403 with its reason.
+    pub fn status(self) -> u16 {
+        if matches!(self, Self::Address | Self::Account) {
+            503
+        } else {
+            403
+        }
     }
 
     pub fn message(self) -> &'static str {

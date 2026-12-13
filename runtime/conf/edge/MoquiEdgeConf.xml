@@ -110,14 +110,14 @@
 
     <!-- How work crosses the link (plans/archive/Edge-Node.md §5.2): what waits for a local node that is away is kept 14
         days (both nodes should keep the same period), and at most 1 GB of it for each paired node (a pairing's own
-        EdgeClient.queueMaxMegabytes in place of it, plans/Edge-Node2.md §4.1); then its oldest fails, logged. A payload
+        EdgeClient.queueMaxMegabytes in place of it, plans/archive/Edge-Node2.md §4.1); then its oldest fails, logged. A payload
         is at most 1 MiB, and a larger body (up to 64 MiB, a mail message) goes as its content. What the edge node
         delegates, the queue kinds and the sets a local node replicates are in MoquiDefaultConf.xml, read by both ends,
         with grants for _EDGE_ (the EDGE_DELEGATE artifact group); an entry may wait less than the link for its answer,
         as SIP's routing does while the caller's phone rings:
             <delegate service="org.moqui.call.VoiceServices.receive#PhoneCall" timeout-seconds="7"/>
         To check a delegated call end to end, list org.moqui.edge.EdgeServices.echo#Delegate on both nodes.
-        Balancing a pairing's pool of local nodes (plans/Edge-Node2.md §4.4): a terminate host's requests stay on the
+        Balancing a pairing's pool of local nodes (plans/archive/Edge-Node2.md §4.4): a terminate host's requests stay on the
         member their session cookie hashes to (sticky-cookie, the session cookie; a host's own with add#EdgeHost
         stickyCookie); a member whose requests fail or time out set-aside-failures times in a row gets no new work for
         set-aside-seconds. A forwarded request waits for its answer while its body keeps moving (a gap of

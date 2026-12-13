@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operator socket (plans/Sealed-Secrets.md §3.3), opened by the gate before anything else and kept for the life
+//! The operator socket (plans/archive/Sealed-Secrets.md §3.3), opened by the gate before anything else and kept for the life
 //! of the process, through every seal and unseal. One JSON request a line, one JSON answer a line; the commands run off
 //! the socket's thread, since a passphrase's Argon2id and the `systemd-creds` call take a while.
 //!

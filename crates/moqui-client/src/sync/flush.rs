@@ -17,9 +17,10 @@
 //! order per target) and sends them through the proxy with the account's key, so they go while no window shows them,
 //! and for an account that is not the current one.
 //!
-//! WebrootChat.js's rules: no answer, 408, 429 or 5xx is tried again after 2, 5, 15, then 60 seconds; 401 or 403 is held
-//! until the user signs in again or the key is renewed (`Store::outbox_release_held`); another 4xx fails with the
-//! server's message, for the user to retry or discard. A chat send answered is acknowledged and kept for its pushed
+//! WebrootChat.js's rules: no answer, 408, 429 or 5xx is tried again after 2, 5, 15, then 60 seconds; 401, or a 403
+//! with no reason (a proxy's, not the application's), is held until the user signs in again or the key is renewed
+//! (`Store::outbox_release_held`); a 403 with the application's reason (no permission: permanent) and another 4xx fail
+//! with the server's message, for the user to retry or discard. A chat send answered is acknowledged and kept for its pushed
 //! echo (`push::echo_ref`), which removes it; a mark-read, a mail send and a mail state change answered are removed. A
 //! mail send is three steps, each taken once by its `clientRef` (stage 2), so a retry runs them all again: the draft
 //! saved, each of its files uploaded, and sent (an answer with `duplicate` is a send that went before). An operation
@@ -39,6 +40,10 @@
 //! discard, which never holds up another operation. Below `clientApi` 4 the MD4 behavior stays: no `seen`,
 //! `baseStamp` or chunks.
 //!
+//! The phone APK's own (plans/archive/Comms-Messaging2.md §2): a `sim-in` goes to `/qapps/simIn` (multipart with its files,
+//! `file0` on, else a form), a `sim-sent` to `/qapps/simSent`; each answered is removed (the server drops a repeat by
+//! its ids), and a refusal fails as any other.
+//!
 //! The thread wakes when an operation is added or retried, when a page's `/notws` opens (the network is back), and
 //! after a sign-in or a key renewal; else at the next operation's time. The store's lock is held only to claim and to
 //! change an operation, never across a request, and one operation that fails (or panics) never stops the others.
@@ -51,7 +56,7 @@ use serde_json::{json, Value};
 
 use super::outbox::{
     self, backoff_ms, classify, payload_of, Next, CHAT_EDIT, CHAT_REACT, CHAT_READ, CHAT_REDACT, CHAT_SEND,
-    INTERNAL_SEND, MAIL_SEND, MAIL_STATE, MAP_PLACE, POLL_VOTE,
+    INTERNAL_SEND, MAIL_SEND, MAIL_STATE, MAP_PLACE, POLL_VOTE, SIM_IN, SIM_SENT,
 };
 use crate::account::Account;
 use crate::app::{Client, ClientHost};
@@ -77,6 +82,9 @@ const HELD: &str = "Waiting for a sign-in";
 const FILES_FOR_MS: i64 = 20 * 3600 * 1000;
 /// Maps' save of a place (`Maps/Browse.xml` `savePlace`), which takes a place saved offline once by its `clientRef`.
 const MAP_PLACE_PATH: &str = "/apps/maps/Browse/savePlace";
+/// The phone's SIM texts and a send's answer (plans/archive/Comms-Messaging2.md §2), taken only from the bridge's own phone.
+const SIM_IN_PATH: &str = "/qapps/simIn";
+const SIM_SENT_PATH: &str = "/qapps/simSent";
 /// A file larger than this goes in chunks, with a server at `clientApi` 4: the server's least chunk but the last
 /// (`client-sync@upload-min-chunk-bytes`).
 pub(crate) const CHUNK_MIN: usize = 262_144;
@@ -127,6 +135,18 @@ pub(crate) trait Transport {
     }
 }
 
+/// The account's own mesh radio as the flusher's second path (plans/archive/Chat-Mesh.md §4.7, `crate::mesh`), for a
+/// chat send that did not reach the server over IP.
+pub(crate) trait MeshSend {
+    /// Send the operation's text by mesh: its `mesh` object (`{state: sent | peer, ref, sentAt, senderKey, …}`) when it
+    /// went, else why not.
+    fn send(&self, op: &OutboxOp, payload: &Value) -> Result<Value, String>;
+}
+
+/// The address of the mesh's filing (`MeshServices.file#DirectMessages`): a direct room's message that went from one
+/// app's radio to the other's with no server between, filed once by each side when IP returns.
+pub(crate) const MESH_FILE_PATH: &str = "/qapps/meshFile";
+
 /// The account's store, run for a moment and let go; false when it is not open (the account was removed).
 pub(crate) trait StoreAccess {
     fn with_store(&self, work: &mut dyn FnMut(&Store)) -> bool;
@@ -157,6 +177,8 @@ pub(crate) struct Job<'a> {
     /// No operation is taken at or after this time (a background run's bound, [`flush_bounded`]); none for the
     /// thread's passes.
     pub(crate) until: Option<i64>,
+    /// The account's mesh radio, when it has one open: a chat send that does not reach the server over IP goes by it.
+    pub(crate) mesh: Option<&'a dyn MeshSend>,
 }
 
 impl Job<'_> {
@@ -194,7 +216,18 @@ enum Outcome {
     Conflict { current: Value, payload: Option<Value> },
     /// No longer in the outbox (discarded, its echo came, its account's data deleted): nothing to change.
     Gone,
+    /// Done in part: what failed on the server (a fault, not a refusal: a lock timeout, a deadlock) is sent again after
+    /// the backoff, as `payload`, a mail state change narrowed to those threads under a request ref of its own (MD5-5).
+    Partly { payload: Value, message: Option<String> },
+    /// What failed on the server every time, [`FAULT_ROUNDS`] times: not changed, as `payload` (narrowed to those
+    /// threads), its rows put back and the reason kept for the user, Retry or Discard; it holds up nothing after it.
+    GaveUp { payload: Value, message: String },
 }
+
+/// The sends in all of a mail state change's threads that failed on the server (the first and four again) before they
+/// are taken as not changed (MD5-5):
+/// a lock timeout clears in a send or two, a thread that fails every time must not hold up the account's later changes.
+pub(crate) const FAULT_ROUNDS: u64 = 5;
 
 /// Send what is due of one account, claim by claim, until nothing is due.
 pub(crate) fn flush(job: &Job<'_>) -> Flushed {
@@ -231,14 +264,28 @@ pub(crate) fn flush(job: &Job<'_>) -> Flushed {
                     tracing::error!("Sending the operation {} panicked", op.id);
                     Outcome::NotSent(0, Some("The send failed".to_string()))
                 });
+            // not reached over IP: a chat send goes by the account's radio, and waits in the outbox all the same; one
+            // that went by it holds up none of its room's after it, which go by it too
+            let (outcome, meshed) = match outcome {
+                Outcome::NotSent(0, message) if op.kind == CHAT_SEND => by_mesh(job, &op, message),
+                other => (other, false),
+            };
             // a refused one does not hold up its target (the store's order rule); one to retry or held does
-            if let Outcome::NotSent(status, _) = &outcome {
-                if classify(*status) != Next::Fail {
-                    stopped.insert(order);
-                }
+            // and a part sent again (MD5-5) holds it up as a retry does
+            let holds = match &outcome {
+                Outcome::NotSent(status, _) => classify(*status) != Next::Fail && !meshed,
+                Outcome::Partly { .. } => true,
+                _ => false,
+            };
+            if holds {
+                stopped.insert(order);
             }
             settle(job, &op, outcome, &mut flushed);
         }
+    }
+    // a direct room's messages that came from the other person's radio, filed now the server may be reached
+    if !job.over() {
+        file_heard(job, &mut flushed);
     }
     // files of drafts and sends nothing refers to any more (a page saved one and never used it)
     with(job.store, |store| store.gc_files(FILE_GRACE));
@@ -297,6 +344,43 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
             with(job.store, |store| store.outbox_remove(&op.id).map(|_| ()))
         }
         Outcome::Gone => return,
+        Outcome::Partly { payload, message } => {
+            tracing::info!("Outbox {} ({}): done in part, the rest tried again", op.id, op.kind);
+            with(job.store, |store| {
+                store.atomic(|store| {
+                    store.outbox_set_payload(&op.id, &payload.to_string())?;
+                    store
+                        .outbox_update(
+                            &op.id,
+                            &update(OutboxState::Retry, now + backoff_ms(op.attempts), message),
+                        )
+                        .map(|_| ())
+                })
+            })
+        }
+        Outcome::GaveUp { payload, message } => {
+            tracing::info!(
+                "Outbox {} ({}): failed on the server every time, not changed",
+                op.id,
+                op.kind
+            );
+            with(job.store, |store| {
+                store.atomic(|store| {
+                    // the threads' rows as they were, read again; the undo then goes, as a conflict's does
+                    if let Err(err) = outbox::undo_mail_state(store, &payload, None) {
+                        tracing::warn!("Outbox {}: the threads' rows were not put back: {err}", op.id);
+                    }
+                    let mut kept = payload.clone();
+                    if let Some(map) = kept.as_object_mut() {
+                        map.remove("undo");
+                    }
+                    store.outbox_set_payload(&op.id, &kept.to_string())?;
+                    store
+                        .outbox_settle(&op.id, &update(OutboxState::Failed, now, Some(message)), 0, None)
+                        .map(|_| ())
+                })
+            })
+        }
         Outcome::Paused => {
             put_back(job, op);
             return;
@@ -408,6 +492,8 @@ fn sent_event(op: &OutboxOp, answer: Value) -> Value {
 fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
     let payload = payload_of(op);
     match op.kind.as_str() {
+        // went to the other person's radio with no server between: filed, not sent again (§4.7)
+        CHAT_SEND if payload["mesh"]["state"].as_str() == Some("peer") => file_sent(job, op, &payload),
         CHAT_SEND => {
             let url = payload["url"].as_str().unwrap_or("");
             if payload["hasFiles"].as_bool() == Some(true) && (job.now)() - op.created_ms > FILES_FOR_MS {
@@ -472,14 +558,238 @@ fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
             sent_outcome(&sent)
         }
         MAP_PLACE => send_place(job, op, &payload),
+        SIM_IN => send_sim_in(job, op, &payload),
+        SIM_SENT => send_sim_sent(job, &payload),
         other => Outcome::NotSent(400, Some(format!("No operation {other}"))),
+    }
+}
+
+/// A chat send that did not reach the server over IP, by mesh (plans/archive/Chat-Mesh.md §4.7): sent once, when the
+/// account has a radio and the operation has not gone by it yet, its `mesh` kept in its payload; it stays to be sent
+/// again over IP, where the server answers it as the message the radio's line posted (or, gone to the other person's
+/// radio, it is filed). The error the user sees says how it went by mesh; true with it when it went (now or before).
+fn by_mesh(job: &Job<'_>, op: &OutboxOp, message: Option<String>) -> (Outcome, bool) {
+    let mut payload = payload_of(op);
+    if let Some(said) = mesh_said(&payload) {
+        return (Outcome::NotSent(0, Some(said)), true);
+    }
+    let Some(mesh) = job.mesh else {
+        return (Outcome::NotSent(0, message), false);
+    };
+    let now = (job.now)();
+    let tried = payload["meshTry"].clone();
+    // a try that did not go waits its time, so every IP retry does not hold the radio (and the airtime) again
+    if tried["nextMs"].as_i64().is_some_and(|next| next > now) {
+        let why = tried["reason"].as_str().map(|why| format!("Not by mesh: {why}"));
+        return (Outcome::NotSent(0, why.or(message)), false);
+    }
+    // a background run's bound: a mesh send waits for its acknowledgement, which may not fit in what is left
+    if job.until.is_some_and(|until| until - now < MESH_SEND_MS) {
+        return (Outcome::NotSent(0, message), false);
+    }
+    let attempts = tried["attempts"].as_u64().unwrap_or(0) + 1;
+    payload["meshTry"] = json!({ "sentAt": tried["sentAt"].as_u64().unwrap_or_else(|| u64::try_from(now / 1000).unwrap_or(0)),
+        "attempts": attempts, "lastMs": now });
+    let sent = mesh.send(op, &payload);
+    let tried = payload["meshTry"].clone();
+    // read again and written in one hold of the store: the server's answer may have come while the send waited for
+    // its acknowledgement, and the radio's thread noted it; that note is kept, never put back to `sent`
+    let settled = with(job.store, |store| {
+        let mut payload = store
+            .outbox_get(&op.id)
+            .map_or_else(|| payload.clone(), |stored| payload_of(&stored));
+        payload["meshTry"] = tried.clone();
+        let answered = matches!(payload["mesh"]["state"].as_str(), Some("acked" | "refused"));
+        let went = match &sent {
+            Ok(went) => {
+                if answered {
+                    if let (Some(mesh), Some(went)) = (payload["mesh"].as_object_mut(), went.as_object()) {
+                        for (name, value) in went {
+                            mesh.entry(name.clone()).or_insert_with(|| value.clone());
+                        }
+                    }
+                } else {
+                    payload["mesh"] = went.clone();
+                }
+                true
+            }
+            // not acknowledged, but the server answered it all the same
+            Err(_) if answered => true,
+            Err(why) => {
+                payload["meshTry"]["nextMs"] = json!(now + mesh_backoff_ms(attempts));
+                payload["meshTry"]["reason"] = json!(why);
+                false
+            }
+        };
+        if let Err(err) = store.outbox_set_payload(&op.id, &payload.to_string()) {
+            tracing::error!("Outbox {}: its try by mesh was not kept: {err}", op.id);
+        }
+        (payload, went)
+    });
+    let Some((payload, went)) = settled else {
+        return (Outcome::NotSent(0, message), false);
+    };
+    if went {
+        tracing::info!("Outbox {}: sent by mesh ({})", op.id, payload["mesh"]["state"]);
+        (Outcome::NotSent(0, mesh_said(&payload).or(message)), true)
+    } else {
+        let why = sent.err().unwrap_or_default();
+        tracing::debug!("Outbox {}: not by mesh: {why}", op.id);
+        (Outcome::NotSent(0, Some(format!("Not by mesh: {why}"))), false)
+    }
+}
+
+/// The longest a send by mesh may take (the radio's acknowledgement), which a background run's bound must leave.
+const MESH_SEND_MS: i64 = 20_000;
+
+/// The wait after a try by mesh that did not go, by its tries: 30 seconds, 2, 10, then 30 minutes.
+fn mesh_backoff_ms(attempts: u64) -> i64 {
+    match attempts {
+        0 | 1 => 30_000,
+        2 => 120_000,
+        3 => 600_000,
+        _ => 1_800_000,
+    }
+}
+
+/// What an operation's `mesh` says of it for the user, once it went by mesh.
+fn mesh_said(payload: &Value) -> Option<String> {
+    let mesh = &payload["mesh"];
+    Some(match mesh["state"].as_str()? {
+        "sent" => "Sent by mesh: the server's radio has it".to_string(),
+        "acked" => "Sent by mesh".to_string(),
+        "peer" => format!(
+            "Sent by mesh to {}: filed when the server can be reached",
+            mesh["peerName"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or("the other person")
+        ),
+        "refused" => format!(
+            "Not taken by mesh ({}): waits for the connection",
+            mesh["reason"].as_str().unwrap_or("refused")
+        ),
+        _ => return None,
+    })
+}
+
+/// The `messagesJson` item of a direct room's message to file.
+fn filing(
+    chat_room_id: &str,
+    sender_key: &str,
+    sent_at: i64,
+    text: &str,
+    client_ref: Option<&str>,
+    reference: Option<&str>,
+) -> Value {
+    json!({ "chatRoomId": chat_room_id, "senderKey": sender_key, "senderStamp": sent_at, "text": text,
+        "clientRef": client_ref, "reference": reference })
+}
+
+/// A chat send's text as it went by mesh: one line.
+fn mesh_text(payload: &Value) -> String {
+    payload["text"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A chat send that went to the other person's radio, filed into its room by its sender (verified there, §4.7): done
+/// when filed, or filed before (by the other side, or posted by the server's radio); not sent with the server's
+/// reason otherwise.
+fn file_sent(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
+    let mesh = &payload["mesh"];
+    let item = filing(
+        payload["chatRoomId"].as_str().unwrap_or_default(),
+        mesh["senderKey"].as_str().unwrap_or_default(),
+        mesh["sentAt"].as_i64().unwrap_or(0),
+        &mesh_text(payload),
+        Some(&op.id),
+        mesh["ref"].as_str(),
+    );
+    let sent = post_form(
+        job,
+        MESH_FILE_PATH,
+        &[("messagesJson".to_string(), Value::Array(vec![item]).to_string())],
+    );
+    if !is_ok(&sent) {
+        return not_sent(&sent);
+    }
+    let json = sent.json();
+    let result = &json["resultList"][0];
+    match result["outcome"].as_str() {
+        Some("filed" | "duplicate" | "confirmed") => Outcome::Done(Some(json!({ "eventSeq": result["eventSeq"],
+            "filed": result["outcome"] }))),
+        _ => Outcome::NotSent(
+            400,
+            Some(format!(
+                "Not filed: {}",
+                result["reasonCode"].as_str().unwrap_or("refused")
+            )),
+        ),
+    }
+}
+
+/// The most messages filed in one request (the service's limit).
+const MESH_FILE_MAX: usize = 50;
+
+/// The direct rooms' messages that came from the other person's radio, filed into their rooms (§4.7: by the receiver,
+/// unverified until their sender files them too); each filed, filed before or refused goes from the store, a refusal
+/// logged. Nothing when the server cannot be reached.
+fn file_heard(job: &Job<'_>, flushed: &mut Flushed) {
+    let heard = with(job.store, Store::mesh_unfiled).unwrap_or_default();
+    for chunk in heard.chunks(MESH_FILE_MAX) {
+        let items: Vec<Value> = chunk
+            .iter()
+            .map(|message| {
+                filing(
+                    &message.chat_room_id,
+                    &message.sender_key,
+                    message.sent_at,
+                    &message.text,
+                    None,
+                    message.reference.as_deref(),
+                )
+            })
+            .collect();
+        let sent = post_form(
+            job,
+            MESH_FILE_PATH,
+            &[("messagesJson".to_string(), Value::Array(items).to_string())],
+        );
+        if !is_ok(&sent) {
+            if sent.status() != 0 {
+                tracing::warn!("The mesh's messages were not filed ({})", sent.status());
+            }
+            return;
+        }
+        let json = sent.json();
+        for (index, message) in chunk.iter().enumerate() {
+            let result = &json["resultList"][index];
+            match result["outcome"].as_str() {
+                Some("filed" | "duplicate" | "confirmed") => {}
+                Some(_) => tracing::warn!(
+                    "A mesh message of room {} was not filed: {}",
+                    message.chat_room_id,
+                    result["reasonCode"].as_str().unwrap_or("refused")
+                ),
+                // not answered for: kept, to file again
+                None => continue,
+            }
+            if let Some(Err(err)) = with(job.store, |store| store.mesh_remove(message.id)) {
+                tracing::warn!("A filed mesh message was not removed: {err}");
+            }
+            flushed.changed = true;
+        }
     }
 }
 
 /// Maps' save of a place (`store#Place`), once by its `clientRef` (plans/archive/Maps-Offline.md §2.5): done when it was
 /// applied (or a duplicate of one that was), not sent with the server's reason when it was refused. A 403 with the
 /// server's JSON (the user may not use Maps) fails with its reason rather than waiting for a sign-in, so it holds up no
-/// later place; a 403 without one (a key the server no longer takes) is held as any other.
+/// later place; a 403 without one (a proxy's) is held as any other.
 fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
     if !job.server.place_queue() {
         return Outcome::NotSent(400, Some("A place saved offline needs a newer server".to_string()));
@@ -516,6 +826,108 @@ fn send_place(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .or_else(|| errors_of(&json))
             .or_else(|| Some("The place was not saved".to_string())),
     )
+}
+
+/// The phone's texts of one SIM thread (plans/archive/Comms-Messaging2.md §2): `installId`, `items` (their JSON), `importDone`
+/// when the import ends with them, and each of the operation's files as `file0` on, in their order (an item names its
+/// files by those indexes). Done when the server answered: it keeps each message once by its ids, and answers each item
+/// (one it does not take is `rejected` in its `outcomeList`, logged here; the rest are taken), so a repeat adds nothing.
+/// The sync turned off there answers `syncOff`. Only a post malformed as a whole is a 400, which fails it.
+fn send_sim_in(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
+    if !job.server.sim_queue() {
+        return Outcome::NotSent(400, Some("This server does not keep the phone's texts".to_string()));
+    }
+    let items = payload["items"].to_string();
+    let mut fields: Vec<(String, String)> = vec![
+        (
+            "installId".to_string(),
+            payload["installId"].as_str().unwrap_or("").to_string(),
+        ),
+        ("items".to_string(), items),
+    ];
+    if payload["importDone"].as_bool() == Some(true) {
+        fields.push(("importDone".to_string(), "true".to_string()));
+    }
+    let entries: Vec<&Value> = payload["files"].as_array().into_iter().flatten().collect();
+    let sent = if entries.is_empty() {
+        post_form(job, SIM_IN_PATH, &fields)
+    } else {
+        let mut parts = Vec::with_capacity(entries.len());
+        for (at, entry) in entries.iter().enumerate() {
+            let file = entry["file"].as_str().unwrap_or("");
+            let Some(bytes) = with(job.store, |store| store.read_file(file)).flatten() else {
+                return Outcome::NotSent(400, Some(format!("The file {} is no longer kept", entry["name"])));
+            };
+            parts.push((
+                format!("file{at}"),
+                entry["name"].as_str().unwrap_or(file).to_string(),
+                entry["contentType"]
+                    .as_str()
+                    .unwrap_or("application/octet-stream")
+                    .to_string(),
+                bytes,
+            ));
+        }
+        if !still_sending(job, op) {
+            return Outcome::Gone;
+        }
+        let named: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let files: Vec<FilePart<'_>> = parts
+            .iter()
+            .map(|(part, name, content_type, bytes)| FilePart {
+                part,
+                name,
+                content_type,
+                bytes,
+            })
+            .collect();
+        let (form_type, body) = multipart_files(&named, &files);
+        job.transport.post(SIM_IN_PATH, &form_type, body)
+    };
+    if is_ok(&sent) {
+        // done, whatever it took: an item the server rejected (by a rule the host's check missed) is logged, and sending
+        // it again would change nothing
+        let answer = sent.json();
+        for outcome in answer["outcomeList"].as_array().into_iter().flatten() {
+            if outcome["outcome"] == "rejected" {
+                tracing::warn!(
+                    "Outbox {}: the server rejected SIM text {} ({})",
+                    op.id,
+                    outcome["externalEventId"],
+                    outcome["reasonCode"]
+                );
+            }
+        }
+        Outcome::Done(Some(answer))
+    } else {
+        not_sent(&sent)
+    }
+}
+
+/// The phone's answer for a delivery of the server's (plans/archive/Comms-Messaging2.md §2): sent, failed, uncertain or
+/// delivered, with the provider row's id and Android's code. Done when the server answered.
+fn send_sim_sent(job: &Job<'_>, payload: &Value) -> Outcome {
+    if !job.server.sim_queue() {
+        return Outcome::NotSent(400, Some("This server does not keep the phone's texts".to_string()));
+    }
+    let mut params: Vec<(String, String)> = ["installId", "chatBridgeDeliveryId", "status"]
+        .iter()
+        .map(|name| ((*name).to_string(), text_of(&payload[*name]).unwrap_or_default()))
+        .collect();
+    for name in ["externalEventId", "errorCode"] {
+        if let Some(value) = text_of(&payload[name]) {
+            params.push((name.to_string(), value));
+        }
+    }
+    let sent = post_form(job, SIM_SENT_PATH, &params);
+    if is_ok(&sent) {
+        Outcome::Done(Some(sent.json()))
+    } else {
+        not_sent(&sent)
+    }
 }
 
 /// A mail state change: its threads with their `seen` (MD5), the request once by its ref; the threads the server
@@ -556,17 +968,22 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
         .filter(|entry| entry["reason"].as_str() == Some("conflict"))
         .cloned()
         .collect();
-    if failed.len() > conflicts.len() {
+    // a target that failed on the server rather than was refused (a lock timeout, a deadlock) is not lost (MD5-5)
+    let faults: Vec<Value> = failed
+        .iter()
+        .filter(|entry| entry["fault"].as_bool() == Some(true))
+        .cloned()
+        .collect();
+    if failed.len() > conflicts.len() + faults.len() {
         tracing::warn!(
             "Outbox {}: some threads were not changed: {}",
             op.id,
             json["failedList"]
         );
     }
-    if conflicts.is_empty() {
+    if conflicts.is_empty() && faults.is_empty() {
         return Outcome::Done(None);
     }
-    // the operation keeps the threads that conflict, for the user to see, retry or discard
     let key_of = |target: &Value| {
         let id = target["emailMessageId"]
             .as_str()
@@ -575,20 +992,90 @@ fn send_state(job: &Job<'_>, op: &OutboxOp, payload: &Value) -> Outcome {
             .unwrap_or("");
         format!("{}:{id}", target["store"].as_str().unwrap_or("email"))
     };
-    let mut narrowed = payload.clone();
-    let kept: Vec<Value> = payload["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|target| {
-            let key = key_of(target);
-            conflicts
-                .iter()
-                .any(|entry| entry["key"].as_str() == Some(key.as_str()))
-        })
-        .cloned()
-        .collect();
-    narrowed["targets"] = Value::Array(kept);
+    // the payload narrowed to the threads of `entries`, its undo rows to theirs (the others are the server's now)
+    let narrowed_to = |entries: &[Value]| {
+        let keys: Vec<String> = payload["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(key_of)
+            .filter(|key| entries.iter().any(|entry| entry["key"].as_str() == Some(key.as_str())))
+            .collect();
+        let mut narrowed = payload.clone();
+        let kept: Vec<Value> = payload["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| keys.contains(&key_of(target)))
+            .cloned()
+            .collect();
+        // the undo rows of the kept targets, by the targets' own row keys
+        let rows: Vec<String> = kept.iter().filter_map(outbox::target_key).collect();
+        narrowed["targets"] = Value::Array(kept);
+        if payload["undo"].is_array() {
+            let undo: Vec<Value> = payload["undo"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| {
+                    row["threadId"]
+                        .as_str()
+                        .is_some_and(|id| rows.iter().any(|key| key == id))
+                })
+                .cloned()
+                .collect();
+            narrowed["undo"] = Value::Array(undo);
+        }
+        narrowed
+    };
+    if !faults.is_empty() {
+        let message = faults
+            .iter()
+            .filter_map(|entry| entry["message"].as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let rounds = payload["faultRounds"].as_u64().unwrap_or(0) + 1;
+        if rounds >= FAULT_ROUNDS {
+            // failed every time: not changed, and the threads that conflict shown with them
+            if !conflicts.is_empty() {
+                let mut both: Vec<Value> = faults.clone();
+                both.extend(conflicts.iter().cloned());
+                return Outcome::Conflict {
+                    current: json!({ "conflicts": conflicts, "failed": faults }),
+                    payload: Some(narrowed_to(&both)),
+                };
+            }
+            let narrowed = narrowed_to(&faults);
+            if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
+                return Outcome::NotSent(400, Some(format!("Not made: {message}")));
+            }
+            return Outcome::GaveUp {
+                payload: narrowed,
+                message: format!("Could not be changed: {message}"),
+            };
+        }
+        // the threads that failed, with those that conflict (they come back as a conflict once the rest went), sent again
+        // under a new request ref: the request's own ref answers what it answered the first time
+        let mut again: Vec<Value> = faults.clone();
+        again.extend(conflicts.iter().cloned());
+        let mut narrowed = narrowed_to(&again);
+        if narrowed["targets"].as_array().is_none_or(Vec::is_empty) {
+            // no thread of the operation is named: nothing of it to send again, so it is not made: its rows are put back,
+            // as for a refusal
+            return Outcome::NotSent(400, Some(format!("Not made: {message}")));
+        }
+        let Ok(reference) = crate::store::new_client_ref() else {
+            return Outcome::NotSent(0, Some("No random source for a request ref".to_string()));
+        };
+        narrowed["requestRef"] = json!(reference);
+        narrowed["faultRounds"] = json!(rounds);
+        return Outcome::Partly {
+            payload: narrowed,
+            message: (!message.is_empty()).then_some(message),
+        };
+    }
+    // the operation keeps the threads that conflict, for the user to see, retry or discard
+    let narrowed = narrowed_to(&conflicts);
     Outcome::Conflict {
         current: json!({ "conflicts": conflicts }),
         payload: Some(narrowed),
@@ -951,21 +1438,32 @@ fn is_ok(sent: &Sent) -> bool {
 
 /// An answer that is not a success, with the server's message.
 fn not_sent(sent: &Sent) -> Outcome {
-    Outcome::NotSent(sent.status(), errors_of(&sent.json()))
+    let errors = errors_of(&sent.json());
+    // a 403 the application answered with its reason is a permission refusal, permanent: not sent, shown, holding up
+    // nothing (MD5-5); a 403 with no reason (a proxy's, not the application's) is held for a sign-in, as a 401 is (a key
+    // the server no longer takes, a request with no user); a device refused for now is a 503, tried again
+    if sent.status() == 403 {
+        if let Some(why) = errors {
+            return Outcome::NotSent(400, Some(format!("Not sent: not allowed: {why}")));
+        }
+    }
+    Outcome::NotSent(sent.status(), errors)
 }
 
 /// The server's message in an answer's JSON (`errors`, text or a list), if any.
 fn errors_of(json: &Value) -> Option<String> {
-    match &json["errors"] {
-        Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
-        Value::Array(list) if !list.is_empty() => Some(
-            list.iter()
-                .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => None,
-    }
+    // as WebrootChat.js reads it: the text, or a list's texts joined, trimmed; none when that is empty
+    let text = match &json["errors"] {
+        Value::String(text) => text.clone(),
+        Value::Array(list) => list
+            .iter()
+            .map(|item| item.as_str().map_or_else(|| item.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// `POST` a form to `path`.
@@ -999,36 +1497,63 @@ pub(crate) fn multipart_part(
     content_type: &str,
     bytes: &[u8],
 ) -> (String, Vec<u8>) {
+    multipart_files(
+        fields,
+        &[FilePart {
+            part,
+            name,
+            content_type,
+            bytes,
+        }],
+    )
+}
+
+/// A file of a `multipart/form-data` body: its part's name, the file's name and type, and its bytes.
+pub(crate) struct FilePart<'a> {
+    pub(crate) part: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) content_type: &'a str,
+    pub(crate) bytes: &'a [u8],
+}
+
+/// A `multipart/form-data` body of `fields` and then `files`: its content type (with the boundary) and bytes.
+pub(crate) fn multipart_files(fields: &[(&str, &str)], files: &[FilePart<'_>]) -> (String, Vec<u8>) {
     let boundary = format!(
         "----moqui{}",
         crate::store::new_client_ref().unwrap_or_else(|_| "outbox0boundary".to_string())
     );
-    // a quote or line break in the name would end its header
-    let file_name: String = name
-        .chars()
-        .map(|c| {
-            if c == '"' || c == '\\' || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let content_type: String = content_type.chars().filter(|c| !c.is_control()).collect();
-    let mut body = Vec::with_capacity(bytes.len() + 512);
+    let size: usize = files.iter().map(|file| file.bytes.len() + 256).sum();
+    let mut body = Vec::with_capacity(size + 512);
     for (field, value) in fields {
         body.extend_from_slice(
             format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n").as_bytes(),
         );
     }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{part}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    for file in files {
+        // a quote or line break in the name would end its header
+        let file_name: String = file
+            .name
+            .chars()
+            .map(|c| {
+                if c == '"' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let content_type: String = file.content_type.chars().filter(|c| !c.is_control()).collect();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n",
+                file.part
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(file.bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
@@ -1141,6 +1666,7 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             client,
             id: &account.id,
         };
+        let mesh = crate::mesh::sender(client, &account.id);
         let job = Job {
             transport: &transport,
             store: &store,
@@ -1149,6 +1675,7 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             claimed: &|| host.notify_pages(&account.id, &json!({ "kind": "changed" })),
             server: client.server_sync_of(&account.id),
             until,
+            mesh: mesh.as_deref(),
         };
         let flushed = flush(&job);
         if flushed.changed {
@@ -1183,7 +1710,7 @@ impl StoreAccess for AccountStore<'_> {
 }
 
 /// The account's server through the proxy, with its key, as the pages' requests go.
-struct ProxyTransport<'a> {
+pub(crate) struct ProxyTransport<'a> {
     host: &'a dyn ClientHost,
     client: &'a Client,
     account: &'a Account,
@@ -1195,7 +1722,19 @@ struct ProxyTransport<'a> {
 /// How long a request of a bounded pass may run past the bound.
 const BOUND_GRACE: Duration = Duration::from_secs(30);
 
-impl ProxyTransport<'_> {
+impl<'a> ProxyTransport<'a> {
+    /// The server of `account`, reached with its `key`, for a request of the host's own (the mesh radio's link).
+    #[cfg(feature = "mesh")]
+    pub(crate) fn new(host: &'a dyn ClientHost, client: &'a Client, account: &'a Account, key: &'a str) -> Self {
+        ProxyTransport {
+            host,
+            client,
+            account,
+            key,
+            until: None,
+        }
+    }
+
     /// The timeout of a request now: none (the proxy's) for the thread's passes.
     fn timeout(&self) -> Option<Duration> {
         let left = u64::try_from(self.until? - now_ms()).unwrap_or(0);

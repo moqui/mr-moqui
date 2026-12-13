@@ -110,6 +110,89 @@ test("the restart banner follows a rebuild and offers Rebuild only where it can 
     assert.equal(pure.rebuildNote({ needed: false }), "");
 });
 
+// The Overview's map (Overview.qvue, plans/Dev-HEMP.md 6): its fixed places hold together, and the check finds a map
+// that does not.
+test("the Overview's map: no card overlaps another, every arrow runs between cards, the legend names every role", () => {
+    const map = pure.hempMap;
+    assert.deepEqual(pure.hempMapProblems(map), []);
+    // every artifact of the diagram has its card, each group its box, and the book's dashed arrows are dashed
+    assert.equal(map.cards.length, 23);
+    assert.deepEqual(map.groups.map((group) => group.title),
+        ["Requirements", "Design", "Implementation", "Business Implementation", "Test Definition"]);
+    const dashed = map.arrows.filter((arrow) => arrow.dashed).map((arrow) => arrow.from + " > " + arrow.to);
+    assert.ok(dashed.includes("Gap Description > and") && dashed.includes("Screen Outline > Screen Flow Diagram"));
+    assert.ok(!dashed.includes("Process Story > and"));
+    assert.equal(pure.hempArrowPath({ points: [[0, 0], [10, 0], [10, 5]] }), "M0 0 L10 0 L10 5");
+    assert.equal(pure.hempJoinPath({ x: 0, y: 0, width: 72, height: 80 }), "M0 0 L32 0 A40 40 0 0 1 32 80 L0 80 Z");
+    // a card moved onto another, an arrow off its card, a role the legend lacks
+    const broken = JSON.parse(JSON.stringify(map));
+    broken.cards[1].x = broken.cards[3].x;
+    broken.cards[1].y = broken.cards[3].y;
+    broken.arrows[1].points[1] = [514, 280];
+    broken.roles = broken.roles.filter((role) => role.key !== "SD");
+    const problems = pure.hempMapProblems(broken);
+    assert.ok(problems.includes("Business Case and Process Story overlap"), problems.join("; "));
+    assert.ok(problems.includes("Requirement Statement to Process Story does not end on Process Story"), problems.join("; "));
+    assert.ok(problems.includes("the legend does not name Screen's role SD"), problems.join("; "));
+    // the counts join the cards by name; a card with no screen opens its book section
+    const cards = pure.hempCards(map, [
+        { name: "Process Story", url: "", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
+            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition" },
+        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" },
+        { name: "Graphic Design", dimmed: true, bookUrl: "/qapps/dev/Book/User-Interface-Design.md#graphic-design" }
+    ]);
+    const story = cards.find((card) => card.name === "Process Story");
+    assert.equal(story.url, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
+    assert.equal(story.roleName, "Business Analyst");
+    assert.equal(story.countText, "2 stories, 11 activities");
+    assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
+    assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
+});
+
+// The Overview's views (Overview.qvue, plans/Dev-HEMP.md 6): Relationships follows the book's arrows one hop, through
+// the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only Relationships a
+// focus.
+test("the Overview's views: one hop of the diagram, a measure a phase, and their urls", () => {
+    const arrows = pure.hempMap.arrows;
+    // the Screen Outline's two inputs reach it together, the Gap Description's arrow dashed
+    assert.deepEqual(pure.hempConnections(arrows, "Screen Outline", true), [
+        { name: "Process Story", dashed: false, joint: true, partners: ["Gap Description"] },
+        { name: "Gap Description", dashed: true, joint: true, partners: ["Process Story"] }
+    ]);
+    const outputs = pure.hempConnections(arrows, "Process Story", false);
+    assert.ok(outputs.some((edge) => edge.name === "Screen Outline" && edge.joint &&
+        edge.partners.join() === "Gap Description"), JSON.stringify(outputs));
+    assert.ok(outputs.some((edge) => !edge.joint && edge.partners.length === 0), JSON.stringify(outputs));
+    assert.deepEqual(pure.hempConnections(arrows, "Deployment and Migration Plan", false), []);
+    // a fraction only for a measure of progress with a positive total; a missing count is not a zero
+    const measures = pure.hempMeasures([
+        { name: "Screen Outline", count: 4, coverage: 0, coverageOf: 0 }, { name: "Screen", count: 2 },
+        { name: "Gap Description", coverage: 0, coverageOf: 11 }
+    ]);
+    assert.deepEqual(measures.map((row) => row.phase),
+        ["Requirements", "ExistingSystem", "UiDesign", "TechnicalDesign", "Implementation", "Review"]);
+    assert.equal(measures.find((row) => row.name === "Screen").fraction, 0.5);
+    assert.equal(measures.find((row) => row.name === "Screen Outline").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").fraction, null);
+    assert.equal(measures.find((row) => row.name === "Gap Description").value, 0);
+    assert.equal(measures.find((row) => row.name === "Data Mapping").value, undefined);
+    // the urls: the default view and a focus outside Relationships are left off, and names are encoded
+    const base = "/qapps/dev/Overview";
+    assert.equal(pure.overviewUrl(base), base);
+    assert.equal(pure.overviewUrl(base, { view: "phases", focus: "Screen" }), base);
+    assert.equal(pure.overviewUrl(base, { component: "my-site", view: "coverage", focus: "Screen" }),
+        base + "?component=my-site&view=coverage");
+    assert.equal(pure.overviewUrl(base, { component: "my-site", view: "relationships", focus: "Service & API" }),
+        base + "?component=my-site&view=relationships&focus=Service+%26+API");
+    assert.equal(pure.withComponent("/qapps/dev/Boards", "my site"), "/qapps/dev/Boards?component=my%20site");
+    assert.equal(pure.withComponent("/qapps/dev/Review/TestScenarios?at=specs", "x"),
+        "/qapps/dev/Review/TestScenarios?at=specs&component=x");
+    assert.equal(pure.withComponent("/qapps/dev/Boards", ""), "/qapps/dev/Boards");
+    // a phase's roles are badged from the legend's, and the QA Technician's, which the legend does not draw
+    assert.deepEqual(pure.hempRoles.map((role) => role.key), ["BA", "UI", "SA", "SD", "EU", "QA"]);
+    assert.ok(!pure.hempMap.roles.some((role) => role.key === "QA"));
+});
+
 test("a selection follows to its element in the outline an edit answers", () => {
     const before = { name: "widgets", path: [], children: [{ name: "container-dialog", path: [0], attrs: [["button-text", "New item"]] }] };
     const after = { name: "widgets", path: [], children: [{ name: "container-dialog", path: [0], attrs: [["button-text", "Add item"]] }] };
@@ -128,8 +211,12 @@ test("an outline is walked and read by path", () => {
     const seen = [];
     pure.walkOutline(outline, (node, depth) => seen.push(node.name + depth));
     assert.deepEqual(seen, ["entities0", "entity1", "field2"]);
-    assert.equal(pure.workspaceBase("/qapps/dev/Entities/Edit"), "/qapps/dev/Workspace");
+    assert.equal(pure.workspaceBase("/qapps/dev/TechnicalDesign/DataModel/Edit"), "/qapps/dev/Workspace");
     assert.equal(pure.workspaceBase("/qapps/dev/Workspace"), "/qapps/dev/Workspace");
+    // the guided tools' view by their path under the menu
+    assert.equal(pure.guidedView("/qapps/dev/TechnicalDesign/DataModel/Edit"), "entity");
+    assert.equal(pure.guidedView("/qapps/dev/Implementation/Services/Edit"), "service");
+    assert.equal(pure.guidedView("/qapps/dev/Implementation/Screens/Design"), "screen");
 });
 
 test("a shared server's editors of a file, and a notification's payload", () => {
@@ -348,6 +435,23 @@ test("the Workspace closes the app drawer for its stay, and puts it back unless 
     moqui.devAide.closeAppDrawer(null)();
 });
 
+test("Publish offers each activity checked, with why, and names the files that gave none", () => {
+    const choices = pure.publishChoices({
+        activities: [{ reference: "my-site:story/FulfilOrder#a7k2", sentence: "Packer packs it.", whyText: "screen/Pack.xml:6 → form:x#PackForm" }],
+        unmatched: ["a.xml", "b.xml", "c.xml", "d.xml", "e.xml", "f.xml"],
+        truncated: true,
+    });
+    assert.deepEqual(choices.model, ["my-site:story/FulfilOrder#a7k2"]);
+    assert.equal(choices.items[0].label, "my-site:story/FulfilOrder#a7k2 · Packer packs it. (screen/Pack.xml:6 → form:x#PackForm)");
+    assert.ok(choices.message.includes("No activity for 6 files: a.xml, b.xml, c.xml, d.xml, e.xml and 1 more."), choices.message);
+    assert.ok(choices.message.includes("not every file"), choices.message);
+    assert.deepEqual(pure.publishChoices({}).items, []);
+    // an offer that failed lets Publish go on with none, and says why
+    const failed = pure.publishChoices({ error: "no index" });
+    assert.deepEqual(failed.model, []);
+    assert.ok(failed.message.startsWith("The activities could not be offered (no index)"), failed.message);
+});
+
 test("a commit names an issue by its number, else its key; Amend drops only that trailer", () => {
     assert.equal(pure.trailerOf("#12"), "Fixes #12");
     assert.equal(pure.trailerOf("PROJ-12"), "Task: PROJ-12");
@@ -413,6 +517,59 @@ test("Replace sends the chosen matches with each file's hash, and refuses a file
     assert.ok(request.refused[0].reason.includes("unsaved"));
     assert.deepEqual(pure.replaceRequest(null, tabs, "r"), { files: [], refused: [], count: 0 });
     assert.deepEqual(pure.openBuffers(tabs, "r").map((open) => open.rootId + ":" + open.path), ["r:a.xml", "r:d.xml", "other:a.xml", "r:b.xml"]);
+});
+
+test("a pull's broken HEMP links are worded as a save's problems, in the root where they are, and Show lists them", () => {
+    // the pull was of the upstream root /w/up; a link in the site's root /w/site (a nested root's longer path wins over /w)
+    const roots = [{ id: "all", path: "/w/" }, { id: "up", path: "/w/up" }, { id: "site", path: "/w/site" }];
+    const items = pure.brokenHempLinks([
+        { path: "/w/site/hemp/outline/Pack.xml", line: 7, refType: "hemp-implements", toName: "service:my.Pack.pack#Shipment",
+            target: "service:my.Pack.pack#Shipment", movedTo: ["service:my.Pack.pack#Box"] },
+        { path: "/elsewhere/Pack.xml", line: 3, refType: "hemp-tag", toName: "site:outline/Pack", target: "outline:site:outline/Pack" },
+        { path: "/w/up/screen/A.xml", line: 2, refType: "hemp-tag", toName: "up:outline/A", target: "outline:up:outline/A" }], roots);
+    assert.equal(items[0].label, "the link names service:my.Pack.pack#Shipment, which the pull removed or renamed (my.Pack.pack#Shipment); moved to service:my.Pack.pack#Box?");
+    assert.deepEqual([items[0].rootId, items[0].relativePath, items[0].name], ["site", "hemp/outline/Pack.xml", "hemp/outline/Pack.xml:7"]);
+    assert.equal(items[0].caption, "hemp-implements · hemp/outline/Pack.xml:7");
+    assert.equal(items[1].label, "the tag names site:outline/Pack, which the pull removed or renamed (site:outline/Pack)");
+    assert.deepEqual([items[1].rootId, items[1].relativePath, items[1].name], ["", "", "/elsewhere/Pack.xml:3"]);
+    assert.deepEqual([items[2].rootId, items[2].relativePath], ["up", "screen/A.xml"]);
+    assert.deepEqual(pure.brokenHempLinks(null, roots), []);
+    // the warning stays until closed, with the first three and Show, which opens the first in its own root (here not the
+    // current one) and lists them all, each item keeping its root
+    const methods = moqui.devAide.components["m-dev-workspace"].methods, notes = [], opened = [];
+    const vm = { rootId: "up", refs: {}, $q: { notify: (note) => notes.push(note) }, openArtifact: (item) => opened.push(item.rootId + ":" + item.relativePath + ":" + item.line) };
+    vm.showBrokenHempLinks = methods.showBrokenHempLinks;
+    const four = items.concat(items[0]);
+    methods.notifyBrokenHempLinks.call(vm, 4, four);
+    assert.equal(notes[0].message, "HEMP links broken: 4");
+    assert.equal(notes[0].timeout, 0);
+    assert.ok(notes[0].caption.endsWith(" · and 1 more"), notes[0].caption);
+    notes[0].actions[0].handler();
+    assert.deepEqual(opened, ["site:hemp/outline/Pack.xml:7"]);
+    assert.equal(vm.refs.title, "HEMP links the pull broke");
+    assert.deepEqual(vm.refs.items.map((item) => item.rootId), ["site", "", "up", "site"]);
+});
+
+test("a save's problems about another file stay beside the editor's check and open that file at its line", async () => {
+    // the save of story/Order.xml broke a link in requirements.xml (H32); its own problem the check finds again
+    const roots = [{ id: "site", path: "/w/site" }, { id: "up", path: "/w/up" }];
+    const own = { path: "/w/site/hemp/story/Order.xml", line: 2, severity: "warning", message: "no actor" };
+    const other = { path: "/w/site/hemp/requirements.xml", line: 3, severity: "warning", message: "the link names story/Order#a1" };
+    const elsewhere = { path: "/w/up/screen/A.xml", line: 9, severity: "warning", message: "the tag names site:outline/B" };
+    const kept = pure.otherFileProblems([own, other, elsewhere, { line: 1, message: "no path" }], roots, "site", "hemp/story/Order.xml");
+    assert.deepEqual(kept, [other, elsewhere]);
+    assert.deepEqual(pure.problemPlace(other, roots, "site", "hemp/story/Order.xml"),
+        { file: "hemp/requirements.xml", rootId: "site", relativePath: "hemp/requirements.xml", line: 3, name: "hemp/requirements.xml:3" });
+    assert.deepEqual(pure.problemPlace(own, roots, "site", "hemp/story/Order.xml"),
+        { file: "", rootId: "site", relativePath: "hemp/story/Order.xml", line: 2, name: "hemp/story/Order.xml:2" });
+    assert.equal(pure.problemPlace(elsewhere, roots, "site", "hemp/story/Order.xml").rootId, "up");
+    // the editor's check of the buffer answers its own problems; the save's others stay until the next save
+    const methods = moqui.devAide.components["m-dev-workspace"].methods;
+    const tab = { path: "hemp/story/Order.xml", text: "<process-story/>", saveProblems: kept, problems: [own, other, elsewhere] };
+    const vm = { rootId: "site", typeCheck: false, post: () => Promise.resolve({ problems: [own] }) };
+    const answered = await methods.lintOf.call(vm, tab)(tab.text);
+    assert.deepEqual(answered, [own], "the editor marks only the buffer's own");
+    assert.deepEqual(tab.problems, [own, other, elsewhere]);
 });
 
 test("a .qvue saves after its XML screen, and a companion's draft is not its file's tab's", () => {

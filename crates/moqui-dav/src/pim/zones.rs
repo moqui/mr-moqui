@@ -274,7 +274,7 @@ impl Observance {
         let start = match rrule::parse_date_value(value("DTSTART")?)? {
             Until::Local(local) => local,
             Until::Date(date) => date.to_datetime(jiff::civil::Time::midnight()),
-            Until::Utc(at) => at.to_zoned(TimeZone::UTC).datetime(),
+            Until::Utc(at) => at.to_zoned_datetime(TimeZone::UTC).datetime(),
         };
         Some(Observance {
             daylight,
@@ -349,7 +349,11 @@ fn posix_rule(observances: &[Observance]) -> Option<String> {
 /// The IANA zone with the same offsets as `zone` over two years from `year`, preferring one whose city is named in
 /// `tzid` (Outlook's "(UTC+01:00) Amsterdam, Berlin, Bern, Rome").
 fn matching_iana(zone: &TimeZone, tzid: &str, year: i16) -> Option<(String, TimeZone)> {
-    let start = Date::new(year, 1, 1).ok()?.to_zoned(TimeZone::UTC).ok()?.timestamp();
+    let start = Date::new(year, 1, 1)
+        .ok()?
+        .to_zoned_datetime(TimeZone::UTC)
+        .ok()?
+        .timestamp();
     let samples: Vec<Timestamp> = (0..105)
         .filter_map(|week| start.checked_add((week * 7 * 24).hours()).ok())
         .collect();
@@ -439,11 +443,11 @@ pub(crate) fn vtimezone(name: &str, zone: &TimeZone, from_year: i16, to_year: i1
     let mut lines = vec!["BEGIN:VTIMEZONE".to_string(), format!("TZID:{name}")];
     let begin = Date::new(from_year, 1, 1)
         .ok()
-        .and_then(|date| date.to_zoned(TimeZone::UTC).ok())
+        .and_then(|date| date.to_zoned_datetime(TimeZone::UTC).ok())
         .map(|zoned| zoned.timestamp());
     let end = Date::new(to_year.saturating_add(1), 12, 31)
         .ok()
-        .and_then(|date| date.to_zoned(TimeZone::UTC).ok())
+        .and_then(|date| date.to_zoned_datetime(TimeZone::UTC).ok())
         .map(|zoned| zoned.timestamp());
     struct Onset {
         daylight: bool,
@@ -464,7 +468,7 @@ pub(crate) fn vtimezone(name: &str, zone: &TimeZone, from_year: i16, to_year: i1
                 daylight: transition.dst().is_dst(),
                 from,
                 to: transition.offset(),
-                local: at.to_zoned(TimeZone::fixed(from)).datetime(),
+                local: at.to_zoned_datetime(TimeZone::fixed(from)).datetime(),
                 name: transition.abbreviation().to_string(),
             });
         }

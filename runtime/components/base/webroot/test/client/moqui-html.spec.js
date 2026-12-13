@@ -216,6 +216,33 @@ feature("inline remote options set the natural width and resize after a dependen
     },
 })
 
+// A remote of a transition declared method="get" answered 405 to the POST the html client always sent: the renderer marks it
+// data-method="get" (ScreenHtml.js remote) and the options, a default and a display's text are then asked with GET, the
+// parameters in the query; any other remote is posted as before.
+feature("remote options of a GET-only transition are asked with GET and the others posted", {
+    expect() {
+        const page = browser.newPage()
+        page.setContent(`<!doctype html><html data-theme="light">
+            <form><select id="facility" name="facility" data-ts="remote" data-url="/apps/mfg/getFacilities" data-method="get" data-params='{"ownerPartyId":"ORG A"}'><option>A</option></select>
+            <select id="status" name="status" data-ts="remote" data-url="/apps/mfg/getStatuses" data-params='{"statusTypeId":"WE"}'><option>A</option></select>
+            <input id="due" name="due" data-default data-url="/apps/mfg/getDue" data-method="get"></form>
+            <script>
+            window.asked = [];
+            window.fetch = (url, options) => { asked.push({ url: String(url), method: options.method || "GET", body: options.body || null });
+                return Promise.resolve({ ok: true, headers: new Headers(), text: () => Promise.resolve('[{"value":"F1","label":"Main"}]') }); };
+            </script>
+            <script src="/libs/tom-select/tom-select.complete.min.js"></script>
+            <script src="/js/moqui-html.js"></script>`)
+        page.waitFor(() => window.asked && asked.length >= 3)
+        const asked = page.evaluate(() => asked.slice().sort((a, b) => a.url.localeCompare(b.url)))
+        assert.deepEqual(asked.map((item) => [item.method, item.url, item.body === null]), [
+            ["GET", "/apps/mfg/getDue", true],
+            ["GET", "/apps/mfg/getFacilities?ownerPartyId=ORG%20A&term=", true],
+            ["POST", "/apps/mfg/getStatuses", false]])
+        asked[2].body.includes("statusTypeId=WE")
+    },
+})
+
 // From TablePopup.spec.js, merged here to share a spec run.
 // Menus and drop-downs in a sideways-scrolling table. Was js/table-popup-browser.test.js.
 

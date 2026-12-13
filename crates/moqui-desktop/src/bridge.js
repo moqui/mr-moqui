@@ -43,6 +43,34 @@
         Object.defineProperty(window, "__moquiShellNonce", { configurable: false, writable: false,
             value: (nonce) => { if (shellNonce === null) { shellNonce = String(nonce); nonceArrived(); } } });
     }
+    // A Tauri channel the host sends to (tauri::ipc::Channel): its wire form for a command's argument, each message to
+    // onMessage in the order sent (each comes as {message, index}, the end as {end, index}), ended() resolving at the end
+    let speechStreams = 0;
+    const orderedChannel = (onMessage) => {
+        const internals = window.__TAURI_INTERNALS__;
+        const held = {};
+        let next = 0;
+        let ended = false;
+        let onEnd = null;
+        const endedPromise = new Promise((resolve) => { onEnd = resolve; });
+        const id = internals.transformCallback((raw) => {
+            if (!raw || typeof raw.index !== "number") return;
+            held[raw.index] = raw;
+            while (Object.prototype.hasOwnProperty.call(held, next)) {
+                const one = held[next];
+                delete held[next];
+                next += 1;
+                if (one.end) { ended = true; onEnd(); return; }
+                onMessage(one.message);
+            }
+        });
+        return {
+            wire: "__CHANNEL__:" + id,
+            // the end may come after the command's answer: a moment's wait for it, then on
+            ended: () => (ended ? Promise.resolve() : Promise.race([endedPromise, new Promise((resolve) => setTimeout(resolve, 500))])),
+            close: () => { if (internals.unregisterCallback) internals.unregisterCallback(id); }
+        };
+    };
     const shellAsk = (cmd, args) => (shell
         ? nonceReady.then(() => ask(cmd, Object.assign({}, args || {}, { nonce: shellNonce })))
         : ask(cmd, args));
@@ -143,7 +171,7 @@
             return invoke("notify", { title: String(given.title || ""), body: text(given.body), link: absolute(given.link), tag: text(given.tag) });
         },
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5), on a node's page as in the shell
-        notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
+        notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the shellCounts of the shell, each a number
         setCounts: (counts) => {
             const numbers = {};
@@ -155,6 +183,17 @@
         },
         // my own presence: online, away, dnd or offline
         setPresence: (status) => invoke("set_presence", { status: String(status || "") }),
+        // the call this page is in, for the app's call controls (src/tools/call.rs, WebrootCall.js hostCallState and
+        // hostStatus): joined (with its name), voice or video, held, left; and its microphone and who speaks
+        callState: (callSessionId, state, name) => invoke("call_state", { callSessionId: String(callSessionId || ""),
+            state: String(state || ""), name: name ? String(name) : null }),
+        callStatus: (callSessionId, status) => {
+            const given = status || {};
+            const since = Number(given.since);
+            return invoke("call_status", { callSessionId: String(callSessionId || ""), status: { muted: given.muted === true,
+                pushToTalk: given.pushToTalk === true, talking: given.talking === true, speaker: text(given.speaker),
+                since: isFinite(since) && since > 0 ? since : null } });
+        },
         openExternal: (url) => invoke("open_external", { url: String(url || "") }),
         // whether the user sees this window: focused and shown, as the host tells it (bridge.rs tell_focus) and, before
         // it has, as the page finds it; a call rings with a native notification when not (WebrootCall.js)
@@ -245,6 +284,10 @@
         kinds: () => ask("outbox_kinds"),
         retry: (id) => ask("outbox_retry", { id: String(id || "") }),
         discard: (id) => ask("outbox_discard", { id: String(id || "") }),
+        // what came by the account's mesh radio, and the mesh's limit while it is the path (plans/archive/Chat-Mesh.md
+        // §4.7): {messages: [{id, chatRoomId, source, senderName, text, sentAt, heardMs}], mesh: {connected, linked,
+        // directMax, follows, peerRooms}}
+        mesh: () => ask("outbox_mesh"),
         on: (fn) => {
             if (typeof fn !== "function") return () => {};
             outboxListeners.push(fn);
@@ -269,30 +312,13 @@
     });
     // The vault module the app runs natively for the window's account (moqui_client_tauri::vault, plans/archive/Vault-Instances.md
     // V5): VaultClient.js calls it in place of its wasm worker, with the same ops; memory is device memory (state,
-    // remember, restore, forget). The keys stay in the app.
-    // the page's user activation (a click), read with the getter and navigator taken before any page script ran, so a
-    // script cannot fake it: remembering or opening the key from device memory needs one (moqui_client_tauri::vault)
-    const userGesture = ((nav) => {
-        let getter = null;
-        try {
-            const described = Object.getOwnPropertyDescriptor(Navigator.prototype, "userActivation");
-            getter = described && described.get;
-        } catch (err) {
-            getter = null;
-        }
-        return () => {
-            try {
-                const activation = getter && getter.call(nav);
-                return !!(activation && activation.isActive);
-            } catch (err) {
-                return false;
-            }
-        };
-    })(navigator);
+    // remember, restore, forget). The keys stay in the app. A page's script can call the app's IPC itself with any
+    // argument, so the page sends nothing that stands for the person's consent: remember and restore go on only once the
+    // person confirms in the app's own dialog (client/vault_confirm.rs)
     const vault = Object.freeze({
         call: (op, args) => ask("vault_call", { op: String(op || ""), args: args || {} }),
-        memory: (action, minutes) => ask("vault_memory", { action: String(action || ""), minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0),
-            gesture: userGesture() })
+        memory: (action, minutes) => ask("vault_memory", { action: String(action || ""),
+            minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0) })
     });
     if (appWindow) {
         // the scopes the host gave this window to clear, once (its later pages carry the same list)
@@ -334,6 +360,13 @@
             password: String(given.password || ""), factor: String(given.factor || "") }),
         signOut: (forget) => shellAsk("client_sign_out", { forget: forget === true }),
         switchAccount: (id) => shellAsk("client_switch_account", { id: String(id) }),
+        // the current account's mesh radio (plans/archive/Chat-Mesh.md §4.7): action status, set (setting {kind: serial
+        // or tcp, path, host, port, poll}, or null for none), link, keepKey, restoreKey, ports or devices ({kind});
+        // answers {status, linked, ports, devices}
+        mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
+        // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
+        // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
+        lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
@@ -358,6 +391,28 @@
             addresses: (packageId, text, options) => shellAsk("packages_addresses", { packageId: String(packageId || ""), text: String(text || ""),
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
+        }),
+        // speech on this computer (plans/archive/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the speech
+        // models ({built, models}: each one's id, mode stt or tts, size, state, licence and attribution; never a path), a
+        // download the person agreed to, its cancel and a removal; a recording's text (16-bit 16 kHz mono samples in
+        // base64) and a text read aloud (a 24 kHz WAV in base64)
+        speech: Object.freeze({
+            models: () => shellAsk("speech_models", { action: "list" }),
+            download: (id) => shellAsk("speech_models", { action: "download", id: String(id || "") }),
+            cancel: (id) => shellAsk("speech_models", { action: "cancel", id: String(id || "") }),
+            remove: (id) => shellAsk("speech_models", { action: "remove", id: String(id || "") }),
+            transcribe: (audio, language) => shellAsk("speech_transcribe", { audio: String(audio || ""), language: language ? String(language) : null }),
+            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null }),
+            // a text read aloud as it is made: each piece of audio (16-bit 24 kHz mono samples in base64) to onAudio as it
+            // comes; {done (resolves once it has all come, with {model, millis, firstMillis, stopped}), stop}
+            speakStream: (text, voice, onAudio) => {
+                const id = ++speechStreams;
+                const channel = orderedChannel((message) => { try { onAudio(message); } catch (err) { console.error(err); } });
+                const done = shellAsk("speech_speak_stream", { text: String(text || ""), voice: voice ? String(voice) : null, id, onAudio: channel.wire })
+                    .then((answer) => channel.ended().then(() => answer))
+                    .finally(() => channel.close());
+                return { done, stop: () => shellAsk("speech_speak_stop", { id }).catch(() => {}) };
+            }
         })
     }));
 })();

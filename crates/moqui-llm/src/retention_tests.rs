@@ -1,0 +1,254 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Retention of conversations and runs (`clean#AgentData`), on the in-memory database.
+
+use std::time::{Duration, Instant};
+
+use moqui_core::entity::EntityFacade;
+use moqui_lib::object::Value;
+
+use crate::retention::{clean, Cleaned, Retention};
+
+const DAY: i64 = 86_400_000;
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, Value)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (name, field) in fields {
+        value.set(*name, field.clone());
+    }
+    value.create(facade).unwrap();
+}
+
+fn s(text: &str) -> Value {
+    Value::string(text)
+}
+
+fn days_ago(days: i64) -> Value {
+    moqui_core::user::stamp_value(now() - days * DAY)
+}
+
+fn exists(facade: &EntityFacade, entity: &str, field: &str, id: &str) -> bool {
+    facade.find(entity).unwrap().eq(field, s(id)).count().unwrap() > 0
+}
+
+/// A conversation whose last message was `age` days ago, with one run in `status` and that run's children.
+fn conversation(facade: &EntityFacade, id: &str, age: i64, status: &str) {
+    let run = format!("{id}_R");
+    row(
+        facade,
+        "moqui.agent.AgentConversation",
+        &[
+            ("conversationId", s(id)),
+            ("statusId", s("AgcActive")),
+            ("createdDate", days_ago(age + 1)),
+            ("lastMessageDate", days_ago(age)),
+        ],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentRun",
+        &[
+            ("runId", s(&run)),
+            ("conversationId", s(id)),
+            ("statusId", s(status)),
+            ("endedDate", days_ago(age)),
+        ],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentRunStep",
+        &[("runId", s(&run)), ("stepSeq", Value::I64(1))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentRunEvent",
+        &[("runId", s(&run)), ("eventSeq", Value::I64(1))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentToolCall",
+        &[("toolCallId", s(&format!("{id}_T"))), ("runId", s(&run))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentApproval",
+        &[("approvalId", s(&format!("{id}_A"))), ("runId", s(&run))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentMessage",
+        &[
+            ("messageId", s(&format!("{id}_M"))),
+            ("conversationId", s(id)),
+            ("runId", s(&run)),
+            ("messageSeq", Value::I64(1)),
+        ],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentMessagePart",
+        &[("messageId", s(&format!("{id}_M"))), ("partSeq", Value::I64(1))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentArtifact",
+        &[("artifactId", s(&format!("{id}_F"))), ("conversationId", s(id))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentArtifactPart",
+        &[("artifactId", s(&format!("{id}_F"))), ("partSeq", Value::I64(1))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentAuditLog",
+        &[
+            ("auditLogId", s(&format!("{id}_L"))),
+            ("conversationId", s(id)),
+            ("runId", s(&run)),
+        ],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentLesson",
+        &[("lessonId", s(&format!("{id}_N"))), ("conversationId", s(id))],
+    );
+}
+
+fn lone_run(facade: &EntityFacade, id: &str, age: i64, status: &str) {
+    row(
+        facade,
+        "moqui.agent.AgentRun",
+        &[("runId", s(id)), ("statusId", s(status)), ("endedDate", days_ago(age))],
+    );
+    row(
+        facade,
+        "moqui.agent.AgentRunEvent",
+        &[("runId", s(id)), ("eventSeq", Value::I64(1))],
+    );
+}
+
+fn run_clean(facade: &EntityFacade, retention: Retention) -> Cleaned {
+    clean(facade, None, retention, now(), Instant::now() + Duration::from_secs(60)).unwrap()
+}
+
+const DEFAULTS: Retention = Retention {
+    run_days: 90,
+    conversation_days: 365,
+};
+
+#[test]
+fn an_old_conversation_goes_with_what_it_wrote_and_the_audit_and_lessons_stay() {
+    let facade = moqui_core::testing::open();
+    conversation(&facade, "RT_OLD", 400, "AgrCompleted");
+    conversation(&facade, "RT_NEW", 10, "AgrCompleted");
+    let cleaned = run_clean(&facade, DEFAULTS);
+    assert_eq!((cleaned.conversations, cleaned.runs, cleaned.failed), (1, 1, 0));
+    assert!(!exists(
+        &facade,
+        "moqui.agent.AgentConversation",
+        "conversationId",
+        "RT_OLD"
+    ));
+    for (entity, field, id) in [
+        ("moqui.agent.AgentRun", "runId", "RT_OLD_R"),
+        ("moqui.agent.AgentRunStep", "runId", "RT_OLD_R"),
+        ("moqui.agent.AgentRunEvent", "runId", "RT_OLD_R"),
+        ("moqui.agent.AgentToolCall", "runId", "RT_OLD_R"),
+        ("moqui.agent.AgentApproval", "runId", "RT_OLD_R"),
+        ("moqui.agent.AgentMessage", "conversationId", "RT_OLD"),
+        ("moqui.agent.AgentMessagePart", "messageId", "RT_OLD_M"),
+        ("moqui.agent.AgentArtifact", "conversationId", "RT_OLD"),
+        ("moqui.agent.AgentArtifactPart", "artifactId", "RT_OLD_F"),
+    ] {
+        assert!(!exists(&facade, entity, field, id), "{entity} of RT_OLD is left");
+    }
+    assert!(exists(&facade, "moqui.agent.AgentAuditLog", "conversationId", "RT_OLD"));
+    assert!(exists(&facade, "moqui.agent.AgentLesson", "conversationId", "RT_OLD"));
+    assert!(exists(
+        &facade,
+        "moqui.agent.AgentConversation",
+        "conversationId",
+        "RT_NEW"
+    ));
+    assert!(exists(&facade, "moqui.agent.AgentMessage", "conversationId", "RT_NEW"));
+}
+
+#[test]
+fn a_conversation_with_a_run_not_ended_or_cited_by_an_evaluation_is_kept() {
+    let facade = moqui_core::testing::open();
+    conversation(&facade, "RT_WORK", 400, "AgrWorking");
+    conversation(&facade, "RT_PAUSE", 400, "AgrInputRequired");
+    conversation(&facade, "RT_EVAL", 400, "AgrCompleted");
+    row(
+        &facade,
+        "moqui.agent.AgentScore",
+        &[("scoreId", s("RT_SCORE")), ("runId", s("RT_EVAL_R"))],
+    );
+    let cleaned = run_clean(&facade, DEFAULTS);
+    assert_eq!(cleaned.conversations, 0);
+    for id in ["RT_WORK", "RT_PAUSE", "RT_EVAL"] {
+        assert!(
+            exists(&facade, "moqui.agent.AgentConversation", "conversationId", id),
+            "{id}"
+        );
+        assert!(
+            exists(&facade, "moqui.agent.AgentRun", "runId", &format!("{id}_R")),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_run_with_no_conversation_goes_after_its_days_once_it_ended() {
+    let facade = moqui_core::testing::open();
+    lone_run(&facade, "RT_LONE_OLD", 100, "AgrFailed");
+    lone_run(&facade, "RT_LONE_NEW", 10, "AgrCompleted");
+    lone_run(&facade, "RT_LONE_OPEN", 100, "AgrSubmitted");
+    let cleaned = run_clean(&facade, DEFAULTS);
+    assert_eq!((cleaned.conversations, cleaned.runs), (0, 1));
+    assert!(!exists(&facade, "moqui.agent.AgentRun", "runId", "RT_LONE_OLD"));
+    assert!(!exists(&facade, "moqui.agent.AgentRunEvent", "runId", "RT_LONE_OLD"));
+    assert!(exists(&facade, "moqui.agent.AgentRun", "runId", "RT_LONE_NEW"));
+    assert!(exists(&facade, "moqui.agent.AgentRun", "runId", "RT_LONE_OPEN"));
+}
+
+#[test]
+fn zero_days_keep_everything_and_a_passed_deadline_stops_early() {
+    let facade = moqui_core::testing::open();
+    conversation(&facade, "RT_KEEP", 4000, "AgrCompleted");
+    lone_run(&facade, "RT_KEEP_RUN", 4000, "AgrCompleted");
+    let kept = run_clean(
+        &facade,
+        Retention {
+            run_days: 0,
+            conversation_days: 0,
+        },
+    );
+    assert_eq!(kept, Cleaned::default());
+    let stopped = clean(&facade, None, DEFAULTS, now(), Instant::now()).unwrap();
+    assert!(stopped.stopped_early);
+    assert_eq!(stopped.conversations, 0);
+    assert!(exists(
+        &facade,
+        "moqui.agent.AgentConversation",
+        "conversationId",
+        "RT_KEEP"
+    ));
+}

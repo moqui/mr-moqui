@@ -117,7 +117,7 @@ pub fn nonce() -> Result<String, moqui_lib::error::Error> {
 }
 
 /// The keys states are made and checked with, the one to make them with first: the conf's `request-state-key`
-/// (standard base64, at least 32 bytes) alone, else the keyring's `mcp-state` versions (plans/Sealed-Secrets.md S2),
+/// (standard base64, at least 32 bytes) alone, else the keyring's `mcp-state` versions (plans/archive/Sealed-Secrets.md S2),
 /// else, with no keyring, one derived from `webapp-list/webapp[webroot]/session-config@cookie-key`. There is no key of
 /// the process: with none of them no state is made, and a write is refused.
 ///

@@ -76,11 +76,11 @@ fn the_client_ports_are_checked_only_while_xmpp_is_on_for_a_domain() {
 fn a_source_blocked_by_one_node_stays_blocked_by_the_next() {
     let context = moqui_core::context::ExecutionContextFactory::test_context();
     let factory = context.factory();
-    let first = super::new_server(factory, moqui_xmpp::Config::for_domain("chat.example"));
+    let first = super::new_server(factory, moqui_xmpp::Config::for_domain("chat.example"), None);
     let source: IpAddr = "198.51.100.9".parse().unwrap();
     let blocked = (0..100).any(|_| moqui_xmpp::conn::note_failure(&first, source));
     assert!(blocked && moqui_xmpp::conn::blocked(&first, source));
-    let next = super::new_server(factory, moqui_xmpp::Config::for_domain("other.example"));
+    let next = super::new_server(factory, moqui_xmpp::Config::for_domain("other.example"), None);
     assert!(
         moqui_xmpp::conn::blocked(&next, source),
         "still blocked after a new start"

@@ -12,11 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The [age](https://age-encryption.org/v1) file format for one X25519 recipient, streamed: what this writes the `age`
-//! and `rage` tools decrypt with the recipient's identity (`age -d -i key.txt`). A host that encrypts holds only the
-//! public `age1...` recipient. [`Decryptor`] reads the same format back as a stream, a database backup's included
+//! The [age](https://age-encryption.org/v1) file format for one recipient, streamed: what this writes the `age` and
+//! `rage` tools decrypt with the recipient's identity (`age -d -i key.txt`). A host that encrypts holds only the public
+//! recipient. [`Decryptor`] reads the same format back as a stream, a database backup's included
 //! (plans/archive/Security-Review.md SEC-CLI-114); [`decrypt`] reads a whole small file.
+//!
+//! A recipient is X25519 (`age1...`) or the hybrid post-quantum MLKEM768-X25519 of the spec (`age1pq1...`, from
+//! `age-keygen -pq`, age 1.3 and later): its stanza is HPKE (RFC 9180) base mode with the hybrid KEM (X-Wing,
+//! draft-ietf-hpke-pq), HKDF-SHA256 and ChaCha20-Poly1305, from the `hpke` crate. A backup kept for years and sealed
+//! to an X25519 recipient is read by whoever breaks X25519 later; one sealed to a hybrid recipient needs ML-KEM-768
+//! broken too.
 
+use std::convert::Infallible;
 use std::io::{self, Read, Write};
 
 use base64::Engine as _;
@@ -25,6 +32,8 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use hkdf::Hkdf;
 use hmac::Mac as _;
+use hpke::kem::XWing;
+use hpke::{Deserializable as _, Kem as _, Serializable as _};
 use sha2::Sha256;
 
 use crate::error::Error;
@@ -36,6 +45,17 @@ const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 const RECIPIENT_HRP: &str = "age";
 const IDENTITY_HRP: &str = "age-secret-key-";
+/// The hybrid recipient's stanza type, HPKE `info` and Bech32 prefixes (the spec's "MLKEM768-X25519 recipient type").
+const HYBRID_STANZA: &str = "mlkem768x25519";
+const HYBRID_INFO: &[u8] = b"age-encryption.org/mlkem768x25519";
+const HYBRID_RECIPIENT_HRP: &str = "age1pq";
+const HYBRID_IDENTITY_HRP: &str = "age-secret-key-pq-";
+/// A hybrid recipient: the ML-KEM-768 encapsulation key (1184 bytes), then the X25519 point.
+const HYBRID_PUBLIC: usize = 1216;
+/// A hybrid stanza's encapsulated key: the ML-KEM-768 ciphertext (1088 bytes), then the X25519 share.
+const HYBRID_ENC: usize = 1120;
+/// A stanza's body: the 16-byte file key and its tag.
+const WRAPPED: usize = 16 + TAG;
 
 fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD_NO_PAD
@@ -54,88 +74,217 @@ fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
     out
 }
 
-/// The public `age1...` key a file is encrypted to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Recipient([u8; 32]);
+/// The public key a file is encrypted to: `age1...` (X25519), or `age1pq1...` (the hybrid MLKEM768-X25519).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recipient(Key);
+
+/// A recipient's key, by its type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Key {
+    X25519([u8; 32]),
+    Hybrid(Box<[u8; HYBRID_PUBLIC]>),
+}
 
 impl Recipient {
     /// # Errors
     ///
-    /// When `text` is not an `age1...` X25519 recipient.
+    /// When `text` is not an `age1...` X25519 recipient or an `age1pq1...` hybrid one.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.trim();
-        let bad = || Error::new("not an age X25519 recipient (age1...)");
+        let bad = || Error::new("not an age recipient (age1..., or age1pq1... for a post-quantum one)");
         let (hrp, data) = bech32::decode(text).ok_or_else(bad)?;
-        if hrp != RECIPIENT_HRP || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
             return Err(bad());
         }
-        Ok(Self(data.try_into().map_err(|_| bad())?))
+        match hrp.as_str() {
+            RECIPIENT_HRP => Ok(Self(Key::X25519(data.try_into().map_err(|_| bad())?))),
+            HYBRID_RECIPIENT_HRP => {
+                let key: Box<[u8; HYBRID_PUBLIC]> = data.into_boxed_slice().try_into().map_err(|_| bad())?;
+                Ok(Self(Key::Hybrid(key)))
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    /// Whether this is the hybrid post-quantum recipient (`age1pq1...`).
+    #[must_use]
+    pub fn is_hybrid(&self) -> bool {
+        matches!(self.0, Key::Hybrid(_))
     }
 }
 
 impl std::fmt::Display for Recipient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&bech32::encode(RECIPIENT_HRP, &self.0))
+        match &self.0 {
+            Key::X25519(key) => f.write_str(&bech32::encode(RECIPIENT_HRP, key)),
+            Key::Hybrid(key) => f.write_str(&bech32::encode(HYBRID_RECIPIENT_HRP, &key[..])),
+        }
     }
 }
 
-/// The secret `AGE-SECRET-KEY-1...` key that decrypts.
-pub struct Identity([u8; 32]);
+/// The secret key that decrypts: `AGE-SECRET-KEY-1...` (X25519), or `AGE-SECRET-KEY-PQ-1...`, the 32-byte seed of a
+/// hybrid key.
+pub struct Identity {
+    secret: [u8; 32],
+    hybrid: bool,
+}
 
 impl Identity {
+    /// A new X25519 identity.
+    ///
     /// # Errors
     ///
     /// When the system has no random bytes.
     pub fn generate() -> Result<Self, Error> {
-        Ok(Self(random()?))
+        Ok(Self {
+            secret: random()?,
+            hybrid: false,
+        })
+    }
+
+    /// A new hybrid (MLKEM768-X25519) identity, as `age-keygen -pq` makes.
+    ///
+    /// # Errors
+    ///
+    /// When the system has no random bytes.
+    pub fn generate_hybrid() -> Result<Self, Error> {
+        Ok(Self {
+            secret: random()?,
+            hybrid: true,
+        })
     }
 
     /// # Errors
     ///
-    /// When `text` is not an `AGE-SECRET-KEY-1...` identity.
+    /// When `text` is not an `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...` identity.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.trim();
-        let bad = || Error::new("not an age X25519 identity (AGE-SECRET-KEY-1...)");
+        let bad = || Error::new("not an age identity (AGE-SECRET-KEY-1..., or AGE-SECRET-KEY-PQ-1...)");
         let (hrp, data) = bech32::decode(text).ok_or_else(bad)?;
-        if hrp != IDENTITY_HRP || text.bytes().any(|byte| byte.is_ascii_lowercase()) {
+        if text.bytes().any(|byte| byte.is_ascii_lowercase()) {
             return Err(bad());
         }
-        Ok(Self(data.try_into().map_err(|_| bad())?))
+        let hybrid = match hrp.as_str() {
+            IDENTITY_HRP => false,
+            HYBRID_IDENTITY_HRP => true,
+            _ => return Err(bad()),
+        };
+        Ok(Self {
+            secret: data.try_into().map_err(|_| bad())?,
+            hybrid,
+        })
     }
 
     #[must_use]
     pub fn recipient(&self) -> Recipient {
-        Recipient(MontgomeryPoint::mul_base_clamped(self.0).to_bytes())
+        if self.hybrid {
+            let public = XWing::sk_to_pk(&self.hybrid_secret());
+            let mut key = Box::new([0_u8; HYBRID_PUBLIC]);
+            key.copy_from_slice(&public.to_bytes());
+            Recipient(Key::Hybrid(key))
+        } else {
+            Recipient(Key::X25519(MontgomeryPoint::mul_base_clamped(self.secret).to_bytes()))
+        }
     }
 
-    /// The `AGE-SECRET-KEY-1...` text.
+    /// The `AGE-SECRET-KEY-1...` or `AGE-SECRET-KEY-PQ-1...` text.
     #[must_use]
     pub fn secret_text(&self) -> String {
-        bech32::encode(IDENTITY_HRP, &self.0).to_ascii_uppercase()
+        let hrp = if self.hybrid { HYBRID_IDENTITY_HRP } else { IDENTITY_HRP };
+        bech32::encode(hrp, &self.secret).to_ascii_uppercase()
+    }
+
+    /// The hybrid private key this identity's seed is.
+    fn hybrid_secret(&self) -> <XWing as hpke::Kem>::PrivateKey {
+        <XWing as hpke::Kem>::PrivateKey::from_bytes(&self.secret).expect("a hybrid private key is its 32-byte seed")
     }
 }
 
-/// The header for a fresh file key and the MAC that ends it: `age-encryption.org/v1`, one X25519 stanza, `--- mac`.
-fn header(recipient: &Recipient, file_key: &[u8; 16]) -> Result<Vec<u8>, Error> {
+/// The system's random bytes as the generator the hpke crate takes. That one cannot fail, so a failure is kept here
+/// and its bytes left zero: [`hybrid_stanza`] drops what was made with them.
+struct SealRng {
+    failed: bool,
+}
+
+impl hpke::rand_core::TryRng for SealRng {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        let mut bytes = [0_u8; 4];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        let mut bytes = [0_u8; 8];
+        self.try_fill_bytes(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn try_fill_bytes(&mut self, out: &mut [u8]) -> Result<(), Infallible> {
+        if getrandom::fill(out).is_err() {
+            self.failed = true;
+            out.fill(0);
+        }
+        Ok(())
+    }
+}
+
+impl hpke::rand_core::TryCryptoRng for SealRng {}
+
+/// The X25519 stanza that wraps `file_key` to `recipient`.
+fn x25519_stanza(recipient: &[u8; 32], file_key: &[u8; 16]) -> Result<String, Error> {
     let ephemeral: [u8; 32] = random()?;
     let share = MontgomeryPoint::mul_base_clamped(ephemeral).to_bytes();
-    let shared = MontgomeryPoint(recipient.0).mul_clamped(ephemeral).to_bytes();
+    let shared = MontgomeryPoint(*recipient).mul_clamped(ephemeral).to_bytes();
     if shared == [0; 32] {
         return Err(Error::new("the age recipient is a low-order point"));
     }
     let mut salt = [0_u8; 64];
     salt[..32].copy_from_slice(&share);
-    salt[32..].copy_from_slice(&recipient.0);
+    salt[32..].copy_from_slice(recipient);
     let wrap_key = hkdf(&salt, &shared, X25519_INFO);
     let wrapped = ChaCha20Poly1305::new(&wrap_key.into())
         .encrypt(&Nonce::default(), &file_key[..])
         .map_err(|_| Error::new("could not wrap the age file key"))?;
     // the wrapped key is 32 bytes, 43 base64 characters: one stanza line, shorter than 64
-    let mut text = format!(
-        "{VERSION_LINE}\n-> X25519 {}\n{}\n---",
-        b64().encode(share),
+    Ok(format!("-> X25519 {}\n{}", b64().encode(share), b64().encode(&wrapped)))
+}
+
+/// The hybrid stanza that wraps `file_key` to `recipient`: HPKE SealBase, the encapsulated key as the stanza's
+/// argument and the sealed file key as its body.
+fn hybrid_stanza(recipient: &[u8; HYBRID_PUBLIC], file_key: &[u8; 16]) -> Result<String, Error> {
+    let not_a_key = || Error::new("the age recipient is not a hybrid public key");
+    let public = <XWing as hpke::Kem>::PublicKey::from_bytes(recipient).map_err(|_| not_a_key())?;
+    let mut rng = SealRng { failed: false };
+    let (enc, wrapped) = hpke::single_shot_seal_with_rng::<hpke::aead::ChaCha20Poly1305, hpke::kdf::HkdfSha256, XWing>(
+        &hpke::OpModeS::Base,
+        &public,
+        HYBRID_INFO,
+        &file_key[..],
+        &[],
+        &mut rng,
+    )
+    .map_err(|_| not_a_key())?;
+    if rng.failed {
+        return Err(Error::new("no random bytes"));
+    }
+    // as the X25519 one, the body is 32 bytes: one stanza line, shorter than 64
+    Ok(format!(
+        "-> {HYBRID_STANZA} {}\n{}",
+        b64().encode(enc.to_bytes()),
         b64().encode(&wrapped)
-    );
+    ))
+}
+
+/// The header for a fresh file key and the MAC that ends it: `age-encryption.org/v1`, the recipient's one stanza,
+/// `--- mac`.
+fn header(recipient: &Recipient, file_key: &[u8; 16]) -> Result<Vec<u8>, Error> {
+    let stanza = match &recipient.0 {
+        Key::X25519(key) => x25519_stanza(key, file_key)?,
+        Key::Hybrid(key) => hybrid_stanza(key, file_key)?,
+    };
+    let mut text = format!("{VERSION_LINE}\n{stanza}\n---");
     let mac_key = hkdf(&[], file_key, b"header");
     let mut mac = hmac::Hmac::<Sha256>::new_from_slice(&mac_key).map_err(|_| Error::new("bad header MAC key"))?;
     mac.update(text.as_bytes());
@@ -278,28 +427,16 @@ fn file_key_of(identity: &Identity, header: &[u8]) -> Result<[u8; 16], Error> {
                 break;
             }
         }
-        if args.get(1) != Some(&"X25519") || file_key.is_some() {
+        // a stanza of another type than the identity's is not for it (the spec: ignored)
+        let kind = if identity.hybrid { HYBRID_STANZA } else { "X25519" };
+        if args.get(1) != Some(&kind) || file_key.is_some() {
             continue;
         }
-        let share: [u8; 32] = b64()
-            .decode(args.get(2).copied().unwrap_or(""))
-            .ok()
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| bad("stanza"))?;
-        let wrapped = b64().decode(&body).map_err(|_| bad("stanza"))?;
-        let shared = MontgomeryPoint(share).mul_clamped(identity.0).to_bytes();
-        // the spec's rule: a low-order share gives a key anyone can compute
-        if shared == [0; 32] {
-            return Err(bad("stanza with a low-order share"));
-        }
-        let mut salt = [0_u8; 64];
-        salt[..32].copy_from_slice(&share);
-        salt[32..].copy_from_slice(&identity.recipient().0);
-        let wrap_key = hkdf(&salt, &shared, X25519_INFO);
-        file_key = ChaCha20Poly1305::new(&wrap_key.into())
-            .decrypt(&Nonce::default(), wrapped.as_slice())
-            .ok()
-            .and_then(|key| <[u8; 16]>::try_from(key.as_slice()).ok());
+        file_key = if identity.hybrid {
+            open_hybrid(identity, &args, &body)?
+        } else {
+            open_x25519(identity, &args, &body)?
+        };
     }
     let file_key = file_key.ok_or_else(|| bad("no stanza for this identity"))?;
     let mac_line = lines.last().copied().unwrap_or("");
@@ -312,6 +449,61 @@ fn file_key_of(identity: &Identity, header: &[u8]) -> Result<[u8; 16], Error> {
     check.update(&header[..covered]);
     check.verify_slice(&mac).map_err(|_| bad("header MAC"))?;
     Ok(file_key)
+}
+
+/// The file key an X25519 stanza (its arguments and body) wraps for `identity`; none when it is another recipient's.
+fn open_x25519(identity: &Identity, args: &[&str], body: &str) -> Result<Option<[u8; 16]>, Error> {
+    let share: [u8; 32] = b64()
+        .decode(args.get(2).copied().unwrap_or(""))
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| bad("stanza"))?;
+    let wrapped = b64().decode(body).map_err(|_| bad("stanza"))?;
+    let shared = MontgomeryPoint(share).mul_clamped(identity.secret).to_bytes();
+    // the spec's rule: a low-order share gives a key anyone can compute
+    if shared == [0; 32] {
+        return Err(bad("stanza with a low-order share"));
+    }
+    let mut salt = [0_u8; 64];
+    salt[..32].copy_from_slice(&share);
+    salt[32..].copy_from_slice(&MontgomeryPoint::mul_base_clamped(identity.secret).to_bytes());
+    let wrap_key = hkdf(&salt, &shared, X25519_INFO);
+    Ok(ChaCha20Poly1305::new(&wrap_key.into())
+        .decrypt(&Nonce::default(), wrapped.as_slice())
+        .ok()
+        .and_then(|key| <[u8; 16]>::try_from(key.as_slice()).ok()))
+}
+
+/// The file key a hybrid stanza wraps for `identity`; none when it is another recipient's. The spec's rules: exactly
+/// two arguments, the second the canonical base64 of 1120 bytes, and a body of exactly 32 bytes, checked before
+/// anything is decrypted.
+fn open_hybrid(identity: &Identity, args: &[&str], body: &str) -> Result<Option<[u8; 16]>, Error> {
+    let [_, _, enc] = args else {
+        return Err(bad("stanza"));
+    };
+    let enc: [u8; HYBRID_ENC] = b64()
+        .decode(enc)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| bad("stanza"))?;
+    let wrapped: [u8; WRAPPED] = b64()
+        .decode(body)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| bad("stanza"))?;
+    let enc = <XWing as hpke::Kem>::EncappedKey::from_bytes(&enc).map_err(|_| bad("stanza"))?;
+    Ok(
+        hpke::single_shot_open::<hpke::aead::ChaCha20Poly1305, hpke::kdf::HkdfSha256, XWing>(
+            &hpke::OpModeR::Base,
+            &identity.hybrid_secret(),
+            &enc,
+            HYBRID_INFO,
+            &wrapped,
+            &[],
+        )
+        .ok()
+        .and_then(|key| <[u8; 16]>::try_from(key.as_slice()).ok()),
+    )
 }
 
 /// Reads an age file encrypted to an identity's recipient as its plain text, one chunk in memory at a time. Each
@@ -334,8 +526,8 @@ impl<R: Read> Decryptor<R> {
     ///
     /// # Errors
     ///
-    /// When the file is not age v1 with an X25519 stanza for `identity`, its header MAC does not hold, or it cannot
-    /// be read.
+    /// When the file is not age v1 with a stanza for `identity`, its header MAC does not hold, or it cannot be
+    /// read.
     pub fn new(mut inner: R, identity: &Identity) -> Result<Self, Error> {
         let header = read_header(&mut inner)?;
         let file_key = file_key_of(identity, &header)?;
@@ -430,7 +622,7 @@ impl<R: Read> Read for Decryptor<R> {
 ///
 /// # Errors
 ///
-/// When the file is not age v1 with an X25519 stanza for `identity`, or it was changed or cut short.
+/// When the file is not age v1 with a stanza for `identity`, or it was changed or cut short.
 pub fn decrypt(identity: &Identity, input: &mut dyn Read) -> Result<Vec<u8>, Error> {
     let mut reader = Decryptor::new(input, identity)?;
     let mut out = Vec::new();

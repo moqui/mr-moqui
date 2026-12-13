@@ -15,15 +15,18 @@
 //! `org.moqui.impl.ImageServices` from `moqui-image`: convert an image to another format and to fixed widths, as the
 //! Groovy on ImageIO and TwelveMonkeys did, here on the `image` crate.
 //!
-//! Formats read and written: jpg (jpeg), png, gif, tiff (tif), webp (written lossless), and bmp. Java also had wbmp,
-//! and SVG input through batik; those are not here.
+//! Formats read and written: jpg (jpeg), png, gif, tiff (tif), webp (written lossless), and bmp. Read only, with the
+//! `heic` feature: heic and heif, the first image of a sequence too ([`heic`], plans/archive/Media.md §2.1); a HEIC is never
+//! the format written, which is then jpg, or png for an image with alpha. Java also had wbmp, and SVG input through
+//! batik; those are not here. An image is read upright: as its EXIF orientation says, and for a HEIC as its `irot` and
+//! `imir` say.
 //!
 //! `convert#Image` reads `inputImageStream` (the bytes) or `inputLocation`, and writes each output that is given: the
 //! original, then the large, medium, small and thumbnail widths, keeping the aspect ratio with a triangle filter (Java's
 //! `ResampleOp.FILTER_TRIANGLE`). An output is a resource location, or a resource reference from
 //! `ec.resource.getLocationReference`. A format with no alpha (jpg, bmp) gets the image on white, as Java's fallback
 //! did. When the encoder still refuses the image, it is written in the input's format with that extension, as Java's
-//! retry did, and `contentLocation` names that file.
+//! retry did (jpg or png in place of a format that is only read), and `contentLocation` names that file.
 //!
 //! Differences from Java: each width is resampled from the original, where Java resampled each from the one before;
 //! the input and output sizes are limited (see [`MAX_INPUT_SIDE`], [`MAX_OUTPUT_SIDE`] and [`MAX_OUTPUT_PIXELS`]), where
@@ -38,6 +41,7 @@ use super::util::param_text;
 
 use ::image::codecs::jpeg::JpegEncoder;
 use ::image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use ::image::codecs::webp::WebPEncoder;
 use ::image::imageops::FilterType;
 use ::image::metadata::Orientation;
 use ::image::{DynamicImage, ImageDecoder, ImageEncoder, ImageError, ImageFormat, ImageReader, Limits};
@@ -48,7 +52,7 @@ use crate::context::ExecutionContext;
 use crate::entity::EntityFacade;
 use crate::web::multipart::UploadedFile;
 
-/// The file suffixes of the enabled formats, read and written alike.
+/// The file suffixes of the formats written, each of which is read too.
 const SUFFIXES: [&str; 8] = ["jpg", "jpeg", "png", "gif", "tif", "tiff", "webp", "bmp"];
 const MIME_TYPES: [&str; 6] = [
     "image/jpeg",
@@ -58,6 +62,9 @@ const MIME_TYPES: [&str; 6] = [
     "image/webp",
     "image/bmp",
 ];
+/// The formats only read, with the `heic` feature: HEIC and HEIF, and the first image of a HEIC sequence.
+const READ_ONLY_SUFFIXES: [&str; 2] = ["heic", "heif"];
+const READ_ONLY_MIME_TYPES: [&str; 3] = ["image/heic", "image/heif", "image/heic-sequence"];
 
 /// The widest or tallest image the decoder takes.
 const MAX_INPUT_SIDE: u32 = 30_000;
@@ -101,11 +108,17 @@ fn listed(key: &str, items: &[&str]) -> Result<BTreeMap<String, Value>, LibError
     Ok(out)
 }
 
+/// The formats read: every one written, and those only read when the `heic` feature is built.
+fn read<'a>(written: &[&'a str], read_only: &[&'a str]) -> Vec<&'a str> {
+    let read_only = if cfg!(feature = "heic") { read_only } else { &[] };
+    written.iter().chain(read_only).copied().collect()
+}
+
 fn image_reader_file_suffixes(
     _parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    listed("imageReaderFileSuffixes", &SUFFIXES)
+    listed("imageReaderFileSuffixes", &read(&SUFFIXES, &READ_ONLY_SUFFIXES))
 }
 
 fn image_writer_file_suffixes(
@@ -119,7 +132,7 @@ fn image_reader_mime_types(
     _parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    listed("imageReaderMIMETypes", &MIME_TYPES)
+    listed("imageReaderMIMETypes", &read(&MIME_TYPES, &READ_ONLY_MIME_TYPES))
 }
 
 fn image_writer_mime_types(
@@ -169,7 +182,7 @@ fn input_bytes(parameters: &BTreeMap<String, Value>, name: &str, location_name: 
     }
 }
 
-/// The image in `bytes`, decoded within the same limits as `convert#Image` (no side over 30,000 pixels, the
+/// The image in `bytes`, upright, decoded within the same limits as `convert#Image` (no side over 30,000 pixels, the
 /// decoder's allocation limit) and in its concurrency slot (`image-max-concurrent`, SEC-SCR-85), or None. For the
 /// thumbnails of `ec.files` (SEC-SCR-09).
 pub(crate) fn decode_limited(bytes: &[u8]) -> Option<DynamicImage> {
@@ -177,11 +190,61 @@ pub(crate) fn decode_limited(bytes: &[u8]) -> Option<DynamicImage> {
     decode(bytes).ok().map(|(image, _)| image)
 }
 
-/// Decode an image, and the name of its format as a file suffix.
+/// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too), and the name of its format
+/// as a file suffix. A HEIC or HEIF goes to [`heic`].
 fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
-    let (reader, format) = limited_reader(bytes)?;
-    let image = reader.decode().map_err(read_error)?;
+    if is_heif(bytes) {
+        let (image, suffix) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS)?;
+        return Ok((image, suffix.to_string()));
+    }
+    let Decoded {
+        mut image,
+        format,
+        orientation,
+        ..
+    } = decode_with_metadata(bytes)?;
+    image.apply_orientation(orientation);
     Ok((image, suffix_of(format).to_string()))
+}
+
+/// The HEVC brands of an ISO BMFF `ftyp` box: HEIC images and sequences.
+const HEVC_BRANDS: [&[u8; 4]; 6] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx"];
+/// The generic HEIF brands, whose codec only their compatible brands tell (AVIF is `mif1` with `avif`).
+const GENERIC_HEIF_BRANDS: [&[u8; 4]; 3] = [b"mif1", b"mif2", b"msf1"];
+
+/// Whether `bytes` begin with an `ftyp` box naming an HEVC image or sequence: a major brand of [`HEVC_BRANDS`], or a
+/// generic one ([`GENERIC_HEIF_BRANDS`]) with one of them among its compatible brands. An AVIF is not one, so it goes
+/// to the `image` crate, which refuses it.
+fn is_heif(bytes: &[u8]) -> bool {
+    let Some((size, rest)) = bytes.split_first_chunk::<4>() else {
+        return false;
+    };
+    let Some((b"ftyp", _)) = rest.split_first_chunk::<4>() else {
+        return false;
+    };
+    // a size of 0 runs to the end of the file, and 1 says a 64-bit size follows the type; a larger one than the file
+    // is read as far as the file goes
+    let (size, start) = match u32::from_be_bytes(*size) {
+        1 => match bytes.get(8..16).and_then(|large| <[u8; 8]>::try_from(large).ok()) {
+            Some(large) => (u64::from_be_bytes(large), 16),
+            None => return false,
+        },
+        size => (u64::from(size), 8),
+    };
+    let end = if size == 0 {
+        bytes.len()
+    } else {
+        usize::try_from(size).unwrap_or(usize::MAX).min(bytes.len())
+    };
+    let Some((major, rest)) = bytes.get(start..end).and_then(|body| body.split_first_chunk::<4>()) else {
+        return false;
+    };
+    if HEVC_BRANDS.contains(&major) {
+        return true;
+    }
+    // after the major brand its minor version, then the compatible brands
+    let (compatible, _) = rest.get(4..).unwrap_or_default().as_chunks::<4>();
+    GENERIC_HEIF_BRANDS.contains(&major) && compatible.iter().any(|brand| HEVC_BRANDS.contains(&brand))
 }
 
 /// The decoder's limits: no side over [`MAX_INPUT_SIDE`], and what [`MAX_INPUT_PIXELS`] needs at most.
@@ -196,8 +259,14 @@ fn input_limits() -> Limits {
 /// The reader [`limited_reader`] makes.
 type BytesReader<'a> = ImageReader<Cursor<&'a [u8]>>;
 
-/// A reader of `bytes` within [`input_limits`], and the format it found.
+/// A reader of `bytes` within [`input_limits`], and the format it found. A HEIC or HEIF is not read here but by
+/// [`heic`], and is refused.
 fn limited_reader(bytes: &[u8]) -> Result<(BytesReader<'_>, ImageFormat), LibError> {
+    if is_heif(bytes) {
+        return Err(LibError::new(
+            "No reader for the image here: a HEIC or HEIF is read by the HEIC decoder",
+        ));
+    }
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|err| LibError::new(format!("Could not read image: {err}")))?;
@@ -221,7 +290,8 @@ fn read_error(err: ImageError) -> LibError {
     LibError::new(format!("Could not read image: {err}"))
 }
 
-/// An image decoded as [`decode`] does, with what is needed to draw it again without its metadata.
+/// An image decoded within the limits of [`decode`], as stored (not yet turned), with what is needed to draw it again
+/// without its metadata. Not for a HEIC, which [`limited_reader`] refuses.
 struct Decoded {
     image: DynamicImage,
     format: ImageFormat,
@@ -268,7 +338,7 @@ fn format_of(name: &str) -> Option<ImageFormat> {
 fn encode(image: &DynamicImage, format_name: &str) -> Result<Vec<u8>, LibError> {
     let format = format_of(format_name).ok_or_else(|| {
         LibError::new(format!(
-            "No writer for: {format_name}, the formats are {}",
+            "No writer for: {format_name}, the formats written are {}",
             SUFFIXES.join(", ")
         ))
     })?;
@@ -386,21 +456,28 @@ fn upload_rich_text_image(
 /// What a rich-text upload stores, and its extension (SEC-CLI-96). A jpeg or png is drawn again from its pixels, turned
 /// as its EXIF orientation says first so a phone photo still shows upright: its EXIF (a phone's GPS position, device
 /// and time), XMP, comments and text chunks are not written; its color profile is. A webp keeps its bytes but only
-/// the chunks that draw it ([`webp_without_metadata`]). A gif is stored as uploaded. Each is decoded first, so a file
+/// the chunks that draw it ([`webp_without_metadata`]), unless its EXIF turns it: then it is drawn again upright, as
+/// a lossless webp (an animation's first frame). A gif is stored as uploaded. Each is decoded first, so a file
 /// that does not decode is refused; any other format is too.
 fn rich_text_image_bytes(bytes: &[u8]) -> Result<(&'static str, Vec<u8>), LibError> {
+    if is_heif(bytes) {
+        return Err(LibError::new("The image must be a png, gif, jpeg or webp"));
+    }
     let decoded = decode_with_metadata(bytes)?;
     match decoded.format {
         ImageFormat::Jpeg => Ok(("jpg", reencoded(decoded)?)),
         ImageFormat::Png => Ok(("png", reencoded(decoded)?)),
+        // a webp its EXIF turns is drawn again upright (lossless, the first frame of an animation), as the jpeg and png
+        // are; else its bytes are kept with only the chunks that draw it
+        ImageFormat::WebP if decoded.orientation != Orientation::NoTransforms => Ok(("webp", reencoded(decoded)?)),
         ImageFormat::WebP => Ok(("webp", webp_without_metadata(bytes)?)),
         ImageFormat::Gif => Ok(("gif", bytes.to_vec())),
         _ => Err(LibError::new("The image must be a png, gif, jpeg or webp")),
     }
 }
 
-/// A decoded jpeg or png written again in its format, upright, with its color profile and no other metadata: a jpeg
-/// at [`RICH_TEXT_JPEG_QUALITY`], a png at the default compression.
+/// A decoded jpeg, png or webp written again in its format, upright, with its color profile and no other metadata: a
+/// jpeg at [`RICH_TEXT_JPEG_QUALITY`], a png at the default compression, a webp lossless.
 fn reencoded(decoded: Decoded) -> Result<Vec<u8>, LibError> {
     let Decoded {
         mut image,
@@ -419,6 +496,12 @@ fn reencoded(decoded: Decoded) -> Result<Vec<u8>, LibError> {
         let mut encoder = JpegEncoder::new_with_quality(&mut out, RICH_TEXT_JPEG_QUALITY);
         if let Some(profile) = icc_profile {
             // a profile the encoder cannot hold is left out
+            let _ = encoder.set_icc_profile(profile);
+        }
+        image.write_with_encoder(encoder).map_err(write_error)?;
+    } else if format == ImageFormat::WebP {
+        let mut encoder = WebPEncoder::new_lossless(&mut out);
+        if let Some(profile) = icc_profile {
             let _ = encoder.set_icc_profile(profile);
         }
         image.write_with_encoder(encoder).map_err(write_error)?;
@@ -666,7 +749,8 @@ fn write_image(
 }
 
 /// The bytes of `image` as `format_name`, for `location`; when that format refuses it and `retry` holds, in the input
-/// format, for the same name with that extension. The location and the bytes.
+/// format ([`written_format`]: jpg or png for one only read), for the same name with that extension. The location and
+/// the bytes.
 fn encode_image(
     image: &DynamicImage,
     location: &str,
@@ -674,6 +758,7 @@ fn encode_image(
     input_format: &str,
     retry: bool,
 ) -> Result<(String, Vec<u8>), LibError> {
+    let input_format = written_format(input_format, image);
     match encode(image, format_name) {
         Ok(bytes) => Ok((location.to_string(), bytes)),
         Err(err) => {
@@ -689,6 +774,66 @@ fn encode_image(
             Ok((retry_location, encode(image, input_format)?))
         }
     }
+}
+
+/// The format an image read as `input_format` is written in when it is written in its own: that format when it can be
+/// written, else (a HEIC, which is only read) png for an image with alpha and jpg for one without.
+fn written_format<'a>(input_format: &'a str, image: &DynamicImage) -> &'a str {
+    if format_of(input_format).is_some() {
+        input_format
+    } else if image.color().has_alpha() {
+        "png"
+    } else {
+        "jpg"
+    }
+}
+
+/// The longest side of the JPEG rendition of an image a browser cannot show ([`jpeg_rendition`]).
+pub(crate) const RENDITION_MAX_SIDE: u32 = 2560;
+/// The quality a rendition is written at.
+const RENDITION_JPEG_QUALITY: u8 = 85;
+/// How long a rendition waits for an image slot before it is skipped: it is made in its caller's transaction.
+const RENDITION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A JPEG rendition: its bytes and size.
+pub(crate) struct Rendition {
+    pub(crate) jpeg: Vec<u8>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// A JPEG of the image in `bytes` for a browser that cannot show its format (a HEIC in chat, plans/archive/Media.md §2.1):
+/// decoded within the input limits in the concurrency slot, upright, in sRGB, on white where it has alpha, its longest
+/// side at most `max_side`, and with no EXIF or other metadata, as rich-text uploads carry none (SEC-CLI-96). It waits
+/// at most [`RENDITION_SLOT_WAIT`] for a slot, and is refused when none comes free.
+pub(crate) fn jpeg_rendition(bytes: &[u8], max_side: u32) -> Result<Rendition, LibError> {
+    let _slot = image_slot_within(RENDITION_SLOT_WAIT).ok_or_else(|| {
+        LibError::new(format!(
+            "no image slot came free in {} s (resource-facade@image-max-concurrent)",
+            RENDITION_SLOT_WAIT.as_secs()
+        ))
+    })?;
+    let (image, _) = decode(bytes)?;
+    let max_side = max_side.max(1);
+    let image = if image.width() > max_side || image.height() > max_side {
+        image.resize(max_side, max_side, FilterType::Triangle)
+    } else {
+        image
+    };
+    let image = if image.color().has_alpha() {
+        on_white(&image)
+    } else {
+        DynamicImage::ImageRgb8(image.into_rgb8())
+    };
+    let mut jpeg = Vec::new();
+    image
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, RENDITION_JPEG_QUALITY))
+        .map_err(|err| LibError::new(format!("Could not write image as jpg: {err}")))?;
+    Ok(Rendition {
+        jpeg,
+        width: image.width(),
+        height: image.height(),
+    })
 }
 
 /// Image conversions and rich-text uploads that may run at once (`resource-facade` `image-max-concurrent`, 2): a decoded
@@ -708,22 +853,42 @@ impl Drop for Slot {
     }
 }
 
-fn image_slot() -> Slot {
-    static SLOTS: Slots = Slots {
-        used: std::sync::Mutex::new(0),
-        freed: std::sync::Condvar::new(),
-    };
-    let most = crate::resource::setting("image-max-concurrent")
+static SLOTS: Slots = Slots {
+    used: std::sync::Mutex::new(0),
+    freed: std::sync::Condvar::new(),
+};
+
+/// The most slots: `resource-facade@image-max-concurrent`, 2 when unset.
+fn most_slots() -> usize {
+    crate::resource::setting("image-max-concurrent")
         .parse::<usize>()
         .ok()
         .filter(|most| *most > 0)
-        .unwrap_or(2);
+        .unwrap_or(2)
+}
+
+fn image_slot() -> Slot {
+    let most = most_slots();
     let mut used = moqui_lib::sync::lock(&SLOTS.used);
     while *used >= most {
         used = moqui_lib::sync::wait(&SLOTS.freed, used);
     }
     *used += 1;
     Slot(&SLOTS)
+}
+
+/// A slot within `timeout`, or None when none came free in that time: for work that is skipped rather than waited
+/// for in a caller's transaction (a chat rendition).
+fn image_slot_within(timeout: std::time::Duration) -> Option<Slot> {
+    let most = most_slots();
+    let deadline = std::time::Instant::now() + timeout;
+    let mut used = moqui_lib::sync::lock(&SLOTS.used);
+    while *used >= most {
+        let left = deadline.checked_duration_since(std::time::Instant::now())?;
+        used = moqui_lib::sync::wait_timeout(&SLOTS.freed, used, left).0;
+    }
+    *used += 1;
+    Some(Slot(&SLOTS))
 }
 
 fn convert_image(
@@ -760,14 +925,9 @@ fn convert_image(
             let encoded = match width {
                 // the original is written as outputImageFormat, as its caller names the file, when that format can be
                 // written, and in the input's format otherwise
-                None => {
-                    let format = if format_of(&output_format).is_some() {
-                        output_format.as_str()
-                    } else {
-                        input_format.as_str()
-                    };
-                    encode_image(&image, &location, format, &input_format, true)?
-                }
+                // a format that is not written (a heic, a wbmp) goes through the retry: the input's format, or jpg or png
+                // for one only read, under the name with that extension
+                None => encode_image(&image, &location, &output_format, &input_format, true)?,
                 Some(width) => encode_image(&resized(&image, width)?, &location, &output_format, &input_format, true)?,
             };
             out.insert(format!("contentLocation{suffix}"), Value::String(encoded.0.clone()));
@@ -807,6 +967,13 @@ fn write_image_service(
     out.insert("succeeded".to_string(), Value::Bool(true));
     Ok(out)
 }
+
+#[cfg(feature = "heic")]
+#[path = "images_heic.rs"]
+mod heic;
+#[cfg(not(feature = "heic"))]
+#[path = "images_heic_off.rs"]
+mod heic;
 
 #[cfg(test)]
 #[path = "images_tests.rs"]

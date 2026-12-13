@@ -16,6 +16,43 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL_QUASAR" default-menu-title="Applications" allow-extra-path="true">
     <!-- NOTE: require-authentication=false so no permission required but in pre-actions if no user logged in goes to login screen -->
 
+    <!-- A request this screen cannot answer goes to the same path and query under /apps, where the screens answer it: this
+        screen renders only the shell's page, which a browser tab opened at such a URL showed with nothing in it.
+        - A document render mode (html-print, xsl-fo, csv, xlsx, text, xml...): /qapps/...?renderMode=html-print answered the
+          empty wrapper, so a print link opened in a new tab, or a URL a screen builds as /qapps in its JSON, showed nothing.
+          The modes the shell and the clients load (html, qvt, qvue, qjs, tui) stay here.
+        - A path that ends in a transition (a download, a file, a PDF opened in a new tab; /qapps/<screen>/<transition>):
+          the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
+          screen's path stays here and opens in the shell.
+        Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
+        never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
+        answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
+        205), and sendRedirectAndStopRender then stops the render. -->
+    <always-actions><script><![CDATA[
+        const qappsRequest = ec.web.request
+        const qappsMatch = qappsRequest && ['GET', 'HEAD'].includes(String(qappsRequest.method || '').toUpperCase()) ?
+            /^\/qapps(\/[^?#]*)?$/.exec(String(qappsRequest.requestURI || '')) : null
+        if (qappsMatch) {
+            const qappsMode = String(ec.web.parameters.renderMode || '')
+            const tail = qappsMatch[1] || ''
+            const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
+            let transition = false
+            if (!documentMode && tail.length > 1) {
+                try {
+                    transition = sri.buildUrl('/apps' + tail).isTransition()
+                } catch (err) {
+                    transition = false
+                }
+            }
+            if (documentMode || transition) {
+                const query = String(qappsRequest.queryString || '')
+                const location = '/apps' + tail + (query ? '?' + query : '')
+                ec.web.response.sendRedirect(location)
+                sri.sendRedirectAndStopRender(location)
+            }
+        }
+    ]]></script></always-actions>
+
     <!-- The settings of the qvt client for the desktop client's bundled shell (plans/archive/Mobile-Desktop.md, MD3), which signs
         in by key and has no /qapps page to carry them: what this page writes (QvtConfig.js), under this screen's theme
         type, with no session token or page trace, for the runtime build of Vue, and server: {name, moquiVersion,
@@ -32,8 +69,19 @@ along with this software (see the LICENSE.md file). If not, see
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
-        app's web request and media relay). A
-        transition runs none of the pre-actions below. 401 without a user. -->
+        app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
+        server on a local address when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8), for a request signed in
+        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path; and mesh
+        (MeshServices.get#ClientMesh, plans/archive/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
+        has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
+        the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
+        the pre-actions below. simSync: whether the phone APK may sync its SIM texts to the server (chat@sim-sync,
+        plans/archive/Comms-Messaging2.md §2). speech {gateway, requireClient, browserDictation}: whether the gateway (and with it
+        its audio routes) is on and takes this request's key (the user has LlmGatewayUse, and with the gateway's
+        require-client an LlmApiClient with the gateway scope names the key, or the key is one made for the gateway, as
+        the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
+        apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
+        gateway would refuse is never tried. 401 without a user. -->
     <transition name="clientConfig" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
@@ -68,6 +116,44 @@ along with this software (see the LICENSE.md file). If not, see
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                // the server's speech for the apps' moqui.speech (plans/archive/Machine-Learning.md §2.10), after the device's own model:
+                // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
+                const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'
+                // require-client is on unless the conf says false (its default); a key no gateway client names is then
+                // refused there (403), so the apps skip the server rather than show that error first
+                const requireClient = String(ec.factory.getConfValue('llm-facade/gateway@require-client') || '').trim().toLowerCase() !== 'false'
+                let gateway = confOn('llm-facade/gateway@enabled') && ec.user.hasPermission('LlmGatewayUse')
+                if (gateway && requireClient && ec.user.loginKeyKind !== 'scoped') {
+                    const keyId = ec.user.loginKeyId
+                    const named = keyId ? Array.from(ec.entity.find('moqui.llm.LlmApiClient').condition('loginKey', keyId).disableAuthz().list() || []) : []
+                    const clients = named.filter((row) => String(row.scopes || '').split(',').map((scope) => scope.trim()).includes('gateway'))
+                    gateway = clients.length === 1 && !['Y', 'true'].includes(String(clients[0].disabled || ''))
+                        && (!clients[0].userId || String(clients[0].userId) === String(ec.user.userId))
+                }
+                features.speech = { gateway, requireClient, browserDictation: confOn('llm-facade/assist@browser-dictation') }
+                // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
+                // name, and never uses a local address without them; the service answers a device key's request alone
+                const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
+                if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
+                // an app's own request to a server with the path off: said so, and the app drops its pins
+                else if (ec.user.loginKeyKind === 'device') features.lan = {}
+                // an app's own radio (plans/archive/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
+                if (ec.user.loginKeyKind === 'device') {
+                    const mesh = ec.service.sync().name('org.moqui.chat.MeshServices.get#ClientMesh').disableAuthz().call()?.mesh
+                    if (ec.message.hasError()) { ec.logger.warn(`Client config mesh: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                    else if (mesh) features.mesh = mesh
+                }
+                // the phone's contacts sync (plans/archive/Comms-Messaging2.md §4): the user's address-book home, on a server that
+                // serves contact books (dav-server@contact-services, mr-mantle's); absent otherwise, and the app offers nothing
+                try {
+                    const sync = ec.service.sync().name('org.moqui.resource.DavServices.get#SyncAddresses').disableAuthz().call() || {}
+                    if (ec.message.hasError()) { ec.logger.warn(`Client config contacts: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                    else if (sync.enabled && sync.addressBooksUrl) features.contacts = { addressBooksUrl: String(sync.addressBooksUrl) }
+                } catch (err) {
+                    ec.logger.warn(`Client config contacts not read: ${err && err.message ? err.message : err}`)
+                }
+                // the phone's SIM texts on the server (plans/archive/Comms-Messaging2.md §2): whether its "Texts on the server" is offered
+                features.simSync = String(ec.factory.getConfValue('chat@sim-sync') || '').trim().toLowerCase() !== 'false'
                 ec.web.sendJsonResponse(config)
             }
             ]]></script></actions>
@@ -86,13 +172,254 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <transition name="revokeClientDevice" method="post">
-        <parameter name="loginKey" required="true"/>
+        <parameter name="loginKey" required="true"/><parameter name="grantId"/>
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else {
-                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey}).disableAuthz().call()
+                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey, grantId: grantId}).disableAuthz().call()
                 if (ec.message.hasError()) ec.web.sendJsonError(400, ec.message.errorsString)
                 else ec.web.sendJsonResponse({revoked: true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The phone's contacts sync (plans/archive/Comms-Messaging2.md §4, docs/interfaces/Sync.md): an app password of the carddav
+        scope for the address books alone, bound to the device key of this request (create#UserAppPassword forThisDevice),
+        named after the device; it lives only as long as that key. To a device key's request alone, else 403. Without a
+        sign-in in the last five minutes (check#RecentAuth; a device key keeps a re-authentication made in a request it
+        signed) it answers reasonCode reauthRequired, 200 so the app reads it, and makes nothing; on a server with no
+        contact books (no dav-server@contact-services) reasonCode unavailable. replaceAppPasswordId, the one the app kept,
+        is revoked first, only when it is a carddav password made for this request's device key (any other id is passed
+        over). Answers {appPasswordId, password, username, addressBooksUrl}. create#UserAppPassword is called with
+        authorization off, after this transition's own check#RecentAuth: the service checks a recent sign-in
+        (require_recent_auth) only when authorization is on, so the check here is the one that holds.
+        revokeContactsAppPassword revokes one (the sync turned off), likewise only a carddav password of this device key.
+        The services act on the current user's own passwords alone. 401 without a user. -->
+    <transition name="contactsAppPassword" method="post">
+        <parameter name="replaceAppPasswordId"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            // an app's own key only: the password goes into the app's key store, never to a page or a browser session
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a contacts password'))
+            else {
+                const sync = ec.service.sync().name('org.moqui.resource.DavServices.get#SyncAddresses').disableAuthz().call() || {}
+                const recent = ec.service.sync().name('org.moqui.sso.RecentAuthServices.check#RecentAuth').disableAuthz().call() || {}
+                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: 'refused', reason}) }
+                else if (!sync.enabled || !sync.addressBooksUrl) ec.web.sendJsonResponse({reasonCode: 'unavailable'})
+                else if (recent.recent !== true) ec.web.sendJsonResponse({reasonCode: 'reauthRequired'})
+                else {
+                    const devices = ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || []
+                    const current = Array.from(devices).find((row) => row.current)
+                    const device = current?.deviceName || ec.l10n.localize('This device')
+                    // the password the app kept from an earlier turn on, only a carddav one of this device key: any other id
+                    // (an ssh, git or dav password, another device's) is passed over, and one gone or revoked already is no matter
+                    if (replaceAppPasswordId && current?.loginKey) {
+                        const kept = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserAppPasswords').disableAuthz().call()?.appPasswordList || [])
+                            .find((row) => row.appPasswordId === String(replaceAppPasswordId) && row.scope === 'carddav' && row.deviceLoginKey === current.loginKey)
+                        if (kept) ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword')
+                            .parameters({appPasswordId: kept.appPasswordId}).disableAuthz().call()
+                        ec.message.clearErrors()
+                    }
+                    // authorization off, as no grant of the service to every user is wanted (it makes ssh, git and other
+                    // passwords too): the sign-in in the last five minutes was checked just above (check#RecentAuth), and
+                    // the password is the current user's own, of the carddav scope, bound to this device key
+                    const out = ec.service.sync().name('org.moqui.impl.UserServices.create#UserAppPassword')
+                        .parameters({name: device + ' · ' + ec.l10n.localize('Phone contacts'), scope: 'carddav', forThisDevice: true}).disableAuthz().call() || {}
+                    if (ec.message.hasError() || !out.password) {
+                        const reason = ec.message.errorsString
+                        ec.message.clearErrors()
+                        ec.web.sendJsonResponse({reasonCode: 'refused', reason})
+                    } else ec.web.sendJsonResponse({appPasswordId: out.appPasswordId, password: out.password,
+                        username: sync.username, addressBooksUrl: sync.addressBooksUrl})
+                }
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="revokeContactsAppPassword" method="post">
+        <parameter name="appPasswordId" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a contacts password'))
+            else {
+                // only a carddav password of this device key: the app's own, never another of the user's passwords
+                const current = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call()?.deviceList || [])
+                    .find((row) => row.current)
+                const kept = current?.loginKey && Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserAppPasswords').disableAuthz().call()?.appPasswordList || [])
+                    .find((row) => row.appPasswordId === String(appPasswordId) && row.scope === 'carddav' && row.deviceLoginKey === current.loginKey)
+                if (!kept) { ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason: ec.l10n.localize('No such contacts password of this device')}) }
+                else {
+                    ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserAppPassword').parameters({appPasswordId: kept.appPasswordId}).disableAuthz().call()
+                    if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({revoked: false, reason}) }
+                    else ec.web.sendJsonResponse({revoked: true})
+                }
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The phone's SIM texts (plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md): the phone APK's own calls, to a request
+        signed in by a device key alone (else 403), each with installId, the phone install's 32 hex digits, and taken only
+        from the owner of that install's SIM bridge (403 notThisPhone) while chat@sim-sync is not false (reasonCode syncOff,
+        200). simBridge (installId, phoneName, lines JSON [{subId, number, carrier, countryIso}], pushService, importDone;
+        sync false, deleteRooms): the check-in, or the sync turned off (store#SimBridge) → {chatBridgeId, created,
+        importDone}. simIn
+        (multipart: installId, items, the JSON array of items, importDone, and the files file0 to file19, an item's files
+        their indexes; or a JSON body with no files): the phone's texts (receive#SimItems) → {outcomeList}. simOutbox
+        (installId) → {deliveryList} (get#SimOutbox). simFile (installId, chatBridgeDeliveryId, index): the file's bytes.
+        simSent (installId, chatBridgeDeliveryId, status sent, failed, uncertain or delivered, externalEventId, errorCode) →
+        {outcome} (finish#SimSend). A refusal answers {reasonCode, reason} with its status (400 a post that is not the
+        phone's shape, 404 a delivery or file not the bridge's). The services check the caller themselves and act on the
+        current user's own bridge alone, so they run without authorization. 401 without a user. -->
+    <transition name="simBridge" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const flag = (value) => value === true || value === 'true' ? true : value === false || value === 'false' ? false : null
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.store#SimBridge').parameters({installId: p.installId,
+                    phoneName: p.phoneName, lines: p.lines ?? null, pushService: flag(p.pushService), importDone: flag(p.importDone),
+                    sync: flag(p.sync) !== false, deleteRooms: flag(p.deleteRooms) === true}).disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simIn" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                // the files file0 to file19, at their indexes (one missing is refused with the items that name it)
+                const fileList = []
+                for (let at = 0; at < 20; at++) fileList.push(p['file' + at] ?? null)
+                while (fileList.length && fileList[fileList.length - 1] == null) fileList.pop()
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.receive#SimItems').parameters({installId: p.installId,
+                    itemList: p.items ?? null, fileList, importDone: p.importDone === true || p.importDone === 'true'}).disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simOutbox" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.get#SimOutbox').parameters({installId: ec.web.parameters.installId})
+                    .disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simFile" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.get#SimFile').parameters({installId: p.installId,
+                    chatBridgeDeliveryId: p.chatBridgeDeliveryId, index: p.index}).disableAuthz().call() || {}
+                // the file of the user's own delivery, which get#SimFile checked: read with authorization off, as the service reads it
+                if (out.location && !ec.message.hasError()) {
+                    const wasDisabled = ec.artifactExecution.disableAuthz()
+                    try {
+                        ec.web.sendResourceResponse(out.location, false, out.fileName)
+                    } finally {
+                        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+                    }
+                }
+                else sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="simSent" method="post">
+        <actions><script><![CDATA[
+            const sim = ec.resource.script('component://framework/service/org/moqui/chat/Sim.js')
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key syncs its texts'))
+            else {
+                const p = ec.web.parameters
+                const out = ec.service.sync().name('org.moqui.chat.SimServices.finish#SimSend').parameters({installId: p.installId,
+                    chatBridgeDeliveryId: p.chatBridgeDeliveryId, status: p.status, externalEventId: p.externalEventId, errorCode: p.errorCode})
+                    .disableAuthz().call() || {}
+                sim.execute('respond', {out})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The phone APK's copy of the user's Blocked list (plans/archive/Comms-Messaging2.md §3, Screening and the Blocked list): its
+        call screening and its texts read the copy on the phone, never the server within a call. To a request signed in by
+        a device key alone (else 403; 401 without a user): {blockedList: [{phoneNumber}], silenceUnknown}
+        (CallHandlingServices get#PhoneScreening, the current user's own). -->
+    <transition name="phoneScreening" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else if (ec.user.loginKeyKind !== 'device') ec.web.sendJsonError(403, ec.l10n.localize('Only the phone app signed in with its device key reads the Blocked list'))
+            else {
+                const out = ec.service.sync().name('org.moqui.call.CallHandlingServices.get#PhoneScreening').disableAuthz().call() || {}
+                ec.message.clearErrors()
+                ec.web.sendJsonResponse({blockedList: Array.from(out.blockedList || []), silenceUnknown: out.silenceUnknown === true})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- An app's own mesh radio (plans/archive/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
+        radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
+        with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device
+        key's request alone, else 403); and the
+        messages two apps carried with no server, filed (file#DirectMessages, messagesJson a JSON array). The services
+        act for the current user alone. 401 without a user. -->
+    <transition name="meshLinkCode" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.MeshServices.create#LinkCode').disableAuthz().call() || {}
+                if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason}) }
+                else ec.web.sendJsonResponse({linkCode: out.linkCode, codeExpireDate: out.codeExpireDate})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="meshCommandKey" method="post">
+        <parameter name="chatAddressId" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            // an app's own key only: the command key goes into the app's secret store, never to a page or a browser session
+            else if (ec.user.loginKeyKind !== 'device') { ec.web.sendJsonError(403, ec.l10n.localize('Only an app signed in with its device key gets a command key')) }
+            else {
+                const out = ec.service.sync().name('org.moqui.chat.MeshAdminServices.create#CommandKey')
+                    .parameters({chatAddressId: String(chatAddressId)}).disableAuthz().call() || {}
+                if (ec.message.hasError() || !out.commandKey) {
+                    const reason = ec.message.errorsString
+                    ec.message.clearErrors()
+                    ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason})
+                } else ec.web.sendJsonResponse({commandKey: out.commandKey})
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="meshFile" method="post">
+        <parameter name="messagesJson" required="true"/>
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                let messageList = null
+                try { messageList = JSON.parse(String(messagesJson)) } catch (err) { messageList = null }
+                if (!Array.isArray(messageList)) ec.web.sendJsonError(400, ec.l10n.localize('messagesJson is a JSON array'))
+                else {
+                    const out = ec.service.sync().name('org.moqui.chat.MeshServices.file#DirectMessages')
+                        .parameters({messageList}).disableAuthz().call() || {}
+                    if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason, resultList: []}) }
+                    else ec.web.sendJsonResponse({resultList: out.resultList || []})
+                }
             }
             ]]></script></actions>
         <default-response type="none"/>
@@ -171,7 +498,8 @@ along with this software (see the LICENSE.md file). If not, see
                         .parameters({shareId: value('shareId') || '', latitude: value('latitude'), longitude: value('longitude'),
                             accuracy: value('accuracy'), heading: value('heading'), speed: value('speed'), audienceVersion: value('audienceVersion'),
                             observedDate: value('observedDate') && Number.isFinite(observed) ? new Date(observed) : null}).call() || {}
-                    answer = {statusCode: Number(out.statusCode) || (ec.message.hasError() ? 400 : 200), reasonCode: out.reasonCode || null,
+                    // the errors' status (MD5-5): a fault 500, tried again; 401 or 403 a sign-in; a refusal 400, passed over
+                    answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
                         retryAfterSeconds: out.retryAfterSeconds == null ? null : Number(out.retryAfterSeconds),
                         reason: ec.message.hasError() ? ec.message.errorsString : null}
                 } catch (err) {
@@ -283,6 +611,8 @@ along with this software (see the LICENSE.md file). If not, see
         // plans/archive/Terminal-Fancy.md §10), before the client, which registers its components, and before Assist,
         // which floats
         footer_scripts.add('/js/WebrootFloats.js')
+        // speech in the page (moqui.speech): Assist's dictation is sent to the server as a 16 kHz WAV made here
+        footer_scripts.add('/js/WebrootSpeech.js')
         // Assist: the drawer, its store, transport and follow (moqui.assist), before the client, which registers its components
         footer_scripts.add('/js/WebrootAssist.js')
         // the Constitution's reading view, reference dialog and the drawer's Rules pane (moqui.constitution)

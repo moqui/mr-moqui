@@ -144,6 +144,12 @@ impl ProviderError {
         }
     }
 
+    /// Whether the endpoint could not be reached: no connection or no answer in time, with no HTTP status. A 4xx or
+    /// 5xx is the model's answer, which another endpoint would not change.
+    pub fn unreachable(&self) -> bool {
+        matches!(self.class, ErrorClass::Network | ErrorClass::Timeout) && self.status.is_none()
+    }
+
     /// The finish of a call that ended with this error.
     pub fn into_finish(self) -> Finish {
         match self.class {

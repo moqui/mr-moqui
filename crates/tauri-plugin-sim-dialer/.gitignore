@@ -1,0 +1,3 @@
+# What the plugin's build writes for an Android target (tauri-plugin's build: Tauri's Android API) and Gradle's output
+/android/.tauri
+/android/build

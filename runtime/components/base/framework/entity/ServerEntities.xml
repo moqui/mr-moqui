@@ -103,13 +103,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sshHostKeyFingerprint" type="text-medium"><description>The member's SSH host key (SHA256:...), which
             peers pin when cluster-member@transport is ssh and the clusterBaseUrl is ssh://host:port.</description></field>
         <field name="binaryVersion" type="text-short"><description>The moqui binary's version the member runs, which a
-            linked member tells its edge node with its cluster's member list (plans/Edge-Node2.md §4.4).</description></field>
+            linked member tells its edge node with its cluster's member list (plans/archive/Edge-Node2.md §4.4).</description></field>
         <field name="edgeLinkUrl" type="text-medium"><description>On a member of an edge cluster, where a local node dials
-            it (its edge@link-url): the edge node's Hello answer lists each live member with it (plans/Edge-Node2.md
+            it (its edge@link-url): the edge node's Hello answer lists each live member with it (plans/archive/Edge-Node2.md
             §4.6).</description></field>
         <field name="edgeMemberKey" type="text-medium"><description>The fingerprint of the member's own edge link key
             (runtime/db/edge_member_key), which a linked member tells its edge node with its cluster's member list: the
             edge node admits that member id only with that key (SEC-CLU-81).</description></field>
+        <field name="mailAddresses" type="text-medium"><description>On a member of an edge cluster, the addresses its
+            mail leaves from (its edge@mail-addresses, else its edge@public-addresses): the mail of the edge node's local
+            nodes leaves from any live member, so the offer names each one's for their SPF records (plans/archive/Edge-Node2.md
+            E19).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
             written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
             NAME STATE[ PORT] (on, failed or skipped, the port while it is bound), or "none on"; then each service
@@ -133,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="gitRepositoryId" type="id"/>
         <field name="remoteUrl" type="text-medium"/>
         <field name="branch" type="text-medium"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"/>
         <field name="dataTypes" type="text-medium"><description>The data types to load, comma separated.</description></field>
@@ -153,9 +157,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium" is-pk="true"/>
         <field name="issuedDate" type="date-time"><description>When the source signed the attestation taken last</description></field>
         <field name="deploymentId" type="id"><description>The source server's deployment</description></field>
-        <field name="commitId" type="text-short"><description>The commit it attests: the only one another cluster
+        <field name="commitId" type="text-medium"><description>The commit it attests: the only one another cluster
             member applies for it under require-passed-run</description></field>
-        <field name="deployedCommitId" type="text-short"><description>The commit an attested deploy put in place: the
+        <field name="deployedCommitId" type="text-medium"><description>The commit an attested deploy put in place: the
             only one a start writes from the database under require-passed-run</description></field>
         <field name="repositoryUrl" type="text-medium"/>
         <field name="branch" type="text-medium"/>
@@ -168,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="historyDate" type="date-time" is-pk="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
         <field name="status" type="text-short"/>
-        <field name="commitId" type="text-short"/>
+        <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
     </entity>
@@ -462,11 +466,11 @@ along with this software (see the LICENSE.md file). If not, see
             itself is only in the file given to the container -->
         <field name="pairingTokenHash" type="text-medium"/>
         <field name="pairingTokenExpires" type="date-time"/>
-        <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the X25519 key its
-            bootstrap bundle is sealed to, both pinned at pairing; the approvers' signing keys it pinned (JSON, version and
+        <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the hybrid
+            (MLKEM768-X25519) key its bootstrap bundle is sealed to, both pinned at pairing; the approvers' signing keys it pinned (JSON, version and
             keys); when it paired, took its bundle, and the address its link last came from -->
         <field name="linkKeyFingerprint" type="text-medium"/>
-        <field name="linkBundleKey" type="text-medium"/>
+        <field name="linkBundleKey" type="text-long"/>
         <field name="linkPairedDate" type="date-time"/>
         <field name="linkAddress" type="text-medium"/>
         <field name="approverSet" type="text-long"/>
@@ -486,7 +490,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- while the instance is sealed and takes recovery shares: the key it made for this unseal (hex), its
             signature by the link key and when it stops being taken, so any member of a manager cluster answers a
             holder (InstanceSealedShare holds what holders sealed to it) -->
-        <field name="unsealKeyPublic" type="text-medium"/>
+        <field name="unsealKeyPublic" type="text-long"/>
         <field name="unsealKeySignature" type="text-medium"/>
         <field name="unsealKeyExpires" type="number-integer"/>
         <!-- SSH, the other transport (§4.4): host:port of the instance's SSH admin shell or its host's sshd, the user, and
@@ -585,7 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
             removed when it takes it, unseals or its link ends.</description>
         <field name="appInstanceId" type="id" is-pk="true"/>
         <field name="holderUserId" type="id" is-pk="true"/>
-        <field name="unsealPublic" type="text-medium"/>
+        <field name="unsealPublic" type="text-long"/>
         <field name="sealedShare" type="text-long"/>
         <field name="postedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
@@ -1223,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="providerKey"/></relationship>
     </entity>
 
-    <!-- ========== Certificates by ACME (plans/Edge-Node2.md §4.8): System › Certificates, moqui-host src/acme ========== -->
+    <!-- ========== Certificates by ACME (plans/archive/Edge-Node2.md §4.8): System › Certificates, moqui-host src/acme ========== -->
     <entity entity-name="AcmeName" package="moqui.server" use="configuration" cache="never">
         <description>A host name an operator set up on System › Certificates to get its certificate from an ACME
             authority (Let's Encrypt by default). Nothing is ever requested for a name with no row. The order answers the

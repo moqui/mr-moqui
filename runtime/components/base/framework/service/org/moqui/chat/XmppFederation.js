@@ -1,0 +1,568 @@
+// This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
+//
+// Remote XMPP users in chat (federation, C3b; plans/archive/JMP-Chat.md §4.2, J2c): the services of org.moqui.chat.XmppServices
+// that the host's federation router and the users' XMPP sessions call.
+//
+// One ChatBridge, XMPP_FEDERATION (CbtXmpp, adapter xmpp, the host's), is federation. A conversation of a local user
+// and a JID on another server is a room of type CrtExternal named for the JID, mapped to that bridge by a ChatRoomBridge
+// whose externalRoomId is "<the user's bare JID>/<the remote bare JID>", as an SMS pair room is "ours/theirs": what the
+// remote sends comes in through ingest#Event (as a ChatExternalUser of the bridge, a member from its first message), and
+// what the user writes there, from the web or an XMPP app, goes out through the bridge's delivery to the adapter.
+//
+// Who may write to a user: the user's CHAT_XMPP_REMOTE preference, contacts (the default: a JID in their roster, or one
+// they already have a conversation with), anyone, or nobody; never a JID or domain the user blocked (XEP-0191), nor a
+// domain an administrator blocked (XmppRemoteDomain). The roster's outside JIDs are XmppRosterItem rows with their
+// RFC 6121 subscription; presence comes in only from a contact the user subscribed to, and goes out to those subscribed
+// to the user.
+//
+// A room an owner opened to other servers (ChatRoom.federationEnabled; never an encrypted room or one with a timer) is
+// joined from another server by presence to its JID with a nickname (XEP-0045): the occupant is an XmppRemoteOccupant
+// row, the room is mapped to the federation bridge by its own JID, an occupant's message is stored as theirs and
+// reflected to every occupant, and what the room's people write goes to each occupant through the bridge's adapter.
+
+const BRIDGE = 'moqui.chat.ChatBridge'
+const MAPPING = 'moqui.chat.ChatRoomBridge'
+const ROOM = 'moqui.chat.ChatRoom'
+const MEMBER = 'moqui.chat.ChatRoomMember'
+const ROSTER = 'moqui.xmpp.XmppRosterItem'
+const DOMAIN = 'moqui.xmpp.XmppRemoteDomain'
+const OCCUPANT = 'moqui.xmpp.XmppRemoteOccupant'
+/** The longest nickname in a federated room. */
+const MAX_NICK = 64
+const BLOCKED = 'moqui.xmpp.XmppBlockedJid'
+const PREFERENCE = 'moqui.security.UserPreference'
+/** The bridge of federation. */
+const FEDERATION = 'XMPP_FEDERATION'
+/** Who may write to a user from another server: contacts, anyone or nobody. */
+const POLICY_KEY = 'CHAT_XMPP_REMOTE'
+const POLICIES = ['contacts', 'anyone', 'nobody']
+/** The longest text taken from a remote message, in characters. */
+const MAX_TEXT = 20000
+
+const find = (entity) => ec.entity.find(entity).disableAuthz()
+const one = (entity, fields) => find(entity).condition(fields).one()
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const blank = (value) => value == null || String(value).trim() === ''
+
+function refuse(reasonCode, text) {
+  ec.message.addError(ec.l10n.localize(text))
+  return { reasonCode }
+}
+
+/** The bare JID of `jid`, in lower case. */
+function bare(jid) {
+  return String(jid || '').split('/')[0].trim().toLowerCase()
+}
+
+function domainOf(jid) {
+  const value = bare(jid)
+  return value.includes('@') ? value.slice(value.indexOf('@') + 1) : value
+}
+
+/** This server's domains: the users', the rooms' and the uploads'. */
+function localDomains() {
+  const domain = String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase()
+  if (!domain) return []
+  const named = (selector, fallback) => String(ec.factory.getConfValue(selector) || '').trim().toLowerCase() || fallback
+  return [domain, named('xmpp-server@rooms-domain', 'rooms.' + domain), named('xmpp-server@upload-domain', 'upload.' + domain)]
+}
+
+function domainBlocked(domain) {
+  const row = one(DOMAIN, { remoteDomain: domain })
+  return !!(row && row.blockedDate)
+}
+
+/** Whether `userId` blocked `jid` or its domain (XEP-0191). */
+function jidBlocked(userId, jid) {
+  return !!(one(BLOCKED, { userId, jid: bare(jid) }) || one(BLOCKED, { userId, jid: domainOf(jid) }))
+}
+
+function policyOf(userId) {
+  const row = one(PREFERENCE, { userId, preferenceKey: POLICY_KEY })
+  const value = row ? String(row.preferenceValue || '').trim().toLowerCase() : ''
+  return POLICIES.includes(value) ? value : 'contacts'
+}
+
+/** The federation bridge, made the first time. */
+function federationBridge() {
+  const bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
+  if (bridge) return bridge
+  // made in a transaction of its own (create#FederationBridge): the node's start and the first conversations of several
+  // users may make it at once, and a second insert fails only at its own commit, never the caller's (whose stanza would
+  // be lost); asked again, it finds the row the first one made. The caller's transaction is not asked: it may not see a
+  // row committed after it read there was none (a transaction cache keeps what it first read), and what it writes refers
+  // to the bridge by its id, which the committed row answers
+  let failure = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    failure = makeFederationBridge()
+    if (failure == null) return { chatBridgeId: FEDERATION }
+  }
+  throw new Error('The federation bridge was not made: ' + failure)
+}
+
+/** create#FederationBridge in a transaction of its own, as a probe: what failed, or null when the bridge is there. */
+function makeFederationBridge() {
+  ec.message.pushErrors()
+  try {
+    ec.service.sync().name('org.moqui.chat.XmppServices.create#FederationBridge').requireNewTransaction(true).disableAuthz().call()
+    return ec.message.hasError() ? ec.message.errorsString : null
+  } catch (err) {
+    return String(err)
+  } finally {
+    ec.message.clearErrors()
+    ec.message.popErrors()
+  }
+}
+
+/** create#FederationBridge: the federation bridge's row when there is none, in the caller's new transaction. */
+function createFederationBridge() {
+  if (one(BRIDGE, { chatBridgeId: FEDERATION })) return {}
+  const bridge = ec.entity.makeValue(BRIDGE)
+  bridge.setFields({ chatBridgeId: FEDERATION, typeEnumId: 'CbtXmpp', adapterName: 'xmpp', name: 'XMPP federation',
+    statusId: 'CbsNotConnected', createdDate: ec.user.nowTimestamp }, true, null, null)
+  bridge.create()
+  return {}
+}
+
+/** The conversation's key on the bridge: the local user's bare JID and the remote's. */
+function pairKey(localJid, remoteJid) {
+  return bare(localJid) + '/' + bare(remoteJid)
+}
+
+function mappingOf(externalRoomId) {
+  return Array.from(find(MAPPING).condition('chatBridgeId', FEDERATION).condition('externalRoomId', externalRoomId)
+    .condition('thruDate', null).list())[0] || null
+}
+
+/**
+ * The conversation of `userId` (default the current user), whose bare JID is `localJid`, with `remoteJid` on another
+ * server: made, with its mapping, when there is none, the user a member again when they had left it.
+ */
+function ensureRemoteRoom(p) {
+  const userId = p.userId || ec.user.userId
+  const remote = bare(p.remoteJid)
+  const local = bare(p.localJid)
+  if (!userId || !local.includes('@')) return refuse('badJid', 'A conversation is between two JIDs')
+  if (!remote || remote.length > 250 || /\s/.test(remote)) return refuse('badJid', 'Not a JID')
+  const locals = localDomains()
+  if (!locals.length) return refuse('noDomain', 'XMPP has no domain')
+  if (locals.includes(domainOf(remote))) return refuse('notRemote', 'A JID of this server is not a remote one')
+  if (locals[0] !== domainOf(local)) return refuse('badJid', 'Not a JID of this server')
+  if (domainBlocked(domainOf(remote))) return refuse('domainBlocked', 'That server is blocked here')
+  const externalRoomId = pairKey(local, remote)
+  // the usual case, each message after the first: the conversation and the user in it, read with no lock
+  let mapping = mappingOf(externalRoomId)
+  let room = mapping ? one(ROOM, { chatRoomId: mapping.chatRoomId }) : null
+  if (room) {
+    const current = one(MEMBER, { chatRoomId: room.chatRoomId, userId })
+    if (current && !current.leftDate) {
+      return { chatRoomId: room.chatRoomId, chatBridgeId: FEDERATION, chatRoomBridgeId: mapping.chatRoomBridgeId, externalRoomId, created: false }
+    }
+  }
+  federationBridge()
+  // the user's row lock: two first messages of a pair at once make one room. Never the bridge's row, which ingest#Event
+  // locks for a new sender before the room's: the locks here go the user's, then the room's (as add#Member), then the
+  // user's chat state (record#UserChange), the order ingest#Event takes the last two in
+  find('moqui.security.UserAccount').condition('userId', userId).selectField('userId').forUpdate(true).one()
+  const now = ec.user.nowTimestamp
+  mapping = mappingOf(externalRoomId)
+  room = mapping ? one(ROOM, { chatRoomId: mapping.chatRoomId }) : null
+  let created = false
+  if (!room) {
+    room = ec.entity.makeValue(ROOM)
+    room.setSequencedIdPrimary()
+    room.setFields({ roomTypeEnumId: 'CrtExternal', roomName: remote, topic: ec.resource.expand('XMPP with ${remote}', '', { remote }),
+      visibilityEnumId: 'CrvMembers', createdDate: now, lastEventSeq: 0, lastEventDate: now }, true, null, null)
+    room.create()
+    if (mapping) {
+      mapping.setFields({ thruDate: now }, true, null, null)
+      mapping.update()
+    }
+    mapping = ec.entity.makeValue(MAPPING)
+    mapping.setSequencedIdPrimary()
+    mapping.setFields({ chatRoomId: room.chatRoomId, chatBridgeId: FEDERATION, externalRoomId, externalRoomName: remote,
+      directionEnumId: 'CrbBoth', fromDate: now }, true, null, null)
+    mapping.create()
+    created = true
+  }
+  find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+  const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId })
+  if (!member) {
+    const actorOf = ec.service.sync().name('org.moqui.chat.ChatServices.get#LocalActors').parameter('userIdList', [userId])
+      .disableAuthz().call()?.actorMap || {}
+    const row = ec.entity.makeValue(MEMBER)
+    row.setFields({ chatRoomId: room.chatRoomId, chatActorId: actorOf[userId], userId, roleEnumId: 'CmrMember', joinedDate: now,
+      lastReadEventSeq: Number(room.lastEventSeq || 0), notificationLevelEnumId: 'CnlAll', isPinned: 'N', isMuted: 'N' }, true, null, null)
+    row.create()
+    ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameter('changeList', [{ userIdList: [userId],
+      changeKind: 'membership', chatRoomId: room.chatRoomId, change: { member: true, roleEnumId: 'CmrMember', action: 'joined' },
+      pushMessage: { kind: 'room', action: 'joined', chatRoomId: room.chatRoomId } }]).disableAuthz().call()
+  } else if (member.leftDate) {
+    member.setFields({ leftDate: null, joinedDate: now }, true, null, null)
+    member.update()
+  }
+  return { chatRoomId: room.chatRoomId, chatBridgeId: FEDERATION, chatRoomBridgeId: mapping.chatRoomBridgeId, externalRoomId, created }
+}
+
+/** The remote bare JID of a room that is a conversation with one, else null. */
+function remoteJidOf(chatRoomId) {
+  const mapping = Array.from(find(MAPPING).condition('chatRoomId', chatRoomId).condition('chatBridgeId', FEDERATION)
+    .condition('thruDate', null).list())[0]
+  if (!mapping) return null
+  const key = String(mapping.externalRoomId || '')
+  return key.includes('/') ? key.slice(key.indexOf('/') + 1) : null
+}
+
+/** A file's name from its link's last path segment, as XMPP apps name a file they send; null when it has none. */
+function fileNameOf(url) {
+  const path = String(url).replace(/[?#].*$/, '')
+  let name = path.slice(path.lastIndexOf('/') + 1)
+  try {
+    name = decodeURIComponent(name)
+  } catch (err) {
+    // a name with a broken escape is used as it is
+  }
+  name = name.replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').trim().slice(-120)
+  return name && name !== '.' && name !== '..' ? name : null
+}
+
+/** Whether `userId` (`localJid`) takes a message from `remoteJid` by their CHAT_XMPP_REMOTE choice. */
+function messageAllowed(userId, localJid, remoteJid) {
+  const policy = policyOf(userId)
+  if (policy === 'anyone') return true
+  if (policy === 'nobody') return false
+  if (one(ROSTER, { userId, jid: bare(remoteJid) })) return true
+  const mapping = mappingOf(pairKey(localJid, remoteJid))
+  if (!mapping) return false
+  const member = one(MEMBER, { chatRoomId: mapping.chatRoomId, userId })
+  return !!(member && !member.leftDate)
+}
+
+function rosterItem(userId, jid) {
+  return one(ROSTER, { userId, jid: bare(jid) })
+}
+
+/** Store `fields` on the roster item of `userId` and `jid`, made when there is none. */
+function putRosterItem(userId, jid, fields) {
+  let item = rosterItem(userId, jid)
+  if (!item) {
+    item = ec.entity.makeValue(ROSTER)
+    item.setFields(Object.assign({ userId, jid: bare(jid), subscription: 'none', askOut: 'N', askIn: 'N', createdDate: ec.user.nowTimestamp },
+      fields), true, null, null)
+    item.create()
+  } else {
+    item.setFields(fields, true, null, null)
+    item.update()
+  }
+  return item
+}
+
+/** The subscription with one side added or taken: 'to' (the user sees the contact) or 'from' (the contact sees the user). */
+function subscriptionWith(subscription, side, on) {
+  const has = { to: subscription === 'to' || subscription === 'both', from: subscription === 'from' || subscription === 'both' }
+  has[side] = on
+  return has.to && has.from ? 'both' : has.to ? 'to' : has.from ? 'from' : 'none'
+}
+
+/** A presence from `fromJid` to `userId`: its subscription kind applied, and whether it goes to the user's sessions. */
+function presenceIn(userId, type, fromJid) {
+  const item = rosterItem(userId, fromJid)
+  const subscription = item ? item.subscription || 'none' : 'none'
+  switch (type) {
+    case 'subscribe': {
+      if (policyOf(userId) === 'nobody') return { outcome: 'refused', reasonCode: 'notTaken' }
+      // already allowed to see the user: answered at once
+      if (subscription === 'from' || subscription === 'both') return { outcome: 'reply', reply: 'subscribed', userId }
+      putRosterItem(userId, fromJid, { askIn: 'Y' })
+      return { outcome: 'route', userId }
+    }
+    case 'subscribed':
+      if (!item || item.askOut !== 'Y') return { outcome: 'refused', reasonCode: 'notAsked' }
+      putRosterItem(userId, fromJid, { subscription: subscriptionWith(subscription, 'to', true), askOut: 'N' })
+      return { outcome: 'route', userId }
+    case 'unsubscribed':
+      if (!item) return { outcome: 'refused', reasonCode: 'notContact' }
+      putRosterItem(userId, fromJid, { subscription: subscriptionWith(subscription, 'to', false), askOut: 'N' })
+      return { outcome: 'route', userId }
+    case 'unsubscribe':
+      if (!item) return { outcome: 'refused', reasonCode: 'notContact' }
+      putRosterItem(userId, fromJid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
+      return { outcome: 'route', userId }
+    case 'probe': {
+      if (subscription !== 'from' && subscription !== 'both') return { outcome: 'refused', reasonCode: 'notSubscribed' }
+      const statuses = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses').parameter('userIdList', [userId])
+        .disableAuthz().call()?.statusMap || {}
+      const presence = statuses[userId]?.presence || 'offline'
+      return { outcome: 'reply', reply: presence === 'offline' ? 'unavailable' : 'available', show: presence === 'online' ? '' : presence, userId }
+    }
+    case 'error':
+      return { outcome: 'refused', reasonCode: 'error' }
+    default:
+      // an available or unavailable presence: only from a contact the user subscribed to
+      if (subscription !== 'to' && subscription !== 'both') return { outcome: 'refused', reasonCode: 'notSubscribed' }
+      return { outcome: 'route', userId }
+  }
+}
+
+/**
+ * A stanza from another server to one of this server's users, from the federation router (its domain authenticated):
+ * a message is stored in the conversation (its receipt noted), a presence applied, each only as the user takes it.
+ * outcome: accepted (stored), route (to the user's XMPP sessions as it is), reply (a presence to send back: reply,
+ * show), or refused with reasonCode.
+ */
+function receiveRemote(p) {
+  const fromJid = bare(p.from)
+  const toJid = bare(p.to)
+  if (!fromJid || domainOf(fromJid) !== String(p.domain || '').toLowerCase()) return { outcome: 'refused', reasonCode: 'badFrom' }
+  if (domainBlocked(domainOf(fromJid))) return { outcome: 'refused', reasonCode: 'domainBlocked' }
+  if (!blank(p.chatRoomId)) {
+    // to a room: a join or leave in a transaction of its own (this service runs outside one), a message stored as ingest#Event stores it
+    if (p.stanza === 'presence') {
+      const done = ec.service.sync().name('org.moqui.chat.XmppServices.apply#RoomPresence').parameters({ chatRoomId: p.chatRoomId,
+        roomJid: p.roomJid, nick: p.nick, from: p.from, type: p.type }).requireNewTransaction(true).disableAuthz().call() || {}
+      ec.message.clearErrors()
+      return done
+    }
+    if (p.stanza === 'message' && p.type === 'groupchat') return roomMessage(p)
+    return { outcome: 'refused', reasonCode: 'notTaken' }
+  }
+  const account = ec.service.sync().name('org.moqui.chat.XmppServices.get#Account').parameter('username', String(p.username || ''))
+    .disableAuthz().call() || {}
+  if (!account.userId || !account.canLogin) return { outcome: 'refused', reasonCode: 'noUser' }
+  const userId = account.userId
+  if (jidBlocked(userId, fromJid)) return { outcome: 'refused', reasonCode: 'blocked' }
+  if (p.stanza === 'presence') return presenceIn(userId, String(p.type || ''), fromJid)
+  if (p.stanza !== 'message' || p.type === 'error' || p.type === 'groupchat') return { outcome: 'refused', reasonCode: 'notTaken' }
+  if (!blank(p.receivedId)) {
+    // a receipt (XEP-0184) of a message the user sent: delivered to the remote's client
+    ec.service.sync().name('org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt').parameters({ chatBridgeId: FEDERATION,
+      remoteEventId: String(p.receivedId), status: 'delivered' }).disableAuthz().call()
+    if (blank(p.body)) return { outcome: 'accepted', userId }
+  }
+  if (!messageAllowed(userId, toJid, fromJid)) return { outcome: 'refused', reasonCode: 'notContact' }
+  // its files (XEP-0066 links), fetched by the federation bridge's adapter when the message is stored; a body that is
+  // only the link (as Conversations sends a file) is no text
+  const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
+    .slice(0, 10)
+  const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
+  // a chat state or another message with no body or file goes to the user's sessions as it is
+  if (blank(text) && !media.length) return { outcome: 'route', userId }
+  // the room in a transaction of its own, as an SMS pair's: this service runs outside one, as ingest#Event does
+  const room = ec.service.sync().name('org.moqui.chat.XmppServices.ensure#RemoteRoom').parameters({ userId, localJid: toJid,
+    remoteJid: fromJid }).requireNewTransaction(true).disableAuthz().call() || {}
+  if (ec.message.hasError() || !room.chatRoomId) {
+    ec.message.clearErrors()
+    return { outcome: 'refused', reasonCode: room.reasonCode || 'noRoom' }
+  }
+  const id = blank(p.id) ? null : String(p.id).slice(0, 200)
+  const name = rosterItem(userId, fromJid)?.name
+  const item = { itemId: 'm', type: 'message', externalRoomId: room.externalRoomId,
+    externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
+    displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
+  const transactionId = ('xmpp:' + fromJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
+  // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
+  const outcome = ingestMarked(transactionId, item)
+  return { outcome: outcome.outcome === 'rejected' ? 'refused' : 'accepted', reasonCode: outcome.reasonCode || null,
+    userId, chatRoomId: room.chatRoomId }
+}
+
+// ---------- federated rooms ----------
+
+/** The room, when it is open to other servers now. */
+function federatedRoom(chatRoomId) {
+  const room = one(ROOM, { chatRoomId })
+  if (!room || room.federationEnabled !== 'Y' || room.archivedDate || Number(room.messageTimerSeconds) > 0) return null
+  let encrypted = false
+  try {
+    encrypted = room.encrypted === 'Y'
+  } catch (err) {
+    encrypted = false
+  }
+  return encrypted ? null : room
+}
+
+function occupantsOf(chatRoomId) {
+  return rows(OCCUPANT, { chatRoomId }).map((row) => ({ jid: row.occupantJid, nick: row.nick }))
+}
+
+/** The room's mapping on the federation bridge by its own JID, made the first time someone of another server joins. */
+function ensureRoomMapping(chatRoomId, roomJid) {
+  const externalRoomId = bare(roomJid)
+  if (mappingOf(externalRoomId)) return
+  federationBridge()
+  const mapping = ec.entity.makeValue(MAPPING)
+  mapping.setSequencedIdPrimary()
+  mapping.setFields({ chatRoomId, chatBridgeId: FEDERATION, externalRoomId, externalRoomName: externalRoomId, directionEnumId: 'CrbBoth',
+    fromDate: ec.user.nowTimestamp }, true, null, null)
+  mapping.create()
+}
+
+/**
+ * A presence of a user of another server to a room (XEP-0045), in a transaction: available joins it (or changes the
+ * nickname) when the room is open to other servers and the nickname is free, unavailable leaves it. outcome: joined
+ * (occupants, subject), left, or refused (notFederated, badNick, nickTaken).
+ */
+function roomPresence(p) {
+  const occupantJid = String(p.from || '').trim().toLowerCase()
+  if (p.type === 'unavailable') {
+    find(OCCUPANT).condition('chatRoomId', p.chatRoomId).condition('occupantJid', occupantJid).deleteAll()
+    return { outcome: 'left' }
+  }
+  if (!blank(p.type)) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const room = federatedRoom(p.chatRoomId)
+  if (!room) return { outcome: 'refused', reasonCode: 'notFederated' }
+  // the room's row lock: two joins with one nickname at once take it once
+  find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
+  const nick = String(p.nick || '').trim()
+  if (!nick || Array.from(nick).length > MAX_NICK || /[\u0000-\u001f]/.test(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
+  const taken = rows(OCCUPANT, { chatRoomId: p.chatRoomId }).some((row) => row.occupantJid !== occupantJid && String(row.nick).toLowerCase() === nick.toLowerCase())
+  // a local member's nickname is their username (the XMPP sessions')
+  const memberIds = rows(MEMBER, { chatRoomId: p.chatRoomId }).filter((row) => row.userId && !row.leftDate).map((row) => row.userId)
+  const localNick = memberIds.length > 0 && find('moqui.security.UserAccount').condition('userId', 'in', memberIds).condition('username', nick).count() > 0
+  if (taken || localNick) return { outcome: 'refused', reasonCode: 'nickTaken' }
+  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  if (existing) {
+    existing.setFields({ nick }, true, null, null)
+    existing.update()
+  } else {
+    const row = ec.entity.makeValue(OCCUPANT)
+    row.setFields({ chatRoomId: p.chatRoomId, occupantJid, nick, joinedDate: ec.user.nowTimestamp }, true, null, null)
+    row.create()
+  }
+  ensureRoomMapping(p.chatRoomId, p.roomJid)
+  return { outcome: 'joined', occupantList: occupantsOf(p.chatRoomId), subject: room.topic || '' }
+}
+
+/** A message of an occupant to a room: stored as theirs, then reflected to every occupant (outcome reflect). */
+function roomMessage(p) {
+  const occupantJid = String(p.from || '').trim().toLowerCase()
+  const occupant = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
+  if (!occupant) return { outcome: 'refused', reasonCode: 'notOccupant' }
+  if (!federatedRoom(p.chatRoomId)) return { outcome: 'refused', reasonCode: 'notFederated' }
+  const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
+    .slice(0, 10)
+  const text = media.includes(String(p.body || '').trim()) ? '' : String(p.body || '')
+  if (blank(text) && !media.length) return { outcome: 'refused', reasonCode: 'notTaken' }
+  const item = { itemId: 'm', type: 'message', externalRoomId: bare(p.roomJid),
+    externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
+    externalUserId: bare(occupantJid), displayName: occupant.nick, text: text.slice(0, MAX_TEXT), originDate: Date.now(),
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
+  const transactionId = ('xmpp:' + occupantJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
+  const outcome = ingestMarked(transactionId, item)
+  if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }
+  return { outcome: 'reflect', nick: occupant.nick, occupantList: occupantsOf(p.chatRoomId), chatRoomId: p.chatRoomId }
+}
+
+/** ingest#Event of one item on the federation bridge, as its adapter's webhook would: the item's outcome. */
+function ingestMarked(transactionId, item) {
+  const shared = ec.context.sharedMap
+  const marked = shared._chatBridgeWebhook
+  shared._chatBridgeWebhook = FEDERATION
+  let ingested
+  try {
+    ingested = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: FEDERATION,
+      transactionId, transportVerified: true, itemList: [item] }).disableAuthz().call() || {}
+  } finally {
+    shared._chatBridgeWebhook = marked === undefined ? null : marked
+  }
+  const outcome = Array.from(ingested.outcomeList || [])[0] || {}
+  return { outcome: outcome.outcome || (ingested.reasonCode ? 'rejected' : null), reasonCode: outcome.reasonCode || ingested.reasonCode || null }
+}
+
+/**
+ * The URLs an XMPP client or another server fetches the files of a message at: made for each chat file, its token
+ * derived from the file and xmpp-server/upload@secret (the same for every reader, so a message has one URL). No
+ * access check: get#AttachmentUrls checks the reader's, the federation bridge's adapter sends what was written to a
+ * conversation's remote JID.
+ */
+function attachmentUrls(p) {
+  const urlList = []
+  const base = String(System.getProperty('xmpp_resolved_upload_url') || '').replace(/\/+$/, '')
+  // the secret never reaches the script: System.secretCodeHash keys the digest with it (SEC-SCR-03)
+  if (!base || !ec.factory.isConfValueSet('xmpp-server/upload@secret')) return { urlList }
+  // a view-once photo has no URL: it opens only in MR Moqui (plans/archive/Comms-Messaging.md §18.3 phase 16)
+  if (ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind',
+    { chatRoomId: p.chatRoomId, eventSeq: p.eventSeq }).viewOnce) return { urlList }
+  const files = Array.from(find('moqui.chat.ChatAttachment').condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq)
+    .orderBy('chatAttachmentId').list())
+  for (const file of files) {
+    const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+    const tokenHash = ec.user.singleUseCodeHash(token)
+    if (!find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).count()) {
+      const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')
+      row.setSequencedIdPrimary()
+      row.setFields({ tokenHash, fileName: file.fileName, contentType: file.contentType, fileSize: file.fileSize, location: file.location,
+        chatAttachmentId: file.chatAttachmentId, createdDate: ec.user.nowTimestamp, completedDate: ec.user.nowTimestamp }, true, null, null)
+      row.create()
+    }
+    const urlName = String(file.fileName || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(-100)
+    urlList.push(`${base}/xmpp-upload/${token}/${urlName}`)
+  }
+  return { urlList }
+}
+
+// ---------- the current user's own: their roster and subscriptions ----------
+
+/** The current user's outside JIDs, with their subscriptions. */
+function remoteRoster() {
+  return { remoteList: rows(ROSTER, { userId: ec.user.userId }).map((item) => ({ jid: item.jid, name: item.name || null,
+    subscription: item.subscription || 'none', askOut: item.askOut === 'Y', askIn: item.askIn === 'Y' })) }
+}
+
+function storeRosterItem(p) {
+  const jid = bare(p.jid)
+  if (!jid || jid.length > 250 || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
+  const existing = rosterItem(ec.user.userId, jid)
+  if (!existing && find(ROSTER).condition('userId', ec.user.userId).count() >= 1000) return refuse('rosterFull', 'The roster is full')
+  putRosterItem(ec.user.userId, jid, { name: blank(p.name) ? null : String(p.name).trim().slice(0, 200) })
+  return {}
+}
+
+function removeRosterItem(p) {
+  const item = rosterItem(ec.user.userId, p.jid)
+  if (item) item.delete()
+  return {}
+}
+
+/** A subscription presence the current user sends to `jid` (RFC 6121 §3): its roster item follows. */
+function noteSubscription(p) {
+  const jid = bare(p.jid)
+  if (!jid || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
+  const item = rosterItem(ec.user.userId, jid)
+  const subscription = item ? item.subscription || 'none' : 'none'
+  switch (p.type) {
+    case 'subscribe':
+      if (!item && find(ROSTER).condition('userId', ec.user.userId).count() >= 1000) return refuse('rosterFull', 'The roster is full')
+      putRosterItem(ec.user.userId, jid, { askOut: 'Y' })
+      break
+    case 'subscribed':
+      putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', true), askIn: 'N' })
+      break
+    case 'unsubscribe':
+      if (item) putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'to', false), askOut: 'N' })
+      break
+    case 'unsubscribed':
+      if (item) putRosterItem(ec.user.userId, jid, { subscription: subscriptionWith(subscription, 'from', false), askIn: 'N' })
+      break
+    default:
+      return refuse('badType', 'Not a subscription')
+  }
+  return {}
+}
+
+const operations = {
+  // made when federation starts, so first conversations do not race to make it
+  ensureFederationBridge: () => ({ chatBridgeId: federationBridge().chatBridgeId }),
+  createFederationBridge,
+  ensureRemoteRoom, receiveRemote, attachmentUrls, roomPresence,
+  remoteOccupants: (p) => ({ occupantList: occupantsOf(p.chatRoomId) }), remoteRoster, storeRosterItem, removeRosterItem, noteSubscription,
+  remoteJidOf: (p) => ({ remoteJid: remoteJidOf(p.chatRoomId) }),
+}
+
+function execute(op, parameters) {
+  if (!operations[op]) throw new Error('Unknown XMPP federation operation ' + op)
+  return operations[op](parameters) || {}
+}
+
+;({ execute })

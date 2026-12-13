@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A member of a local cluster behind a front node (conf/front/README.md; plans/Edge-Node2.md §4.7): every member runs
+<!-- A member of a local cluster behind a front node (conf/front/README.md; plans/archive/Edge-Node2.md §4.7): every member runs
     this conf, on one external database, and links to the front node on its own with the pairing's key. The front node
     (instance@node-role front, conf/front/MoquiFrontConf.xml) pools the members linked for the pairing and balances its host
     names over the live ones, behind its web protection, so no load balancer of your own is needed, and the members need
@@ -57,7 +57,7 @@
         /health answers 503. Draining the only live member takes the pairing's names offline at the front. -->
 
     <!-- SSH on this machine only (the default conf binds every address, plans/archive/Runtime-Config.md §3.9): the SSH tunnel
-        from the front and its edge members is served in process, so a member opens no inbound port for it (plans/Sealed-Secrets.md §3.9). A
+        from the front and its edge members is served in process, so a member opens no inbound port for it (plans/archive/Sealed-Secrets.md §3.9). A
         member on cluster-member@transport="ssh" sets ssh-server@host in .env to its private address, which the other
         members reach. -->
     <ssh-server host="127.0.0.1"/>

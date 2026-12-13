@@ -59,6 +59,14 @@ pub(super) fn add_error(text: String) {
     ExecutionContext::with_current(|ec| ec.message().add_error(text)).unwrap_or_default();
 }
 
+/// A caught error, recorded by its kind: a fault (a file that could not be read, conf files that do not merge) unless
+/// its kind is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these services decide
+/// themselves stays [`add_error`].
+pub(super) fn add_caught(text: String, err: &(dyn std::error::Error + 'static)) {
+    let kind = moqui_core::context::ErrorKind::of(err);
+    ExecutionContext::with_current(|ec| ec.message().add_failure(text, kind)).unwrap_or_default();
+}
+
 /// The text of the parameter `name`.
 pub(super) fn parameter(parameters: &BTreeMap<String, Value>, name: &str) -> String {
     parameters
@@ -101,10 +109,7 @@ fn preview_conf_reload(
         Ok(report) => {
             out.insert("report".to_string(), json_value(&report));
         }
-        Err(err) => ExecutionContext::with_current(|ec| {
-            ec.message().add_error(format!("The conf files do not merge: {err}"));
-        })
-        .unwrap_or_default(),
+        Err(err) => add_caught(format!("The conf files do not merge: {err}"), &err),
     }
     Ok(out)
 }
@@ -128,11 +133,10 @@ fn reload_conf(
         Ok(report) => {
             out.insert("report".to_string(), json_value(&report));
         }
-        Err(err) => ExecutionContext::with_current(|ec| {
-            ec.message()
-                .add_error(format!("The conf files do not merge, so the running conf stays: {err}"));
-        })
-        .unwrap_or_default(),
+        Err(err) => add_caught(
+            format!("The conf files do not merge, so the running conf stays: {err}"),
+            &err,
+        ),
     }
     Ok(out)
 }
@@ -322,6 +326,8 @@ fn preview_component_deploy(
         directory: parameter(parameters, "directory"),
         username: optional("username"),
         token: optional("accessToken"),
+        // a deploy by hand keeps its credentials for its updates
+        one_time_credentials: false,
     };
     match crate::deploy::git::preview(&factory, &request) {
         Ok(preview) => {
@@ -377,7 +383,16 @@ fn deploy_attested_component(
         .unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     // the data types are the attestation's, signed with it; a request parameter would be the caller's
-    match crate::deploy::git::deploy_attested(&factory, &attestation, &parameter(parameters, "signature")) {
+    // the source's fetch token for this deploy (DG13), beside the attestation and not signed with it: what it fetches
+    // is the source's to give, and the attestation still decides the commit
+    let fetch_token = parameter(parameters, "fetchToken");
+    let fetch_token = Some(fetch_token.as_str()).filter(|token| !token.is_empty());
+    match crate::deploy::git::deploy_attested_with(
+        &factory,
+        &attestation,
+        &parameter(parameters, "signature"),
+        fetch_token,
+    ) {
         Ok(done) => {
             out.insert("componentName".to_string(), Value::string(&done.component));
             out.insert("commitId".to_string(), Value::string(&done.commit));

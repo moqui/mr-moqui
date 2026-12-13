@@ -63,7 +63,7 @@ fn a_link_that_is_down_or_without_media_names_no_media_node() {
     assert_eq!(linked_media_node(&status).unwrap().instance_id, "edge-1");
 }
 
-/// Each edge cluster member's rows may be kept once its own link came up (plans/Edge-Node2.md §4.6): a member whose
+/// Each edge cluster member's rows may be kept once its own link came up (plans/archive/Edge-Node2.md §4.6): a member whose
 /// link never did is refused, and unpairing refuses them all.
 #[test]
 fn each_edge_members_rows_may_be_kept_once_its_link_came_up() {

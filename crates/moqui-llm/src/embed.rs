@@ -22,6 +22,10 @@
 //!
 //! The request body is `{"model", "input"}` with the model's `api-config` merged onto it (`{"dimensions": 1024}` for a
 //! model that shortens its vectors); the vectors come back in the order of `index`.
+//!
+//! A model on the built-in engine (an endpoint of protocol `local`, plans/archive/Machine-Learning.md §2.2, §2.5) is
+//! not posted to: each batch is one [`crate::local::LocalEngine::embed`] call, with the same quota, tarpit and
+//! `LlmCall` row (its use estimated from the characters, with no price).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,6 +54,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// The URL of an endpoint's embeddings API: its path with a last `chat/completions` or `responses` replaced by
 /// `embeddings`, else `/v1/embeddings` on its base URL.
 pub fn embeddings_url(endpoint: &EndpointConf) -> String {
+    api_url(endpoint, "embeddings")
+}
+
+/// The URL of an OpenAI API of an endpoint beside its chat path (`embeddings`, `audio/transcriptions`,
+/// `audio/speech`): its path with a last `chat/completions` or `responses` replaced by `api`, else `/v1/<api>` on its
+/// base URL.
+pub fn api_url(endpoint: &EndpointConf, api: &str) -> String {
     let base = endpoint.url.trim_end_matches('/');
     let path = endpoint
         .path
@@ -58,17 +69,50 @@ pub fn embeddings_url(endpoint: &EndpointConf) -> String {
         .and_then(|path| {
             path.strip_suffix("chat/completions")
                 .or_else(|| path.strip_suffix("responses"))
-                .map(|prefix| format!("{prefix}embeddings"))
+                .map(|prefix| format!("{prefix}{api}"))
         });
     match path {
         Some(path) => format!("{base}/{}", path.trim_start_matches('/')),
-        None => format!("{base}/v1/embeddings"),
+        None => format!("{base}/v1/{api}"),
     }
 }
 
-/// Whether the endpoint has the OpenAI embeddings API.
+/// Whether the endpoint embeds: the OpenAI embeddings API, or the built-in engine.
 pub fn has_embeddings(endpoint: &EndpointConf) -> bool {
-    matches!(endpoint.protocol, ProtocolId::ChatCompletions | ProtocolId::Responses)
+    matches!(
+        endpoint.protocol,
+        ProtocolId::ChatCompletions | ProtocolId::Responses | ProtocolId::Local
+    )
+}
+
+/// One batch on the built-in engine, within `call` and among the engine's places ([`crate::local::with_permit`]): the
+/// vectors, and the use estimated at four characters a token.
+pub(crate) fn embed_local(
+    target: &Target,
+    texts: &[String],
+    call: &crate::local::Call<'_>,
+) -> Result<(Vec<Vec<f32>>, Usage), ProviderError> {
+    let engine = crate::local::engine_for(&target.model).map_err(|error| error.to_provider())?;
+    let vectors = crate::local::with_permit(call, || {
+        engine.embed(&target.model, texts, crate::local::EmbedKind::Document, call)
+    })
+    .map_err(|error| error.to_provider())?;
+    if vectors.len() != texts.len() {
+        return Err(ProviderError::new(
+            ErrorClass::Server,
+            format!(
+                "the built-in engine gave {} vectors for {} texts",
+                vectors.len(),
+                texts.len()
+            ),
+        ));
+    }
+    let characters: usize = texts.iter().map(|text| text.chars().count()).sum();
+    let usage = Usage {
+        input: (characters as u64).div_ceil(4).max(1),
+        ..Usage::default()
+    };
+    Ok((vectors, usage))
 }
 
 /// What one embeddings request answered.
@@ -247,7 +291,7 @@ impl LlmFacade {
         }
         if !has_embeddings(&target.endpoint) {
             return Err(Error::new(format!(
-                "endpoint {} ({}) has no embeddings API; bind the embed feature to a model on a chat-completions or responses endpoint",
+                "endpoint {} ({}) has no embeddings API; bind the embed feature to a model on a chat-completions, responses or local endpoint",
                 target.endpoint.id,
                 target.endpoint.protocol.as_str()
             )));
@@ -302,6 +346,29 @@ impl LlmFacade {
                 record.request_json = Some(body.to_string());
             }
             let started = Instant::now();
+            if crate::local::is_local(target) {
+                let opened = crate::local::Opened::default();
+                let outcome = embed_local(
+                    target,
+                    batch,
+                    &crate::local::Call::new(limits.deadline, None).noting(&opened),
+                );
+                record.opened(&opened);
+                record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+                record.usage_estimated = true;
+                let outcome = match outcome {
+                    Ok((vectors, usage)) => {
+                        record.http_status = Some(200);
+                        record.usage = usage;
+                        Ok(vectors)
+                    }
+                    Err(error) => Err(error),
+                };
+                if !self.finish_batch(facade, target, &mut record, outcome, &mut out) {
+                    break;
+                }
+                continue;
+            }
             let answer = post(
                 target,
                 &url,
@@ -340,29 +407,46 @@ impl LlmFacade {
                     }
                 }
             };
-            match &outcome {
-                Ok(_) => record.finish = Some("stop".to_string()),
-                Err(error) => {
-                    record.finish = Some("error".to_string());
-                    record.error_class = Some(error.class.as_str().to_string());
-                    record.error_text = Some(error.to_string());
-                }
-            }
-            if let Err(error) = self.record_call(facade, target, &record) {
-                tracing::error!(
-                    "the embeddings call to model {} was not logged: {error}",
-                    target.model.id
-                );
-            }
-            match outcome {
-                Ok(vectors) => out.vectors.extend(vectors),
-                Err(error) => {
-                    out.error = Some(error);
-                    break;
-                }
+            if !self.finish_batch(facade, target, &mut record, outcome, &mut out) {
+                break;
             }
         }
         Ok(out)
+    }
+
+    /// Log a batch's call and keep its vectors; false when it failed, so no later batch is sent.
+    fn finish_batch(
+        &self,
+        facade: &EntityFacade,
+        target: &Target,
+        record: &mut CallRecord,
+        outcome: Result<Vec<Vec<f32>>, ProviderError>,
+        out: &mut Batches,
+    ) -> bool {
+        match &outcome {
+            Ok(_) => record.finish = Some("stop".to_string()),
+            Err(error) => {
+                record.finish = Some("error".to_string());
+                record.error_class = Some(error.class.as_str().to_string());
+                record.error_text = Some(error.to_string());
+            }
+        }
+        if let Err(error) = self.record_call(facade, target, record) {
+            tracing::error!(
+                "the embeddings call to model {} was not logged: {error}",
+                target.model.id
+            );
+        }
+        match outcome {
+            Ok(vectors) => {
+                out.vectors.extend(vectors);
+                true
+            }
+            Err(error) => {
+                out.error = Some(error);
+                false
+            }
+        }
     }
 }
 

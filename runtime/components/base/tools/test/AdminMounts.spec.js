@@ -168,6 +168,9 @@ feature("under a mount nothing raw is shown and a raw transition is refused, for
         // what else the link carries in it, an empty value left out
         delegate.output.includes("storePlain=false ../Store?tab=messages")
         delegate.output.includes("mail=true /elsewhere/Mail?accountId=A%201")
+        // a plain route to this server's screens is a screen path from the root, so the screen writes a screen link the
+        // shell follows in place (BOSS UI review: System's Protocols home linked /qapps/Comms/... as plain anchors)
+        delegate.output.includes('voice=false //apps/Comms/Voice {"lineId":"L1"}')
         delegate.output.includes("view=queue") && !delegate.output.includes("empty=")
         delegatePost.errors.includes("Condition failed for transition")
         delegateRan == false

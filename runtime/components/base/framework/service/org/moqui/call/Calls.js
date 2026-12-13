@@ -37,7 +37,7 @@ const QUEUE_ENTRY = 'moqui.call.CallQueueEntry'
 const OPEN_TRANSFER = ['CtsRinging', 'CtsConsulting']
 const TRANSFER_CODES = { CtsRinging: 'ringing', CtsConsulting: 'consulting', CtsCompleted: 'completed', CtsCanceled: 'canceled', CtsFailed: 'failed' }
 const IDENTITY_CODES = { CikLocal: 'local', CikGuest: 'guest', CikPhone: 'phone' }
-const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen', CltAgent: 'agent' }
+const LEG_TYPE_CODES = { CltWeb: 'web', CltGuest: 'guest', CltSipDevice: 'sipDevice', CltPstn: 'pstn', CltScreen: 'screen', CltAgent: 'agent', CltBrowser: 'browser' }
 
 /** Seconds a call rings before it is missed. */
 const ringSeconds = () => Math.max(10, Number(ec.factory.getConfValue('calls@ring-seconds') || 45))
@@ -77,9 +77,11 @@ const rows = (entity, fields) => Array.from(find(entity).condition(fields).list(
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
-const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent'].includes(leg.legTypeEnumId)
+const isTabLeg = (leg) => !isDeviceLeg(leg) && !['CltPstn', 'CltScreen', 'CltAgent', 'CltBrowser'].includes(leg.legTypeEnumId)
 /** A voice agent's leg (join#AgentLeg): its media is the media node's own, not a socket's. */
 const isAgentLeg = (leg) => leg.legTypeEnumId === 'CltAgent'
+/** The Assist presenter's call tab (join#BrowserLeg, plans/archive/Assist-Presenter.md §2.4): publish-only, never a person in the call. */
+const isBrowserLeg = (leg) => leg.legTypeEnumId === 'CltBrowser'
 /** A native screen share's leg (add#ScreenLeg): it publishes the screen of its page leg's participant and ends with that leg. */
 const isScreenLeg = (leg) => leg.legTypeEnumId === 'CltScreen'
 /**
@@ -240,6 +242,14 @@ function directPath(session, legs, participants) {
   if (open.some((leg) => leg.statusId === 'ClsAnswered' && leg.legTypeEnumId !== 'CltWeb')) return false
   const people = participants.filter((p) => open.some((leg) => leg.callParticipantId === p.callParticipantId))
   if (people.length > 2 || people.some((p) => p.identityKindEnumId !== 'CikLocal' || !p.userId)) return false
+  // each person one page in the call, or two while they move it to another device (move#Call: the new leg and the leg it
+  // moves from, until finishMove closes that one), so a move stays on the direct path (plans/archive/Comms-Messaging2.md §1)
+  const pages = open.filter((leg) => leg.statusId === 'ClsAnswered' && isTabLeg(leg))
+  for (const p of people) {
+    const own = pages.filter((leg) => leg.callParticipantId === p.callParticipantId)
+    if (own.length > 2) return false
+    if (own.length === 2 && !own.some((leg) => leg.movedFromLegId && own.some((other) => other.callLegId === leg.movedFromLegId))) return false
+  }
   if (people.some((p) => alwaysRelays(p.userId))) return false
   if (find('moqui.call.CallRecording').condition('callSessionId', session.callSessionId)
     .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).count() > 0) return false
@@ -281,6 +291,19 @@ function setShareMode(p) {
   return { call: view(session, me) }
 }
 
+/**
+ * Whether userId may save the ended call's live transcript (plans/archive/Machine-Learning.md §2.9, D20): one was kept in it, its
+ * rows are kept still, and the user is a host (an admitted host, or the owner of its call link; D8).
+ */
+function transcriptSavable(session, userId) {
+  if (!userId || session.statusId !== 'CssEnded') return false
+  if (!one('moqui.call.CallCaptions', { callSessionId: session.callSessionId })?.transcriptStartedDate) return false
+  const host = one(PARTICIPANT, { callSessionId: session.callSessionId, userId })
+  if (!(host?.roleEnumId === 'CprHost' && host.admissionStatusId === 'CasAdmitted') && linkOwner(session) !== userId) return false
+  return find('moqui.call.CallTranscript').condition('callSessionId', session.callSessionId)
+    .condition('transcriptStartedDate', '!=', null).count() > 0
+}
+
 function view(session, forUserId) {
   const participants = participantsOf(session.callSessionId)
   const legs = legsOf(session.callSessionId)
@@ -320,8 +343,11 @@ function view(session, forUserId) {
       role: p.roleEnumId === 'CprHost' ? 'host' : p.roleEnumId === 'CprGuest' ? 'guest' : 'member',
       identity: IDENTITY_CODES[p.identityKindEnumId] || 'local',
       admission: ADMISSION_CODES[p.admissionStatusId] || null,
-      inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg)),
+      inCall: own.some((leg) => leg.statusId === 'ClsAnswered' && !isScreenLeg(leg) && !isBrowserLeg(leg)),
       agent: own.some(isAgentLeg),
+      // Assist in calls (D39): a member the host switched on directs Assist; a host always does
+      assistDirector: p.assistDirector === 'Y',
+      browser: own.some((leg) => isBrowserLeg(leg) && leg.statusId === 'ClsAnswered'),
       ringing: own.some((leg) => leg.statusId === 'ClsOffered'),
       legs: own.map((leg) => Object.assign({ callLegId: leg.callLegId, status: LEG_CODES[leg.statusId] || null,
         type: LEG_TYPE_CODES[leg.legTypeEnumId] || 'web', held: !!leg.heldDate && leg.statusId === 'ClsAnswered',
@@ -355,6 +381,8 @@ function view(session, forUserId) {
     participants: list,
     myLegId: myLeg ? myLeg.callLegId : null,
     myLegStatus: myLeg ? LEG_CODES[myLeg.statusId] || null : null,
+    // an ended call's live transcript this user may save from the call's page (§2.9)
+    transcriptSavable: transcriptSavable(session, forUserId),
     transfer: transfer ? { callTransferId: transfer.callTransferId, kind: transfer.kindEnumId === 'CtkAttended' ? 'attended' : 'blind',
       status: TRANSFER_CODES[transfer.statusId] || null, fromUserId: transfer.fromUserId || null,
       mine: !!forUserId && transfer.fromUserId === forUserId, targetName: transfer.reasonText || transfer.targetId || null } : null,
@@ -457,6 +485,18 @@ function linkLegNode(session, node) {
 }
 
 /**
+ * Whether a leg's change concerns the call's transcript: one is kept, or (a bind) the call's room keeps transcripts and
+ * none was turned on in the call yet.
+ */
+function transcriptConcerned(callSessionId, change) {
+  const row = one('moqui.call.CallCaptions', { callSessionId })
+  if (row && row.transcriptOn === 'Y') return true
+  if (change !== 'legBound' || row?.transcriptStartedDate) return false
+  const session = one(SESSION, { callSessionId })
+  return !!session?.chatRoomId && find('moqui.chat.ChatRoom').condition({ chatRoomId: session.chatRoomId, keepCallTranscript: 'Y' }).count() > 0
+}
+
+/**
  * The call's recording (W5, CallRecordings.js) hears of a leg bound (a late joiner's notice), a leg gone, or the end;
  * only while one is going. A leg bound while captions are on gets their notice (W6). It never fails the call's own change.
  */
@@ -464,6 +504,20 @@ function recordingChange(callSessionId, change, callLegId) {
   // W6: a leg that joins while captions are on gets their notice, logged per leg (CallCaptions.js)
   if (change === 'legBound' && callLegId && find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0) {
     ec.service.sync().name('org.moqui.call.CallCaptionServices.note#CaptionsLeg').parameters({ callSessionId, callLegId })
+      .disableAuthz().call()
+  }
+  // Assist in calls (§2.8): a leg that leaves takes its "Yes?" window with it (failure tolerant: the hourly
+  // expire#Recordings takes one left behind)
+  if (change === 'legLeft' && callLegId) {
+    try {
+      find('moqui.call.CallAssistNamed').condition({ callSessionId, callLegId }).deleteAll()
+    } catch (err) {
+      ec.logger.warn(`Assist in call ${callSessionId}: the window of leg ${callLegId} was not deleted: ${err && err.message ? err.message : err}`)
+    }
+  }
+  // a kept transcript (plans/archive/Machine-Learning.md §2.9): a leg's notice, or its leaving, or the room's default at a host's bind
+  if ((change === 'legBound' || change === 'legLeft') && callLegId && transcriptConcerned(callSessionId, change)) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#TranscriptChange').parameters({ callSessionId, change, callLegId })
       .disableAuthz().call()
   }
   if (find('moqui.call.CallRecording').condition('callSessionId', callSessionId)
@@ -580,6 +634,12 @@ function closeLeg(leg, status, reason) {
       }
     }
     recordingChange(leg.callSessionId, 'legLeft', leg.callLegId)
+  }
+  // Assist in calls: its leg gone, however (a leave, its worker gone, a host's removal, the call's end), turns it off
+  if (isAgentLeg(leg) && find('moqui.call.CallCaptions').condition({ callSessionId: leg.callSessionId, assistOn: 'Y',
+    assistLegId: leg.callLegId }).count() > 0) {
+    ec.service.sync().name('org.moqui.call.CallCaptionServices.note#AssistLeft')
+      .parameters({ callSessionId: leg.callSessionId, callLegId: leg.callLegId }).disableAuthz().call()
   }
   if (!isScreenLeg(leg)) endScreenLegsOf(leg.callSessionId, leg.callLegId)
 }
@@ -715,7 +775,7 @@ function answeredLegCount(callSessionId) {
   // a screen leg is its participant's share, not a way they are in the call; a voice agent is not a person in it, so
   // the call ends when the last person leaves
   return find(LEG).condition('callSessionId', callSessionId).condition('statusId', 'ClsAnswered')
-    .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent']).count()
+    .condition('legTypeEnumId', 'not-in', ['CltScreen', 'CltAgent', 'CltBrowser']).count()
 }
 
 // ---------- voice agents (docs/interfaces/Call-Agent.md) ----------
@@ -774,6 +834,8 @@ function joinAgent(p) {
     .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
   if (!member || member.roleEnumId !== 'CmrAgent' || member.leftDate) return refuse('notAllowed', 'Only an agent of the call\'s room can join it as an agent')
   let participant = participantOf(session.callSessionId, p.agentUserId)
+  // a participant a host removed stays out
+  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId)) return refuse('notAllowed', 'This agent was removed from the call')
   if (participant) {
     const open = rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).find(isAgentLeg)
     if (open) return { callLegId: open.callLegId, callParticipantId: participant.callParticipantId, repeated: true }
@@ -790,9 +852,82 @@ function joinAgent(p) {
   mediaControl(session, {
     action: 'startAgent', callLegId: leg.callLegId, eventService: p.eventService || null, session: p.sessionOptions || {},
     events: p.eventList || null, roomEvents: p.roomEventList || null,
+    // whom the built-in worker's model calls count against (quotas, LlmCall rows): the agent, else the call's host
+    userId: p.principalUserId || p.agentUserId || session.startedByUserId || null,
   })
   pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
   return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }
+}
+
+/**
+ * Internal (join#BrowserLeg; plans/archive/Assist-Presenter.md §2.4): the presenter's chat user, an agent member of the call's
+ * room, gets an answered CltBrowser leg for its call tab, which binds it from the worker's browser as a publish-only leg.
+ * Its own leg again when it has one. Never in an encrypted call (D11).
+ */
+function joinBrowser(p) {
+  const session = p.callSessionId ? lockSession(p.callSessionId) : null
+  if (!session) return refuse('notFound', 'Call not found')
+  if (session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
+  if (isE2ee(session)) return refuse('encrypted', 'This call is end-to-end encrypted, so the presenter cannot join it')
+  if (!session.mediaNodeId) return refuse('mediaUnavailable', 'The call has no media server')
+  const member = session.chatRoomId && p.agentUserId ? Array.from(find('moqui.chat.ChatRoomMember')
+    .condition({ chatRoomId: session.chatRoomId, userId: p.agentUserId }).list())[0] : null
+  if (!member || member.roleEnumId !== 'CmrAgent' || member.leftDate) return refuse('notAllowed', 'Only an agent of the call\'s room can present in it')
+  let participant = participantOf(session.callSessionId, p.agentUserId)
+  if (participant && ['CasRevoked', 'CasDenied'].includes(participant.admissionStatusId)) return refuse('notAllowed', 'This agent was removed from the call')
+  if (participant) {
+    const open = rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }).find(isBrowserLeg)
+    if (open) return { callLegId: open.callLegId, callParticipantId: participant.callParticipantId, repeated: true }
+  } else {
+    participant = makeParticipant(session, p.agentUserId, 'CprMember', 'CasAdmitted')
+  }
+  const leg = makeLeg(session, participant, 'ClsAnswered', 'CltBrowser')
+  bump(session)
+  session.update()
+  pushState(session, 'joined', { joinedBy: p.agentUserId, callLegId: leg.callLegId })
+  return { callLegId: leg.callLegId, callParticipantId: participant.callParticipantId }
+}
+
+/**
+ * Internal (present#BrowserLeg): the presenter's call tab, now sending the content tab, takes the stage (kind browser),
+ * unless another presenter holds it. Out: presented.
+ */
+function presentBrowser(p) {
+  const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
+  if (!leg || !isBrowserLeg(leg) || leg.statusId !== 'ClsAnswered') return refuse('notFound', 'Leg not found')
+  const session = lockSession(leg.callSessionId)
+  if (!session || session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
+  const before = session.stageState || null
+  const presented = stageRules.presentFor(session, leg.callLegId)
+  if ((session.stageState || null) !== before) {
+    const published = bump(session)
+    session.update()
+    if (!published) publishStage(session)
+  }
+  return { presented }
+}
+
+/**
+ * Internal (notice#Presenter): the presenter's notice to every leg of the call, kept for legs that join later
+ * (plans/archive/Assist-Presenter.md §2.10); guestsView also tells the media node whether guests get the presenter's video.
+ */
+function noticePresenter(p) {
+  const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
+  if (!session || session.statusId === 'CssEnded') return {}
+  mediaControl(session, { action: 'presenterNotice', presenterLegId: p.callLegId || null, guestsView: truthy(p.guestsView),
+    frame: Object.assign({ rtc: 'presenter' }, p.notice || {}) })
+  return {}
+}
+
+/** Internal (leave#BrowserLeg): the presenter's call tab leaves (its session ended); the call goes on. */
+function leaveBrowser(p) {
+  const leg = p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
+  if (!leg || !isBrowserLeg(leg)) return refuse('notFound', 'Leg not found')
+  const session = lockSession(leg.callSessionId)
+  if (!session || leg.statusId !== 'ClsAnswered' || session.statusId === 'CssEnded') return { repeated: true }
+  const participant = one(PARTICIPANT, { callParticipantId: leg.callParticipantId })
+  leaveLeg(session, leg, p.reason === 'removed' ? 'CerRemoved' : 'CerHangup', participant?.userId || null)
+  return {}
 }
 
 /** Internal (send#AgentLeg): a JSON message to the agent leg's speech worker (say, clear), after the commit. */
@@ -1077,7 +1212,7 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
       from, video: session.video === 'Y', callKind: KIND_CODES[session.kindEnumId], chatRoomId: session.chatRoomId,
       expiresAt: ms(session.ringExpireDate), call: view(session, userId) })
   }
-  // a native app gets the call too (callSessionId, chatRoomId, fromName, video, expiresAt), to show it as an incoming call:
+  // a native app gets the call too (callSessionId, chatRoomId, fromName, callerNumber, video, expiresAt), to show it as an incoming call:
   // after the commit, so a call that rolls back rings no phone (COM-UI-032), and on do not disturb only from a person on
   // the user's allowed list or as the same person's (or number's) second call within 3 minutes (plans/archive/Comms-Messaging.md
   // §7.2 rule 4); the desk and soft phones below too. In a transaction of its own: one that fails rings everyone, logged.
@@ -1100,6 +1235,8 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
     topic: 'IncomingCall', tag: 'call-' + session.callSessionId, ttlSeconds: ringSeconds(), urgency: 'high',
     callSessionId: session.callSessionId, chatRoomId: session.chatRoomId || null, fromName: from.name,
     video: session.video === 'Y', expiresAt: ms(session.ringExpireDate),
+    // a phone leg's caller, sealed to the app, which names them from the phone's contacts (plans/archive/Comms-Messaging2.md §4)
+    callerNumber: fromNumber || null,
   }).registerOnCommit()
   // and their desk and soft phones (V4, SipDeviceServices); a failure leaves the tabs ringing. A phone cannot take an end-to-end
   // encrypted call (W8): it is not rung.
@@ -1332,6 +1469,17 @@ function leaveLeg(session, leg, reason, userId) {
     pushState(session, 'screenEnded', { callLegId: leg.callLegId, screenOfLegId: leg.screenOfLegId || null })
     return { call: view(session, userId) }
   }
+  if (isBrowserLeg(leg)) {
+    // the presenter's call tab left (its End, a host's removal, its socket lost): its session ends, after the commit
+    // so the presenter's rows see this leg gone; the call goes on
+    stageRules.leave(session, leg.callLegId)
+    bump(session)
+    session.update()
+    pushState(session, 'presenterLeft', { callLegId: leg.callLegId })
+    ec.service.special().name('org.moqui.agent.PresenterServices.legLeft#Presenter')
+      .parameters({ callLegId: leg.callLegId, reason }).registerOnCommit()
+    return { call: view(session, userId) }
+  }
   const remaining = answeredLegCount(session.callSessionId)
   // a leg of the same person that is in the call: one whose media connected or that a socket holds, not a move to
   // another device that never bound (move#Call)
@@ -1369,7 +1517,9 @@ function end(p) {
  * tab, takes it to this one. A new browser leg of the same participant joins the call, answered, and names the leg it
  * moves from; that leg (and any other of the user's) leaves only once the new one's media is connected (note#MediaEvent
  * connected, finishMove), so the others hear no gap. An encrypted call is taken only by a browser that can take part, as
- * for join#Call; the new leg gets its own key index, and the roster's change rotates the keys.
+ * for join#Call; the new leg gets its own key index, and the roster's change rotates the keys. A call on the direct path
+ * stays there (directPath allows the new leg beside the one it moves from): the new leg binds direct, the other page
+ * connects to it while its connection to the old leg goes on, and the new leg's `connected` peer frame is its media event.
  */
 function move(p) {
   const me = currentUser()
@@ -1594,6 +1744,11 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   }, true, null, null)
   conn.create()
   recordingChange(session.callSessionId, 'legBound', leg.callLegId)
+  // the presenter's call tab connected again: it presents again once this commits (plans/archive/Assist-Presenter.md §2.4)
+  if (replaced && isBrowserLeg(leg)) {
+    ec.service.special().name('org.moqui.agent.PresenterServices.rebound#Presenter')
+      .parameters({ callLegId: leg.callLegId }).registerOnCommit()
+  }
   // W8: a new connection of a leg (a reconnect, a reload) is a new key generation: everyone hears the roster and rotates
   if (isE2ee(session)) {
     bump(session)
@@ -1603,7 +1758,10 @@ function bindLeg(session, leg, participant, signalingNodeId, forUserId, direct) 
   return {
     isHost: participant.roleEnumId === 'CprHost',
     screenLeg: isScreenLeg(leg), screenOfLegId: isScreenLeg(leg) ? leg.screenOfLegId || null : null,
-    memberScreen: !!forUserId && leg.legTypeEnumId === 'CltWeb' && participant.identityKindEnumId === 'CikLocal',
+    // the presenter's call tab: offered no tracks, its video the screen from its first packet (plans/archive/Assist-Presenter.md §2.4)
+    publishOnly: isBrowserLeg(leg),
+    // a member's page may follow and send follow frames; so does the presenter's call tab, for its content tab's screens
+    memberScreen: !!forUserId && (leg.legTypeEnumId === 'CltWeb' || isBrowserLeg(leg)) && participant.identityKindEnumId === 'CikLocal',
     ...stageInfo(session),
     callConnectionId: conn.callConnectionId, generation, mediaNodeId: node, originNodeId: session.mediaNodeId,
     callLegId: leg.callLegId, call: forUserId ? view(session, forUserId) : null,
@@ -2217,21 +2375,34 @@ function history(p) {
   const pageSize = Math.min(Math.max(Number(p.pageSize) || 20, 1), 100)
   const pageIndex = Math.max(Number(p.pageIndex) || 0, 0)
   const outcome = OUTCOMES[p.outcome] || null
-  let find_ = find(USER_LOG).condition('userId', me)
-  if (outcome) find_ = find_.condition('outcomeEnumId', outcome)
-  const callListCount = find_.count()
-  let logs = find(USER_LOG).condition('userId', me)
-  if (outcome) logs = logs.condition('outcomeEnumId', outcome)
-  const rowsOf = Array.from(logs.orderBy('-logDate').offset(pageIndex * pageSize).limit(pageSize).list())
+  // the phone's Recents page by time (plans/archive/Comms-Messaging2.md §3, One call log): only the rows before beforeDate
+  const before = ms(p.beforeDate)
+  const filtered = (query) => {
+    let out = query.condition('userId', me)
+    if (outcome) out = out.condition('outcomeEnumId', outcome)
+    if (before != null && !Number.isNaN(before)) out = out.condition('logDate', '<', new Date(before))
+    return out
+  }
+  const callListCount = filtered(find(USER_LOG)).count()
+  const rowsOf = Array.from(filtered(find(USER_LOG)).orderBy('-logDate').offset(pageIndex * pageSize).limit(pageSize).list())
   if (!rowsOf.length) return { callList: [], callListCount }
   const ids = rowsOf.map((r) => r.callSessionId)
   const sessions = new Map(Array.from(find(SESSION).condition('callSessionId', 'in', ids).list()).map((s) => [s.callSessionId, s]))
-  const people = Array.from(find(PARTICIPANT).condition('callSessionId', 'in', ids).selectField('callSessionId')
-    .selectField('userId').selectField('displayName').list())
+  const people = Array.from(find(PARTICIPANT).condition('callSessionId', 'in', ids).selectField('callParticipantId').selectField('callSessionId')
+    .selectField('userId').selectField('displayName').selectField('roleEnumId').selectField('identityKindEnumId').list())
   const names = userNames(people.map((x) => x.userId))
+  // the phone legs' numbers (a forward the call went on to left out), so the phone meets a provider call's number in its own log
+  const forwards = new Set(people.filter((x) => x.identityKindEnumId === 'CikLocal' || x.roleEnumId === 'CprForward').map((x) => x.callParticipantId))
+  const phoneLegs = Array.from(find(LEG).condition('callSessionId', 'in', ids).condition('legTypeEnumId', 'CltPstn')
+    .selectField('callSessionId').selectField('callParticipantId').selectField('phoneNumber').selectField('offeredDate').orderBy('offeredDate').list())
+    .filter((leg) => leg.phoneNumber && !forwards.has(leg.callParticipantId))
+  // the calls of the page that kept a live transcript (§2.9), asked once
+  const kept = new Set(Array.from(find('moqui.call.CallCaptions').condition('callSessionId', 'in', ids).condition('transcriptStartedDate', '!=', null)
+    .selectField('callSessionId').list()).map((row) => row.callSessionId))
   const callList = rowsOf.map((log) => {
     const session = sessions.get(log.callSessionId) || {}
     const others = people.filter((x) => x.callSessionId === log.callSessionId && x.userId !== me)
+    const otherNumberList = [...new Set(phoneLegs.filter((leg) => leg.callSessionId === log.callSessionId).map((leg) => leg.phoneNumber))]
     return {
       callSessionId: log.callSessionId,
       outcome: OUTCOME_CODES[log.outcomeEnumId] || (session.statusId === 'CssEnded' ? 'missed' : 'ringing'),
@@ -2247,6 +2418,9 @@ function history(p) {
       unseen: log.outcomeEnumId === 'CuoMissed' && !log.seenDate,
       otherUserIdList: others.map((x) => x.userId).filter((id) => id),
       otherNames: others.map((x) => x.displayName || names[x.userId] || x.userId),
+      otherNumberList,
+      // the live transcript kept in it, which the user may save (History's Transcript opens the call's page)
+      transcriptSavable: kept.has(log.callSessionId) && transcriptSavable(sessions.get(log.callSessionId), me),
       url: callLink(log.callSessionId),
     }
   })
@@ -2981,6 +3155,11 @@ function mergeInto(p) {
   if (isE2ee(target) || isE2ee(source)) return { reasonCode: 'encrypted' }
   const now = ec.user.nowTimestamp
   const moved = []
+  // the source call's Assist presenter does not move: its call tab leaves, and its session ends after the commit
+  // (plans/archive/Assist-Presenter.md §2.1: one session per call, ended with it)
+  for (const leg of rows(LEG, { callSessionId: source.callSessionId, statusId: 'ClsAnswered' }).filter(isBrowserLeg)) {
+    leaveLeg(source, leg, 'CerMerged', null)
+  }
   for (const participant of participantsOf(source.callSessionId)) {
     const open = rows(LEG, { callParticipantId: participant.callParticipantId }).filter((leg) => OPEN_LEG.includes(leg.statusId))
     if (participant.userId && participant.userId === me) {
@@ -3100,7 +3279,7 @@ const operations = {
   addPhoneLeg, offerUsers, closeUserLegs, closePhoneLeg, transferLeave, setHeld, setKind, mergeInto, context,
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
-  joinAgent, sendAgent, leaveAgent,
+  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

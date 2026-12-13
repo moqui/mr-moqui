@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Jobs (plans/archive/Admin-Screens-Down.md; first IronStone Admin's, mr-boss design-admin §10): the instance's scheduled jobs, from
     org.moqui.admin.OperationServices.find#Jobs. JobFind: state (all,
     failing or late, failing, late, paused, running), owner and a term. JobList: each job with its owner (or "Not
-    registered": its owner's deployment, read only here), its schedule in words, its state, its next run in the machine's time
+    registered": its owner's deployment, read only here), its schedule in words, its state, its next run in the server's time
     zone (the zone a schedule is read in, named in the heading) and its last run; a job opens JobDetail and its runs JobRuns.
     Queued calls are counted, never listed. Failing jobs alert through the shipped alert template "Failing job runs"
     (report/admin-job-runs.json, on job-run telemetry), which runs once copied to an owner in Dashboards › Alerts: the link is

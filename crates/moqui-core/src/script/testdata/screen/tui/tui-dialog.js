@@ -36,7 +36,7 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
     }
     const $focusName = ec.resource.expand("name", "");
 if ($focusName && $focusName !== "null") sri.setFocusField("NewForm" + "." + $focusName);
-$openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundReloadId:"",backgroundHideId:"New"});
+$openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundReloadId:"",backgroundHideId:"New",focusField:($focusName && $focusName !== "null" ? $focusName : "")});
     $emit((() => {
             let $required = false;
             const $max = 0;

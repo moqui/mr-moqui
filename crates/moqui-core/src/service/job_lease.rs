@@ -21,7 +21,8 @@
 //! empty; `noTimeLimit` has none) and [`LeaseTiming::grace`], and ends its scripts. It reads the locks of the runs that
 //! started back after each renewal: a run whose lock another run holds now has its scripts ended too, so it stops
 //! rather than runs beside the one that took the lock over. A run's scripts end through the thread's interrupt flag
-//! ([`crate::script::interrupt_thread_on`]), as at a passed deadline; Rust code a run calls is not stopped by it.
+//! ([`crate::script::interrupt_thread_on`]), as at a passed deadline, and Rust code the run calls stops at its next
+//! service call, which the flag refuses (`service::call`); Rust code that calls no service runs on to its end.
 //!
 //! Lease times are the database's clock, as member liveness is ([`crate::cluster::db_now`]), so members whose clocks
 //! differ agree on when a lease lapsed.

@@ -106,6 +106,12 @@ pub struct FormInfo {
     pub dom_id: String,
     /// Its transition is not read-only.
     pub writes: bool,
+    /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
+    /// screen.
+    pub focus_field: String,
+    /// A list's row: a data row's form, or a first, second or last row with its own transition (the form node's `kind`
+    /// `row`, an entry list's add row), where a word typed would press a screen key's letter.
+    pub list_row: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -174,6 +180,23 @@ impl LinkInfo {
     }
 }
 
+/// The key of a screen action (`shortcut` on a link, a dialog or a submit button; docs/ui/TUI.md, Keys): what it
+/// presses, and where it acts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub key: char,
+    /// The link, dialog or submit field it presses.
+    pub target: String,
+    /// [`FocusKind::Link`], [`FocusKind::Dialog`] or [`FocusKind::Button`].
+    pub kind: FocusKind,
+    /// What the key line and F10 call it.
+    pub label: String,
+    /// It acts while this scope is the current one: the screen, or the dialog it is in.
+    pub scope: Scope,
+    /// The button menu whose item it is: it acts while that menu is open, and on F10.
+    pub menu: Option<String>,
+}
+
 /// A subscreen tab, for Alt+1 to Alt+9.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabInfo {
@@ -223,10 +246,11 @@ pub struct WizardInfo {
     pub active: usize,
 }
 
-/// The fields of a list row, and the form they post with: the row's own, or the multi form of the list.
+/// The fields of a list row, and the form they post with: the row's own, or the multi form of the list. With no form,
+/// the row's click-to-edit values in a list that posts nowhere: each posts itself to its own transition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowInfo {
-    pub form: String,
+    pub form: Option<String>,
     pub fields: Vec<String>,
 }
 
@@ -242,17 +266,23 @@ pub struct Index {
     pub dialogs: BTreeMap<String, String>,
     /// A row action's dialog id to its list.
     pub dialog_lists: BTreeMap<String, String>,
+    /// A dialog that stays open after a save (`keep-open`): its id to the names of the fields that keep their values.
+    pub keep_open: BTreeMap<String, Vec<String>>,
     pub dynamic: BTreeMap<String, DynamicInfo>,
     pub menus: BTreeMap<String, MenuInfo>,
     pub trees: BTreeMap<String, TreeInfo>,
     pub components: BTreeMap<String, ComponentInfo>,
     /// A collapsible box's id to its `initial`.
     pub boxes: BTreeMap<String, String>,
-    /// The fields of each list row that has a form, by list id and row.
+    /// The key of the screen that holds each box (its `memory`), by box id: how the user left it is remembered by it.
+    pub box_memory: BTreeMap<String, String>,
+    /// The fields of each list row that has some to edit, by list id and row.
     pub rows: BTreeMap<(String, usize), RowInfo>,
     /// The dialogs of each list row, by list id and row.
     pub row_dialogs: BTreeMap<(String, usize), Vec<String>>,
     pub tabs: Vec<TabInfo>,
+    /// The screen actions' keys in reading order; the first of a key in a scope is the one it presses.
+    pub shortcuts: Vec<Shortcut>,
     pub wizard: Option<WizardInfo>,
     /// Every focusable item in reading order, in every scope.
     pub order: Vec<FocusItem>,
@@ -307,6 +337,7 @@ impl Index {
                     exclude_empty_fields,
                     id,
                     name,
+                    kind,
                     multipart,
                     transition_url,
                     method,
@@ -317,13 +348,18 @@ impl Index {
                     dom_id,
                     writes,
                     list,
+                    focus_field,
                     c,
                     ..
                 } => {
                     let mut fields = Vec::new();
+                    let mut focus = String::new();
                     walk(c, &mut |inner| {
-                        if let Node::Field { id, .. } = inner {
+                        if let Node::Field { id, name, .. } = inner {
                             fields.push(id.clone());
+                            if focus.is_empty() && !focus_field.is_empty() && name == focus_field {
+                                focus = id.clone();
+                            }
                         }
                     });
                     self.forms.insert(
@@ -354,6 +390,8 @@ impl Index {
                             multipart: *multipart,
                             dom_id: dom_id.clone(),
                             writes: *writes,
+                            focus_field: focus,
+                            list_row: kind == "row",
                         },
                     );
                     let inner = At {
@@ -365,20 +403,41 @@ impl Index {
                 }
                 Node::Field { .. } => self.add_field(node, at),
                 Node::Link {
-                    id, disabled, reason, ..
+                    id,
+                    text,
+                    disabled,
+                    reason,
+                    shortcut,
+                    ..
                 } => {
                     if let Some(link) = LinkInfo::of_node(node) {
                         self.add_link(link, true);
                     }
-                    // a link disabled for a reason takes focus, to say why (section 1.2's hint line)
+                    // a link disabled for a reason takes focus, to say why (section 1.2's hint line); only one the user may
+                    // follow has its key
                     if !disabled || !reason.is_empty() {
                         self.push(id, FocusKind::Link, at);
                     }
+                    if !disabled {
+                        self.add_shortcut(shortcut, id, FocusKind::Link, text, at, None);
+                    }
                 }
                 Node::FormList { list } => self.add_list(list, at),
-                Node::Dialog { id, title, list, c, .. } => {
+                Node::Dialog {
+                    id,
+                    title,
+                    button,
+                    list,
+                    shortcut,
+                    keep_open,
+                    keep_values,
+                    c,
+                } => {
                     self.dialogs.insert(id.clone(), title.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.push(id, FocusKind::Dialog, at);
+                    let label = if button.trim().is_empty() { title } else { button };
+                    self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let mut inner = At {
                         scope: Scope::Dialog(id.clone()),
                         ..at.clone()
@@ -394,10 +453,14 @@ impl Index {
                     url,
                     button,
                     title,
+                    shortcut,
+                    keep_open,
+                    keep_values,
                     c,
                 } => {
                     let shown = if title.is_empty() { button } else { title };
                     self.dialogs.insert(id.clone(), shown.clone());
+                    self.add_keep_open(id, *keep_open, keep_values);
                     self.dynamic.insert(
                         id.clone(),
                         DynamicInfo {
@@ -406,6 +469,8 @@ impl Index {
                         },
                     );
                     self.push(id, FocusKind::Dialog, at);
+                    let label = if button.trim().is_empty() { title } else { button };
+                    self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let inner = At {
                         scope: Scope::Dialog(id.clone()),
                         ..at.clone()
@@ -424,8 +489,14 @@ impl Index {
                 }
                 Node::ButtonMenu { id, text, c } => {
                     let mut links = Vec::new();
+                    let mut keys = Vec::new();
                     walk(c, &mut |inner| {
                         if let Some(link) = LinkInfo::of_node(inner) {
+                            if let Node::Link { shortcut, .. } = inner {
+                                if !link.disabled {
+                                    keys.push((shortcut.clone(), link.id.clone(), FocusKind::Link, link.text.clone()));
+                                }
+                            }
                             links.push(link.id.clone());
                             self.add_link(link, false);
                         }
@@ -435,12 +506,24 @@ impl Index {
                     // ("New group of any kind"), its title only when it has no button text.
                     let mut dialogs = Vec::new();
                     for item in c {
-                        let (dialog_id, label) = match item {
-                            Node::Dialog { id, button, title, .. } | Node::DynamicDialog { id, button, title, .. } => {
-                                (id, if button.trim().is_empty() { title } else { button })
+                        let (dialog_id, label, shortcut) = match item {
+                            Node::Dialog {
+                                id,
+                                button,
+                                title,
+                                shortcut,
+                                ..
                             }
+                            | Node::DynamicDialog {
+                                id,
+                                button,
+                                title,
+                                shortcut,
+                                ..
+                            } => (id, if button.trim().is_empty() { title } else { button }, shortcut),
                             _ => continue,
                         };
+                        keys.push((shortcut.clone(), dialog_id.clone(), FocusKind::Dialog, label.clone()));
                         let before = self.order.len();
                         self.add(std::slice::from_ref(item), at);
                         // the dialog's own stop, not those of the fields in it
@@ -451,6 +534,12 @@ impl Index {
                             self.order.remove(before + stop);
                         }
                         dialogs.push((dialog_id.clone(), label.clone()));
+                    }
+                    // the menu's own stops (a dialog among its items) were indexed above; their keys are the menu's
+                    self.shortcuts
+                        .retain(|key| !keys.iter().any(|(_, target, ..)| *target == key.target));
+                    for (shortcut, target, kind, label) in &keys {
+                        self.add_shortcut(shortcut, target, *kind, label, at, Some(id));
                     }
                     self.menus.insert(
                         id.clone(),
@@ -479,8 +568,13 @@ impl Index {
                     );
                     self.push(id, FocusKind::Tree, at);
                 }
-                Node::Box { id, initial, c, .. } if !initial.is_empty() => {
+                Node::Box {
+                    id, initial, memory, c, ..
+                } if !initial.is_empty() => {
                     self.boxes.insert(id.clone(), initial.clone());
+                    if !memory.is_empty() {
+                        self.box_memory.insert(id.clone(), memory.clone());
+                    }
                     self.push(id, FocusKind::Toggle, at);
                     let mut inner = at.clone();
                     inner.boxes.push(id.clone());
@@ -524,8 +618,12 @@ impl Index {
                     }
                     self.add(c, at);
                 }
-                Node::NumberCard { id, value, url, .. } if !url.is_empty() => {
-                    self.add_link(LinkInfo::to(id, value, url), true);
+                Node::NumberCard {
+                    id, title, value, url, ..
+                } if !url.is_empty() => {
+                    // Named by its title, so a reader of the links can tell the cards apart; the value when untitled.
+                    let text = if title.is_empty() { value } else { title };
+                    self.add_link(LinkInfo::to(id, text, url), true);
                     self.push(id, FocusKind::Link, at);
                 }
                 Node::Image { id, alt, url } if !url.is_empty() => {
@@ -601,10 +699,50 @@ impl Index {
                 boxes: at.boxes.clone(),
             });
         }
+        if let Widget::Submit { text, shortcut, .. } = w {
+            let label = if text.trim().is_empty() { title } else { text };
+            self.add_shortcut(shortcut, id, FocusKind::Button, label, at, None);
+        }
+    }
+
+    /// The key of a screen action, when its `shortcut` is one ([`moqui_lib::shortcut::parse`]).
+    fn add_shortcut(
+        &mut self,
+        shortcut: &str,
+        target: &str,
+        kind: FocusKind,
+        label: &str,
+        at: &At,
+        menu: Option<&str>,
+    ) {
+        let Some(key) = moqui_lib::shortcut::parse(shortcut) else {
+            return;
+        };
+        self.shortcuts.push(Shortcut {
+            key,
+            target: target.to_string(),
+            kind,
+            label: crate::model::clean_text(label).trim().to_string(),
+            scope: at.scope.clone(),
+            menu: menu.map(str::to_string),
+        });
+    }
+
+    /// The keys that act in `scope`, the first of each key: a button menu's items are left out, as they act in the
+    /// menu.
+    pub fn shortcuts_in(&self, scope: &Scope) -> Vec<&Shortcut> {
+        let mut out: Vec<&Shortcut> = Vec::new();
+        for shortcut in &self.shortcuts {
+            if shortcut.scope == *scope && shortcut.menu.is_none() && !out.iter().any(|seen| seen.key == shortcut.key) {
+                out.push(shortcut);
+            }
+        }
+        out
     }
 
     /// A list: its rows' links, and when it posts, the fields of each row with the form they go in (the row's own, or
-    /// the list's multi form), each row's fields focused in its row editor.
+    /// the list's multi form), each row's fields focused in its row editor. When it does not, a row's click-to-edit
+    /// values are its fields.
     fn add_list(&mut self, list: &FormList, at: &At) {
         self.lists.insert(list.id.clone(), list.clone());
         self.push(&list.id, FocusKind::List, at);
@@ -623,7 +761,7 @@ impl Index {
             };
             let row_scope = At {
                 scope: Scope::Row(list.id.clone(), row_at),
-                form: Some(form.clone()),
+                form: posts.then(|| form.clone()),
                 list: None,
                 ..at.clone()
             };
@@ -636,7 +774,7 @@ impl Index {
                                 self.add_link(link, true);
                             }
                         }
-                        Node::Field { id, .. } if posts => {
+                        Node::Field { id, w, .. } if posts || matches!(w, Widget::Editable { .. }) => {
                             self.add_field(inner, &row_scope);
                             fields.push(id.clone());
                         }
@@ -646,10 +784,14 @@ impl Index {
                             url,
                             button,
                             title,
+                            keep_open,
+                            keep_values,
                             c,
+                            ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.dynamic.insert(
                                 id.clone(),
                                 DynamicInfo {
@@ -671,10 +813,17 @@ impl Index {
                         }
                         // A container-dialog of the row (an Edit per row): its body came with the row; F10 offers it.
                         Node::Dialog {
-                            id, button, title, c, ..
+                            id,
+                            button,
+                            title,
+                            keep_open,
+                            keep_values,
+                            c,
+                            ..
                         } => {
                             let shown = if title.is_empty() { button } else { title };
                             self.dialogs.insert(id.clone(), shown.clone());
+                            self.add_keep_open(id, *keep_open, keep_values);
                             self.row_dialogs
                                 .entry((list.id.clone(), row_at))
                                 .or_default()
@@ -694,6 +843,11 @@ impl Index {
             if fields.is_empty() {
                 continue;
             }
+            if !posts {
+                self.rows
+                    .insert((list.id.clone(), row_at), RowInfo { form: None, fields });
+                continue;
+            }
             let row_hidden = row.hidden.iter().map(|item| (item.name.clone(), item.value.clone()));
             if list.multi {
                 multi_fields.extend(fields.iter().cloned());
@@ -707,7 +861,13 @@ impl Index {
                 }
                 self.forms.insert(form.clone(), row_form);
             }
-            self.rows.insert((list.id.clone(), row_at), RowInfo { form, fields });
+            self.rows.insert(
+                (list.id.clone(), row_at),
+                RowInfo {
+                    form: Some(form),
+                    fields,
+                },
+            );
         }
         if list.multi && posts {
             let buttons = At {
@@ -741,6 +901,13 @@ impl Index {
             let key = crate::layout::ref_id(id, n + 1);
             self.add_link(LinkInfo::to(&key, &link.text, &link.url), true);
             self.push(&key, FocusKind::Link, at);
+        }
+    }
+
+    /// A `keep-open` dialog, with the names of its `keep-values` fields.
+    fn add_keep_open(&mut self, id: &str, keep_open: bool, keep_values: &[String]) {
+        if keep_open {
+            self.keep_open.insert(id.to_string(), keep_values.to_vec());
         }
     }
 
@@ -898,6 +1065,20 @@ impl Index {
     }
 
     pub fn choices(&self, field_id: &str) -> &[Choice] {
+        // a date period's period part (`id#period`) chooses from the field's period choices
+        if let Some(id) = field_id.strip_suffix("#period") {
+            return match self.fields.get(id).map(|field| &field.widget) {
+                Some(Widget::DatePeriod { choices, .. }) => choices,
+                _ => &[],
+            };
+        }
+        // a time range's range part (`id#range`) chooses from its quick ranges
+        if let Some(id) = field_id.strip_suffix("#range") {
+            return match self.fields.get(id).map(|field| &field.widget) {
+                Some(Widget::TimeRange { choices, .. }) => choices,
+                _ => &[],
+            };
+        }
         match self.fields.get(field_id).map(|field| &field.widget) {
             Some(Widget::DropDown { options, .. } | Widget::Radio { options, .. } | Widget::Check { options, .. }) => {
                 options
@@ -954,6 +1135,8 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         multipart: false,
         dom_id: list.dom_id.clone(),
         writes: list.writes,
+        focus_field: String::new(),
+        list_row: true,
     }
 }
 
@@ -971,7 +1154,17 @@ fn focus_parts(id: &str, widget: &Widget) -> Vec<(String, FocusKind)> {
                 one(FocusKind::Text)
             }
         }
-        Widget::DateFind { .. } | Widget::RangeFind { .. } | Widget::DatePeriod { .. } => vec![
+        Widget::DateFind { .. } | Widget::RangeFind { .. } => vec![
+            (format!("{id}#from"), FocusKind::Text),
+            (format!("{id}#thru"), FocusKind::Text),
+        ],
+        Widget::TimeRange { .. } => vec![
+            (format!("{id}#range"), FocusKind::DropDown),
+            (format!("{id}#from"), FocusKind::Text),
+            (format!("{id}#thru"), FocusKind::Text),
+        ],
+        Widget::DatePeriod { .. } => vec![
+            (format!("{id}#period"), FocusKind::DropDown),
             (format!("{id}#from"), FocusKind::Text),
             (format!("{id}#thru"), FocusKind::Text),
         ],
@@ -1009,20 +1202,47 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
         ],
         Widget::DropDown {
             value,
+            options,
             multiple,
             show_not,
             not,
             ..
         } => {
-            let mut out = main(&if *multiple { choice_buffer(value) } else { value.clone() });
+            let value = if *multiple {
+                choice_buffer(value)
+            } else if value.is_empty() {
+                takes_first(widget, options).unwrap_or_default()
+            } else {
+                value.clone()
+            };
+            let mut out = main(&value);
             if *show_not {
                 out.push(part("not", yes(*not)));
             }
             out
         }
-        Widget::DateFind { from, thru, .. }
-        | Widget::RangeFind { from, thru }
-        | Widget::DatePeriod { from, thru, .. } => vec![part("from", from), part("thru", thru)],
+        Widget::DateFind { from, thru, .. } | Widget::RangeFind { from, thru } => {
+            vec![part("from", from), part("thru", thru)]
+        }
+        Widget::TimeRange { from, thru, .. } => vec![
+            part("range", &format!("{from}|{thru}")),
+            part("from", from),
+            part("thru", thru),
+        ],
+        Widget::DatePeriod {
+            period,
+            poffset,
+            from,
+            thru,
+            ..
+        } => {
+            let chosen = if period.is_empty() {
+                String::new()
+            } else {
+                format!("{period}:{}", if poffset.is_empty() { "0" } else { poffset })
+            };
+            vec![part("period", &chosen), part("from", from), part("thru", thru)]
+        }
         Widget::Display { value, .. } => value.as_deref().map(main).unwrap_or_default(),
         Widget::Submit { .. }
         | Widget::Reset { .. }
@@ -1031,6 +1251,25 @@ fn initial_parts(id: &str, widget: &Widget) -> Vec<(String, String)> {
         | Widget::Image { .. }
         | Widget::Editable { .. } => Vec::new(),
     }
+}
+
+/// The value a drop-down with none takes from its options, as the browser's does: the first option, when the drop-down
+/// may not be empty, is not multiple and the first option has a value, unless `required-manual-select` leaves the
+/// choice to the user (any but one option, or one that submits on select). None for any other widget.
+pub fn takes_first(widget: &Widget, options: &[Choice]) -> Option<String> {
+    let Widget::DropDown {
+        multiple,
+        allow_empty,
+        required_manual_select,
+        submit_on_select,
+        ..
+    } = widget
+    else {
+        return None;
+    };
+    let first = options.first().filter(|first| !first.value.is_empty())?;
+    let manual = *required_manual_select && (*submit_on_select || options.len() != 1);
+    (!*multiple && !*allow_empty && !manual).then(|| first.value.clone())
 }
 
 /// List-valued choices arrive as JSON text; the picker and painter share comma-separated edit buffers.
@@ -1084,10 +1323,27 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
             }
             out
         }
-        Widget::DateFind { .. } | Widget::RangeFind { .. } | Widget::DatePeriod { .. } => vec![
+        Widget::DateFind { .. } | Widget::RangeFind { .. } => vec![
             (format!("{name}_from"), part("from")),
             (format!("{name}_thru"), part("thru")),
         ],
+        // the two texts; the range part only fills them
+        Widget::TimeRange {
+            from_name, thru_name, ..
+        } => vec![(from_name.clone(), part("from")), (thru_name.clone(), part("thru"))],
+        // a chosen period (`30d:-1`) is the range, counted from the date the field came with; else from and thru
+        Widget::DatePeriod { pdate, .. } => {
+            let chosen = part("period");
+            let (period, offset) = chosen.split_once(':').unwrap_or((chosen.as_str(), ""));
+            let pdate = if period.is_empty() { "" } else { pdate.as_str() };
+            vec![
+                (format!("{name}_period"), period.to_string()),
+                (format!("{name}_poffset"), offset.to_string()),
+                (format!("{name}_pdate"), pdate.to_string()),
+                (format!("{name}_from"), part("from")),
+                (format!("{name}_thru"), part("thru")),
+            ]
+        }
         Widget::Display { value, .. } => {
             if value.is_some() {
                 vec![(name.clone(), values(id))]
@@ -1319,7 +1575,7 @@ pub fn date_of(value: &str, format: &str, date_type: &str) -> jiff::civil::Date 
             .ok()
             .or_else(|| jiff::civil::Date::strptime("%Y-%m-%d", value.trim()).ok()),
     });
-    parsed.unwrap_or_else(|| jiff::Zoned::now().date())
+    parsed.unwrap_or_else(|| jiff::ZonedDateTime::now().date())
 }
 
 /// `date` written in the field's format; a timestamp keeps the time it had, or midnight.
@@ -1391,5 +1647,117 @@ mod tests {
         );
         let day = jiff::civil::date(2026, 10, 21);
         assert_eq!(date_text(day, "2026-10-20 14:30", "", "date-time"), "2026-10-21 14:30");
+    }
+
+    #[test]
+    fn a_time_range_posts_its_two_texts_by_their_names() {
+        let widget = Widget::TimeRange {
+            from_name: "from".to_string(),
+            thru_name: "until".to_string(),
+            from: "now-7d".to_string(),
+            thru: "now".to_string(),
+            choices: Vec::new(),
+        };
+        let keys: Vec<String> = focus_parts("t", &widget).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, ["t#range", "t#from", "t#thru"]);
+        assert_eq!(
+            initial_parts("t", &widget)[0],
+            ("t#range".to_string(), "now-7d|now".to_string())
+        );
+        let field = FieldInfo {
+            id: "t".to_string(),
+            name: "window".to_string(),
+            title: String::new(),
+            form: None,
+            list: None,
+            required: false,
+            maxlength: 0,
+            rules: Vec::new(),
+            tooltip: String::new(),
+            visible_when: None,
+            require_when: None,
+            widget,
+        };
+        let posted = field_parameters(&field, &|key: &str| match key {
+            "t#from" => "2026-11-01".to_string(),
+            "t#thru" => "now/d".to_string(),
+            _ => "now-1h|now".to_string(),
+        });
+        assert_eq!(
+            posted,
+            [
+                ("from".to_string(), "2026-11-01".to_string()),
+                ("until".to_string(), "now/d".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_date_period_posts_its_chosen_period_or_its_range() {
+        let field = FieldInfo {
+            id: "f".to_string(),
+            name: "entryDate".to_string(),
+            title: String::new(),
+            form: None,
+            list: None,
+            required: false,
+            maxlength: 0,
+            rules: Vec::new(),
+            tooltip: String::new(),
+            visible_when: None,
+            require_when: None,
+            widget: Widget::DatePeriod {
+                choices: Vec::new(),
+                period: "30d".to_string(),
+                poffset: "-3".to_string(),
+                pdate: "2026-10-17".to_string(),
+                from: String::new(),
+                thru: String::new(),
+                allow_empty: true,
+                time: false,
+            },
+        };
+        let keys: Vec<String> = focus_parts("f", &field.widget)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, ["f#period", "f#from", "f#thru"]);
+        assert_eq!(
+            initial_parts("f", &field.widget)[0],
+            ("f#period".to_string(), "30d:-3".to_string())
+        );
+        let posted = |period: &str| {
+            field_parameters(&field, &|key: &str| match key {
+                "f#period" => period.to_string(),
+                "f#from" => "2026-01-01".to_string(),
+                _ => String::new(),
+            })
+        };
+        let value = |pairs: &[(String, String)], name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+        let chosen = posted("month:-1");
+        assert_eq!(
+            [
+                value(&chosen, "entryDate_period"),
+                value(&chosen, "entryDate_poffset"),
+                value(&chosen, "entryDate_pdate")
+            ],
+            ["month", "-1", "2026-10-17"]
+        );
+        // with no period the range is the from and thru, with no period date
+        let range = posted("");
+        assert_eq!(
+            [
+                value(&range, "entryDate_period"),
+                value(&range, "entryDate_pdate"),
+                value(&range, "entryDate_from")
+            ],
+            ["", "", "2026-01-01"]
+        );
     }
 }

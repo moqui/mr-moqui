@@ -165,7 +165,7 @@ pub(crate) fn parse_date_value(text: &str) -> Option<Until> {
         let local = DateTime::from_parts(date, time);
         if utc {
             return local
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .ok()
                 .map(|zoned| Until::Utc(zoned.timestamp()));
         }
@@ -658,7 +658,7 @@ impl<'a> Plan<'a> {
 
 /// A local time on the series' wall clock as an instant (RFC 5545 §3.3.5).
 pub(crate) fn instant(tz: &TimeZone, local: DateTime) -> Option<Timestamp> {
-    tz.to_ambiguous_zoned(local)
+    tz.to_ambiguous_zoned_datetime(local)
         .compatible()
         .ok()
         .map(|zoned| zoned.timestamp())
@@ -686,7 +686,7 @@ fn expand_within(
     limit: usize,
     work: usize,
 ) -> Vec<Timestamp> {
-    let start = dtstart.to_zoned(tz.clone()).datetime();
+    let start = dtstart.to_zoned_datetime(tz.clone()).datetime();
     let plan = Plan::new(rule, start);
     let in_range = |at: Timestamp| range_start.is_none_or(|from| at >= from) && range_end.is_none_or(|to| at <= to);
     let mut out = Vec::new();
@@ -707,7 +707,7 @@ fn expand_within(
     let mut index = 0;
     if rule.count.is_none() {
         if let Some(from) = range_start.filter(|from| *from > dtstart) {
-            let target = from.to_zoned(tz.clone()).datetime();
+            let target = from.to_zoned_datetime(tz.clone()).datetime();
             if let Some(periods) = plan.periods_to(target) {
                 let whole = periods.div_euclid(rule.interval) - 1;
                 if whole > 0 {
@@ -716,7 +716,7 @@ fn expand_within(
             }
         }
     }
-    let end_local = range_end.map(|to| to.to_zoned(tz.clone()).datetime());
+    let end_local = range_end.map(|to| to.to_zoned_datetime(tz.clone()).datetime());
     let mut empty_periods = 0;
     let mut done = 0usize;
     let mut next_look = 0usize;
@@ -868,7 +868,7 @@ pub(crate) fn expand_set(
             }
         }
     };
-    let start_time = dtstart.to_zoned(tz.clone()).time();
+    let start_time = dtstart.to_zoned_datetime(tz.clone()).time();
     for text in rdates
         .iter()
         .flat_map(|text| text.split(','))
@@ -895,7 +895,8 @@ pub(crate) fn expand_set(
         }
     }
     out.retain(|at| {
-        !excluded.contains(at) && (excluded_days.is_empty() || !excluded_days.contains(&at.to_zoned(tz.clone()).date()))
+        !excluded.contains(at)
+            && (excluded_days.is_empty() || !excluded_days.contains(&at.to_zoned_datetime(tz.clone()).date()))
     });
     Ok(finish(out))
 }

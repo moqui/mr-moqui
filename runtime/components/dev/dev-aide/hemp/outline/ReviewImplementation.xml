@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Implementation Review" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Review › Implementation Review (plans/Dev-HEMP.md §7.5): a story's review in rounds, review/(Story).xml,
+        each round an item for each activity of the story and its detailed stories, marked functionally supported, not
+        supported or not applicable by the Business Analyst and accepted or not by the Expert User, each mark with who and
+        when.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review/Implementation.xml"/>
+    <link type="code" file="src/hemp/review.rs"/>
+    <section id="s7qkr" title="A story's review">
+        <element id="e5stn" kind="button" label="Start a round">
+            <shows>the story picked, and what a round is: an item for each activity, from the commit the review starts
+                from</shows>
+            <interaction>Start round clicked</interaction>
+            <response>a round added to review/(Story).xml (the file made on first use), started now by the user from the
+                HEAD of the story's root</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#StartRound"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+        </element>
+        <element id="efl7t" kind="form" label="Filters">
+            <shows>the current round's items by mark (not marked, functionally supported, not supported, not applicable),
+                by acceptance (not decided, accepted, not accepted) and by text</shows>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+        </element>
+        <element id="ercr2" kind="table" label="Items of the current round">
+            <shows>each activity's sentence and derived state, its mark with its note and who marked it when, and its
+                acceptance with who and when</shows>
+            <interaction>a mark picked (not applicable is Coarchy's "Condition not met") and Save clicked; Accept, Not
+                accepted, Undecided on an item marked functionally supported or not applicable; Delete, Restore</interaction>
+            <response>the review saved, given its hash as read; the activity's state on the story rows and the Overview
+                follows its newest item</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#ReviewItems"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/Implementation.xml#markItem:any"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Review/Implementation.xml#acceptItem:any"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/ReviewImplementation#ap2ac"/>
+            <link type="designs" ref="story/ReviewImplementation#a7ywr"/>
+        </element>
+    </section>
+    <section id="s0e2r" title="Earlier rounds">
+        <element id="e0rnd" kind="table" label="Earlier rounds">
+            <shows>each earlier round, newest first, with when it started, by whom, its commit and its counts by mark; and
+                its items with their marks and acceptance</shows>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Review/Implementation.xml#EarlierRoundRows"/>
+            <link type="designs" ref="story/ReviewImplementation#aw4s2"/>
+        </element>
+    </section>
+</screen-outline>

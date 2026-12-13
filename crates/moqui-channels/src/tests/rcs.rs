@@ -528,6 +528,231 @@ fn without_its_fallback_a_twilio_rcs_send_goes_rcs_only_and_its_path_is_known_at
     assert_eq!(bed.path(&room, seq), "rcs");
 }
 
+// ---- RCS only for a room and a message (plans/archive/Comms-Messaging2.md §1) ----
+
+/// alice sends `body` in `room` with the message's own way (`rcsOnly`, none for the room's): its eventSeq.
+fn send_way(room: &str, body: &str, rcs_only: Option<bool>) -> i64 {
+    login("alice");
+    let mut parameters = vec![("chatRoomId", text(room)), ("body", text(&format!("<p>{body}</p>")))];
+    if let Some(only) = rcs_only {
+        parameters.push(("rcsOnly", Value::Bool(only)));
+    }
+    let out = ok("org.moqui.chat.ChatServices.send#Message", &parameters);
+    out_text(&out, "eventSeq").parse().unwrap()
+}
+
+/// alice sets `room`'s RCS only (Y, N or empty).
+fn set_rcs_only(room: &str, value: &str) {
+    login("alice");
+    ok(
+        "org.moqui.chat.ChatBridgeServices.set#RoomRcsOnly",
+        &[("chatRoomId", text(room)), ("rcsOnly", text(value))],
+    );
+}
+
+#[test]
+fn a_rooms_rcs_only_and_a_messages_own_choice_win_over_the_bridges_and_a_failure_says_why() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    let sent = |seq: i64| {
+        bed.round(0);
+        let pairs = posted(&bed.fake.sends().pop().unwrap());
+        let to = value(&pairs, "To").unwrap_or_default().to_string();
+        (to, value(&pairs, "FallbackFrom").map(str::to_string), seq)
+    };
+    let rcs_to = format!("rcs:{THEIRS}");
+
+    // the bridge falls back; the room is made RCS only by a user of its number (any of them, in a number's room)
+    set_rcs_only(&room, "Y");
+    assert_eq!(
+        bed.one("moqui.chat.ChatRoom", &[("chatRoomId", text(&room))])["rcsOnly"],
+        "Y"
+    );
+    let (to, fallback, only) = sent(send_way(&room, "Room's RCS only", None));
+    assert_eq!(
+        (to.as_str(), fallback),
+        (rcs_to.as_str(), None),
+        "RCS only: no fallback asked"
+    );
+    assert_eq!(bed.delivery_field(&room, only, "deliveryNote"), "rcsOnly");
+    // a message's own choice wins over the room's
+    let (to, fallback, _) = sent(send_way(&room, "SMS allowed", Some(false)));
+    assert_eq!((to.as_str(), fallback.as_deref()), (THEIRS, Some(OURS)));
+
+    // the phone did not take it: failed for that reason, never as SMS
+    let remote = bed.delivery(&room, only).3;
+    assert_eq!(status(&bed.rcs_status(&remote, "undelivered", AGENT)), 200);
+    let (state, reason, ..) = bed.delivery(&room, only);
+    assert_eq!((state.as_str(), reason.as_str()), ("CdsFailed", "rcsOnlyFailed"));
+    assert!(bed
+        .delivery_field(&room, only, "lastErrorText")
+        .starts_with("RCS did not reach the phone"));
+
+    // the bridge RCS only: the room's N lets its messages fall back, and a message's own true is RCS only again
+    bed.set_config(|config| config["smsFallback"] = json!(false));
+    set_rcs_only(&room, "N");
+    let (to, fallback, _) = sent(send_way(&room, "Room allows SMS", None));
+    assert_eq!((to.as_str(), fallback.as_deref()), (THEIRS, Some(OURS)));
+    let (to, fallback, _) = sent(send_way(&room, "This one RCS only", Some(true)));
+    assert_eq!((to.as_str(), fallback), (rcs_to.as_str(), None));
+    // empty: the bridge's again
+    set_rcs_only(&room, "");
+    let (to, _, _) = sent(send_way(&room, "As the bridge", None));
+    assert_eq!(to, rcs_to);
+}
+
+#[test]
+fn a_retry_that_may_fall_back_drops_the_rcs_only_note_of_its_first_try() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    // the first try RCS only, refused for now (503): noted RCS only, tried again later
+    set_rcs_only(&room, "Y");
+    bed.fake.script(&[Reply::Status(503, "{}".to_string())]);
+    let seq = send_way(&room, "RCS only at first", None);
+    bed.round(0);
+    assert_eq!(bed.delivery(&room, seq).0, "CdsPending");
+    assert_eq!(bed.delivery_field(&room, seq, "deliveryNote"), "rcsOnly");
+    // the room lets SMS through before the retry: the retry falls back, and its failure is not called RCS only
+    set_rcs_only(&room, "N");
+    bed.round(10 * 60_000);
+    assert_eq!(bed.delivery(&room, seq).0, "CdsAccepted");
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "FallbackFrom"), Some(OURS));
+    assert_eq!(bed.delivery_field(&room, seq, "deliveryNote"), "");
+    let remote = bed.delivery(&room, seq).3;
+    assert_eq!(status(&bed.rcs_status(&remote, "undelivered", AGENT)), 200);
+    assert_ne!(bed.delivery(&room, seq).1, "rcsOnlyFailed");
+}
+
+#[test]
+fn a_sinch_message_rcs_only_asks_for_the_rcs_channel_alone_and_its_failure_says_why() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01ONLY0", json!({"text_message": {"text": "Hi"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let only = send_way(&room, "RCS only", Some(true));
+    bed.round(0);
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(body["channel_priority_order"], json!(["RCS"]));
+    assert_eq!(
+        body["recipient"]["identified_by"]["channel_identities"],
+        json!([{"channel": "RCS", "identity": THEIRS}])
+    );
+    // no channel left after RCS: FAILED, for the reason it was RCS only
+    let remote = bed.delivery(&room, only).3;
+    let mut report = sinch_report(&remote, "FAILED", "RCS");
+    report["message_delivery_report"]["reason"] = json!({"code": "RECIPIENT_NOT_REACHABLE", "description": "no RCS"});
+    bed.sinch_event(&report);
+    assert_eq!(bed.delivery(&room, only).1, "rcsOnlyFailed");
+    // the room RCS only, the message's own false: the fallback
+    set_rcs_only(&room, "Y");
+    send_way(&room, "SMS allowed", Some(false));
+    bed.round(0);
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(body["channel_priority_order"], json!(["RCS", "SMS"]));
+}
+
+/// `send#BridgeDirect` (an app's direct send, authorization disabled) of `rich` to the pair of [`OURS`] and [`THEIRS`].
+fn direct_rich(bed: &Bed, rich: Json, rcs_only: Option<bool>) -> BTreeMap<String, Value> {
+    let _authz = bed.ctx.disable_authz();
+    let mut parameters = vec![
+        ("chatBridgeId", text(BRIDGE)),
+        ("externalRoomId", text(&format!("{OURS}/{THEIRS}"))),
+        ("rich", moqui_lib::json::from_json(&rich)),
+    ];
+    if let Some(only) = rcs_only {
+        parameters.push(("rcsOnly", Value::Bool(only)));
+    }
+    ok("org.moqui.chat.ChatBridgeServices.send#BridgeDirect", &parameters)
+}
+
+#[test]
+fn a_direct_send_takes_a_checked_rich_message_and_refuses_a_bad_one() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    bed.twilio_room();
+    // an app's buttons (its own postback), RCS only: Twilio's card of chips, no fallback type, to the rcs: address
+    let out = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Table for two?", "suggestions": [{"type": "reply", "text": "Yes", "postback": "t:yes"}]}),
+        Some(true),
+    );
+    assert_eq!(out_text(&out, "outcome"), "accepted", "{out:?}");
+    let content: Json = serde_json::from_str(&bed.sent_to(CONTENT_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        content["types"],
+        json!({"twilio/card": {"body": "Table for two?", "actions": [
+            {"type": "QUICK_REPLY", "title": "Yes", "id": "t:yes", "chip_list": true}]}})
+    );
+    assert!(content["friendly_name"]
+        .as_str()
+        .unwrap()
+        .starts_with("moqui-moqui-direct"));
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "To"), Some(format!("rcs:{THEIRS}").as_str()));
+    assert!(value(&pairs, "ContentSid").is_some());
+    // with the fallback: its text form as Twilio's text type, the same rule as a room's rich message
+    direct_rich(
+        &bed,
+        json!({"kind": "card", "cards": [{"title": "Ready", "description": "Your table", "suggestions": [{"type": "reply", "text": "Coming"}]}]}),
+        None,
+    );
+    let content: Json = serde_json::from_str(&bed.sent_to(CONTENT_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        content["types"]["twilio/text"]["body"],
+        "Ready\nYour table\nReply: Coming"
+    );
+    assert_eq!(
+        value(&posted(&bed.fake.sends().pop().unwrap()), "FallbackFrom"),
+        Some(OURS)
+    );
+
+    // refused before the provider: a button too long, and a picture (a direct send has no files)
+    let sends = bed.fake.sends().len();
+    let bad = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Hi", "suggestions": [{"type": "reply", "text": "A button far too long to fit"}]}),
+        None,
+    );
+    assert_eq!(
+        (
+            out_text(&bad, "outcome").as_str(),
+            out_text(&bad, "reasonCode").as_str()
+        ),
+        ("failed", "badSuggestion")
+    );
+    let picture = direct_rich(
+        &bed,
+        json!({"kind": "card", "cards": [{"title": "Look", "description": "here", "attachmentSeq": 1}]}),
+        None,
+    );
+    assert_eq!(out_text(&picture, "reasonCode"), "badImage");
+    assert_eq!(bed.fake.sends().len(), sends, "nothing sent");
+}
+
+#[test]
+fn a_sinch_direct_send_of_buttons_is_a_choice_message_with_our_fallback() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    let out = direct_rich(
+        &bed,
+        json!({"kind": "text", "text": "Ready?", "suggestions": [{"type": "reply", "text": "Yes", "postback": "r:yes"}]}),
+        None,
+    );
+    assert_eq!(out_text(&out, "outcome"), "accepted", "{out:?}");
+    let body: Json = serde_json::from_str(&bed.sent_to(SEND_PATH).pop().unwrap().body).unwrap();
+    assert_eq!(
+        body["message"]["choice_message"],
+        json!({"text_message": {"text": "Ready?"}, "choices": [{"text_message": {"text": "Yes"}, "postback_data": "r:yes"}]})
+    );
+    assert_eq!(
+        body["message"]["explicit_channel_omni_message"],
+        json!({"SMS": {"text_message": {"text": "Ready?\n\nReply: Yes"}}})
+    );
+}
+
 #[test]
 fn a_reply_to_a_fallback_text_goes_to_the_rcs_room_or_to_a_same_account_sms_bridges_room() {
     let bed = twilio_bed();
@@ -604,7 +829,7 @@ fn the_webhook_mark_is_put_back_after_a_hand_over_also_when_it_fails() {
 }
 
 #[test]
-fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
+fn an_rcs_bridge_takes_more_numbers_after_its_home_number_never_the_systems() {
     let bed = twilio_bed();
     let _entered = bed.ctx.enter();
     admin(&bed, "VoiceAdmin");
@@ -619,10 +844,9 @@ fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
     let (reason, error) = store(OURS, BRIDGE);
     assert_eq!(reason, "systemNumber");
     assert!(error.contains("sign-in codes"), "{error}");
-    // a second number on the RCS bridge: refused, its replies and STOPs would come to the home number's pair
+    // a second number on the RCS bridge, its home number already there (Comms-Messaging2 §1)
     let (reason, error) = store(OTHER, BRIDGE);
-    assert_eq!(reason, "rcsOneNumber");
-    assert!(error.contains("one number"), "{error}");
+    assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
     // a number of an RCS bridge never becomes the system's
     let out = call(
         "org.moqui.call.VoiceServices.update#VoicePolicy",
@@ -653,10 +877,26 @@ fn an_rcs_bridge_has_one_number_its_home_number_never_the_systems() {
     assert!(error.contains("fallbackFrom"), "{error}");
     let (reason, error) = store(home, "RCS2");
     assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
+    // then any number
+    let (reason, error) = store("+15550007000", "RCS2");
+    assert!(reason.is_empty() && error.is_empty(), "{reason} {error}");
+    // the home number stays while the bridge has others: a new person's RCS messages come to it
+    let (reason, _) = store(home, "");
+    assert_eq!(reason, "homeNumberInUse");
+    let out = call(
+        "org.moqui.call.VoiceServices.delete#PhoneNumber",
+        &[("phoneNumber", text(home))],
+    );
+    assert_eq!(out_text(&out, "reasonCode"), "homeNumberInUse");
+    assert!(!errors().is_empty());
+    assert_eq!(
+        bed.one("moqui.call.PhoneNumber", &[("phoneNumber", text(home))])["messagingBridgeId"],
+        "RCS2"
+    );
 }
 
 #[test]
-fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
+fn a_bridges_network_and_adapter_agree_and_an_rcs_bridges_home_number_is_one_of_its_numbers() {
     let bed = twilio_bed();
     let _entered = bed.ctx.enter();
     admin(&bed, "ChatBridgeAdmin");
@@ -711,7 +951,7 @@ fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
         ])
     };
     assert!(to_rcs("SMS4", FOURTH).contains("system"));
-    // SMS3 with two numbers: not made an RCS bridge
+    // SMS3 with two numbers: an RCS bridge only with one of them its home number
     row(
         &bed.facade,
         "moqui.call.PhoneNumber",
@@ -722,7 +962,12 @@ fn a_bridges_network_and_adapter_agree_and_an_rcs_bridge_keeps_one_number() {
             ("routeId", text("alice")),
         ],
     );
-    assert!(to_rcs("SMS3", THIRD).contains("one number"));
+    assert!(to_rcs("SMS3", "+15550001234").contains(THIRD));
+    assert_eq!(
+        to_rcs("SMS3", THIRD),
+        "",
+        "several numbers, the home number one of them"
+    );
     // SMS2 with its one number: only with it as the home number
     assert!(to_rcs("SMS2", "+15550009000").contains(OTHER));
     assert_eq!(to_rcs("SMS2", OTHER), "");
@@ -849,6 +1094,117 @@ fn a_sinch_reply_to_a_fallback_text_goes_to_a_same_account_sms_bridges_room() {
     // SMS4 is another app's: left
     bed.sinch_event(&sms_in("01S3", FOURTH, "Another app"));
     assert_eq!(bed.rooms_with("SMS4", FOURTH), 0);
+}
+
+// ---- several numbers on one RCS bridge (plans/archive/Comms-Messaging2.md §1) ----
+
+impl Bed {
+    /// Give `number` (one of the bed's, routed to alice) to the RCS bridge, granted to alice.
+    fn give_number(&self, number: &str) {
+        {
+            let _authz = self.ctx.disable_authz();
+            let mut row = self
+                .facade
+                .find("moqui.call.PhoneNumber")
+                .unwrap()
+                .eq("phoneNumber", text(number))
+                .one()
+                .unwrap()
+                .unwrap();
+            row.set("messagingBridgeId", text(BRIDGE));
+            row.update(&self.facade).unwrap();
+        }
+        row(
+            &self.facade,
+            "moqui.call.PhoneNumberUser",
+            &[
+                ("phoneNumber", text(number)),
+                ("userId", text("alice")),
+                ("fromDate", Value::I64(now() - 60_000)),
+            ],
+        );
+    }
+
+    /// The opt-out of THEIRS from `ours`: its `optedOut`, or empty with none.
+    fn opted(&self, ours: &str) -> String {
+        let key = [("phoneNumber", text(ours)), ("otherNumber", text(THEIRS))];
+        if self.count("moqui.call.SmsOptOut", &key) == 0 {
+            return String::new();
+        }
+        self.one("moqui.call.SmsOptOut", &key)["optedOut"].clone()
+    }
+
+    /// `check#SmsSend` of a text from `ours` to THEIRS: its reasonCode, empty when it may go.
+    fn may_text(&self, ours: &str) -> String {
+        let _authz = self.ctx.disable_authz();
+        let out = ok(
+            "org.moqui.call.SmsServices.check#SmsSend",
+            &[("fromNumber", text(ours)), ("toNumber", text(THEIRS))],
+        );
+        out_text(&out, "reasonCode")
+    }
+}
+
+#[test]
+fn an_rcs_message_comes_to_the_persons_own_number_and_a_stop_holds_for_every_number_of_the_bridge() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    bed.give_number(OTHER);
+    // the person texts our second number (a reply to its fallback): its room, on this bridge
+    let response = bed.rcs_in(THEIRS, OTHER, &[("Body", "Hi on the other number")]);
+    assert_eq!(status(&response), 200, "{:?}", String::from_utf8_lossy(&response.body));
+    let other = bed.room_on(BRIDGE, OTHER, THEIRS).expect("the second number's room");
+    // their RCS message names no number: it comes to that room, their number of the bridge, not the home number's
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "Via RCS")]);
+    assert_eq!(bed.messages(&other).last().unwrap().1, "Via RCS");
+    assert!(bed.room(THEIRS).is_none(), "no room on the home number");
+    // a new person's comes to the home number
+    let new = "+15557770000";
+    bed.rcs_in(&format!("rcs:{new}"), AGENT, &[("Body", "Hello")]);
+    assert!(bed.room(new).is_some(), "the home number's room");
+    // the reply from the second number's room falls back from it
+    bed.send(&other, "Thanks", &[]);
+    bed.round(0);
+    let pairs = posted(&bed.fake.sends().pop().unwrap());
+    assert_eq!(value(&pairs, "FallbackFrom"), Some(OTHER));
+    // their latest conversation is on the home number now: their RCS comes there
+    bed.rcs_in(THEIRS, OURS, &[("Body", "To the home number")]);
+    let home = bed.room(THEIRS).expect("the home number's room");
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "Via RCS again")]);
+    assert_eq!(bed.messages(&home).last().unwrap().1, "Via RCS again");
+
+    // a STOP to one number stops every number of the bridge, and a START on RCS starts them all again
+    bed.rcs_in(THEIRS, OTHER, &[("Body", "STOP")]);
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("Y".to_string(), "Y".to_string()));
+    assert_eq!(bed.may_text(OURS), "optedOut");
+    bed.rcs_in(&format!("rcs:{THEIRS}"), AGENT, &[("Body", "START")]);
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("N".to_string(), "N".to_string()));
+    assert_eq!(bed.may_text(OURS), "");
+    // a number given to the bridge after a STOP is held by it too
+    bed.rcs_in(THEIRS, OURS, &[("Body", "STOP")]);
+    bed.give_number(FOURTH);
+    assert_eq!(bed.may_text(FOURTH), "optedOut");
+}
+
+#[test]
+fn a_sinch_rcs_message_comes_to_the_persons_own_number_and_an_rcs_opt_out_holds_for_every_number() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.give_number(OTHER);
+    let sms_in = json!({"app_id": "app-1", "project_id": "proj-1", "accepted_time": "2026-11-01T12:00:00Z",
+        "message": {"id": "01M1", "direction": "TO_APP", "contact_message": {"text_message": {"text": "Hi"}},
+            "channel_identity": {"channel": "SMS", "identity": digits(THEIRS), "app_id": "app-1"},
+            "sender_id": digits(OTHER), "accept_time": "2026-11-01T12:00:00Z"}});
+    assert_eq!(status(&bed.sinch_event(&sms_in)), 200);
+    let other = bed.room_on(BRIDGE, OTHER, THEIRS).expect("the second number's room");
+    bed.sinch_event(&sinch_rcs_in("01M2", json!({"text_message": {"text": "Via RCS"}})));
+    assert_eq!(bed.messages(&other).last().unwrap().1, "Via RCS");
+    assert!(bed.room(THEIRS).is_none(), "no room on the home number");
+    // an opt-out on the RCS channel (to smsSender, the home number) holds for both
+    bed.sinch_event(&json!({"app_id": "app-1", "project_id": "proj-1",
+        "opt_out_notification": {"request_id": "opt-2", "channel": "RCS", "identity": digits(THEIRS),
+            "status": "OPT_OUT_SUCCEEDED"}}));
+    assert_eq!((bed.opted(OURS), bed.opted(OTHER)), ("Y".to_string(), "Y".to_string()));
 }
 
 // ---- rich messages, read receipts and typing (§18.3 phase 13) ----
@@ -1570,4 +1926,161 @@ fn a_sinch_rcs_typing_indicator_is_a_composing_event() {
         body["recipient"]["identified_by"]["channel_identities"],
         json!([{"channel": "RCS", "identity": THEIRS}])
     );
+}
+
+// ---- our read receipts (plans/archive/Comms-Messaging2.md §1) ----
+
+impl Bed {
+    /// `send#BridgeRead` of alice's read marker at `seq` in `room`: (sent, off).
+    fn read_to(&self, room: &str, seq: i64) -> (i64, bool) {
+        let _authz = self.ctx.disable_authz();
+        let out = ok(
+            "org.moqui.chat.ChatBridgeServices.send#BridgeRead",
+            &[
+                ("chatRoomId", text(room)),
+                ("eventSeq", Value::I64(seq)),
+                ("userId", text("alice")),
+            ],
+        );
+        (
+            out_text(&out, "sent").parse().unwrap_or(0),
+            out_text(&out, "off") == "true",
+        )
+    }
+
+    /// The room's last eventSeq.
+    fn last_seq(&self, room: &str) -> i64 {
+        self.one("moqui.chat.ChatRoom", &[("chatRoomId", text(room))])["lastEventSeq"]
+            .parse()
+            .unwrap()
+    }
+
+    /// Set alice's preference `key` to `value`.
+    fn alice_pref(&self, key: &str, value: &str) {
+        let _authz = self.ctx.disable_authz();
+        let found = self
+            .facade
+            .find("moqui.security.UserPreference")
+            .unwrap()
+            .eq("userId", text("alice"))
+            .eq("preferenceKey", text(key))
+            .one()
+            .unwrap();
+        match found {
+            Some(mut row) => {
+                row.set("preferenceValue", text(value));
+                row.update(&self.facade).unwrap();
+            }
+            None => row(
+                &self.facade,
+                "moqui.security.UserPreference",
+                &[
+                    ("userId", text("alice")),
+                    ("preferenceKey", text(key)),
+                    ("preferenceValue", text(value)),
+                ],
+            ),
+        }
+    }
+}
+
+#[test]
+fn our_read_receipt_goes_to_sinch_rcs_only_when_the_user_chose_it_once_a_message_and_never_after_a_stop() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01READ1", json!({"text_message": {"text": "Hi"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let first = bed.last_seq(&room);
+    // off until the user chooses it (Settings › Chat)
+    assert_eq!(bed.read_to(&room, first), (0, true));
+    assert!(bed.sent_to(EVENTS_PATH).is_empty());
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    assert_eq!(bed.read_to(&room, first), (1, false));
+    let event = bed.sent_to(EVENTS_PATH).pop().expect("a read receipt sent");
+    assert!(event
+        .headers
+        .iter()
+        .any(|(name, value)| name == "authorization" && value.starts_with("Bearer ")));
+    let body: Json = serde_json::from_str(&event.body).unwrap();
+    assert_eq!(body["event"], json!({"read_message_event": {}}));
+    assert_eq!(
+        body["recipient"]["identified_by"]["channel_identities"],
+        json!([{"channel": "RCS", "identity": THEIRS}])
+    );
+    // once for a message: read again, or read on past our own reply, sends none
+    assert_eq!(bed.read_to(&room, first).0, 0);
+    bed.send(&room, "Hello", &[]);
+    bed.round(0);
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)).0, 0);
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 1);
+    // the user's read receipts off: none to anyone
+    bed.sinch_event(&sinch_rcs_in(
+        "01READ2",
+        json!({"text_message": {"text": "Still there?"}}),
+    ));
+    bed.alice_pref("CHAT_READ_RECEIPTS", "N");
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (0, true));
+    bed.alice_pref("CHAT_READ_RECEIPTS", "Y");
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 2);
+    // the bridge's readReceipts false, then a STOP: the adapter is asked and sends nothing
+    bed.sinch_event(&sinch_rcs_in("01READ3", json!({"text_message": {"text": "Hm"}})));
+    bed.set_config(|config| config["readReceipts"] = json!(false));
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    bed.set_config(|config| config["readReceipts"] = json!(true));
+    bed.sinch_event(&sinch_rcs_in("01READ4", json!({"text_message": {"text": "STOP"}})));
+    assert_eq!(bed.read_to(&room, bed.last_seq(&room)), (1, false));
+    assert_eq!(bed.sent_to(EVENTS_PATH).len(), 2);
+}
+
+#[test]
+fn twilio_rcs_takes_no_read_receipt_from_a_business() {
+    let bed = twilio_bed();
+    let _entered = bed.ctx.enter();
+    let room = bed.twilio_room();
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    let before = bed.fake.sends().len();
+    assert_eq!(
+        bed.read_to(&room, bed.last_seq(&room)),
+        (1, false),
+        "the adapter is asked"
+    );
+    assert_eq!(
+        bed.fake.sends().len(),
+        before,
+        "and sends nothing: Twilio documents none"
+    );
+}
+
+/// `mark#Read` (ChatServices.xml) starts `send#BridgeRead` in an RCS room only for a user who chose read receipts to RCS,
+/// and Sinch's receipt, which names no message and marks all of the person's read, goes only once their latest is read.
+#[test]
+fn marking_an_rcs_room_read_sends_our_receipt_only_by_choice_and_once_their_latest_message_is_read() {
+    let bed = sinch_bed();
+    let _entered = bed.ctx.enter();
+    bed.sinch_event(&sinch_rcs_in("01MARK1", json!({"text_message": {"text": "One"}})));
+    let room = bed.room(THEIRS).unwrap();
+    let one = bed.last_seq(&room);
+    bed.sinch_event(&sinch_rcs_in("01MARK2", json!({"text_message": {"text": "Two"}})));
+    let two = bed.last_seq(&room);
+    bed.sinch_event(&sinch_rcs_in("01MARK3", json!({"text_message": {"text": "Three"}})));
+    let mark = |seq: Option<i64>| {
+        login("alice");
+        let mut parameters = vec![("chatRoomId", text(&room))];
+        if let Some(seq) = seq {
+            parameters.push(("eventSeq", Value::I64(seq)));
+        }
+        ok("org.moqui.chat.ChatServices.mark#Read", &parameters);
+        bed.ctx.factory().run_pending();
+        bed.sent_to(EVENTS_PATH).len()
+    };
+    // the preference off: none
+    assert_eq!(mark(Some(one)), 0);
+    bed.alice_pref("CHAT_RCS_READ_RECEIPTS", "Y");
+    // read up to the second of three: the third is unread, so none (it would mark all three read)
+    assert_eq!(mark(Some(two)), 0);
+    // read to the end: one receipt
+    assert_eq!(mark(None), 1);
+    let body: Json = serde_json::from_str(&bed.sent_to(EVENTS_PATH)[0].body).unwrap();
+    assert_eq!(body["event"], json!({"read_message_event": {}}));
 }

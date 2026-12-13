@@ -80,7 +80,7 @@ fn a_local_node_takes_from_its_edge_node_only_replies() {
     assert!(take("entity-cache-invalidate", &other_topic).is_err());
 }
 
-/// In a pool each member has its own route on the edge node (plans/Edge-Node2.md §4.4): a frame from member b names b
+/// In a pool each member has its own route on the edge node (plans/archive/Edge-Node2.md §4.4): a frame from member b names b
 /// as its origin (another origin, even the pairing's, is refused); the edge node takes its origin as b's route, so the
 /// replies for the leg go down b's down connection with b as their target, and a's route stays when b's goes.
 #[test]
@@ -122,7 +122,7 @@ fn call_signaling_reaches_the_member_whose_socket_bound_the_leg() {
     drop(route_a);
 }
 
-/// A web protection ban goes up the link only (plans/Edge-Node2.md §4.3): from a local node stamped with it, so the edge
+/// A web protection ban goes up the link only (plans/archive/Edge-Node2.md §4.3): from a local node stamped with it, so the edge
 /// node holds it for that node's hosts only. Only a ban or a lift; a local node takes none from its edge node.
 #[test]
 fn web_bans_cross_the_link_marked_with_where_they_came_from() {
@@ -146,7 +146,7 @@ fn web_bans_cross_the_link_marked_with_where_they_came_from() {
     assert!(edge_takes("local-1", "local-1", true)("session-end", &frame).is_err());
 }
 
-/// A front node has no calls (plans/Edge-Node2.md §4.7): a ban from a node behind it is taken, its call signaling not.
+/// A front node has no calls (plans/archive/Edge-Node2.md §4.7): a ban from a node behind it is taken, its call signaling not.
 #[test]
 fn a_front_node_takes_a_ban_and_no_call_signaling() {
     let ban = message(serde_json::json!({"kind": "ban", "address": "203.0.113.9", "seconds": 60, "from": "m-1"}));

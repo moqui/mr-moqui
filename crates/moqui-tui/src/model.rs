@@ -72,7 +72,7 @@ impl ScreenModel {
 }
 
 /// The `t` values of [`Node`].
-const NODE_TYPES: [&str; 30] = [
+const NODE_TYPES: [&str; 31] = [
     "section",
     "container",
     "box",
@@ -89,6 +89,7 @@ const NODE_TYPES: [&str; 30] = [
     "formList",
     "field",
     "placeholder",
+    "context",
     "error",
     "buttonMenu",
     "panel",
@@ -106,7 +107,7 @@ const NODE_TYPES: [&str; 30] = [
 ];
 
 /// The `kind` values of [`Widget`].
-const WIDGET_KINDS: [&str; 19] = [
+const WIDGET_KINDS: [&str; 20] = [
     "textLine",
     "textArea",
     "textFind",
@@ -114,6 +115,7 @@ const WIDGET_KINDS: [&str; 19] = [
     "dateTime",
     "dateFind",
     "datePeriod",
+    "timeRange",
     "rangeFind",
     "file",
     "display",
@@ -312,6 +314,9 @@ pub enum Node {
         kind: String,
         #[serde(default)]
         initial: String,
+        /// The key of the screen that holds it, by which how the user left it is remembered (the leaf's path without it).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        memory: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -350,6 +355,14 @@ pub enum Node {
         /// A row-selection action of this list: its forms post the selected rows' ids too.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         list: String,
+        /// The key that opens it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -438,12 +451,16 @@ pub enum Node {
         /// other link of the row.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         open: bool,
+        /// Its key (`shortcut`): one character that follows it from anywhere in its scope (docs/ui/TUI.md, Keys).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
     },
     Form {
         id: String,
         name: String,
         #[serde(default, rename = "excludeEmptyFields")]
         exclude_empty_fields: bool,
+        /// `single`, or `row` for a list's first, second or last row with its own transition (an add row).
         #[serde(default)]
         kind: String,
         /// The form holds a file field, so it posts as multipart.
@@ -471,6 +488,9 @@ pub enum Node {
         /// The list whose selected rows it posts: a row-selection action's form with no dialog, drawn after its list.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         list: String,
+        /// The name of its `focus-field`: the field the cursor goes back to when its submit answers with this screen.
+        #[serde(default, rename = "focusField", skip_serializing_if = "String::is_empty")]
+        focus_field: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -507,6 +527,19 @@ pub enum Node {
         text: String,
         #[serde(default)]
         url: String,
+    },
+    /// The screen's record (a `context` element): not drawn; quick create sends it, as the browser's + menu does.
+    Context {
+        #[serde(default)]
+        id: String,
+        /// The record's entity name.
+        #[serde(default)]
+        entity: String,
+        /// Its id.
+        #[serde(default)]
+        record: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
     },
     Error {
         #[serde(default)]
@@ -577,6 +610,14 @@ pub enum Node {
         button: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         title: String,
+        /// The key that opens it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
+        /// It stays open after a form in it saves (`keep-open`), the form started again but for the `keep-values` fields.
+        #[serde(default, rename = "keepOpen", skip_serializing_if = "std::ops::Not::not")]
+        keep_open: bool,
+        #[serde(default, rename = "keepValues", skip_serializing_if = "Vec::is_empty")]
+        keep_values: Vec<String>,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -1123,6 +1164,10 @@ pub enum Widget {
         combo: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         allow_empty: bool,
+        /// With more than one option (or `submit_on_select`), an empty value is not given the first option: the user
+        /// chooses ([`crate::forms::takes_first`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        required_manual_select: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         submit_on_select: bool,
         /// A find drop-down that also posts `name_not`.
@@ -1154,9 +1199,13 @@ pub enum Widget {
         #[serde(default)]
         thru: String,
     },
-    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`.
+    /// Posts `name_period`, `name_poffset`, `name_pdate`, `name_from` and `name_thru`. Its period part (`id#period`) is
+    /// a choice of `choices`, each value `period:offset` (`30d:-1`) with the range it names as its label; with none
+    /// chosen the from and thru parts make the range.
     #[serde(rename_all = "camelCase")]
     DatePeriod {
+        #[serde(default)]
+        choices: Vec<Choice>,
         #[serde(default)]
         period: String,
         #[serde(default)]
@@ -1171,6 +1220,21 @@ pub enum Widget {
         allow_empty: bool,
         #[serde(default)]
         time: bool,
+    },
+    /// A range of time as two date math texts (`now-7d`, `now/d`): posts `from_name` and `thru_name`. Its range part
+    /// (`id#range`) picks one of `choices`, each value `from|thru` with its name ("Last 7 days"), into the two texts.
+    #[serde(rename_all = "camelCase")]
+    TimeRange {
+        #[serde(default)]
+        from_name: String,
+        #[serde(default)]
+        thru_name: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        thru: String,
+        #[serde(default)]
+        choices: Vec<Choice>,
     },
     /// Posts `name_from` and `name_thru`.
     RangeFind {
@@ -1224,6 +1288,9 @@ pub enum Widget {
         text: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         confirm: String,
+        /// The key that presses it (`shortcut`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        shortcut: String,
     },
     Reset {
         #[serde(default)]
@@ -1288,7 +1355,10 @@ impl Widget {
             | Self::Reset { text }
             | Self::Label { text, .. }
             | Self::Editable { text, .. } => text,
-            Self::DateFind { from, .. } | Self::DatePeriod { from, .. } | Self::RangeFind { from, .. } => from,
+            Self::DateFind { from, .. }
+            | Self::DatePeriod { from, .. }
+            | Self::TimeRange { from, .. }
+            | Self::RangeFind { from, .. } => from,
             Self::Password {} | Self::File { .. } | Self::Image { .. } => "",
         }
     }
@@ -1329,6 +1399,7 @@ impl Node {
             | Self::Form { id, .. }
             | Self::Field { id, .. }
             | Self::Placeholder { id, .. }
+            | Self::Context { id, .. }
             | Self::Error { id, .. }
             | Self::ButtonMenu { id, .. }
             | Self::Panel { id, .. }
@@ -1373,6 +1444,7 @@ impl Node {
             | Self::Link { .. }
             | Self::Field { .. }
             | Self::Placeholder { .. }
+            | Self::Context { .. }
             | Self::Error { .. }
             | Self::NumberCard { .. }
             | Self::Image { .. }
@@ -1409,6 +1481,7 @@ impl Node {
             | Self::Link { .. }
             | Self::Field { .. }
             | Self::Placeholder { .. }
+            | Self::Context { .. }
             | Self::Error { .. }
             | Self::NumberCard { .. }
             | Self::Image { .. }
@@ -1439,6 +1512,7 @@ impl Node {
             | Self::Form { id, .. }
             | Self::Field { id, .. }
             | Self::Placeholder { id, .. }
+            | Self::Context { id, .. }
             | Self::Error { id, .. }
             | Self::ButtonMenu { id, .. }
             | Self::Panel { id, .. }

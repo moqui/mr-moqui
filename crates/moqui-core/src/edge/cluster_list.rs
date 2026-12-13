@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! An edge cluster's members as a node that takes links lists them (plans/Edge-Node2.md §4.6): from the
+//! An edge cluster's members as a node that takes links lists them (plans/archive/Edge-Node2.md §4.6): from the
 //! `ClusterMember` rows, each with its link address (`edge@link-url`), and the check of an address the Hello answer
 //! sends. One place for both, so `get#EdgeCluster` and the link's own list agree.
 

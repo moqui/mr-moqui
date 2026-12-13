@@ -181,7 +181,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 | `create#DataDocument`, `clone#DataDocument`, `create#DataDocumentField` | Defining data documents in the database |
 | `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename`, `fileType` → `recordsWritten` |
 | `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded` |
-| `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
+| `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
 | `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull |
 
@@ -201,7 +201,7 @@ Form responses, database forms and scheduled screen renders.
 | `evaluate#DbFormDependencies` | `formId*`, `values`, `asOfDate` → `visibleFieldNames`, `hiddenFieldNames`, `requiredFieldNames`, `missingFieldNames` |
 | `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled` |
 
-The other DbForm services (`update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
+The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 
 ### PrintServices, ImageServices
 
@@ -215,7 +215,10 @@ The other DbForm services (`update#DbFormField`, `end#DbFormField`, `create#DbFo
 | `ImageServices.convert#Image` | `inputLocation` or `inputImageStream`, `outputImageFormat*`, `outputResourceReferenceLarge` (and `Original`, `Medium`, `Small`, `Thumbnail`), `pixelWidthLarge*` (and the others) → `contentLocationLarge`, ... |
 | `ImageServices.write#Image` | `image*` (bytes or a location), `outputResourceReference*`, `outputImageFormat*` → `contentLocation`, `succeeded` |
 
-The image services need the `image` feature.
+The image services need the `image` feature. They read and write jpg, png, gif, tiff, webp and bmp, and with the
+`heic` feature (in every package) read heic and heif, the first image of a HEIC sequence too: a HEIC is never written,
+so asked for one (or for its own format) they write a jpg, or a png when the image has alpha. An image is read upright,
+as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1).
 
 ### ExpressionServices: decimal formulas
 
@@ -264,7 +267,7 @@ The files directly under `org/moqui` hold the interfaces that have kept their Ja
 
 | Service | |
 |---|---|
-| `EmailServices.send#EmailTemplate` | `emailTemplateId*`, `toAddresses*`, `ccAddresses`, `bccAddresses`, `bodyParameters`, `attachments`, `createEmailMessage`, `fromUserId`, `toUserId`, `inReplyTo` → `messageId`, `emailMessageId`, `deliveryOutcome`. For internal use: no login is required, so do not expose it |
+| `EmailServices.send#EmailTemplate` | `emailTemplateId*`, `toAddresses*`, `ccAddresses`, `bccAddresses`, `bodyParameters`, `attachments`, `createEmailMessage`, `fromUserId`, `toUserId`, `inReplyTo` → `messageId`, `emailMessageId`, `deliveryOutcome` (`not-sent` when refused before any transport, with `notSentReason`; retryable, permanent or uncertain on an SMTP failure), `notSentReason`. For internal use: no login is required, so do not expose it |
 | `EmailServices.send#Email` | The same with `body` and `bodyText` given, and a login required |
 | `EmailServices.send#EmailMessage` | `emailMessageId*`, `markSent` → `messageId`, `sendError`, `deliveryOutcome`: send a stored `EmailMessage` |
 | `EmailServices.send#ScreenRenderEmail` | `screenLocation*`, `screenRenderMode*`, `toAddresses*`, `fileName`, `emailTemplateId`, `bodyParameters`: a rendered screen as an attachment |
@@ -363,6 +366,19 @@ A drive is a tree of files with members and permissions; every user has a person
 
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 
+### TrashServices
+
+The trash of `dbresource://` deletes a user asks for ([Revision-Management, Trash](../data/Revision-Management.md#trash)).
+
+| Service | |
+|---|---|
+| `trash#Location` | `location*` → `trashId`, `driveId`: into its drive's trash under a drive's root, else `dbresource://.trash`; other storage is deleted. The caller checks the user may delete it |
+| `list#Items` | → `trashList` (`trashId`, `location`, `name`, `isDirectory`, `size`, `trashedDate`, `expiresDate`, `trashedByUserId`), `trashDays`: the root trash |
+| `restore#Item`, `delete#Item` | `trashId*` → `location` |
+| `restore#DriveItem` | `trashId*` → `driveId`, `path`: an item of a drive's trash back to its path. Internal (`allow-remote="false"`): the caller has locked the trash row and checked the right, as `FileServices.restore#Resource` and a records drive's `restoreServiceName` do |
+| `empty#Trash` | → `deletedCount`: the root trash |
+| `purge#Trash` | `daysToKeep` (`resource-facade@trash-days`), `maxSeconds` → `deletedCount`: every trash, the job's |
+
 ### WikiServices
 
 | Service | |
@@ -378,7 +394,7 @@ Also members and ownership, favorites, tags, activity, previews, public share li
 | `search#WikiPages` | `text*`, `wikiSpaceId`, `limit` → `pageList` |
 | `get#WikiPageHistory`, `get#WikiPageVersionDiff`, `restore#WikiPageVersion` | The page → `versionList`, `currentVersionName`, `publishedVersionName` |
 | `get#WikiPageBacklinks`, `get#WikiPageLinks` | The page → `backlinkList` |
-| `upload#WikiPageAttachment` | The page, `attachmentFile` → `attachmentReference` |
+| `upload#WikiPageAttachment`, `delete#WikiPageAttachment` | The page, `attachmentFile` or `filename` → `attachmentReference`; a deleted file of a `dbresource://` space goes to the trash |
 | `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `approve#`, `refuse#`, `cancel#WikiPageReview` |
 
 ### The others

@@ -12,10 +12,12 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `artifact` (plans/archive/design-dev-aide.md 13.2, READ): `find`, `describe`, `refs` and `at` over the artifact index. An
+//! `artifact` (plans/archive/design-dev-aide.md 13.2, READ): `find`, `describe`, `refs`, `at` and `trace` over the
+//! artifact index. `trace` is the HEMP trace (plans/Dev-HEMP.md §3.5): from code to the designs and activities it was
+//! built for, or from a requirement or design to its code, its name looked up exactly. An
 //! answer gives each artifact's id, kind, name, location and line, its component and whether that component is the
-//! site's or upstream (D17), and the site components by name (`siteComponents`), so the model knows where an extension
-//! goes.
+//! site's, developed here (in a root Settings marks so: changed in place) or upstream (D17), and the site components
+//! by name (`siteComponents`), so the model knows where an extension goes.
 //!
 //! With `project`, the same answers are about another Moqui project on the server's machine (a Java Moqui checkout,
 //! an MR Moqui clone or runtime, [`moqui_devkit::project`]): read into memory on first use and kept fresh with its
@@ -24,7 +26,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use moqui_devkit::index::{self, ArtifactRow, At, Direction, RefEntry};
+use moqui_devkit::autodoc::source::{DbSource, MemorySource};
+use moqui_devkit::hemp::trace::{self as hemp_trace, Toward, Trace};
+use moqui_devkit::index::{self, ArtifactRow, At, Direction, Lookup, RefEntry};
 use moqui_devkit::project::cache::{self as projects, ProjectIndex};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -56,18 +60,27 @@ impl Default for ArtifactTool {
             "artifact",
             "The Moqui artifact index: find artifacts by name (find), describe one with its file, line and extensions \
              (describe: an entity's fields, a service's parameters, a screen's transitions and forms), list what uses \
-             it or what it uses (refs), or name what is at a line of a file (at). Ids look like \
-             entity:mantle.order.OrderHeader, service:a.B.verb#Noun, screen:component://..., form:<screen>#Name. \
+             it or what it uses (refs, of one reference type with refType), name what is at a line of a file (at), or \
+             trace an artifact through its HEMP links (trace: from code to the designs, activities and stories it was \
+             built for, or from a story, activity or design to the screens, services and tagged files built for it; \
+             ask it before changing an artifact). Ids look like \
+             entity:mantle.order.OrderHeader, service:a.B.verb#Noun, screen:component://..., form:<screen>#Name, and \
+             a HEMP item activity:<component>:story/<Name>#<id> or <component>:story/<Name>#<id>. \
              Answers name the site components (siteComponents), where extensions go. With project, about another \
              Moqui project's artifacts.",
             object(&[
-                Property::required("action", "string", "find, describe, refs or at"),
+                Property::required("action", "string", "find, describe, refs, at or trace"),
                 Property::optional(
                     "text",
                     "string",
                     "find: a name, camel case or segments (OrdHdr, place#Order)",
                 ),
-                Property::optional("id", "string", "describe, refs: an artifact id, or a name"),
+                Property::optional(
+                    "id",
+                    "string",
+                    "describe, refs: an artifact id, or a name; trace: an artifact id or a HEMP reference with its \
+                     component (looked up exactly: a near name answers candidates, not a trace)",
+                ),
                 Property::optional("direction", "string", "refs: in (what uses it, the default) or out"),
                 Property::optional(
                     "kinds",
@@ -75,10 +88,28 @@ impl Default for ArtifactTool {
                     "find, refs: kinds, comma separated (entity, service, screen, form, field ...)",
                 ),
                 Property::optional(
+                    "refType",
+                    "string",
+                    "refs: only references of this type (entity-find, service-call, hemp-designs), or of the types a \
+                     prefix ending in - starts (hemp- for every HEMP link)",
+                ),
+                Property::optional(
                     "file",
                     "string",
-                    "at: component://<component>/<path>; refs with no id: a file, for every artifact it defines \
-                     (with project, an absolute path in it works too)",
+                    "at: component://<component>/<path>; refs and trace with no id: a file, for every artifact it \
+                     defines (with project, an absolute path in it works too)",
+                ),
+                Property::optional(
+                    "toward",
+                    "string",
+                    "trace: requirements (from code to its designs, activities, stories and requirements) or \
+                     implementation (from a requirement, story, activity or design to what is built for it); left \
+                     out, implementation from a HEMP item or file and requirements from anything else",
+                ),
+                Property::optional(
+                    "limit",
+                    "integer",
+                    "trace: the most artifacts it holds (default 500); past it the answer says truncated",
                 ),
                 Property::optional("line", "integer", "at: the line"),
                 Property::optional("word", "string", "at: the name on the line"),
@@ -95,12 +126,12 @@ impl Default for ArtifactTool {
 
 /// An artifact for the model: its location in place of the file's path, and which side of the line it is on.
 pub(crate) fn shown(context: &Context, artifact: &ArtifactRow) -> Json {
-    let site = roots::locate(&context.roots, Path::new(&artifact.path))
-        .is_some_and(|(root, relative)| root.is_site_path(&relative));
+    let side = roots::locate(&context.roots, Path::new(&artifact.path))
+        .map_or("upstream", |(root, relative)| root.side_of(&relative));
     let location = super::location_of(context, Path::new(&artifact.path)).unwrap_or_else(|| artifact.path.clone());
     let mut out = json!({
         "id": artifact.id, "kind": artifact.kind, "name": artifact.name, "component": artifact.component,
-        "file": location, "line": artifact.line, "side": if site { "site" } else { "upstream" },
+        "file": location, "line": artifact.line, "side": side,
     });
     if !artifact.summary.is_empty() {
         out["summary"] = json!(artifact.summary);
@@ -170,10 +201,37 @@ impl Source<'_> {
         })
     }
 
-    fn refs(&self, id: &str, direction: Direction, kinds: &[String]) -> Result<Vec<RefEntry>, ToolError> {
+    fn refs(
+        &self,
+        id: &str,
+        direction: Direction,
+        kinds: &[String],
+        ref_type: &str,
+    ) -> Result<Vec<RefEntry>, ToolError> {
         match self {
-            Self::Own(context) => index::refs(&context.factory, id, direction, kinds).map_err(failed),
-            Self::Project(project) => Ok(project.refs(id, direction, kinds)),
+            Self::Own(context) => index::refs_typed(&context.factory, id, direction, kinds, ref_type).map_err(failed),
+            Self::Project(project) => Ok(project.refs(id, direction, kinds, ref_type)),
+        }
+    }
+
+    /// The artifact `name` spells exactly, or the candidates to offer.
+    fn lookup(&self, name: &str) -> Result<Lookup, ToolError> {
+        match self {
+            Self::Own(context) => index::lookup(&context.factory, name).map_err(failed),
+            Self::Project(project) => Ok(project.lookup(name)),
+        }
+    }
+
+    /// The HEMP trace from the artifacts `starts`, over the rows or the project's memory index.
+    fn trace(&self, starts: &[&str], toward: Toward, limit: usize) -> Result<Option<Trace>, ToolError> {
+        match self {
+            Self::Own(context) => {
+                hemp_trace::trace_from(&DbSource::new(Arc::clone(&context.factory)), starts, toward, limit)
+                    .map_err(failed)
+            }
+            Self::Project(project) => project
+                .with_index(|index| hemp_trace::trace_from(&MemorySource::new(index), starts, toward, limit))
+                .map_err(failed),
         }
     }
 
@@ -295,6 +353,7 @@ fn answer(source: &Source<'_>, action: &str, args: &Json) -> Result<Json, ToolEr
         }
         "describe" => describe(source, arg(args, "id").or_else(|| arg(args, "text")).unwrap_or("")),
         "refs" => refs(source, args),
+        "trace" => trace(source, args),
         "at" => {
             let file = source.file(arg(args, "file").unwrap_or(""))?;
             let line = args.get("line").and_then(Json::as_u64).unwrap_or(0);
@@ -309,15 +368,15 @@ fn answer(source: &Source<'_>, action: &str, args: &Json) -> Result<Json, ToolEr
         }
         other => Err(ToolError::new(
             "bad_action",
-            format!("{other}: the action is find, describe, refs or at."),
+            format!("{other}: the action is find, describe, refs, at or trace."),
         )),
     }
 }
 
 fn describe(source: &Source<'_>, id: &str) -> Result<Json, ToolError> {
     let artifact = source.named(id)?;
-    let users = source.refs(&artifact.id, Direction::In, &[])?;
-    let uses = source.refs(&artifact.id, Direction::Out, &[])?;
+    let users = source.refs(&artifact.id, Direction::In, &[], "")?;
+    let uses = source.refs(&artifact.id, Direction::Out, &[], "")?;
     let extensions: Vec<Json> = users
         .iter()
         .filter(|entry| entry.ref_type == "extend" || entry.ref_type == "anchor")
@@ -355,10 +414,18 @@ fn describe(source: &Source<'_>, id: &str) -> Result<Json, ToolError> {
     Ok(out)
 }
 
-/// `refs` of an artifact (`id`), or of every artifact a file defines (`file` with no `id`).
+/// The references a `refs` answer lists at most; `count` is all of them and `truncated` says when there were more.
+const REFS_LIMIT: usize = 200;
+
+/// `refs` of an artifact (`id`), or of every artifact a file defines (`file` with no `id`), of the reference types
+/// `refType` when given.
 fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
     let direction = Direction::parse(arg(args, "direction").unwrap_or("in"));
     let kinds = list_arg(args, "kinds");
+    let ref_type = arg(args, "refType").unwrap_or("").trim();
+    if let Some(problem) = index::type_filter_problem(ref_type) {
+        return Err(ToolError::new("bad_ref_type", problem));
+    }
     let (named, targets) = match (arg(args, "id").or_else(|| arg(args, "text")), arg(args, "file")) {
         (None, Some(file)) => {
             let path = source.file(file)?;
@@ -379,11 +446,11 @@ fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
     };
     let mut found = Vec::new();
     for target in &targets {
-        found.extend(source.refs(target, direction, &kinds)?);
+        found.extend(source.refs(target, direction, &kinds, ref_type)?);
     }
     let rows: Vec<Json> = found
         .iter()
-        .take(200)
+        .take(REFS_LIMIT)
         .map(|entry| {
             let mut row = json!({"how": entry.ref_type, "file": source.location(&entry.path), "line": entry.line});
             match &entry.other {
@@ -406,12 +473,93 @@ fn refs(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
         })
         .collect();
     let mut out = json!({"artifact": named, "direction": if direction == Direction::In { "in" } else { "out" },
-        "count": found.len(), "refs": rows});
+        "count": found.len(), "truncated": found.len() > REFS_LIMIT, "refs": rows});
+    if !ref_type.is_empty() {
+        out["refType"] = json!(ref_type);
+    }
     if targets.first() != Some(&named) {
         out["artifacts"] = json!(targets);
     }
     Ok(out)
 }
+
+/// The artifacts a file defines (`file`, or an `id` that is a `component://` location of one), empty for anything else.
+fn file_starts(source: &Source<'_>, named: &str) -> Result<Vec<ArtifactRow>, ToolError> {
+    let path = source.file(named)?;
+    source.in_file(&path)
+}
+
+/// `trace`: the HEMP trace from an artifact (`id` or `text`, looked up exactly) or from every artifact a file defines
+/// (`file`), `toward` requirements or implementation (by default by the start's kind, [`Toward::from_kind`]), at most
+/// `limit` artifacts. A name that is no artifact's id answers `not_found` with the candidates, never the trace of the
+/// nearest match. Each file is named by its location.
+fn trace(source: &Source<'_>, args: &Json) -> Result<Json, ToolError> {
+    let toward = match arg(args, "toward").map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => Some(Toward::parse(text).ok_or_else(|| {
+            ToolError::new(
+                "bad_toward",
+                format!("{text}: toward is requirements or implementation."),
+            )
+        })?),
+        None => None,
+    };
+    let limit = args
+        .get("limit")
+        .and_then(Json::as_u64)
+        .and_then(|limit| usize::try_from(limit).ok())
+        .unwrap_or(hemp_trace::DEFAULT_LIMIT)
+        .clamp(1, TRACE_LIMIT);
+    let starts = match (arg(args, "id").or_else(|| arg(args, "text")), arg(args, "file")) {
+        (None, Some(file)) => {
+            let found = file_starts(source, file)?;
+            if found.is_empty() {
+                return Err(ToolError::new(
+                    "not_found",
+                    format!("{file} defines no artifact in the index."),
+                ));
+            }
+            found
+        }
+        (id, _) => {
+            let id = id.unwrap_or("").trim();
+            let in_file = if id.starts_with("component://") {
+                file_starts(source, id).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            if in_file.is_empty() {
+                match source.lookup(id)? {
+                    Lookup::Found { artifact } => vec![*artifact],
+                    Lookup::Missing { candidates } => {
+                        return Err(ToolError::new(
+                            "not_found",
+                            format!("No artifact has the id {id}: a trace starts only from an exact id or reference."),
+                        )
+                        .did_you_mean(candidates.into_iter().map(|artifact| artifact.id).collect()));
+                    }
+                }
+            } else {
+                in_file
+            }
+        }
+    };
+    let Some(first) = starts.first() else {
+        return Err(ToolError::new("not_found", "Nothing to trace from."));
+    };
+    let toward = toward.unwrap_or_else(|| Toward::from_kind(&first.kind));
+    let ids: Vec<&str> = starts.iter().map(|artifact| artifact.id.as_str()).collect();
+    let Some(mut found) = source.trace(&ids, toward, limit)? else {
+        return Err(ToolError::new(
+            "not_found",
+            format!("No artifact has the id {}.", ids.join(", ")),
+        ));
+    };
+    found.map_paths(|path| source.location(path));
+    serde_json::to_value(&found).map_err(|err| ToolError::new("index", err.to_string()))
+}
+
+/// The most artifacts a `trace` answer holds.
+const TRACE_LIMIT: usize = 2000;
 
 moqui_llm::submit_tool!(ArtifactTool);
 

@@ -1,0 +1,38 @@
+# Helper processes speaking JSON lines (plans/archive/Media.md §2.3 "One supervisor"; docs/interfaces/Mesh-Helper.md,
+# docs/interfaces/Media-Helper.md): the line framing and the hello's version agreement both sides of a helper protocol
+# share (feature `proto`, which a helper links too), and mr-moqui's side of a helper as a process: started with a
+# scrubbed environment in a process group of its own, its input written by a thread through a bounded queue, its log
+# kept, and started again with backoff when it ends or a protocol's watchdog takes it as hung (feature `process`). The
+# mesh's helper (moqui-mesh) and the media helper (moqui-media) are layers over it. No framework dependency.
+
+[package]
+name = "moqui-helper"
+description = "Helper processes speaking JSON lines: the framing, the version agreement and the process supervisor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# The framing of a helper protocol (src/proto.rs): bounded lines, the envelope of a typed line and its checks, the
+# version agreement. Light enough for a helper (moqui-gpl-helper) to link through a protocol crate.
+proto = ["dep:serde", "dep:serde_json"]
+# mr-moqui's side of a helper (src/process): the process started and watched, restarted with backoff, killed with its
+# process group, and the watchdogs a protocol layer picks from.
+process = ["proto", "dep:tracing", "dep:rustix"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# The helper's process group killed as one (process feature): rustix's safe kill_process_group, no unsafe here.
+rustix = { workspace = true, optional = true, features = ["process"] }
+
+[dev-dependencies]
+moqui-helper = { workspace = true, features = ["process"] }
+
+[lints]
+workspace = true

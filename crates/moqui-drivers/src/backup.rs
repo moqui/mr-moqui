@@ -27,7 +27,6 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use moqui_core::backup::{
     archive_name, dump_name, is_archive_name, parse_archive_name, retain, ArchiveIn, BackupMode, BackupOutcome,
@@ -105,6 +104,8 @@ fn run(targets: &[ToolTarget], runtime: &Path, request: &BackupRequest) -> Resul
         tracing::info!("a physical backup is not sealed to database-backup@recipient; only a dump is");
     }
     let backup_dir = backup_directory(request, runtime, targets)?;
+    // held to the end of the run: the sweep below would remove another run's unfinished archive
+    let _dir_lock = lock_backup_dir(&backup_dir)?;
     if request.mode == BackupMode::Incremental {
         require_incremental_tools(targets)?;
     }
@@ -185,7 +186,8 @@ fn backup_one(
         take_physical(dir, target, &name, from, request.fast_checkpoint, request.timeout)?
     };
     let archives = archives_for_retain(dir, &target.prefix);
-    let plan = retain(&archives, stamp, &TimeZone::system(), request);
+    // the daily, weekly and monthly tiers are the server zone's (instance@default-time-zone), not the machine's
+    let plan = retain(&archives, stamp, &moqui_core::l10n::server_time_zone(), request);
     let (renames, removed, rewritten) = apply_plan(dir, &plan);
     let path = published_path(dir, &name, &renames);
     let bytes = bytes_of(&path);
@@ -753,7 +755,7 @@ pub(crate) fn run_bounded_to(
     // the sealing reads the pipe as the tool fills it; it ends when the tool closes it
     let sealer = match (sealed, child.stdout.take()) {
         (Some((path, recipient)), Some(stdout)) => {
-            let (path, recipient) = (path.to_path_buf(), *recipient);
+            let (path, recipient) = (path.to_path_buf(), recipient.clone());
             Some(std::thread::spawn(move || seal_stdout(stdout, &path, &recipient)))
         }
         _ => None,
@@ -822,6 +824,35 @@ fn kill_group(child: &mut std::process::Child) {
 fn kill_group(child: &mut std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The file a backup holds an exclusive lock on for its run, in the backup directory.
+const DIR_LOCK: &str = ".backup.lock";
+
+/// An exclusive lock on the backup directory's [`DIR_LOCK`] for one run, released when the file drops. A run that
+/// finds it held fails: two backups in one directory remove each other's unfinished archives and retire each other's
+/// tiers. The job's `ServiceJobRunLock` keeps the schedule and a run asked for apart; this also covers a run that took
+/// no job lock. A file system that cannot lock is logged and the run goes on.
+fn lock_backup_dir(dir: &Path) -> Result<Option<std::fs::File>, Error> {
+    let path = dir.join(DIR_LOCK);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|err| Error::new(format!("open the backup lock {}", path.display())).with_source(err))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::new(format!(
+            "another backup is running in {} (it holds {DIR_LOCK}); this one was not started",
+            dir.display()
+        ))),
+        Err(std::fs::TryLockError::Error(err)) => {
+            tracing::warn!("the backup lock {} was not taken: {err}", path.display());
+            Ok(None)
+        }
+    }
 }
 
 fn sweep_partials(dir: &Path) {

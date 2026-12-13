@@ -58,6 +58,32 @@ version keeps its blob rather than a copy, so a response for `location#versionNa
 for too. `fileSize` gives its size without reading it. `migrate#DbResourceBlobs`
 (`org.moqui.resource.ResourceServices`) moves the files written before content blobs. Java reads such a file as empty.
 
+### Trash
+
+The tree keeps no history of its own, so a delete a user asks for moves the file or folder, with the history of
+everything under it, into a trash rather than deleting its rows (`org.moqui.resource.TrashServices.trash#Location`,
+logic in `Trash.js`). Under a drive's `dbresource` root it goes to that drive's `.trash/<trashId>/<name>`, as Files'
+own delete does, and Files lists and restores it ([Drives](#drives)). Elsewhere it goes to
+`dbresource://.trash/<trashId>/<name>`, listed under System, Resources, Trash: Restore moves it back with its versions
+(refused while something else is at its location), Delete forever and Empty trash take it for good. Each item is a
+`moqui.resource.ResourceTrash` row (no `driveId` for the root trash, `path` its whole location). The
+`purge_ResourceTrash_daily` job (`purge#Trash`) deletes what has been in any trash, the root's or a drive's, longer than
+`resource-facade` `trash-days` (30; 0 keeps it until emptied). A location of other storage is deleted (a `git://` one in
+a commit, which the history keeps).
+
+The deletes users make go there: a wiki page and its files (`WikiServices.delete#WikiPage`, `delete#WikiPageAttachment`;
+the page's records do not come back with a restore), a record's file (mr-boss `remove#RecordFile`, into the records
+drive's trash), elFinder's `rm`, and SFTP's remove of a file under a `dbresource://` `sftp-root`. A delete through
+`ResourceReference.delete()` or a change set stays a delete: internal cleanup, retention and expiry (chat, voicemail,
+agent files, temporary files) take the content for good, as they mean to.
+
+In Commons, open Files → Trash → Records. Removing an attachment from its record panel saves its original
+content row in the trash entry. Restore puts the file, its versions and that
+row back on the original record. The user must still have permission to change that attachment. A retained file from
+before attachment snapshots is marked **File only** for a user with edit access to its original drive path. Restore
+puts its bytes and versions back at that path. Download the restored file from that path and use **Upload** on the original record
+to attach a new copy with the appropriate classification. The old trash entry has no saved content row with the former attachment key, classification and author.
+
 These rows, the content blobs and the objects of `db` git repositories are the `content` entity group, in a database
 of their own ([Run-Deploy](../Run-Deploy.md#content-database)). Only the resource implementations use them, so read and
 write files through `ec.resource` (`ResourceFacade` in Rust), never by finding these entities.
@@ -257,18 +283,24 @@ rule (below) holds for every caller.
 for a quota bar shown when it is needed; a records drive's for its managers), `export#Drive` (a `db` repository as a bare
 repository on disk, a folder drive as a zip), `find#OwnedDrives` and `transfer#DriveOwner` (a shared drive's owner changed
 by its owner, or with `DRIVE_OWNER_CHANGE` when the owner leaves; the new owner an enabled internal account). Files: `list#Folder` (size, modified and modified by from the last change,
-version and note, shared, favorite, tags, content and file type), `get#ResourceInfo`, `find#Resources` (through the `MoquiDriveFile`
+version and note, shared, favorite, tags, content and file type; a video or audio file's duration and size once a probe
+of its version is kept, never a media job while listing), `get#ResourceInfo`, `find#Resources` (through the `MoquiDriveFile`
 search document when search is available, else a walk), `find#Recent`, `upload#Resource` (one change set, a version note,
-conflicts replace, keepBoth or skip, the quota), `save#Text` (the quota too), `create#Folder`, `rename#Resource`, `move#Resource` and
+conflicts replace, keepBoth or skip, the quota; with `media@variants-at-upload`, its video and audio probed and given a
+web variant by `make#DriveMediaVariant`, one call a file once the upload commits), `save#Text` (the quota too), `create#Folder`, `rename#Resource`, `move#Resource` and
 `copy#Resource` (within a drive one change set; a move across drives is a copy and a trash), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
-engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt), `extract#DriveFileText`
+engine's Chromium page, nothing without an engine; a spreadsheet's first rows by sheet; a text excerpt; a video's poster,
+duration and size and an audio file's duration and waveform peaks, by the media helper, kind none without one),
+`get#PlaybackVariant` (the state of the `web-video` or `web-audio` variant of a file a browser cannot play, made once
+per version on a service worker when `start` asks, never in the request; the original stays the download; [Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), `extract#DriveFileText`
 (asynchronous: the text of PDFs, spreadsheets and text files into `runtime://tmp/file-text`, which `index#DriveFiles`
 reads for the search document's `extractedText`). Trash: `trash#Resource` (on the
 database tree the item moves with its history into the drive's hidden `.trash/<trashId>/`; on git it is deleted in one
 commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `restore#Resource`,
-`delete#TrashForever`, `empty#Trash`. Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
+`delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
+`resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
 `share#Resource` (people or a link; a link's random token is returned once and only its hash kept, as the password),
 `revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming), `set#Favorite`,
 `get#Favorites`, `set#Tags`, `get#Tags`. A move or rename carries the path's shares, favorites, tags and recent rows.
@@ -359,6 +391,32 @@ extension, the directories of the parent path, then the file named as the page. 
 space's tree for a file of that name: a new top-level page `Travel` would be written over `Policies/Travel`. A path with a
 `.` or `..` segment is no page.
 
+### Folder spaces
+
+A space whose `rootPageLocation` is a directory (a location whose last segment has no extension and that is no file,
+`WikiPageName.js` `isFolderRoot`) is a folder space: a tree of files on the server, read and written in place. Its root
+page and each subdirectory no file page names (`archive/` with no `archive.md`) are folder pages, whose text is the
+`README.md` in the folder. A folder page's reference is that `README.md`, there or not, with `matchingDirectoryLocation`
+set to the folder, so its children and `_attachments` are the folder's; the page exists when its folder does
+(`get#WikiPageFile`, `get#WikiPageInfo` and `get#WikiPageChildren` answer `exists` and `folderPage`). Its first save
+writes the `README.md`. A folder page's `README` is no page of its own (an error), and a link to it is a link to the
+folder's page; a folder page's links are from the page itself, since its text is in its folder. The children are the
+files of a page type, not binaries or dot files, then the folders. A folder page is not moved, and a folder space is
+not cloned. Writes are refused when the space's folder is not there. The storage is `files` (Knowledge says "Files on
+the server").
+
+The demo data mounts mr-moqui's `plans/` (`PLANS_MOQUI`, `runtime://../plans`, in the framework's
+`WikiPlansDemoData.xml`) and each add-on's `plan/` (`PLANS_BOSS`, `component://mr-boss/plan`, in the add-on's own
+data) for every user to read, with `restrictUpdate` so that only administrators, whose saves write into the source tree,
+change them. A package has no plan folders, and production loads no demo data.
+
+Each component's `docs/` is a space too, in its seed data, so in every instance: `DOCS_BOSS` (`component://mr-boss/docs`,
+mr-boss's `data/BossDocsWikiData.xml`), `DOCS_MANTLE`, `DOCS_MARBLE`, `DOCS_PASS` and `DOCS_L10N`, each readable by everyone,
+with the folder's `README.md` as its home page; mr-moqui's own `docs/` is `DOCS_MOQUI` (`runtime://../docs`, the
+framework's `WikiDocsDemoData.xml`), demo data like the plans, since no package carries it. A component's folder is the
+installed software, which an upgrade replaces, so on a production instance (`instance@purpose`) no one may change a space
+rooted in one (`get#WikiPageAccess` answers no `canUpdate`); on another an administrator's save writes the file in place.
+
 The wiki screens show a page with `sri.baseLinkUrl` set to the space's screen URL (`.../SPACE`), so a relative markdown
 link or image in the page (`[x](Other)`, `![i](img.png)`, `../OTHER/Page`) resolves against the space, as Java's did;
 an absolute one (`/...`, `//host`, `#anchor`, `?query`, `https:`, `mailto:`) and a link in raw HTML stay as written.
@@ -396,6 +454,11 @@ last saved as, and the users whose changes are in no version yet.
   Tiptap's node and mark names (`collab/markdown.rs`). The server writes it from the markdown and the markdown from it, so
   nothing depends on a browser being open; HTML and wiki links stay as written, and the markdown is normalized once (`-`
   bullets, `**` and `*`, fenced code).
+- **A write from outside.** A change made while the page is open with edits not saved yet is written over by the next
+  save, so a service that adds to an open page goes through its document: `CollabServices.append#CollabMarkdown`
+  appends a markdown text to the page open on this server (the user's right to change it checked), gives its update to
+  the editors and keeps it for the next save; `appended` false tells the caller to write the page itself. A capture
+  from the desktop app does this (`WikiServices.capture#WikiPage`, [Autofill-Tools §3.10](../../plans/archive/Autofill-Tools.md#310-capture-and-the-commons-tools)).
 - **Versions.** The page's text is written only as a version (`update#WikiPage`, as an editor): on Save with a note
   (`org.moqui.resource.CollabServices.save#CollabDocument`), after two minutes without an edit on database files, and when the
   last editor leaves (a note names the editors). The state is written a second and a half after an edit, merged with what

@@ -322,7 +322,7 @@ impl ServeChild {
                 Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
                 Ok(None) | Err(_) => {
                     tracing::warn!(
-                        "The server for {} did not stop in {}s, killing it; its scratch runtime may be left in /tmp",
+                        "The server for {} did not stop in {}s, killing it; its scratch runtime may remain until the next test run",
                         self.names,
                         STOP_TIMEOUT.as_secs()
                     );

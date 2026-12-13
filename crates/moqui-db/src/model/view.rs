@@ -130,13 +130,13 @@ pub struct FieldAlias {
     /// The member field's `index="blind"`, once the view is completed.
     pub blind_index: bool,
     /// For an alias of a field found by value ([`Self::blind_index`]), the alias of this view that reads its blind
-    /// index column (plans/Sealed-Secrets.md §3.2), which completion adds when the view declares none. Set when the
+    /// index column (plans/archive/Sealed-Secrets.md §3.2), which completion adds when the view declares none. Set when the
     /// view is completed.
     pub blind_index_alias: Option<String>,
     /// Whether the alias reads a blind index column itself (`<field>Bidx`): a find compares it and never answers it.
     pub is_blind_index: bool,
     /// For an encrypted column alias, the aliases of this view that hold its member entity's primary key, in that
-    /// entity's definition order: a `v2` value is bound to it (plans/Sealed-Secrets.md §3.2). Found among the aliases of
+    /// entity's definition order: a `v2` value is bound to it (plans/archive/Sealed-Secrets.md §3.2). Found among the aliases of
     /// the member itself or of a field it is joined on; empty when the view has none, and then such a value does not
     /// open. Set when the view is completed.
     pub encrypt_key: Vec<String>,
@@ -652,7 +652,7 @@ impl EntityModel {
             if member.is_view {
                 tracing::warn!(
                     "view {} alias {} reads an encrypted field through the view {member_name}, so it cannot be \
-                     decrypted: alias the field from its own entity (plans/Sealed-Secrets.md §3.2)",
+                     decrypted: alias the field from its own entity (plans/archive/Sealed-Secrets.md §3.2)",
                     view.full_name,
                     alias.name
                 );
@@ -666,7 +666,7 @@ impl EntityModel {
             if key.is_none() {
                 tracing::warn!(
                     "view {} alias {} reads an encrypted field of {member_name} without an alias of its primary key, \
-                     so it cannot be decrypted (plans/Sealed-Secrets.md §3.2)",
+                     so it cannot be decrypted (plans/archive/Sealed-Secrets.md §3.2)",
                     view.full_name,
                     alias.name
                 );

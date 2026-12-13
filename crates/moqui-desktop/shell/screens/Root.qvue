@@ -14,7 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The desktop client's shell for a signed-in account (js/shell.js, plans/archive/Mobile-Desktop.md §4 configuration 3): the
     server's apps from its shellData, each opening in a window of its own (the server's page through the host); the account
     menu (switch, add, the account's apps and devices to sign out, the notification check of this device with its fixes and
-    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, sign out, with what waits unsent listed first); the counts
+    a test notification through the server, plans/archive/Comms-Messaging.md §7.6, the account's mesh radio, plans/archive/Chat-Mesh.md
+    §4.7, sign out, with what waits unsent listed first); how the server is reached (offline, on the local network, or by
+    mesh with the radio's battery and when the server's radio was last heard); the counts
     and notifications of the account's /notws, which the host holds; the bundled BasicComms ChatPanel (its room opens in
     place); and the bundled BasicComms Chat, Inbox (Mail), Compose, Calls/Call and Calls/Dialer, shown here as the comms app's
     screens under its root (calls.appRoot), so their transitions go to the server, and to the account's store offline; and
@@ -34,7 +36,13 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn v-if="view && !atStart" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back')" @click="goBack"><q-tooltip>{{t('Back')}}</q-tooltip></q-btn>
             <q-toolbar-title class="ellipsis">{{viewTitle ? viewTitle + ' · ' + serverName : serverName}}</q-toolbar-title>
             <q-chip v-if="isOffline" dense square color="warning" text-color="black" icon="sym_o_cloud_off" class="m-shell-offline">{{t('Offline: showing what was last seen')}}
-                <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}</q-tooltip></q-chip>
+                <q-tooltip>{{shared ? t('A shared device keeps only the recent rooms and mail for offline use.') : t('What you send waits here and goes when the server can be reached.')}}<template v-if="meshDownText"> {{meshDownText}}</template></q-tooltip></q-chip>
+            <!-- offline, the account's mesh radio linked and connected: what is sent goes by it (plans/archive/Chat-Mesh.md §4.7) -->
+            <q-chip v-if="isOffline && meshUp" dense square color="secondary" text-color="white" icon="sym_o_cell_tower" class="m-shell-mesh"><span class="gt-xs">{{t('By mesh')}}</span>
+                <q-tooltip>{{meshTip}}</q-tooltip></q-chip>
+            <!-- the server reached on a local address, its name out of reach (plans/archive/Chat-Mesh.md §4.8) -->
+            <q-chip v-else-if="overLan" dense square color="info" text-color="white" icon="sym_o_lan" class="m-shell-lan"><span class="gt-xs">{{t('On the local network')}}</span>
+                <q-tooltip>{{t('The server cannot be reached by its internet name; this app is connected to it on the local network.')}}</q-tooltip></q-chip>
             <q-chip v-if="updateNeeded" dense square color="warning" text-color="black" icon="sym_o_system_update">{{t('The server is newer than this app: update the app')}}</q-chip>
             <q-chip v-else-if="socketState === 'closed'" dense square color="grey-7" text-color="white" icon="sym_o_sync_problem"><span class="gt-xs">{{t('Reconnecting')}}</span><q-tooltip>{{t('Reconnecting')}}</q-tooltip></q-chip>
             <!-- the palette (m-shell-palette, as on the web: Mod+K), its Chat rooms first in this shell, which is the comms app's -->
@@ -44,6 +52,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-badge v-if="item.count" floating rounded color="red">{{item.count > 99 ? '99+' : item.count}}</q-badge>
                 <q-tooltip>{{item.label}}</q-tooltip>
             </q-btn>
+            <!-- Assist (WebrootAssist.js), as on the web, for a user who may use it: here it has this computer's speech
+                (dictation, reading aloud, listening for its name) -->
+            <m-assist-button v-if="assistOn"></m-assist-button>
             <q-btn flat no-caps class="q-ml-sm" icon="sym_o_account_circle" :label="$q.screen.lt.sm ? undefined : userName" :aria-label="userName">
                 <q-menu anchor="bottom right" self="top right">
                     <q-list class="m-shell-account-menu">
@@ -82,6 +93,18 @@ along with this software (see the LICENSE.md file). If not, see
                         <q-item v-if="pushCheckable" clickable v-close-popup @click="openPushCheck">
                             <q-item-section avatar><q-icon name="sym_o_notifications"></q-icon></q-item-section>
                             <q-item-section>{{t('Notifications on this device')}}</q-item-section>
+                        </q-item>
+                        <q-item v-if="meshOffered" clickable v-close-popup class="m-shell-mesh-radio" @click="openMesh">
+                            <q-item-section avatar><q-icon name="sym_o_cell_tower"></q-icon></q-item-section>
+                            <q-item-section>{{t('Mesh radio')}}</q-item-section>
+                        </q-item>
+                        <q-item v-if="speechBuilt" clickable v-close-popup class="m-shell-speech" @click="openSpeech">
+                            <q-item-section avatar><q-icon name="sym_o_record_voice_over"></q-icon></q-item-section>
+                            <q-item-section>{{speechTitle}}</q-item-section>
+                        </q-item>
+                        <q-item v-if="lanOffered" clickable v-close-popup class="m-shell-lan-addresses" @click="openLan">
+                            <q-item-section avatar><q-icon name="sym_o_lan"></q-icon></q-item-section>
+                            <q-item-section>{{t('Local network addresses')}}</q-item-section>
                         </q-item>
                         <q-item clickable v-close-popup @click="openPrivacy">
                             <q-item-section avatar><q-icon name="sym_o_privacy_tip"></q-icon></q-item-section>
@@ -140,6 +163,117 @@ along with this software (see the LICENSE.md file). If not, see
             </template>
         </q-list>
     </q-drawer>
+    <!-- The account's mesh radio (plans/archive/Chat-Mesh.md §4.7): a USB radio by its serial port or a Wi-Fi radio by its host and
+        port, and on a phone a USB radio or a Bluetooth radio the phone finds (CM10; the host's status names the kinds),
+        linked once while online (its code goes from the radio to the server's), its waiting messages read on a timer
+        (on a phone only while it is kept in the background, by a service with its notification), and its key kept on
+        this computer if the user chooses (§4.12). -->
+    <q-dialog v-model="meshBox.open">
+        <q-card class="m-shell-mesh-box" style="min-width:320px;max-width:480px">
+            <q-card-section class="text-h6">{{t('Mesh radio')}}</q-card-section>
+            <q-card-section class="q-pt-none text-body2 m-muted">{{meshIntro}}</q-card-section>
+            <q-card-section class="q-pt-none q-gutter-sm">
+                <q-btn-toggle v-model="meshBox.kind" no-caps dense unelevated toggle-color="primary" :options="meshKinds" @update:model-value="meshKindChanged"></q-btn-toggle>
+                <q-select v-if="meshBox.kind === 'serial'" v-model="meshBox.path" dense outlined use-input new-value-mode="add-unique" hide-dropdown-icon
+                    :options="meshBox.ports" :label="t('Serial port')" class="m-shell-mesh-path"></q-select>
+                <div v-else-if="meshOwnLink" class="row items-center q-col-gutter-sm">
+                    <q-select v-model="meshBox.device" dense outlined emit-value map-options class="col m-shell-mesh-device" :options="meshDeviceOptions"
+                        :label="meshBox.kind === 'ble' ? t('Bluetooth radio') : t('USB radio')"></q-select>
+                    <div><q-btn flat dense no-caps icon="sym_o_search" class="m-shell-mesh-look" :label="meshBox.kind === 'ble' ? t('Look for radios') : t('Look again')"
+                        :loading="meshBox.looking" @click="meshLook"></q-btn></div>
+                </div>
+                <div v-else class="row q-col-gutter-sm">
+                    <q-input v-model="meshBox.host" dense outlined class="col m-shell-mesh-host" :label="t('Host on the local network')"></q-input>
+                    <q-input v-model.number="meshBox.port" dense outlined type="number" style="width:100px" :label="t('Port')"></q-input>
+                </div>
+                <div v-if="meshBox.kind === 'tcp'" class="text-caption text-warning m-shell-mesh-tcp">{{t('A Wi-Fi radio has no password: anyone on its network can use it. Only a local address or name is taken, and its key never goes over it.')}}</div>
+                <div v-if="meshBox.kind === 'ble'" class="text-caption m-muted m-shell-mesh-pin">{{t('When the radio asks to pair, type the PIN it shows, or its default 123456.')}}</div>
+                <template v-if="meshStatus && meshStatus.backgroundService">
+                    <q-toggle v-model="meshBox.background" dense class="m-shell-mesh-background" :label="t('Keep the radio connected while the app is in the background')"></q-toggle>
+                    <div class="text-caption m-muted">{{t('A notification shows while it is, and the radio is checked for messages. Off, the radio is read only while the app is open.')}}</div>
+                </template>
+                <q-toggle v-else v-model="meshBox.poll" dense :label="t('Check the radio for messages while the app runs')"></q-toggle>
+                <!-- the radio's own advert position (plans/archive/Chat-Mesh.md §4.11, CM16): public to the mesh, so off unless turned on -->
+                <q-toggle v-model="meshBox.positionOut" dense class="m-shell-mesh-position" :label="t('Send my position as this radio\'s advert')"></q-toggle>
+                <template v-if="meshBox.positionOut">
+                    <div class="text-caption text-warning">{{t('Everyone on the mesh who hears the radio sees this position.')}}</div>
+                    <div v-if="meshStatus && meshStatus.backgroundService" class="text-caption m-muted">{{t('From your location while you share it with someone.')}}</div>
+                    <div v-else class="row q-col-gutter-sm">
+                        <q-input v-model="meshBox.latitude" dense outlined class="col m-shell-mesh-latitude" :label="t('Latitude')"></q-input>
+                        <q-input v-model="meshBox.longitude" dense outlined class="col m-shell-mesh-longitude" :label="t('Longitude')"></q-input>
+                    </div>
+                </template>
+            </q-card-section>
+            <q-list v-if="meshStatus && meshStatus.configured" dense class="m-shell-mesh-status">
+                <q-item><q-item-section>{{meshConnectedText}}</q-item-section></q-item>
+                <q-item v-if="meshStatus.radioKey"><q-item-section><q-item-label caption>{{t('Key')}} {{meshStatus.radioKey}}</q-item-label></q-item-section></q-item>
+                <q-item><q-item-section>{{meshLinkedText}}</q-item-section></q-item>
+                <q-item v-if="meshStatus.batteryMv"><q-item-section>{{t('Battery')}} {{(meshStatus.batteryMv / 1000).toFixed(2)}} V</q-item-section></q-item>
+                <q-item v-if="meshStatus.serverHeardMs"><q-item-section>{{t('The server radio last heard')}} {{when(meshStatus.serverHeardMs)}}</q-item-section></q-item>
+                <q-item v-if="meshDownText"><q-item-section class="text-warning m-shell-mesh-down">{{meshDownText}}</q-item-section></q-item>
+            </q-list>
+            <q-card-section v-if="meshBox.result" class="text-body2 m-shell-mesh-result">{{meshBox.result}}</q-card-section>
+            <q-card-actions align="right" class="q-gutter-xs">
+                <q-btn v-if="meshStatus && meshStatus.configured" flat no-caps color="negative" :label="t('Remove')" :loading="meshBox.busy" @click="meshAction('set', null)"></q-btn>
+                <q-btn v-if="meshStatus && meshStatus.connected" flat no-caps :label="meshStatus.keyKept ? t('Give this radio the kept key') : t('Keep its key on this computer')" :loading="meshBox.busy"
+                    @click="meshStatus.keyKept ? meshRestore() : meshAction('keepKey')"><q-tooltip>{{meshKeyTip}}</q-tooltip></q-btn>
+                <q-btn v-if="meshStatus && meshStatus.connected && !isOffline" flat no-caps color="primary" class="m-shell-mesh-link" :label="t('Link this radio')" :loading="meshBox.busy" @click="meshAction('link')"></q-btn>
+                <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="meshBox.busy" @click="saveMesh"></q-btn>
+                <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+    <!-- The account's local addresses (plans/archive/Chat-Mesh.md §4.8): those entered for a routed network with no multicast,
+        where DNS-SD does not find the server (another building, a point-to-point link), beside those the server announced
+        and those that answered; any of them is used only when its key matches the pin learned over the server's name. -->
+    <q-dialog v-model="lanBox.open">
+        <q-card class="m-shell-lan-box" style="min-width:320px;max-width:480px">
+            <q-card-section class="text-h6">{{t('Local network addresses')}}</q-card-section>
+            <q-card-section class="q-pt-none text-body2 m-muted">{{t('When the server cannot be reached by its name, the app tries it on the local network. Add its addresses here for a network that does not find it by itself, such as another building or a site link. The app connects only to the server whose key it learned over its name.')}}</q-card-section>
+            <q-card-section class="q-pt-none q-gutter-sm">
+                <q-input v-model="lanBox.entered" type="textarea" autogrow dense outlined class="m-shell-lan-entered" :label="t('Addresses, one a line (host:port or host)')"></q-input>
+                <div v-if="lanStatus && !lanStatus.pinned" class="text-caption text-warning m-shell-lan-unpinned">{{t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')}}</div>
+            </q-card-section>
+            <q-list v-if="lanStatus && (lanStatus.announced.length || lanStatus.remembered.length)" dense class="m-shell-lan-known">
+                <q-item v-if="lanStatus.announced.length"><q-item-section><q-item-label caption>{{t('Announced by the server')}}</q-item-label>{{lanStatus.announced.join(', ')}}</q-item-section></q-item>
+                <q-item v-if="lanStatus.remembered.length"><q-item-section><q-item-label caption>{{t('Answered before')}}</q-item-label>{{lanStatus.remembered.join(', ')}}</q-item-section></q-item>
+            </q-list>
+            <q-card-section v-if="lanBox.result" class="text-body2 m-shell-lan-result">{{lanBox.result}}</q-card-section>
+            <q-card-actions align="right" class="q-gutter-xs">
+                <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="lanBox.busy" @click="saveLan"></q-btn>
+                <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+    <!-- Speech on this computer, or on this device in the Android app (plans/archive/Machine-Learning.md §2.10, moqui.speech): the
+        speech models dictation and reading aloud run here with no server, each downloaded only when the person agrees to
+        its size, licence and attribution (on the phone, with the choice of Wi-Fi or other unmetered networks only), and
+        removed here; without one, the server's speech is used, or the browser's where the server allows it. -->
+    <q-dialog v-model="speechBox.open" @hide="speechClosed">
+        <q-card class="m-shell-speech-box" style="min-width:340px;max-width:520px">
+            <q-card-section class="text-h6">{{speechTitle}}</q-card-section>
+            <q-card-section v-if="phone" class="q-pt-none text-body2 m-muted">{{t('Dictation and reading aloud run on this device with a model downloaded here, so what you say and read stays here. A model runs only while the app is open. Without one, the server\'s speech is used where it has it.')}}</q-card-section>
+            <q-card-section v-else class="q-pt-none text-body2 m-muted">{{t('Dictation and reading aloud run on this computer with a model downloaded here, so what you say and read stays here. Without one, the server\'s speech is used where it has it.')}}</q-card-section>
+            <q-list separator class="m-shell-speech-models">
+                <q-item v-for="model in speechBox.models" :key="model.id" :data-model="model.id" :data-state="model.state">
+                    <q-item-section>
+                        <q-item-label>{{model.name}}</q-item-label>
+                        <q-item-label caption>{{model.mode === 'stt' ? t('Dictation') : t('Reading aloud')}} · {{speechSize(model.bytes)}} · {{speechStateText(model)}}</q-item-label>
+                        <q-item-label caption>{{model.licence.weights}} · {{model.attribution}}</q-item-label>
+                        <q-linear-progress v-if="(model.state === 'downloading' || model.state === 'waiting') && model.bytes" :value="model.done / model.bytes" class="q-mt-xs"></q-linear-progress>
+                    </q-item-section>
+                    <q-item-section side>
+                        <q-btn v-if="model.state === 'waiting'" flat dense no-caps color="primary" class="m-shell-speech-now" :label="t('Download now')" @click="speechAction('download', model, { wifiOnly: false })"></q-btn>
+                        <q-btn v-if="model.state === 'downloading' || model.state === 'waiting'" flat dense no-caps class="m-shell-speech-cancel" :label="t('Cancel')" @click="speechAction('cancel', model)"></q-btn>
+                        <q-btn v-else-if="model.state === 'present'" flat dense no-caps color="negative" class="m-shell-speech-remove" :label="t('Remove')" @click="speechAction('remove', model)"></q-btn>
+                        <q-btn v-else flat dense no-caps color="primary" class="m-shell-speech-download" :label="t('Download')" @click="speechDownload(model)"></q-btn>
+                    </q-item-section>
+                </q-item>
+            </q-list>
+            <q-card-section v-if="speechBox.result" class="text-body2 m-shell-speech-result">{{speechBox.result}}</q-card-section>
+            <q-card-actions align="right"><q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn></q-card-actions>
+        </q-card>
+    </q-dialog>
     <q-dialog v-model="devicesOpen">
         <q-card class="m-shell-devices">
             <q-card-section class="text-h6">{{t('Apps and devices')}}</q-card-section>
@@ -163,6 +297,35 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The notification check (plans/archive/Comms-Messaging.md §7.6): what the device says of its notifications (the host's
         pushCheck), each item with its fix, and a test notification through the server's full push path (pushTest) with
         the time it took to arrive. -->
+    <!-- Share to (plans/archive/Autofill-Tools.md §3.12): a text another app shared to the phone's app (moqui-mobile share.rs), to
+        today's note in Knowledge, a task, a chat room or a mail; its files and images to Files, or images to today's
+        note, sent by the app itself (moquiDesktop.shareSend), never through this page; nothing goes anywhere until the
+        person picks, and a Cancel deletes the app's copies -->
+    <q-dialog v-model="shareBox.open" @hide="shareHidden">
+        <q-card class="m-shell-share" style="min-width: 300px; max-width: 520px">
+            <q-card-section class="text-h6">{{t('Share to')}}</q-card-section>
+            <q-card-section v-if="shareBox.text || shareBox.subject" class="q-pt-none text-caption ellipsis-3-lines m-shell-share-text">{{shareBox.subject ? shareBox.subject + ': ' : ''}}{{shareBox.text}}</q-card-section>
+            <q-card-section v-if="shareBox.files.length" class="q-pt-none text-caption m-shell-share-files-list">
+                <div v-for="(file, index) in shareBox.files" :key="index" class="ellipsis">{{file.name}} ({{shareSize(file.size)}}){{file.files ? '' : ' · ' + t('not kept in Files')}}</div>
+                <div v-if="!shareFilesKept" class="m-muted m-shell-share-files-none">{{t('Files keeps images, PDFs, text and office documents.')}}</div>
+            </q-card-section>
+            <q-list>
+                <q-item v-if="shareFilesKept" clickable class="m-shell-share-files" @click="shareSend('files')"><q-item-section avatar><q-icon name="sym_o_folder"></q-icon></q-item-section>
+                    <q-item-section>{{t('Files')}}</q-item-section></q-item>
+                <q-item v-if="!shareBox.files.length || shareBox.note" clickable class="m-shell-share-note" @click="shareBox.files.length ? shareSend('note') : shareToNote()"><q-item-section avatar><q-icon name="sym_o_edit_note"></q-icon></q-item-section>
+                    <q-item-section>{{t("Today's note in Knowledge")}}</q-item-section></q-item>
+                <template v-if="!shareBox.files.length">
+                <q-item v-if="shareTaskItem" clickable class="m-shell-share-task" @click="shareToTask"><q-item-section avatar><q-icon name="sym_o_task_alt"></q-icon></q-item-section>
+                    <q-item-section>{{t('A task')}}</q-item-section></q-item>
+                <q-item v-if="componentOf('chat')" clickable class="m-shell-share-chat" @click="shareTo('/Chat', { shareText: shareFull })"><q-item-section avatar><q-icon name="sym_o_chat"></q-icon></q-item-section>
+                    <q-item-section>{{t('A chat room')}}</q-item-section></q-item>
+                <q-item v-if="componentOf('compose')" clickable class="m-shell-share-mail" @click="shareTo('/Inbox/Compose', { subject: shareBox.subject, body: shareBox.text })"><q-item-section avatar><q-icon name="sym_o_mail"></q-icon></q-item-section>
+                    <q-item-section>{{t('A mail')}}</q-item-section></q-item>
+                </template>
+            </q-list>
+            <q-card-actions align="right"><q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn></q-card-actions>
+        </q-card>
+    </q-dialog>
     <q-dialog v-model="pushBox.open">
         <q-card class="m-shell-push-check">
             <q-card-section class="text-h6">{{t('Notifications on this device')}}</q-card-section>
@@ -171,6 +334,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-item-section avatar><q-icon :name="row.ok ? 'sym_o_check_circle' : 'sym_o_error'" :color="row.ok ? 'positive' : 'warning'"></q-icon></q-item-section>
                     <q-item-section><q-item-label>{{row.label}}</q-item-label>
                         <q-item-label v-if="row.caption" caption>{{row.caption}}</q-item-label></q-item-section>
+                    <q-item-section v-if="row.more && pushFixable" side>
+                        <q-btn flat dense no-caps color="primary" class="m-shell-push-more" :label="row.more.label" @click="row.more.run()"></q-btn>
+                    </q-item-section>
                     <q-item-section v-if="row.fix && (!row.ok || row.fixLabel) && pushFixable" side>
                         <q-btn flat dense no-caps color="primary" :label="row.fixLabel || t('Fix')" @click="askFix(row)"></q-btn>
                     </q-item-section>
@@ -201,6 +367,8 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-section class="q-pt-none text-body2">{{signOutBox.shared
                 ? t('Sign out of this account on this computer? Its device key is revoked, and what was kept for it here is deleted.')
                 : t('Sign out of this account on this computer? Its device key is revoked.')}}</q-card-section>
+            <!-- the mesh radio closes and its command key goes; the radio stays linked on the server until its user unlinks it -->
+            <q-card-section v-if="meshStatus && meshStatus.linked" class="q-pt-none text-body2 m-shell-sign-out-mesh">{{t('Your mesh radio stays linked to your account on the server: unlink it in Settings > Chat > Mesh if you no longer use it here.')}}</q-card-section>
             <!-- a personal account keeps its mail, chat and drafts here to sign in to again, unless the user asks
                 (plans/archive/Security-Review.md SEC-CLI-08) -->
             <q-card-section v-if="!signOutBox.shared" class="q-pt-none m-shell-sign-out-forget">
@@ -218,6 +386,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </q-list>
             </template>
             <q-card-section v-if="signOutBox.inCall" class="q-pt-none text-body2 text-weight-medium text-negative m-shell-sign-out-call">{{t('You are in a call: signing out leaves it.')}}</q-card-section>
+            <!-- the last account out while the phone APK holds a role (plans/archive/Comms-Messaging2.md §2 "Losing the role"): no app
+                gives a role back by itself, so Change opens Android's default apps settings -->
+            <q-card-section v-if="signOutBox.roles.length" class="q-pt-none row no-wrap items-center text-body2 m-shell-sign-out-role">
+                <div class="col">{{signOutRoleText}}</div>
+                <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="changeRoles"></q-btn>
+            </q-card-section>
             <q-card-section v-if="!signOutBox.items.length && !signOutBox.checked" class="q-pt-none text-body2 text-weight-medium m-shell-unsent-unknown" :class="signOutDeletes ? 'text-negative' : ''">
                 {{signOutDeletes ? t('What is not sent yet could not be checked: any of it is deleted with the sign-out.')
                     : t('What is not sent yet could not be checked: it stays on this computer and goes after you sign in again.')}}</q-card-section>
@@ -231,11 +405,18 @@ along with this software (see the LICENSE.md file). If not, see
     <m-shell-palette></m-shell-palette>
     <!-- calls: the ring bar, the LiveCall window off the call's screen and the call's audio (WebrootCall.js) -->
     <m-call-dock v-if="callsOn"></m-call-dock>
+    <!-- a carrier call on the phone APK's own call screen (plans/archive/Comms-Messaging2.md §3, the host's simCall): a tap opens it -->
+    <div v-if="simCall" class="m-shell-sim-call fixed-bottom-left q-ma-md q-px-md q-py-sm bg-positive text-white rounded-borders cursor-pointer"
+            style="z-index: 3000" role="button" tabindex="0" @click="openSimCall" @keyup.enter="openSimCall">
+        <q-icon name="sym_o_call" class="q-mr-xs"></q-icon>{{simCallText}}</div>
+    <m-shell-assist v-if="assistOn"></m-shell-assist>
     <q-page-container>
-        <q-page v-if="view" class="m-shell-view">
+        <!-- an Assist canvas takes the page while the drawer stays docked; the page stays mounted under it -->
+        <m-assist-canvas v-if="assistOn"></m-assist-canvas>
+        <q-page v-if="view" v-show="!assistCanvasShown" class="m-shell-view">
             <component v-if="viewComponent" ref="view" :is="viewComponent" :key="view"></component>
         </q-page>
-        <q-page v-else class="m-shell-home">
+        <q-page v-else v-show="!assistCanvasShown" class="m-shell-home">
             <div v-if="!startPath" class="m-shell-chat">
                 <component v-if="chatPanel" :is="chatPanel" home @room="homeRoom = $event"></component>
                 <div v-else class="q-pa-md m-muted">{{t('Chat is not available on this server.')}}</div>
@@ -271,6 +452,27 @@ const MAPS_OFFLINE = 'Shell/MapsOffline';
 const MAPS_OFFLINE_PATH = 'maps/Offline';
 const MAPS_BROWSE = '/qapps/maps/Browse';
 const isMapsApp = (app) => /^\/(?:qapps|apps)\/maps(?:\/|$)/.test(String((app && app.path) || ''));
+// The palette's Recent and Saved finds (as m-qapps-root's from its history and menu data): the server's screens this
+// account opened in app windows, newest first, each {url, title, finds: [{title, subtitle, url}]}, at most RECENT_MAX,
+// kept in this account's browser storage (moqui.scopedKey, cleared with the account's data). A screen's title and saved
+// finds come from its menu data (/qapps/menuData, as the web reads it), asked when it opens and again as the palette opens.
+const RECENT_KEY = 'moqui.shell.recent';
+const RECENT_MAX = 25;
+const FINDS_MAX = 20;
+const readRecent = () => {
+    try {
+        const list = JSON.parse(window.localStorage.getItem(moqui.scopedKey(RECENT_KEY)) || '[]');
+        return Array.isArray(list) ? list.filter((entry) => entry && typeof entry.url === 'string' && entry.url).slice(0, RECENT_MAX) : [];
+    } catch (err) { return []; }
+};
+const writeRecent = (list) => {
+    try { window.localStorage.setItem(moqui.scopedKey(RECENT_KEY), JSON.stringify(list)); } catch (err) { /* no storage: kept for this load only */ }
+};
+// a screen's title before its menu data answers: its last path name in words (OrderDetail: Order Detail)
+const titleOfPath = (url) => {
+    const name = String(url).split('?')[0].replace(/\/+$/, '').split('/').pop() || '';
+    return name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+};
 // what waits unsent, as the sign-out lists it (moquiDesktop.outbox.unsent: the outbox's operations and the drafts)
 const unsentItems = (found) => {
     const ops = (found && Array.isArray(found.operations)) ? found.operations : [];
@@ -324,16 +526,117 @@ module.exports = {
             // and whether the server's start page waits for the server (offline, goHome)
             startReplaced: null, startWaiting: false,
             // what the client's screens ask of m-qapps-root's: the quick-create dialog (here its screen opens in an app window)
-            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false,
+            quickCreateShow: false, quickCreateUrl: '', quickCreateTitle: '', trayOpen: false, browseLeft: null,
+            // a share from another app (moqui.sim.told 'shared'): its id, text and subject, its files' names, types and
+            // sizes and whether they fit a note, and whether they were sent; the ids taken, so a share told again at a
+            // load opens once
+            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
-            paletteOpen: false, assistOn: false,
-            signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false },
-            pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null }
+            paletteOpen: false,
+            // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
+            recentScreens: readRecent(), recentReadAt: 0,
+            // another person's request to verify, asked here (askVerify): the flow asked now and those answered
+            verifyAsk: { flowId: null, answered: {} },
+            // the phone APK's carrier call, as the host tells it (simCall), and the clock of its call bar
+            simCall: null, simCallNow: Date.now(),
+            signOutBox: { open: false, shared: false, forget: false, items: [], checked: true, inCall: false, roles: [] },
+            pushBox: { open: false, loaded: false, state: {}, testing: false, result: '', confirmOpen: false, confirmRow: null },
+            // the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): its status from the host, and its dialog
+            meshStatus: null,
+            meshBox: { open: false, kind: 'tcp', path: '', host: '', port: 5000, poll: true, busy: false, result: '', ports: [],
+                device: '', name: '', devices: [], looking: false, background: false, positionOut: false, latitude: '', longitude: '' },
+            // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
+            lanStatus: null,
+            lanBox: { open: false, entered: '', busy: false, result: '' },
+            // speech on this computer (moqui.speech, plans/archive/Machine-Learning.md §2.10): whether the app has it, and its dialog
+            speechBuilt: false,
+            speechBox: { open: false, models: [], result: '' }
         };
     },
     computed: {
+        // the Android app (its notifications are its pushes, as MapsOffline's): its speech is on this device, and a
+        // model's download may wait for an unmetered network
+        phone() { return !!(window.moquiDesktop && window.moquiDesktop.pushDelivers === true); },
+        speechTitle() { return this.phone ? t('Speech on this device') : t('Speech on this computer'); },
+        // the carrier call's bar: "On a call · 2:31" and who
+        simCallText() {
+            const call = this.simCall;
+            if (!call) return '';
+            const words = { ringing: t('Incoming call'), dialing: t('Calling…'), holding: t('On hold') };
+            let text = words[call.state];
+            if (!text) {
+                const seconds = call.startedMs ? Math.max(0, Math.floor((this.simCallNow - call.startedMs) / 1000)) : 0;
+                text = t('On a call') + (call.startedMs ? ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : '');
+            }
+            const who = call.name || call.number;
+            return who ? text + ' · ' + who : text;
+        },
         accounts() { return (this.state && this.state.accounts) || []; },
+        // the host has mesh radios (a build with them)
+        meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
+        // a host that keeps local addresses, with an account signed in
+        lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
+        // the radio linked and connected: offline, what is sent goes by it
+        meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
+        meshTip() {
+            const status = this.meshStatus || {};
+            const parts = [t('The server cannot be reached over the network: messages go by your mesh radio, as text.')];
+            if (status.batteryMv) parts.push(t('Battery') + ' ' + (status.batteryMv / 1000).toFixed(2) + ' V');
+            parts.push(status.serverHeardMs ? t('The server radio last heard') + ' ' + this.when(status.serverHeardMs) : t('The server radio not heard yet'));
+            if (this.meshDownText) parts.push(this.meshDownText);
+            return parts.join(' · ');
+        },
+        // which path is down while offline (plans/archive/Chat-Mesh.md §4.8, CM15): the host's rule (moqui-client mesh::path_down),
+        // the network when the server radio was heard in the last 10 minutes, else the server
+        meshDownText() {
+            const down = this.isOffline && this.meshStatus && this.meshStatus.down;
+            if (down === 'network') return t('The server is up (its radio was heard lately): the network to it is down.');
+            if (down === 'server') return t('The server is not answering: no network reaches it and its radio has not been heard lately.');
+            return '';
+        },
+        meshIntro() {
+            return t('A mesh radio of yours reaches the server radio when the server cannot be reached over the internet or the local network: messages go as text, and the rooms you follow on the mesh come to it.');
+        },
+        // the kinds the host offers: serial and Wi-Fi on the desktop; USB, Bluetooth and Wi-Fi on a phone
+        meshKinds() {
+            const labels = { serial: t('USB'), usb: t('USB'), ble: t('Bluetooth'), tcp: t('Wi-Fi') };
+            const kinds = (this.meshStatus && this.meshStatus.kinds) || ['serial', 'tcp'];
+            return kinds.map((value) => ({ label: labels[value] || value, value }));
+        },
+        // a phone's USB or Bluetooth radio, chosen from what the phone finds
+        meshOwnLink() { return this.meshBox.kind === 'usb' || this.meshBox.kind === 'ble'; },
+        meshDeviceOptions() {
+            const label = (name, address) => (name && name !== address ? name + ' (' + address + ')' : address);
+            const list = this.meshBox.devices.map((device) => ({ label: label(device.name, device.address), value: device.address }));
+            if (this.meshBox.device && !list.some((option) => option.value === this.meshBox.device)) {
+                list.unshift({ label: label(this.meshBox.name, this.meshBox.device), value: this.meshBox.device });
+            }
+            return list;
+        },
+        meshKeyTip() {
+            return t('A radio is known by its private key: kept here, a replacement radio can take the old one\u2019s place. Whoever can read this computer\u2019s key store could use it too.');
+        },
+        meshConnectedText() {
+            const status = this.meshStatus || {};
+            if (status.connected) return t('Connected') + (status.radioName ? ': ' + status.radioName : '');
+            return t('Not connected') + (status.lastError ? ': ' + status.lastError : '');
+        },
+        meshLinkedText() {
+            const status = this.meshStatus || {};
+            if (!status.linked) return t('Not linked yet');
+            return status.commandKey ? t('Linked to your account') : t('Linked to your account; server commands from it need a command key: link it again after a sign-in with your second factor');
+        },
         // the host answers the notification check (the desktop and mobile apps: pushCheck)
+        // another person's requests to verify with this device (plans/archive/Comms-Messaging2.md §1) that nothing shown here shows:
+        // not an encrypted room's dialog nor the Chat app's (moqui.chat.verifyShownBy), nor My devices, which lists them all
+        shellVerifyFlows() {
+            const crypto = moqui.crypto;
+            if (!crypto || !crypto.state || !moqui.chat || !moqui.chat.verifyShownBy || this.view === 'devices') return [];
+            if (moqui.chat.verifyShownBy()) return [];
+            const me = this.userId;
+            return (crypto.state.verifications || []).filter((flow) => !flow.weStarted && flow.otherUserId && flow.otherUserId !== me
+                && !flow.done && !flow.cancelled && !this.verifyAsk.answered[flow.flowId]);
+        },
         pushCheckable() { return !!(host() && host().pushCheck); },
         pushFixable() { return !!(host() && host().pushCheckFix); },
         // the check's items, as the host's state has them: each {key, ok, label, caption, fix}
@@ -375,15 +678,77 @@ module.exports = {
             if (state.lastPushDate !== undefined) rows.push({ key: 'lastPush', ok: !!state.lastPushDate, label: t('Last notification received'),
                 caption: state.lastPushDate ? this.when(state.lastPushDate) : t('None yet') });
             // the phone's dialer and Contacts calling through the app (§9.1): Android's Calling accounts, where only the
-            // user turns it on; offered only to an account with a number to call from
-            // (registered: whether the user turned it on is not the app's to read until a number came through it)
-            if (state.dialAccount === 'on' || state.dialAccount === 'registered') rows.push({ key: 'dialAccount', ok: state.dialAccount === 'on',
-                label: t("The phone's dialer can call through this app"),
-                caption: state.dialAccount === 'on' ? '' : t('If it is not on yet, turn on MR Moqui under Calling accounts in the phone settings'),
+            // user turns it on; offered only to an account with a number to call from. The app's state: on; disabled
+            // (registered, and Android says it is turned off there); registered (whether it is on is not known: Android 12 to
+            // 14 without the phone-numbers permission, and no number has come through it yet; its fix asks for that
+            // permission first). off (not registered: no number to call from) and any other have no row
+            const dialCaptions = { on: '', disabled: t('Turn on MR Moqui under Calling accounts in the phone settings'),
+                registered: t('If it is not on yet, turn on MR Moqui under Calling accounts in the phone settings') };
+            if (Object.prototype.hasOwnProperty.call(dialCaptions, state.dialAccount || '')) rows.push({ key: 'dialAccount', ok: state.dialAccount === 'on',
+                label: t("The phone's dialer can call through this app"), caption: dialCaptions[state.dialAccount],
                 fix: 'callingAccounts', fixLabel: t('Calling accounts') });
             // the phone's contacts name numbers and are found in a new chat (§9.2), read on the phone only
             if (state.contacts !== undefined) rows.push({ key: 'contacts', ok: state.contacts === true, label: t("Names from the phone's contacts"),
                 caption: state.contacts === true ? '' : t('Allow contacts to see names on texts and find people as you type'), fix: 'contacts' });
+            // the server's contact books in the phone's contacts, both ways (plans/archive/Comms-Messaging2.md §4): only where the
+            // server has them (mr-mantle); off, on with the last sync, or what stopped it. A password the server no longer
+            // takes (revoked, or the device key ended) or contacts no longer allowed: turned on again here
+            const sync = state.contactsSync;
+            if (moqui.isPlainObject(sync) && sync.available === true) {
+                const on = sync.on === true;
+                const again = !on || sync.error === 'unauthorized' || sync.error === 'permission';
+                const errors = { unauthorized: t("The server no longer takes this phone's password: turn the sync on again"),
+                    permission: t('Contacts are no longer allowed for the app: turn the sync on again'),
+                    failed: t('The last sync did not go through: it is tried again') };
+                let caption = t('Your contacts from the server in the phone app, both ways');
+                if (on && sync.error) caption = (errors[sync.error] || errors.failed) + (sync.message ? ': ' + sync.message : '');
+                else if (on) caption = (sync.lastSync ? t('Synced') + ' ' + this.when(sync.lastSync) : t('The first sync is under way'))
+                    + (sync.notSynced ? ' · ' + fill(t('{count} not synced: tried again at the next sync'), { count: sync.notSynced }) : '');
+                rows.push({ key: 'contactsSync', ok: on && !sync.error, label: t('Contacts on this phone'), caption,
+                    fix: 'contactsSync', fixLabel: again ? t('Turn on') : t('Turn off'),
+                    run: () => (again ? this.turnContactsOn() : this.turnContactsOff()) });
+            }
+            // the phone APK's (plans/archive/Comms-Messaging2.md §2, §3; push_check's sim, which the default APK has none of): the
+            // default texting app, the SIM's texts on the server, and the default phone app. A role is offered only while
+            // an account is signed in; the app's own dialog says what it means before Android's
+            const sim = state.sim;
+            if (moqui.isPlainObject(sim) && sim.unavailable !== true) {
+                const sms = moqui.isPlainObject(sim.sms) ? sim.sms : {};
+                const dialer = moqui.isPlainObject(sim.dialer) ? sim.dialer : {};
+                const signedIn = !!this.currentId;
+                if (sms.built === true) {
+                    const held = sms.held === true;
+                    // the default APK beside this one notifies too: the phone APK's first start says so, and here until it goes
+                    if (sms.otherAppInstalled === true) rows.push({ key: 'simOtherApp', ok: false, label: t('The other MR Moqui app is on this phone'),
+                        caption: t('Remove it, so notifications do not come twice') });
+                    rows.push({ key: 'simSms', ok: held, label: t('Default texting app'),
+                        caption: held ? t("MR Moqui gets and sends this phone's SIM texts")
+                            : sms.lost === true ? t("Another app is the texting app now: this phone's SIM texts do not reach MR Moqui")
+                                : t("Make MR Moqui the texting app for this phone's SIM"),
+                        fix: held || !signedIn ? null : 'simSms', fixLabel: t('Make default'), run: () => this.simRole('sms') });
+                    if (held || sms.syncAccount) {
+                        const on = !!sms.syncAccount;
+                        rows.push({ key: 'simSync', ok: true, label: t('Texts on the server'),
+                            caption: on ? t('Your SIM texts show on your other devices too') : t('Your SIM texts stay on this phone'),
+                            fix: signedIn ? 'simSync' : null, fixLabel: on ? t('Turn off') : t('Turn on'),
+                            run: () => (on ? this.simSyncOff() : this.simSyncOn()),
+                            more: on && signedIn ? { label: t('Import again'), run: () => this.simImportAgain() } : null });
+                    }
+                    // a picture message on mobile data: downloaded by itself (on by default), or waiting for Download
+                    if (held) {
+                        const auto = sms.mmsMobileData !== false;
+                        rows.push({ key: 'simMms', ok: true, label: t('Picture messages on mobile data'),
+                            caption: auto ? t('They download by themselves') : t('They wait until you tap Download; on Wi-Fi they download by themselves'),
+                            fix: 'simMms', fixLabel: auto ? t('Turn off') : t('Turn on'), run: () => this.simMmsSet(!auto) });
+                    }
+                }
+                if (dialer.built === true) {
+                    const held = dialer.held === true;
+                    rows.push({ key: 'simDialer', ok: held, label: t('Default phone app'),
+                        caption: held ? t("MR Moqui answers and places this phone's calls") : t('Make MR Moqui the phone app for every call on this phone'),
+                        fix: held || !signedIn ? null : 'simDialer', fixLabel: t('Make default'), run: () => this.simRole('dialer') });
+                }
+            }
             // live location from this phone (plans/archive/Location-Sharing.md §3.4): the location permission, which Maps' Share asks
             // for with the app's reason, and the shares the app sends now, each under its notification with Stop
             if (moqui.isPlainObject(state.location)) {
@@ -401,6 +766,12 @@ module.exports = {
                 label: t('The app was stopped'), caption: this.when(state.forceStoppedDate) + ': ' + t('notifications may not have come until it was opened again') });
             return rows;
         },
+        // the roles the phone APK still holds at the last sign-out: "MR Moqui is still your texting app" (or phone app)
+        signOutRoleText() {
+            const roles = this.signOutBox.roles;
+            if (roles.includes('sms') && roles.includes('dialer')) return t('MR Moqui is still your texting app and your phone app');
+            return roles.includes('dialer') ? t('MR Moqui is still your phone app') : t('MR Moqui is still your texting app');
+        },
         // the sign-out leaves something unsent, or could not tell
         signOutRisky() { return this.signOutBox.items.length > 0 || (!this.signOutBox.checked && this.signOutDeletes) || this.signOutBox.inCall; },
         // the sign-out deletes the account's data here: a shared device's, or a personal one's the user asked to delete
@@ -413,6 +784,8 @@ module.exports = {
         },
         // the server out of reach: the start's answers came from the store, or one since (moqui.connection)
         isOffline() { return !!(moqui.connection && moqui.connection.offline) || (this.offline && this.socketState !== 'open'); },
+        // the host's last answer came from the server on a local address, its name out of reach (moqui.connection.lan)
+        overLan() { return !!(moqui.connection && moqui.connection.lan); },
         // the host's last answer of the shell's requests came from the server (moqui.connection), not from the store
         serverAnswers() { return !(moqui.connection && moqui.connection.offline); },
         // the comms app's path under basePath (BasicComms, or an app's own Comms)
@@ -442,6 +815,9 @@ module.exports = {
         viewTitle() { return this.view ? t(VIEW_TITLES[this.view]) : ''; },
         // the server holds calls (its clientConfig's calls) and the call store is here, as m-qapps-root has them
         callsOn() { return !!(moqui.call && this.userId && this.config && this.config.calls); },
+        // Assist, as m-qapps-root has it: the user may use it (the config's assist) and its bootstrap says it is there
+        assistOn() { return !!(moqui.assist && this.userId && moqui.assist.state.available); },
+        assistCanvasShown() { return !!(this.assistOn && moqui.assist.canvasShown && moqui.assist.canvasShown()); },
         // the offline map packages of this app (moquiDesktop.packages, plans/archive/Maps-Offline.md §2.5), for an account with the
         // server's Maps app (its shellData's apps, which the store keeps for offline use): one without it sees no Maps
         // entry, and the offline screen saves no place for it
@@ -455,6 +831,12 @@ module.exports = {
                 this.callsOn ? { key: 'dialer', view: 'dialer', icon: 'sym_o_dialpad', label: t('Dialer'), link: this.commsLink + '/Calls/Dialer' } : null]
                 .filter((item) => item && this.componentOf(item.view));
         },
+        // a share's whole text: its subject and its text
+        shareFull() { return (this.shareBox.subject ? this.shareBox.subject + '\n' : '') + this.shareBox.text; },
+        // the + menu's task, for a share
+        shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
+        // a share's files of which one at least is of a type Files keeps (moqui-mobile share.rs FILE_TYPES)
+        shareFilesKept() { return this.shareBox.files.some((file) => file.files); },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
@@ -468,8 +850,8 @@ module.exports = {
         },
         // ---- the palette, as m-qapps-root gives it (WebrootVue.qvt.js moqui.shellPalette): the apps' screens and actions,
         // which open in app windows here, and the shellSearch groups; the comms app is the current one in this shell, so its
-        // Chat rooms come first with no prefix (Comms-Messaging §3). No Recent or Saved finds: the shell keeps no titles
-        // of the screens it showed, and has no menu data.
+        // Chat rooms come first with no prefix (Comms-Messaging §3). Recent and Saved finds are of the screens opened in app
+        // windows (recentScreens).
         labels() {
             const out = {};
             const given = (moqui.qvt && moqui.qvt.shellLabels) || {};
@@ -496,8 +878,18 @@ module.exports = {
             }));
             return out.concat(moqui.shellPalette ? moqui.shellPalette.clientActions() : []);
         },
-        paletteSavedFinds() { return []; },
-        paletteRecent() { return []; },
+        // the saved finds of the screens opened lately, newest screen first
+        paletteSavedFinds() {
+            const seen = {};
+            const out = [];
+            this.recentScreens.forEach((entry) => (Array.isArray(entry.finds) ? entry.finds : []).forEach((find) => {
+                if (!find || !find.url || seen[find.url]) return;
+                seen[find.url] = true;
+                out.push({ title: find.title, subtitle: find.subtitle, icon: 'sym_o_saved_search', url: find.url });
+            }));
+            return out;
+        },
+        paletteRecent() { return this.recentScreens.map((entry) => ({ title: entry.title || titleOfPath(entry.url), url: entry.url })); },
         paletteKeyHint() { return moqui.keymap && moqui.keymap.isMac ? '⌘K' : 'Ctrl K'; },
         currentId() { return this.state && this.state.current; },
         keyStore() { return this.state && this.state.keyStore; },
@@ -525,6 +917,13 @@ module.exports = {
         }
     },
     watch: {
+        // another person's request to verify that nothing here shows: asked in the shell's dialog; one asked that ended or
+        // that a screen shows now (Chat, an encrypted room on the home, My devices) leaves the dialog to it
+        shellVerifyFlows(list) {
+            const asked = this.verifyAsk.flowId;
+            if (asked && !list.some((flow) => flow.flowId === asked)) { this.closeVerifyAsk(); return; }
+            if (!asked && list.length) this.askVerify(list[0]);
+        },
         // each count as a number for the tray and the badge, as m-qapps-root hands them
         shellCounts: {
             handler(counts) {
@@ -555,6 +954,136 @@ module.exports = {
         }
     },
     methods: {
+        // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        onBrowse(event) {
+            const detail = (event && event.detail) || {};
+            if (detail.column) {
+                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                if (item && this.view !== item.view) {
+                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    this.setUrl(item.link);
+                }
+            } else if (this.browseLeft != null) {
+                const back = this.browseLeft;
+                this.browseLeft = null;
+                if (back) this.setUrl(back);
+            }
+        },
+        // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
+        // named opens in an app window with the page's address, title and selection, as m-qapps-root's openQuickCreate
+        onPageContext(event) {
+            const detail = (event && event.detail) || {};
+            const url = String(detail.url || '');
+            if (!/^https?:\/\//i.test(url)) return;
+            const item = this.quickCreateItems.find((one) => one.kind === detail.open);
+            if (!item) { this.$q.notify({ type: 'info', message: t('No app here makes one of those'), timeout: 6000 }); return; }
+            const params = { pageUrl: url };
+            if (detail.title) params.pageTitle = String(detail.title).slice(0, 300);
+            if (detail.text) params.pageText = String(detail.text).slice(0, 4000);
+            const search = moqui.objToSearch(params);
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + search)).catch((err) => this.failed(err));
+        },
+        // what the phone APK's host tells the page (moqui.sim.told, as a moqui-sim-told event): a carrier call's state
+        onSimTold(event) {
+            const told = event && event.detail;
+            if (told && told.what === 'shared') { this.onShared(told.json || {}); return; }
+            if (!told || told.what !== 'simCall') return;
+            const call = told.json || {};
+            this.simCall = call.state && call.state !== 'none' && call.state !== 'ended' ? call : null;
+            // the clock from now, not from the shell's start: a call told mid-way shows its time before the first tick
+            this.simCallNow = Date.now();
+            if (this.simCall && !this.simCallTimer) this.simCallTimer = setInterval(() => { this.simCallNow = Date.now(); }, 1000);
+            if (!this.simCall && this.simCallTimer) { clearInterval(this.simCallTimer); this.simCallTimer = null; }
+        },
+        // a text or files another app shared: the Share to dialog, once for each share
+        onShared(share) {
+            const id = String(share.id || '');
+            const files = Array.isArray(share.files) ? share.files.slice(0, 10).map((file) => ({
+                name: String((file && file.name) || ''), contentType: String((file && file.contentType) || ''), size: Number((file && file.size) || 0),
+                files: !!(file && file.files === true) })) : [];
+            if (!id || this.sharesTaken[id] || (!String(share.text || '').trim() && !files.length)) return;
+            this.sharesTaken[id] = true;
+            // a share still open in the dialog is replaced: its copies go, as at a Cancel
+            if (this.shareBox.open) this.shareHidden();
+            this.shareBox = { open: true, id, text: String(share.text || '').slice(0, 20000), subject: String(share.subject || '').slice(0, 300),
+                files, note: share.note === true, sent: false };
+        },
+        // a file's size as people read it
+        shareSize(bytes) {
+            const size = Number(bytes) || 0;
+            if (size < 1024) return size + ' B';
+            if (size < 1024 * 1024) return Math.round(size / 1024) + ' KB';
+            return (size / 1024 / 1024).toFixed(1) + ' MB';
+        },
+        // the share's files sent by the app (moquiDesktop.shareSend) to Files or today's note
+        shareSend(to) {
+            const id = this.shareBox.id;
+            this.shareBox.sent = true;
+            this.shareBox.open = false;
+            this.shareSendId(id, to);
+        },
+        // a share's files sent; those that failed stay in the app (for 30 minutes), offered again by Retry until the
+        // person retries or discards them
+        shareSendId(id, to) {
+            const desktop = host();
+            if (!desktop || !desktop.shareSend) { this.failed(t('This app does not send shared files')); return; }
+            this.$q.notify({ message: t('Sending the shared files'), timeout: 2000 });
+            Promise.resolve(desktop.shareSend(id, to)).then((done) => {
+                const failed = Array.isArray(done && done.failed) ? done.failed : [];
+                const skipped = Array.isArray(done && done.skipped) ? done.skipped : [];
+                const skippedText = skipped.length ? ' ' + t('Not kept in Files') + ': ' + skipped.map(String).join(', ') : '';
+                if (failed.length) {
+                    this.$q.notify({ type: 'negative', timeout: 0, classes: 'm-shell-share-failed',
+                        message: failed.map((file) => String(file.name) + ': ' + String(file.error)).join('; ') + skippedText,
+                        actions: [
+                            { label: t('Retry'), color: 'white', handler: () => this.shareSendId(id, to) },
+                            { label: t('Discard'), color: 'white', handler: () => Promise.resolve(desktop.shareSend(id, 'drop')).catch(() => null) },
+                        ] });
+                } else {
+                    this.$q.notify({ type: skipped.length ? 'warning' : 'positive', timeout: skipped.length ? 8000 : 4000,
+                        message: (to === 'note' ? t("Kept in today's note") : t('Kept in your Files, in Shared')) + skippedText });
+                }
+            }, (err) => this.failed(err));
+        },
+        // the dialog closed with no pick (Cancel, Back, a tap outside): the app's copies of the files go
+        shareHidden() {
+            if (this.shareBox.sent || !this.shareBox.files.length) return;
+            this.shareBox.sent = true;
+            const desktop = host();
+            if (desktop && desktop.shareSend) Promise.resolve(desktop.shareSend(this.shareBox.id, 'drop')).catch(() => null);
+        },
+        // the share's first web address, as its source
+        shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
+        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text
+        shareToNote() {
+            const text = this.shareBox.text.replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c);
+            const params = { markdown: text, sourceTitle: this.shareBox.subject || t('Shared'), sourceUrl: this.shareLink() };
+            this.shareBox.open = false;
+            moqui.request('/rest/s1/moqui/wiki/capture', { method: 'POST', params }).then(() => {
+                this.$q.notify({ type: 'positive', message: t("Kept in today's note"), timeout: 4000 });
+            }, (err) => this.failed(err));
+        },
+        // a task of the share: the + menu's task in an app window, the share as its page context
+        shareToTask() {
+            const item = this.shareTaskItem;
+            if (!item) return;
+            const params = { pageTitle: this.shareBox.subject || this.shareBox.text.slice(0, 120), pageText: this.shareBox.text.slice(0, 4000) };
+            const link = this.shareLink();
+            if (link) params.pageUrl = link;
+            this.shareBox.open = false;
+            host().openRemote(this.getLinkPath(item.url + (item.url.indexOf('?') > 0 ? '&' : '?') + moqui.objToSearch(params))).catch((err) => this.failed(err));
+        },
+        // a comms screen of this shell with the share as its parameters (Chat's shareText, Compose's subject and body)
+        shareTo(path, params) {
+            this.shareBox.open = false;
+            this.setUrl(this.commsLink + path + '?' + moqui.objToSearch(params));
+        },
+        // the call bar's tap: the call's own screen
+        openSimCall() {
+            const desktop = host();
+            if (desktop && desktop.sim) Promise.resolve(desktop.sim.dial({ open: 'callScreen' })).catch(() => null);
+        },
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
@@ -584,7 +1113,7 @@ module.exports = {
         setUrl(url, bodyParameters, onComplete, pushState = true) {
             if (!url) return;
             const target = this.route(url);
-            if (!target) { host().openRemote(this.getLinkPath(String(url))).catch((err) => this.failed(err)); return; }
+            if (!target) { this.openWindow(this.getLinkPath(String(url))); return; }
             if (target.view === 'chat' && this.singleChat && !target.parameters.single) target.parameters = Object.assign({}, target.parameters, { single: 'true' });
             const before = this.view ? this.currentLinkUrl : null;
             // another screen: its containers register again (the same screen keeps them, a compose dock stays)
@@ -598,13 +1127,20 @@ module.exports = {
             if (onComplete) onComplete({ name: this.currentPathList[this.currentPathList.length - 1], path: this.currentPath, query: this.currentParameters,
                 params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, meta: {}, hash: '', matched: [{ path: this.currentPath }] });
         },
-        openPalette() { this.paletteOpen = true; },
+        // the palette, with the saved finds of the three screens opened last read again (at most once a minute), so a find
+        // saved in an app window since shows
+        openPalette() {
+            this.paletteOpen = true;
+            if (Date.now() - this.recentReadAt < 60000) return;
+            this.recentReadAt = Date.now();
+            this.recentScreens.slice(0, 3).forEach((entry) => this.readScreenMenu(entry.url));
+        },
         // Maps (plans/archive/Maps-Offline.md §2.5): Browse, the server's page, when the server answers; the offline screen with the
         // device's packages when it does not (moqui.connection: the host's unreachable answer, or none)
         openMaps() {
             if (!this.mapsApp) return;
             if (this.isOffline) { this.setUrl('/qapps/maps/Offline'); return; }
-            host().openRemote(MAPS_BROWSE).catch((err) => this.failed(err));
+            this.openWindow(MAPS_BROWSE);
         },
         // an app of the drawer: its page in an app window; Maps offline is the offline screen
         openApp(app) {
@@ -612,7 +1148,44 @@ module.exports = {
             this.setUrl(app.path);
         },
         // the palette's Ctrl+Enter (a new tab on the web): the server's page in an app window
-        openNewTab(url) { host().openRemote(this.getLinkPath(String(url || ''))).catch((err) => this.failed(err)); },
+        openNewTab(url) { this.openWindow(this.getLinkPath(String(url || ''))); },
+        // the server's page in an app window, remembered for the palette's Recent and Saved finds
+        openWindow(path) {
+            host().openRemote(path).catch((err) => this.failed(err));
+            this.rememberScreen(path);
+        },
+        rememberScreen(path) {
+            const url = String(path || '');
+            if (!/^\/qapps\/[^?]/.test(url)) return;
+            const before = this.recentScreens.find((entry) => entry.url === url);
+            this.recentScreens = [{ url, title: before ? before.title : '', finds: before ? before.finds : [] }]
+                .concat(this.recentScreens.filter((entry) => entry.url !== url)).slice(0, RECENT_MAX);
+            writeRecent(this.recentScreens);
+            this.readScreenMenu(url);
+        },
+        // a screen's title (its parent's and its own, as m-qapps-root titles its history) and the saved finds of the screens
+        // on its path, from its menu data; an answer that did not come changes nothing
+        readScreenMenu(url) {
+            if (this.isOffline) return Promise.resolve();
+            // the menu data is webroot's transition under the apps' path (/menuData/apps/...), as the web asks for it; its
+            // links are /apps links, opened here as the app window's /qapps
+            return moqui.request('/menuData/apps' + url.slice('/qapps'.length)).then((result) => {
+                const list = Array.isArray(result.json) ? result.json : null;
+                if (!list || !list.length) return;
+                const current = list[list.length - 1] || {};
+                const parent = list.length > 1 ? list[list.length - 2] : null;
+                const title = (parent && parent.title ? parent.title + ' - ' : '') + (current.title || titleOfPath(url));
+                const finds = [];
+                list.forEach((item) => (Array.isArray(item.savedFinds) ? item.savedFinds : []).forEach((find) => {
+                    if (find && find.pathWithParams && finds.length < FINDS_MAX) finds.push({ title: String(find.title || ''), subtitle: String(item.title || ''),
+                        url: String(find.pathWithParams).replace(/^\/apps(?=[/?]|$)/, '/qapps') });
+                }));
+                const at = this.recentScreens.findIndex((entry) => entry.url === url);
+                if (at < 0) return;
+                this.recentScreens = this.recentScreens.map((entry, index) => (index === at ? { url, title, finds } : entry));
+                writeRecent(this.recentScreens);
+            }, () => null);
+        },
         // the link of a dm or record room in place of the link itself (Chat.qvue replaceRoom)
         replaceUrl(url) {
             const atStart = this.atStart;
@@ -702,12 +1275,27 @@ module.exports = {
         addAccount() { this.leaveCallFirst('Adding an account leaves the call.', () => host().addAccount().catch((err) => this.failed(err))); },
         // Sign out, after a confirm that lists what waits unsent (moquiDesktop.outbox.unsent): a shared device's account goes
         // with its data (client-conf device-mode), so its unsent items with it; a personal one keeps them for the next sign-in.
+        // On the phone APK, the last account out while MR Moqui is still the texting or phone app says so, with Change.
         signOut() {
             const shared = this.shared;
             const desktop = host();
             const unsent = desktop && desktop.outbox && typeof desktop.outbox.unsent === 'function'
                 ? desktop.outbox.unsent().catch((err) => { console.info('The unsent items were not read', err); return null; }) : Promise.resolve(null);
-            unsent.then((found) => { this.signOutBox = { open: true, shared, forget: false, items: unsentItems(found), checked: !!found, inCall: this.inCall() }; });
+            const roles = this.accounts.length <= 1 && desktop && desktop.sim && typeof desktop.sim.state === 'function'
+                ? Promise.resolve(desktop.sim.state()).then((state) => {
+                    if (!moqui.isPlainObject(state) || state.unavailable === true) return [];
+                    return ['sms', 'dialer'].filter((role) => moqui.isPlainObject(state[role]) && state[role].held === true);
+                }, () => []) : Promise.resolve([]);
+            Promise.all([unsent, roles]).then(([found, held]) => {
+                this.signOutBox = { open: true, shared, forget: false, items: unsentItems(found), checked: !!found, inCall: this.inCall(), roles: held };
+            });
+        },
+        // Android's default apps settings, where the user gives the texting or phone app role to another app
+        changeRoles() {
+            const desktop = host();
+            const role = this.signOutBox.roles[0];
+            if (!desktop || !desktop.sim || !role) return;
+            Promise.resolve(desktop.sim.roleRequest(role, { settings: true })).catch((err) => this.failed(err));
         },
         confirmSignOut() {
             this.signOutBox.open = false;
@@ -731,6 +1319,7 @@ module.exports = {
         },
         // a row's fix, after its question where it has one
         askFix(row) {
+            if (row.run) { row.run(); return; }
             if (!row.confirm) { this.fixPush(row.fix); return; }
             this.pushBox.confirmRow = row;
             this.pushBox.confirmOpen = true;
@@ -786,8 +1375,318 @@ module.exports = {
                 desktop.dialAccount(!!json.phoneActive && Array.isArray(json.callerIdList) && json.callerIdList.length > 0);
             }, () => null);
         },
+        // The server's contact books in the phone's contacts (plans/archive/Comms-Messaging2.md §4; the mobile app's contactsSync*):
+        // turned on after the user confirms who they are (the server makes this phone's own password only after a recent
+        // sign-in, which a new device key does not have), and once more if the server still asks; the phone asks for the
+        // contacts permissions itself, after its dialog that says why. Off removes the synced contacts from the phone.
+        turnContactsOn() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncOn !== 'function') return Promise.resolve();
+            const reauth = moqui.reauth;
+            return (reauth ? reauth.ensure() : Promise.resolve()).then(() => desktop.contactsSyncOn()).then((answer) => {
+                if (answer && answer.state === 'reauthRequired' && reauth) return reauth.confirm().then(() => desktop.contactsSyncOn());
+                return answer;
+            }).then((answer) => {
+                const state = answer && answer.state;
+                const said = { on: t('Your contacts now sync with this phone'), unavailable: t('This server has no contact books to sync'),
+                    permissionDenied: t('Contacts were not allowed: nothing was synced'),
+                    reauthRequired: t('Confirm it is you to turn on the contacts sync') };
+                const message = state === 'refused' ? (answer.reason || t('The server did not turn on the contacts sync'))
+                    : (said[state] || t('The contacts sync did not turn on'));
+                this.$q.notify({ type: state === 'on' ? 'positive' : 'warning', message });
+                if (this.pushBox.open) this.readPushCheck();
+            }).catch((err) => {
+                if (err && err.reasonCode === 'cancelled') return;
+                this.failed((err && err.errors) || err);
+            });
+        },
+        turnContactsOff() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncOff !== 'function') return;
+            this.$q.dialog({ title: t('Contacts on this phone'), class: 'm-shell-contacts-off',
+                message: t('Stop syncing your contacts with this phone? The synced contacts are removed from the phone; they stay on the server.'),
+                ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk(() => Promise.resolve(desktop.contactsSyncOff()).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
+        },
+        // The phone APK's roles (plans/archive/Comms-Messaging2.md §2, §3; the mobile app's sim.*): the app's own dialog says what
+        // the role means (texts: RCS falls back to SMS and MMS; calls: emergency calls stay with the carrier), then Android
+        // asks; the row is read again after
+        simRole(role) {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return Promise.resolve();
+            return Promise.resolve(desktop.sim.roleRequest(role)).then((answer) => {
+                if (answer && answer.state === 'refused') this.$q.notify({ type: 'warning', message: t('Android did not make MR Moqui the default') });
+                if (this.pushBox.open) this.readPushCheck();
+            }, (err) => this.failed(err));
+        },
+        // the SIM threads stored on a signed-in account's server, so they show on the desktop and the web: the account
+        // picked when several are signed in, said first, and the number of a SIM that does not say its own asked once
+        simSyncOn() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            const whereOf = (account) => (account.display || account.username) + ' · ' + (account.serverName || account.server);
+            const pick = this.accounts.length > 1
+                ? new Promise((resolve) => this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-account',
+                    message: t('Which account keeps your SIM texts?'),
+                    options: { type: 'radio', model: this.currentId, items: this.accounts.map((account) => ({ label: whereOf(account), value: account.id })) },
+                    ok: { label: t('Next'), color: 'primary', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                    .onOk((id) => resolve(id)).onCancel(() => resolve(null)))
+                : Promise.resolve(this.currentId);
+            pick.then((id) => {
+                const account = this.accounts.find((one) => one.id === id);
+                if (!id || !account) return;
+                this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-on',
+                    message: t("Your texts and pictures on this phone's SIM will be stored on the server, so they show on your other devices.")
+                        + ' ' + fill(t('Account: {account}'), { account: whereOf(account) }),
+                    ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                    .onOk(() => this.simNumbers(desktop).then((numbers) => desktop.sim.syncSet({ on: true, account: id, numbers })).then((answer) => {
+                        const state = answer && answer.state;
+                        if (state && state !== 'on') this.$q.notify({ type: 'warning', message: answer.reason ? t(answer.reason) : t('The texts were not put on the server') });
+                        if (this.pushBox.open) this.readPushCheck();
+                    }, (err) => this.failed(err)));
+            });
+        },
+        // a SIM that does not say its own number: the user types it, once (kept on the phone with that SIM: the state's
+        // noNumber lists those given none yet), so a group leaves it out; {subId: number}, a skipped one left out
+        simNumbers(desktop) {
+            const state = Promise.resolve(desktop.sim.state()).catch(() => null);
+            return Promise.all([state, desktop.sim.lines()]).then(([now, answer]) => {
+                const sms = moqui.isPlainObject(now) && moqui.isPlainObject(now.sms) ? now.sms : {};
+                const asked = Array.isArray(sms.noNumber) ? sms.noNumber.map(Number) : null;
+                const lines = (answer && Array.isArray(answer.simList) ? answer.simList : [])
+                    .filter((line) => line && (asked ? asked.includes(Number(line.subId)) : !line.number));
+                const typed = {};
+                return lines.reduce((before, line) => before.then(() => new Promise((resolve) => {
+                    const sim = fill(t('SIM {slot}'), { slot: (Number(line.slot) || 0) + 1 }) + (line.carrier ? ' · ' + line.carrier : '');
+                    this.$q.dialog({ title: t('Your number'), class: 'm-shell-sim-number',
+                        message: fill(t('{sim} does not say its own number. What is it?'), { sim }),
+                        prompt: { model: '', type: 'tel', isValid: (value) => /[0-9]{4,}/.test(String(value || '')) },
+                        ok: { label: t('Save'), color: 'primary', flat: true, noCaps: true }, cancel: { label: t('Skip'), flat: true, noCaps: true } })
+                        .onOk((value) => { typed[String(line.subId)] = String(value || '').trim(); resolve(); }).onCancel(() => resolve());
+                })), Promise.resolve()).then(() => typed);
+            }, () => ({}));
+        },
+        // the import from the start again ("Import again"): what the server has already is not posted twice
+        simImportAgain() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            Promise.resolve(desktop.sim.importAgain()).then((answer) => {
+                const started = answer && answer.state === 'started';
+                this.$q.notify({ type: started ? 'positive' : 'warning',
+                    message: started ? t('Your SIM texts are being put on the server again') : (answer && answer.reason) || t('The import did not start') });
+                if (this.pushBox.open) this.readPushCheck();
+            }, (err) => this.failed(err));
+        },
+        // a picture message on mobile data downloads by itself, or waits for Download
+        simMmsSet(on) {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            Promise.resolve(desktop.sim.read({ mmsMobileData: on === true })).then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err));
+        },
+        // the phone APK's first start beside the default APK: said once that the other app should go (both would notify);
+        // the phone check's row says so until it has
+        tellOtherApp() {
+            const desktop = host();
+            if (!desktop || !desktop.sim || typeof desktop.sim.state !== 'function') return;
+            // once a phone, whichever account is signed in
+            const key = 'moqui.sim.otherAppTold';
+            try { if (window.localStorage.getItem(key)) return; } catch (err) { return; }
+            Promise.resolve(desktop.sim.state()).then((state) => {
+                if (!moqui.isPlainObject(state) || !moqui.isPlainObject(state.sms) || state.sms.otherAppInstalled !== true) return;
+                try { window.localStorage.setItem(key, '1'); } catch (err) { /* said again next time */ }
+                this.$q.dialog({ title: t('Two MR Moqui apps'), class: 'm-shell-sim-other-app',
+                    message: t('The other MR Moqui app is also on this phone. Remove it, so notifications do not come twice.'),
+                    ok: { label: t('OK'), flat: true, noCaps: true } });
+            }, () => null);
+        },
+        // off: the user keeps the synced rooms on the server or deletes them; the texts stay on the phone either way
+        simSyncOff() {
+            const desktop = host();
+            if (!desktop || !desktop.sim) return;
+            this.$q.dialog({ title: t('Texts on the server'), class: 'm-shell-sim-sync-off',
+                message: t('Stop putting your SIM texts on the server? They stay on this phone.'),
+                options: { type: 'radio', model: 'keep', items: [{ label: t('Keep the texts already on the server'), value: 'keep' },
+                    { label: t('Delete them from the server'), value: 'delete' }] },
+                ok: { label: t('Turn off'), color: 'negative', flat: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
+                .onOk((choice) => Promise.resolve(desktop.sim.syncSet({ on: false, deleteRooms: choice === 'delete' }))
+                    .then(() => { if (this.pushBox.open) this.readPushCheck(); }, (err) => this.failed(err)));
+        },
+        // the one-time offer after a sign-in to a server with contact books: the host answers offer true once for the
+        // account, until it signs out; the phone check's row turns it on later too
+        offerContactsSync() {
+            const desktop = host();
+            if (!desktop || typeof desktop.contactsSyncState !== 'function' || this.isOffline) return;
+            Promise.resolve(desktop.contactsSyncState(true)).then((state) => {
+                if (!state || state.offer !== true) return;
+                this.$q.dialog({ title: t('Contacts on this phone'), class: 'm-shell-contacts-offer',
+                    message: t('Sync your contacts on the server with this phone, both ways, so the phone app, the keyboard and the car have them, and calls and texts show who they are from?'),
+                    ok: { label: t('Turn on'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Not now'), flat: true, noCaps: true } })
+                    .onOk(() => this.turnContactsOn());
+            }, () => null);
+        },
+        // Another person asks to verify with this device and no screen shown here shows it (shellVerifyFlows): Accept takes
+        // it and opens My devices, where its emoji are compared (the shared m-chat-verification card); Not now, Esc or a
+        // click outside cancels it, so they see it end, as Chat's dialog does. Their name comes from My devices' peerNames.
+        askVerify(flow) {
+            const flowId = flow.flowId;
+            const text = (name) => fill(t('{name} asks to verify this device, so each of you knows the other’s encrypted messages are really theirs. Accept only if you are doing it with them now.'),
+                { name: name || t('Someone') });
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId });
+            this.verifyDialog = this.$q.dialog({ title: t('Verify'), message: text(null), class: 'm-shell-verify-ask',
+                ok: { label: t('Accept'), color: 'primary', unelevated: true, noCaps: true }, cancel: { label: t('Not now'), flat: true, noCaps: true } })
+                .onOk(() => this.answerVerify(flowId, true))
+                // (a dialog the shell closed, closeVerifyAsk, is no longer the one asked: its cancel answers nothing)
+                .onCancel(() => { if (this.verifyAsk.flowId === flowId) this.answerVerify(flowId, false); });
+            moqui.request(this.basePath + '/' + this.commsRel + '/Settings/Devices/peerNames', { params: { userIds: flow.otherUserId } }).then((result) => {
+                const name = result.json && result.json.nameMap ? result.json.nameMap[flow.otherUserId] : null;
+                if (name && this.verifyDialog && this.verifyAsk.flowId === flowId) this.verifyDialog.update({ message: text(name) });
+            }, () => null);
+        },
+        answerVerify(flowId, accept) {
+            this.verifyAsk = { flowId: null, answered: Object.assign({}, this.verifyAsk.answered, { [flowId]: true }) };
+            this.verifyDialog = null;
+            if (moqui.crypto && moqui.crypto.verification) {
+                const step = moqui.crypto.verification(flowId, accept ? 'accept' : 'cancel');
+                if (accept) step.catch((err) => moqui.notifyMessages([], (err && err.errors) || t('The verification step failed')));
+                else step.catch(() => null);
+            }
+            if (accept) this.setUrl(this.commsLink + (this.componentOf('devices') ? '/Settings/Devices' : '/Chat'));
+            this.$nextTick(() => this.askNextVerify());
+        },
+        // the dialog closed by the shell (the request ended, or a screen shows it now): nothing is answered
+        closeVerifyAsk() {
+            this.verifyAsk = Object.assign({}, this.verifyAsk, { flowId: null });
+            const dialog = this.verifyDialog;
+            this.verifyDialog = null;
+            if (dialog) dialog.hide();
+            this.$nextTick(() => this.askNextVerify());
+        },
+        askNextVerify() { if (!this.verifyAsk.flowId && this.shellVerifyFlows.length) this.askVerify(this.shellVerifyFlows[0]); },
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), outside the app
         openPrivacy() { moqui.shellPrivacy(); },
+        // the account's mesh radio (moquiDesktop.mesh, plans/archive/Chat-Mesh.md §4.7): its status now and then
+        readMesh() {
+            const desktop = host();
+            if (!desktop || typeof desktop.mesh !== 'function') return Promise.resolve();
+            return Promise.resolve(desktop.mesh('status')).then((answer) => { this.meshStatus = (answer && answer.status) || null; }, () => null);
+        },
+        openMesh() {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            const own = setting.kind === 'usb' || setting.kind === 'ble';
+            // a new radio: Bluetooth on a phone (the radio a person carries), Wi-Fi on the desktop
+            const first = this.meshKinds.some((kind) => kind.value === 'ble') ? 'ble' : 'tcp';
+            Object.assign(this.meshBox, { open: true, result: '', kind: setting.kind || first, path: own ? '' : setting.path || '',
+                host: setting.host || '', port: setting.port || 5000, poll: setting.poll !== false, background: setting.background === true,
+                device: own ? setting.path || '' : '', name: setting.name || '', devices: [], looking: false, positionOut: setting.positionOut === true,
+                latitude: setting.latitudeE6 != null ? String(setting.latitudeE6 / 1e6) : '', longitude: setting.longitudeE6 != null ? String(setting.longitudeE6 / 1e6) : '' });
+            if (this.meshBox.kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            if (this.meshBox.kind === 'usb') this.meshLook();
+        },
+        meshKindChanged(kind) {
+            const setting = (this.meshStatus && this.meshStatus.setting) || {};
+            Object.assign(this.meshBox, { devices: [], result: '', device: setting.kind === kind ? setting.path || '' : '', name: setting.kind === kind ? setting.name || '' : '' });
+            if (kind === 'serial') host().mesh('ports').then((answer) => { this.meshBox.ports = (answer && answer.ports) || []; }, () => null);
+            // a USB radio is listed at once; a Bluetooth scan asks its permissions first, so it waits for Look for radios
+            if (kind === 'usb') this.meshLook();
+        },
+        // the phone's USB radios, or the Bluetooth radios a short scan finds (its permissions asked the first time)
+        meshLook() {
+            const box = this.meshBox;
+            box.looking = true;
+            box.result = box.kind === 'ble' ? t('Looking for mesh radios nearby') : '';
+            return host().mesh('devices', { kind: box.kind }).then((answer) => {
+                box.devices = (answer && answer.devices) || [];
+                if (!box.device && box.devices.length) box.device = box.devices[0].address;
+                if (box.devices.length) box.result = '';
+                else if (box.kind === 'ble') box.result = t('No mesh radio found nearby: is its Bluetooth on, and is it not connected to another app?');
+                else box.result = t('No USB radio found: plug it in and look again.');
+            }, (err) => { box.result = String((err && err.message) || err || t('That did not work')); }).then(() => { box.looking = false; });
+        },
+        // the kept key goes only to the radio the user confirms by its name
+        meshRestore() {
+            const name = (this.meshStatus && this.meshStatus.radioName) || '';
+            this.$q.dialog({ title: t('Give the kept key'), message: fill(t('Give the kept key to the radio {name}? It takes the address of the radio the key was kept from. The name guards against a mistake (another radio attached), not against a radio that lies about its name.'), { name }),
+                cancel: true, persistent: true }).onOk(() => this.meshAction('restoreKey', { radioName: name }));
+        },
+        saveMesh() {
+            const box = this.meshBox;
+            const own = this.meshOwnLink;
+            const found = box.devices.find((device) => device.address === box.device);
+            // degrees entered, kept in millionths (MeshCore's unit); blank or not a number is none
+            const e6 = (text) => { const value = parseFloat(String(text || '').trim()); return Number.isFinite(value) ? Math.round(value * 1e6) : null; };
+            this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
+                host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
+        },
+        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
+        meshAction(action, setting) {
+            this.meshBox.busy = true;
+            this.meshBox.result = action === 'link' ? t('Linking: the code goes from your radio to the server radio') : '';
+            const said = { set: t('Saved.'), keepKey: t('The radio key is kept on this computer.'), restoreKey: t('The radio has the kept key.') };
+            return host().mesh(action, setting).then((answer) => {
+                this.meshStatus = (answer && answer.status) || this.meshStatus;
+                const linked = answer && answer.linked;
+                if (!linked) this.meshBox.result = said[action] || '';
+                else if (linked.commandKey === 'kept') this.meshBox.result = t('Linked, with a command key for server commands from it.');
+                else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
+                else this.meshBox.result = t('Linked.');
+            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+        },
+        // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
+        openSpeech() {
+            Object.assign(this.speechBox, { open: true, result: '' });
+            this.readSpeech();
+        },
+        readSpeech() {
+            clearTimeout(this.speechTimer);
+            return moqui.speech.models().then((list) => {
+                this.speechBox.models = list.models || [];
+                if (this.speechBox.open && this.speechBox.models.some((model) => model.state === 'downloading' || model.state === 'waiting')) this.speechTimer = setTimeout(() => this.readSpeech(), 1000);
+            }, (err) => { this.speechBox.result = String((err && err.message) || err || t('That did not work')); });
+        },
+        speechClosed() { clearTimeout(this.speechTimer); },
+        speechSize(bytes) { return (Number(bytes || 0) / 1e9).toFixed(1) + ' GB'; },
+        speechStateText(model) {
+            const done = model.bytes ? Math.floor((100 * model.done) / model.bytes) : 0;
+            return { present: this.phone ? t('On this device') : t('On this computer'), downloading: fill(t('Downloading, {percent}%'), { percent: done }),
+                waiting: t('Waiting for Wi-Fi or another unmetered network'), partial: t('Partly downloaded'),
+                failed: t('The download failed') + (model.message ? ': ' + model.message : ''), cancelled: t('Download stopped') }[model.state] || t('Not downloaded');
+        },
+        // a download only once the person agrees: its size, its licence and whom it credits, and its publisher's notice; on
+        // the phone also whether it waits for Wi-Fi or another unmetered network (checked at first, as the model is large)
+        speechDownload(model) {
+            const lines = [fill(t('{name} is {size} from its publisher. Its weights are under {licence}: {attribution}.'),
+                { name: model.name, size: this.speechSize(model.bytes), licence: model.licence.weights, attribution: model.attribution })];
+            if (model.notice) lines.push(model.notice);
+            const unmetered = this.phone ? { options: { type: 'checkbox', model: ['wifiOnly'],
+                items: [{ label: t('Download only on Wi-Fi or other unmetered networks'), value: 'wifiOnly' }] } } : {};
+            this.$q.dialog(Object.assign({ title: t('Download a speech model?'), message: lines.join('\n\n'), class: 'm-shell-speech-confirm', style: 'white-space:pre-line',
+                ok: { label: t('Download'), noCaps: true, unelevated: true, color: 'primary' }, cancel: { label: t('Cancel'), flat: true, noCaps: true } }, unmetered))
+                .onOk((chosen) => this.speechAction('download', model, { wifiOnly: this.phone && Array.isArray(chosen) && chosen.indexOf('wifiOnly') >= 0 }));
+        },
+        speechAction(action, model, options) {
+            this.speechBox.result = '';
+            return moqui.speech[action](model.id, options).then(() => this.readSpeech(), (err) => {
+                this.speechBox.result = String((err && err.message) || err || t('That did not work'));
+                this.readSpeech();
+            });
+        },
+        // the account's local addresses (moquiDesktop.lan): read as the dialog opens, saved as one a line
+        openLan() {
+            Object.assign(this.lanBox, { open: true, busy: true, result: '' });
+            return this.lanAction('status');
+        },
+        saveLan() {
+            const addresses = String(this.lanBox.entered || '').split(/[\s,]+/).map((address) => address.trim()).filter(Boolean);
+            return this.lanAction('set', addresses, t('Saved.'));
+        },
+        lanAction(action, addresses, said) {
+            this.lanBox.busy = true;
+            return host().lan(action, addresses).then((answer) => {
+                this.lanStatus = answer || null;
+                this.lanBox.entered = ((answer && answer.entered) || []).join('\n');
+                this.lanBox.result = said || '';
+            }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
+        },
         openDevices() {
             this.devicesOpen = true;
             this.devicesLoaded = false;
@@ -799,7 +1698,7 @@ module.exports = {
         signOutDevice(device) {
             if (device.current) { this.devicesOpen = false; this.signOut(); return; }
             this.$q.dialog({ title: t('Sign out'), message: fill(t('Sign {name} out? It needs to sign in again.'), { name: device.deviceName }), cancel: true })
-                .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey } })
+                .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
                     .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
         },
         // in the user's zone, as the chat screens show times (moqui.chat.dateTime; COM-UI-007)
@@ -831,6 +1730,8 @@ module.exports = {
             client.registerListener('ALL');
             client.registerListener('shellCounts', (message) => this.onNotification(message));
             this.notificationClient = client;
+            // a request to verify this device shows here before Chat opens its store (WebrootCrypto.js, the verify ask)
+            if (moqui.crypto && moqui.crypto.listenForWakes) moqui.crypto.listenForWakes();
         }
     },
     mounted() {
@@ -861,14 +1762,39 @@ module.exports = {
         }
         // what the host had to tell after the sign-in (an account kept as a personal device's)
         if (this.state && this.state.notice) this.$q.notify({ type: 'info', message: t(this.state.notice), timeout: 12000 });
-        if (moqui.chat) moqui.chat.start(this);
+        // each start on its own: one that throws leaves the rest (the host's words below heard, which wait for it)
+        try { if (moqui.chat) moqui.chat.start(this); } catch (err) { console.error('Chat did not start', err); }
         // calls: the pushes of the user's calls and the calls going on (WebrootCall.js), as m-qapps-root starts them
-        if (this.callsOn) moqui.call.start(this);
-        this.tellDialAccount();
+        try { if (this.callsOn) moqui.call.start(this); } catch (err) { console.error('Calls did not start', err); }
+        try { this.tellDialAccount(); } catch (err) { console.error('The dial account was not told', err); }
+        // Assist, as m-qapps-root starts it (it asks its bootstrap through the account's proxy)
+        try { if (moqui.assist && this.config && this.config.assist) moqui.assist.start(this); } catch (err) { console.error('Assist did not start', err); }
+        // the phone APK's host tells the page through moqui.sim.told (the chat page's, which dispatches it as a moqui-sim-told
+        // event); before that is there, this one dispatches it
+        if (!moqui.sim) moqui.sim = {};
+        if (typeof moqui.sim.told !== 'function') moqui.sim.told = (what, json) => window.dispatchEvent(new CustomEvent('moqui-sim-told', { detail: { what, json } }));
+        this.onSimToldEvent = (event) => this.onSimTold(event);
+        window.addEventListener('moqui-sim-told', this.onSimToldEvent);
+        // heard from now; what the host told before (a share told at the shell's load, moqui-mobile sim.rs tell_script)
+        // was kept for this
+        window.moquiSimReady = true;
+        (Array.isArray(window.moquiSimTold) ? window.moquiSimTold.splice(0) : []).forEach((told) => moqui.sim.told(told[0], told[1]));
+        // the desktop app's web tabs: the side panel (moqui-browse) and a page for quick create (moqui-page-context)
+        this.onBrowseEvent = (event) => this.onBrowse(event);
+        this.onPageContextEvent = (event) => this.onPageContext(event);
+        window.addEventListener('moqui-browse', this.onBrowseEvent);
+        window.addEventListener('moqui-page-context', this.onPageContextEvent);
+        // speech on this computer, where the app has it (its Speech dialog in the account menu)
+        if (moqui.speech && moqui.speech.onDevice()) moqui.speech.models().then((list) => { this.speechBuilt = !!list.built; }, () => {});
+        // the contacts sync's one-time offer, after what Android asks at a sign-in (MainActivity's notifications)
+        this.offerTimer = setTimeout(() => { this.offerContactsSync(); this.tellOtherApp(); }, 3000);
         // my presence on the tray, as m-qapps-root hands it
         const desktop = host();
         if (desktop && desktop.setPresence && moqui.chat) this.$watch(() => moqui.chat.myPresence(), (status) => { if (status) desktop.setPresence(status); },
             { immediate: true });
+        // the mesh radio's status, read again every 15 seconds (the host's, no request)
+        this.readMesh();
+        this.meshTimer = setInterval(() => this.readMesh(), 15000);
         // the counts while the socket is down, every five minutes, as m-qapps-root polls them
         this.countsTimer = setInterval(() => {
             if (this.notificationClient && this.notificationClient.isOpen()) return;
@@ -879,7 +1805,13 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
+        if (this.onBrowseEvent) window.removeEventListener('moqui-browse', this.onBrowseEvent);
+        if (this.onPageContextEvent) window.removeEventListener('moqui-page-context', this.onPageContextEvent);
+        if (this.simCallTimer) clearInterval(this.simCallTimer);
+        clearTimeout(this.offerTimer);
         clearInterval(this.countsTimer);
+        clearInterval(this.meshTimer);
         if (this.shellKeysOff) this.shellKeysOff();
         if (this.onShellKeydown) document.removeEventListener('keydown', this.onShellKeydown);
         if (moqui.back && moqui.back.base) moqui.back.base = null;

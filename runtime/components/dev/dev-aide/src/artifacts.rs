@@ -96,7 +96,8 @@ fn shown_in(roots: &[Root], artifact: &ArtifactRow) -> Json {
         out["rootId"] = json!(root.id);
         out["relativePath"] = json!(relative);
         out["site"] = json!(site);
-        out["upstream"] = json!(!site);
+        out["developed"] = json!(!site && root.developed);
+        out["upstream"] = json!(!root.is_own_path(&relative));
         out["url"] = json!(workspace_url(&root.id, &relative, artifact.line));
     } else {
         out["upstream"] = json!(true);
@@ -398,6 +399,7 @@ mod tests {
             ],
             upstream: false,
             read_only: false,
+            developed: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
@@ -479,5 +481,33 @@ mod tests {
         assert_eq!(outside[0]["upstream"], true);
         assert!(outside[0].get("url").is_none());
         assert!(in_file_shown(&[root()], &[]).is_empty());
+    }
+
+    /// A root Settings marks as developed here (the app this instance works on): its components are neither the site's
+    /// nor upstream, so an edit there is in place and no fork; a site component in it stays the site's.
+    #[test]
+    fn a_developed_roots_components_are_the_work_not_upstream() {
+        let developed = Root {
+            developed: true,
+            ..root()
+        };
+        let shop = "runtime/components/addon/shop/service/shop/OrderServices.xml";
+        let mine = "runtime/components/addon/my-site/screen/MySite.xml";
+        assert_eq!(developed.side_of(shop), "developed");
+        assert!(developed.is_own_path(shop));
+        assert_eq!(developed.side_of(mine), "site");
+        assert_eq!(root().side_of(shop), "upstream");
+        assert!(!root().is_own_path(shop));
+        let service = artifact(
+            "service:shop.OrderServices.place#Order",
+            "service",
+            "place#Order",
+            &format!("/w/base/{shop}"),
+            18,
+        );
+        let shown = in_file_shown(&[developed], &[service]);
+        assert_eq!(shown[0]["developed"], true);
+        assert_eq!(shown[0]["site"], false);
+        assert_eq!(shown[0]["upstream"], false);
     }
 }

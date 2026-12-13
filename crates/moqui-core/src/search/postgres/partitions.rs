@@ -91,7 +91,7 @@ fn day_start(day: Date) -> String {
 }
 
 fn today() -> Date {
-    Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date()
+    Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
 }
 
 impl PostgresBackend {
@@ -279,7 +279,7 @@ impl PostgresBackend {
             return Ok(0);
         }
         let table = self.table(mapping);
-        let cutoff = before.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let cutoff = before.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
         let mut dropped = 0;
         for (parent, prefix) in self.day_parents(mapping, &table, split, granularity) {
             let rows = self.tx.with_reserve(|conn| {

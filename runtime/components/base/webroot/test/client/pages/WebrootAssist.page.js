@@ -210,6 +210,14 @@ test("a user-only failed run shows its reason and terminal turn answers refresh 
     assert.deepEqual([rows[1].failed, rows[1].errorText, rows[1].runId], [true, reason, "R-failed"]);
     assert.match(assist.components["m-assist-thread"].template, /v-if="row.failed"[^>]*data-assist-action="retry"/);
 
+    for (const [state, completed] of [["TASK_STATE_CANCELED", false], ["TASK_STATE_COMPLETED", true]]) {
+        const ended = assist.emptyState();
+        assist.snapshot(ended, {...snapshot, runs: [{runId: "R-failed", state, stepCount: 1}]}, ctx);
+        const done = assist.threadRows(ended)[1];
+        assert.deepEqual([done.failed, done.completed], [false, completed]);
+        assert.equal(assist.doneText(done), completed ? "1 step" : "Canceled · 1 step");
+    }
+
     const saved = {};
     ["state", "call", "refresh", "refreshTasks", "ensureStream", "currentPageState"].forEach(key => { saved[key] = assist[key]; });
     const calls = [];
@@ -475,6 +483,18 @@ test("record chips: drawn only from the chip map (the user's own without a link)
     assert.doesNotMatch(html, /record:/);
 });
 
+test("record chips sent live (answer.chips) join the reply's map, as a conversation read gives them", () => {
+    const state = streaming();
+    assist.apply(state, "R1", ev(1, "message.start", { messageId: "M1", role: "assistant" }), ctx);
+    const chip = { label: "Order 100", url: "/apps/sales/Orders/OrderDetail?orderId=100" };
+    assist.apply(state, "R1", ev(2, "answer.chips", { messageId: "M1", chips: { "mantle.order.OrderHeader:100": chip } }), ctx);
+    assist.apply(state, "R1", ev(3, "answer.chips", { messageId: "M9", chips: { "x:1": chip } }), ctx);
+    assist.apply(state, "R1", ev(4, "answer.chips", { messageId: "M1", chips: ["not a map"] }), ctx);
+    const item = state.items.find((one) => one.messageId === "M1");
+    assert.deepEqual(item.chips, { "mantle.order.OrderHeader:100": chip });
+    assert.equal(state.items.filter((one) => one.messageId === "M9").length, 0, "no row is made for a message not in the thread");
+});
+
 test("the thread's Markdown: remote images as placeholders, links through safePath, external ones with their host, invented ones plain", () => {
     const html = assist.renderMarkdown(marked, [
         "![chart](https://evil.example.com/p.png) ![local](/images/logo.png) ![tracker](//evil.example.com/t.gif)",
@@ -584,6 +604,97 @@ test("the page state of a turn: the screen context mapped to the contract, and t
     assert.equal(assist.isSecret("username"), false);
 });
 
+test("the agent's name: the user's own name for Assist from the bootstrap fills {name}; a settings answer renames it at once", () => {
+    const state = assist.state;
+    const before = { bootstrap: state.bootstrap, agentId: state.agentId, convo: state.convo };
+    try {
+        state.convo = assist.emptyState();
+        state.bootstrap = { agents: [{ agentId: "assist", name: "Pip" }, { agentId: "books", name: "Bookkeeper" }] };
+        state.agentId = "assist";
+        assert.equal(assist.agentName(), "Pip");
+        const labels = assist.namedLabels();
+        assert.equal(labels.placeholder, "Ask Pip — / for commands, @ for records");
+        assert.equal(labels.filled, "Pip filled");
+        assert.equal(labels.settingsTitle, "Assist settings", "the feature keeps its name");
+        assert.equal(assist.labels.placeholder.indexOf("{name}") >= 0, true, "the labels stay templates");
+        // another agent picked is called by its own name
+        state.agentId = "books";
+        assert.equal(assist.namedLabels().askAssist, "Ask Bookkeeper");
+        state.agentId = "assist";
+        // the settings answer's name: set, then cleared back to the default
+        assist.applyName({ value: "Max", default: "Assist" });
+        assert.equal(assist.agentName(), "Max");
+        assert.equal(state.bootstrap.agents[1].name, "Bookkeeper");
+        assist.applyName({ value: null, default: "Assist" });
+        assert.equal(assist.agentName(), "Assist");
+        // before the bootstrap: "Assist"
+        state.bootstrap = null;
+        assert.equal(assist.agentName(), "Assist");
+    } finally {
+        Object.assign(state, before);
+    }
+});
+
+test("Turns allowed: the General choice is posted as kind turns, Default as empty, and the bootstrap's maxSteps follows the answer", async () => {
+    const state = assist.state;
+    const before = { bootstrap: state.bootstrap, settings: state.settings, call: assist.call };
+    const posted = [];
+    try {
+        state.bootstrap = { limits: { maxSteps: 100 } };
+        state.settings = Object.assign({}, state.settings, { data: { agentId: "assist" }, turnsError: "" });
+        assist.call = (op, params, method) => {
+            posted.push([op, method, params.kind, params.value]);
+            const value = params.value ? Number(params.value) : null;
+            return Promise.resolve({ agentId: "assist", general: { turns: { value, default: 100, choices: [25, 50, 100, 200, 400], ceiling: 400 } } });
+        };
+        assert.equal(await assist.setTurns(200), true);
+        assert.equal(state.bootstrap.limits.maxSteps, 200);
+        assert.equal(await assist.setTurns(0), true);
+        assert.equal(state.bootstrap.limits.maxSteps, 100, "Default goes back to the agent's");
+        assert.deepEqual(posted, [["settings", "POST", "turns", "200"], ["settings", "POST", "turns", ""]]);
+        assist.call = () => Promise.reject({ errors: "Turns allowed is at most 400." });
+        assert.equal(await assist.setTurns(1000), false);
+        assert.equal(state.settings.turnsError, "Turns allowed is at most 400.");
+    } finally {
+        assist.call = before.call;
+        Object.assign(state, { bootstrap: before.bootstrap, settings: before.settings });
+    }
+});
+
+test("an Approve that acts in the page first: the terminal open opens the shell here and approves with its sessionId; a refusal shows and decides nothing", async () => {
+    const approve = assist.components["m-assist-card"].methods.approve;
+    const before = { decide: assist.decide, terminal: moqui.terminal };
+    const decided = [];
+    const opened = [];
+    const args = { action: "open", profileName: "bash", directory: "/w/mr-moqui", title: "" };
+    const vm = () => ({ card: { approvalId: "AP1", targetName: "terminal-open", arguments: args }, editing: false, customArgs: null, acting: false, actionError: "" });
+    try {
+        assist.decide = (card, decision, extra) => { decided.push([card.approvalId, decision, extra && extra.arguments]); return Promise.resolve(); };
+        moqui.terminal = { open: (kind, options) => { opened.push([kind, options.profileName, options.directory]); return Promise.resolve("S9"); } };
+        const card = vm();
+        await approve.call(card);
+        assert.deepEqual(opened, [["host", "bash", "/w/mr-moqui"]]);
+        assert.deepEqual(decided, [["AP1", "approve", Object.assign({}, args, { sessionId: "S9" })]]);
+        assert.equal(card.acting, false);
+        // the terminal refuses it from here: the card says why, and nothing is decided
+        decided.length = 0;
+        moqui.terminal = { open: () => Promise.reject({ errors: "This terminal is not available here." }) };
+        const refused = vm();
+        await approve.call(refused);
+        assert.deepEqual(decided, []);
+        assert.equal(refused.actionError, "This terminal is not available here.");
+        // a page with no terminal
+        moqui.terminal = undefined;
+        const none = vm();
+        await approve.call(none);
+        assert.deepEqual(decided, []);
+        assert.equal(none.actionError, assist.labels.terminalUnavailable);
+    } finally {
+        assist.decide = before.decide;
+        moqui.terminal = before.terminal;
+    }
+});
+
 test("the shell's hooks: the palette's Ask row and record rows, the form answers, late registration, the components", () => {
     const sources = [{ group: "Records", label: "Records", prefix: null }];
     const input = { labels: { askAssist: "Ask Assist" }, ask: true, screens: [], actions: [], savedFinds: [],
@@ -599,6 +710,10 @@ test("the shell's hooks: the palette's Ask row and record rows, the form answers
     assert.deepEqual(palette.groups(palette.parse("?what", sources), input).map((group) => group.key), ["ask"]);
     assert.deepEqual(palette.groups(palette.parse("close", sources), Object.assign({}, input, { ask: false })).map((group) => group.key), ["source:Records"]);
     assert.deepEqual(palette.groups(palette.parse("?", sources), input), []);
+    // the Ask row names the agent as the user knows it ({name}: the user's own name for Assist)
+    const named = palette.groups(palette.parse("?hello", sources), Object.assign({}, input, { labels: { askAssist: "Ask {name}" }, assistName: "Pip" }));
+    assert.equal(named[0].rows[0].title, "Ask Pip ‘hello’");
+    assert.equal(palette.groups(palette.parse("?hello", sources), Object.assign({}, input, { labels: { askAssist: "Ask {name}" } }))[0].rows[0].title, "Ask Assist ‘hello’");
     // moqui.onFormAnswer: once per answer of m-form, a refused one too; off takes it back
     const told = [];
     const off = moqui.onFormAnswer((answer) => told.push([answer.form.me, answer.ok, answer.json]));
@@ -693,7 +808,7 @@ test("attachments: checked against the limits (count, size, type patterns) befor
     assert.deepEqual([row.key, row.files[0].attachmentId, row.files[0].ref], ["U1", "100123", "F100123"]);
 });
 
-test("dictation: the server's transcription first, the browser's speech API only when the admin allows it and there is none", () => {
+test("dictation: this device's model first, then the server's transcription, the browser's speech API only when the admin allows it and there is none", () => {
     const both = { mediaRecorder: true, speech: true };
     assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, both), "transcribe");
     assert.equal(assist.dictationMode({ transcribe: false, browserDictation: true }, both), "browser");
@@ -701,10 +816,175 @@ test("dictation: the server's transcription first, the browser's speech API only
     assert.equal(assist.dictationMode({ transcribe: true }, { mediaRecorder: false, speech: true }), null, "with a model, never the browser's API");
     assert.equal(assist.dictationMode({ browserDictation: true }, { speech: false }), null);
     assert.equal(assist.dictationMode(null, both), null);
+    // plans/archive/Machine-Learning.md §2.10: the device's own model first, then the server's, then the browser's where allowed
+    assert.equal(assist.dictationMode({ transcribe: true, browserDictation: true }, Object.assign({ device: true }, both)), "device");
+    assert.equal(assist.dictationMode({}, { device: true, mediaRecorder: true }), "device", "no model on the server");
+    assert.equal(assist.dictationMode({ transcribe: true }, { device: true, mediaRecorder: false }), null, "no recorder, no device dictation");
     assert.equal(assist.insertDictation("", " open orders "), "open orders");
     assert.equal(assist.insertDictation("Show", "open orders"), "Show open orders");
     assert.equal(assist.insertDictation("Show ", "open orders"), "Show open orders");
     assert.equal(assist.insertDictation("Show", ""), "Show");
+});
+
+// plans/archive/Machine-Learning.md §2.10: a model downloaded in the shell's Speech dialog serves the drawer's next dictation, and a
+// failure there does not turn the device off for good
+test("dictation: the drawer asks the device again for its model, at most every few seconds", async () => {
+    const saved = { state: assist.state, at: assist.deviceCheckedAt, speech: moqui.speech };
+    let present = false;
+    let asked = 0;
+    try {
+        assist.state = Object.assign({}, saved.state, { deviceDictation: undefined });
+        assist.deviceCheckedAt = 0;
+        moqui.speech = { onDevice: () => true, models: () => { asked++; return Promise.resolve({ built: true, models: [] }); },
+            how: () => Promise.resolve(present ? "device" : "server") };
+        assert.equal(await assist.checkDeviceDictation(), false);
+        present = true;
+        assert.equal(await assist.checkDeviceDictation(), false, "not asked again so soon");
+        assist.deviceCheckedAt -= 60000;
+        assert.equal(await assist.checkDeviceDictation(), true, "the download is seen");
+        assert.equal(assist.state.deviceDictation, true);
+        assert.equal(asked, 2);
+        moqui.speech = { onDevice: () => false };
+        assert.equal(await assist.checkDeviceDictation(), false, "no speech on this device: never asked");
+    } finally {
+        assist.state = saved.state;
+        assist.deviceCheckedAt = saved.at;
+        moqui.speech = saved.speech;
+    }
+});
+
+test("a dictation for the server is sent as the WAV moqui.speech makes of it, and a silent one is not sent", async () => {
+    const saved = { state: assist.state, speech: moqui.speech, send: assist.sendDictation, limits: assist.limits };
+    const sent = [];
+    try {
+        assist.state = Object.assign({}, saved.state, { dictation: { busy: false }, error: null });
+        assist.limits = () => ({ maxAudioBytes: 1000 });
+        assist.sendDictation = (blob, type) => { sent.push([blob, type]); return Promise.resolve(); };
+        const wav = new Blob(["RIFF"], { type: "audio/wav" });
+        let given = null;
+        moqui.speech = { prepare: (blob, max) => { given = [blob, max]; return Promise.resolve(wav); } };
+        const recorded = new Blob(["webm"], { type: "audio/webm" });
+        await assist.transcribe(recorded, "audio/webm");
+        assert.deepEqual(given, [recorded, 1000], "the recording and the upload's limit");
+        assert.deepEqual(sent, [[wav, "audio/wav"]]);
+        moqui.speech = { prepare: () => Promise.reject(Object.assign(new Error("Nothing was heard"), { silent: "quiet" })) };
+        await assist.transcribe(recorded, "audio/webm");
+        assert.equal(sent.length, 1, "a silent recording is not sent");
+        assert.equal(assist.state.error, "The dictation did not work: Nothing was heard");
+        assert.equal(assist.state.dictation.busy, false);
+        moqui.speech = undefined;
+        await assist.transcribe(recorded, "audio/webm");
+        assert.deepEqual(sent[1], [recorded, "audio/webm"], "without moqui.speech the recording goes as it is");
+    } finally {
+        assist.state = saved.state;
+        moqui.speech = saved.speech;
+        assist.sendDictation = saved.send;
+        assist.limits = saved.limits;
+    }
+});
+
+test("listening for the name: a turn not addressed is dropped, the name alone waits for the request, the answer is read, then a follow-up needs no name", async () => {
+    const saved = { state: assist.state, speech: moqui.speech, send: assist.send, openDrawer: assist.openDrawer, shown: assist.shown,
+        threadRows: assist.threadRows, language: assist.language };
+    const sent = [];
+    const spoken = [];
+    let opened = 0;
+    let onTurn = null;
+    let stopped = 0;
+    const heard = [];
+    try {
+        assist.state = Object.assign({}, saved.state, { listen: { on: false, state: "off", followUntil: 0 }, deviceDictation: true,
+            dictation: { recording: false, busy: false }, error: "",
+            bootstrap: { agents: [{ agentId: "assist", name: "Pip" }], features: {} } });
+        assist.send = (text) => { sent.push(text); return Promise.resolve(null); };
+        assist.openDrawer = () => { opened += 1; };
+        assist.shown = () => opened > 0;
+        assist.language = () => "en-US";
+        moqui.speech = {
+            hear: (options) => { onTurn = options.onTurn; return Promise.resolve({ stop: () => { stopped += 1; } }); },
+            transcribeSamples: (samples, options) => Promise.resolve(heard.shift()),
+            addressed: (text, name) => {
+                const m = new RegExp("^(?:hey\\s+)?" + name + "\\b[,.:]?\\s*", "i").exec(text);
+                return m ? text.slice(m[0].length) : null;
+            },
+            speak: (text) => { spoken.push(text); return { done: Promise.resolve() }; }
+        };
+        assert.equal(assist.listenAvailable(), true, "this device transcribes");
+        assert.equal(assist.wakeName(), "Pip", "the user's name for Assist");
+        assert.equal(await assist.startListening(), true);
+        assert.deepEqual([assist.state.listen.on, assist.state.listen.state], [true, "waiting"]);
+        const turn = async (text) => { heard.push(text); await onTurn(new Float32Array(16000)); };
+        // not addressed: dropped, never sent, the drawer not opened
+        await turn("the weather is nice today");
+        assert.deepEqual([sent, opened, assist.state.listen.state], [[], 0, "waiting"]);
+        // the name alone: the drawer opens and the next words are the request, without the name
+        await turn("Hey Pip");
+        assert.deepEqual([opened, assist.state.listen.state], [1, "following"]);
+        await turn("show me today's orders");
+        assert.deepEqual(sent, ["show me today's orders"]);
+        // the run ends: its answer is read aloud, then a follow-up needs no name
+        assist.threadRows = () => [{ kind: "user", text: "show me today's orders" }, { kind: "text", runId: "R9", text: "**Three** orders ship today." }];
+        assist.answered("R9");
+        assert.deepEqual(spoken, ["Three orders ship today."], "read as plain text");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(assist.state.listen.state, "following");
+        await turn("and tomorrow?");
+        assert.deepEqual(sent, ["show me today's orders", "and tomorrow?"]);
+        // a request with the name is sent at once, the name taken off
+        await turn("Pip, open the Acme account");
+        assert.equal(sent[2], "open the Acme account");
+        assist.threadRows = () => [{ kind: "text", runId: "R10", text: "Acme is open." }, { kind: "text", runId: "R11", text: "Typed, not heard." }];
+        assist.answered("R10");
+        assert.deepEqual(spoken.slice(1), ["Acme is open."]);
+        // a run not asked by voice (one typed meanwhile) is not read
+        assist.answered("R11");
+        assert.equal(spoken.length, 2);
+        // the name heard before the turn ends: shown at once; a turn whose start is not the name shows nothing new
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assist.state.listen.state = "waiting";
+        assist.state.listen.followUntil = 0;
+        assist.heardSpeech();
+        heard.push("Pip, show me the");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "named");
+        assist.heardNothing();
+        assert.equal(assist.state.listen.state, "waiting", "a cough after all");
+        assist.heardSpeech();
+        heard.push("the weather is");
+        await assist.heardSoFar(new Float32Array(16000));
+        assert.equal(assist.state.listen.state, "waiting");
+        // a result that comes after its turn ended changes nothing
+        assist.heardSpeech();
+        heard.push("Pip, late");
+        const late = assist.heardSoFar(new Float32Array(16000));
+        assist.heardSpeech();
+        await late;
+        assert.equal(assist.state.listen.state, "waiting");
+        // in the follow-up window speech shows at once, and the turn is the request however long it went on
+        assist.followUp();
+        assist.heardSpeech();
+        assert.equal(assist.state.listen.state, "hearing");
+        assist.state.listen.followUntil = Date.now() - 1;
+        await turn("and the next day?");
+        assert.equal(sent[sent.length - 1], "and the next day?");
+        assist.stopListening();
+        assert.deepEqual([stopped, assist.state.listen.on, assist.state.listen.state], [1, false, "off"]);
+        // without this device's speech to text there is no listening
+        assist.state.deviceDictation = false;
+        assert.equal(assist.listenAvailable(), false);
+    } finally {
+        clearTimeout(assist.followTimer);
+        Object.assign(assist, { state: saved.state, send: saved.send, openDrawer: saved.openDrawer, shown: saved.shown,
+            threadRows: saved.threadRows, language: saved.language });
+        moqui.speech = saved.speech;
+        assist.listenAnswer = null;
+    }
+});
+
+test("reading an answer aloud: its markdown as sentences, without code, images, links' targets or marks", () => {
+    assert.equal(assist.speakableText("## Orders\n\nYou have **3 open** orders, see [the list](/apps/x).\n\n```js\nconst a = 1;\n```\n" +
+        "- First _one_\n- snake_case_name\n\n---\n![chart](/x.png)\n1. Done"), "Orders. You have 3 open orders, see the list. First one. snake_case_name. Done.");
+    assert.equal(assist.speakableText(null), "");
 });
 
 test("queued messages: Edit and Cancel post queued; the answer changes the row's text or removes it", () => {
@@ -745,6 +1025,10 @@ test("the context meter: the percent of the budget, amber from 80%, the tooltip 
     const over = assist.contextMeter({ usedTokens: 1100, budgetTokens: 1000, estimated: true });
     assert.deepEqual([over.percent, over.value, over.level], [110, 100, "warning"], "the percent from the tokens when the server gives none");
     assert.match(over.tooltip, /estimated$/);
+    // a model whose window is less than the agent needs is amber however little is used, and the tooltip says so
+    const short = assist.contextMeter({ usedTokens: 100, budgetTokens: 23800, percent: 1, windowTokens: 32768, agentWindowTokens: 131072, short: true });
+    assert.deepEqual([short.level, short.short], ["warning", true]);
+    assert.match(short.tooltip, /less than the 131,?072 tokens this assistant needs$/);
     // the conversation's context and memory gates come with GET conversation
     const state = assist.emptyState();
     assist.snapshot(state, { conversation: { conversationId: "C1", context: { usedTokens: 1, budgetTokens: 10, percent: 10 }, memoryCreate: false },
@@ -943,4 +1227,76 @@ test("Assist settings: a list filtered by every word, counted, and its rows turn
     // more ids than one call takes go in calls of at most that many
     const many = Array.from({ length: 1201 }, (_, at) => "T" + at);
     assert.deepEqual(assist.settingsChunks(many, assist.SETTINGS_MAX_IDS).map((chunk) => chunk.length), [500, 500, 201]);
+});
+
+test("the labels in the user's language: each English label through the catalog once, the English kept, a missing one left", () => {
+    const saved = Object.assign({}, assist.labels);
+    const savedEn = assist.labelsEn;
+    try {
+        assist.labelsEn = null;
+        const catalog = { "New conversation": "Nueva conversación", "At most {n} files": "Como máximo {n} archivos" };
+        assist.localizeLabels((text) => catalog[text] || text);
+        assert.equal(assist.labels.newConversation, "Nueva conversación");
+        assert.equal(assist.labels.attachTooMany.replace("{n}", 3), "Como máximo 3 archivos", "a placeholder survives");
+        assert.equal(assist.labels.history, "History", "a label the catalog lacks stays English");
+        assert.equal(assist.labelsEn.newConversation, "New conversation");
+        // again, from the English: a second catalog replaces the first rather than translating a translation
+        assist.localizeLabels((text) => (text === "New conversation" ? "新建对话" : ""));
+        assert.equal(assist.labels.newConversation, "新建对话");
+        assert.equal(assist.labels.attachTooMany, "At most {n} files", "an empty answer keeps the English");
+    } finally {
+        Object.assign(assist.labels, saved);
+        assist.labelsEn = savedEn;
+    }
+});
+
+test("Translate's languages come from bootstrap, the user's first; a row without a code is dropped", () => {
+    const saved = assist.state.bootstrap;
+    try {
+        assist.state.bootstrap = { features: { languages: [{ code: "es", name: "Spanish" }, { name: "no code" }, null, { code: "de", name: "German" }] } };
+        assert.deepEqual(assist.textLanguages().map((one) => one.code), ["es", "de"]);
+        assist.state.bootstrap = { features: {} };
+        assert.deepEqual(assist.textLanguages(), [], "an older server: no select");
+    } finally {
+        assist.state.bootstrap = saved;
+    }
+});
+
+test("the history's params: search, a filter, the page's record for This record, and none without one", () => {
+    const history = { search: "price", filter: "all" };
+    assert.deepEqual(assist.historyParams(history, null, 0), { search: "price", pageSize: 50, pageIndex: 0 });
+    assert.deepEqual(assist.historyParams({ filter: "waiting" }, null, 2), { search: null, pageSize: 50, pageIndex: 2, filter: "waiting" });
+    const record = { entity: "mantle.order.OrderHeader", id: 100, title: "Order 100" };
+    assert.deepEqual(assist.historyParams({ filter: "record" }, record, 0),
+        { search: null, pageSize: 50, pageIndex: 0, filter: "record", recordEntityName: "mantle.order.OrderHeader", recordId: "100" });
+    assert.equal(assist.historyParams({ filter: "record" }, null, 0), null, "This record with no record on the page asks nothing");
+    assert.equal(assist.historyParams({ filter: "record" }, { entity: "x" }, 0), null);
+});
+
+test("the phone's View page pill: a navigation or a hand-off folds the open drawer below 600 px, never a float or a wide screen", () => {
+    const phone = { phone: true, open: true, floated: false };
+    assert.equal(assist.shouldFold("ui.navigate", phone), true);
+    assert.equal(assist.shouldFold("handoff.started", phone), true);
+    assert.equal(assist.shouldFold("ui.fill", phone), false, "a fill on the page shown keeps the drawer");
+    assert.equal(assist.shouldFold("ui.navigate", { phone: false, open: true }), false);
+    assert.equal(assist.shouldFold("ui.navigate", { phone: true, open: false }), false, "nothing to fold");
+    assert.equal(assist.shouldFold("handoff.started", { phone: true, open: true, floated: true }), false);
+});
+
+test("the canvas's modes: Wide lets the drawer reach 45% of the window, the Canvas tab and Open in page put the drawer aside", () => {
+    assert.deepEqual(assist.widthLimits(1280, false), { min: 320, max: 720 });
+    assert.deepEqual(assist.widthLimits(1280, true), { min: 320, max: 720 }, "45% of 1280 is less than 720");
+    assert.deepEqual(assist.widthLimits(2560, true), { min: 320, max: 1152 });
+    const s = assist.state;
+    const saved = { open: s.open, folded: s.folded, canvasPage: s.canvasPage };
+    try {
+        s.open = true;
+        assist.canvasTab();
+        assert.deepEqual([s.open, s.folded], [false, "canvas"], "the phone's Canvas tab folds the drawer to the tabs");
+        s.open = true; s.folded = false;
+        assist.canvasPageMode();
+        assert.deepEqual([s.open, s.canvasPage], [false, true], "Open in page");
+    } finally {
+        Object.assign(s, saved);
+    }
 });

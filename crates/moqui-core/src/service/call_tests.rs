@@ -21,6 +21,7 @@ use moqui_lib::object::{basic_convert, Value};
 
 use super::sync;
 use crate::context::{ExecutionContext, ExecutionContextFactory};
+use crate::service::define::Required;
 
 #[test]
 fn entity_auto_store_inserts_then_updates() {
@@ -694,6 +695,259 @@ fn a_commit_failure_is_recorded_and_returns_the_results() {
     assert!(row.is_none(), "the write was rolled back");
 }
 
+/// MD5-5: how a failed body is recorded, a fault (a web answer of 500, which a client retries) or a refusal (400). A
+/// transaction marked rollback-only without a word (a deadline, a statement error the body caught) is a fault; a
+/// rollback-only error after the body's refusals is theirs. A throw after a refusal is a fault unless it restates the
+/// refusal. A tool this package leaves out is a refusal.
+#[test]
+fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
+    let path = write_fixture(
+        "md5-5-kinds",
+        r#"<services>
+                <service verb="mark" noun="Silently" type="rust" location="test::mark_silently"/>
+                <service verb="refuse" noun="ThenRollbackOnly" type="rust" location="test::refuse_then_rollback_only"/>
+                <service verb="missing" noun="Tool" type="rust" location="test::missing_tool"/>
+                <service verb="refuse" noun="ThenFail">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error('deadlock detected')</script></actions>
+                </service>
+                <service verb="refuse" noun="ThenRestate">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
+                <service verb="refuse" noun="Inner">
+                    <actions><script>ec.message.addError('Item 3 is on hold')</script></actions>
+                </service>
+                <service verb="refuse" noun="ThenTouch">
+                    <actions><script>ec.service.sync().name('refuse#Inner').call()
+                        ec.entity.find('moqui.test.TestEntity').list()</script></actions>
+                </service>
+                <service verb="refuse" noun="Twice">
+                    <actions><script>ec.message.addError('Item 1 is not in stock')
+                        ec.message.addError('Item 2 is not in stock')
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
+                <service verb="refuse" noun="TwiceRestateOne">
+                    <actions><script>ec.message.addError('Item 1 is not in stock')
+                        ec.message.addError('Item 2 is not in stock')
+                        throw new Error('Item 1 is not in stock')</script></actions>
+                </service>
+                <service verb="refuse" noun="Indented">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw new Error('Could not place the order:\n    Item 2  is not in stock  ')</script></actions>
+                </service>
+                <service verb="refuse" noun="Short">
+                    <actions><script>ec.message.addError('a')
+                        throw new Error('deadlock detected: a lock was not granted')</script></actions>
+                </service>
+                <service verb="deny" noun="Marked">
+                    <actions><script>throw Object.assign(new Error('NAME_REQUIRED: Give it a name'), {reason: 'NAME_REQUIRED', moquiRefusal: true})</script></actions>
+                </service>
+                <service verb="clear" noun="ThenThrow">
+                    <actions><script>ec.service.sync().name('refuse#Inner').call()
+                        const errors = ec.message.errorsString
+                        const refused = !ec.message.hasFault()
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), refused ? {moquiRefusal: true} : {})</script></actions>
+                </service>
+                <service verb="deny" noun="Helper">
+                    <actions><script>ec.message.addError('Not your record', 'Unauthorized')
+                        const mark = ec.message.errorMark()
+                        const errors = ec.message.errorsString
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), mark)</script></actions>
+                </service>
+                <service verb="outer" noun="IgnoringHelper">
+                    <out-parameters><parameter name="after"/></out-parameters>
+                    <actions>
+                        <service-call name="deny#Helper" ignore-error="true"/>
+                        <set field="after" value="ran"/>
+                    </actions>
+                </service>
+                <service verb="deny" noun="Thrown">
+                    <actions><script>throw Object.assign(new Error('Not your record'), {moquiErrorKind: 'Unauthorized'})</script></actions>
+                </service>
+                <service verb="outer" noun="IgnoringThrown">
+                    <out-parameters><parameter name="after"/></out-parameters>
+                    <actions>
+                        <service-call name="deny#Thrown" ignore-error="true"/>
+                        <set field="after" value="ran"/>
+                    </actions>
+                </service>
+                <service verb="signin" noun="Helper">
+                    <actions><script>ec.message.addError('Sign in to see this record', 'AuthenticationRequired')
+                        const mark = ec.message.errorMark()
+                        const errors = ec.message.errorsString
+                        ec.message.clearErrors()
+                        throw Object.assign(new Error(errors), mark)</script></actions>
+                </service>
+                <service verb="deny" noun="Recorded">
+                    <actions><script>ec.message.addError('Not your record', 'Unauthorized')</script></actions>
+                </service>
+                <service verb="fault" noun="Recorded">
+                    <actions><script>ec.message.addFault('The mail server did not answer')</script></actions>
+                </service>
+                <service verb="validate" noun="ThenRestate">
+                    <actions><script>ec.message.addValidationError(null, 'quantity', null, 'Enter a quantity', null)
+                        throw new Error(ec.message.errorsString)</script></actions>
+                </service>
+            </services>"#,
+    );
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory()
+        .register_service("test::mark_silently", |ec, _info, _parameters| {
+            let facade = ec.factory().entity().expect("an entity facade");
+            // as the deadline timer and a caught statement error do: marked, nothing recorded
+            facade
+                .transactions_for("moqui.test.TestEntity")?
+                .set_rollback_only("transaction deadline exceeded")?;
+            Ok(BTreeMap::new())
+        })
+        .unwrap();
+    ctx.factory()
+        .register_service("test::refuse_then_rollback_only", |ec, _info, _parameters| {
+            ec.message().add_error("Item 2 is not in stock");
+            Err(
+                crate::context::Error::of_kind(crate::context::ErrorKind::RollbackOnly, "transaction is rollback-only")
+                    .into(),
+            )
+        })
+        .unwrap();
+    ctx.factory()
+        .register_service("test::missing_tool", |_ec, _info, _parameters| {
+            Err(moqui_lib::error::Error::new("git is not built into this host"))
+        })
+        .unwrap();
+    ctx.factory().set_entity(facade);
+    let _entered = ctx.enter();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let _authz = ctx.disable_authz();
+    let fault_of = |name: &str| {
+        sync(name, &BTreeMap::new()).expect("recorded, not returned");
+        let errors = ctx.message().errors().join("\n");
+        assert!(!errors.is_empty(), "{name} recorded nothing");
+        let fault = ctx.message().has_fault();
+        ctx.message().clear_errors();
+        (fault, errors)
+    };
+    let (fault, errors) = fault_of("mark#Silently");
+    assert!(fault, "a silent rollback-only is a fault: {errors}");
+    let (fault, errors) = fault_of("refuse#ThenRollbackOnly");
+    assert!(!fault, "rollback-only after a refusal is the refusal's: {errors}");
+    let (fault, errors) = fault_of("refuse#ThenFail");
+    assert!(
+        fault,
+        "a throw after a refusal that does not restate it is a fault: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#ThenRestate");
+    assert!(!fault, "a throw that restates the refusal is one: {errors}");
+    let (fault, errors) = fault_of("missing#Tool");
+    assert!(!fault, "a tool not built in is a refusal: {errors}");
+    // a script body whose inner service refused (marking the transaction) and then touches an entity: the rollback-only
+    // error crosses the script with its kind, and is the refusal's
+    let (fault, errors) = fault_of("refuse#ThenTouch");
+    assert!(
+        errors.contains("rollback-only"),
+        "the body met the rollback-only transaction: {errors}"
+    );
+    assert!(
+        !fault,
+        "rollback-only in a script after a refusal is the refusal's: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#Twice");
+    assert!(!fault, "a throw restating several refusals: {errors}");
+    let (fault, errors) = fault_of("refuse#TwiceRestateOne");
+    assert!(fault, "a throw restating only one of two refusals: {errors}");
+    let (fault, errors) = fault_of("refuse#Indented");
+    assert!(
+        !fault,
+        "a restating line is compared with its whitespace collapsed: {errors}"
+    );
+    let (fault, errors) = fault_of("refuse#Short");
+    assert!(
+        fault,
+        "a short refusal matches a whole line only, not a part of one: {errors}"
+    );
+    let (fault, errors) = fault_of("validate#ThenRestate");
+    assert!(
+        !fault,
+        "a throw restating a validation error as errorsString writes it: {errors}"
+    );
+    // a throw marked a refusal with no kind of its own (Mantle's denied(), a helper that cleared refusals it throws)
+    let (fault, errors) = fault_of("deny#Marked");
+    assert!(!fault, "a throw marked moquiRefusal is a refusal: {errors}");
+    let (fault, errors) = fault_of("clear#ThenThrow");
+    assert!(!fault, "refusals cleared and thrown marked: {errors}");
+    // a helper's authorization refusal it cleared and threw with errorMark() is a refusal recorded, not the framework's
+    // authorization failure, which would pass the caller's ignore-error (MD5-5)
+    let out = sync("outer#IgnoringHelper", &BTreeMap::new()).expect("the caller goes on");
+    assert_eq!(out.get("after").and_then(Value::as_str), Some("ran"));
+    ctx.message().clear_errors();
+    sync("deny#Helper", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::Unauthorized),
+        "still a 403: {:?}",
+        ctx.message().errors()
+    );
+    ctx.message().clear_errors();
+    // an application's own Unauthorized thrown out of a script service is recorded, a 403, and the caller goes on: only
+    // the framework's authorization failure (its moquiDenied) passes an ignore-error
+    let out = sync("outer#IgnoringThrown", &BTreeMap::new()).expect("the caller goes on");
+    assert_eq!(out.get("after").and_then(Value::as_str), Some("ran"));
+    ctx.message().clear_errors();
+    sync("deny#Thrown", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::Unauthorized),
+        "{:?}",
+        ctx.message().errors()
+    );
+    ctx.message().clear_errors();
+    // a helper's sign-in refusal cleared and thrown with errorMark() keeps its kind: a 401, not a 400
+    sync("signin#Helper", &BTreeMap::new()).expect("recorded, not returned");
+    let class = ctx.message().class_since(crate::context::ErrorMark::default());
+    assert_eq!(
+        class,
+        Some(crate::context::ErrorClass::AuthenticationRequired),
+        "{:?}",
+        ctx.message().errors()
+    );
+    ctx.message().clear_errors();
+    // a checked call that throws its recorded errors: Unprocessable only when they are all refusals
+    let checked = |name: &str| {
+        let options = super::CallOptions {
+            throw_on_error: true,
+            ..Default::default()
+        };
+        let kind = super::sync_checked(name, &BTreeMap::new(), &options)
+            .expect_err(name)
+            .kind();
+        ctx.message().clear_errors();
+        kind
+    };
+    assert_eq!(checked("refuse#Inner"), crate::context::ErrorKind::Unprocessable);
+    assert_eq!(checked("fault#Recorded"), crate::context::ErrorKind::General);
+    // the user's own missing permission keeps its kind: a 403 with its reason, which an outbox fails as not allowed
+    assert_eq!(checked("deny#Recorded"), crate::context::ErrorKind::Unauthorized);
+    // a tolerant call takes the errors back and keeps what they were, so a caller that records its error again (a
+    // shell provider's mutation) records a fault as a fault
+    let tolerant = |name: &str| {
+        let err = crate::service::shell::call_tolerant(name, &BTreeMap::new()).expect_err(name);
+        assert!(ctx.message().errors().is_empty(), "{name}: taken back");
+        ctx.message().add_caught(&err);
+        let fault = ctx.message().has_fault();
+        ctx.message().clear_errors();
+        fault
+    };
+    assert!(!tolerant("refuse#ThenRestate"), "refusals stay a refusal");
+    assert!(tolerant("refuse#ThenFail"), "a fault stays a fault");
+}
+
 /// An interface cannot be run: as Java, an error before the call's transaction, so no post-commit rule runs.
 #[test]
 fn an_interface_service_is_an_error_before_it_runs() {
@@ -1272,6 +1526,91 @@ fn auto_parameters_of_a_view_entity_use_its_aliases() {
     assert!(!out.contains_key("notDeclared"), "{out:?}");
 }
 
+/// An `auto-parameters` inside a `Map` parameter makes that Map's entries from the entity's fields, merged with the
+/// entries written beside it in order as the service's own are; a call cleans the Map by them, keeping only the
+/// declared entries, converting each to its field's type and refusing a required one that is missing.
+#[test]
+fn auto_parameters_in_a_map_parameter_are_its_entries() {
+    let path = write_fixture(
+        "auto-nested",
+        r#"<services><service verb="take" noun="NestedAuto">
+                <in-parameters><parameter name="row" type="Map">
+                    <auto-parameters entity-name="moqui.test.TestEntity" include="nonpk"/>
+                    <parameter name="testNumberInteger" required="true"/>
+                    <parameter name="extra"/>
+                </parameter></in-parameters>
+                <out-parameters><parameter name="seen" type="Map"/></out-parameters>
+                <actions><set field="seen" from="row"/></actions>
+            </service></services>"#,
+    );
+    let (facade, ctx) = seeded_context(&[]);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let failures = crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let def = crate::service::define::find("take#NestedAuto").expect("registered");
+    let declared = super::validate::declared_in(&def, Some(&facade)).unwrap();
+    let row = declared
+        .iter()
+        .find(|param| param.name == "row")
+        .expect("the Map parameter");
+    let entries: Vec<&str> = row.children.iter().map(|child| child.name.as_str()).collect();
+    assert!(
+        entries.contains(&"testMedium") && entries.contains(&"extra"),
+        "{entries:?}"
+    );
+    assert!(!entries.contains(&"testId"), "nonpk only: {entries:?}");
+    assert!(
+        row.children.iter().all(|child| child.auto.is_none()),
+        "expanded: {entries:?}"
+    );
+    // the entry written after the auto-parameters sets only required: the field's type stays
+    let number = row
+        .children
+        .iter()
+        .find(|child| child.name == "testNumberInteger")
+        .unwrap();
+    assert_eq!(number.required, Required::True);
+    assert_ne!(number.java_type, "String");
+
+    let mut given = moqui_lib::object::ValueMap::default();
+    given.insert("testMedium".to_string(), Value::string("m"));
+    given.insert("testNumberInteger".to_string(), Value::string("5"));
+    given.insert("notDeclared".to_string(), Value::string("dropped"));
+    let out = sync(
+        "take#NestedAuto",
+        &BTreeMap::from([("row".to_string(), Value::Map(given))]),
+    )
+    .unwrap();
+    let Some(Value::Map(seen)) = out.get("seen") else {
+        panic!("{out:?}");
+    };
+    assert_eq!(seen.get("testMedium").and_then(Value::as_str), Some("m"));
+    assert!(
+        !matches!(seen.get("testNumberInteger"), Some(Value::String(_)) | None),
+        "{seen:?}"
+    );
+    assert!(!seen.contains_key("notDeclared"), "{seen:?}");
+
+    let mut missing = moqui_lib::object::ValueMap::default();
+    missing.insert("testMedium".to_string(), Value::string("m"));
+    let refused = sync(
+        "take#NestedAuto",
+        &BTreeMap::from([("row".to_string(), Value::Map(missing))]),
+    );
+    assert!(
+        refused.is_ok_and(|out| out.is_empty()),
+        "refused, the service did not run"
+    );
+    let fields: Vec<String> = ctx
+        .message()
+        .validation_errors()
+        .iter()
+        .map(|error| error.field.clone())
+        .collect();
+    assert_eq!(fields, ["row.testNumberInteger"]);
+}
+
 /// Java's `ServiceDefinition` merge in the order written: a parameter of an implementing service written after its
 /// `auto-parameters` merges after the auto fields, so its type wins over the field's of its name, though the
 /// implemented service declares it too.
@@ -1671,4 +2010,363 @@ fn checked_calls_preserve_conflicts_while_legacy_calls_record_them() {
     )
     .unwrap_err();
     assert_eq!(error.kind(), crate::context::ErrorKind::Conflict);
+}
+
+/// A framework directory whose entities are the framework's and two of the stamp tests': `moqui.test.StampLocked`,
+/// with optimistic locking, and `moqui.test.StampPlain`, without.
+fn stamp_fixture(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("moqui-svc-stamp-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for name in ["entity", "conf"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let real = crate::testing::framework_dir();
+    moqui_lib::fs_link::link(
+        &real.join("conf/MoquiDefaultConf.xml"),
+        &dir.join("conf/MoquiDefaultConf.xml"),
+    )
+    .unwrap();
+    for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            moqui_lib::fs_link::link(&entry.path(), &dir.join("entity").join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("entity/StampEntities.xml"),
+        r#"<entities><entity entity-name="StampLocked" package="moqui.test" optimistic-lock="true">
+            <field name="lockedId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+        </entity><entity entity-name="StampPlain" package="moqui.test">
+            <field name="plainId" type="id" is-pk="true"/><field name="note" type="text-medium"/>
+            <relationship type="many" related="moqui.test.StampLine" short-alias="lines"><key-map field-name="plainId"/></relationship>
+        </entity><entity entity-name="StampLine" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="lineId" type="id" is-pk="true"/>
+        </entity><entity entity-name="StampNote" package="moqui.test" optimistic-lock="true">
+            <field name="plainId" type="id" is-pk="true"/><field name="noteId" type="id" is-pk="true"/>
+        </entity></entities>"#,
+    )
+    .unwrap();
+    dir
+}
+
+/// A `lastUpdatedStamp` posted to an implicit entity-auto create or update from a web request is not written: the row
+/// takes the transaction's stamp, so a request cannot backdate it. An update of an entity with optimistic locking still
+/// checks it, and a call outside a request keeps a given stamp as before.
+#[test]
+fn a_stamp_posted_from_a_request_is_replaced_by_the_transactions() {
+    let dir = stamp_fixture("posted");
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        let params: BTreeMap<String, Value> = fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect();
+        super::sync_checked(service, &params, &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Access")),
+            bytes::Bytes::new(),
+        );
+        call(
+            "create#moqui.test.TestEntity",
+            &[("testId", Value::string("POSTED")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        let created = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!created.is_null() && created != old, "{created:?}");
+        call(
+            "update#moqui.test.TestEntity",
+            &[
+                ("testId", Value::string("POSTED")),
+                ("testMedium", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        let updated = stamp_of("moqui.test.TestEntity", "testId", "POSTED");
+        assert!(!updated.is_null() && updated != old, "{updated:?}");
+        // optimistic locking: the posted stamp is the version read, and a stale one is refused
+        call("create#moqui.test.StampLocked", &[("lockedId", Value::string("L1"))]).unwrap();
+        let refused = call(
+            "update#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("L1")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = refused.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+    }
+    // outside a request a given stamp is kept, as Java's setFields
+    call(
+        "create#moqui.test.TestEntity",
+        &[("testId", Value::string("SCRIPTED")), ("lastUpdatedStamp", old.clone())],
+    )
+    .unwrap();
+    assert_eq!(stamp_of("moqui.test.TestEntity", "testId", "SCRIPTED"), old);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stamp is dropped wherever a request's parameters reach an entity-auto write: a declared entity-auto service, a
+/// screen render with no HTTP request (an agent's canvas write), an async call queued from a request (queued without
+/// it) and a store; a store of an optimistic-lock entity's existing row still checks it.
+#[test]
+fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
+    let dir = stamp_fixture("gaps");
+    let services = write_fixture(
+        "stamp-declared",
+        r#"<services><service verb="update" noun="moqui.test.StampPlain" type="entity-auto">
+            <in-parameters><auto-parameters include="all"/></in-parameters>
+        </service></services>"#,
+    );
+    let screen = std::env::temp_dir().join(format!("moqui-svc-stamp-screen-{}.xml", std::process::id()));
+    std::fs::write(
+        &screen,
+        r#"<screen require-authentication="false"><actions><script>
+            ec.service.sync().name('create#moqui.test.StampPlain').parameters({plainId: 'RENDERED', lastUpdatedStamp: 1000000})
+                .disableAuthz().call()
+        </script></actions><widgets><label text="done"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_at(&dir);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    assert!(crate::service::lint(std::slice::from_ref(&services))
+        .unwrap()
+        .is_empty());
+    let old = basic_convert(&Value::I64(1_000_000), "Timestamp").value;
+    let params = |fields: &[(&str, Value)]| -> BTreeMap<String, Value> {
+        fields
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect()
+    };
+    let call = |service: &str, fields: &[(&str, Value)]| {
+        super::sync_checked(service, &params(fields), &super::CallOptions::default())
+    };
+    let stamp_of = |entity: &str, pk: &str, id: &str| {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq(pk, Value::string(id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .expect("the row")
+            .get("lastUpdatedStamp")
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let fresh = |stamp: &Value| !stamp.is_null() && *stamp != old;
+    // a render with no HTTP request, and the service its action calls
+    crate::screen::make_render(ctx.factory())
+        .root_screen(screen.to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("text")
+        .render()
+        .unwrap();
+    assert!(
+        fresh(&stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")),
+        "{:?}",
+        stamp_of("moqui.test.StampPlain", "plainId", "RENDERED")
+    );
+    call(
+        "create#moqui.test.StampPlain",
+        &[("plainId", Value::string("DECLARED"))],
+    )
+    .unwrap();
+    call(
+        "create#moqui.test.StampLocked",
+        &[("lockedId", Value::string("STORED"))],
+    )
+    .unwrap();
+    // outside a request an async call is queued with its stamp
+    let queued = |fields: &[(&str, Value)]| match super::prepare_async("create#moqui.test.StampPlain", &params(fields))
+        .unwrap()
+    {
+        super::AsyncCall::Run(parameters) => parameters,
+        super::AsyncCall::Skip(_) => panic!("not queued"),
+    };
+    call(
+        "create#moqui.test.StampLine",
+        &[("plainId", Value::string("QUEUED")), ("lineId", Value::string("1"))],
+    )
+    .unwrap();
+    call(
+        "create#moqui.test.StampNote",
+        &[("plainId", Value::string("QUEUED")), ("noteId", Value::string("1"))],
+    )
+    .unwrap();
+    // two nested lines of an optimistic-lock entity: one there, whose stamp is its version, and one new; and two notes
+    // nested by their entity's name, with no relationship, whose key takes the parent's primary key
+    let child = |field: &str, id: &str| {
+        Value::Map(
+            [
+                (field.to_string(), Value::string(id)),
+                ("lastUpdatedStamp".to_string(), old.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    };
+    let given = [
+        ("plainId", Value::string("QUEUED")),
+        ("lastUpdatedStamp", old.clone()),
+        ("lines", Value::List(vec![child("lineId", "1"), child("lineId", "2")])),
+        (
+            "moqui.test.StampNote",
+            Value::List(vec![child("noteId", "1"), child("noteId", "2")]),
+        ),
+    ];
+    assert!(queued(&given).contains_key("lastUpdatedStamp"));
+    {
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(
+            Arc::new(crate::web::WebRequest::new("POST", "/apps/system/Uom")),
+            bytes::Bytes::new(),
+        );
+        // a declared entity-auto service
+        call(
+            "update#moqui.test.StampPlain",
+            &[
+                ("plainId", Value::string("DECLARED")),
+                ("note", Value::string("changed")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampPlain", "plainId", "DECLARED")));
+        // an async call queued from the request goes without the stamp, a nested new line's too; the existing line's
+        // optimistic-lock version stays, as it would in a call run here
+        let parameters = queued(&given);
+        assert!(!parameters.contains_key("lastUpdatedStamp"), "{parameters:?}");
+        let stamped = |key: &str| -> Vec<bool> {
+            let Some(Value::List(children)) = parameters.get(key) else {
+                panic!("{parameters:?}")
+            };
+            children
+                .iter()
+                .map(|child| matches!(child, Value::Map(map) if map.contains_key("lastUpdatedStamp")))
+                .collect()
+        };
+        assert_eq!(stamped("lines"), [true, false], "{parameters:?}");
+        assert_eq!(stamped("moqui.test.StampNote"), [true, false], "{parameters:?}");
+        // a store of an optimistic-lock entity's row checks the stamp; a new row's is dropped
+        let stale = call(
+            "store#moqui.test.StampLocked",
+            &[
+                ("lockedId", Value::string("STORED")),
+                ("note", Value::string("stale")),
+                ("lastUpdatedStamp", old.clone()),
+            ],
+        );
+        let text = stale.expect_err("a stale stamp is refused").message().to_string();
+        assert!(text.contains("updated by someone else"), "{text}");
+        ctx.message().clear_errors();
+        call(
+            "store#moqui.test.StampLocked",
+            &[("lockedId", Value::string("NEW")), ("lastUpdatedStamp", old.clone())],
+        )
+        .unwrap();
+        assert!(fresh(&stamp_of("moqui.test.StampLocked", "lockedId", "NEW")));
+    }
+    let _ = std::fs::remove_file(&screen);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MD5-5, the server side of an outbox's mail state change (basic-comms InboxServices.set#ThreadState): a target whose
+/// change failed (a fault) is in failedList with fault true, which the apps' outbox sends again; one refused (a message
+/// not found, a store it does not know) has none. The mail service under it is a stub here, so the fault is a real one
+/// on any database.
+#[test]
+fn a_thread_state_target_that_faulted_is_marked_a_fault() {
+    let dir = std::env::temp_dir().join(format!("moqui-inbox-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mail = dir.join("service/org/moqui/mail");
+    std::fs::create_dir_all(&mail).unwrap();
+    std::fs::write(
+        mail.join("EmailClientServices.xml"),
+        r#"<services>
+    <service verb="set" noun="MessageFlags">
+        <in-parameters><parameter name="emailMessageId"/><parameter name="rootEmailMessageId"/>
+            <parameter name="read" type="Boolean"/><parameter name="flagged" type="Boolean"/></in-parameters>
+        <actions><script>
+            if (emailMessageId === 'FAULTS') ec.message.addFault('lock wait timeout')
+            else if (emailMessageId === 'MISSING') ec.message.addError('Email message MISSING not found')
+        </script></actions>
+    </service>
+</services>"#,
+    )
+    .unwrap();
+    let inbox = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/basic-comms/service/org/moqui/comms/InboxServices.xml");
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade);
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    // the file's other services may name what this test has not: only set#ThreadState runs
+    let _ = crate::service::lint(&[inbox, mail.join("EmailClientServices.xml")]).unwrap();
+    let target = |store: &str, field: &str, id: &str| {
+        let mut map = moqui_lib::object::ValueMap::default();
+        map.insert("store".to_string(), Value::string(store));
+        map.insert(field.to_string(), Value::string(id));
+        Value::Map(map)
+    };
+    let parameters = BTreeMap::from([
+        ("action".to_string(), Value::string("read")),
+        (
+            "targetList".to_string(),
+            Value::List(vec![
+                target("email", "emailMessageId", "FAULTS"),
+                target("email", "emailMessageId", "MISSING"),
+                target("elsewhere", "threadId", "X"),
+                target("email", "emailMessageId", "OK"),
+            ]),
+        ),
+    ]);
+    let out = sync("org.moqui.comms.InboxServices.set#ThreadState", &parameters).unwrap();
+    assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
+    let failed = match out.get("failedList") {
+        Some(Value::List(list)) => list.clone(),
+        other => panic!("no failedList: {other:?} {out:?}"),
+    };
+    let entry = |key: &str| {
+        failed
+            .iter()
+            .find_map(|entry| match entry {
+                Value::Map(map) if map.get("key").and_then(Value::as_str) == Some(key) => Some(map.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{key} is not in {failed:?}"))
+    };
+    assert_eq!(entry("email:FAULTS").get("fault"), Some(&Value::Bool(true)));
+    assert_eq!(entry("email:MISSING").get("fault"), None);
+    assert_eq!(entry("elsewhere:X").get("fault"), None);
+    assert_eq!(failed.len(), 3, "{failed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

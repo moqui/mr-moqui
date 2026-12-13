@@ -216,7 +216,13 @@ post to the room as it.
    again is a `duplicate` and does nothing; so is the same message under a new event id (`ChatEventExternal`). Its files
    (`media`) are fetched by the adapter, each on its own, within `maxInboundMediaBytes`, and kept as `ChatAttachment`
    rows of the room with no uploader (`store#BridgeMedia`): a type outside images, audio, video, vCard, plain text and
-   PDF is kept as `application/octet-stream`, so nothing from a network is served as a page. A file that cannot be
+   PDF is kept as `application/octet-stream`, so nothing from a network is served as a page. A sound or video gets its
+   media once the message is kept (`make#AttachmentMedia`, plans/archive/Media.md §2.5): AMR audio and 3GP video, which browsers
+   do not play, get a copy made by the media helper (`web-audio`, MP3; `web-video`, WebM), kept beside the file as
+   `<name>.play.<extension>` (`ChatAttachment.variantLocation`), which the room's player gets (Chat's `attachment`
+   transition with `inline`; one not made yet is asked of the job then, and the room offers the download meanwhile)
+   while a download gets the original; its bytes count against `channels@inbound-media-bytes-per-day` when that is set. Without the helper the file is served as it
+   came. A file that cannot be
    fetched is named in the message (`[A file not received: image/png]`) and the rest go on. The first text of a new
    outside number is filed on a record by the apps' `external-conversation` providers (`file#ExternalConversation`, as
    the room's first local member: IronStone files it on the one party with that number); until one filed it
@@ -278,7 +284,10 @@ message in the room. Moqui sends no reply to a keyword: Telnyx's
 messaging profile answers STOP and HELP itself (its opt-out management), and blocks a send to a number that sent STOP
 (its error 40300, kept as `optedOut`; the pair's `SmsOptOut` is then marked too, so the next text is refused before the
 provider). A provider that tells of an opt-out or opt-in itself (an event, not a text) is kept the same way, once per
-event (`note#SmsOptSignal`). The opt-out also gates the system's texts.
+event (`note#SmsOptSignal`). The opt-out also gates the system's texts. On a number of an RCS bridge a keyword holds
+for every number of the bridge (the person writes to one agent for all of them): a STOP to one stops them all, a START
+starts them all again, and a send is refused while any of the bridge's numbers has the person's STOP
+([RCS](RCS.md#how-it-works)).
 
 ## Blocked numbers and spam
 
@@ -341,12 +350,20 @@ applied first, as above, so an opt-out of a spammer still holds.
 `message`, `isPromotional`; `successful`, `messageId`, `errorMessage`) with `fromNumber` and `userId` added, and is
 internal (`allow-remote="false"`). From `fromNumber`, else `VoicePolicy.smsSystemNumber`, it goes straight to the
 provider (`send#BridgeDirect`: no room, no delivery row, no retry), so a sign-in code (`UserServices.send#AuthcCodeSms`)
-is seen by nobody else. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
+is seen by nobody else. `check#SystemSender` answers whether there is such a number, on a bridge that is on; the account
+screens offer a factor by text only then. The checks are `check#SmsSend`'s, with the system's own day limit (`smsSystemMaxPerDay`) when
 `userId` is empty: the people's texts do not count toward it, nor it toward theirs. A promotional text with no user
 counts for its number's day of promotional texts instead (`smsMaxPromotionalPerNumber`). A refusal or a failure is an
 error with its `reasonCode`. Marketing's texts (Mantle) go through it with `isPromotional`, sent as the system from the
 sending profile's number, and Mantle answers the `sms-consent` hook from its consent records, registered in its
 `MoquiConf.xml` so the system's sends are asked too.
+
+A text of the system may be a rich message (`rich`: words with buttons, or a card, as `ChatRichServices.send#Rich` takes
+it; [RCS, Rich messages](RCS.md#rich-messages)). It is checked first by `normalize#Rich` as an app's (its own postbacks
+and Twilio template) with no files, so no picture and no carousel, and a bad one is refused (`badRich`, `badSuggestion`,
+`badImage`, `tooLong`) before anything is counted. `send#BridgeDirect` checks it again: business RCS sends the cards,
+and every other bridge its text form, in place of `message`. `rcsOnly` (true or false) is the text's own way on an RCS
+bridge, over the bridge's `smsFallback`.
 
 ## Capabilities
 
@@ -536,6 +553,74 @@ documentation of the Conversation API ([API reference](https://developers.sinch.
   local node (a forged one refused and kept, a good one handed to the adapter, one with no secret here waiting). No
   test takes a queued Sinch text into its room: the in-memory test database cannot store `ingest#Event`'s batch
   inside the queue's transaction.
+
+### JMP
+
+**Not yet tested with JMP** (plans/archive/JMP-Chat.md J3; its live checks are J0): the adapter (`crates/moqui-channels/src/jmp.rs`,
+adapter name `sms-jmp`, network SMS) is a [JMP](https://jmp.chat) personal number, one a bridge, whose texts are XMPP
+messages between the number's address on this server (`+15551234567@<xmpp-server@domain>`) and the outside numbers'
+at JMP's gateway (`+15557654321@cheogram.com`), over the server's XMPP federation ([XMPP, Federation](XMPP.md#federation)).
+No webhook, no provider key: the federation stream authenticates the gateway's domain. Its calls come by the number's
+SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the gateway with no SIP account
+([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)), into the same pair room.
+
+1. **On this server**: XMPP on with its domain, and federation on (`xmpp-server@s2s-enabled`, its port 5269 open and
+   the domain's `_xmpp-server._tcp` record); System, Readiness warns of a JMP number while federation is off. The
+   number is a `PhoneNumber` routed to its person (`PnrUser`).
+2. **The bridge**: the person connects it in Settings, Chat, JMP (`JmpServices.connect#MyJmp`, unless
+   `chat@jmp-self-service` is `false`), or an administrator makes it: network SMS, adapter `sms-jmp`, `ownerUserId` the
+   person, configuration `number` (E.164, the bridge's one number), `gateway` (`cheogram.com` by default) and the common
+   limits above; then the number's "Texts through" names it.
+3. **At JMP**: text JMP's bot (the gateway itself, which the bot room here reaches once a first message comes, or from
+   any XMPP app) `change jabber id`, and give it the number's address shown in Settings, Chat.
+
+- **A person's own number** (D-J6): JMP takes no automated texts, so a JMP number is never the system's text sender
+  (`update#VoicePolicy`, `store#PhoneNumber`, `store#Bridge` refuse `jmpNoAutomation`) and carries no rooms' text members
+  ([Text members of a room](#text-members-of-a-room); `store#PhoneNumber` and `check#SmsSend` refuse it, and the add
+  dialog leaves it out).
+- **In.** The host's federation router hands a message to the number's address to `SmsServices.receive#JmpStanza`,
+  which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
+  the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a
+  body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers, and an
+  error answering a sent text (`type='error'`, its id the delivery's) fails the delivery with its condition. A
+  message from the gateway itself is JMP's bot's, kept in the number's bot room (its owner's private room, mapped
+  `bot`), whose messages go back to the gateway: commands by hand until J7.
+- **Out.** After `check#SmsSend` (grants, limits, opt-out), a `chat` message from the number's address asking for a
+  receipt, then each file as its own message with its link (the XMPP upload URL a file of a federated chat has). The
+  delivery's id is the first message's id; a lost stream answers nothing back, so a send is accepted once queued.
+  Federation off is not connected, and the texts wait.
+- **The account's commands** (J7; moqui-xmpp `commands.rs`, moqui-channels `jmp_commands.rs`, Settings, Chat, JMP,
+  Account): `JmpServices.list#Commands` and `run#Command` ask the gateway over federation from the number's address,
+  for the bridge's owner (or a ChatBridgeAdmin); a SIP account in a completed command's result becomes the number's
+  JMP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)). A number whose JID is on another server asks on its account's
+  session, on the node holding it (`notConnected` while none is signed in).
+- **With the JID on another server** (adapter `sms-jmp-client`, J6; `crates/moqui-channels/src/jmp_client.rs` on
+  moqui-xmpp's client): a person who keeps the JID JMP knows on another XMPP server (and its apps there) gives the
+  bridge that account, configuration `jid`, `password` (an app password where the server has one), `number`, `gateway`,
+  and optionally `host`, `port` and `directTls` (else the domain's `_xmpps-client._tcp` and `_xmpp-client._tcp` records)
+  and `caPem`. The person does it in Settings, Chat, JMP, "My JID is on another server" (`JmpServices.connect#MyJmpElsewhere`,
+  refused as `connect#MyJmp` and `badJid`, `badHost`, `passwordRequired`): the password is kept only in the bridge's
+  encrypted configuration, never shown again, and forgotten on disconnect. The node holding the bridge's lease (`EdgeSenderLock` `jmp-client:<bridge>`, at most
+  `chat@jmp-client-node-max` a node) signs in as an app does (TLS, SCRAM-SHA-256-PLUS, SCRAM-SHA-256, SCRAM-SHA-1 or
+  PLAIN over TLS; presence at a negative priority, so the person's own apps come first), with message carbons; the
+  gateway's messages, and copies of them the person's other apps were sent, are taken as above. A text the person
+  sent from their own phone or another app (a `sent` carbon) is stored in its pair room as theirs and not sent again
+  (`ingest#Event` `ownerEcho`, honoured only from the adapter on a bridge with an owner). The account's archive
+  (XEP-0313) fills a gap after the last archive id taken, kept on the bot room's mapping (`syncCursor`), so it holds
+  across a restart. Files go out through the account's HTTP upload service (XEP-0363), as this server's own file
+  addresses need not be public. A send on another node waits until the holder's session takes it. At `trace` on
+  `moqui_channels::jmp_client` every stanza in and out is logged, a form's private fields left out: a capture for
+  checking against JMP, kept in the local log. Its calls are Jingle calls on the same session, to and from the SIP
+  engine of the node holding it ([SIP, Calls by Jingle](SIP.md#calls-by-jingle-jmp-not-yet-verified)). No server
+  federation is needed for this adapter.
+- **No group texts yet**: how JMP sends one (XEP-0033 addresses) is J0's to check, so the bridge's `groupMax` is 0 and a
+  group text that comes in goes to its sender's pair room ([Group texts](#group-texts)).
+- **Tests**: `crates/moqui-channels/src/jmp_tests.rs`, against a recording federation link and hand-written stanzas
+  (J0 replaces them with captured ones): a text each way and its receipt, a file each way, a group text, a stanza not
+  from the gateway refused, the bot room both ways, a text and a call in one pair room, a refused text failing its
+  delivery and the owner's own text stored as theirs; `jmp_client_tests.rs` (the client's stream: carbons, the archive
+  and its pages, the trace's redaction); `framework/test/SmsJmp.spec.js`: the `jmpNoAutomation` refusals, the
+  self-service connect and disconnect, and the connect at a JID elsewhere, each with its positive case.
 
 ## Tests
 

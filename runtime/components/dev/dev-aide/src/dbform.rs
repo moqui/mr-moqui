@@ -232,8 +232,9 @@ fn conversion(context: &Context, form_id: &str) -> Result<Conversion, LibError> 
         .ok_or_else(|| LibError::new(format!("{screen} has no form {form_name}")))?;
     let kind = if base.list { "form-list" } else { "form-single" };
     let after = screen.strip_prefix("component://").unwrap_or(screen);
-    let target = crate::site::site_path(context, &format!("screen-extend/{after}"))
-        .ok_or_else(|| LibError::new("there is no site component to write the extension in: Home creates one"))?;
+    let target = crate::site::site_path(context, &format!("screen-extend/{after}")).ok_or_else(|| {
+        LibError::new("there is no site component to write the extension in: Repositories creates one")
+    })?;
     let root = context.root(&target.root_id)?;
     let resolved = context.resolve(root, &target.path)?;
     let (current, base_hash) = match std::fs::read(&resolved.path) {

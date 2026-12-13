@@ -120,6 +120,10 @@ fn a_browser_spec_drives_the_gallery_and_its_problems_fail_a_feature() {
     ] {
         assert!(std::fs::read(out.join(name)).unwrap().starts_with(magic), "{name}");
     }
+    // the full-page shot is the 1024 px window wide, its scrollbar's width not cut from the right (the PNG's IHDR width)
+    let full = std::fs::read(out.join("gallery-full.png")).unwrap();
+    let width = u32::from_be_bytes([full[16], full[17], full[18], full[19]]);
+    assert_eq!(width, 1024, "the full-page screenshot's width");
     // the browser and its profile are gone after the spec
     let profiles: Vec<_> = std::fs::read_dir(std::env::temp_dir())
         .unwrap()

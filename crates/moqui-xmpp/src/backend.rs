@@ -95,9 +95,23 @@ pub mod services {
     pub const ATTACHMENT_URLS: &str = "org.moqui.chat.XmppServices.get#AttachmentUrls";
     pub const ICE_SERVERS: &str = "org.moqui.chat.XmppServices.get#IceServers";
 
+    /// Federation's (plans/archive/JMP-Chat.md J2c): a user's conversation with a remote JID, the roster's outside JIDs and
+    /// their subscriptions, and a stanza from another server to a user (the host's router, as internal work).
+    pub const REMOTE_ROOM: &str = "org.moqui.chat.XmppServices.get#RemoteRoom";
+    pub const STORE_ROSTER_ITEM: &str = "org.moqui.chat.XmppServices.store#RosterItem";
+    pub const REMOVE_ROSTER_ITEM: &str = "org.moqui.chat.XmppServices.remove#RosterItem";
+    pub const ROSTER_SUBSCRIPTION: &str = "org.moqui.chat.XmppServices.note#RosterSubscription";
+    pub const RECEIVE_REMOTE: &str = "org.moqui.chat.XmppServices.receive#RemoteStanza";
+    pub const FEDERATION_BRIDGE: &str = "org.moqui.chat.XmppServices.ensure#FederationBridge";
+    /// A JMP number's stanza from its gateway (plans/archive/JMP-Chat.md J3): the `sms-jmp` bridge of the number takes it
+    pub const RECEIVE_JMP: &str = "org.moqui.call.SmsServices.receive#JmpStanza";
+
     /// A user location (XEP-0080) publish as a report of the user's location shares with XMPP contacts
     /// (plans/archive/Location-Sharing.md §3.6).
     pub const LOCATION_REPORT: &str = "org.moqui.maps.LocationServices.report#XmppPosition";
+    /// The last stored position of each share a session's user is an XMPP contact of, sent when the session first asks
+    /// for user location notifications.
+    pub const LOCATION_LAST: &str = "org.moqui.maps.LocationServices.get#XmppLastPositions";
 
     pub const SEND: &str = "org.moqui.chat.ChatServices.send#Message";
     pub const EDIT: &str = "org.moqui.chat.ChatServices.edit#Message";

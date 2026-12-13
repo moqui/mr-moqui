@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Data Statements" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Technical Design › Data Statement (plans/Dev-HEMP.md §7.3): a component's data concepts and their
+        statements, by story flow as they are written and by data concept as they are mapped, with Add to data model,
+        which makes the entity, field or extension and writes the statement's implements link with its tag.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Links.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml"/>
+    <link type="code" file="src/hemp/statements.rs"/>
+    <link type="code" file="src/hemp/built.rs"/>
+    <section id="srgma" title="Head">
+        <element id="epism" kind="button" label="New data concept">
+            <interaction>the concept's title, its file name and description recorded, and Create clicked</interaction>
+            <response>data-statement/(Concept).xml made, and the concept shown</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#NewConcept"/>
+            <link type="designs" ref="story/TechnicalDesign#apiie"/>
+        </element>
+    </section>
+    <section id="se4k4" title="By story flow">
+        <element id="e06es" kind="table" label="Activities and their statements">
+            <shows>every activity of the component's stories in the order they tell it, from the summary story through the
+                detailed ones, with the data statements written for it</shows>
+            <interaction>Add a statement on an activity's row: its data concept picked and its text written</interaction>
+            <response>the statement added to the concept, with a designs link to the activity</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#FlowRows"/>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
+            <link type="designs" ref="story/TechnicalDesign#at4is"/>
+            <link type="designs" ref="story/TechnicalDesign#agw6l"/>
+        </element>
+    </section>
+    <section id="sic9o" title="By data concept">
+        <element id="e6efs" kind="table" label="A concept's statements">
+            <shows>each statement's text, the activities it designs and what was made for it in the data model</shows>
+            <interaction>the text changed and Save clicked; Activities; Data model; Delete; and a new statement added below</interaction>
+            <response>the concept's file saved, given its hash as read, or a dialog, or the statement left as its tombstone</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#StatementRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements.xml#updateStatement:any"/>
+            <link type="designs" ref="story/TechnicalDesign#apiie"/>
+            <link type="designs" ref="story/TechnicalDesign#a5p2b"/>
+        </element>
+        <element id="ewl4b" kind="form" label="Activities of a statement">
+            <shows>the activities the statement comes from (designs)</shows>
+            <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
+            <response>the designs link written in the concept's file, or taken out</response>
+            <link type="designs" ref="story/TechnicalDesign#a2qj9"/>
+        </element>
+        <element id="eujqd" kind="form" label="Data model of a statement">
+            <shows>what was made for the statement (its implements links), each opened in the entity modeler</shows>
+            <interaction>Add to data model: an entity picked or named new, and a field; or what was built picked from the
+                artifact index; or Remove</interaction>
+            <response>the entity, field or extend-entity made in the component's entities file (an upstream entity
+                extended), the implements link and its tag written together, and the entity modeler opened on the
+                entity</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#AddDataModel"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/TechnicalDesign/DataStatements/Built.xml#addDataModel:any"/>
+            <link type="designs" ref="story/TechnicalDesign#asgsv"/>
+            <link type="designs" ref="story/TechnicalDesign#ao55s"/>
+        </element>
+    </section>
+</screen-outline>

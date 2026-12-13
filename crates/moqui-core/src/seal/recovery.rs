@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Shares (plans/Sealed-Secrets.md §3.3, §6 "What the root key wraps before S1"): a 32-byte key split k of n by
+//! Shares (plans/archive/Sealed-Secrets.md §3.3, §6 "What the root key wraps before S1"): a 32-byte key split k of n by
 //! `moqui_vault::shamir`, each share kept on the server only as SHA-256(salt ‖ index ‖ share), so a wrong share is
 //! refused when it is entered rather than after k of them give a wrong key. The recovery shares split the recovery key,
 //! which wraps the root key for every method but `dev`; the `shamir` method's shares split its own key the same way.

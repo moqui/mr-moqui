@@ -372,6 +372,11 @@ test("the outbox: at most 50 items of 64 KB, by room and thread, files that wait
     assert.equal(chat.outboxFor(items, "R1", null, now)[1].expired, true);
     assert.deepEqual([0, 408, 429, 500, 503].map(chat.classify), ["retry", "retry", "retry", "retry", "retry"]);
     assert.deepEqual([401, 403].map(chat.classify), ["hold", "hold"]);
+    // a 403 with the application's reason is a permission refusal: a sign-in does not change it (MD5-5)
+    assert.equal(chat.classify(403, { errors: "You may not post in this room" }), "fail");
+    assert.equal(chat.classify(403, {}), "hold");
+    assert.equal(chat.classify(403, { errors: "  " }), "hold", "an empty reason is none");
+    assert.equal(chat.classify(403, { errors: ["", " "] }), "hold");
     assert.deepEqual([400, 404, 200].map(chat.classify), ["fail", "fail", "fail"]);
     assert.deepEqual([1, 2, 3, 4, 9].map(chat.backoff), [2000, 5000, 15000, 60000, 60000]);
 });
@@ -471,6 +476,10 @@ test("an agent's room card: any member decides an approval, only the requester a
     assert.equal(forBob.askedBy, "Asked by Ann");
     assert.deepEqual(forBob.rows, [{ label: "Status", current: "Approved", proposed: "Held" }]);
     assert.ok(chat.assistCard(approval, "ann").canViewRun);
+    assert.equal(forBob.moderatorsDecide, "", "a chat agent's card is any member's to decide");
+    const outside = event({ assist: Object.assign({}, approval.assist, { moderatorsDecide: true }) });
+    assert.equal(chat.assistCard(outside, "bob").moderatorsDecide, "A moderator of the room decides this",
+        "a remote member's card says who decides it");
     const decided = event({ assist: Object.assign({}, approval.assist, { state: "executed", decidedBy: { userId: "bob", name: "Bob" } }) });
     const shown = chat.assistCard(decided, "ann");
     assert.ok(!shown.canDecide && !shown.pending);
@@ -845,8 +854,11 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     const host = window.moquiDesktop;
     const request = moqui.request;
     const asked = [];
+    const photosAsked = [];
     window.moquiDesktop = {
         contactNames: (numbers) => { asked.push(["phone", numbers]); return Promise.resolve({ "+15552224000": "Ann Phone" }); },
+        // a room of one number gets its contact's photo, only as data (plans/archive/Comms-Messaging2.md §4)
+        contactPhotos: (numbers) => { photosAsked.push(numbers); return Promise.resolve({ "+15552224000": "data:image/jpeg;base64,AAAA", "+15552225000": "https://example.com/x.jpg" }); },
         contactsSearch: (term) => Promise.resolve(term === "ann" ? [{ name: "Ann Phone", number: "+15552224000" }, { name: "No number" }] : [])
     };
     moqui.request = (url, opts) => {
@@ -856,6 +868,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
     try {
         chat.phoneNames = {};
         chat.contactNamesOf = {};
+        chat.contactPhotosOf = {};
         chat.serverNamesOf = {};
         const rooms = [
             { chatRoomId: "P1", roomTypeEnumId: "CrtExternal", roomName: "+15552224000", displayName: "+15552224000" },
@@ -868,6 +881,9 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
         assert.equal(rooms[1].displayName, "Ann Phone, Bo Server, +15552226000", "a group text; a number no one knows stays");
         assert.equal(rooms[2].displayName, "Bob", "not a phone room");
         assert.equal(rooms[3].displayName, "Team on Slack", "a bridged room named otherwise");
+        assert.deepEqual(photosAsked, [["+15552224000"]], "the photos of the rooms of one number");
+        assert.equal(rooms[0].phonePhoto, "data:image/jpeg;base64,AAAA");
+        assert.equal(rooms[1].phonePhoto, undefined, "a group text has none");
         assert.deepEqual(asked[0], ["phone", ["+15552224000", "+15552225000", "+15552226000"]]);
         assert.deepEqual(asked[1].slice(2), ["+15552224000,+15552225000,+15552226000"],
             "the server is asked for every number, so it cannot tell which the phone's contacts have");
@@ -888,6 +904,7 @@ test("a phone room is named by its numbers' names, the phone's contacts first; t
         moqui.request = request;
         chat.phoneNames = {};
         chat.contactNamesOf = {};
+        chat.contactPhotosOf = {};
         chat.serverNamesOf = {};
         chat.namedRooms = [];
     }
@@ -946,7 +963,7 @@ test("the app notifies a message by the room's level, not its own, not on do not
     const before = { me: chat.me, host: window.moquiDesktop };
     chat.me = "ann";
     window.moquiDesktop = { storageScope: "acct1", notify: (shown) => { calls.push(["notify", shown.tag]); return Promise.resolve(); },
-        notifyClear: (tag) => { calls.push(["clear", tag]); return Promise.resolve(); } };
+        notifyClear: (tag, upTo) => { calls.push(upTo === undefined ? ["clear", tag] : ["clear", tag, upTo]); return Promise.resolve(); } };
     try {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.notifyApp({ kind: "event", chatRoomId: "R7", event: event({ chatRoomId: "R7", senderName: "Bob", bodyText: "hi" }) });
@@ -961,6 +978,15 @@ test("the app notifies a message by the room's level, not its own, not on do not
         chat.notifyApp({ kind: "event", chatRoomId: "R8", event: event({ chatRoomId: "R8", bodyText: "hi" }) });
         // Mark all read: every room's notification of the account (chat-*), then the rooms this page showed
         assert.deepEqual(calls, [["notify", "chat-R7"], ["clear", "chat-*"], ["clear", "chat-R7"], ["notify", "chat-missed"]]);
+        // a room read here or on another device up to a message: the app hears how far, so a phone keeps a newer
+        // message's notification (and shows none at or below it again); marked unread: nothing is cleared
+        calls.length = 0;
+        const read = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 12 }), "ann", 1);
+        chat.notifyApp(read);
+        const unread = chat.reduce(freshState(), push("chatUser:ann", { kind: "read", chatRoomId: "R9", lastReadEventSeq: 8, markUnread: true }), "ann", 1);
+        assert.ok(unread.unread, "a mark unread says so");
+        chat.notifyApp(unread);
+        assert.deepEqual(calls, [["clear", "chat-R9", 12]]);
     } finally {
         try { localStorage.removeItem(chat.shownKey(window.moquiDesktop)); } catch (err) { /* no storage */ }
         chat.me = before.me;
@@ -994,7 +1020,7 @@ test("the E2EE label (Comms-Messaging §6.2): a lock only for end to end, the op
         assert.equal(text.banner, "Not end-to-end encrypted. Texts go through the phone network and the SMS provider.");
     }
     // a bridge, as get#Room gives it and as find#Rooms does: the network's name in the composer
-    const bridged = label({ roomTypeEnumId: "CrtPrivate", bridges: [{ network: "whatsapp", networkName: "WhatsApp", encryption: "BridgeDecrypted" }] });
+    const bridged = label({ roomTypeEnumId: "CrtPrivate", bridges: [{ network: "whatsapp", networkName: "WhatsApp", encryption: "Transport" }] });
     assert.deepEqual([bridged.state, bridged.lock, bridged.hint], ["bridged", false, "WhatsApp message"]);
     assert.equal(bridged.banner, "Not end-to-end encrypted on this server. The bridge reads messages to pass them on.");
     assert.equal(label({ roomTypeEnumId: "CrtPublic", bridgeNetworks: [{ network: "xmpp", networkName: "XMPP", encryption: "Transport" }] }).hint, "XMPP message");
@@ -1197,6 +1223,12 @@ test("an RCS room's label (§16.5): in transit only from the brand's verified ag
     const refused = chat.messageInfoLines(chat.messageInfo({ eventSeq: 5, sentDate: 1000, senderUserId: "ann", delivery: { state: "accepted", destinations: [
         { networkName: "RCS", state: "accepted", receipt: "delivered", path: "rcs", adapterName: "rcs-twilio", note: "richRefused" }] } }, [], { me: "ann" }), String);
     assert.deepEqual(refused.filter((line) => line.key === "deliveryNote").map((line) => line.text), ["The provider refused the card; its text went instead."]);
+    // an RCS only message (plans/archive/Comms-Messaging2.md §1) says so, and its failure says why to a reader who sees no error
+    const only = chat.messageInfoLines(chat.messageInfo({ eventSeq: 6, sentDate: 1000, senderUserId: "ann", delivery: { state: "failed", destinations: [
+        { networkName: "RCS", state: "failed", reasonCode: "rcsOnlyFailed", path: "rcs", adapterName: "rcs-sinch", note: "rcsOnly" }] } }, [], { me: "ann" }), String);
+    assert.deepEqual(only.filter((line) => line.key === "deliveryNote").map((line) => line.label), ["RCS only"]);
+    assert.equal(only.find((line) => line.key === "delivered").text,
+        "Not delivered: RCS did not reach the phone, and the message was RCS only, so it did not go as SMS");
 });
 
 test("a rich message's text form (§18.3 phase 13) is the server's (ChatRich.js): words, each card, links and calls, then the replies", () => {
@@ -1327,7 +1359,7 @@ const personState = () => ({
     roomPersonMap: { S1: "p:9", D1: "a:user:bob", S2: "a:user:bob", S3: "a:tel:+15550004" },
 });
 
-test("a person's ways: the server's order, the best first, each with its network and label; a blocked or opted-out way not usable", () => {
+test("a person's ways: the server's order, the best first, each with its network and label; a blocked or opted-out way not usable", async () => {
     const ways = chat.waysOf(personState().personList[0], "S1", null);
     assert.deepEqual(ways.map((way) => way.network + ":" + way.kind), ["sms:room", "sms:text", "rcs:room", "mail:mail"]);
     assert.ok(ways[0].best && ways[0].current, "the room open now");
@@ -1342,6 +1374,40 @@ test("a person's ways: the server's order, the best first, each with its network
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, true).lock, true);
     assert.equal(chat.wayLabel({ kind: "direct", network: "moqui" }, null).lock, false);
     assert.equal(chat.wayLabel({ kind: "room", network: "groupme" }).lock, false);
+    // the mesh (plans/archive/Chat-Mesh.md §4.13): the direct room, current there only once their radio follows it; a radio's name
+    // and fingerprint where its user allows them, else only "Their radio"; XMPP and the mesh are not end to end
+    const mesh = chat.waysOf({ ways: [{ kind: "room", network: "moqui", chatRoomId: "D1", best: true },
+        { kind: "mesh", network: "mesh", chatRoomId: "D2", followed: true, radioName: "Ann's radio", fingerprint: "a1b2 c3d4 e5f6 0000" },
+        { kind: "room", network: "xmpp", chatRoomId: "X1" }] }, "D1", null);
+    assert.deepEqual(mesh.map((way) => way.current), [true, false, false]);
+    assert.equal(mesh[1].detail, "Ann's radio a1b2 c3d4 e5f6 0000");
+    assert.equal(mesh[1].usable, true);
+    assert.equal(mesh[1].label.lock, false);
+    assert.equal(mesh[2].name, "XMPP");
+    assert.equal(mesh[2].label.lock, false);
+    // not followed: shown with its reason; choosing a mesh way asks the server again (meshWay), which opens the room or
+    // says why not (how they can follow it), and never makes a follow
+    const hidden = chat.waysOf({ ways: [{ kind: "mesh", network: "mesh", chatRoomId: "D1", followed: true },
+        { kind: "mesh", network: "mesh", chatRoomId: "D2", followed: false, reasonCode: "notFollowed" }] }, "D1", null);
+    assert.equal(hidden[0].current, true);
+    assert.equal(hidden[0].detail, "Their radio");
+    assert.equal(hidden[1].current, false);
+    assert.equal(hidden[1].reason, "Not followed on their radio");
+    assert.equal(hidden[1].usable, true, "chosen, it explains");
+    const posted = [];
+    const said = [];
+    const notify = moqui.notifyMessages;
+    moqui.notifyMessages = (list) => said.push(...list);
+    const refused = await chat.openWay(hidden[1], (name, params) => { posted.push(name + ":" + params.chatRoomId); return Promise.resolve({ reasonCode: "notFollowed" }); })
+        .then(() => null, (err) => err);
+    const quiet = await chat.openWay(hidden[0], () => Promise.resolve({ reasonCode: "quiet" })).then(() => null, (err) => err);
+    moqui.notifyMessages = notify;
+    assert.equal(refused.refused, "notFollowed");
+    assert.deepEqual(posted, ["meshWay:D2"]);
+    assert.match(said[0].message, /does not follow this chat/);
+    assert.equal(quiet.refused, "quiet");
+    assert.match(said[1].message, /quiet/);
+    assert.deepEqual(await chat.openWay(hidden[0], () => Promise.resolve({ chatRoomId: "D1", followed: true })), { chatRoomId: "D1", encrypted: false });
 });
 
 test("a person's name over a room's: mine and a user's name where they apply, the app's contact only where the phone has none", () => {
@@ -1563,6 +1629,7 @@ test("the times offered follow the user's zone, not the device's: tomorrow and M
         assert.equal(later[3].at, Date.UTC(2026, 10, 22, 19, 0), "Monday 08:00 in Auckland");
         assert.equal(chat.whenChoices("remind", now)[2].at, Date.UTC(2026, 10, 20, 20, 0), "tomorrow at 9:00 there");
         assert.equal(chat.wallTime("2026-11-21T08:30"), Date.UTC(2026, 10, 20, 19, 30), "a picked time is read in the user's zone");
+        assert.equal(chat.wallTime("2026-11-21 08:30"), Date.UTC(2026, 10, 20, 19, 30), "m-date-time's text is read the same");
         assert.ok(Number.isNaN(chat.wallTime("tomorrow")));
     } finally {
         moqui.l10n.setTimeZone(null);
@@ -1606,6 +1673,45 @@ test("a draft sealed under this device's store key opens again here only, and a 
         assert.ok(other, "another device's key does not open it");
     } finally {
         localStorage.removeItem(pointer);
+        moqui.webrootVue = was.vue;
+        globalThis.fetch = was.fetch;
+    }
+});
+
+test("a browser with a device listens for its wakes before the store opens, and a to-device wake opens it; with no device, none is made", async () => {
+    // a fresh copy of the module, loaded while the page has a user, a notification client and this browser's device pointer
+    // (the desktop shell loads the crypto module on demand: a request to verify came while no store was open and was lost)
+    const was = { vue: moqui.webrootVue, crypto: moqui.crypto, fetch: globalThis.fetch };
+    const pointer = moqui.scopedKey("moqui.crypto.device.waker");
+    const heard = {};
+    moqui.webrootVue = { userId: "waker", notificationClient: { registerListener: (topic, fn) => { heard[topic] = fn; return () => null; } } };
+    localStorage.setItem(pointer, JSON.stringify({ deviceId: "WD1", user_id: "@waker:example" }));
+    globalThis.fetch = () => Promise.reject(new Error("no server here"));
+    try {
+        await new Promise((ok, fail) => {
+            const script = document.createElement("script");
+            script.src = "/js/WebrootCrypto.js?wake";
+            script.onload = ok;
+            script.onerror = fail;
+            document.head.appendChild(script);
+        });
+        const fresh = moqui.crypto;
+        assert.ok(fresh !== was.crypto);
+        assert.deepEqual(Object.keys(heard), ["chatUser:waker"], "it listens before any store opens");
+        const wake = heard["chatUser:waker"];
+        wake({ message: JSON.stringify({ kind: "devices", action: "added" }) });
+        assert.equal(fresh.state.status, "idle", "only a to-device message opens the store");
+        localStorage.removeItem(pointer);
+        wake({ message: JSON.stringify({ kind: "toDevice" }) });
+        assert.equal(fresh.state.status, "idle", "a browser with no device of its own makes none");
+        localStorage.setItem(pointer, JSON.stringify({ deviceId: "WD1", user_id: "@waker:example" }));
+        wake({ message: JSON.stringify({ kind: "toDevice" }) });
+        assert.equal(fresh.state.status, "loading", "a to-device wake opens this browser's device");
+        await fresh.ensureDevice().catch(() => null);
+    } finally {
+        if (moqui.crypto !== was.crypto) await moqui.crypto.close().catch(() => null);
+        localStorage.removeItem(pointer);
+        moqui.crypto = was.crypto;
         moqui.webrootVue = was.vue;
         globalThis.fetch = was.fetch;
     }
@@ -2040,4 +2146,184 @@ test("the whole app's screen security applies at once both ways, as this account
         globalThis.moquiDesktop = was.desktop;
         moqui.storageScope = was.scope;
     }
+});
+
+test("the phone's SIM texts (plans/archive/Comms-Messaging2.md §2): their label and network, a synced room's waiting line and texts, and the threads listed only from a phone that has them, but for those a synced room shows", async () => {
+    const sim = chat.sim;
+    // the label: SMS and MMS through the carrier, never end to end; a thread on the phone stays there
+    const synced = chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", bridges: [{ network: "sim", networkName: "SIM texts", encryption: "NoneByNetwork", outbound: true }] });
+    assert.equal(synced.state, "sim");
+    assert.equal(synced.lock, false);
+    assert.ok(/not end-to-end encrypted/i.test(synced.banner) && synced.banner.includes("SMS and MMS") && synced.banner.includes("keeps a copy"));
+    assert.equal(synced.hint, "Text from your phone's SIM");
+    assert.ok(chat.e2eeLabel({ roomTypeEnumId: "CrtExternal", simThreadId: "7" }).banner.includes("stay on this phone"));
+    assert.equal(chat.wayLabel({ kind: "room", network: "sim" }).state, "sim");
+    assert.equal(chat.networkName("sim"), "SIM");
+    assert.equal(chat.NETWORK_ICONS.sim, "sym_o_sim_card");
+    assert.equal(chat.roomIcon({ roomTypeEnumId: "CrtExternal", bridgeNetworks: [{ network: "sim" }] }), "sym_o_sim_card");
+    assert.equal(chat.roomIcon({ roomTypeEnumId: "CrtExternal", bridgeNetworks: [{ network: "sms" }] }), "sym_o_sms");
+    // a synced room's line: nothing while connected; waiting with when its phone was last seen; signed out
+    const seen = new Date(2026, 11, 2, 10, 42).getTime();
+    assert.equal(sim.line([{ network: "sim", connected: true, statusId: "CbsConnected" }]), null);
+    const waiting = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: seen, signedOut: false } }]);
+    assert.equal(waiting.text, "Waiting for your phone");
+    assert.ok(waiting.full.startsWith("Waiting for your phone · last seen ") && waiting.full.includes(chat.timeText(seen)));
+    const out = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: null, signedOut: true } }]);
+    assert.equal(out.full, "Your phone is signed out of this account");
+    assert.equal(sim.line([{ network: "sim", connected: false, statusId: "CbsDisabled" }]), null, "a sync turned off waits for nothing");
+    // a phone with no push service checks every 15 minutes: said while connected, and after the wait
+    const unpushed = sim.line([{ network: "sim", connected: true, statusId: "CbsConnected", phone: { lastSeenDate: seen, pushService: false } }]);
+    assert.deepEqual([unpushed.full, unpushed.waiting], ["Your phone checks every 15 minutes", false]);
+    const slow = sim.line([{ network: "sim", connected: false, statusId: "CbsNotConnected", phone: { lastSeenDate: null, signedOut: false, pushService: false } }]);
+    assert.deepEqual([slow.full, slow.waiting], ["Waiting for your phone · Your phone checks every 15 minutes", true]);
+    assert.equal(waiting.waiting, true);
+    // its texts: waiting, signed out, not sent in time, not sent; another network's say nothing here
+    const to = (fields) => Object.assign({ adapterName: "sim", networkName: "SIM texts" }, fields);
+    assert.equal(sim.deliveryText(to({ state: "pending" }), false), "Waiting for your phone");
+    assert.equal(sim.deliveryText(to({ state: "pending" }), true), "Your phone is signed out of this account");
+    assert.equal(sim.deliveryText(to({ state: "failed", reasonCode: "phoneUnreachable" })), "Your phone did not send it");
+    assert.equal(sim.deliveryText(to({ state: "failed", reasonCode: "simFailed" })), "Your phone could not send it");
+    assert.equal(sim.deliveryText(to({ state: "accepted" })), null);
+    assert.equal(sim.deliveryText({ adapterName: "sms", state: "pending" }), null);
+    // the threads: none without the host, none from a build without SIM texts or a phone that is not the texting app
+    const host = window.moquiDesktop;
+    const threads = [
+        { threadId: "11", key: "+15553331001", numbers: ["+15553331001"], snippet: "See you", date: 3000, unreadCount: 2, subId: 1 },
+        { threadId: "12", key: "x:amazon", numbers: ["x:amazon"], snippet: "Your order", date: 2000 },
+        { threadId: "13", key: "g:0123456789abcdef0123456789abcdef", numbers: ["+15553331003", "+15553331002"], snippet: "Hi all", date: 1000, outgoing: true },
+        { threadId: "14", key: "+15553331004", numbers: ["+15553331004"], snippet: "Synced", date: 4000 }
+    ];
+    const asked = [];
+    try {
+        window.moquiDesktop = undefined;
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ unavailable: true }), threads: () => Promise.resolve({ unavailable: true }) } };
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        // the app's stubs: the state built and held, the threads not yet
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ sms: { built: true, held: true } }), threads: () => Promise.resolve({ unavailable: true }) } };
+        assert.deepEqual(await sim.loadRooms([], "ann"), []);
+        window.moquiDesktop = { sim: { state: () => Promise.resolve({ sms: { built: true, held: false } }), threads: () => Promise.resolve({ threads }) } };
+        assert.deepEqual(await sim.loadRooms([], "ann"), [], "not the default texting app");
+        window.moquiDesktop = { sim: {
+            state: () => Promise.resolve({ sms: { built: true, held: true, syncAccount: null, lost: false }, dialer: { built: true, held: false } }),
+            threads: (args) => { asked.push(["threads", args]); return Promise.resolve({ threads }); },
+            send: (args) => { asked.push(["send", args]); return Promise.resolve({ id: "s:99:5000" }); }
+        } };
+        // a synced room of thread 14's number (a CrtExternal room whose bridge is the SIM) leaves that thread out
+        const server = [{ chatRoomId: "S1", roomTypeEnumId: "CrtExternal", roomName: "+15553331004", bridgeNetworks: [{ network: "sim" }] },
+            { chatRoomId: "S2", roomTypeEnumId: "CrtExternal", roomName: "+15553331001", bridgeNetworks: [{ network: "sms" }] }];
+        const rows = await sim.loadRooms(server, "ann");
+        assert.deepEqual(rows.map((room) => room.chatRoomId), ["sim:11", "sim:12", "sim:13"], "by their last message; an SMS room of the same number stays a row of its own");
+        assert.deepEqual(rows.map((room) => room.roomName), ["+15553331001", "amazon", "+15553331002, +15553331003"], "named as a synced room would be");
+        assert.equal(rows[0].unreadCount, 2);
+        assert.equal(rows[0].roomTypeEnumId, "CrtExternal");
+        assert.ok(sim.isRoomId(rows[0].chatRoomId) && sim.isSimRoom(rows[0]) && !sim.isRoomId("R1"));
+        assert.equal(chat.e2eeLabel(rows[0]).state, "sim");
+        assert.equal(rows[2].lastMessage.senderUserId, "ann", "my own last text");
+        assert.equal(chat.roomSnippet(rows[2], "ann"), "You: Hi all");
+        assert.equal(sim.thread({ key: "+15553331001" }), null, "a thread with no id is none");
+        // a text goes on the thread's SIM, to its numbers
+        assert.deepEqual(await sim.send(rows[0], "  On my way "), { sent: true, id: "s:99:5000", threadId: null });
+        assert.deepEqual(asked.find((call) => call[0] === "send")[1], { threadId: "11", numbers: ["+15553331001"], text: "On my way", subId: 1 });
+        assert.deepEqual(await sim.send(rows[0], " "), { reasonCode: "empty" });
+        // pictures kept in the app's store go with it, as an MMS, on the SIM the composer picked
+        const files = [{ file: "f-1", name: "dog.jpg", contentType: "image/jpeg" }];
+        assert.deepEqual(await sim.send(rows[0], "", { files, subId: 2 }), { sent: true, id: "s:99:5000", threadId: null });
+        assert.deepEqual(asked.filter((call) => call[0] === "send")[1][1], { threadId: "11", numbers: ["+15553331001"], text: "", subId: 2, files });
+        // a picture shared into a compose: its preview from the app, a thumbnail only as data
+        window.moquiDesktop.sim.thread = (args) => Promise.resolve(args.shared ? { shared: [
+            { id: "0123456789abcdef0123456789abcdef", name: "cat.jpg", contentType: "image/jpeg", thumb: "data:image/jpeg;base64,AAAA" },
+            { id: "fedcba9876543210fedcba9876543210", name: "a.mp4", contentType: "video/mp4", thumb: "https://example.com/x.jpg" }] } : {});
+        assert.deepEqual((await sim.sharedPreviews(["0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210", "../x"])).map((one) => [one.name, one.thumb]),
+            [["cat.jpg", "data:image/jpeg;base64,AAAA"], ["a.mp4", null]]);
+        assert.deepEqual(await sim.sharedPreviews(["../x"]), []);
+        // a blocked number's thread: a row of Spam & blocked, not the rail
+        const split = sim.splitRooms(sim.threadRooms([{ threadId: "15", key: "+15553331005", numbers: ["+15553331005"], date: 500, blocked: true }].concat(threads), [], "ann"));
+        assert.deepEqual(split.spamRooms.map((room) => [room.chatRoomId, room.filtered]), [["sim:15", "blocked"]]);
+        assert.ok(!split.rooms.some((room) => room.chatRoomId === "sim:15") && split.rooms.length === 4);
+        // a person's card on the phone: their thread from this phone's SIM, or a new one; none with a synced SIM room
+        const person = { ways: [{ kind: "room", network: "sms", chatRoomId: "S2", number: "+15553331001" }] };
+        const ways = chat.waysOf(person, "S2", null);
+        const simWay = ways.find((way) => way.kind === "sim");
+        assert.deepEqual([simWay.network, simWay.number, simWay.simThreadId, simWay.usable], ["sim", "+15553331001", "11", true]);
+        assert.ok(simWay.detail.includes("Text from this phone's SIM"));
+        assert.deepEqual(await chat.openWay(simWay, () => Promise.reject(new Error("no post"))), { simTo: "+15553331001", encrypted: false });
+        assert.equal(chat.waysOf({ ways: [{ kind: "text", network: "sms", number: "+15553331009" }] }, null, null).find((way) => way.kind === "sim").simThreadId, null);
+        assert.ok(!chat.waysOf({ ways: person.ways.concat([{ kind: "room", network: "sim", chatRoomId: "S1", number: "+15553331001" }]) }, null, null).some((way) => way.kind === "sim"));
+        // a message names its SIM; a picture message not fetched says so
+        assert.equal(sim.message({ id: "m:3", subId: 2, status: "downloadFailed" }).subId, 2);
+        assert.equal(sim.statusText({ status: "downloadFailed" }), "Did not download");
+        assert.equal(sim.statusText({ status: "notDownloaded" }), "Not downloaded");
+        // a message: a picture only as data, never an address
+        const message = sim.message({ id: 5, date: 10, text: "Look", outgoing: false, files: [{ contentType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" },
+            { contentType: "image/png", dataUrl: "https://example.com/x.png" }] });
+        assert.deepEqual(message.files.map((file) => file.dataUrl), ["data:image/jpeg;base64,AAAA", null]);
+        assert.equal(message.status, "received");
+        // a compose from the phone (Chat?simTo=): the synced room of its number, the thread on the phone of a group's, else a new thread
+        const all = server.concat(rows);
+        assert.equal(sim.roomFor(all, ["+15553331004"]).chatRoomId, "S1");
+        assert.equal(sim.roomFor(all, [" +15553331003", "+15553331002"]).chatRoomId, "sim:13");
+        assert.equal(sim.roomFor(all, ["+15553331009"]), null);
+        const fresh = sim.newRoom(["+15553331009"]);
+        assert.deepEqual([fresh.chatRoomId, fresh.simThreadId, fresh.simNew, fresh.simNumbers], ["sim:new", null, true, ["+15553331009"]]);
+        assert.ok(chat.e2eeLabel(fresh).banner.includes("stay on this phone"));
+        // the app's words: a thread's change reads the threads again; a word nothing knows is left
+        const heard = [];
+        const off = chat.on("simChanged", (json) => heard.push(json));
+        const call = [];
+        const stop = moqui.sim.on("simCall", (json) => call.push(json));
+        moqui.sim.told("thread", { threadId: "11" });
+        moqui.sim.told("threads", {});
+        moqui.sim.told("simCall", { state: "active" });
+        moqui.sim.told("other", {});
+        off();
+        stop();
+        assert.deepEqual(heard, [{ threadId: "11" }, {}]);
+        assert.deepEqual(call, [{ state: "active" }]);
+    } finally {
+        window.moquiDesktop = host;
+        sim.shownThreads = null;
+    }
+    // off the phone (no threads shown): a person's card has no SIM way
+    assert.ok(!chat.waysOf({ ways: [{ kind: "text", network: "sms", number: "+15553331009" }] }, null, null).some((way) => way.kind === "sim"));
+});
+
+test("a voice note's WebM gets its duration in the Segment Info, added or written over, its sizes made larger", () => {
+    const header = [0x1a, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 0x01];
+    const info = (extra) => {
+        // TimecodeScale 1 ms, MuxingApp "Ch", and what the test adds
+        const data = [0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x4d, 0x80, 0x82, 0x43, 0x68].concat(extra || []);
+        return [0x15, 0x49, 0xa9, 0x66, 0x80 | data.length].concat(data);
+    };
+    const cluster = [0x1f, 0x43, 0xb6, 0x75, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xe7, 0x81, 0x00];
+    const unknownSegment = [0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    const durationOf = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset + at, 8).getFloat64(0);
+
+    // MediaRecorder's: a Segment of unknown size, an Info with no Duration
+    const recorded = new Uint8Array(header.concat(unknownSegment, info(), cluster));
+    const fixed = chat.webmWithDuration(recorded, 2500);
+    assert.equal(fixed.length, recorded.length + 11);
+    const infoAt = header.length + unknownSegment.length;
+    assert.equal(fixed[infoAt + 4], 0x80 | (12 + 11), "the Info's size has the Duration");
+    const durationAt = infoAt + 5 + 12;
+    assert.deepEqual(Array.from(fixed.subarray(durationAt, durationAt + 3)), [0x44, 0x89, 0x88]);
+    assert.equal(durationOf(fixed, durationAt + 3), 2500);
+    assert.deepEqual(Array.from(fixed.subarray(durationAt + 11)), cluster, "the clusters as they were");
+
+    // a Segment of known size grows with it
+    const knownData = info().concat([0xec, 0x81, 0x00]);
+    const known = new Uint8Array(header.concat([0x18, 0x53, 0x80, 0x67, 0x40, knownData.length], knownData));
+    const grown = chat.webmWithDuration(known, 1000);
+    assert.equal(grown[header.length + 5], knownData.length + 11);
+    assert.equal(durationOf(grown, header.length + 6 + 5 + 12 + 3), 1000);
+
+    // a Duration already there is written over in place
+    const had = new Uint8Array(header.concat(unknownSegment, info([0x44, 0x89, 0x88, 0, 0, 0, 0, 0, 0, 0, 0]), cluster));
+    const over = chat.webmWithDuration(had, 750);
+    assert.equal(over.length, had.length);
+    assert.equal(durationOf(over, infoAt + 5 + 12 + 3), 750);
+
+    // not a WebM: as it was
+    const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2]);
+    assert.equal(chat.webmWithDuration(ogg, 1000), ogg);
 });

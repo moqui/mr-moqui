@@ -1,10 +1,10 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The terminal guided editors' server side (plans/archive/design-dev-aide.md D14; Entities/EditTui, Services/EditTui and
-// Screens/DesignTui): what each twin reads (the view service, its edit target and companions as staged in the user's
-// edit buffer, their outlines), and the steps of an edit (build the operations with GuidedOps.js, apply them on the
-// buffered text with apply#EditBufferOps), of Save (save#EditBuffer in kind order, its conflict kept for the page that
-// shows it) and of Discard. Nothing is written until Save.
+// The terminal guided editors' server side (plans/archive/design-dev-aide.md D14; TechnicalDesign/DataModel/EditTui,
+// Implementation/Services/EditTui and Implementation/Screens/DesignTui): what each twin reads (the view service, its
+// edit target and companions as staged in the user's edit buffer, their outlines), and the steps of an edit (build the
+// operations with GuidedOps.js, apply them on the buffered text with apply#EditBufferOps), of Save (save#EditBuffer in
+// kind order, its conflict kept for the page that shows it) and of Discard. Nothing is written until Save.
 
 const OPS = "component://dev-aide/service/org/moqui/devaide/GuidedOps.js"
 const BUFFER = "org.moqui.devaide.WorkspaceServices."
@@ -63,7 +63,7 @@ function open(target, files) {
 // Apply operations to one file of the buffer (its initial text when it is not there yet).
 function apply(target, file, ops, load) {
     if (!file) {
-        ec.message.addError(ec.l10n.localize("There is no file to make this edit in: create a site component on Home first"))
+        ec.message.addError(ec.l10n.localize("There is no file to make this edit in: create a site component in Repositories first"))
         return null
     }
     if (!ops || !ops.length) {
@@ -546,7 +546,7 @@ function screenIntent(screen, key, intent, values) {
                 "The screen's file does not read as XML: " + ((screen.baseFile && screen.baseFile.outlineError) || "not read")
         }
     if (!screen.edit)
-        return {refused: ec.l10n.localize("This screen is upstream and there is no site component to extend it in: create one on Home")}
+        return {refused: ec.l10n.localize("This screen is upstream and there is no site component to extend it in: create one in Repositories")}
     if (isExtendKey(key)) return extendIntent(screen, key, intent, values || {})
     const path = nodePath(key)
     const node = pure.outlineAt(base, path)

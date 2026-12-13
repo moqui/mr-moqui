@@ -81,7 +81,7 @@ fn month(props: &Value, state: &ComponentState) -> Date {
         .unwrap_or_default();
     format!("{text}-01")
         .parse::<Date>()
-        .unwrap_or_else(|_| jiff::Zoned::now().date().first_of_month())
+        .unwrap_or_else(|_| jiff::ZonedDateTime::now().date().first_of_month())
 }
 
 fn role_of_kind(kind: &str) -> Role {
@@ -135,7 +135,7 @@ impl Component for Calendar {
             )]);
             let lead = usize::try_from(shown.weekday().to_monday_zero_offset()).unwrap_or(0);
             let days = usize::try_from(shown.days_in_month()).unwrap_or(30);
-            let today = jiff::Zoned::now().date();
+            let today = jiff::ZonedDateTime::now().date();
             let mut line: Line = Vec::new();
             for cell in 0..lead + days {
                 if cell % 7 == 0 && !line.is_empty() {
@@ -218,7 +218,9 @@ impl Component for Calendar {
             Key::PageUp | Key::Char('[') => {
                 return to_month(state, shown.checked_add(jiff::Span::new().months(-1)).unwrap_or(shown));
             }
-            Key::Char('t') if press.is_plain() => return to_month(state, jiff::Zoned::now().date().first_of_month()),
+            Key::Char('t') if press.is_plain() => {
+                return to_month(state, jiff::ZonedDateTime::now().date().first_of_month())
+            }
             Key::Enter => {
                 let event = all.get(state.at)?;
                 if !event.open.is_empty() {

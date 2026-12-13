@@ -28,13 +28,15 @@ Server
   serve            [options]                                Start the server in the background, with no console log
   tui              [--path P] [--user U] [options]          The apps in this terminal, on this runtime
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
-  operator         status | unseal | listener ...           The operator socket: the sealed start and the listeners
+  operator         status | init | rekey | unseal | ...     The seal and the listeners: a running server's, or the files
   vault            --server URL --user U <command>          A vault client on this machine: your key, vaults and items
+  browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
 
 Data
   load             [name=value ...]                         Load data files into the configured database
   save-db          <cluster-dir> <dump-file> [--recipient]  pg_dump --format=custom of an embedded cluster
   load-save        <cluster-dir> <dump-file> [--identity]   pg_restore --format=custom into an embedded cluster
+  models           list|fetch|verify|remove|hardware        The built-in engine's models, and this machine's hardware
 
 Check
   lint             [file | --screens | --groovy <dir> ...]  Lint services, screens, or leftover Groovy
@@ -42,7 +44,7 @@ Check
   types            [--out dir]                              TypeScript declarations from the loaded definitions
   check-js-module  <file>                                    Initialize a component library in standalone QuickJS
   check            [paths] [--extensions] [--json]          Check Moqui XML files: schema, references, expressions
-  refs             <name> [--in|--out] [--kind k] [--json]  What uses an artifact, or what it uses
+  refs             <name> [--in|--out] [--kind k] [--hemp] [--json]  What uses an artifact, or what it uses
   autodoc          [--out dir] [--kinds k,...] [options]    Markdown docs of the artifacts, with diagrams
   lsp              [--server URL]                           A language server for editors and coding agents
   dev-cert         [--shared] [--replace] [--rotate]        Prepare the localhost development certificate
@@ -302,8 +304,9 @@ another machine also wants --ticket, a ticket of confirm#TerminalUser for a rece
 
 const CHECK: &str = "\
 moqui check [paths] [--extensions] [--json] [--server URL] [--project DIR | --java DIR]
+moqui check --hemp [paths] [--json] [--project DIR | --java DIR]
 moqui check --agreement
-    Check Moqui XML files: schema, references, expressions; or the contributor agreement.
+    Check Moqui XML files: schema, references, expressions; a HEMP set's links; or the contributor agreement.
 
 Checks each file (a directory: the XML files in it) against the framework's XSDs, the names it uses
 (entities, fields, services, service parameters, locations) against the loaded definitions, and its
@@ -326,6 +329,23 @@ directory on the server's machine, read there into memory on first use and kept 
 (no restart). A definition that does not resolve is logged and left out. A repository's ci.xml is checked
 against mr-git-ci.xsd as any other.
 
+--hemp checks the HEMP sets (hemp/) of the components the paths are in or hold; with no paths, every
+component with a hemp/ set and those of the files git shows as changed; a path that does not exist or
+is in no loaded component is an error. It reads every loaded component into memory and reports, besides
+each HEMP file's XML checks: hemp.broken (a link or tag to nothing or to an item removed, with \"moved
+to ...?\" when an artifact of the kind and short name is there; an actor actors.xml does not define; a
+detailed story that does not exist), hemp.unverifiable (into a component or package not loaded, once a
+file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
+target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
+target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
+has no tag naming the item; writable are the conf's dev-aide@site-component, every component with
+dev-aide@allow-upstream-edits, and with no site component every one but the framework's base set),
+hemp.unlinked (a tag
+naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
+actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
+In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too
+(not the tests).
+
 --agreement asks the repository's group server whether the next commit's author (git's user.email) has
 signed its contributor agreement (AUTHORS.md; /rest/s1/moqui/hosting/agreement): the server is
 MOQUI_GROUP_SERVER, else the origin of an https origin remote. The key MOQUI_GROUP_TOKEN is sent only to
@@ -341,17 +361,31 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
 ";
 
 const REFS: &str = "\
-moqui refs <name> [--in | --out] [--kind k] [--json] [--server URL] [--project DIR | --java DIR]
-    What uses an artifact, or what it uses.
+moqui refs <name> [--in | --out] [--kind k] [--type t] [--json] [--server URL] [--project DIR | --java DIR]
+moqui refs <name> --hemp [--toward requirements|implementation] [--limit n] [--json] [--server URL] [--project DIR]
+    What uses an artifact, or what it uses; with --hemp, its trace through the HEMP links.
 
 name is an artifact id (entity:moqui.example.Example, service:a.B.run#Thing, screen:component://...,
 form:component://...#Name), a full or short name (OrderHeader, place#Order), or a file. --in (the
 default) lists the references to it in every component's files; --out lists the references made
 inside its definition. For a screen or an entity, its transitions, forms and fields count as it.
 --kind keeps the references whose other side is of that kind (entity, field, service, screen,
-transition, form, anchor, seca, eeca, script, data ...). Each prints as path:line: how artifact;
+transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a reference type
+(entity-find, service-call, hemp-designs ...), or of every type a prefix ending in - starts (hemp-
+for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
+--hemp traces the name through the HEMP links and tags (plans/Dev-HEMP.md 3.5): from code to the
+designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
+story, a design) to the screens, forms, services and tagged files built for it, with file:line. The
+name is looked up exactly: an artifact id, a HEMP reference with its component
+(example:story/GroupManagerReviewsGroupTasks#a3wcn), or a file or component:// location, which starts
+from every artifact it defines; any other name prints candidates and fails. It goes toward
+implementation from a HEMP item or file and toward requirements from anything else; --toward says
+which. The trace prints grouped by step (requirements, stories and activities, designs,
+implementation, tagged files), then the removed items, the links through an earlier reference (was),
+and the broken and not verifiable links; --json prints the trace as one JSON object. It holds at most
+--limit artifacts (500; with --server at most 2000), and says when it was truncated.
 --project DIR reads another Moqui project, its layout told from marker paths (no walk of the tree):
 Java Moqui when DIR has framework/src/main/java or framework/src/main/groovy (or framework/build.gradle
 with .java or .groovy files under framework/src) beside runtime/; else MR Moqui when DIR has
@@ -366,6 +400,8 @@ directory on the server's machine, read there into memory on first use and kept 
   moqui refs moqui.example.Example
   moqui refs org.moqui.impl.UserServices.create#UserAccount --out
   moqui refs component://example/screen/Gallery/ExampleDetail.xml
+  moqui refs component://example/screen/Gallery/GroupTasksByMilestone.xml --hemp
+  moqui refs example:story/GroupManagerReviewsGroupTasks#a3wcn --hemp
   moqui refs --project ~/src/moqui 'update#mantle.order.OrderHeader'
   moqui refs --server https://localhost:8443 --project ~/src/moqui --out \
       ~/src/moqui/runtime/components/addon/my-site/screen/MySite/Order.xml
@@ -513,6 +549,11 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
   --min-pass F                    The pass@1 a live run needs, 0.75 by default; a replay needs
                                   every task to pass.
   --write-baseline                Write test/agent/baseline-<profile>.json from this run.
+  --reasoning level               Every agent at this reasoning level (none, low, medium, high, max)
+                                  over its own; the profile is <model>-<level> in reports.
+  --compare dir                   Compare the summaries of agent evaluation runs (each a
+                                  runtime/log/agent-eval/<run> directory; give it once for each):
+                                  each task's pass@1, tokens and cost by profile, by role. Runs nothing.
 
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
@@ -820,24 +861,54 @@ moqui conf env [--names] [text]
   moqui_conf__ssh_server__host=127.0.0.1 moqui_conf__ssh_server__port=2200 moqui
 ";
 
+const MODELS: &str = "\
+moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]
+    The models of the built-in engine (plans/archive/Machine-Learning.md §2.3, docs/ai/Built-In-Models.md): the catalog
+    models of the runtime's components (each component's ml/catalog.json) and the store at ml@models-location (models/
+    in the runtime by default), read from this runtime's conf with no server running. In builds with the ml feature
+    (Enterprise, Maximal and Debug).
+    list           Each catalog model: its mode, size, whether its files are here (present, partial, missing) and its
+                   licence; then the directories of the store no catalog lists
+    fetch <id>     Download a catalog model's files from its publisher at their pinned revision, showing its licence
+                   and attribution first and its progress as it goes; a stopped download resumes. Refused while
+                   ml@download is never (air-gapped: copy the files in)
+    verify [<id>]  Check each file of a model (of every model with files here) by size and SHA-256, and report what
+                   does not match; nothing is changed. --remove removes each file that does not match
+    remove <id>    Remove a model's directory from the store
+    hardware       The CPU, its SIMD features, memory, GPUs and what this binary was built with; --json as JSON
+
+  moqui models fetch qwen3-embedding-0.6b
+  moqui models verify
+  moqui_conf__ml__models_location=/data/models moqui models list
+";
+
 const OPERATOR: &str = "\
-moqui operator <command> [--socket PATH]
-    The client of a server's operator socket (plans/Sealed-Secrets.md §3.3, docs/Run-Deploy.md, Sealed
-    start). A server starts sealed: no listener opens until it is unsealed, and while sealed it answers only
-    here. The socket is /run/moqui-operator/moqui.sock (systemd/moqui-operator.socket, or moqui operator bind
-    in a container), else for a user other than root runtime/db/operator.sock, or --socket; no conf names it.
-    The server's own user runs only status; root and the socket's group run the rest. Passphrases and shares are read with echo off, or a line each from
-    standard input when it is not a terminal.
+moqui operator <command> [--socket PATH | --files]
+    The seal of a runtime and the listeners of its server (plans/archive/Sealed-Secrets.md §3.3,
+    docs/Run-Deploy.md, Sealed start). A server starts sealed: no listener opens until it is unsealed, and
+    while sealed it answers only on its operator socket. The socket is /run/moqui-operator/moqui.sock
+    (systemd/moqui-operator.socket, or moqui operator bind in a container), else for a user other than root
+    runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
+    the socket's group run the rest. With no server answering there, the command works on the files of the
+    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root and
+    export-seal; the others say they need the running server. --files asks for the files, and is refused
+    while a server answers. A write there is refused to a user other than the owner of runtime/db.
+    Passphrases and shares are read with echo off, or a line each from standard input when it is not a
+    terminal.
     status                   The state (sealed, unsealing, unsealed), the method and the recovery shares
     init [--method M]        Make the root key, seal.json and the recovery shares (printed once). M is tpm, kms,
                              transit, passphrase, shamir or dev (dev is refused on a production instance); default
-                             seal@method
+                             seal@method. Over the dev seal, the rekey off it (below)
     init --take-shares       Read, once, the recovery shares an automatic first start holds in memory
     unseal [--recovery]      Give the passphrase or one share; --recovery a recovery share, which opens any
                              method's seal; an automatic method unseals with nothing entered
     seal                     Drop every key from memory now and close the listeners
-    rekey --method M         Wrap the root key under another method (or new input), with the recovery
-                             shares; the root key and the recovery shares stay
+    rekey --method M [--recovery]
+                             Wrap the root key under another method (or new input), authorized by the current
+                             passphrase (a passphrase seal), else, or with --recovery, the recovery shares; the
+                             root key and the recovery shares stay. From the dev seal (a production server waits
+                             with one, and moqui load refuses it): a new root key, and the recovery shares made and
+                             shown once
     rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
                              switched in one rename, with the recovery shares. Refused on a member of a cluster with
                              other live members (each member's seal.json holds the same root key); --force rotates
@@ -875,7 +946,7 @@ moqui operator <command> [--socket PATH]
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
-    surface                  The role report (plans/Sealed-Secrets.md 3.9): the build's package, features and
+    surface                  The role report (plans/archive/Sealed-Secrets.md 3.9): the build's package, features and
                              what it leaves out, the listeners, the integrations, the key files on disk, the
                              secrets runtime/.env still sets (names only) and the accounts in privileged groups
     listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] [--access open|login|key]
@@ -896,6 +967,7 @@ moqui operator <command> [--socket PATH]
 
   moqui operator status
   moqui operator init --method tpm
+  moqui operator rekey --method passphrase
   moqui operator unseal
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
@@ -960,6 +1032,7 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "install" => Some("moqui install [--from DIR] [--with-data] [--force]\nInstall the binary and runtime under ~/.mr-moqui. Use moqui --installed to run it."),
         "embedded" => Some(EMBEDDED),
         "conf" => Some(CONF),
+        "models" => Some(MODELS),
         "operator" => Some(OPERATOR),
         "vault" => Some(VAULT),
         "test" => Some(TEST),
@@ -1032,6 +1105,7 @@ fn is_known_command(name: &str) -> bool {
             | "dev-cert"
             | "install"
             | "embedded"
+            | "models"
             | "test"
             | "test-client"
             | "test-load"
@@ -1256,6 +1330,9 @@ pub fn command_usage(command: &str) -> Error {
         "serve" => "moqui serve [options]",
         "test" => "moqui test [component ...] [options]",
         "test-client" => "moqui test-client [component | path ...] [options]",
+        "browser-worker" => {
+            "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR]"
+        }
         "test-load" => "moqui test-load [component | path] [--script Name] [options]",
         "ci-run" => "moqui ci-run [register | poll] [options]",
         "tui" => {
@@ -1264,12 +1341,13 @@ pub fn command_usage(command: &str) -> Error {
         "help" => "moqui help [command]",
         "version" => "moqui version",
         "conf" => "moqui conf env [--names] [text]",
+        "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
              | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
-             [--no-persist] [--socket PATH]"
+             [--no-persist] [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

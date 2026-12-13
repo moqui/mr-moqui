@@ -50,6 +50,9 @@ const COMMANDS: &[&str] = &[
     "outbox_retry",
     "outbox_discard",
     "outbox_unsent",
+    "outbox_mesh",
+    "client_mesh",
+    "client_lan",
     "draft_get",
     "draft_list",
     "draft_put",
@@ -63,6 +66,9 @@ const COMMANDS: &[&str] = &[
     "packages_delete",
     "packages_status",
     "packages_addresses",
+    "speech_transcribe",
+    "speech_speak",
+    "speech_models",
     "scheme_fetch",
     "client_show_shell",
     "open_in_shell",
@@ -73,6 +79,8 @@ const COMMANDS: &[&str] = &[
     "push_check_fix",
     "push_test",
     "open_external",
+    "share_text",
+    "open_link_settings",
     "call_state",
     "call_take_answer",
     "call_audio",
@@ -91,6 +99,10 @@ const COMMANDS: &[&str] = &[
     "call_dial_from",
     "contacts_search",
     "contact_names",
+    "contact_photos",
+    "contacts_sync_state",
+    "contacts_sync_enable",
+    "contacts_sync_disable",
     "location_allow",
     "location_share_start",
     "location_share_stop",
@@ -98,16 +110,33 @@ const COMMANDS: &[&str] = &[
     "web_request",
     "media_session",
     "fullscreen_orientation",
+    "call_status",
     "opened_links",
     "site_sign_in",
+    "share_send",
+    // the phone APK's (plans/archive/Comms-Messaging2.md §2, §3), in every build: each answers unavailable without its feature,
+    // so the ACL never names a permission a build lacks
+    "sim_state",
+    "sim_role_request",
+    "sim_sync_set",
+    "sim_import",
+    "sim_lines",
+    "sim_threads",
+    "sim_thread",
+    "sim_send",
+    "sim_read",
+    "sim_delete",
+    "sim_dial",
+    "sim_call_log",
 ];
 
 fn main() {
     let staged = Path::new("../../target/mobile-shell");
     println!("cargo:rerun-if-changed=../../target/mobile-shell");
     println!("cargo:rerun-if-env-changed=MOQUI_CLIENT_CONF");
-    // the web hosts whose links the build opens (src/links.rs takes them with option_env!)
+    // the web hosts and optional custom schemes whose links the build opens (src/links.rs takes them with option_env!)
     println!("cargo:rerun-if-env-changed=MOQUI_ANDROID_LINK_HOSTS");
+    println!("cargo:rerun-if-env-changed=MOQUI_ANDROID_LINK_SCHEMES");
     let conf = std::env::var("MOQUI_CLIENT_CONF")
         .ok()
         .filter(|path| !path.trim().is_empty());

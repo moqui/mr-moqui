@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Account" authenticate="false" allow-remote="false">
         <description>Internal: the account of a username (by its canonical form, as every sign-in: NFKC, trimmed, case
-            folded; plans/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
+            folded; plans/archive/Sealed-Secrets.md §3.6) and whether it may sign in, as the sign-in gate reads it
             (ec.user.accountMaySignIn: not disabled for good, not past its terminateDate; a lock window of the account's
             password does not stop an app password's sign-in, Sealed-Secrets §3.6); none
             when two accounts' usernames give one form (data loaded before the form was kept), which would be one JID.</description>
@@ -204,8 +204,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="Roster">
-        <description>The roster of the current user: the other members of their direct rooms.</description>
-        <out-parameters><parameter name="userIdList" type="List"/></out-parameters>
+        <description>The roster of the current user: the other members of their direct rooms, and the JIDs of other servers
+            in it (remoteList: {jid, name, subscription, askOut, askIn}; federation, plans/archive/JMP-Chat.md J2c).</description>
+        <out-parameters><parameter name="userIdList" type="List"/><parameter name="remoteList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const me = ec.user.userId
             const rooms = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('userId', me).disableAuthz().list()).map((row) => row.chatRoomId)
@@ -215,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (direct.length) for (const row of ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', direct).disableAuthz().list())
                 if (row.userId && row.userId !== me) others.add(row.userId)
             userIdList = Array.from(others)
+            remoteList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteRoster', {}).remoteList || []
         ]]></script></actions>
     </service>
 
@@ -234,11 +236,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="RoomInfo">
         <description>A room the current user may read, for its XMPP view: the room (with encrypted, the C7 flag, when the
-            field is there, and disappearing, a room with a timer), whether it is bridged, and its local members with their usernames and roles.</description>
+            field is there, and disappearing, a room with a timer), whether it is bridged, and its local members with their usernames and roles.
+            remoteJid: the JID on another server a conversation of federation is with (plans/archive/JMP-Chat.md J2c).</description>
         <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="room" type="Map"/><parameter name="bridged" type="Boolean"/>
-            <parameter name="memberList" type="List"/>
+            <parameter name="memberList" type="List"/><parameter name="remoteJid"/>
         </out-parameters>
         <actions><script><![CDATA[
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
@@ -260,7 +263,155 @@ along with this software (see the LICENSE.md file). If not, see
                     .selectField('userId').selectField('username').disableAuthz().list()) names[account.userId] = account.username
             memberList = members.filter((member) => names[member.userId])
                     .map((member) => ({userId: member.userId, username: names[member.userId], roleEnumId: member.roleEnumId || 'CmrMember'}))
+            remoteJid = row.roomTypeEnumId === 'CrtExternal'
+                    ? ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteJidOf', {chatRoomId}).remoteJid : null
         ]]></script></actions>
+    </service>
+
+    <!-- ========== Federation: remote users (plans/archive/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
+
+    <service verb="receive" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::receive_queued_stanza"
+            allow-remote="false" transaction="ignore">
+        <description>The edge queue's xmppIn handler on a local node that federates through its edge node
+            (xmpp-server@s2s-through-edge; plans/archive/JMP-Chat.md J4): a stanza another server sent the edge node for one of this
+            node's JIDs, payload {domain: the domain its stream authenticated, stanza}, routed as one from this node's own
+            streams (receive#RemoteStanza, receive#JmpStanza, the sessions) and waited for. retryLater while this node's
+            XMPP server does not federate through the edge node. Only the queue's call (the edge user, a receipt here).</description>
+        <in-parameters>
+            <parameter name="queueItemId" required="true"/>
+            <parameter name="pairedNodeId"/>
+            <parameter name="kind"/>
+            <parameter name="conversationKey"/>
+            <parameter name="idempotencyKey"/>
+            <parameter name="payload" required="true" allow-html="any"/>
+            <parameter name="contentLocation"/>
+        </in-parameters>
+        <out-parameters><parameter name="retryLater"/></out-parameters>
+    </service>
+
+    <service verb="send" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::send_queued_stanza"
+            allow-remote="false" transaction="ignore">
+        <description>The edge queue's xmppOut handler on an edge node (plans/archive/JMP-Chat.md J4): a stanza of paired node
+            pairedNodeId for another server, payload {stanza}, sent on the edge node's streams when it is from that
+            pairing's XMPP domain (its own, rooms. or upload.); refused when it is not, or names this node's own domains.
+            retryLater while the streams do not run (edge@xmpp-s2s-port). Only the queue's call.</description>
+        <in-parameters>
+            <parameter name="queueItemId" required="true"/>
+            <parameter name="pairedNodeId" required="true"/>
+            <parameter name="kind"/>
+            <parameter name="conversationKey"/>
+            <parameter name="idempotencyKey"/>
+            <parameter name="payload" required="true" allow-html="any"/>
+            <parameter name="contentLocation"/>
+        </in-parameters>
+        <out-parameters><parameter name="retryLater"/></out-parameters>
+    </service>
+
+    <service verb="receive" noun="RemoteStanza" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>Internal (the federation router, its domain authenticated; an edge node's xmppIn queue later): a stanza
+            from another server to one of this server's users. A message is stored in the user's conversation with its
+            sender (ingest#Event on XMPP_FEDERATION, the sender a member from its first message) when the user takes it
+            (CHAT_XMPP_REMOTE: contacts by default, anyone or nobody; never a blocked JID or domain), and its receipt
+            (receivedId, XEP-0184) noted on the delivery it answers; a presence is applied to the user's roster
+            (RFC 6121). outcome: accepted, route (to the user's XMPP sessions as it is), reply (a presence to send back:
+            reply, show), or refused with reasonCode (badFrom, domainBlocked, noUser, blocked, notContact, notTaken,
+            notAsked, notSubscribed).</description>
+        <in-parameters>
+            <parameter name="domain" required="true"/>
+            <parameter name="from" required="true"/>
+            <parameter name="to" required="true"/>
+            <parameter name="username"><description>The user the stanza is to (its JID's node, unescaped); none to a room</description></parameter>
+            <parameter name="stanza" required="true"><description>message or presence</description></parameter>
+            <parameter name="type"/>
+            <parameter name="id"/>
+            <parameter name="body" allow-html="any"/>
+            <parameter name="receivedId"/>
+            <parameter name="oobList" type="List"><description>A message's file links (XEP-0066)</description></parameter>
+            <parameter name="chatRoomId"><description>To a room: its id, roomJid and the occupant's nick (XEP-0045)</description></parameter>
+            <parameter name="roomJid"/>
+            <parameter name="nick"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="userId"/><parameter name="chatRoomId"/>
+            <parameter name="reply"/><parameter name="show"/>
+            <parameter name="occupantList" type="List"/><parameter name="subject"/><parameter name="nick"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('receiveRemote', context))</script></actions>
+    </service>
+
+    <service verb="apply" noun="RoomPresence" authenticate="false" allow-remote="false">
+        <description>Internal (receive#RemoteStanza, in a transaction of its own): a presence of a user of another server to a
+            federated room: a join (outcome joined, with the occupants and the room's subject) when the room is open to
+            other servers and the nickname is free (refused notFederated, badNick, nickTaken), or a leave (left).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/><parameter name="roomJid" required="true"/>
+            <parameter name="nick"/><parameter name="from" required="true"/><parameter name="type"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outcome"/><parameter name="reasonCode"/><parameter name="occupantList" type="List"/><parameter name="subject"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('roomPresence', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RemoteOccupants" authenticate="false" allow-remote="false">
+        <description>Internal (the federation bridge's adapter): the users of other servers in a federated room, {jid, nick}.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters><parameter name="occupantList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('remoteOccupants', context))</script></actions>
+    </service>
+
+    <service verb="create" noun="FederationBridge" authenticate="false" allow-remote="false">
+        <description>Internal (ensure#FederationBridge and a first conversation, each calling it in a transaction of its own): the
+            federation bridge's row, XMPP_FEDERATION, when there is none. Several callers at once make one row: the others fail at
+            their own commit on its key, and find the row when they ask again.</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('createFederationBridge', context))</script></actions>
+    </service>
+
+    <service verb="ensure" noun="FederationBridge" authenticate="false" allow-remote="false">
+        <description>Internal (an XMPP node that starts federating): the bridge of federation, XMPP_FEDERATION (CbtXmpp, adapter
+            xmpp), made when there is none.</description>
+        <out-parameters><parameter name="chatBridgeId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureFederationBridge', context))</script></actions>
+    </service>
+
+    <service verb="ensure" noun="RemoteRoom" authenticate="false" allow-remote="false">
+        <description>Internal (receive#RemoteStanza, in a transaction of its own): get#RemoteRoom for userId.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/><parameter name="localJid" required="true"/>
+            <parameter name="remoteJid" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="chatRoomId"/><parameter name="externalRoomId"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureRemoteRoom', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="RemoteRoom">
+        <description>The current user's conversation with a JID on another server (remoteJid), made with its mapping on
+            XMPP_FEDERATION when there is none; localJid is the user's own bare JID. Refused for a JID of this server
+            (notRemote) or of a blocked domain (domainBlocked).</description>
+        <in-parameters><parameter name="localJid" required="true"/><parameter name="remoteJid" required="true"/></in-parameters>
+        <out-parameters><parameter name="chatRoomId"/><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('ensureRemoteRoom', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="RosterItem">
+        <description>A JID on another server in the current user's roster, with its name (at most 1000).</description>
+        <in-parameters><parameter name="jid" required="true"/><parameter name="name"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('storeRosterItem', context))</script></actions>
+    </service>
+
+    <service verb="remove" noun="RosterItem">
+        <description>A JID on another server out of the current user's roster.</description>
+        <in-parameters><parameter name="jid" required="true"/></in-parameters>
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('removeRosterItem', context)</script></actions>
+    </service>
+
+    <service verb="note" noun="RosterSubscription">
+        <description>A subscription presence the current user sends a JID on another server (type: subscribe, subscribed,
+            unsubscribe, unsubscribed; RFC 6121 §3): the roster item follows.</description>
+        <in-parameters><parameter name="jid" required="true"/><parameter name="type" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('noteSubscription', context))</script></actions>
     </service>
 
     <!-- ========== The archive ========== -->
@@ -672,45 +823,27 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Blocking and push ========== -->
 
+    <!-- One block list with chat's (ChatBlocks.js, plans/Data-Model-Review.md fault S9): a JID of this server's user is a
+        block of that person in chat (ChatUserBlock), with what a chat block does; only other servers' JIDs and domains
+        are rows of XmppBlockedJid. -->
     <service verb="get" noun="BlockedJids">
+        <description>The signed-in user's block list: other servers' JIDs and domains, and the JIDs of the people they
+            blocked here, in chat or over XMPP.</description>
         <out-parameters><parameter name="jidList" type="List"/></out-parameters>
-        <actions><script>jidList = Array.from(ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId).disableAuthz().list()).map((row) => row.jid)</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedJids', context))</script></actions>
     </service>
     <service verb="block" noun="Jids">
-        <description>Block the JIDs of jidList (at most 500 a call). A user blocks at most xmpp-server@block-max-jids (1000):
-            a call that would pass it blocks none (resourceConstraint true).</description>
+        <description>Block the JIDs of jidList (at most 500 a call): one of this server's user blocks that person (as
+            ChatBlockServices block#ChatUser, at most 500 people), any other is kept, at most xmpp-server@block-max-jids
+            (1000). A call that would pass either blocks none (resourceConstraint true).</description>
         <in-parameters><parameter name="jidList" type="List" required="true"/></in-parameters>
         <out-parameters><parameter name="resourceConstraint" type="Boolean"/></out-parameters>
-        <actions><script><![CDATA[
-            resourceConstraint = false
-            const asked = new Set()
-            for (const jid of Array.from(jidList).slice(0, 500)) {
-                const text = String(jid).trim().toLowerCase()
-                if (text && text.length <= 250) asked.add(text)
-            }
-            // a user's block list is bounded (SEC-COM-20)
-            const most = Number(ec.factory.getConfValue('xmpp-server@block-max-jids') || 1000)
-            if (most > 0) {
-                const held = new Set(Array.from(ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId)
-                        .selectField('jid').disableAuthz().list()).map((row) => row.jid))
-                const adding = Array.from(asked).filter((text) => !held.has(text)).length
-                if (held.size + adding > most) { resourceConstraint = true; return }
-            }
-            for (const text of asked) {
-                const row = ec.entity.makeValue('moqui.xmpp.XmppBlockedJid')
-                row.setFields({userId: ec.user.userId, jid: text, createdDate: ec.user.nowTimestamp}, true, null, null)
-                row.createOrUpdate()
-            }
-        ]]></script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockJids', context))</script></actions>
     </service>
     <service verb="unblock" noun="Jids">
-        <description>Unblock the JIDs of jidList, or all of them when it is empty.</description>
+        <description>Unblock the JIDs of jidList, or all of them when it is empty: the people blocked in chat too.</description>
         <in-parameters><parameter name="jidList" type="List"/></in-parameters>
-        <actions><script><![CDATA[
-            let find = ec.entity.find('moqui.xmpp.XmppBlockedJid').condition('userId', ec.user.userId).disableAuthz()
-            if (jidList && jidList.length) find = find.condition('jid', 'in', Array.from(jidList).map((jid) => String(jid).trim().toLowerCase()))
-            find.deleteAll()
-        ]]></script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('unblockJids', context))</script></actions>
     </service>
 
     <service verb="enable" noun="Push">
@@ -813,6 +946,15 @@ along with this software (see the LICENSE.md file). If not, see
             row.setFields({chatRoomId: chatRoomId, location: upload.location, fileName: upload.fileName, contentType: upload.contentType,
                 fileSize: upload.fileSize, uploadedByUserId: ec.user.userId, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/archive/Media.md §2.1), under the chat root
+            ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
+            // a sound's or a video's media (make#AttachmentMedia, plans/archive/Media.md §2.5), after the commit, under the chat root
+            if (ec.factory.hasFeature('chat-media') && /^(audio|video)\//i.test(String(upload.contentType || ''))) {
+                const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                try { ec.service.special().name('org.moqui.chat.ChatServices.make#AttachmentMedia').parameter('chatAttachmentId', chatAttachmentId).registerOnCommit() }
+                catch (err) { ec.logger.warn(`Chat file ${chatAttachmentId} gets no media: ${err && err.message ? err.message : err}`) }
+                finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+            }
         ]]></script></actions>
     </service>
 
@@ -827,28 +969,16 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
             if (ec.message.hasError()) return
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
-            const base = String(System.getProperty('xmpp_resolved_upload_url') || '').replace(/\/+$/, '')
-            // the secret never reaches the script: System.secretCodeHash keys the digest with it (SEC-SCR-03)
-            if (!base || !ec.factory.isConfValueSet('xmpp-server/upload@secret')) return
-            // a view-once photo has no URL: it opens only in MR Moqui (plans/archive/Comms-Messaging.md §18.3 phase 16)
-            if (ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: chatRoomId, eventSeq: eventSeq}).viewOnce) return
-            const files = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
-                    .orderBy('chatAttachmentId').disableAuthz().list())
-            for (const file of files) {
-                const token = String(System.secretCodeHash('xmpp-server/upload@secret', ':' + file.chatAttachmentId)).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
-                const tokenHash = ec.user.singleUseCodeHash(token)
-                if (!ec.entity.find('moqui.xmpp.XmppUpload').condition('tokenHash', tokenHash).disableAuthz().count()) {
-                    const row = ec.entity.makeValue('moqui.xmpp.XmppUpload')
-                    row.setSequencedIdPrimary()
-                    row.setFields({tokenHash: tokenHash, fileName: file.fileName, contentType: file.contentType, fileSize: file.fileSize,
-                        location: file.location, chatAttachmentId: file.chatAttachmentId, createdDate: ec.user.nowTimestamp,
-                        completedDate: ec.user.nowTimestamp}, true, null, null)
-                    row.create()
-                }
-                const urlName = String(file.fileName || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(-100)
-                urlList.push(`${base}/xmpp-upload/${token}/${urlName}`)
-            }
+            urlList = ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('attachmentUrls', {chatRoomId: chatRoomId, eventSeq: eventSeq}).urlList
         ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="BridgeAttachmentUrls" authenticate="false" allow-remote="false">
+        <description>Internal (the federation bridge's adapter, sending a message of a conversation with a remote JID):
+            get#AttachmentUrls with no reader to check.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/><parameter name="eventSeq" type="Integer" required="true"/></in-parameters>
+        <out-parameters><parameter name="urlList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('attachmentUrls', context))</script></actions>
     </service>
 
     <service verb="clean" noun="Uploads" authenticate="anonymous-all">

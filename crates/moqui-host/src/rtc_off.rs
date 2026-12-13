@@ -39,7 +39,13 @@ pub(crate) fn turn_generation(_factory: &ExecutionContextFactory) -> u64 {
 /// The edge wizard's TURN check (`rtc/turn_probe.rs`) without calls: there is no TURN client.
 #[cfg(feature = "edge")]
 pub(crate) mod turn_probe {
-    pub(crate) fn probe(_url: &str, _username: &str, _credential: &str, _peer: &str) -> Result<String, String> {
+    pub(crate) fn probe(
+        _url: &str,
+        _username: &str,
+        _credential: &str,
+        _peer: &str,
+        _pin: Option<crate::tls_pin::Pin>,
+    ) -> Result<String, String> {
         Err("This build has no calls (the rtc feature), so the edge node's TURN is not checked".to_string())
     }
 }

@@ -33,9 +33,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const ran = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'get#InboxData', parameters: {}}).call() || {}
             const out = ran.result || {}
-            // mailboxes, the Internal account and its views are an app's: offered when an app answers the Inbox
+            // mailboxes, the Internal account and its views are an app's: offered when an app answers the Inbox; so are linking a
+            // message to a record and making a task, request or event from it (search#LinkRecords, link#ThreadRecord and
+            // prepare#CreateFromMessage are an app's alone), which a plain server does not offer
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {accountList: out.accountList, internalEmailAccountId: out.internalEmailAccountId,
-                mailboxesAvailable: !!ran.source, mailboxList: out.mailboxList || [], searchList: out.searchList, totals: out.totals, me: out.me, prefs: out.prefs, failedParts: out.failedParts,
+                mailboxesAvailable: !!ran.source, recordsAvailable: !!ran.source, mailboxList: out.mailboxList || [], searchList: out.searchList, totals: out.totals, me: out.me, prefs: out.prefs, failedParts: out.failedParts,
                 outOfOfficeList: out.outOfOfficeList})
         ]]></script></actions>
         <default-response type="none"/>

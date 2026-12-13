@@ -16,7 +16,7 @@
 //! in `tools/service/moqui.rest.xml`; plans/Dogfood.md F9, plans/archive/design-dev-aide.md F18): what the server offers its
 //! clients, the repository behind a clone or page URL with the caller's rights and settings, whether an author signed a
 //! repository's agreement, and the merge request, review and pipeline resources over the framework's services, by the
-//! repository's own numbers. Each service under them checks the repository's rights as without REST. Before each write
+//! repository's own numbers, and the deployments of a repository (plans/Dogfood.md DG13). Each service under them checks the repository's rights as without REST. Before each write
 //! on a repository the application that keeps it is asked (`git-server rest-write-check-service`, interface
 //! `check#GitRestWrite`): a repository Smithy keeps is changed only through Smithy's own REST, which the refusal names.
 //! Guide: `docs/interfaces/Git-Hosting.md`, REST.
@@ -27,7 +27,7 @@ use base64::Engine;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::hosting::{may, none, Out, Parameters};
-use super::{add_error, out, text};
+use super::{add_caught, add_error, out, text};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
@@ -41,6 +41,7 @@ const CI: &str = "org.moqui.git.GitCiServices.";
 const MERGE_REQUEST: &str = "moqui.resource.GitMergeRequest";
 const JOB_RUN: &str = "moqui.resource.GitJobRun";
 const PIPELINE_RUN: &str = "moqui.resource.GitPipelineRun";
+const DEPLOYMENT: &str = "moqui.resource.GitDeployment";
 
 /// Where the framework's REST is, as the offer names it.
 const REST_BASE: &str = "/rest/s1/moqui";
@@ -75,6 +76,10 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     rust_service!(map, approve_pipeline_run)?;
     rust_service!(map, retry_job_run)?;
     rust_service!(map, get_run_artifact)?;
+    rust_service!(map, request_deployment)?;
+    rust_service!(map, get_deployment)?;
+    rust_service!(map, decide_deployment)?;
+    rust_service!(map, cancel_deployment)?;
     Ok(())
 }
 
@@ -694,6 +699,63 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     forward_write(&format!("{CI}retry#JobRun"), "job.retry", parameters)
 }
 
+// ---- deployments (plans/Dogfood.md DG13; docs/interfaces/Pipelines.md, Deployments) ----
+
+/// `request#GitDeployment` of `repositoryId`, once the keeper allows it (`deployment.request`).
+fn request_deployment(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    forward_write(&format!("{CI}request#GitDeployment"), "deployment.request", parameters)
+}
+
+/// The repository and deployment ids of a request under `git/{repositoryId}/deployments/{deploymentId}`, when that
+/// deployment is of that repository and the caller views the repository; else the error recorded, which says the same
+/// for a deployment that is not there, one of another repository and a repository the caller may not view.
+fn deployment_in(parameters: &Parameters, facade: &EntityFacade) -> Option<(String, String)> {
+    let (Some(id), Some(deployment)) = (text(parameters, "repositoryId"), text(parameters, "deploymentId")) else {
+        add_error("repositoryId and deploymentId are required");
+        return None;
+    };
+    let of_repository = (|| -> Result<bool, moqui_core::context::Error> {
+        let _rows = rows_guard();
+        let row = facade
+            .find(DEPLOYMENT)?
+            .eq("deploymentId", Value::string(&deployment))
+            .one()?;
+        Ok(row.is_some_and(|row| row.get("repositoryId").map(to_plain_string).as_deref() == Some(id.as_str())))
+    })()
+    .unwrap_or(false);
+    if !of_repository || !may(&id, "view") {
+        add_error(format!("No deployment {deployment} in {id}"));
+        return None;
+    }
+    Some((id, deployment))
+}
+
+/// `get#GitDeployment` of a deployment of `repositoryId` (its path).
+fn get_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some((_, deployment)) = deployment_in(parameters, facade) else {
+        return none();
+    };
+    let mut asked = Parameters::new();
+    asked.insert("deploymentId".to_string(), Value::string(deployment));
+    Ok(moqui_core::service::sync(&format!("{CI}get#GitDeployment"), &asked)?)
+}
+
+/// `decide#GitDeployment` of a deployment of `repositoryId`, once the keeper allows it (`deployment.decide`).
+fn decide_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if deployment_in(parameters, facade).is_none() {
+        return none();
+    }
+    forward_write(&format!("{CI}decide#GitDeployment"), "deployment.decide", parameters)
+}
+
+/// `cancel#GitDeployment` of a deployment of `repositoryId`, once the keeper allows it (`deployment.cancel`).
+fn cancel_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if deployment_in(parameters, facade).is_none() {
+        return none();
+    }
+    forward_write(&format!("{CI}cancel#GitDeployment"), "deployment.cancel", parameters)
+}
+
 // ---- merge requests by their numbers ----
 
 /// The id of merge request `mergeRequestNum` of `repositoryId`, for a caller who may view the repository, and, while
@@ -733,7 +795,7 @@ fn merge_request_id(parameters: &Parameters) -> Option<MergeRequestRef> {
         }),
         Ok(_) => not_found(),
         Err(err) => {
-            add_error(format!("merge request !{num} of {id} not read: {err}"));
+            add_caught(format!("merge request !{num} of {id} not read: {err}"), &err);
             None
         }
     }

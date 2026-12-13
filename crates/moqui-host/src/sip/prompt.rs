@@ -13,15 +13,27 @@
  */
 
 //! A call's notices to a phone leg (docs/interfaces/SIP.md, "Notices"): what a browser sees as an `rtc` frame (the
-//! recording, captions) a phone hears as a prompt. The voice services ask for one with `send#SipControl` (action
+//! recording, captions, a kept transcript, Assist listening) a phone hears as a prompt. The voice services ask for one with `send#SipControl` (action
 //! `prompt`, from `VoiceServices.notify#PhoneLeg`); each is a tone pattern of its own, then the deployment's recorded
-//! audio when a property names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`).
+//! audio when a setting names a WAV file (`calls/recording@prompt-audio`, `calls/captions@prompt-audio`,
+//! `calls/transcript@prompt-audio`, `calls/assist@prompt-audio`), else its text spoken (`calls/recording@prompt-text`,
+//! `calls/captions@prompt-text`, `calls/transcript@prompt-text`, `calls/assist@prompt-text`).
+//!
+//! **Prompts from text** (plans/archive/Machine-Learning.md §2.6): [`text_audio`] speaks a text by the model bound to
+//! `speak` into the 48 kHz WAV the engine plays, through `moqui_core::service::speech::text_prompt`, which keeps it
+//! under
+//! `runtime/tmp/speech-prompts` by text, voice (`calls@prompt-voice`) and model version, so it is spoken once and again
+//! only when the model or voice changes. A text that cannot be spoken (nothing bound, a model not downloaded, a
+//! failure) is logged and the prompt plays as it would without it: never a broken call. Nothing bound to `speak` is
+//! a deployment's choice, so it is a warning once and then debug ([`unspoken_is_warned`]); the others warn each time.
+//! A notice's text is localized first ([`notice_text`]): a phone leg has no locale, so the server's default.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use moqui_rtc::audio::resample::Resampler;
-
 use super::leg::Prompt;
+
+use moqui_core::context::ExecutionContextFactory;
 
 /// The rate prompts play at.
 const RATE: u32 = 48_000;
@@ -39,6 +51,12 @@ pub(crate) enum Notice {
     RecordingAck,
     /// Captions are on: two rising tones.
     Captions,
+    /// A host keeps a transcript of the call (plans/archive/Machine-Learning.md §2.9): one 1100 Hz tone.
+    Transcript,
+    /// A transcript is kept and each leg must acknowledge: the 1100 Hz tone twice, asking for 1.
+    TranscriptAck,
+    /// Assist listens in the call (plans/archive/Machine-Learning.md §2.8): three rising tones.
+    Assist,
 }
 
 impl Notice {
@@ -47,6 +65,9 @@ impl Notice {
         match code {
             "recordingAck" => Notice::RecordingAck,
             "captions" => Notice::Captions,
+            "transcript" => Notice::Transcript,
+            "transcriptAck" => Notice::TranscriptAck,
+            "assist" => Notice::Assist,
             _ => Notice::Recording,
         }
     }
@@ -57,6 +78,9 @@ impl Notice {
             Notice::Recording => &[(1400.0, 400)],
             Notice::RecordingAck => &[(1400.0, 400), (0.0, 200), (1400.0, 400)],
             Notice::Captions => &[(900.0, 250), (0.0, 150), (1200.0, 250)],
+            Notice::Transcript => &[(1100.0, 400)],
+            Notice::TranscriptAck => &[(1100.0, 400), (0.0, 200), (1100.0, 400)],
+            Notice::Assist => &[(900.0, 200), (0.0, 100), (1200.0, 200), (0.0, 100), (1500.0, 200)],
         }
     }
 
@@ -65,6 +89,18 @@ impl Notice {
         match self {
             Notice::Recording | Notice::RecordingAck => "calls/recording@prompt-audio",
             Notice::Captions => "calls/captions@prompt-audio",
+            Notice::Transcript | Notice::TranscriptAck => "calls/transcript@prompt-audio",
+            Notice::Assist => "calls/assist@prompt-audio",
+        }
+    }
+
+    /// The setting of its text, spoken when it has no recorded audio.
+    pub(crate) fn text_property(self) -> &'static str {
+        match self {
+            Notice::Recording | Notice::RecordingAck => "calls/recording@prompt-text",
+            Notice::Captions => "calls/captions@prompt-text",
+            Notice::Transcript | Notice::TranscriptAck => "calls/transcript@prompt-text",
+            Notice::Assist => "calls/assist@prompt-text",
         }
     }
 }
@@ -91,70 +127,84 @@ pub(crate) fn notice_prompt(notice: Notice, audio: Option<&[i16]>) -> Prompt {
     Prompt(Arc::from(out))
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-/// A WAV file's audio as 48 kHz mono: 16-bit PCM, mono or stereo (mixed down), 8 to 48 kHz, at most a minute.
+/// A WAV file's audio as 48 kHz mono: 16-bit PCM, mono or stereo (mixed down), 8 to 48 kHz, at most a minute
+/// (moqui-audio's reader, plans/archive/Machine-Learning.md §2.1.1).
 pub(crate) fn wav_pcm48(bytes: &[u8]) -> Result<Vec<i16>, String> {
-    if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
-        return Err("not a WAV file".to_string());
+    moqui_audio::wav::read_48k(bytes, MAX_AUDIO_SECONDS)
+}
+
+/// How long a live call waits for a text to be spoken when `calls@prompt-speak-seconds` does not say.
+const SPEAK_SECONDS: u64 = 15;
+
+/// `text` spoken as a prompt (48 kHz mono, at most `max_seconds`), on this blocking thread in an execution context of
+/// its own: from the prompt cache, else spoken now by the model bound to `speak`, within `calls@prompt-speak-seconds`
+/// (15 by default). A live call never waits for another: a prompt being spoken for another call, or one that failed in
+/// the last few minutes, answers at once. `user_id` is whom the speaking counts against (a box owner's greeting); none
+/// is the framework's own (an admin's menu text). `None` when it cannot be spoken (logged as a warning): the caller
+/// plays its tones or recording instead.
+pub(crate) fn text_audio(
+    factory: &Arc<ExecutionContextFactory>,
+    text: &str,
+    max_seconds: usize,
+    user_id: Option<&str>,
+    purpose: &str,
+) -> Option<Vec<i16>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
     }
-    let mut format = None;
-    let mut data = None;
-    let mut at = 12;
-    while let (Some(id), Some(size)) = (bytes.get(at..at + 4), u32_at(bytes, at + 4)) {
-        let start = at + 8;
-        let end = start.saturating_add(size as usize).min(bytes.len());
-        let body = &bytes[start..end];
-        match id {
-            b"fmt " => format = Some(body),
-            b"data" => data = Some(body),
-            _ => {}
-        }
-        at = end + (size as usize & 1);
-    }
-    let format = format.ok_or("no fmt chunk")?;
-    let data = data.ok_or("no data chunk")?;
-    let (Some(tag), Some(channels), Some(rate), Some(bits)) = (
-        u16_at(format, 0),
-        u16_at(format, 2),
-        u32_at(format, 4),
-        u16_at(format, 14),
-    ) else {
-        return Err("a short fmt chunk".to_string());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let seconds = moqui_core::context::conf_env::setting("calls@prompt-speak-seconds")
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(SPEAK_SECONDS)
+        .min(120);
+    let request = moqui_core::service::speech::PromptRequest {
+        text,
+        user_id: user_id.filter(|id| !id.is_empty()),
+        purpose,
+        timeout: Some(std::time::Duration::from_secs(seconds)),
+        max_seconds: Some(u32::try_from(max_seconds).unwrap_or(u32::MAX)),
+        wait: false,
+        ..Default::default()
     };
-    // 1 is PCM; 0xFFFE (extensible) is taken when its other fields are 16-bit PCM
-    if !(tag == 1 || tag == 0xFFFE) || bits != 16 {
-        return Err(format!("not 16-bit PCM (format {tag}, {bits} bits)"));
+    let spoken = moqui_core::service::speech::text_prompt(factory, &request)
+        .map_err(|error| (error.code, error.to_string()))
+        .and_then(|prompt| moqui_audio::wav::read_48k(&prompt.wav, max_seconds).map_err(|error| ("failed", error)));
+    match spoken {
+        Ok(pcm) if !pcm.is_empty() => Some(pcm),
+        Ok(_) => None,
+        Err((code, error)) if unspoken_is_warned(code, &UNBOUND_WARNED) => {
+            tracing::warn!("SIP: a prompt's text ({purpose}) was not spoken, it plays without it: {error}");
+            None
+        }
+        Err((_, error)) => {
+            tracing::debug!("SIP: a prompt's text ({purpose}) was not spoken, it plays without it: {error}");
+            None
+        }
     }
-    if !(1..=2).contains(&channels) {
-        return Err(format!("{channels} channels; mono or stereo only"));
+}
+
+/// Whether nothing bound to `speak` was warned of in this process.
+static UNBOUND_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a text not spoken for the reason `code` is a warning: every failure, but nothing bound to `speak`
+/// (`notConfigured`, or `notBuiltIn` in a binary without the agent runtime) once per process (`warned`), as that is a
+/// deployment that plays its notices' tones alone, on every call.
+pub(crate) fn unspoken_is_warned(code: &str, warned: &AtomicBool) -> bool {
+    if matches!(code, "notConfigured" | "notBuiltIn") {
+        return !warned.swap(true, Ordering::Relaxed);
     }
-    if !(8_000..=48_000).contains(&rate) {
-        return Err(format!("{rate} Hz; 8 to 48 kHz only"));
-    }
-    let frame = 2 * channels as usize;
-    let mono: Vec<i16> = data
-        .chunks_exact(frame)
-        .take(MAX_AUDIO_SECONDS * rate as usize)
-        .map(|f| {
-            let left = i32::from(i16::from_le_bytes([f[0], f[1]]));
-            if channels == 2 {
-                ((left + i32::from(i16::from_le_bytes([f[2], f[3]]))) / 2) as i16
-            } else {
-                left as i16
-            }
-        })
-        .collect();
-    if rate == RATE {
-        return Ok(mono);
-    }
-    let mut out = Vec::with_capacity(mono.len() * RATE as usize / rate as usize + 1);
-    Resampler::new(rate, RATE).process(&mono, &mut out);
-    Ok(out)
+    true
+}
+
+/// A notice's text as a phone leg hears it: localized (a `LocalizedMessage`) in the server's default locale, as a phone
+/// leg has no locale of its own; the browser's notice is the same words in the user's.
+pub(crate) fn notice_text(factory: &Arc<ExecutionContextFactory>, text: &str) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::l10n::localize(text.trim()).unwrap_or_else(|_| text.trim().to_string())
 }

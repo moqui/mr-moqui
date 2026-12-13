@@ -23,7 +23,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="filePath" type="text-medium" is-pk="true"/>
         <field name="location" type="text-medium"><description>component://name/path when the file is in a component</description></field>
         <field name="component" type="text-medium"/>
-        <field name="fileKind" type="text-short"><description>entity, service, seca, eeca, rest, screen, screen-extend, data, script</description></field>
+        <field name="fileKind" type="text-short"><description>entity, eeca, service, seca, rest, screen, screen-extend,
+            data, script, skill, template (a template directory's widget templates), hemp (an XML file of a component's
+            hemp/ set), board (an Excalidraw board in hemp/board/ or a layout sketch in hemp/outline/), code (a Rust,
+            .qvue or client JavaScript file, read only for its HEMP tags)</description></field>
         <field name="fileHash" type="text-short"/>
         <field name="indexedDate" type="date-time"/>
         <field name="stale" type="text-indicator"/>
@@ -52,7 +55,8 @@ along with this software (see the LICENSE.md file). If not, see
             form declares); service-call (a transition's parameter from the service its service-call calls)</description></field>
         <field name="marks" type="text-long"><description>What a service, form or transition declares to be filled in
             from elsewhere (auto-parameters, implements, auto-fields, extends, a transition's calls and field-maps), for
-            the parameters and fields the index expands from it</description></field>
+            the parameters and fields the index expands from it; a HEMP item's removed (a tombstone) and was with the
+            references it was at before a move or rename</description></field>
         <index name="DEVARTIFACT_FILE_LINE"><index-field name="filePath"/><index-field name="lineNumber"/></index>
         <index name="DEV_ARTIFACT_KIND"><index-field name="artifactKind"/><index-field name="shortName"/></index>
         <index name="DEV_ARTIFACT_COMP"><index-field name="component"/></index>
@@ -67,7 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fromArtifactId" type="text-medium"/>
         <field name="toArtifactId" type="text-medium"><description>The artifact it resolves to, when it does</description></field>
         <field name="toKind" type="text-short"><description>What it names: entity, service, field, location, screen, anchor, transition,
-            transition-anchor, parameter, screen-path</description></field>
+            transition-anchor, parameter, screen-path, rest; id (an artifact by its exact index id) and hemp (a HEMP file
+            or item by its reference, component:dir/Name#id), which resolve exactly, then by an alias</description></field>
         <field name="toName" type="text-medium"/>
         <field name="toScope" type="text-medium"><description>What the name is relative to: a field's entity, an anchor's base screen</description></field>
         <field name="refType" type="text-short"><description>How it refers: entity-find, service-call, relationship, extend,

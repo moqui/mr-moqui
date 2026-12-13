@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Activities dialog of a Data Statement, a Process Outline or a System Interface (designs): the activities it is
+    based on, Remove, and an activity picked to link (template/HempParts.xml HempLinks). The Technical Design screens
+    each open it with their own parameters, which it carries back. -->
+<!-- hemp: dev-aide:outline/ProcessOutlines -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+    <parameter name="linkType" required="true"/>
+    <parameter name="outline"/>
+
+    <transition-include name="activityChoices" location="component://dev-aide/template/HempTransitions.xml"/>
+    <transition-include name="addLink" location="component://dev-aide/template/HempTransitions.xml"/>
+    <transition-include name="removeLink" location="component://dev-aide/template/HempTransitions.xml"/>
+
+    <actions>
+        <set field="linkCarry" from="{outline: outline}"/>
+    </actions>
+    <widgets>
+        <section-include name="HempLinks" location="component://dev-aide/template/HempParts.xml"/>
+    </widgets>
+</screen>

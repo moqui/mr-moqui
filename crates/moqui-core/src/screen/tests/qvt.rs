@@ -87,17 +87,20 @@ fn containers_links_and_labels() {
     let out = check("containers", &[]);
     // data is text and not an interpolation
     assert!(!out.contains("{{"), "{out}");
-    // a button-menu is named by its text, not Quasar's "Expand", and its rows are no focus stop around their controls
-    // (ACC-UI-041)
+    // a button-menu is named by its text, not Quasar's "Expand"; its rows are plain rows around their controls, so each
+    // action is one entry (a clickable row was a second button of the same name), and its menu has the keyboard of
+    // m-button-menu (ACC-UI-041)
     assert!(
-        out.contains(r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions""#),
+        out.contains(
+            r#"<q-btn-dropdown dense unelevated no-caps toggle-aria-label="Actions" content-class="m-button-menu""#
+        ),
         "{out}"
     );
     assert!(
-        out.contains(r#"<q-item clickable tabindex="-1"><q-item-section>"#),
+        out.contains(r#"<q-item class="m-button-menu-item"><q-item-section>"#),
         "{out}"
     );
-    assert!(!out.contains("<q-item clickable><q-item-section>"), "{out}");
+    assert!(!out.contains("<q-item clickable"), "{out}");
     // a container-dialog's tooltip, expanded; a hidden-form-link is a flat button with its text at the left, and its
     // background-* attributes are the m-form's submit-* properties, as a form-single's
     for expected in [
@@ -118,9 +121,16 @@ fn form_single_with_every_field_type() {
         "'flagOn':['Y']",
         "'flags':['A','B']",
         "'allFlags':['A','B']",
+        // a time-range's two texts, its default from and the default through
+        "'windowFrom':'now-24h'",
+        "'thru':'now'",
     ] {
         assert!(out.contains(initial), "{initial} in {out}");
     }
+    assert!(
+        out.contains(r#"<m-time-range name="window" id="Everything_window" from-name="windowFrom" thru-name="thru""#),
+        "{out}"
+    );
     assert!(
         out.contains(r#"<div class="q-my-md"><m-form name="Everything""#),
         "{out}"
@@ -160,6 +170,10 @@ fn form_single_with_every_field_type() {
     for raw in ["<q-input", "<q-select", "<q-date", "<q-time", "<q-field"] {
         assert!(!out.contains(raw), "{raw} in {out}");
     }
+    // a dynamic-options transition declared method="get" answers no POST, so the drop-down is told to ask with GET; the
+    // ac-transition of method any is asked as before
+    assert_eq!(out.matches(r#"options-method="get""#).count(), 1, "{out}");
+    assert!(out.contains(r#"options-url="/options" options-method="get""#), "{out}");
 }
 
 /// `context` is an m-screen-context with the request's values (a title localized and encoded, an expression that comes to
@@ -200,14 +214,16 @@ fn the_screen_context_and_the_shell_providers() {
 
 /// `dashboard` is a grid of cells, one per child (a card whose condition is false leaves an empty cell the style sheet
 /// hides), and `number-card` an m-number-card: the title localized and encoded, the value and delta expanded, a link to a
-/// screen as its path with the query, a link elsewhere external. The html mode writes plain cards and the text mode a line.
+/// screen as its path with the query, a link elsewhere external, the sparkline passed on. The html mode writes plain cards,
+/// the sparkline an svg path as `moqui.sparklinePath` draws it (a place empty or not a number a gap in its own position),
+/// and the text mode a line.
 #[test]
 fn a_dashboard_lays_out_number_cards() {
     let out = check("Dashboard", &[]);
     for expected in [
         r#"<div id="Counters" class="m-dashboard q-mx-sm counters" style="--m-dashboard-min:160px">"#,
         r#"<div class="m-dashboard-item"><m-number-card title="Open orders" value="42" delta="+3" icon="sym_o_receipt_long" href="/Orders?statusId=Open"></m-number-card>"#,
-        r#"<m-number-card title="Late shipments" value="3" delta="+1" delta-good="down" href="https://example.com/late" external size="lg"></m-number-card>"#,
+        r#"<m-number-card title="Late shipments" value="3" delta="+1" delta-good="down" href="https://example.com/late" external size="lg" sparkline="3,5,x,4,,8"></m-number-card>"#,
         r#"<div class="m-dashboard-item"></div>"#,
         r#"<m-number-card id="Revenue" title="Revenue {{x}} &amp; more" value="$1,200" delta="-5%" icon="fa fa-dollar" size="sm" class="wide"></m-number-card>"#,
         r#"<div class="m-dashboard q-mx-sm"><div class="m-dashboard-item"><m-number-card title="Plain" value="7"></m-number-card>"#,
@@ -223,7 +239,11 @@ fn a_dashboard_lays_out_number_cards() {
             vec![
                 r#"<div id="Counters" class="dashboard counters" style="--dashboard-min:160px"><div class="dashboard-item">"#,
                 r#"<a href="/Orders?statusId=Open" class="number-card"><span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span> <span class="number-card-title">Open orders</span><strong class="number-card-value">42</strong><span class="number-card-delta" data-tone="good">+3</span></a>"#,
-                r#"<span class="number-card-delta" data-tone="bad">+1</span>"#,
+                concat!(
+                    r#"<span class="number-card-delta" data-tone="bad">+1</span><svg class="number-card-spark" viewBox="0 0 100 24" "#,
+                    r#"preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0.00,22.00 L20.00,14.00  M60.00,18.00  "#,
+                    r#"M100.00,2.00" fill="none""#,
+                ),
                 r#"<div id="Revenue" class="number-card wide" data-size="sm"><i class="fa fa-dollar"></i> <span class="number-card-title">Revenue {{x}} &amp; more</span>"#,
                 r#"<span class="number-card-delta" data-tone="bad">-5%</span>"#,
             ],
@@ -493,6 +513,32 @@ fn form_lists() {
         assert_eq!(link.contains("aria-current=\"true\""), current, "{link}");
         assert!(link.contains(&format!("title=\"{label}\"")), "{link}");
     }
+    // Find Options with find fields and no header-field submit gets a Find submit of its own (Dialog), so it can be
+    // applied; FindSubmit declares its own and gets no second
+    let find = r#"class="m-find-submit" type="submit" label="Find""#;
+    let dialog = &out[out.find(r#"id="Dialog_header""#).expect("Dialog's find form")..];
+    let dialog = &dialog[..dialog.find("</m-form-link>").unwrap()];
+    assert!(dialog.contains(find), "{dialog}");
+    let declared = &out[out.find(r#"id="FindSubmit_header""#).expect("FindSubmit's find form")..];
+    let declared = &declared[..declared.find("</m-form-link>").unwrap()];
+    assert!(!declared.contains("m-find-submit"), "{declared}");
+    assert_eq!(declared.matches(r#"type="submit""#).count(), 1, "{declared}");
+    // a row's default-field submit is no header-field submit: the Find submit is written (DefaultSubmit)
+    let row_submit = &out[out
+        .find(r#"id="DefaultSubmit_header""#)
+        .expect("DefaultSubmit's find form")..];
+    let row_submit = &row_submit[..row_submit.find("</m-form-link>").unwrap()];
+    assert!(row_submit.contains(find), "{row_submit}");
+    // the spreadsheet export is an Office Open XML file, named so (PUR-UI-005)
+    assert!(out.contains("<q-item-section>XLSX</q-item-section>"), "{out}");
+    assert!(!out.contains(">XLS<"), "{out}");
+    // an unpaginated list whose only tool is an export still has its Export menu, in the nav row before its table
+    // (COM-UI-006)
+    let table_at = out.find(r#"id="ExportOnly_table""#).expect("ExportOnly's table");
+    let before = &out[..table_at];
+    let nav = &before[before.rfind("form-list-nav-row").expect("a nav row")..];
+    assert!(nav.contains(r#"label="Export""#), "{nav}");
+    assert!(nav.contains("saveFilename=ExportOnly.csv"), "{nav}");
 }
 
 /// An anchor to a transition that only redirects is a link to that screen. A transition with actions, and
@@ -533,7 +579,11 @@ fn an_alias_transition_link_points_at_the_screen() {
         "{out}"
     );
     // type=none is not a screen URL, so the anchor is <a>. The alias above stays m-link. In a list cell a screen link is text.
-    assert!(out.contains("<a href=\"/List/gone\" class=\"m-link-text\">"), "{out}");
+    // It is the browser's to follow, so the shell does not take the click (onScreenAnchorClick in WebrootVue.qvt.js).
+    assert!(
+        out.contains("<a href=\"/List/gone\" class=\"m-link-text\" data-browser-navigation>"),
+        "{out}"
+    );
     assert!(!out.contains("<m-link href=\"/List/gone\">"), "{out}");
     // An http(s) value with url-type screen is that string, not a screen walk.
     assert!(
@@ -1288,9 +1338,9 @@ fn a_section_in_a_list_cell_keeps_the_list_and_link_styles_are_expanded() {
         r#"<m-container-dialog id="RefuseDialog_0" color="negative" button-text="Refuse" title="Refuse"><template v-slot:button><q-btn dense flat no-caps class="m-link" label="Refuse"></q-btn></template>"#,
         r#"id="RefuseForm_reason_0""#,
         // the link after the section, in this row and the next: a text link of the list with the row's id
-        r#"<a href="/open" id="Cells_open_0_open" class="m-link-text">Open A1</a>"#,
-        r#"<a href="/open" id="Cells_open_1_open" class="m-link-text">Open A2</a>"#,
-        r#"<a href="/open" id="Cells_chip_1_open">"#,
+        r#"<a href="/open" id="Cells_open_0_open" class="m-link-text" data-browser-navigation>Open A1</a>"#,
+        r#"<a href="/open" id="Cells_open_1_open" class="m-link-text" data-browser-navigation>Open A2</a>"#,
+        r#"<a href="/open" id="Cells_chip_1_open" data-browser-navigation>"#,
         // btn-type from an expression: primary in the first row, danger (negative) in the second
         r#"<q-btn dense unelevated no-caps color="primary" class="m-link">Chip</q-btn>"#,
         r#"<q-btn dense unelevated no-caps class="m-btn-tonal text-negative m-link">Chip</q-btn>"#,
@@ -1434,6 +1484,28 @@ pub(super) fn status_context() -> crate::context::ExecutionContext {
                 ("transitionName", "Done at once"),
             ],
         );
+        // a flow whose transition to EsComplete has no name, so a status-bar's labels title its button
+        row(
+            "moqui.basic.StatusFlow",
+            &[("statusFlowId", "Plain"), ("description", "Plain")],
+        );
+        row(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Plain"),
+                ("statusId", "EsRunning"),
+                ("toStatusId", "EsComplete"),
+            ],
+        );
+        row(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Plain"),
+                ("statusId", "EsRunning"),
+                ("toStatusId", "EsNotStarted"),
+                ("transitionName", "Reset"),
+            ],
+        );
     }
     context
 }
@@ -1525,6 +1597,11 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         out.contains(r#"action="/setStatus" :parameters="{'entitySyncId':'S1'}" title="Sync S1""#),
         "{out}"
     );
+    // the keys of its buttons by status, which m-status-bar puts on them as data-shortcut (moqui.statusShortcuts)
+    assert!(
+        out.contains(r#"shortcuts="EsComplete:p, EsOtherError:Q, EsNotStarted:?""#),
+        "{out}"
+    );
     let read_only = bar("ReadOnly");
     assert_eq!(states(&read_only).len(), 3);
     assert!(buttons(&read_only).is_empty());
@@ -1567,14 +1644,117 @@ fn a_status_bar_shows_the_stages_and_the_transitions_of_the_flow() {
         r#"<div id="SyncStatus" class="status-bar" data-status="EsRunning">"#,
         r#"<span class="status-chip" data-state="done" data-color="grey-7" data-stage="EsNotStarted">&check; Not Started</span>"#,
         r#"data-state="current" data-color="primary" data-stage="EsRunning" aria-current="step">Running</span>"#,
-        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?">Complete</button>"#,
-        r#"data-btn="danger" data-to-status="EsOtherError""#,
+        r#"<input type="hidden" name="entitySyncId" value="S1"><input type="hidden" name="statusId" value="EsComplete"><button type="submit" data-btn="primary" data-to-status="EsComplete" data-confirm="Complete: Sync S1?" accesskey="p">Complete</button>"#,
+        r#"data-btn="danger" data-to-status="EsOtherError" data-confirm="Error: Sync S1?" accesskey="Q""#,
+        // a key the shortcuts give is written as it is: the lint reports a reserved one (?), which never acts
+        r#"data-to-status="EsNotStarted" data-confirm="Reset Not Started: Sync S1?" accesskey="?""#,
     ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
     // text: the current status's description
     let text = render("text", &[]);
     assert!(text.contains("Status: Running"), "{text}");
+}
+
+/// A status-bar's labels title its stages by status id over their descriptions, from value:title pairs (a `${}` in a title
+/// expanded) or one `${}` expression of a map or a list of pairs: the chips, the current status, a transition without a name
+/// of its own and its confirmation, in qvt, html and text. A status not named, or given an empty title, and a named
+/// transition keep their words; a status that names an Object member takes no inherited title; an expression that fails is
+/// logged as an error and leaves every stage its description.
+#[test]
+fn a_status_bars_labels_title_its_stages() {
+    let context = status_context();
+    let _entered = context.enter();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let render = |mode: &str| -> String {
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+            make_render(context.factory())
+                .root_screen(render_dir().join("status-labels.xml").to_string_lossy().into_owned())
+                .screen_path("")
+                .render_mode(mode)
+                .render()
+                .unwrap_or_else(|err| panic!("status-labels {mode}: {err}"))
+                .body_text()
+        })
+    };
+    let out = render("qvt");
+    assert_compiles(&["status-labels".to_string()], std::slice::from_ref(&out));
+    let bar = |id: &str| part_of(&out, &format!("<m-status-bar id=\"{id}\""), "</m-status-bar>");
+    let paired = bar("Paired");
+    for expected in [
+        "'current':{'statusId':'EsRunning','label':'Going','color':'primary'}",
+        "{'statusId':'EsNotStarted','label':'Not Started','color':'grey-7','state':'done'}",
+        "{'statusId':'EsRunning','label':'Going','color':'primary','state':'current'}",
+        "{'statusId':'EsComplete','label':'Done','color':'positive','state':'todo'}",
+        "{'toStatusId':'EsComplete','label':'Done',",
+        "{'toStatusId':'EsNotStarted','label':'Reset',",
+    ] {
+        assert!(paired.contains(expected), "{expected} in {paired}");
+    }
+    assert!(
+        !paired.contains("EsOtherError"),
+        "the Plain flow has no move to an error: {paired}"
+    );
+    let mapped = bar("Mapped");
+    for expected in [
+        "{'statusId':'EsRunning','label':'Released','color':'primary','state':'current'}",
+        "{'statusId':'EsComplete','label':'Complete','color':'positive','state':'todo'}",
+        "{'toStatusId':'EsComplete','label':'Complete',",
+    ] {
+        assert!(mapped.contains(expected), "{expected} in {mapped}");
+    }
+    let listed = bar("Listed");
+    for expected in [
+        "'label':'Under way','color':'primary','state':'current'",
+        "'statusId':'EsComplete','label':'Finished'",
+    ] {
+        assert!(listed.contains(expected), "{expected} in {listed}");
+    }
+    let failed = bar("Failed");
+    for expected in [
+        "'statusId':'EsRunning','label':'Running'",
+        "'statusId':'EsComplete','label':'Complete'",
+    ] {
+        assert!(failed.contains(expected), "{expected} in {failed}");
+    }
+    assert!(
+        bar("Member").contains("'current':{'statusId':'toString','label':'toString'"),
+        "{out}"
+    );
+    assert!(
+        bar("Builder").contains("'current':{'statusId':'constructor','label':'Builder'"),
+        "{out}"
+    );
+
+    // html: the chips and the button of the transition without a name, its confirmation too
+    let html = render("html");
+    for expected in [
+        r#"data-state="current" data-color="primary" data-stage="EsRunning" aria-current="step">Going</span>"#,
+        r#"data-stage="EsComplete">Done</span>"#,
+        r#"data-to-status="EsComplete" data-confirm="Done: Sync S1?">Done</button>"#,
+        r#"data-to-status="EsNotStarted" data-confirm="Reset: Sync S1?">Reset</button>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    // text: the current status's title
+    let text = render("text");
+    for expected in [
+        "Status: Going",
+        "Status: Released",
+        "Status: Under way",
+        "Status: Running",
+        "Status: toString",
+        "Status: Builder",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    // the failing expression is logged, by each mode's render
+    let logged = lines.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("The labels of the status-bar Failed in screen ")
+            && logged.contains("status-labels.xml failed, its stages keep their descriptions"),
+        "{logged}"
+    );
 }
 
 /// A level of the shell in qvt is the screen the server renders, which writes `m-subscreens-active` for the levels below:
@@ -1720,6 +1900,10 @@ fn form_list_views_and_the_markdown_view() {
         "'colors':{'todo':'info','doing':'warning'}",
         "'createTransition':'/newTask'",
         "'modes':['week','month','day','list']",
+        // column-labels with no known columns: the map, which the board's columns of the rows' values take
+        // a title with a quote and a backslash is one string literal
+        r"'columns':[],'flow':{},'columnLabels':{'todo':'Owner\'s \\ part'}",
+        "'columns':[],'flow':{},'columnLabels':{'Ada':'Ada L.'}",
         // range-find: the calendar asks the screen's form request for the rows of the dates it shows
         "'rangeFind':true,'rangeUrl':'/actions/Tasks','listName':'taskList'",
         "<template v-slot:card_0><div class=\"m-card-head row no-wrap\"><div class=\"m-card-title\">",
@@ -1732,7 +1916,7 @@ fn form_list_views_and_the_markdown_view() {
     assert!(out.contains("'stage':'todo','stage_display':'To do'"), "{out}");
     assert!(out.contains("'points':3,'points_display':'3.0'"), "{out}");
     assert!(
-        out.contains("class=\"m-link-text\">Write &#123;&#123;spec}}</a>"),
+        out.contains("class=\"m-link-text\" data-browser-navigation>Write &#123;&#123;spec}}</a>"),
         "{out}"
     );
     // a list without a transition: no moves, its key the title field; a card per row, outside any row form
@@ -1748,12 +1932,12 @@ fn form_list_views_and_the_markdown_view() {
         "'groups':[{'field':'owner','label':'owner','columns':[],'flow':{}},{'field':'stage','label':'Stage'}]",
         "'allRows':true,'rowsUrl':'/actions/Grouped','listName':'taskList','maxRows':50",
         r#":peek="{'url':'/open','parameters':{},'keyField':'taskId'}""#,
-        r#"<div class="tr" data-row="0">"#,
+        r#"<div role="row" class="tr" data-row="0" tabindex="0" aria-selected="true">"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
     assert!(
-        out.contains(r#"<div class="tr"><m-form name="Tasks_0""#),
+        out.contains(r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="Tasks_0""#),
         "no index without a peek-url: {out}"
     );
     // view-tree: its settings (the columns less the roll-up, the roll-up's title, the transitions), the rows' parent, child count
@@ -1767,7 +1951,7 @@ fn form_list_views_and_the_markdown_view() {
         "'transition':'/moveTask'",
         "{'nodeId':'N2','label':'Sign-in','parentId':'N1','kids':0,'totalPoints':8}",
         r#"<template v-slot:tree_1="mqTree"><m-form name="Outline_t1" id="Outline_t1" action="/open""#,
-        r#"<div class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
+        r#"<div role="gridcell" class="td"><div class="m-tree-cell row no-wrap items-center"><m-tree-lead :t="mqTree.t"></m-tree-lead><div class="m-tree-label">"#,
         r#"<m-text-line id="Outline_points_t1""#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
@@ -1832,7 +2016,9 @@ fn a_row_selection_condition_and_a_view_move_condition_turn_them_off() {
         );
         // the rows as a list's with no row-selection: the row's form first
         assert!(
-            off.contains(&format!(r#"<div class="tr"><m-form name="{name}_0""#)),
+            off.contains(&format!(
+                r#"<div role="row" class="tr" tabindex="0" aria-selected="true"><m-form name="{name}_0""#
+            )),
             "{off}"
         );
     }
@@ -1875,12 +2061,81 @@ fn a_status_board_has_the_columns_and_flow_of_the_status_type() {
         "'colors':{'EsNotStarted':'grey-7','EsRunning':'primary','EsComplete':'positive','EsOtherError':'negative'}",
         "'columnOrder':['EsComplete','EsRunning']",
         "'statusId':'EsRunning','statusId_display':'Running'",
+        // a status word, which a list cell keeps on its line
+        r#"class="m-status""#,
         // status-flow-id: that flow's transitions are the drag hints, not Default's
         "'statusFlowId':'FastSync'",
         "'flow':{'EsNotStarted':['EsComplete']}",
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
+}
+
+/// A board's column-labels titles the columns it names over their descriptions, an empty column of column-order too, from a
+/// `${}` map, value:title pairs (a `${}` in them expanded) or a `${}` list of pairs; a column it leaves out, or gives an empty
+/// title, keeps its description, a value that names an Object member (constructor) is no title, and an expression that fails
+/// is logged as an error and leaves every column its description.
+#[test]
+fn a_boards_column_labels_title_its_columns() {
+    let context = status_context();
+    let _entered = context.enter();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let render = || {
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(std::sync::Arc::clone(&lines)), || {
+            make_render(context.factory())
+                .root_screen(render_dir().join("views-status.xml").to_string_lossy().into_owned())
+                .screen_path("")
+                .render_mode("qvt")
+                .render()
+                .unwrap_or_else(|err| panic!("views-status: {err}"))
+                .body_text()
+        })
+    };
+    // rendered twice and the log read after both: the first error of the logger's callsite can miss this test's subscriber
+    // when another test (tui's twin of this one) logs through that callsite at the same moment
+    let first = render();
+    let out = render();
+    assert_eq!(first, out, "the same render twice");
+    let logged = lines.lock().unwrap().join("\n");
+    assert!(
+        logged.contains("The column-labels of the view-board of form-list Failed in screen ")
+            && logged.contains("views-status.xml failed, its columns keep their descriptions"),
+        "{logged}"
+    );
+    let members = part_of(&out, r#"<m-list-views id="Members_views""#, ">");
+    for expected in [
+        "{'value':'constructor','label':'constructor','color':''}",
+        "{'value':'toString','label':'Text','color':''}",
+        "{'value':'EsRunning','label':'Going','color':'primary'}",
+        "'columnLabels':{'toString':'Text','EsRunning':'Going'}",
+    ] {
+        assert!(members.contains(expected), "{expected} in {members}");
+    }
+    let labelled = part_of(&out, r#"<m-list-views id="Labelled_views""#, ">");
+    for expected in [
+        // EsNotStarted has no card: the column-order column is titled too
+        "{'value':'EsNotStarted','label':'Draft','color':'grey-7'},{'value':'EsRunning','label':'Released','color':'primary'},\
+         {'value':'EsComplete','label':'Complete','color':'positive'}",
+        "{'value':'ZZ_UNKNOWN','label':'ZZ_UNKNOWN','color':''}",
+        "'columnLabels':{'EsNotStarted':'Draft','EsRunning':'Released'}",
+    ] {
+        assert!(labelled.contains(expected), "{expected} in {labelled}");
+    }
+    let paired = part_of(&out, r#"<m-list-views id="Paired_views""#, ">");
+    for expected in [
+        "{'value':'EsRunning','label':'Going','color':'primary'}",
+        "{'value':'EsComplete','label':'Complete','color':'positive'}",
+        "{'value':'ZZ_UNKNOWN','label':'Unknown','color':''}",
+        "'columnLabels':{'EsRunning':'Going','ZZ_UNKNOWN':'Unknown'}",
+    ] {
+        assert!(paired.contains(expected), "{expected} in {paired}");
+    }
+    let failed = part_of(&out, r#"<m-list-views id="Failed_views""#, ">");
+    assert!(
+        failed.contains("{'value':'EsRunning','label':'Running','color':'primary'}")
+            && !failed.contains("columnLabels"),
+        "{failed}"
+    );
 }
 
 /// `scan-input` (style-guide §8.1, WH-SCAN): an m-scan-input over the screen's scanResolve transition with the form and field
@@ -2034,4 +2289,180 @@ fn a_qvue_only_screen_asked_for_in_html_under_apps_opens_in_material() {
     let elsewhere = get("/Only", &[]);
     assert_eq!(elsewhere.status, 404, "{}", elsewhere.body_text());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F2: a link, a dialog's button and a submit with a `shortcut` carry `data-shortcut` (which the shell's keymap clicks)
+/// and show the key in an m-kbd; a dialog takes it as its `shortcut` property; a key that is not one character and one in
+/// a list row are left out. html writes the key as the accesskey.
+#[test]
+fn a_shortcut_marks_its_element_and_shows_its_key() {
+    let out = render_mode("keys", "", "qvt", &[]);
+    for expected in [
+        r#"data-shortcut="h" aria-keyshortcuts="h""#,
+        r#"<span class="m-kbd m-shortcut" aria-hidden="true">h</span>"#,
+        r#"data-shortcut="R" aria-keyshortcuts="Shift+R""#,
+        r#"shortcut="d""#,
+        r#"shortcut="l""#,
+        r#"data-shortcut="w""#,
+        r#"data-shortcut="y""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    for absent in [r#"data-shortcut="x""#, "ctrl+s", r#"shortcut="x""#] {
+        assert!(!out.contains(absent), "{absent} in {out}");
+    }
+    let html = render_mode("keys", "", "html", &[]);
+    // a container-dialog's and a dynamic-dialog's button too
+    for expected in [
+        r#"accesskey="h""#,
+        r#"accesskey="R""#,
+        r#"accesskey="w""#,
+        r#"accesskey="d""#,
+        r#"accesskey="l""#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains(r#"accesskey="x""#), "{html}");
+}
+
+/// F3 and F7 (plans/archive/MR-Upgrade-Framework.md): a list's rows take a roving tabindex (the first 0, the others -1), the cell
+/// of its `row-open-field` is `data-row-open` (Enter on a row follows its link), and a dialog with `keep-open` passes it and
+/// its `keep-values` to its component; one without keep-open passes neither.
+#[test]
+fn a_list_row_takes_the_row_keys_and_a_keep_open_dialog_says_so() {
+    let out = render_mode("entry", "", "qvt", &[]);
+    for expected in [
+        // a grid: its rows and cells by their roles, the row the keys act on aria-selected (round 2)
+        r#"<div role="grid" class="table q-table" id="Lines_table""#,
+        r#"<div role="row" class="tr" tabindex="0" aria-selected="true">"#,
+        r#"<div role="row" class="tr" tabindex="-1" aria-selected="false">"#,
+        r#"<div role="rowgroup" class="tbody">"#,
+        r#"<m-container-dialog id="AddLineDialog""#,
+        r#"keep-open keep-values="partyId, fromDate">"#,
+        r#"<m-dynamic-dialog id="QuickAdd""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    assert_eq!(out.matches(r#"tabindex="0""#).count(), 1, "{out}");
+    assert_eq!(
+        out.matches("data-row-open").count(),
+        2,
+        "the Line cell of each row: {out}"
+    );
+    let open = out.find("data-row-open").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[open..]
+            .find("lineId=L1")
+            .is_some_and(|at| at < out[open..].find("partyId=P2").unwrap_or(usize::MAX)),
+        "{out}"
+    );
+    let quick = out.find("<m-dynamic-dialog").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        out[quick..]
+            .split('>')
+            .next()
+            .is_some_and(|tag| tag.contains(" keep-open") && !tag.contains("keep-values")),
+        "{out}"
+    );
+    let once = out
+        .find(r#"<m-container-dialog id="OnceDialog""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!out[once..].split('>').next().unwrap_or("").contains("keep-"), "{out}");
+    assert_compiles(&["entry".to_string()], std::slice::from_ref(&out));
+}
+
+/// A form-list's `focus-field` (plans/archive/MR-Upgrade-Framework.md, Round 2): the first row that takes input in the field has it,
+/// the first data row's form (Counts) or, when only the add row takes input in it, that row's form (Lines); an add row whose
+/// form does not have it comes back to it, or to its first field, after its own save (`refocus-field`).
+#[test]
+fn a_list_focus_field_goes_to_the_first_row_that_takes_it_and_an_add_row_comes_back_to_it() {
+    let out = render_mode("entry-list", "", "qvt", &[]);
+    let tag = |id: &str| {
+        let at = out
+            .find(&format!(r#"<m-form name="{id}""#))
+            .unwrap_or_else(|| panic!("{id} in {out}"));
+        out[at..].split('>').next().unwrap_or("").to_string()
+    };
+    assert!(tag("Lines_last").contains(r#"focus-field="productId""#), "{out}");
+    assert!(!tag("Lines_last").contains("refocus-field"), "{out}");
+    assert!(!tag("Lines_0").contains("focus-field"), "{out}");
+    assert!(tag("Counts_0").contains(r#"focus-field="quantity""#), "{out}");
+    assert!(!tag("Counts_1").contains("focus-field"), "{out}");
+    assert!(tag("Counts_last").contains(r#"refocus-field="quantity""#), "{out}");
+    assert_eq!(out.matches(r#" focus-field="#).count(), 2, "{out}");
+    // a box with an id is remembered by the screen that holds it: a hash of its location, the same each render
+    let memory = |out: &str| {
+        let at = out
+            .find(r#"<m-container-box id="Notes""#)
+            .unwrap_or_else(|| panic!("{out}"));
+        let tag = out[at..].split('>').next().unwrap_or("").to_string();
+        tag.split("memory-key=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(memory(&out).starts_with('s') && memory(&out).len() > 2, "{out}");
+    assert_eq!(memory(&out), memory(&render_mode("entry-list", "", "qvt", &[])));
+    assert_compiles(&["entry-list".to_string()], std::slice::from_ref(&out));
+}
+
+/// F1 (plans/archive/MR-Upgrade-Framework.md): a form-single field that only shows a value (a display, an anchor link) has the box
+/// `m-field-ro`, and its widgets `compact-text`, which compact density draws as label and value text in columns; an id
+/// field's display is `m-id` (the mono font). A display beside a button, one in a field-row-big and a field with an input
+/// keep their boxes, and a box-less widget after a shows-only box is not drawn as text. html draws every display as its
+/// label and text already.
+#[test]
+fn a_field_that_only_shows_a_value_is_marked_for_the_compact_text_form() {
+    let out = render_mode("fields-text", "", "qvt", &[]);
+    assert_eq!(out.matches(r#"class="q-ma-sm m-field-ro""#).count(), 3, "{out}");
+    assert_eq!(out.matches("compact-text").count(), 3, "{out}");
+    for expected in [
+        r#"<m-display name="orderId" id="OrderHeader_orderId_display" label="Order" label-wrapper compact-text class="String m-id""#,
+        r#"<m-display name="grandTotal" id="OrderHeader_grandTotal_display" label="Total" label-wrapper compact-text class="Double""#,
+        r#"<m-field label="Placed by" compact-text>"#,
+        r#"<m-display name="statusId" id="OrderHeader_statusId_display" label="Status" label-wrapper class="String m-id""#,
+        r#"<div class="big-row-item"><m-display name="customerNote" id="OrderHeader_customerNote_display" label="Customer note" label-wrapper class="String""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    // a field with no box (a hidden and a display) after a shows-only box is not drawn as text: the box's close ends it
+    let currency = out
+        .find(r#"id="OrderHeader_currencyUomId_display""#)
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        !out[currency..].split('>').next().unwrap_or("").contains("compact-text"),
+        "{out}"
+    );
+    let note = out.find(r#"name="note""#).unwrap_or_else(|| panic!("{out}"));
+    let note_box = out[..note].rfind("<div class=").unwrap_or(0);
+    assert!(
+        out[note_box..note].starts_with(r#"<div class="q-ma-sm">"#),
+        "{}",
+        &out[note_box..note]
+    );
+    let html = render_mode("fields-text", "", "html", &[]);
+    assert!(html.contains(r#"<span class="display String">SO100</span>"#), "{html}");
+}
+
+/// A record screen that declares `peek` (the compact form its peek pane asks for) renders with it, but no URL built in
+/// the render carries it: a form's answer and a link out of the pane open the full screen.
+#[test]
+fn a_url_built_in_a_peek_render_does_not_carry_peek() {
+    let out = render_mode(
+        "Peek",
+        "/Order",
+        "qvt",
+        &[("orderId", "O7"), ("peek", "true"), ("lastStandalone", "true")],
+    );
+    for expected in [
+        r#"href="/Order/update?orderId=O7""#,
+        r#"href="/Order?orderId=O7""#,
+        r#"action="/Order/update""#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    // the screen still reads it
+    assert!(out.contains("compact: true"), "{out}");
+    assert!(!out.contains("&amp;peek") && !out.contains("?peek"), "{out}");
 }

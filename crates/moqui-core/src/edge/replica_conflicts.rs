@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Replication conflicts (plans/archive/Edge-Node.md §10, E12; plans/Edge-Node2.md §4.1, E16): a record of a paired
+//! Replication conflicts (plans/archive/Edge-Node.md §10, E12; plans/archive/Edge-Node2.md §4.1, E16): a record of a paired
 //! node's set that claims an item another owner holds ([`claims::copy_claim`]: a mail address, a chat bridge id, a phone
 //! number) is not applied. On an all-in-one node the server's own item wins ([`claims::own_claim`]); on any node that
 //! takes links, another active pairing's copy wins ([`claims::claim_among`]: the first claim holds), except a chat bridge
@@ -397,7 +397,7 @@ pub fn recheck_conflicts(
         Ok(recheck_in(factory, &owners, facade, paired_node_id, None))
     })?;
     // a reader that keeps something built from a set's copies builds it again, here and on the other members of an
-    // edge cluster (plans/Edge-Node2.md §4.6)
+    // edge cluster (plans/archive/Edge-Node2.md §4.6)
     let sets: BTreeSet<&String> = applied.iter().collect();
     for set in &sets {
         super::note_applied(facade, set);

@@ -750,7 +750,7 @@ impl EntityFind {
 
     /// A count by a blind index's value counts the rows a list answers, so a row whose decrypted value is not the one
     /// asked for (an index a writer of the database copied from another row) is not counted, as the list leaves it
-    /// out (plans/Sealed-Secrets.md §3.2). Such a count reads the rows; a lookup by value finds few. A distinct count
+    /// out (plans/archive/Sealed-Secrets.md §3.2). Such a count reads the rows; a lookup by value finds few. A distinct count
     /// of selected fields is refused, as a distinct find that reads an encrypted field is.
     fn count_checked(&self) -> Result<i64, Error> {
         let mut rows = self.clone();
@@ -960,7 +960,7 @@ impl EntityFind {
                     entry.field.entity_alias.is_none() && field_rw::is_encrypted_name(entity, &entry.field.name)
                 }) {
                     return Err(Error::new(format!(
-                        "field {} of {} is encrypted, and a find cannot order by it (plans/Sealed-Secrets.md §3.2)",
+                        "field {} of {} is encrypted, and a find cannot order by it (plans/archive/Sealed-Secrets.md §3.2)",
                         entry.field.name, entity.full_name
                     )));
                 }
@@ -978,7 +978,7 @@ impl EntityFind {
                     .cloned()
                     .collect();
                 // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
-                // drops again after the decrypt (plans/Sealed-Secrets.md §3.2). A distinct or aggregate find would
+                // drops again after the decrypt (plans/archive/Sealed-Secrets.md §3.2). A distinct or aggregate find would
                 // count rows apart by that key, so it cannot read an encrypted field.
                 // A field a blind check compares on the row is read too, when the find selects fields without it.
                 let mut checked: Vec<String> = Vec::new();
@@ -1003,7 +1003,7 @@ impl EntityFind {
                     || (select_fields.is_empty() && field_rw::has_encrypted_name(entity));
                 if reads_encrypted && (self.distinct || having.is_some() || has_aggregate(entity)) {
                     return Err(Error::new(format!(
-                        "a distinct or aggregate find of {} cannot read an encrypted field (plans/Sealed-Secrets.md §3.2): \
+                        "a distinct or aggregate find of {} cannot read an encrypted field (plans/archive/Sealed-Secrets.md §3.2): \
                          select the fields it groups by",
                         entity.full_name
                     )));
@@ -1112,7 +1112,7 @@ impl EntityFind {
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
-                // a `v2` value stays as stored until its field is read (plans/Sealed-Secrets.md §3.5)
+                // a `v2` value stays as stored until its field is read (plans/archive/Sealed-Secrets.md §3.5)
                 let (stored, sealed) = field_rw::seal_read(&facade, entity, mapped)?;
                 if !plan
                     .checks
@@ -1305,7 +1305,7 @@ struct ReadPlan {
 /// another row, or two values share an HMAC. The find leaves it out.
 fn blind_mismatch(entity: &moqui_db::model::EntityDefinition) {
     tracing::error!(
-        "a row of {} found by a blind index does not hold the value asked for; left out (plans/Sealed-Secrets.md §3.2)",
+        "a row of {} found by a blind index does not hold the value asked for; left out (plans/archive/Sealed-Secrets.md §3.2)",
         entity.full_name
     );
 }

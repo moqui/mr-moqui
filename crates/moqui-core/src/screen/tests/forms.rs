@@ -556,9 +556,9 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
     );
     assert!(html.contains("Could not find <code>NoSuchScreen</code>"), "{html}");
     // error.xml names /css and /js paths. They are not screens or files under this temporary root, so each URL is
-    // `#`, as Java's getUrlWithBase when the target does not exist. The version query is still appended.
-    assert!(html.contains("<link rel=\"stylesheet\" href=\"#?v="), "{html}");
-    assert!(html.contains("<script src=\"#?v="), "{html}");
+    // `#`, as Java's getUrlWithBase when the target does not exist, and has no version (no content to name).
+    assert!(html.contains("<link rel=\"stylesheet\" href=\"#\">"), "{html}");
+    assert!(html.contains("<script src=\"#\">"), "{html}");
     // the html client is not deferred (Header.html.fancy), so moqui.request is there while the body parses
     assert!(!html.contains("defer"), "{html}");
     let lower = html.to_ascii_lowercase();
@@ -570,6 +570,74 @@ fn the_shell_wraps_a_page_and_the_real_error_pages_show_the_error_context() {
     assert_eq!(
         serve_at(&world.factory, rest, &site.root).header("Content-Type"),
         Some("application/json")
+    );
+}
+
+/// The footer's scripts and style sheets of this site carry their content's `?v=` (`sri.assetVersion`: the first 16 hex digits
+/// of the file's SHA-256), as the header's do, so a browser takes a changed file at once (the client of `/qapps` is a
+/// footer script; a browser kept its day-old copy after an upgrade: plans/archive/MR-Upgrade-Framework.md, Round 2 browser check)
+/// and keeps an unchanged one across a restart; a file changed in place gets a new one. One with a query, of another site
+/// or with no file there is written as given.
+#[test]
+fn the_footer_scripts_and_style_sheets_carry_their_content_version() {
+    use sha2::Digest as _;
+    let site = shell_root("footer-version");
+    std::fs::write(
+        site.dir.join("Shell/Home.xml"),
+        r#"<screen require-authentication="false"><actions><script>
+            footer_scripts.add('/js/Client.js'); footer_scripts.add('/js/Asked.js?x=1'); footer_scripts.add('https://cdn.example/a.js')
+            footer_scripts.add('/js/Missing.js'); footer_stylesheets.add('/css/Late.css')
+        </script></actions><widgets><label text="the home page"/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(site.dir.join("Shell/js")).unwrap();
+    std::fs::create_dir_all(site.dir.join("Shell/css")).unwrap();
+    std::fs::write(site.dir.join("Shell/js/Client.js"), "var client = 1;").unwrap();
+    std::fs::write(site.dir.join("Shell/css/Late.css"), "a { color: red; }").unwrap();
+    let version = |text: &str| -> String {
+        sha2::Sha256::digest(text.as_bytes())[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let world = World::open("");
+    let page = || {
+        let mut home = request("GET", "/");
+        home.set_header("accept", "text/html");
+        let page = serve_at(&world.factory, home, &site.root);
+        assert_eq!(page.status, 200, "{}", page.body_text());
+        page.body_text()
+    };
+    let html = page();
+    assert!(
+        html.contains(&format!(
+            "<script src=\"/js/Client.js?v={}\"></script>",
+            version("var client = 1;")
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<link rel=\"stylesheet\" href=\"/css/Late.css?v={}\">",
+            version("a { color: red; }")
+        )),
+        "{html}"
+    );
+    assert!(html.contains("<script src=\"/js/Asked.js?x=1\"></script>"), "{html}");
+    assert!(
+        html.contains("<script src=\"https://cdn.example/a.js\"></script>"),
+        "{html}"
+    );
+    assert!(html.contains("<script src=\"/js/Missing.js\"></script>"), "{html}");
+    // the file changed (another size): its link changes with it
+    std::fs::write(site.dir.join("Shell/js/Client.js"), "var client = 22;").unwrap();
+    let html = page();
+    assert!(
+        html.contains(&format!(
+            "<script src=\"/js/Client.js?v={}\"></script>",
+            version("var client = 22;")
+        )),
+        "{html}"
     );
 }
 

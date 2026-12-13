@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Menu" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dev AIDE's menu by the HEMP process (plans/Dev-HEMP.md §4, H6), outlined as a shared section as chapter 5
+        asks: the Overview, then an entry for each phase in the order of the Story of HEMP, each opening its page
+        (Summary) with the screens of the phase's artifacts under it in the book's names, then Boards (opening the
+        component's boards), the tools and the Book. The menu is DevAide.xml's subscreens, and a phase's entry is its
+        screen with the subscreens of its artifacts. Its elements name no target, so the Screen Flow
+        shows the screens and not the menu that every screen has.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/ExistingSystem.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Review.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Boards.xml"/>
+    <section id="sm4qe" title="Process">
+        <description>the HEMP part of the menu, in the order the work goes</description>
+        <element id="e7wnd" kind="link" label="Overview">
+            <shows>first and the default: the HEMP artifacts of a component by group</shows>
+            <interaction>clicked</interaction>
+            <response>the Overview opens</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="eqr2v" kind="link" label="Requirements">
+            <shows>its Summary, Business Case, Process Story (Find, Edit and View as tabs), Actor Definition, Requirement
+                Statement and Experience Story</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or the screen of that artifact</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+        </element>
+        <element id="e3kxb" kind="link" label="Existing System">
+            <shows>its Summary and Overlaps and Gaps</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or a story's activities with their overlaps and gaps</response>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+        </element>
+        <element id="eu8hz" kind="link" label="User Interface Design">
+            <shows>its Summary, Screen Outline and Screen Flow Diagram</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, the Screen Outlines or the Screen Flow</response>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/DesignUserInterface#a8c3m"/>
+        </element>
+        <element id="e9tfc" kind="link" label="Technical Design">
+            <shows>its Summary, Data Statement, Data Model (the entity modeler), Data Mapping, Initial Data (the data
+                files), Process Outline and System Interface</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or the screen of that artifact</response>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+        </element>
+        <element id="eb6mj" kind="link" label="Implementation">
+            <shows>its Summary, Screen (the screen builder), Service &amp; API (the service writer), ECA Rule and
+                Customization</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or the tool for that artifact</response>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+        </element>
+        <element id="ezc1p" kind="link" label="Review">
+            <shows>its Summary, Implementation Review and Test Scenario</shows>
+            <interaction>the entry or one of its screens clicked</interaction>
+            <response>the phase's page, or the review or the test scenarios</response>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+        <element id="eh0ds" kind="link" label="Boards">
+            <shows>the component's Boards, which the entry opens, and Summary, what a board is; a board opens from the
+                list</shows>
+            <interaction>the entry or Summary clicked</interaction>
+            <response>the component's boards, or what a board is and its kinds</response>
+            <link type="designs" ref="story/GatherRequirements#a6ntv"/>
+            <link type="designs" ref="story/DesignUserInterface#absk7"/>
+        </element>
+    </section>
+    <section id="sp5ga" title="Tools and the book">
+        <element id="ewk3r" kind="link" label="Tools">
+            <shows>after the process: Workspace, Repositories, Artifacts, Tasks and Settings, as they were before the menu
+                was by process</shows>
+            <interaction>clicked</interaction>
+            <response>the tool opens</response>
+            <link type="designs" ref="story/Implement#ar4da"/>
+        </element>
+        <element id="eg2yn" kind="link" label="Book">
+            <shows>last: the HEMP book</shows>
+            <interaction>clicked</interaction>
+            <response>the Book opens at its first page</response>
+            <link type="designs" ref="story/HempProcess#a55og"/>
+            <link type="designs" ref="story/HempProcess#ash91"/>
+            <link type="designs" ref="story/HempProcess#as0if"/>
+            <link type="designs" ref="story/HempProcess#aor5q"/>
+            <link type="designs" ref="story/HempProcess#a5pzm"/>
+            <link type="designs" ref="story/HempProcess#ahcod"/>
+        </element>
+    </section>
+</screen-outline>

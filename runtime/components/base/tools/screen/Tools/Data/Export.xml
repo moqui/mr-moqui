@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 const edw = ec.entity.makeDataWriter()
                 // the place on the server a file or directory output writes: a name under runtime/export, never a path of
-                // its own (plans/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
+                // its own (plans/archive/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
                 const exportPlace = (name) => {
                     const text = String(name || '').trim()
                     const plain = text !== '' && !text.startsWith('/') && !text.includes('\\') && !text.includes('\0') &&
@@ -165,7 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
             // the place on the server a file or directory output writes: a name under runtime/export, never a path of
-            // its own (plans/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
+            // its own (plans/archive/Sealed-Secrets.md §3.7); its parent directories are made. Null, with a message, for a path.
             const exportPlace = (name) => {
                 const text = String(name || '').trim()
                 const plain = text !== '' && !text.startsWith('/') && !text.includes('\\') && !text.includes('\0') &&

@@ -18,7 +18,15 @@ along with this software (see the LICENSE.md file). If not, see
     of the whole call when there is one. The mixed audio (else the first track) is the clock: every other track is put at
     the clock's time less its startOffsetMs, checked twice a second and moved when it drifts; with the mixed audio, the
     per-track audio is muted so nothing is heard twice. A track cut into several segments plays them one after another by
-    segmentSeq. Each file downloads (recordingFile); Delete is for the one who recorded it, after a confirmation. -->
+    segmentSeq. A browser that cannot play Ogg Opus (older Safari) or VP8 plays each segment's web-audio or web-video variant
+    (recordingVariant, made by the media helper on demand); where that fails too the page says so and offers the downloads.
+    Each file downloads (recordingFile). Export video (a screen share large, or a grid) and Export audio ask the media helper
+    for one file saved to the user's own Files (exportRecording); its progress is polled (recordingExports) while it is
+    made, and the saved file downloads (exportFile). Transcribe asks for the recording's transcript (transcribeRecording: a
+    job that takes each person's track to text, merged by time), shows its progress (recordingTranscript, polled while it is
+    made) and opens the save dialog when it is done (m-transcript-save, WebrootCall.js: a Knowledge page or a Markdown file,
+    private to the user, plans/archive/Machine-Learning.md §2.9); Save the transcript opens it again later. Delete is for the one
+    who recorded it, after a confirmation that says exports and transcripts already saved stay their owners'. -->
 <template><div class="m-call-recordings q-pa-sm column q-gutter-md">
     <div class="row items-center">
         <div class="text-h6">{{t('Recordings')}}</div><q-space></q-space>
@@ -49,6 +57,46 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-chip dense square :color="stateColor(selected)" text-color="white">{{stateText(selected)}}</q-chip>
                 <span class="text-caption m-muted">{{t('Recorded by')}} {{selected.ownerName}}</span>
             </div>
+            <div v-if="canExport" class="row items-center q-gutter-sm q-mb-sm">
+                <q-btn-dropdown split unelevated dense no-caps color="primary" icon="sym_o_movie" :label="t('Export video')"
+                    :disable="exporting" @click="exportAs('video', 'screenLarge')">
+                    <q-list dense>
+                        <q-item clickable v-close-popup @click="exportAs('video', 'screenLarge')"><q-item-section>{{t('Screen share large, cameras beside it')}}</q-item-section></q-item>
+                        <q-item clickable v-close-popup @click="exportAs('video', 'grid')"><q-item-section>{{t('Cameras in a grid')}}</q-item-section></q-item>
+                    </q-list>
+                </q-btn-dropdown>
+                <q-btn outline dense no-caps icon="sym_o_graphic_eq" :label="t('Export audio')" :disable="exporting" @click="exportAs('audio')"></q-btn>
+                <span class="text-caption m-muted">{{t('Saved to your Files, in Call recordings')}}</span>
+            </div>
+            <!-- Transcribe (plans/archive/Machine-Learning.md §2.9): each person's track to text, merged by time, then saved where the user picks -->
+            <div v-if="canExport" class="row items-center q-gutter-sm q-mb-sm">
+                <q-btn outline dense no-caps icon="sym_o_description" class="m-recording-transcribe" :label="transcriptDone ? t('Transcribe again') : t('Transcribe')"
+                    :disable="transcribing" @click="transcribe"></q-btn>
+                <q-btn v-if="transcriptDone" flat dense no-caps icon="sym_o_save" class="m-recording-transcript-save" :label="t('Save the transcript')" @click="saveOpen = true"></q-btn>
+                <div v-if="transcribing" class="col column m-recording-transcript-progress">
+                    <span class="text-caption m-muted">{{job.state === 'pending' ? t('Waiting to transcribe') : t('Transcribing each person\'s audio') + ' ' + Math.round(job.progress * 100) + '%'}}</span>
+                    <q-linear-progress :value="job.progress" :indeterminate="job.state === 'pending'" rounded></q-linear-progress>
+                </div>
+                <span v-else-if="job.state === 'failed'" class="text-caption text-warning">{{job.errorText || t('The transcript failed')}}</span>
+            </div>
+            <m-transcript-save v-if="selected" v-model="saveOpen" :source="{callRecordingId: selected.callRecordingId}" :request="request"></m-transcript-save>
+            <q-list v-if="exports.length" dense bordered separator class="rounded-borders q-mb-sm">
+                <q-item v-for="x in exports" :key="x.callRecordingExportId">
+                    <q-item-section avatar><q-icon :name="x.exportKind === 'audio' ? 'sym_o_graphic_eq' : 'sym_o_movie'"></q-icon></q-item-section>
+                    <q-item-section>
+                        <q-item-label>{{x.exportKind === 'audio' ? t('Audio export') : t('Video export')}}<span v-if="x.fileName"> · {{x.fileName}}</span></q-item-label>
+                        <q-item-label caption v-if="x.state === 'pending' || x.state === 'running'">
+                            {{x.state === 'pending' ? t('Waiting') : t('Making') + ' ' + Math.round(x.progress * 100) + '%'}}
+                            <q-linear-progress :value="x.progress" :indeterminate="x.state === 'pending'" class="q-mt-xs" rounded></q-linear-progress>
+                        </q-item-label>
+                        <q-item-label caption v-else-if="x.state === 'done'">{{t('Saved to your Files')}} · {{sizeText(x.byteSize)}}</q-item-label>
+                        <q-item-label caption v-else class="text-warning">{{x.errorText || t('The export failed')}}</q-item-label>
+                    </q-item-section>
+                    <q-item-section side v-if="x.state === 'done'">
+                        <q-btn flat dense no-caps icon="sym_o_download" :label="t('Download')" :href="exportUrl(x)" target="_blank"></q-btn>
+                    </q-item-section>
+                </q-item>
+            </q-list>
             <div v-if="boardLinks.length" class="row items-center q-gutter-xs q-mb-sm">
                 <span>{{t('Meeting boards')}}</span><q-btn v-for="b in boardLinks" :key="b.wikiPageId" flat dense icon="sym_o_draw"
                     :label="b.title" @click="$root.setUrl(moqui.call.appRoot()+'/Boards/Board?wikiPageId='+encodeURIComponent(b.wikiPageId))"/>
@@ -58,15 +106,16 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-tab v-for="(p, i) in selected.periods" :key="p.period" :name="p.period" :label="t('Part') + ' ' + (i + 1)"></q-tab>
             </q-tabs>
             <div v-if="period">
+                <q-banner v-if="playbackProblem" dense rounded class="m-tonal q-mb-sm">{{t('This browser cannot play these recordings, and this server could not convert them for it. Download the files below to play them.')}}</q-banner>
                 <div v-if="videoTracks.length" :style="gridStyle">
                     <div v-for="tr in videoTracks" :key="tr.key" style="position:relative;background:#000;aspect-ratio:16/9;border-radius:8px;overflow:hidden">
                         <video :ref="(el) => setElement(tr.key, el)" playsinline muted preload="auto" style="width:100%;height:100%;object-fit:contain"
-                            @ended="next(tr)"></video>
+                            @ended="next(tr)" @error="failed"></video>
                         <div class="absolute-bottom-left q-pa-xs text-white text-caption">{{tr.name}}</div>
                     </div>
                 </div>
                 <div v-for="tr in audioTracks" :key="tr.key" style="display:none">
-                    <audio :ref="(el) => setElement(tr.key, el)" preload="auto" :muted="!!mixTrack && tr !== mixTrack" @ended="next(tr)"></audio>
+                    <audio :ref="(el) => setElement(tr.key, el)" preload="auto" :muted="!!mixTrack && tr !== mixTrack" @ended="next(tr)" @error="failed"></audio>
                 </div>
                 <div class="row items-center q-gutter-sm q-mt-sm">
                     <q-btn round unelevated color="primary" :icon="playing ? 'sym_o_pause' : 'sym_o_play_arrow'" :aria-label="playing ? t('Pause') : t('Play')" @click="toggle"></q-btn>
@@ -94,7 +143,8 @@ const DRIFT = 0.3;
 module.exports = {
     name: 'Recordings',
     data() {
-        return { recordings: [], boardLinks: [], count: 0, page: 0, loaded: false, selectedId: null, periodNum: null, playing: false, position: 0, timer: null };
+        return { recordings: [], boardLinks: [], count: 0, page: 0, loaded: false, selectedId: null, periodNum: null, playing: false, position: 0, timer: null,
+            exports: [], exporting: false, exportTimer: null, playbackProblem: false, job: { state: null }, jobTimer: null, saveOpen: false };
     },
     computed: {
         selected() { return this.recordings.find((r) => r.callRecordingId === this.selectedId) || null; },
@@ -122,6 +172,11 @@ module.exports = {
             return end;
         },
         hasMore() { return this.recordings.length < this.count; },
+        // the selected recording's transcript job: waiting or being made, or done (its document can be saved)
+        transcribing() { return this.job.state === 'pending' || this.job.state === 'running'; },
+        transcriptDone() { return this.job.state === 'done'; },
+        // every user listed may read the recording; one still going is exported once it stops
+        canExport() { return !!this.selected && this.selected.state !== 'recording' && this.selected.state !== 'paused' && this.selected.periods.length > 0; },
         gridStyle() {
             const n = this.videoTracks.length;
             const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
@@ -131,9 +186,14 @@ module.exports = {
     watch: {
         periodNum() { this.stop(); this.$nextTick(() => this.place(0)); }
     },
-    created() { this.elements = {}; },
+    created() {
+        this.elements = {};
+        // what this browser plays of the recordings' own files: Ogg Opus (not older Safari) and VP8 in WebM
+        const probe = (tag, type) => { try { return !!document.createElement(tag).canPlayType(type); } catch (e) { return true; } };
+        this.plays = { audio: probe('audio', 'audio/ogg; codecs="opus"'), video: probe('video', 'video/webm; codecs="vp8"') };
+    },
     mounted() { this.load(); },
-    beforeUnmount() { this.stop(); },
+    beforeUnmount() { this.stop(); clearTimeout(this.exportTimer); clearTimeout(this.jobTimer); },
     methods: {
         t,
         url(name) { return this.$root.basePath + '/' + (this.$root.currentPathList || ['BasicComms', 'Calls', 'Recordings']).join('/') + '/' + name; },
@@ -169,10 +229,63 @@ module.exports = {
                 if (this.selectedId === r.callRecordingId) this.boardLinks = [...new Map((out.shown || []).map(b => [b.wikiPageId,b])).values()];
             }, () => {});
             this.periodNum = r.periods.length ? r.periods[0].period : null;
+            this.playbackProblem = false;
+            this.exports = [];
+            this.loadExports();
+            clearTimeout(this.jobTimer);
+            this.job = r.transcript || { state: null };
+            if (this.transcribing) this.jobTimer = setTimeout(() => this.loadJob(false), 2000);
             this.$nextTick(() => this.place(0));
         },
+        // the user's exports of the selected recording, polled every two seconds while one is being made
+        loadExports() {
+            clearTimeout(this.exportTimer);
+            const id = this.selectedId;
+            if (!id) return;
+            this.request('recordingExports', { callRecordingId: id }).then((json) => {
+                if (this.selectedId !== id) return;
+                this.exports = json.exportList || [];
+                if (this.exports.some((x) => x.state === 'pending' || x.state === 'running')) this.exportTimer = setTimeout(() => this.loadExports(), 2000);
+            }, () => null);
+        },
+        exportAs(kind, layout) {
+            if (!this.selected) return;
+            this.exporting = true;
+            const params = { callRecordingId: this.selected.callRecordingId, exportKind: kind, layout: layout || 'screenLarge' };
+            this.request('exportRecording', params, 'POST').then(() => { this.exporting = false; this.loadExports(); }, () => { this.exporting = false; });
+        },
+        // the recording's transcript asked for (a job: each leg's track by the batch model, merged by time), its progress
+        // polled; the save dialog opens when it is done
+        transcribe() {
+            if (!this.selected || this.transcribing) return;
+            const id = this.selected.callRecordingId;
+            this.request('transcribeRecording', { callRecordingId: id }, 'POST').then((json) => {
+                if (json.reasonCode || this.selectedId !== id || !json.transcript) return;
+                this.job = json.transcript;
+                clearTimeout(this.jobTimer);
+                this.jobTimer = setTimeout(() => this.loadJob(true), 2000);
+            }, () => null);
+        },
+        // the job's state every two seconds while it is waiting or made; asked here (opened), the save dialog when it is done
+        loadJob(opened) {
+            clearTimeout(this.jobTimer);
+            const id = this.selectedId;
+            if (!id) return;
+            this.request('recordingTranscript', { callRecordingId: id }).then((json) => {
+                if (this.selectedId !== id || !json.transcript) return;
+                this.job = json.transcript;
+                const r = this.recordings.find((x) => x.callRecordingId === id);
+                if (r) r.transcript = json.transcript;
+                if (this.transcribing) { this.jobTimer = setTimeout(() => this.loadJob(opened), 2000); return; }
+                if (this.job.state !== 'done' || !opened) return;
+                if (this.job.failedCount) moqui.notifyMessages([{ type: 'warning', message: t('Some of the audio could not be transcribed') }], []);
+                this.saveOpen = true;
+            }, () => null);
+        },
+        exportUrl(x) { return this.url('exportFile') + '?callRecordingExportId=' + encodeURIComponent(x.callRecordingExportId); },
+        failed() { this.playbackProblem = true; },
         remove(r) {
-            this.$q.dialog({ title: t('Delete the recording?'), message: t('Its files are deleted for everyone who may play it.'),
+            this.$q.dialog({ title: t('Delete the recording?'), message: t('Its files and its transcript are deleted for everyone who may play it. Exports and transcripts already saved to someone\'s Files or Knowledge stay theirs.'),
                 ok: { label: t('Delete'), color: 'negative', unelevated: true, noCaps: true }, cancel: { label: t('Cancel'), flat: true, noCaps: true } })
                 .onOk(() => {
                     if (this.selectedId === r.callRecordingId) { this.stop(); this.selectedId = null; }
@@ -181,6 +294,13 @@ module.exports = {
         },
         fileUrl(segment, inline) {
             return this.url('recordingFile') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) + (inline ? '&inline=true' : '');
+        },
+        // the segment as this browser plays it: the file, or its web-audio or web-video variant made by the server
+        mediaUrl(track, segment) {
+            const video = track.kind === 'video';
+            if (this.plays && this.plays[video ? 'video' : 'audio']) return this.fileUrl(segment, true);
+            return this.url('recordingVariant') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) +
+                '&preset=' + (video ? 'web-video' : 'web-audio');
         },
         setElement(key, el) {
             if (el) this.elements[key] = el;
@@ -206,7 +326,7 @@ module.exports = {
                     if (!el.paused) el.pause();
                     continue;
                 }
-                const src = this.fileUrl(where.segment, true);
+                const src = this.mediaUrl(tr, where.segment);
                 if (el.dataset.segment !== where.segment.callRecordingSegmentId) {
                     el.dataset.segment = where.segment.callRecordingSegmentId;
                     el.src = src;

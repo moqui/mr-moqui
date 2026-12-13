@@ -60,7 +60,9 @@ function committed(body) {
       if (ec.message.hasError()) throw new Error(ec.message.errorsString)
     })
   } catch (err) {
-    if (!ec.message.hasError()) ec.message.addError(message(err))
+    // a throw with no error recorded is recorded of its class (ec.message.errorClass): a fault (a database error, a
+    // timeout) unless it carries a refusal's kind or mark, so a web answer with a fault is a 500 a client tries again (MD5-5)
+    if (!ec.message.hasError()) ec.message.addError(message(err), ec.message.errorClass(err))
     return null
   }
   return out

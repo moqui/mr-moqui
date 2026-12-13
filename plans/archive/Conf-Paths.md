@@ -489,7 +489,7 @@ One commit each, on master.
 7. Removal: `default-property`, `${}` expansion in conf readers, and the boot refusal of `${` in conf attributes.
 8. Docs: [Run-Deploy](../../docs/Run-Deploy.md) "Properties" becomes "Settings and the environment"; the other guides,
    the security docs and the `runtime/conf` READMEs; the README's redesign list; [Parity-Diffs](../Parity-Diffs.md);
-   the names in [Sealed-Secrets](../Sealed-Secrets.md) §2. Then this plan is archived.
+   the names in [Sealed-Secrets](Sealed-Secrets.md) §2. Then this plan is archived.
 
 ## 8. Decisions
 

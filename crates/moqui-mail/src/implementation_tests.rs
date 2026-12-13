@@ -743,6 +743,111 @@ fn a_captured_send_is_captured_whatever_the_host() {
     capture.set_enabled(None).unwrap();
 }
 
+/// With the mail capture on, a send with no EmailServer at all is captured as one through a server with no host: a
+/// template's and a stored system message's are Sent, while a mail client message's is still refused. With it off, the
+/// send is refused as before.
+#[test]
+fn a_captured_send_is_captured_with_no_server() {
+    let _lock = lock_tests();
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    moqui_core::service::load_definitions().unwrap();
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "NO_SERVER"),
+            ("fromAddress", "from@example.com"),
+            ("subject", "Hello"),
+        ],
+    );
+    let status = |id: &str| {
+        let _authz = context.disable_authz();
+        let message = super::find_one(&facade, MESSAGE, "emailMessageId", id)
+            .unwrap()
+            .unwrap();
+        field_text(&message, "statusId")
+    };
+    let errors = || {
+        let errors = context.message().errors().join("\n");
+        context.message().clear_errors();
+        errors
+    };
+    let send_template = || {
+        let params = BTreeMap::from([
+            ("emailTemplateId".to_string(), Value::string("NO_SERVER")),
+            ("toAddresses".to_string(), Value::string("to@example.com")),
+            ("body".to_string(), Value::string("Hi")),
+        ]);
+        let out = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailTemplate", &params).expect("send");
+        out.get("emailMessageId")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    let send_message = |id: &str| {
+        let params = BTreeMap::from([("emailMessageId".to_string(), Value::string(id))]);
+        let _ = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailMessage", &params);
+    };
+    let message = |id: &str, account: &str| {
+        let mut fields = vec![
+            ("emailMessageId", id),
+            ("statusId", "ES_READY"),
+            ("fromAddress", "from@example.com"),
+            ("toAddresses", "to@example.com"),
+            ("subject", "Stored"),
+            ("bodyText", "Hello"),
+        ];
+        if !account.is_empty() {
+            fields.push(("emailAccountId", account));
+        }
+        seed(&facade, &context, MESSAGE, &fields);
+    };
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailAccount",
+        &[
+            ("emailAccountId", "NO_SERVER_ACCT"),
+            ("accountKindEnumId", "EakExternal"),
+            ("statusId", "EasActive"),
+        ],
+    );
+    message("NO_SERVER_SYS", "");
+    message("NO_SERVER_CLIENT", "NO_SERVER_ACCT");
+    let _authz = context.disable_authz();
+    let capture = moqui_core::service::mail_capture::MailCapture::of(context.factory());
+    moqui_core::service::mail_capture::allow();
+
+    capture.set_enabled(Some(true)).unwrap();
+    capture.clear();
+    let id = send_template();
+    assert_eq!(errors(), "");
+    assert_eq!(status(&id), "ES_SENT");
+    send_message("NO_SERVER_SYS");
+    assert_eq!(errors(), "");
+    assert_eq!(status("NO_SERVER_SYS"), "ES_SENT");
+    let mails = capture.messages();
+    assert_eq!(mails.len(), 2);
+    assert_eq!(mails[0].subject, "Hello");
+    assert_eq!(mails[1].subject, "Stored");
+    send_message("NO_SERVER_CLIENT");
+    assert_eq!(status("NO_SERVER_CLIENT"), "ES_READY");
+    assert_eq!(
+        capture.messages().len(),
+        2,
+        "a client message with no server is not captured"
+    );
+
+    capture.set_enabled(Some(false)).unwrap();
+    capture.clear();
+    let id = send_template();
+    assert!(errors().contains("No EmailServer record found"));
+    assert_eq!(status(&id), "ES_READY");
+    assert!(capture.messages().is_empty());
+    capture.set_enabled(None).unwrap();
+}
+
 /// A list email's extra headers go out and stay on the message for a send again; one the letter writes itself, or a
 /// value with a line break (an injected header), is left out.
 #[test]
@@ -1119,7 +1224,7 @@ fn screen_body_renders_html_and_text_and_sends_with_attachments() {
     assert_eq!(part("report-one.csv").1, "text/csv");
     assert_eq!(
         String::from_utf8_lossy(&part("report-one.csv").2).trim(),
-        "name,greeting\none,Ada"
+        "\u{FEFF}name,greeting\none,Ada"
     );
     assert!(String::from_utf8_lossy(&part("report-two.csv").2).contains("two,Ada"));
     assert_eq!(part("report.txt").1, "text/plain");
@@ -1343,6 +1448,117 @@ fn a_body_screen_that_fails_to_render_does_not_send() {
     let messages = context.message().messages().join("\n");
     assert!(messages.contains("Error sending email"), "{messages}");
     assert!(messages.contains("NoSuchScreen.xml"), "{messages}");
+    assert!(sink.sent().is_empty());
+}
+
+/// BOSS INS-UI-001: every refusal before the message is handed to a transport answers deliveryOutcome `not-sent` with
+/// its notSentReason, so a caller that keeps a ledger (scheduled report delivery) records it as not sent rather than as
+/// an outcome that is not known: no template, a body that does not render, an attachment that cannot be made, no From
+/// address, no SMTP host, and no recipient left in the server's allowed domains.
+#[test]
+fn a_template_send_refused_before_any_transport_answers_not_sent() {
+    let _lock = lock_tests();
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    moqui_core::service::load_definitions().unwrap();
+    smtp_server(&facade, &context, "NS_SMTP");
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailServer",
+        &[("emailServerId", "NS_NO_HOST"), ("smtpHost", "")],
+    );
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailServer",
+        &[
+            ("emailServerId", "NS_DOMAINS"),
+            ("smtpHost", "smtp.example.com"),
+            ("smtpPort", "25"),
+            ("allowedToDomains", "example.org"),
+        ],
+    );
+    let template = |id: &str, server: &str, from: &str, screen: &str| {
+        let mut fields = vec![
+            ("emailTemplateId", id),
+            ("emailServerId", server),
+            ("fromAddress", from),
+            ("subject", "Report"),
+        ];
+        if !screen.is_empty() {
+            fields.push(("bodyScreenLocation", screen));
+        }
+        seed(&facade, &context, "moqui.basic.email.EmailTemplate", &fields);
+    };
+    let broken = fixture("NoSuchScreen.xml");
+    template("NS_BROKEN_BODY", "NS_SMTP", "from@example.com", &broken);
+    template("NS_NO_FROM", "NS_SMTP", "", "");
+    template("NS_HOSTLESS", "NS_NO_HOST", "from@example.com", "");
+    template("NS_OTHER_DOMAIN", "NS_DOMAINS", "from@example.com", "");
+    template("NS_ATTACH", "NS_SMTP", "from@example.com", "");
+    // a subject whose expression fails: the service body's error, which the call would record and answer with nothing
+    seed(
+        &facade,
+        &context,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "NS_BAD_SUBJECT"),
+            ("emailServerId", "NS_SMTP"),
+            ("fromAddress", "from@example.com"),
+            ("subject", "${noSuchThing.call()}"),
+        ],
+    );
+    let sink = SinkGuard::install();
+    let send = |id: &str, extra: Vec<(&str, Value)>| {
+        let mut params = BTreeMap::new();
+        params.insert("emailTemplateId".to_string(), Value::string(id));
+        params.insert("toAddresses".to_string(), Value::string("to@example.com"));
+        params.insert("body".to_string(), Value::string("Hi"));
+        params.insert("createEmailMessage".to_string(), Value::Bool(false));
+        for (name, value) in extra {
+            params.insert(name.to_string(), value);
+        }
+        let out = moqui_core::service::sync("org.moqui.mail.EmailServices.send#EmailTemplate", &params)
+            .unwrap_or_else(|err| panic!("{id}: {err}"));
+        context.message().clear();
+        out
+    };
+    let unsafe_inline = Value::List(vec![map(vec![
+        ("contentId", Value::string("not safe!")),
+        ("fileName", Value::string("a.png")),
+        ("contentType", Value::string("image/png")),
+        ("contentBytes", Value::Bytes(vec![1, 2, 3])),
+    ])]);
+    for (id, extra, reason) in [
+        ("NS_MISSING", vec![], "No EmailTemplate"),
+        ("NS_BROKEN_BODY", vec![("body", Value::string(""))], "NoSuchScreen.xml"),
+        ("NS_NO_FROM", vec![], "From address is empty"),
+        ("NS_HOSTLESS", vec![], "SMTP Host is empty"),
+        ("NS_OTHER_DOMAIN", vec![], "allowed"),
+        (
+            "NS_ATTACH",
+            vec![("inlineAttachments", unsafe_inline.clone())],
+            "Content-ID",
+        ),
+        ("NS_BAD_SUBJECT", vec![], "The email could not be made"),
+        // a To the message cannot carry fails its build before any connection: refused, not a transport failure
+        (
+            "NS_ATTACH",
+            vec![("toAddresses", Value::string("not an address"))],
+            "not an address",
+        ),
+    ] {
+        let out = send(id, extra);
+        assert_eq!(
+            out.get("deliveryOutcome").and_then(Value::as_str),
+            Some("not-sent"),
+            "{id}: {out:?}"
+        );
+        assert!(!out.contains_key("messageId"), "{id}: {out:?}");
+        let said = out.get("notSentReason").and_then(Value::as_str).unwrap_or("");
+        assert!(said.contains(reason), "{id}: {said}");
+    }
     assert!(sink.sent().is_empty());
 }
 

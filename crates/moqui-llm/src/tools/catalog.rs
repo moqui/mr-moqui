@@ -70,9 +70,13 @@ pub struct Exposure {
     pub classification: Option<Classification>,
     pub expose_assistant: bool,
     pub expose_mcp: bool,
+    /// How an MCP call of it is approved (`mcpApprovalModeEnumId`); empty is ask.
+    pub mcp_approval: super::ApprovalMode,
     pub preview: PreviewMode,
     pub lock_version: i64,
     pub disabled: bool,
+    /// The MCP Apps panel of its results (`ui://moqui/...`); one this server does not serve is logged and left out.
+    pub ui_resource_uri: Option<String>,
 }
 
 impl Exposure {
@@ -96,6 +100,10 @@ impl Exposure {
             None => PreviewMode::OnDemand,
             Some(text) => PreviewMode::parse(&text).ok_or(format!("{text} is not none, on-demand or always"))?,
         };
+        let mcp_approval = match text_of(row, "mcpApprovalModeEnumId") {
+            None => super::ApprovalMode::Ask,
+            Some(text) => super::ApprovalMode::parse(&text).ok_or(format!("{text} is not an approval mode"))?,
+        };
         let schema_override = match text_of(row, "schemaOverrideJson") {
             None => None,
             Some(text) => match serde_json::from_str::<Json>(&text) {
@@ -104,6 +112,14 @@ impl Exposure {
                 Err(error) => return Err(format!("its schemaOverrideJson does not read: {error}")),
             },
         };
+        let ui_resource_uri = text_of(row, "uiResourceUri").filter(|uri| {
+            let known = crate::mcp::apps::known(uri);
+            if !known {
+                // refused when saved, so a row that names one came from data; a debug line, since rows are read often
+                tracing::debug!("the tool {tool_name} names {uri}, a panel this server does not serve; left out");
+            }
+            known
+        });
         Ok(Self {
             tool_name,
             service_name,
@@ -114,9 +130,11 @@ impl Exposure {
             // a row opts a service in for the assistant unless it says otherwise
             expose_assistant: flag_of(row, "exposeAssistant") != Some(false),
             expose_mcp: flag_of(row, "exposeMcp") == Some(true),
+            mcp_approval,
             preview,
             lock_version: int_of(row, "lockVersion").unwrap_or(0),
             disabled: flag_of(row, "disabled") == Some(true),
+            ui_resource_uri,
         })
     }
 }
@@ -338,7 +356,7 @@ impl Catalog {
         });
         for exposure in rows {
             let offered = if mcp {
-                exposure.expose_mcp
+                exposure.expose_mcp && exposure.mcp_approval != super::ApprovalMode::Never
             } else {
                 exposure.expose_assistant
             };
@@ -454,6 +472,7 @@ impl Catalog {
         self.entries.extend(super::delegate::entries(facade, agent_id, policy));
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
+        self.entries.extend(super::worker::entries(facade, agent_id, policy));
         self.entries.sort_by(|left, right| left.name.cmp(&right.name));
         self.withhold();
         self

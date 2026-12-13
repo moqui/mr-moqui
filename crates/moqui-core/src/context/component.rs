@@ -403,6 +403,17 @@ pub fn read_component(path: &Path) -> Result<ComponentInfo, Error> {
     component_from_dir(path, None)
 }
 
+/// A component version with `${moqui_version}` (the base and dev components') as the framework's own version, unless a
+/// property or the environment names one (`set`, empty when none does), which `env::expand` then reads. It was never
+/// set, so those components had no version.
+fn framework_version_in(version: &str, set: &str) -> String {
+    if set.is_empty() {
+        version.replace("${moqui_version}", env!("CARGO_PKG_VERSION"))
+    } else {
+        version.to_string()
+    }
+}
+
 fn component_from_dir(path: &Path, fallback: Option<&MNode>) -> Result<ComponentInfo, Error> {
     if !vfs::exists(path) {
         return Err(Error::new(format!(
@@ -433,7 +444,7 @@ fn component_from_dir(path: &Path, fallback: Option<&MNode>) -> Result<Component
         .and_then(|node| node.attribute("version"))
         .filter(|value| !value.is_empty());
     let version = match version_attr {
-        Some(value) => env::expand(&value)?,
+        Some(value) => env::expand(&framework_version_in(&value, &env::get_prop_or_env("moqui_version")))?,
         None => "unknown".to_string(),
     };
     let mut depends_on = Vec::new();
@@ -592,6 +603,13 @@ fn check_dependency_order(sorted: &[String], by_name: &HashMap<String, Component
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_framework_version_placeholder_is_the_framework_s_own_unless_set() {
+        assert_eq!(framework_version_in("${moqui_version}", ""), env!("CARGO_PKG_VERSION"));
+        assert_eq!(framework_version_in("${moqui_version}", "3.1.0"), "${moqui_version}");
+        assert_eq!(framework_version_in("1.2.0", ""), "1.2.0");
+    }
 
     struct Scratch(PathBuf);
 

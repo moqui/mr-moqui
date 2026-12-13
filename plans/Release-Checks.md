@@ -1,6 +1,6 @@
 # Release checks
 
-Status 2026-11-30: plan, first pass; nothing built. It came out of [Autofill-Tools](Autofill-Tools.md), whose web
+Status 2026-11-30: plan, first pass; nothing built. It came out of [Autofill-Tools](archive/Autofill-Tools.md), whose web
 tabs make the desktop app a browser that must keep up with Chromium's security fixes, and it stands alone: it serves
 servers that never open a web tab. It is short on purpose and is worth expanding before it is built: the feed's exact
 format and signing, the pipeline's sources, the component cases and the screens are outlined here, not designed. The
@@ -59,6 +59,11 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   issue counts against it.
 - The same pipeline can report the other pinned engines and libraries later; the Rust advisories are `cargo deny`'s
   already.
+- **The server's Chromium** (added Dec 2 for [Assist-Presenter](archive/Assist-Presenter.md) D27): the browser worker browses
+  the web with the server's Chromium (embedded, downloaded or the distribution's), which the CEF pin does not cover.
+  The pipeline also compares the Chromium that `embed-chromium` and `./moq chromium-download` take with Stable's
+  security releases (a snapshot at the branch position misses Stable's merges), and a server's readiness check (RC2)
+  names its worker's Chromium version when it is behind.
 
 ### 2.3 In the apps
 
@@ -83,7 +88,7 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   builds; a build of another's names its own in the app.
 - **Without any request,** the app knows its own build date. A build older than a set age says so in the same
   places, so an app that never asks still tells its user to look.
-- **Web tabs** ([Autofill-Tools §3.2](Autofill-Tools.md#32-isolation-of-a-web-tab)): an app that is behind a
+- **Web tabs** ([Autofill-Tools §3.2](archive/Autofill-Tools.md#32-isolation-of-a-web-tab)): an app that is behind a
   `security` release, or past the age, shows a warning in the browser's chrome on every web tab. It does not turn
   them off. A setting can make it do so (links then open the system browser), off by default (D3).
 - **A build with no update feed** (a distribution's package, a build of one's own) reads the product feed for the
@@ -164,7 +169,8 @@ hand. Each is checked on its own: one that fails is logged by name and shown as 
 | RC2 | **Servers and components:** the `release-check` conf (off), the check by hand, the job, `ReleaseStatus`, the readiness provider, the notification, the component sources with `source-url` and `release-feed`, the columns on System › Components, a manager's Instances | With the check on, a newer framework or component release is in "Needs attention" and notified once; with it off, the server makes no request |
 | RC3 | **Apps:** the daily feed check, its switch and its description ("About updates…", Privacy), the age notice, the warning on web tabs and the setting that turns them off, the direct-download APK, the client older than its server | An app behind a security release says so in the tray and on every web tab |
 
-RC2 depends on nothing else. RC1 and RC3 are done before Autofill-Tools' web tabs (AT3) are in a release.
+RC2 depends on nothing else. RC1 and RC3 are done before Autofill-Tools' web tabs (AT3) are in a release, and RC1's
+server Chromium watch before Assist-Presenter's external web (AP5).
 
 ## 4. Tests
 

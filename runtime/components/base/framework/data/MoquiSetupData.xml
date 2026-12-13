@@ -88,7 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
         <parameters parameterName="systemMessageRemoteId" parameterValue="EmbeddedDbBackup"/>
     </moqui.service.job.ServiceJob>
 
-    <!-- Certificates by ACME (plans/Edge-Node2.md §4.8): the statuses of a name set up on System › Certificates, and the
+    <!-- Certificates by ACME (plans/archive/Edge-Node2.md §4.8): the statuses of a name set up on System › Certificates, and the
          job that renews those names before they run out. Paused until a name is set up there, which unpauses it; it
          is paused again when the last such name is removed. It renews only names set up there (moqui.server.AcmeName)
          and never asks for a certificate for any other. -->
@@ -136,9 +136,17 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Delete the content blobs nothing refers to any more (after the git collection, which may leave some), nightly -->
     <moqui.service.job.ServiceJob jobName="gc_ContentBlobs_daily" description="Delete unreferenced content blobs"
             serviceName="org.moqui.resource.ResourceServices.gc#ContentBlobs" cronExpression="0 30 4 * * ?" paused="N"/>
+    <!-- The dbresource files and folders users deleted that have been in a trash (the root's or a drive's) longer than
+        resource-facade trash-days (TrashServices.purge#Trash) -->
+    <moqui.service.job.ServiceJob jobName="purge_ResourceTrash_daily" description="Delete trashed files older than the days kept"
+            serviceName="org.moqui.resource.TrashServices.purge#Trash" cronExpression="0 15 4 * * ?" paused="N"/>
     <!-- The drive zips, exports and previews under runtime/tmp older than a day (FileServices.clean#DriveTempFiles) -->
     <moqui.service.job.ServiceJob jobName="clean_DriveTempFiles_hourly" description="Remove drive temporary files older than a day"
             serviceName="org.moqui.resource.FileServices.clean#DriveTempFiles" cronExpression="0 17 * * * ?" paused="N"/>
+    <!-- Media variants and thumbnails under media@variant-location older than media@variant-days, and job directories
+        under runtime/tmp/media a stopped server left (MediaServices.expire#MediaVariants) -->
+    <moqui.service.job.ServiceJob jobName="expire_MediaVariants_daily" description="Remove media variants older than the days kept"
+            serviceName="org.moqui.media.MediaServices.expire#MediaVariants" cronExpression="0 25 4 * * ?" paused="N"/>
     <!-- Pipelines (docs/interfaces/Pipelines.md): each finds nothing on a server with no runner pool. Queued job runs are
         started soon after they are queued as a rule; the start job takes what that left -->
     <moqui.service.job.ServiceJob jobName="start_QueuedJobRuns_frequent" description="Start queued pipeline job runs"

@@ -621,6 +621,130 @@ fn a_read_on_another_device_sends_no_push_and_a_clear() {
     assert_eq!(number(&out, "droppedCount"), 1);
 }
 
+/// A SIM room (plans/archive/Comms-Messaging2.md §2): the phone of its `CbtSim` bridge (the bridge's `deviceLoginKey`) gets
+/// none of the room's message pushes, since it notified from the SIM already, but a clear of its owner's read, which it
+/// was never sent a push of; the owner's other devices as before.
+#[test]
+fn a_sim_rooms_phone_gets_no_message_push_but_the_clear() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.chat.ChatBridge",
+        &[
+            ("chatBridgeId", text("SIM1")),
+            ("typeEnumId", text("CbtSim")),
+            ("adapterName", text("sim")),
+            ("ownerUserId", text("bob")),
+            ("deviceInstallId", text("0123456789abcdef0123456789abcdef")),
+            ("deviceLoginKey", text("key-BOB-PHONE")),
+            ("statusId", text("CbsConnected")),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomBridge",
+        &[
+            ("chatRoomBridgeId", text("SIMMAP1")),
+            ("chatRoomId", text(&bed.room)),
+            ("chatBridgeId", text("SIM1")),
+            ("externalRoomId", text("+18015550142")),
+            ("directionEnumId", text("CrbBoth")),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+    // the room's SIM texts as the phone posted them: two read, and one past the read (a newer text the phone has)
+    for (id, seq, external) in [
+        ("SIMX1", 0, "s:4:1796000000000"),
+        ("SIMX2", 1, "m:9:1796000005000:2"),
+        ("SIMX3", 999_999, "s:12:1796000009000"),
+    ] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatEventExternal",
+            &[
+                ("chatEventExternalId", text(id)),
+                ("chatRoomId", text(&bed.room)),
+                ("eventSeq", Value::I64(seq)),
+                ("chatBridgeId", text("SIM1")),
+                ("externalRoomId", text("+18015550142")),
+                ("externalEventId", text(external)),
+                ("originEnumId", text("CeoInbound")),
+            ],
+        );
+    }
+    login("alice");
+    send(&bed.room, "<p>Hello</p>", &[]);
+    run(bed.now);
+    assert_eq!(devices(&bed.net.take()), set(["BOB-WEB", "DAVE-UP"]));
+    login("bob");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 1_000);
+    let clears = bed.net.take();
+    assert_eq!(devices(&clears), set(["BOB-PHONE", "BOB-WEB"]));
+    assert!(clears.iter().all(|post| payload(post)["kind"] == "clear"));
+    // the phone's clear names the room's key on its SIM bridge and the newest SIM text read (not the one past the
+    // read), which its SIM texts mark read up to; the web's names neither
+    for post in &clears {
+        let said = payload(post);
+        let phone = devices(std::slice::from_ref(post)).contains("BOB-PHONE");
+        assert_eq!(
+            said["simReadDate"],
+            if phone {
+                serde_json::json!(1_796_000_005_000_i64)
+            } else {
+                serde_json::Value::Null
+            },
+            "{said}"
+        );
+        assert_eq!(
+            said["simRoom"],
+            if phone {
+                serde_json::json!("+18015550142")
+            } else {
+                serde_json::Value::Null
+            },
+            "{said}"
+        );
+    }
+    // another user's read sends the phone nothing
+    login("dave");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 2_000);
+    assert!(!devices(&bed.net.take()).contains("BOB-PHONE"));
+    // a room with no SIM text read (its only ones the desktop's, waiting for the phone): no clear, which would read
+    // nothing on the phone
+    for id in ["SIMX1", "SIMX2", "SIMX3"] {
+        update(
+            &bed.facade,
+            "moqui.chat.ChatEventExternal",
+            &[("chatEventExternalId", id)],
+            &[("externalEventId", text(&format!("pending:{id}")))],
+        );
+    }
+    login("alice");
+    send(&bed.room, "<p>Again</p>", &[]);
+    run(bed.now + 3_000);
+    bed.net.take();
+    login("bob");
+    ok(&format!("{CHAT}.mark#Read"), &[("chatRoomId", text(&bed.room))]);
+    run(bed.now + 4_000);
+    let clears = bed.net.take();
+    assert!(devices(&clears).contains("BOB-WEB"));
+    assert!(!devices(&clears).contains("BOB-PHONE"));
+}
+
+/// A SIM text's origin date is the third part of its external id (`s:<_id>:<date>`, `m:<_id>:<date>:2`); another id
+/// has none.
+#[test]
+fn a_sim_texts_date_is_read_from_its_external_id() {
+    assert_eq!(sim_event_date("s:4:1796000000000"), Some(1_796_000_000_000));
+    assert_eq!(sim_event_date("m:9:1796000005000:2"), Some(1_796_000_005_000));
+    for other in ["s:4", "x:4:17", "s:4:", "s:4:12a", "$event:server", ""] {
+        assert_eq!(sim_event_date(other), None, "{other}");
+    }
+}
+
 /// Rule 4: on do not disturb the pushes are held, and go as one summary per room and device when it ends.
 #[test]
 fn do_not_disturb_holds_the_pushes_and_sends_one_summary() {
@@ -809,6 +933,79 @@ fn pending_pushes_merge_per_device_and_room() {
         .collect();
     assert_eq!(payload(&posts[0])["count"], 1);
     assert_eq!(outbox(&bed.facade, "BOB-PHONE").len(), 2);
+}
+
+/// A device's pushes of a room go in order: a message written while the room's push is held by a worker (another
+/// node's send) waits until that lease ends, and one due meanwhile is not sent while the older one is held.
+#[test]
+fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let phone = |net: &Recorder| -> Vec<Post> {
+        net.take()
+            .into_iter()
+            .filter(|post| post.device == "BOB-PHONE")
+            .collect()
+    };
+    bed.net.answer(
+        "BOB-PHONE",
+        &[Sent::Retry {
+            after_millis: None,
+            error: "503".to_string(),
+        }],
+    );
+    login("alice");
+    send(&bed.room, "<p>one</p>", &[]);
+    run(bed.now);
+    bed.net.take();
+    // another node takes the first push to send it again
+    let first = field(&outbox(&bed.facade, "BOB-PHONE")[0], "pushOutboxId");
+    let lease_end = bed.now + 2_000 + LEASE_MILLIS;
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &first)],
+        &[
+            ("leaseOwner", text("other-node")),
+            ("leaseExpiresDate", stamp(lease_end)),
+        ],
+    );
+    send(&bed.room, "<p>two</p>", &[]);
+    run(bed.now + 3_000);
+    assert!(phone(&bed.net).is_empty(), "not sent past the held push");
+    let pushes = outbox(&bed.facade, "BOB-PHONE");
+    assert_eq!(pushes.len(), 2, "not merged into the held push");
+    assert_eq!(field(&pushes[0], "pushOutboxId"), first);
+    let second = field(&pushes[1], "pushOutboxId");
+    assert_eq!(millis_of(&pushes[1], "nextAttemptDate"), Some(lease_end));
+
+    // due while the older one is still held: it waits
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &second)],
+        &[("nextAttemptDate", stamp(bed.now + 3_000))],
+    );
+    run(bed.now + 4_000);
+    assert!(phone(&bed.net).is_empty(), "deferred behind the older push");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "attemptCount"), "0");
+
+    // the other node sent it: the newer goes
+    update(
+        &bed.facade,
+        OUTBOX,
+        &[("pushOutboxId", &first)],
+        &[
+            ("statusEnumId", text("PosSent")),
+            ("leaseOwner", Value::Null),
+            ("leaseExpiresDate", Value::Null),
+        ],
+    );
+    run(bed.now + 5_000);
+    let posts = phone(&bed.net);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(payload(&posts[0])["snippet"], "two");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusEnumId"), "PosSent");
 }
 
 /// FCM 429 and 5xx wait with backoff and jitter, or the Retry-After FCM gave, and the push fails after its tries; the
@@ -1242,6 +1439,188 @@ fn the_payload_is_encrypted_to_each_device() {
     assert!(said["snippet"].is_null());
     assert_eq!(said["roomName"], "Sealed");
     assert_eq!(said["senderName"], "Alice");
+    // the sender's id goes with the sender's name (an encrypted room's push names the sender too), and a local user has
+    // no avatar link: the app draws the initials
+    assert_eq!(said["senderUserId"], "alice");
+    assert!(said.get("senderAvatarUrl").is_none(), "{said}");
+}
+
+/// An event of an outside sender (`senderActorId`) in the bed's room, not stored: what a push of it says is read from it.
+fn outside_event(bed: &Bed, actor: &str, body: &str) -> EntityValue {
+    let mut event = bed.facade.make_value(EVENT).unwrap();
+    for (name, value) in [
+        ("chatRoomId", bed.room.as_str()),
+        ("eventTypeEnumId", "CetMessage"),
+        ("senderActorId", actor),
+        ("bodyText", body),
+    ] {
+        event.set(name, text(value));
+    }
+    event.set("eventSeq", Value::I64(9));
+    event
+}
+
+/// MG2 (Comms-Messaging2 row 7): a push carries the sender's face as ids and links only, never an image: a local
+/// sender's user id, an outside sender's https avatar URL (no other scheme, no user or password); none without the
+/// sender's name; and the whole payload, sealed for an FCM device, stays under the push services' 4096 bytes, the avatar
+/// URL left out where it would not fit.
+#[test]
+fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let outside = |id: &str, name: &str, avatar: &str| {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(id)),
+                ("externalUserId", text("")),
+                ("displayName", text(name)),
+                ("avatarUrl", text(avatar)),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.chat.ChatActor",
+            &[("chatActorId", text(id)), ("chatExternalUserId", text(id))],
+        );
+    };
+    let pushed = |actor: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+        Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
+            .unwrap()
+            .payload(true, 1, false)
+    };
+    outside("XU1", "Gina", "https://i.example.com/gina.jpeg");
+    let said = pushed("XU1");
+    assert_eq!(said["senderName"], "Gina");
+    assert_eq!(said["senderAvatarUrl"], "https://i.example.com/gina.jpeg");
+    assert!(said["senderUserId"].is_null(), "{said}");
+    for (id, url) in [
+        ("XU2", "http://i.example.com/gina.jpeg"),
+        ("XU3", "https://user:secret@i.example.com/gina.jpeg"),
+        ("XU4", "mxc://example.org/abc"),
+        ("XU5", "https:///gina.jpeg"),
+    ] {
+        outside(id, "Gina", url);
+        assert!(pushed(id).get("senderAvatarUrl").is_none(), "{url}");
+    }
+    outside(
+        "XU6",
+        "Gina",
+        &format!("https://i.example.com/{}", "a".repeat(MAX_AVATAR_URL)),
+    );
+    assert!(pushed("XU6").get("senderAvatarUrl").is_none(), "too long");
+    // no name for the sender: no face either
+    outside("XU7", "", "https://i.example.com/nobody.jpeg");
+    let said = pushed("XU7");
+    assert_eq!(said["senderName"], "");
+    assert!(
+        said.get("senderAvatarUrl").is_none() && said["senderUserId"].is_null(),
+        "{said}"
+    );
+
+    // the longest names and snippet (4-byte characters) and the longest avatar URL
+    let long = |n: usize| "😀".repeat(n);
+    update(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", &bed.room)],
+        &[("roomName", text(&long(MAX_NAME)))],
+    );
+    let url = format!("https://i.example.com/{}", "a".repeat(MAX_AVATAR_URL - 22));
+    assert_eq!(url.len(), MAX_AVATAR_URL);
+    outside("XU8", &long(MAX_NAME), &url);
+    let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+    let content = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", &long(MAX_SNIPPET))).unwrap();
+    for count in [1, 2] {
+        let mut payload = content.payload(true, count, false);
+        assert!(
+            payload.to_string().len() <= MAX_PAYLOAD_BYTES,
+            "{}",
+            payload.to_string().len()
+        );
+        // as the outbox sends it
+        payload["pushId"] = "PUSH-SUBSCRIPTION-0123456789".into();
+        payload["ackId"] = "100123456".into();
+        let sealed = push_crypto::encrypt(payload.to_string().as_bytes(), UA_PUBLIC, AUTH).unwrap();
+        assert!(sealed.len() <= 4096, "a Web Push body of {} bytes", sealed.len());
+        let body = fcm_body(
+            "token",
+            "PUSH-SUBSCRIPTION-0123456789",
+            false,
+            Some(&sealed),
+            60,
+            &bed.room,
+        );
+        let data = body["message"]["data"].to_string();
+        assert!(data.len() <= 4096, "an FCM data message of {} bytes", data.len());
+    }
+    // a short room name leaves room for the avatar
+    update(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", &bed.room)],
+        &[("roomName", text("Team"))],
+    );
+    let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+    let said = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", "Hi"))
+        .unwrap()
+        .payload(true, 1, false);
+    assert_eq!(said["senderAvatarUrl"], url.as_str());
+}
+
+/// The phone's contacts name a text's sender (plans/archive/Comms-Messaging2.md §4): a push of an outside sender whose id is an
+/// E.164 number (an SMS or RCS bridge's) carries it as `senderAddress`, in the payload that goes sealed; no other id.
+#[test]
+fn a_push_carries_an_outside_senders_number() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let outside = |id: &str, name: &str, external: &str| {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatExternalUser",
+            &[
+                ("chatExternalUserId", text(id)),
+                ("externalUserId", text(external)),
+                ("displayName", text(name)),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.chat.ChatActor",
+            &[("chatActorId", text(id)), ("chatExternalUserId", text(id))],
+        );
+    };
+    let pushed = |actor: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
+        Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
+            .unwrap()
+            .payload(true, 1, false)
+    };
+    outside("XN1", "+1 801 555 0142", "+18015550142");
+    assert_eq!(pushed("XN1")["senderAddress"], "+18015550142");
+    outside("XN2", "Tel", "tel:+447700900123");
+    assert_eq!(pushed("XN2")["senderAddress"], "+447700900123");
+    for (id, external) in [
+        ("XN3", "gina@xmpp.example.com"),
+        ("XN4", "@gina:matrix.org"),
+        ("XN5", "+0123456789"),
+        ("XN6", "+1234"),
+        ("XN7", "38383"),
+    ] {
+        outside(id, "Gina", external);
+        assert!(pushed(id).get("senderAddress").is_none(), "{external}");
+    }
+    // a sender with no display name is named by the number, which is then its address too
+    outside("XN8", "", "+18015550199");
+    let said = pushed("XN8");
+    assert_eq!(
+        (&said["senderName"], &said["senderAddress"]),
+        (&"+18015550199".into(), &"+18015550199".into())
+    );
 }
 
 /// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
@@ -1803,7 +2182,9 @@ fn a_test_push_goes_the_full_path_to_the_device() {
     assert!(!test_too_soon(&bed.facade, &["OTHER".to_string()], bed.now + 5_000).unwrap());
 }
 
-/// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text.
+/// A ring to a device with keys has its caller and call sealed: only its kind and registration in clear text. A phone
+/// leg's number (`callerNumber`, plans/archive/Comms-Messaging2.md §4) is in the sealed part alone: a device without keys gets
+/// none.
 #[test]
 fn a_ring_to_a_keyed_device_is_sealed() {
     let notice = super::super::fcm::Notice {
@@ -1817,6 +2198,7 @@ fn a_ring_to_a_keyed_device_is_sealed() {
             caller: "Ann".to_string(),
             video: true,
             expires_at: 1_800_000_045_000,
+            caller_number: "+18015550142".to_string(),
         }),
         high: true,
         ttl: 45,
@@ -1836,7 +2218,86 @@ fn a_ring_to_a_keyed_device_is_sealed() {
     assert_eq!(opened["caller"], "Ann");
     assert_eq!(opened["callSessionId"], "CS1");
     assert_eq!(opened["ringSeconds"], "45");
+    assert_eq!(opened["callerNumber"], "+18015550142");
+    assert!(!clear.to_string().contains("5550142"), "{clear}");
     assert_eq!(body["message"]["android"]["priority"], "HIGH");
+    let unsealed = super::super::fcm::device_message("t", "D1", None, &notice, 1_800_000_000);
+    assert_eq!(unsealed["message"]["data"]["caller"], "Ann");
+    assert!(unsealed["message"]["data"].get("callerNumber").is_none(), "{unsealed}");
+    // UnifiedPush encrypts the whole of it: the number is there
+    let unified = super::super::fcm::device_data("D1", &notice, 1_800_000_000);
+    assert_eq!(unified["callerNumber"], "+18015550142");
+}
+
+/// A contacts change (plans/archive/Comms-Messaging2.md §4) is a normal-priority data message of its kind and registration,
+/// sealed as a notification is, with one collapse key per device; never a title or a link.
+#[test]
+fn a_contacts_change_is_a_quiet_sealed_message() {
+    let notice = super::super::fcm::Notice {
+        kind: super::super::fcm::Kind::ContactsChanged,
+        ttl: 3600,
+        ..super::super::fcm::Notice::default()
+    };
+    let body = super::super::fcm::device_message("t", "D1", Some((UA_PUBLIC, AUTH)), &notice, 1_800_000_000);
+    let data = body["message"]["data"].as_object().unwrap();
+    assert_eq!(
+        data.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from(["enc", "kind", "pushId"])
+    );
+    assert_eq!(data["kind"], "contactsChanged");
+    let opened = decrypt(&push_crypto::decode_b64(data["enc"].as_str().unwrap()).unwrap());
+    assert!(
+        opened.get("title").is_none() && opened.get("link").is_none(),
+        "{opened}"
+    );
+    assert_eq!(
+        body["message"]["android"],
+        serde_json::json!({"priority": "NORMAL", "ttl": "3600s", "collapse_key": "contactsChanged"})
+    );
+    let unsealed = super::super::fcm::device_message("t", "D1", None, &notice, 1_800_000_000);
+    assert_eq!(
+        unsealed["message"]["data"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["kind", "pushId", "tag", "topic"])
+    );
+}
+
+/// A SIM bridge's send (plans/archive/Comms-Messaging2.md §2) is a high-priority data message of its kind, registration and
+/// bridge, sealed as a notification is, with one collapse key a bridge; never a title or a link.
+#[test]
+fn a_sim_send_is_an_urgent_sealed_message_of_its_bridge() {
+    let notice = super::super::fcm::Notice {
+        kind: super::super::fcm::Kind::SimSend {
+            chat_bridge_id: "SIM1".to_string(),
+        },
+        high: true,
+        ttl: 600,
+        ..super::super::fcm::Notice::default()
+    };
+    let body = super::super::fcm::device_message("t", "D1", Some((UA_PUBLIC, AUTH)), &notice, 1_800_000_000);
+    let data = body["message"]["data"].as_object().unwrap();
+    assert_eq!(
+        data.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from(["enc", "kind", "pushId"])
+    );
+    assert_eq!(data["kind"], "simSend");
+    let opened = decrypt(&push_crypto::decode_b64(data["enc"].as_str().unwrap()).unwrap());
+    assert_eq!(opened["chatBridgeId"], "SIM1");
+    assert!(
+        opened.get("title").is_none() && opened.get("link").is_none(),
+        "{opened}"
+    );
+    assert_eq!(
+        body["message"]["android"],
+        serde_json::json!({"priority": "HIGH", "ttl": "600s", "collapse_key": "simSend:SIM1"})
+    );
+    let unified = super::super::fcm::device_data("D1", &notice, 1_800_000_000);
+    assert_eq!(unified["chatBridgeId"], "SIM1");
+    assert_eq!(unified["kind"], "simSend");
 }
 
 /// A disappearing message merged into a push that waits for an ordinary one: the push lasts as long as the ordinary

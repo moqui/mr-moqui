@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The summary story of @component@: a high-level activity for each thing the organization does, each naming the
+    detailed story that tells it (detail="story/Name", a file of its own in this directory). How to write one is in the
+    HEMP book, Dev AIDE › Book, "3. Gathering Requirements". -->
+<process-story title="Summary" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+</process-story>

@@ -33,9 +33,11 @@
 //! state a turn carries; [`prompts`] is the suggested prompts' registration point; [`audit`] has the admin services of
 //! System › LLM › Conversations, Runs and Approvals.
 
+mod adjust;
 pub mod audit;
 mod canvas;
 mod extras;
+mod history;
 pub mod files;
 pub mod prompts;
 mod read;
@@ -66,7 +68,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
 }
 
 /// The longest message a turn takes, in characters.
-pub const MAX_MESSAGE_CHARS: usize = 16_000;
+pub const MAX_MESSAGE_CHARS: usize = 64_000;
 /// The longest client id and client message id.
 const MAX_ID_CHARS: usize = 100;
 
@@ -78,10 +80,15 @@ pub const CALLS: &[&str] = &[
     "turn",
     "cancel",
     "archive",
+    "renameConversation",
+    "attachConversation",
+    "exportConversation",
     "retry",
     "follow",
     "context",
     "submitted",
+    "returnHandoff",
+    "deciderTicket",
     "decide",
     "preview",
     "answer",
@@ -93,6 +100,7 @@ pub const CALLS: &[&str] = &[
     "attachments",
     "attachment",
     "transcribe",
+    "speak",
     "textAction",
     "memories",
     "memory",
@@ -397,11 +405,16 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "turn" => write::turn(&caller, params),
         "cancel" => write::cancel(&caller, params),
         "archive" => write::archive(&caller, params),
+        "renameConversation" => history::rename(&caller, params),
+        "attachConversation" => history::attach(&caller, params),
+        "exportConversation" => history::export(&caller, params),
         "summarize" => write::summarize(&caller, params),
         "retry" => write::retry(&caller, params),
         "follow" => write::follow(&caller, params),
         "context" => write::context(&caller, params),
         "submitted" => write::submitted(&caller, params),
+        "returnHandoff" => write::return_handoff(&caller, params),
+        "deciderTicket" => write::decider_ticket(&caller, params),
         "decide" => write::decide(&caller, params),
         "preview" => write::preview(&caller, params),
         "answer" => write::answer(&caller, params),
@@ -410,6 +423,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "attachments" => files::attachments(&caller, params),
         "attachment" => files::download(&caller, params).map(|()| Json::Null),
         "transcribe" => extras::transcribe(&caller, params),
+        "speak" => extras::speak(&caller, params),
         "textAction" => extras::text_action(&caller, params),
         "memories" => extras::memories(&caller, params),
         "memory" => extras::memory_call(&caller, params),
@@ -454,8 +468,8 @@ pub fn send(answer: &Answer) {
 fn call_drawer(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Result<BTreeMap<String, Value>, Error> {
     let name = parameters.get("call").map(to_plain_string).unwrap_or_default();
     let answer = call(name.trim(), &Params::new(moqui_core::web::parameters()));
-    // a download sent its file itself
-    if name.trim() == "attachment" && answer.is_ok() {
+    // a download, and speech read aloud, sent their bytes themselves
+    if matches!(name.trim(), "attachment" | "speak") && answer.is_ok() {
         return Ok(BTreeMap::new());
     }
     if let Err(error) = &answer {

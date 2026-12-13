@@ -139,7 +139,7 @@ fn a_pairing_s_queue_cap_is_set_and_unset() {
     assert!(!rows[0].linked);
 }
 
-/// A host's sticky cookie (plans/Edge-Node2.md §4.4): set with the host, kept when a later save names none (a
+/// A host's sticky cookie (plans/archive/Edge-Node2.md §4.4): set with the host, kept when a later save names none (a
 /// Configure's host names), cleared by an empty one, and a name that is not a cookie name refused.
 #[test]
 fn a_host_keeps_its_sticky_cookie_until_one_is_given() {
@@ -175,7 +175,7 @@ fn a_host_keeps_its_sticky_cookie_until_one_is_given() {
     assert!(valid_cookie_name("moqui.session") && valid_cookie_name("__Host-sid"));
 }
 
-/// An edge member's link name on a front (plans/Edge-Node2.md §4.7): the first claim holds against another pairing and
+/// An edge member's link name on a front (plans/archive/Edge-Node2.md §4.7): the first claim holds against another pairing and
 /// against a host name of the pairing's own, a member that comes back with another id takes it over, a member's new
 /// name replaces its old one, and a Configure or the System app cannot take or change it.
 #[test]

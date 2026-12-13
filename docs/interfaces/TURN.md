@@ -96,7 +96,7 @@ Open these ports on the firewall:
 An edge node ([Edge-Node](../../plans/archive/Edge-Node.md) §5.4) runs the embedded TURN of its local nodes' calls, beside
 its media socket (`media-server/turn-server@enabled` true in `conf/edge/MoquiEdgeConf.xml`, on 3478, relays to its own media port). The local node gives
 the legs their credentials, and the edge node's TURN checks them. Each pairing has a secret of its own
-([Edge-Node2](../../plans/Edge-Node2.md) §4.1, E16): base64 of HMAC-SHA1 of the pairing's id, its key's
+([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.1, E16): base64 of HMAC-SHA1 of the pairing's id, its key's
 fingerprint and when it paired, with the edge node's `media-server/turn-server@auth-secret`, which only the edge node holds; a node paired
 again under the same id gets a new secret, and the credentials from before are refused. A node id may not hold `@`. The edge node tells a local node its pairing's secret in the answer
 to the link's Hello, on an up connection whose keys both ends pinned (never in a Hello, which a check before pairing
@@ -122,12 +122,12 @@ permission for the IP of its media address (a permission is for an IP alone; the
 is not the one it handed over (restart it after changing `media-server/turn-server@auth-secret`). With `media-server/turn-server@public-host` a name, Apply's
 DNS list checks its A and AAAA records against the edge node's addresses or its media address.
 
-**An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18). Each member runs its own TURN, with the same
+**An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Each member runs its own TURN, with the same
 `media-server/turn-server@auth-secret` in the cluster's `.env`, so a pairing's secret is the same on every member. The local node keeps it
 for each member its links reach and signs each member's TURN URLs for the calls whose media is there; every member
 reads the active pairings from the shared rows, so a revoke ends a pairing's TURN access on all of them.
 
-**Not through a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19). A front node runs no TURN and passes
+**Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19). A front node runs no TURN and passes
 no UDP: before an edge cluster ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) each edge member's
 `media-server/turn-server@public-host` is a name with an address record at that member's own address, not the front's, and its TURN ports
 are open on it. A front pairing carries no TURN secret.

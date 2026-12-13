@@ -391,7 +391,7 @@ const EXTERNAL_PROPERTY: &str = "media-server/turn-server@external-urls";
 /// (`<expiry>:<legId>`, base64 HMAC-SHA1). Nothing when there are no URLs or no secret. A media node that is this local
 /// node's edge node (`mediaNodeId`, plans/archive/Edge-Node.md §5.4, E7) checks a secret of this node's pairing, which its
 /// link told this node ([`crate::edge::media::turn_secret`]): its URLs get a credential signed with that, whose
-/// username names the pairing (`<expiry>:<legId>@<pairing>`, the id this node paired as, plans/Edge-Node2.md §4.1, E16), and the external ones
+/// username names the pairing (`<expiry>:<legId>@<pairing>`, the id this node paired as, plans/archive/Edge-Node2.md §4.1, E16), and the external ones
 /// another signed with this node's.
 fn make_ice_servers(
     parameters: &BTreeMap<String, Value>,
@@ -414,7 +414,7 @@ fn make_ice_servers(
         .split(',')
         .map(str::to_string)
         .collect();
-    // the handle (plans/Sealed-Secrets.md §3.1): the conf's own secret, or the one the seal's store keeps
+    // the handle (plans/archive/Sealed-Secrets.md §3.1): the conf's own secret, or the one the seal's store keeps
     let own = crate::context::conf_env::secret(SECRET_PROPERTY).unwrap_or_default();
     let edge_secret = crate::context::ExecutionContext::with_current(|ec| {
         crate::edge::media::turn_peer(ec.factory(), &text("mediaNodeId"))
@@ -633,11 +633,21 @@ fn edge_caller_allowed(facade: &EntityFacade, call: &str, leg_node: Option<&str>
     Ok(linked.as_deref() == Some("Y"))
 }
 
+/// The longest caption chunk, `calls/captions@chunk-seconds` within its bounds (1 to 30, 5 by default), as the media
+/// node cuts them.
+fn caption_chunk_seconds() -> u32 {
+    crate::context::conf_env::setting_or_property("calls/captions@chunk-seconds")
+        .trim()
+        .parse::<u32>()
+        .map_or(5, |seconds| seconds.clamp(1, 30))
+}
+
 /// The most audio one caption chunk may carry: 30 seconds of 16 kHz mono WAV is under 1 MiB; this leaves room.
 const MAX_CAPTION_AUDIO: usize = 4 * 1024 * 1024;
 
 /// `org.moqui.call.CallCaptionServices.transcribe#CaptionAudio` (W6, plans/archive/Edge-Node.md §5.4 E7): an edge node's chunk
-/// of a call's audio (`audioBase64`, WAV) through [`crate::llm_hooks::transcribe`] on this node, counted against
+/// of a call's audio (`audioBase64`, WAV) through [`crate::llm_hooks::transcribe`] on this node (the `transcribe-live`
+/// binding, else `transcribe`), counted against
 /// `userId` (who must be a participant of `callSessionId`) and kept as an `LlmCall` with the client
 /// `captions:<callSessionId>`. A refusal is `errorCode` and `errorMessage`, not a service error, so the media node keeps
 /// its code.
@@ -695,7 +705,12 @@ fn transcribe_caption_audio(
         prompt: None,
         user_id: (!user.is_empty()).then_some(user.as_str()),
         purpose: &purpose,
+        // captions: the live model, else the transcribe one
+        feature: "transcribe-live",
         timeout: Some(std::time::Duration::from_secs(seconds)),
+        // a chunk is at most calls/captions@chunk-seconds (1 to 30)
+        max_seconds: Some(caption_chunk_seconds() + 1),
+        progress: None,
     };
     match crate::llm_hooks::transcribe(&factory, &request) {
         Ok(text) => Ok(BTreeMap::from([("text".to_string(), Value::string(text))])),

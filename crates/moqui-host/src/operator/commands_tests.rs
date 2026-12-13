@@ -181,7 +181,7 @@ fn a_blank_service_is_refused_and_a_service_with_no_listener_audited_as_such() {
 }
 
 /// `keyring-reset` is the operator's alone, names its purpose, and needs `--accept`, since it leaves the values under
-/// the lost keys unreadable; with all of those it asks a serving server (plans/Sealed-Secrets.md §3.2).
+/// the lost keys unreadable; with all of those it asks a serving server (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_keyring_reset_needs_the_operator_a_purpose_and_accept() {
     let (keeper, dir) = keeper("keyring-reset");
@@ -258,4 +258,62 @@ fn an_ssh_host_key_given_by_the_conf_is_not_rolled_in_the_store() {
         refusal.contains("ssh-server@host-key") && refusal.contains("moqui_conf__ssh_server__host_key"),
         "{refusal}"
     );
+}
+
+/// `rekey` is authorized by what the request names: the dev seal by `dev` (a new root key, and its recovery shares in
+/// the answer), then that passphrase seal by its current passphrase, and by its recovery shares.
+#[test]
+fn a_rekey_is_authorized_by_the_dev_seal_the_current_passphrase_or_the_recovery_shares() {
+    moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let (keeper, dir) = keeper("rekey");
+    keeper.start(moqui_core::seal::Mode::Operator).unwrap();
+    let dev_root = keeper.status().root_id;
+    let off_dev = run(
+        &keeper,
+        Access::All,
+        0,
+        r#"{"command":"rekey","method":"passphrase","auth":"dev","passphrase":"the first passphrase"}"#,
+    );
+    assert_eq!(off_dev["ok"], true, "{off_dev}");
+    let shares: Vec<String> = off_dev["recovery_shares"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|share| share.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(shares.len(), 5);
+    assert_ne!(keeper.status().root_id, dev_root);
+    assert_eq!(off_dev["status"]["method"], "passphrase");
+
+    let unnamed = run(
+        &keeper,
+        Access::All,
+        0,
+        r#"{"command":"rekey","method":"passphrase","auth":"tpm"}"#,
+    );
+    assert!(unnamed["error"].as_str().unwrap().contains("not tpm"), "{unnamed}");
+    let by_passphrase = run(
+        &keeper,
+        Access::All,
+        0,
+        r#"{"command":"rekey","method":"passphrase","auth":"passphrase","current_passphrase":"the first passphrase","passphrase":"the second passphrase"}"#,
+    );
+    assert_eq!(by_passphrase["ok"], true, "{by_passphrase}");
+    assert!(by_passphrase["recovery_shares"].as_array().unwrap().is_empty());
+    let by_shares = run(
+        &keeper,
+        Access::All,
+        0,
+        &json!({"command": "rekey", "method": "shamir", "shares": &shares[..3]}).to_string(),
+    );
+    assert_eq!(by_shares["ok"], true, "{by_shares}");
+    assert_eq!(by_shares["method_shares"].as_array().unwrap().len(), 5);
+    let own_user = run(
+        &keeper,
+        Access::Status,
+        1000,
+        r#"{"command":"rekey","method":"dev","auth":"dev"}"#,
+    );
+    assert!(own_user["error"].as_str().unwrap().contains("only status"));
+    let _ = std::fs::remove_dir_all(dir);
 }

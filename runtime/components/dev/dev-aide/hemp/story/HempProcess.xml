@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="The Story of HEMP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dev AIDE's summary story (plans/Dev-HEMP.md H22): the six high-level activities of the book's chapter 2
+        (book/The-Story-of-HEMP.md) as written there, each naming the detailed story that tells it, titled with its
+        sentence. Dev AIDE's menu follows them, a phase page each.</description>
+    <activity id="a55og" actors="BusinessAnalyst ExpertUser" detail="story/GatherRequirements"><action>gather and document
+        requirements</action></activity>
+    <activity id="ash91" actors="BusinessAnalyst" detail="story/AnalyseExistingSystem"><action>documents overlaps and gaps
+        with an existing system</action></activity>
+    <activity id="as0if" actors="UIDesigner" detail="story/DesignUserInterface"><action>designs screens and
+        reports</action></activity>
+    <activity id="aor5q" actors="SystemArchitect" detail="story/TechnicalDesign"><action>models data and defines system
+        interfaces</action></activity>
+    <activity id="a5pzm" actors="SoftwareDeveloper" detail="story/Implement"><action>implements user and system interface
+        designs</action></activity>
+    <activity id="ahcod" actors="SystemArchitect UIDesigner BusinessAnalyst ExpertUser" detail="story/ReviewImplementation">
+        <action>review implementation</action></activity>
+</process-story>

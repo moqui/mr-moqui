@@ -658,7 +658,7 @@ pub(super) fn store_value(facade: &EntityFacade, options: &LoadOptions, record: 
 
 /// A keyring row a load wrote (a restored backup carries them first) is read at the next field key use: the facade's
 /// keys held from before the row came in are dropped, so a value written under that key opens
-/// (plans/Sealed-Secrets.md §3.10).
+/// (plans/archive/Sealed-Secrets.md §3.10).
 fn after_keyring_row(facade: &EntityFacade, entity_name: &str) {
     if entity_name == crate::entity::data_writer::KEYRING_ENTITY || entity_name == "SecretKeyring" {
         facade.clear_field_keys();
@@ -824,7 +824,7 @@ fn write_upsert(facade: &EntityFacade, entity_name: &str, fields: FieldMap) -> R
 }
 
 /// A record's encrypted field given as `v2` text (a full backup or a sync partner's replica carries its stored
-/// ciphertext, plans/Sealed-Secrets.md §3.10) is checked by the write itself, on every load path: kept as stored when it
+/// ciphertext, plans/archive/Sealed-Secrets.md §3.10) is checked by the write itself, on every load path: kept as stored when it
 /// opens under this keyring for this row, refused, naming the field, when it does not (`field_rw::encrypt_fields`).
 fn value_from(facade: &EntityFacade, entity_name: &str, fields: &FieldMap) -> Result<EntityValue, Error> {
     let mut value = EntityValue::make(facade, entity_name)?;

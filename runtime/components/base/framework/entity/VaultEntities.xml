@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secretWrap" type="text-long"><description>Single-secret: the vault key wrapped by the password
             (Argon2id) or the generated key (HKDF), as the vault crate's JSON with its parameters</description></field>
         <field name="recoveryOn" type="text-indicator"/>
-        <field name="depositPublic" type="text-medium"><description>Operational (V2): the deposit key's public half</description></field>
+        <field name="depositPublic" type="text-long"><description>Operational (V2): the deposit key's public half</description></field>
         <field name="depositKeyVersion" type="number-integer"><description>The key version the deposit key was made for, as
             signed</description></field>
         <field name="depositSignerUserId" type="id"/>
@@ -200,15 +200,15 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="VaultPersonalKey" package="moqui.security.vault" use="transactional" cache="never">
-        <description>A user's personal key (§3.5): an X25519 key pair to receive wraps and an Ed25519 key pair to sign. The
-            public halves are in the clear; the two private halves are wrapped together by the key passphrase (Argon2id,
+        <description>A user's personal key (§3.5): a hybrid (MLKEM768-X25519) key pair to receive wraps and an Ed25519 key
+            pair to sign. The public halves are in the clear; the two private halves are wrapped together by the key passphrase (Argon2id,
             its parameters in the wrap) and by the user's recovery code. The server keeps no hash of either and sends the
             wraps only to their own user after a strong, recent sign-in (vault@key-fetch-max-age). A user has one key with
             status VpkActive; replacing it marks the old one VpkReplaced, and nothing is wrapped to the new key until its
             fingerprint is checked again.</description>
         <field name="personalKeyId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="encryptPublic" type="text-medium"/>
+        <field name="encryptPublic" type="text-long"/>
         <field name="verifyPublic" type="text-medium"/>
         <field name="passphraseWrap" type="text-long"><description>The vault crate's password wrap, as JSON</description></field>
         <field name="recoveryWrap" type="text-long"/>
@@ -241,13 +241,13 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="VaultRecoveryKey" package="moqui.security.vault" use="transactional" cache="never">
-        <description>An organization's recovery key (§3.10, V4): its public halves (X25519 to wrap to and Ed25519 to sign,
-            the vault crate's 64 bytes as hex), signed by the holder who made it (makerUserId, makerKeyId), split k of n
+        <description>An organization's recovery key (§3.10, V4): its public halves (the hybrid key to wrap to and Ed25519
+            to sign, the vault crate's 1248 bytes as hex), signed by the holder who made it (makerUserId, makerKeyId), split k of n
             across its holders (Shamir, decision of §9), kept by user group or by instance. A vault with recovery on lists
             it as a member with the manage role, under the user id recovery:recoveryKeyId; thruDate ends it for new
             vaults.</description>
         <field name="recoveryKeyId" type="id" is-pk="true"/>
-        <field name="publicKey" type="text-medium"/>
+        <field name="publicKey" type="text-long"/>
         <field name="sharesNeeded" type="number-integer"><description>k</description></field>
         <field name="sharesTotal" type="number-integer"><description>n</description></field>
         <field name="makerUserId" type="id"/>
@@ -289,8 +289,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="vaultId" type="id"/>
         <field name="subjectUserId" type="id"><description>The member recovered</description></field>
         <field name="subjectKeyId" type="id"><description>Their new personal key</description></field>
-        <field name="subjectPublic" type="text-medium"/>
-        <field name="ephemeralPublic" type="text-medium"/>
+        <field name="subjectPublic" type="text-long"/>
+        <field name="ephemeralPublic" type="text-long"/>
         <field name="holderUserId" type="id"/>
         <field name="holderKeyId" type="id"/>
         <field name="signature" type="text-medium"/>
@@ -350,7 +350,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="leaseItems" type="text-long"/>
         <field name="operation" type="text-medium"/>
         <field name="clusterMemberId" type="id"/>
-        <field name="leasePublic" type="text-medium"/>
+        <field name="leasePublic" type="text-long"/>
         <field name="expiresAt" type="number-integer"><description>Epoch millis, as signed</description></field>
         <field name="serverSignature" type="text-medium"/>
         <field name="sealedItemKeys" type="text-very-long"/>

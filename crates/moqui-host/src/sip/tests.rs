@@ -144,30 +144,6 @@ fn a_port_range_hands_out_free_ports_and_wraps() {
     assert!(PortRange::parse("3000-2000", "127.0.0.1".parse().unwrap()).is_err());
 }
 
-/// A WAV file of 16-bit PCM.
-fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
-    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2 * u32::from(channels)).to_le_bytes());
-    out.extend_from_slice(&(2 * channels).to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    // a chunk the reader skips, with its pad byte
-    out.extend_from_slice(b"LIST");
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"abc\0");
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    out.extend_from_slice(&data);
-    out
-}
-
 #[test]
 fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     use prompt::{notice_prompt, Notice};
@@ -191,32 +167,33 @@ fn each_notice_is_its_own_tone_pattern_then_the_deployments_audio() {
     assert_eq!(Notice::from_code(""), Notice::Recording);
     assert_eq!(Notice::Captions.audio_property(), "calls/captions@prompt-audio");
     assert_eq!(Notice::RecordingAck.audio_property(), "calls/recording@prompt-audio");
+    // a kept transcript (plans/archive/Machine-Learning.md §2.9): its own tone, twice when each leg must press 1
+    assert_eq!(Notice::from_code("transcript"), Notice::Transcript);
+    assert_eq!(Notice::from_code("transcriptAck"), Notice::TranscriptAck);
+    assert_eq!(length(Notice::TranscriptAck, None), 1000 * 48);
+    assert_eq!(Notice::TranscriptAck.text_property(), "calls/transcript@prompt-text");
+    // Assist listening (plans/archive/Machine-Learning.md §2.8): a prompt of its own, three rising tones, then its audio or text
+    assert_eq!(Notice::from_code("assist"), Notice::Assist);
+    assert_eq!(length(Notice::Assist, None), 800 * 48);
+    assert_eq!(Notice::Assist.audio_property(), "calls/assist@prompt-audio");
+    assert_eq!(Notice::Assist.text_property(), "calls/assist@prompt-text");
 }
 
+/// A notice's text is localized before it is spoken (a phone leg has no locale: the server's default; with no
+/// translation the text as written), and a deployment with nothing bound to `speak` is warned of once, not for every
+/// phone at every notice; a text that failed otherwise is a warning each time.
 #[test]
-fn prompt_audio_is_a_wav_file_made_48_khz_mono() {
-    use prompt::wav_pcm48;
-    // 48 kHz mono as it is
-    assert_eq!(wav_pcm48(&wav(48_000, 1, &[1, 2, 3])).unwrap(), vec![1, 2, 3]);
-    // stereo is mixed down
-    assert_eq!(
-        wav_pcm48(&wav(48_000, 2, &[100, 300, -50, -150])).unwrap(),
-        vec![200, -100]
-    );
-    // 8 kHz is six times as many samples
-    assert_eq!(wav_pcm48(&wav(8_000, 1, &[1000; 800])).unwrap().len(), 4800);
-    // what is not 16-bit PCM WAV is refused, whatever its name
-    assert!(wav_pcm48(b"OggS not a wav").is_err());
-    let mut eight_bit = wav(8_000, 1, &[0; 10]);
-    eight_bit[34] = 8;
-    assert!(wav_pcm48(&eight_bit).unwrap_err().contains("16-bit"));
-    assert!(wav_pcm48(&wav(96_000, 1, &[0; 10])).is_err());
-    assert!(wav_pcm48(&wav(48_000, 6, &[0; 12])).is_err());
-    // a data chunk that claims more than the file has ends at the file
-    let mut short = wav(48_000, 1, &[5, 6]);
-    let n = short.len();
-    short[n - 8..n - 4].copy_from_slice(&1000u32.to_le_bytes());
-    assert_eq!(wav_pcm48(&short).unwrap(), vec![5, 6]);
+fn a_notice_text_is_localized_and_no_speak_binding_is_warned_of_once() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let words = "Assist is listening: the hosts, and the members they choose, can ask it by name";
+    assert_eq!(prompt::notice_text(&factory, &format!(" {words} ")), words);
+    let warned = AtomicBool::new(false);
+    assert!(prompt::unspoken_is_warned("notConfigured", &warned));
+    assert!(!prompt::unspoken_is_warned("notConfigured", &warned));
+    assert!(!prompt::unspoken_is_warned("notBuiltIn", &warned));
+    assert!(prompt::unspoken_is_warned("failed", &warned));
+    assert!(prompt::unspoken_is_warned("busy", &warned));
 }
 
 #[test]
@@ -390,4 +367,47 @@ fn a_listener_opened_later_is_registered_and_advertised_only_when_an_address_cha
     shared.tell(&factory, &all, false);
     assert_eq!(address(&factory), None);
     *lock(&factory.extension(|_| SipSlot::default()).0) = None;
+}
+
+/// A bridge's session for the Jingle way's test.
+struct Session;
+
+impl moqui_core::comms::BridgeLink for Session {
+    fn bound(&self) -> String {
+        "ann@example.org/moqui-1".to_string()
+    }
+
+    fn send(&self, _stanza_xml: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_jingle_legs_way_is_the_federation_or_its_bridges_session() {
+    use super::jingle::Via;
+    use moqui_core::comms::JingleFrom;
+    let federation = Via::of(&JingleFrom::Federation {
+        domain: "cheogram.com".to_string(),
+    });
+    assert_eq!(federation, Via::Federation);
+    assert_eq!(
+        federation.ours("+15550100003@moqui.local").as_deref(),
+        Some("+15550100003@moqui.local/moqui")
+    );
+    let bridge = Via::of(&JingleFrom::Bridge {
+        bridge_id: "SIP_VIA_TEST".to_string(),
+        number: "+15550100003".to_string(),
+        domain: "cheogram.com".to_string(),
+    });
+    assert_eq!(bridge, Via::Bridge("SIP_VIA_TEST".to_string()));
+    // our JID on a bridge is its session's, while it is signed in
+    assert_eq!(bridge.ours("ann@example.org"), None);
+    let link: std::sync::Arc<dyn moqui_core::comms::BridgeLink> = std::sync::Arc::new(Session);
+    moqui_core::comms::install_bridge_link("SIP_VIA_TEST", std::sync::Arc::clone(&link));
+    assert_eq!(
+        bridge.ours("ann@example.org").as_deref(),
+        Some("ann@example.org/moqui-1")
+    );
+    moqui_core::comms::remove_bridge_link("SIP_VIA_TEST", &link);
+    assert_eq!(bridge.ours("ann@example.org"), None);
 }

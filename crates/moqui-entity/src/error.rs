@@ -111,9 +111,26 @@ impl Error {
         self
     }
 
-    /// The refused artifact of the first context error in the source chain that names one.
+    /// The refused artifact of the first context error in the source chain that names one: the mark of the framework's
+    /// own authorization failure, which an application's refusal of kind `Unauthorized` does not carry.
     pub fn denied(&self) -> Option<&DeniedArtifact> {
         self.first_in_chain(|err| err.denied.as_deref())
+    }
+
+    /// The refused artifact of the first context error in `err`'s source chain that names one, as [`ErrorKind::of`]
+    /// finds the kind: through a lib error that carries a context error.
+    pub fn denied_of<'a>(err: &'a (dyn std::error::Error + 'static)) -> Option<&'a DeniedArtifact> {
+        let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+        while let Some(found) = current {
+            if let Some(denied) = found
+                .downcast_ref::<Error>()
+                .and_then(|context| context.denied.as_deref())
+            {
+                return Some(denied);
+            }
+            current = found.source();
+        }
+        None
     }
 
     /// A `NotFound` error for a screen path: `name` is the path segment no screen or transition matched.

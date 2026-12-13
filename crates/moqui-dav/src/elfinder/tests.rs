@@ -305,6 +305,29 @@ fn commands_run_against_a_dbresource_volume() {
             .unwrap()
             .exists
     );
+    // a dbresource delete goes to the trash whole, with the history of its files (TrashServices.trash#Location)
+    let trashed = setup
+        .facade
+        .find("moqui.resource.ResourceTrash")
+        .unwrap()
+        .eq("path", Value::string("dbresource://elfinder/docs"))
+        .one()
+        .unwrap()
+        .expect("a trash row for the folder");
+    let trash_location = to_plain_string(trashed.get("trashLocation").unwrap());
+    let trash_id = to_plain_string(trashed.get("trashId").unwrap());
+    assert_eq!(trash_location, format!("dbresource://.trash/{trash_id}/docs"));
+    assert_eq!(to_plain_string(trashed.get("isDirectory").unwrap()), "Y", "{trashed:?}");
+    let kept = setup
+        .facade
+        .read_db_resource(&format!("{trash_location}/b.txt"))
+        .unwrap();
+    assert_eq!(kept.bytes, b"hello again");
+    let versions = setup
+        .facade
+        .db_resource_version_history(&format!("{trash_location}/b.txt"))
+        .unwrap();
+    assert_eq!(versions.len(), 2, "{versions:?}");
 }
 
 #[test]

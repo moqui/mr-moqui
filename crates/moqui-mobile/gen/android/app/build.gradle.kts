@@ -35,38 +35,69 @@ fun buildEnv(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
 val appId = buildEnv("MOQUI_ANDROID_APP_ID") ?: "org.moqui.mobile"
 val appLabel = buildEnv("MOQUI_ANDROID_APP_LABEL")
 val appRes = buildEnv("MOQUI_ANDROID_RES")
+// The phone APK (`./moq android build --phone`, plans/archive/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
+// library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
+// says to remove it (notifications would come twice). Unused by a build without the library.
+val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile"
 
 // The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
 // host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
-// them ("Open with") and as a share target for text that holds one ("Share"); the link goes to the server page
+// them ("Open with"), and a shared text that holds one goes on as that link; the link goes to the server page
 // (src/links.rs, which takes the same list at compile time). src/main's manifest names none: the build makes the
-// manifest with the filters (linksManifest) and merges it.
+// manifest with the filter (linksManifest) and merges it. The share target for text is src/main's, in every build
+// (src/share.rs).
 val hostName = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 val linkHosts = (buildEnv("MOQUI_ANDROID_LINK_HOSTS") ?: "").split(',').map { it.trim().lowercase() }
     .filter { it.isNotEmpty() }.distinct()
 linkHosts.forEach { require(hostName.matches(it)) { "MOQUI_ANDROID_LINK_HOSTS: not a host name: $it" } }
+// Optional custom URI schemes the app opens alongside MOQUI_ANDROID_LINK_HOSTS (comma-separated, none by default).
+val schemeName = Regex("^[a-z][a-z0-9+.-]{1,31}$")
+val reservedSchemes = setOf("http", "https", "file", "content", "javascript", "data", "intent", "about", "blob", "org.moqui.mobile")
+val linkSchemes = (buildEnv("MOQUI_ANDROID_LINK_SCHEMES") ?: "").split(',').map { it.trim().lowercase() }
+    .filter { it.isNotEmpty() }.distinct()
+linkSchemes.forEach {
+    require(schemeName.matches(it) && it !in reservedSchemes) { "MOQUI_ANDROID_LINK_SCHEMES: invalid scheme: $it" }
+}
 val linksManifest = layout.buildDirectory.file("generated/moqui-links/AndroidManifest.xml").get().asFile
-if (linkHosts.isNotEmpty()) {
+if (linkHosts.isNotEmpty() || linkSchemes.isNotEmpty()) {
     linksManifest.parentFile.mkdirs()
-    val hosts = linkHosts.joinToString("\n") { "                <data android:host=\"$it\" />" }
-    linksManifest.writeText(
-        """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <activity android:name="org.moqui.mobile.MainActivity" android:exported="true">
-            <intent-filter>
+    val hostFilter = if (linkHosts.isNotEmpty()) {
+        val hosts = linkHosts.joinToString("\n") { "                <data android:host=\"$it\" />" }
+        """            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:scheme="http" />
 $hosts
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
+            </intent-filter>"""
+    } else ""
+    val schemeFilter = if (linkSchemes.isNotEmpty()) {
+        val schemes = linkSchemes.joinToString("\n") { "                <data android:scheme=\"$it\" />" }
+        """            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
+                <category android:name="android.intent.category.BROWSABLE" />
+$schemes
+            </intent-filter>"""
+    } else ""
+    val schemeQueries = if (linkSchemes.isNotEmpty()) {
+        val q = linkSchemes.joinToString("\n") {
+            """        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="$it" />
+        </intent>"""
+        }
+        "    <queries>\n$q\n    </queries>\n"
+    } else ""
+    linksManifest.writeText(
+        """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+$schemeQueries    <application>
+        <activity android:name="org.moqui.mobile.MainActivity" android:exported="true">
+$hostFilter
+$schemeFilter
         </activity>
     </application>
 </manifest>
@@ -92,14 +123,19 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         manifestPlaceholders["appLabel"] = appLabel ?: "@string/app_name"
         manifestPlaceholders["activityLabel"] = appLabel ?: "@string/main_activity_title"
+        manifestPlaceholders["defaultAppId"] = defaultAppId
         applicationId = appId
         minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
-        // the hosts of MOQUI_ANDROID_LINK_HOSTS: a shared text's first link to one of them opens (MainActivity)
+        // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
+        // plans/archive/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
+        resValue("string", "account_type", "$appId.account")
+        // the hosts and schemes of MOQUI_ANDROID_LINK_HOSTS / MOQUI_ANDROID_LINK_SCHEMES: a shared text's first matching link opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
+        buildConfigField("String[]", "LINK_SCHEMES", linkSchemes.joinToString(", ", "{", "}") { "\"$it\"" })
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:
         // docs/ui/Mobile-Client.md#tests)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -146,6 +182,8 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        // the account type's resValue (defaultConfig): AGP 9 refuses a resValue unless this is on
+        resValues = true
     }
 }
 
@@ -182,6 +220,12 @@ dependencies {
     // UnifiedPush on a phone without Google Play (plans/archive/Comms-Messaging.md §7.4): a distributor's endpoint per account,
     // its pushes opened with the account's own push keys in Rust (RustKeyManager.kt)
     implementation("org.unifiedpush.android:connector:3.3.5")
+    // the account's own mesh radio over USB (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10): USB serial drivers
+    // on Android's USB host API (CDC-ACM, CP210x, CH340 and others), MIT, from JitPack (below)
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
+    // the vault as a Credential Manager provider of passwords and passkeys, Android 14 and later
+    // (MoquiCredentialProviderService.kt, plans/archive/Autofill-Tools.md §3.12, §3.13): AndroidX, Apache-2.0, from Google's Maven
+    implementation("androidx.credentials:credentials:1.6.0")
     if (fcm) {
         implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
         implementation("com.google.firebase:firebase-messaging")
@@ -206,6 +250,13 @@ repositories {
         )
         content {
             includeGroup("org.rustls")
+        }
+    }
+    // usb-serial-for-android is published on JitPack only; this repository serves only its group
+    maven {
+        url = uri("https://jitpack.io")
+        content {
+            includeModule("com.github.mik3y", "usb-serial-for-android")
         }
     }
 }

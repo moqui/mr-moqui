@@ -625,18 +625,94 @@ pub fn trailer_line(task: &str) -> String {
 /// A commit message with a task's trailer ([`trailer_line`]) after a blank line, unless the message has it already.
 #[must_use]
 pub fn with_trailer(message: &str, task: Option<&str>) -> String {
+    with_trailers(message, task, &[])
+}
+
+/// The key of the trailer that names an activity a commit delivers (plans/Dev-HEMP.md H21, §3.5):
+/// `Activity: my-site:story/FulfilOrder#a7k2`, one a line.
+pub const ACTIVITY_KEY: &str = "Activity: ";
+
+/// Whether `reference` may be an `Activity:` trailer: one short line ([`task_key_valid`]) that is an activity's
+/// reference with its component (`my-site:story/FulfilOrder#a7k2`, H27), so a value from a request never adds a line.
+#[must_use]
+pub fn activity_reference_valid(reference: &str) -> bool {
+    task_key_valid(reference)
+        && !reference.chars().any(char::is_whitespace)
+        && moqui_devkit::hemp::Reference::parse(reference)
+            .is_some_and(|parsed| parsed.component.is_some() && parsed.dir() == Some("story") && parsed.id.is_some())
+}
+
+/// Whether `line` is a trailer of git's form, `Key: value`: the key letters, digits and `-`.
+fn trailer_form(line: &str) -> bool {
+    line.split_once(": ").is_some_and(|(key, value)| {
+        !key.is_empty()
+            && !value.trim().is_empty()
+            && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+/// A commit message with a task's trailer ([`trailer_line`]) and an `Activity:` trailer for each of `activities`, each
+/// line once: a task line the message has already, or an activity its body names ([`activity_lines`]), is not written
+/// again. The `Key: value` lines go in one last
+/// paragraph, joining one the message ends with when every line of it has that form; a closing keyword (`Fixes #12`)
+/// has a paragraph of its own before it, since git's trailer parsing reads no paragraph that has a line not of that
+/// form (plans/Dev-HEMP.md §12).
+#[must_use]
+pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -> String {
     let message = message.trim_end();
-    match task.map(str::trim).filter(|task| !task.is_empty()) {
-        Some(task) => {
-            let line = trailer_line(task);
-            if message.lines().any(|have| have.trim() == line) {
-                format!("{message}\n")
+    let have = |line: &str| message.lines().any(|written| written.trim() == line);
+    let mut keyword: Option<String> = None;
+    let mut trailers: Vec<String> = Vec::new();
+    if let Some(task) = task.map(str::trim).filter(|task| !task.is_empty()) {
+        let line = trailer_line(task);
+        if !have(&line) {
+            if trailer_form(&line) {
+                trailers.push(line);
             } else {
-                format!("{message}\n\n{line}\n")
+                keyword = Some(line);
             }
         }
-        None => format!("{message}\n"),
     }
+    // an activity the body names already, as activity_lines reads it (an indented line is none)
+    let named = activity_lines(message);
+    for activity in activities.iter().map(|activity| activity.trim()) {
+        let line = format!("{ACTIVITY_KEY}{activity}");
+        if !activity.is_empty() && !named.iter().any(|have| have == activity) && !trailers.contains(&line) {
+            trailers.push(line);
+        }
+    }
+    let mut out = message.to_string();
+    if let Some(keyword) = keyword {
+        out.push_str("\n\n");
+        out.push_str(&keyword);
+    }
+    if !trailers.is_empty() {
+        // the last paragraph, when it is not the subject's and every line of it is `Key: value`, takes them
+        let last = out.rsplit_once("\n\n").map(|(_, last)| last);
+        let joins = last.is_some_and(|last| last.lines().all(|line| trailer_form(line.trim_end())));
+        out.push_str(if joins { "\n" } else { "\n\n" });
+        out.push_str(&trailers.join("\n"));
+    }
+    out.push('\n');
+    out
+}
+
+/// The activities a commit message names: each line of its body (the subject left out) that is `Activity: ` and a
+/// value, whole, from its first character, so an indented line is no trailer, and the value whole, so `#a7k` is not
+/// `#a7k2`. Not git's trailer parsing, which reads nothing of a paragraph with a line such as `Fixes #12`, and not
+/// `git log --grep`, which matches a part of a line (plans/Dev-HEMP.md §3.5).
+#[must_use]
+pub fn activity_lines(message: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in message.lines().skip(1) {
+        let Some(value) = line.strip_prefix(ACTIVITY_KEY).map(str::trim_end) else {
+            continue;
+        };
+        if !value.is_empty() && !value.starts_with(char::is_whitespace) && !found.iter().any(|have| have == value) {
+            found.push(value.to_string());
+        }
+    }
+    found
 }
 
 /// A run of lines that one commit last changed, from `git blame --porcelain`.
@@ -703,112 +779,8 @@ pub fn parse_blame(out: &str) -> Vec<BlameRange> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn blame_groups_lines_by_commit() {
-        let a = "a".repeat(40);
-        let b = "b".repeat(40);
-        let out = format!(
-            "{a} 1 1 2\nauthor Jane\nauthor-time 1700000000\nsummary First\nfilename f.txt\n\tone\n{a} 2 2\n\ttwo\n\
-             {b} 3 3 1\nauthor Raj\nauthor-time 1700000100\nsummary Second\nfilename f.txt\n\tthree\n{a} 4 4 1\n\tfour\n"
-        );
-        let ranges = super::parse_blame(&out);
-        assert_eq!(ranges.len(), 3, "{ranges:?}");
-        assert_eq!(
-            (ranges[0].from, ranges[0].to, ranges[0].author.as_str()),
-            (1, 2, "Jane")
-        );
-        assert_eq!(
-            (ranges[1].from, ranges[1].summary.as_str(), ranges[1].time),
-            (3, "Second", 1_700_000_100)
-        );
-        assert_eq!((ranges[2].from, ranges[2].summary.as_str()), (4, "First"));
-    }
-
-    use super::*;
-
-    #[test]
-    fn status_v2_with_every_kind_of_entry() {
-        let out = "# branch.oid 1234abcd\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\0\
-            1 .M N... 100644 100644 100644 aaa aaa service/A.xml\0\
-            1 A. N... 000000 100644 100644 000 bbb entity/New Entities.xml\0\
-            2 R. N... 100644 100644 100644 ccc ccc R100 screen/B.xml\0screen/Old.xml\0\
-            u UU N... 100644 100644 100644 100644 d1 d2 d3 data/Seed.xml\0\
-            ? notes/todo.md\0! target/x\0";
-        let status = parse_status(out);
-        assert_eq!(status.branch.as_deref(), Some("main"));
-        assert_eq!(status.upstream.as_deref(), Some("origin/main"));
-        assert_eq!((status.ahead, status.behind), (2, 1));
-        let summary: Vec<(&str, char, bool, bool)> = status
-            .entries
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.letter(), entry.staged(), entry.unstaged()))
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                ("service/A.xml", 'M', false, true),
-                ("entity/New Entities.xml", 'A', true, false),
-                ("screen/B.xml", 'R', true, false),
-                ("data/Seed.xml", 'U', false, false),
-                ("notes/todo.md", '?', false, false),
-                ("target/x", '!', false, false),
-            ]
-        );
-        assert_eq!(status.entries[2].original.as_deref(), Some("screen/Old.xml"));
-        let detached = parse_status("# branch.oid (initial)\0# branch.head (detached)\0");
-        assert_eq!((detached.oid, detached.branch), (None, None));
-    }
-
-    #[test]
-    fn log_branches_and_remotes() {
-        let log = parse_log(
-            "a1\u{1f}a\u{1f}Ann\u{1f}ann@x.com\u{1f}2026-10-24T10:00:00+00:00\u{1f}First, with a comma\u{1e}\n\
-            b2\u{1f}b\u{1f}Bo\u{1f}bo@x.com\u{1f}2026-10-23T09:00:00+00:00\u{1f}Second\u{1e}\n",
-        );
-        assert_eq!(log.len(), 2);
-        assert_eq!(log[0].subject, "First, with a comma");
-        assert_eq!(log[1].author_email, "bo@x.com");
-        let branches = parse_branches("main\u{1f}origin/main\u{1f}*\nfeature\u{1f}\u{1f} \n");
-        assert!(branches[0].current);
-        assert_eq!(branches[1].upstream, None);
-        let remotes = parse_remotes(
-            "origin\tgit@host:me/site.git (fetch)\norigin\tgit@host:me/site.git (push)\nup\thttps://x/y (fetch)\n",
-        );
-        assert_eq!(
-            remotes,
-            [
-                ("origin".into(), "git@host:me/site.git".into()),
-                ("up".into(), "https://x/y".into())
-            ]
-        );
-    }
-
-    #[test]
-    fn a_trailer_once() {
-        assert_eq!(
-            with_trailer("Add a field", Some("PROJ-12")),
-            "Add a field\n\nTask: PROJ-12\n"
-        );
-        assert_eq!(
-            with_trailer("Add\n\nTask: PROJ-12", Some("PROJ-12")),
-            "Add\n\nTask: PROJ-12\n"
-        );
-        assert_eq!(with_trailer("Add  \n", None), "Add\n");
-        // an issue by its number closes it; a closing keyword stays as written
-        assert_eq!(
-            with_trailer("Fix the total", Some("#12")),
-            "Fix the total\n\nFixes #12\n"
-        );
-        assert_eq!(with_trailer("Fix\n\nFixes #12", Some("#12")), "Fix\n\nFixes #12\n");
-        assert_eq!(with_trailer("Fix", Some("Closes PROJ-3")), "Fix\n\nCloses PROJ-3\n");
-        assert_eq!(with_trailer("Fix", Some("#12a")), "Fix\n\nTask: #12a\n");
-        // a key is one short line: a newline would add a trailer of its own
-        assert!(task_key_valid("PROJ-12") && task_key_valid("#12"));
-        assert!(!task_key_valid("PROJ-12\nSigned-off-by: Someone <x@example.com>"));
-        assert!(!task_key_valid("A\rB") && !task_key_valid(&"x".repeat(101)) && !task_key_valid(" "));
-    }
-}
+#[path = "git_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "git_cli_tests.rs"]

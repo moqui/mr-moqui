@@ -140,6 +140,8 @@ fn the_smtp_and_edge_tunnel_settings_apply_through_the_listeners_hook() {
         "xmpp-port",
         "xmpp-tls-port",
         "xmpp-host",
+        "xmpp-s2s-port",
+        "xmpp-s2s-host",
     ] {
         assert_eq!(edge.attr_class(setting), super::LISTENERS, "{setting}");
     }
@@ -182,7 +184,20 @@ fn the_xmpp_settings_apply_through_the_listeners_hook() {
         assert_eq!(xmpp.attr_class(setting), super::Class::Live, "{setting}");
     }
     assert_eq!(xmpp.attr_class("websocket-enabled"), super::ROUTES);
-    assert!(matches!(xmpp.attr_class("s2s-port"), super::Class::Restart(_)));
+    // federation's settings are what a node starts for: a change starts it again (plans/archive/JMP-Chat.md §4.2)
+    for setting in [
+        "s2s-enabled",
+        "s2s-port",
+        "s2s-host",
+        "dialback-secret",
+        "s2s-rate",
+        "s2s-require-valid-certs",
+        "s2s-through-edge",
+    ] {
+        assert_eq!(xmpp.attr_class(setting), super::LISTENERS, "{setting}");
+    }
+    // an attribute the catalog does not name has the unit's restart class
+    assert!(matches!(xmpp.attr_class("no-such-setting"), super::Class::Restart(_)));
     let upload = unit(&["xmpp-server", "upload"]).expect("the xmpp-server/upload unit");
     for setting in ["url", "max-bytes"] {
         assert_eq!(upload.attr_class(setting), super::LISTENERS, "{setting}");
@@ -290,7 +305,7 @@ fn the_switches_of_the_services_carried_on_a_listener_apply_while_the_server_run
         Class::Restart(_)
     ));
     assert!(matches!(
-        attribute_class(&["xmpp-server"], "s2s-port"),
+        attribute_class(&["xmpp-server"], "no-such-setting"),
         Class::Restart(_)
     ));
     // the PASS authority's gRPC stays restart-class (RC9 audit)

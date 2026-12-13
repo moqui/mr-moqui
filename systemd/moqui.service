@@ -31,7 +31,7 @@ TimeoutStopSec=60
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
-# No core dumps: an unsealed server holds its root key in memory (plans/Sealed-Secrets.md §3.5).
+# No core dumps: an unsealed server holds its root key in memory (plans/archive/Sealed-Secrets.md §3.5).
 LimitCORE=0
 # The operator socket comes from moqui-operator.socket, made by root in /run/moqui-operator: the server starts sealed
 # and answers there until `moqui operator unseal` (docs/Run-Deploy.md, Sealed start).

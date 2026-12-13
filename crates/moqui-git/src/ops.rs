@@ -23,7 +23,7 @@ use gix::ObjectId;
 use moqui_lib::object::Value;
 
 use super::store::GitStore;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 /// Repositories are SHA-1.
 pub(crate) const HASH: gix::hash::Kind = gix::hash::Kind::Sha1;
@@ -442,11 +442,123 @@ pub(crate) fn tag_details(store: &dyn GitStore, id: &ObjectId) -> Result<TagDeta
     })
 }
 
+/// The most commits a revision expression steps back through (`main~N`, each `^` one): each step is a commit read.
+pub(crate) const MAX_REVISION_STEPS: u64 = 10_000;
+
+/// A revision as [`parse_revision`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Revision<'a> {
+    /// A name or an id with no suffix.
+    Plain(&'a str),
+    /// A revision, then parent steps: `main~2^2` is `main`, its first parent twice, then that commit's second parent.
+    Expression { base: &'a str, steps: Vec<Step> },
+    /// Not a revision expression this server reads (`main~x`, `main^{tree}`, `~1` with no revision before it): it names
+    /// nothing.
+    Malformed,
+}
+
+/// One suffix of a revision expression: `times` steps to the `parent`th parent (1 the first); parent 0 (`^0`) is the
+/// commit itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    pub parent: u64,
+    pub times: u64,
+}
+
+/// `revision` split into the revision it starts from and its `~N`, `^` and `^N` suffixes, as git reads them: `~N` is
+/// the first parent N times (`~` once), `^N` the Nth parent (`^` the first, `^0` the commit itself), in any chain
+/// (`main~2^2~1`). Git refuses `~` and `^` in a ref name, so a suffix is never part of a branch or tag.
+///
+/// # Errors
+///
+/// A refusal (`BadRequest`) when the suffixes step back through more than [`MAX_REVISION_STEPS`] commits.
+pub(crate) fn parse_revision(revision: &str) -> Result<Revision<'_>, Error> {
+    let Some(at) = revision.find(['~', '^']) else {
+        return Ok(Revision::Plain(revision));
+    };
+    let (base, mut rest) = revision.split_at(at);
+    if base.is_empty() {
+        return Ok(Revision::Malformed);
+    }
+    let too_far = || {
+        Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("{revision} steps back through more than {MAX_REVISION_STEPS} commits"),
+        )
+    };
+    let mut steps = Vec::new();
+    let mut total = 0u64;
+    while let Some(operator) = rest.chars().next() {
+        rest = &rest[operator.len_utf8()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let (number, after) = rest.split_at(digits);
+        rest = after;
+        let number = if number.is_empty() {
+            1
+        } else {
+            number.parse::<u64>().map_err(|_| too_far())?
+        };
+        let step = match operator {
+            '~' => Step {
+                parent: 1,
+                times: number,
+            },
+            '^' => Step {
+                parent: number,
+                times: 1,
+            },
+            _ => return Ok(Revision::Malformed),
+        };
+        if step.parent > 0 {
+            total = total.saturating_add(step.times);
+            if total > MAX_REVISION_STEPS {
+                return Err(too_far());
+            }
+        }
+        steps.push(step);
+    }
+    Ok(Revision::Expression { base, steps })
+}
+
+/// The commit `steps` lead to from the commit `start`. `None` when a parent they name is not there: past a root
+/// commit, a second parent of a commit with one, or a parent the store does not hold (a shallow mirror's).
+pub(crate) fn walk_steps(store: &dyn GitStore, start: ObjectId, steps: &[Step]) -> Result<Option<ObjectId>, Error> {
+    let mut current = start;
+    for step in steps.iter().filter(|step| step.parent > 0) {
+        let index = usize::try_from(step.parent - 1).unwrap_or(usize::MAX);
+        for _ in 0..step.times {
+            let Some((Kind::Commit, data)) = store.find(&current)? else {
+                return Ok(None);
+            };
+            match parse_commit(&current, &data)?.parents.get(index) {
+                Some(parent) => current = *parent,
+                None => return Ok(None),
+            }
+        }
+    }
+    Ok(store.object_size(&current)?.map(|_| current))
+}
+
 /// The object `revision` names in a repository whose default branch is `branch`: empty or `HEAD` for that branch's
-/// head, a full ref name, a branch or tag name, a full object id, or a unique prefix of at least 4 hex digits.
-/// `None` when it names nothing; an ambiguous prefix is an error.
+/// head, a full ref name, a branch or tag name, a full object id, or a unique prefix of at least 4 hex digits; any of
+/// these with `~N`, `^` and `^N` suffixes ([`parse_revision`]) names the commit they step to from the commit it names.
+/// `None` when it names nothing; an ambiguous prefix, or suffixes that step back too far, is a refusal.
 pub(crate) fn resolve_revision(store: &dyn GitStore, branch: &str, revision: &str) -> Result<Option<ObjectId>, Error> {
-    let revision = revision.trim();
+    match parse_revision(revision.trim())? {
+        Revision::Plain(name) => resolve_name(store, branch, name),
+        Revision::Malformed => Ok(None),
+        Revision::Expression { base, steps } => match resolve_name(store, branch, base)? {
+            Some(id) => match super::revwalk::peel_to_commit(store, &id)? {
+                Some(commit) => walk_steps(store, commit, &steps),
+                None => Ok(None),
+            },
+            None => Ok(None),
+        },
+    }
+}
+
+/// The object a revision with no suffix names ([`resolve_revision`]).
+fn resolve_name(store: &dyn GitStore, branch: &str, revision: &str) -> Result<Option<ObjectId>, Error> {
     if revision.is_empty() || revision == "HEAD" {
         return store.read_ref(&branch_ref(branch));
     }
@@ -469,9 +581,10 @@ pub(crate) fn resolve_revision(store: &dyn GitStore, branch: &str, revision: &st
     match found.as_slice() {
         [] => Ok(None),
         [id] => Ok(Some(*id)),
-        _ => Err(Error::new(format!(
-            "{revision} names more than one object; give more digits"
-        ))),
+        _ => Err(Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("{revision} names more than one object; give more digits"),
+        )),
     }
 }
 

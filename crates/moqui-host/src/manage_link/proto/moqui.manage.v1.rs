@@ -280,7 +280,7 @@ pub struct DrainCommand {
     #[prost(bool, tag = "1")]
     pub drain: bool,
 }
-/// operator secret put (plans/Sealed-Secrets.md S4)
+/// operator secret put (plans/archive/Sealed-Secrets.md S4)
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutSecretCommand {
     #[prost(string, tag = "1")]

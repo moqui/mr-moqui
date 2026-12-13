@@ -354,6 +354,46 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         "{refused}"
     );
 
+    // a root developed here (the app this instance builds): its files are the work, writable in place with the lock on;
+    // Settings' row form sends no box left unticked (flagsShown), which turns it off again
+    let upstream_location = upstream.canonicalize().unwrap();
+    let store_root = |fields: &[(&str, &str)]| {
+        let mut parameters = vec![("location", upstream_location.to_str().unwrap())];
+        parameters.extend_from_slice(fields);
+        call(&factory, "john.doe", &format!("{WS}store#Root"), &parameters).unwrap();
+    };
+    let listed_root = || {
+        let roots = call(&factory, "john.doe", &format!("{WS}get#Roots"), &[]).unwrap();
+        moqui_lib::json::to_json(&roots["roots"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|root| root["id"] == "upstream-app")
+            .cloned()
+            .unwrap()
+    };
+    let up_read_only = || {
+        let file = call(
+            &factory,
+            "john.doe",
+            &format!("{WS}get#File"),
+            &[("rootId", "upstream-app"), ("path", "service/upapp/Up.xml")],
+        )
+        .unwrap();
+        text(&file, "readOnly")
+    };
+    store_root(&[("developed", "true")]);
+    assert_eq!(listed_root()["developed"], true);
+    assert_eq!(listed_root()["upstream"], false);
+    assert_eq!(up_read_only(), "false");
+    // another caller's store without the flag keeps it; the row form's, with flagsShown, turns it off
+    store_root(&[("label", "upstream-app")]);
+    assert_eq!(listed_root()["developed"], true);
+    store_root(&[("label", "upstream-app"), ("flagsShown", "Y")]);
+    assert_eq!(listed_root()["developed"], false);
+    assert_eq!(listed_root()["upstream"], true);
+    assert_eq!(up_read_only(), "true");
+
     // the extend tier: writes the site component, not upstream, and cannot turn the lock off
     let ext_file = call(
         &factory,
@@ -469,7 +509,8 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     };
     assert!(audits >= 4, "{audits} audit rows");
 
-    // commit: the user as author, the server as committer, the task trailer
+    // commit: on a dev instance of one developer the repository's git identity as author (here the process's), the
+    // server as committer, the task trailer
     call(
         &factory,
         "john.doe",
@@ -484,7 +525,11 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         &[("rootId", "my-site")],
     )
     .unwrap();
-    assert_eq!(text(&status, "authorName"), "John Doe");
+    assert_eq!(
+        text(&status, "authorName"),
+        "Setup",
+        "the identity git will use, not the signed-in user"
+    );
     let committed = call(
         &factory,
         "john.doe",
@@ -495,7 +540,7 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     let id = text(&committed, "commitId");
     assert_eq!(
         git(&site, &["log", "-1", "--format=%an|%cn|%s"]).trim(),
-        "John Doe|Dev Server|Add a service"
+        "Setup|Dev Server|Add a service"
     );
     assert!(git(&site, &["log", "-1", "--format=%B"]).contains("Task: PROJ-12"));
     assert_eq!(git(&site, &["rev-parse", "HEAD"]).trim(), id);
@@ -551,6 +596,35 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     )
     .unwrap_err();
     assert!(shared.contains("off on this shared dev server"), "{shared}");
+
+    // a shared server names the signed-in user as a commit's author
+    std::fs::write(site.join("data.txt"), "five\r\n").unwrap();
+    call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}stage#Files"),
+        &[("rootId", "my-site"), ("paths", "data.txt")],
+    )
+    .unwrap();
+    let status = call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}get#Status"),
+        &[("rootId", "my-site")],
+    )
+    .unwrap();
+    assert_eq!(text(&status, "authorName"), "John Doe");
+    call(
+        &factory,
+        "john.doe",
+        &format!("{VCS}commit#Changes"),
+        &[("rootId", "my-site"), ("summary", "Shared commit")],
+    )
+    .unwrap();
+    assert_eq!(
+        git(&site, &["log", "-1", "--format=%an|%cn"]).trim(),
+        "John Doe|Dev Server"
+    );
 
     // shared mode: who has which files open, told to the others; an admin's stored tokens, never answered back
     call(
@@ -1235,6 +1309,169 @@ const AUTO_DEFINED: &str = r#"<services>
 </services>
 "#;
 
+const HEMP_SITE_ACTORS: &str = "<actors>\n    <actor name=\"Customer\"/>\n</actors>\n";
+const HEMP_SITE_STORY: &str = r#"<process-story title="Order">
+    <activity id="a1ord" actors="Customer"><action>places an order</action></activity>
+</process-story>
+"#;
+const HEMP_SITE_LATER: &str = r#"<process-story title="Later">
+    <activity id="a1ltr" actors="Customer"><action>reviews the order</action></activity>
+</process-story>
+"#;
+const HEMP_SITE_REQUIREMENTS: &str = r#"<requirements>
+    <requirement id="r1ord"><text>Every order is placed by its customer.</text>
+        <link type="requires" ref="story/Order#a1ord"/>
+    </requirement>
+</requirements>
+"#;
+const HEMP_UP_ACTORS: &str =
+    "<actors>\n    <actor name=\"Courier\"><description>carries parcels</description></actor>\n</actors>\n";
+const HEMP_UP_STORY: &str = r#"<process-story title="Ship">
+    <activity id="a1shp" actors="Courier"><action>collects the parcel</action></activity>
+</process-story>
+"#;
+
+/// A HEMP operation that writes several files is checked once all of them are written (plans/Dev-HEMP.md §3.2;
+/// HEMP-UI-003 of the HEMP UI review): an activity copied from an upstream story with an actor the site lacks, a
+/// process outline's built-for link with its tag in the service file, and a data statement's field added to an upstream
+/// entity by a site extension each answer no problem, where a check of the first file before the second was written
+/// warned of an undefined actor, a missing tag and a missing field. An activity moved to another story answers none
+/// either: the requirement whose link its source's write broke is rewritten by the same set.
+#[test]
+fn a_hemp_change_set_is_checked_once_it_is_written() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml");
+    let dev_aide = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/components/dev/dev-aide"
+    ))
+    .unwrap();
+    let files = [
+        ("components/addon/my-site/component.xml", SITE_COMPONENT),
+        ("components/addon/my-site/service/mysite/Things.xml", SITE_SERVICES),
+        ("components/addon/my-site/hemp/actors.xml", HEMP_SITE_ACTORS),
+        ("components/addon/my-site/hemp/story/Order.xml", HEMP_SITE_STORY),
+        ("components/addon/my-site/hemp/story/Later.xml", HEMP_SITE_LATER),
+        ("components/addon/my-site/hemp/requirements.xml", HEMP_SITE_REQUIREMENTS),
+        ("components/addon/upstream-app/component.xml", UPSTREAM_COMPONENT),
+        ("components/addon/upstream-app/hemp/actors.xml", HEMP_UP_ACTORS),
+        ("components/addon/upstream-app/hemp/story/Ship.xml", HEMP_UP_STORY),
+        ("components/addon/upstream-app/entity/UpEntities.xml", UPSTREAM_ENTITIES),
+    ];
+    let gate = start_with_files_and_links(
+        "dev-aide-hemp-set",
+        Some(security),
+        &[
+            ("moqui_conf__instance__purpose", "dev"),
+            ("moqui_conf__dev_aide__site_component", "my-site"),
+        ],
+        &files,
+        &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    let site = gate.runtime.join("components/addon/my-site");
+    const HS: &str = "org.moqui.devaide.HempServices.";
+    {
+        // the two components' rows, not every component's, kept current by each save's reload
+        use moqui_devkit::index;
+        let entered = factory.new_context();
+        let _enter = entered.enter();
+        let _authz = entered.disable_authz();
+        let mut located = Vec::new();
+        for name in ["my-site", "upstream-app"] {
+            let dir = std::fs::canonicalize(gate.runtime.join("components/addon").join(name)).unwrap();
+            located.extend(index::directory_files(name, &dir));
+        }
+        index::build_files(&factory, located, false).unwrap();
+        index::follow_reloads(&factory);
+    }
+    let hemp = |noun: &str, parameters: &[(&str, &str)]| {
+        let mut all = vec![("component", "my-site"), ("rootId", "my-site")];
+        all.extend_from_slice(parameters);
+        call(&factory, "john.doe", &format!("{HS}{noun}"), &all).unwrap_or_else(|err| panic!("{noun}: {err}"))
+    };
+    let problems = |out: &BTreeMap<String, Value>| moqui_lib::json::to_json(&out["problems"]);
+
+    // Copy to: the site story, then the actor it lacked in the site's actors.xml
+    let copied = call(
+        &factory,
+        "john.doe",
+        &format!("{HS}copyTo#HempActivities"),
+        &[
+            ("component", "upstream-app"),
+            ("rootId", "upstream-app"),
+            ("story", "Ship"),
+            ("activityIds", "a1shp"),
+            ("toComponent", "my-site"),
+            ("toRootId", "my-site"),
+            ("toStory", "Order"),
+        ],
+    )
+    .unwrap();
+    let actors = std::fs::read_to_string(site.join("hemp/actors.xml")).unwrap();
+    assert!(actors.contains(r#"<actor name="Courier">"#), "{actors}");
+    assert_eq!(problems(&copied), serde_json::json!([]), "Copy to");
+
+    // Built as: the process outline's link, then the service's tag naming it
+    hemp(
+        "create#HempProcessOutline",
+        &[("title", "Take Order"), ("trigger", "An order arrives")],
+    );
+    let linked = hemp(
+        "link#HempBuilt",
+        &[
+            ("reference", "process/TakeOrder"),
+            ("type", "implements"),
+            ("artifact", "service:mysite.Things.get#Thing"),
+        ],
+    );
+    let services = std::fs::read_to_string(site.join("service/mysite/Things.xml")).unwrap();
+    assert!(services.contains("my-site:process/TakeOrder"), "{services}");
+    assert_eq!(problems(&linked), serde_json::json!([]), "Built as");
+
+    // Add to data model: the statement's link to the field, then the extension of the upstream entity holding it
+    let concept = |out: &BTreeMap<String, Value>| {
+        moqui_lib::json::to_json(&out["conceptInfo"])["hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    hemp("create#HempDataConcept", &[("title", "Order")]);
+    let read0 = hemp("get#HempDataStatements", &[("concept", "Order")]);
+    let statement = hemp(
+        "create#HempDataStatement",
+        &[
+            ("hash", &concept(&read0)),
+            ("concept", "Order"),
+            ("text", "Order has a review note."),
+        ],
+    );
+    let read1 = hemp("get#HempDataStatements", &[("concept", "Order")]);
+    let added = hemp(
+        "add#HempDataModel",
+        &[
+            ("hash", &concept(&read1)),
+            ("concept", "Order"),
+            ("statementId", &text(&statement, "id")),
+            ("entity", "upapp.UpThing"),
+            ("field", "reviewNote"),
+        ],
+    );
+    assert_eq!(text(&added, "target"), "field:upapp.UpThing.reviewNote");
+    assert_eq!(problems(&added), serde_json::json!([]), "Add to data model");
+
+    // Move to: the source without the activity, then the target with it, then the requirement's link rewritten
+    let moved = hemp(
+        "moveTo#HempActivities",
+        &[("story", "Order"), ("activityIds", "a1ord"), ("toStory", "Later")],
+    );
+    let requirements = std::fs::read_to_string(site.join("hemp/requirements.xml")).unwrap();
+    assert!(requirements.contains(r#"ref="story/Later#a1ord""#), "{requirements}");
+    assert_eq!(problems(&moved), serde_json::json!([]), "Move to");
+}
+
 /// The rows of the derived entity-auto services in the database index: written for a call to an entity-auto name, with
 /// the binding into its parameter; derived again when the entity's fields change; dropped while a file defines the id,
 /// and derived again when that file goes; and derived for a call indexed before its entity, once the entity comes. A
@@ -1257,6 +1494,9 @@ fn the_index_rows_derive_entity_auto_services() {
         ("components/addon/acme-site/service/acme/WidgetServices.xml", AUTO_CALLS),
         ("components/addon/acme-site/service/acme/SaveServices.xml", AUTO_SAVE),
         ("components/addon/acme-site/screen/Widgets.xml", AUTO_SCREEN),
+        ("components/addon/acme-site/hemp/story/Make.xml", HEMP_STORY),
+        ("components/addon/acme-site/hemp/outline/Widgets.xml", HEMP_OUTLINE),
+        ("components/addon/acme-site/screen/Plan.xml", HEMP_SCREEN),
     ];
     let gate = crate::common::start_with_files(
         "dev-aide-derived",
@@ -1440,6 +1680,106 @@ fn the_index_rows_derive_entity_auto_services() {
         Some("service:create#acme.Gadget")
     );
     eprintln!("derived entity-auto rows: {} ms", started.elapsed().as_millis());
+    hemp_rows(&factory);
+}
+
+/// A HEMP story whose activity moved here from `story/Old` (its `was`).
+const HEMP_STORY: &str = r#"<process-story title="Make"><activity id="a1mk" was="story/Old#a1mk"><action>makes a widget</action></activity>
+    <activity id="a2mk"><action>checks it</action></activity></process-story>"#;
+
+/// An outline naming its prototype screen, one element designing the moved activity by its old reference.
+const HEMP_OUTLINE: &str = r#"<screen-outline title="Plan">
+    <link type="prototype" artifact="screen:component://acme-site/screen/Plan.xml"/>
+    <section id="s1pl" title="Top"><element id="e1pl" label="Widgets"><link type="designs" ref="story/Old#a1mk"/></element></section>
+</screen-outline>"#;
+
+/// The prototype, with its tag.
+const HEMP_SCREEN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!-- hemp: acme-site:outline/Widgets -->
+<screen><widgets><label text="Plan"/></widgets></screen>"#;
+
+/// The rows' queries the HEMP trace makes, against the database (plans/Dev-HEMP.md §3.5): the reference type filter
+/// in the query (`LIKE` for a prefix, equal for a type, nothing for a pattern character), the children of several ids
+/// at once, and the trace over [`DbSource`] both ways, through an earlier reference.
+fn hemp_rows(factory: &Arc<ExecutionContextFactory>) {
+    use moqui_devkit::autodoc::source::DbSource;
+    use moqui_devkit::hemp::trace::{trace, Toward, PARENT};
+    use moqui_devkit::index::{self, Direction};
+    let started = std::time::Instant::now();
+    let (screen, outline) = (
+        "screen:component://acme-site/screen/Plan.xml",
+        "outline:acme-site:outline/Widgets",
+    );
+    let (element, activity, story) = (
+        "outline-element:acme-site:outline/Widgets#e1pl",
+        "activity:acme-site:story/Make#a1mk",
+        "story:acme-site:story/Make",
+    );
+    let types = |ids: &[&str], filter: &str| -> Vec<String> {
+        let mut found: Vec<String> = index::refs_of_ids_typed(factory, ids, Direction::Out, &[], filter)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.ref_type)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(types(&[outline, element], "hemp-"), ["hemp-designs", "hemp-prototype"]);
+    assert_eq!(types(&[outline, element], "hemp-designs"), ["hemp-designs"]);
+    assert_eq!(types(&[outline, element], "hemp_"), Vec::<String>::new());
+    assert_eq!(types(&[screen], "hemp-"), ["hemp-tag"]);
+    let into: Vec<String> = index::refs_typed(factory, activity, Direction::In, &[], "hemp-designs")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.from)
+        .collect();
+    assert_eq!(into, [element]);
+
+    let mut children: Vec<String> = index::children_of_ids(factory, &[outline, story])
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    children.sort();
+    assert_eq!(
+        children,
+        [
+            activity,
+            "activity:acme-site:story/Make#a2mk",
+            "outline-section:acme-site:outline/Widgets#s1pl"
+        ]
+    );
+
+    let source = DbSource::new(Arc::clone(factory));
+    let up = trace(&source, screen, Toward::Requirements, 100)
+        .unwrap()
+        .expect("a trace");
+    let ids: Vec<&str> = up.nodes.iter().map(|node| node.id.as_str()).collect();
+    for expected in [screen, outline, element, activity, story] {
+        assert!(ids.contains(&expected), "{expected} in {ids:?}");
+    }
+    let designs = up
+        .edges
+        .iter()
+        .find(|edge| edge.ref_type == "hemp-designs")
+        .expect("the design link");
+    assert_eq!((designs.from.as_str(), designs.to.as_str()), (element, activity));
+    assert_eq!(designs.was.as_deref(), Some("acme-site:story/Old#a1mk"));
+    assert!(up
+        .edges
+        .iter()
+        .any(|edge| edge.ref_type == PARENT && edge.from == activity && edge.to == story));
+    assert!(up.broken.is_empty(), "{:?}", up.broken);
+    let down = trace(&source, "acme-site:story/Make#a1mk", Toward::Implementation, 100)
+        .unwrap()
+        .expect("a trace");
+    let ids: Vec<&str> = down.nodes.iter().map(|node| node.id.as_str()).collect();
+    assert!(ids.contains(&screen) && ids.contains(&element), "{ids:?}");
+    assert!(
+        !ids.contains(&"activity:acme-site:story/Make#a2mk"),
+        "never a sibling: {ids:?}"
+    );
+    eprintln!("HEMP rows and trace: {} ms", started.elapsed().as_millis());
 }
 
 /// Once the factory's shutdown began, a build writes no more rows: the host stops the database right after the

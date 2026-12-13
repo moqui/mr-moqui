@@ -4,8 +4,9 @@
  * (screen/static_files.rs), registered by js/WebrootPush.js.
  *
  * Caching: only versioned shell assets, which never change at a URL: a file under /libs/, or a static file (by its
- * extension) with a `v` parameter, sent with no Authorization header and answered whole, same-origin and
- * `Cache-Control: public` (as the server marks its static files). Nothing else: no screen render, transition, /rest,
+ * extension) with a `v` parameter the server says names its content (`immutable`), sent with no Authorization header
+ * and answered whole, same-origin and `Cache-Control: public` (as the server marks its static files); a new version of a
+ * file drops the copies of its other versions. Nothing else: no screen render, transition, /rest,
  * web script, download, socket or any response that depends on who is signed in, so a shared device keeps no private
  * page and an account switch shows nothing of the last user's (SEC-CLI-02).
  *
@@ -18,7 +19,8 @@
  * server's, and the page reads it again when it comes back.
  */
 // v2: the narrower rule of SEC-CLI-02; activating it drops what v1 kept
-const CACHE = "moqui-shell-v2"
+// v3: a ?v= is the file's content version; activating it drops v2's copies under server-start versions
+const CACHE = "moqui-shell-v3"
 
 self.addEventListener("install", () => self.skipWaiting())
 
@@ -58,6 +60,23 @@ function keepable(response) {
     )
 }
 
+// A versioned URL is kept only when the server said its v names the file's content (immutable): another v (one asked
+// before an upgrade reached the server, a later load's page version) would keep bytes it does not name.
+function keepableFor(request, response) {
+    if (!keepable(response)) return false
+    return !new URL(request.url).searchParams.has("v") || /\bimmutable\b/i.test(response.headers.get("Cache-Control") || "")
+}
+
+// The cached copies of the same file under another v (the URLs of cache keys), which the version just kept replaces, so
+// the cache holds one version of a file rather than one per release.
+function otherVersions(keys, url) {
+    const kept = new URL(url)
+    return keys.filter(key => {
+        const other = new URL(key)
+        return other.origin === kept.origin && other.pathname === kept.pathname && other.search !== kept.search
+    })
+}
+
 self.addEventListener("fetch", event => {
     const request = event.request
     if (!cacheable(request)) return
@@ -67,7 +86,16 @@ self.addEventListener("fetch", event => {
                 found =>
                     found ||
                     fetch(request).then(response => {
-                        if (keepable(response)) cache.put(request, response.clone())
+                        if (keepableFor(request, response)) {
+                            cache.put(request, response.clone())
+                            if (new URL(request.url).searchParams.has("v"))
+                                cache
+                                    .keys()
+                                    .then(keys =>
+                                        Promise.all(otherVersions(keys.map(key => key.url), request.url).map(url => cache.delete(url)))
+                                    )
+                                    .catch(() => null)
+                        }
                         return response
                     })
             )

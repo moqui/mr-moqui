@@ -12,7 +12,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The removed accounts of the account list (Removed.xml): the user's own accounts removed with their mail kept, each with
-    its kept mail and "Delete with its mail", which asks first ($q.dialog, Quasar's Dialog plugin) and then deletes it here;
+    its kept mail (or, removed with its mail, that it is being deleted) and "Delete with its mail" (for one being deleted, a
+    retry of a deletion that stopped), which asks first ($q.dialog, Quasar's Dialog plugin) and then deletes it here;
     the list shows nothing once there is none. Brand color names and Quasar classes only (style-guide §4.8, §5). -->
 <template><div v-if="list.length" class="m-mail-removed q-mt-md">
     <m-container-box :title="t('Removed accounts')">
@@ -53,6 +54,8 @@ module.exports = {
         },
         keptText(account) {
             const n = Number(account.keptMessageCount) || 0;
+            // removed with its mail, which is being deleted (or the deletion stopped: deleting again tries it again)
+            if (account.isDeleting) return n === 1 ? t('Being deleted: 1 message left') : fill(t('Being deleted: {n} messages left'), { n: n.toLocaleString() });
             const kept = n === 1 ? t('1 message kept here') : fill(t('{n} messages kept here'), { n: n.toLocaleString() });
             return account.lastSyncText ? kept + ' · ' + fill(t('last synced {date}'), { date: account.lastSyncText }) : kept;
         },

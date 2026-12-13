@@ -398,11 +398,8 @@ function checkGroups(groupIds) {
 }
 
 /** A JID's localpart as a username: XEP-0106's escapes undone (jane\40example.com is jane@example.com), in lower case. */
-function jidUsername(local) {
-    const escapes = {"20": " ", "22": '"', "26": "&", "27": "'", "2f": "/", "3a": ":", "3c": "<", "3e": ">", "40": "@"}
-    escapes["5c"] = "\\"
-    return local.replace(/\\(20|22|26|27|2f|3a|3c|3e|40|5c)/gi, (_, code) => escapes[code.toLowerCase()]).toLowerCase()
-}
+const jidUsername = local =>
+    ec.resource.script("component://framework/service/org/moqui/chat/XmppJids.js").execute("usernameOf", {localpart: local}).username
 
 /**
  * Whether these bare JIDs are contacts of the owner's XMPP roster (the other people of the owner's direct rooms): local
@@ -594,6 +591,9 @@ function create(p) {
             // the owner's XMPP app's location feeds it too, to its XMPP contacts only, only by the owner's choice here
             // (plans/archive/Location-Sharing.md §3.6)
             takeXmppLocation: yes(p.takeXmppLocation) ? "Y" : "N",
+            // the owner's own mesh radio's advert feeds it too, to its whole audience, only by the owner's choice here
+            // (plans/archive/Chat-Mesh.md §4.11)
+            takeMeshLocation: yes(p.takeMeshLocation) ? "Y" : "N",
             // raised by every change of the audience that can reach someone new (plans/archive/Location-Sharing.md §3.4)
             audienceVersion: 1
         })
@@ -647,6 +647,9 @@ function update(p) {
         if (take === "N" && share.takeXmppLocation === "Y") find(XMPP_LATEST).condition("shareId", share.shareId).deleteAll()
         share.takeXmppLocation = take
     }
+    // the owner's mesh radio's advert fed to it too: the same audience, so the version stays; turned off, a latest
+    // position from the mesh stays until the next report replaces it
+    if (p.takeMeshLocation != null && !blank(p.takeMeshLocation)) share.takeMeshLocation = yes(p.takeMeshLocation) ? "Y" : "N"
     let added = {linkToken: null, linkPath: null}
     const before = currentUserIds(share)
     const contactsBefore = xmppUserIds(share)
@@ -947,12 +950,27 @@ function report(p) {
     const latest = find(LATEST).condition("shareId", share.shareId).one()
     const taken = takePosition(share, p, now, latest, () => lastCellOf(share, now) || latest)
     if (!taken.position) return taken
+    keepPosition(share, taken, now, null)
+    return {statusCode: 200}
+}
+
+/**
+ * A position a share took (takePosition's), from the device or page that sends it (source null) or from its owner's
+ * mesh radio (source "mesh"): its LocationLatest replaced, a trail point when the share keeps a trail, and pushed to the
+ * audience's current users and its XMPP contacts.
+ */
+function keepPosition(share, taken, now, source) {
     const {position, values, approximated} = taken
     ec.entity
         .makeValue(LATEST)
         .setAll(
             Object.assign(
-                {shareId: share.shareId, observedDate: new Date(position.observed), receivedDate: new Date(now)},
+                {
+                    shareId: share.shareId,
+                    observedDate: new Date(position.observed),
+                    receivedDate: new Date(now),
+                    positionSource: source
+                },
                 values
             )
         )
@@ -968,10 +986,75 @@ function report(p) {
             )
             .createOrUpdate()
     const reached = currentUserIds(share)
-    push(share, reached, Object.assign({event: "position", observedDate: position.observed, approximate: approximated}, values))
+    push(
+        share,
+        reached,
+        Object.assign({event: "position", observedDate: position.observed, approximate: approximated, source}, values)
+    )
     // its XMPP contacts as they are at this report: one added later gets only what is received after
     pushXmppPosition(share, position)
-    return {statusCode: 200}
+}
+
+/**
+ * report#MeshPosition (plans/archive/Chat-Mesh.md §4.11): the position the caller's own mesh radio advertised (a
+ * registered address of theirs, whose advert a server radio heard; the adapter calls this as the address's user), taken
+ * by each of the caller's active shares whose owner turned on takeMeshLocation, under the share's own rules (the rate,
+ * the values, staleness, approximate rounding) as a position from the device is, to its whole audience, marked as from
+ * the mesh (LocationLatest.positionSource). The advert's time is the radio's (observedMillis): one more than a minute
+ * ahead is taken as now, as XMPP's is. None: 403 NO_MESH_SHARE, so a radio never starts a share or feeds one the owner
+ * did not choose. Else the best outcome of the shares, as report#XmppPosition's.
+ */
+function meshReport(p) {
+    const me = ec.user.userId
+    const now = nowMillis()
+    const noShare = {statusCode: 403, reasonCode: "NO_MESH_SHARE"}
+    if (!me) return noShare
+    const shareIds = Array.from(
+        find(SHARE)
+            .condition("ownerUserId", me)
+            .condition("takeMeshLocation", "Y")
+            .condition("revokedDate", null)
+            .condition("endedDate", null)
+            .condition("thruDate", "greater", new Date(now))
+            .selectField("shareId")
+            .orderBy("shareId")
+            .list()
+    ).map(row => row.shareId)
+    if (!shareIds.length) return noShare
+    // one share's take, its refusal's error kept out of the caller's messages: its outcome alone
+    const takeOne = (shareId, parameters) => {
+        ec.message.pushErrors()
+        try {
+            const share = ownShare(shareId, true)
+            const at = nowMillis()
+            if (!share) return notFound(404)
+            if (!isActive(share, at)) return {statusCode: 410, reasonCode: "SHARE_ENDED"}
+            if (share.takeMeshLocation !== "Y") return noShare
+            const latest = find(LATEST).condition("shareId", share.shareId).one()
+            const taken = takePosition(share, parameters, at, latest, () => lastCellOf(share, at) || latest)
+            if (!taken.position) return taken
+            keepPosition(share, taken, at, "mesh")
+            return {statusCode: 200}
+        } finally {
+            ec.message.clearErrors()
+            ec.message.popErrors()
+        }
+    }
+    const outcomes = []
+    for (const shareId of shareIds) {
+        const asked = {latitude: p.latitude, longitude: p.longitude}
+        const observed = blank(p.observedMillis) ? null : new Date(Number(p.observedMillis))
+        let out = takeOne(shareId, Object.assign({observedDate: observed}, asked)) || {}
+        if (out.reasonCode === "CLOCK_AHEAD") out = takeOne(shareId, asked) || {}
+        outcomes.push(out)
+    }
+    const first = test => outcomes.find(test)
+    const best =
+        first(out => out.statusCode === 200) ||
+        first(out => out.statusCode === 429) ||
+        first(out => out.reasonCode === "STALE") ||
+        outcomes[0]
+    return {statusCode: best.statusCode, reasonCode: best.reasonCode || null, retryAfterSeconds: best.retryAfterSeconds || null}
 }
 
 /**
@@ -1010,6 +1093,52 @@ function takePosition(share, p, now, latest, cellBase) {
         speed: position.speed
     }
     return {position, values, approximated}
+}
+
+/**
+ * get#XmppLastPositions (plans/archive/Location-Sharing.md §3.6): what the caller's XMPP session is sent when it first
+ * asks for user location notifications, so a client that connects after a share's last report still shows it. For each
+ * active share of another owner whose audience has the caller as an XMPP contact, its last stored position as its push
+ * had it (pushXmppPosition): its latest from the device or the mesh radio (LocationLatest), or an approximate share's cell
+ * from the owner's XMPP app (LocationXmppLatest), the newer received. An exact position from the XMPP app is never stored,
+ * so none of it is sent. Only one received since the caller's XMPP entry was added, as a contact added later gets only the
+ * pushes after it.
+ */
+function xmppLast() {
+    const me = ec.user.userId
+    if (!me) return {positionList: []}
+    const now = nowMillis()
+    const reachedBy = new Map()
+    for (const row of find(AUDIENCE)
+        .condition({audienceTypeEnumId: "LsaXmpp", userId: me})
+        .condition("revokedDate", null)
+        .list()) {
+        const at = millis(row.fromDate) ?? now
+        if (!reachedBy.has(row.shareId) || at < reachedBy.get(row.shareId)) reachedBy.set(row.shareId, at)
+    }
+    const positions = []
+    for (const [shareId, reached] of reachedBy) {
+        const share = find(SHARE).condition("shareId", shareId).one()
+        if (!isActive(share, now) || share.ownerUserId === me) continue
+        const stored = [find(LATEST).condition("shareId", shareId).one()]
+        if (share.takeXmppLocation === "Y") stored.push(find(XMPP_LATEST).condition("shareId", shareId).one())
+        const shown = stored
+            .filter(row => row && row.latitude != null && row.longitude != null)
+            .filter(row => millis(row.receivedDate) != null && millis(row.receivedDate) >= reached)
+            .sort((a, b) => millis(b.receivedDate) - millis(a.receivedDate))[0]
+        if (!shown) continue
+        positions.push({
+            shareId,
+            ownerUserId: share.ownerUserId,
+            event: "position",
+            thruDate: millis(share.thruDate),
+            observedDate: millis(shown.observedDate),
+            latitude: shown.latitude,
+            longitude: shown.longitude,
+            accuracy: shown.accuracy
+        })
+    }
+    return {positionList: positions}
 }
 
 /** A position the share took, to its XMPP contacts as they are now, with the share's end (for the session's own end). */
@@ -1160,7 +1289,9 @@ function positionOf(row, now) {
         heading: row.heading,
         speed: row.speed,
         observedDate: observed,
-        ageSeconds: observed == null ? null : Math.max(0, Math.round((now - observed) / 1000))
+        ageSeconds: observed == null ? null : Math.max(0, Math.round((now - observed) / 1000)),
+        // "mesh": its owner's mesh radio's advert, as old as its age says (plans/archive/Chat-Mesh.md §4.11)
+        source: row.positionSource || null
     }
 }
 
@@ -1227,17 +1358,19 @@ function ownerView(share, now) {
  */
 function lastSourceOf(share, now) {
     const take = share.takeXmppLocation === "Y"
-    if (!isActive(share, now)) return {takeXmppLocation: take, xmppAgeSeconds: null, lastSource: null}
+    const takeMesh = share.takeMeshLocation === "Y"
+    if (!isActive(share, now)) return {takeXmppLocation: take, takeMeshLocation: takeMesh, xmppAgeSeconds: null, lastSource: null}
     const xmpp = find(XMPP_LATEST).condition("shareId", share.shareId).selectField("observedDate,receivedDate").one()
-    const latest = find(LATEST).condition("shareId", share.shareId).selectField("receivedDate").one()
+    const latest = find(LATEST).condition("shareId", share.shareId).selectField("receivedDate,positionSource").one()
     const xmppReceived = xmpp ? millis(xmpp.receivedDate) : null
     const received = latest ? millis(latest.receivedDate) : null
     const observed = xmpp ? millis(xmpp.observedDate) : null
     let lastSource = null
     if (xmppReceived != null && (received == null || xmppReceived > received)) lastSource = "xmpp"
-    else if (received != null) lastSource = "device"
+    else if (received != null) lastSource = latest.positionSource === "mesh" ? "mesh" : "device"
     return {
         takeXmppLocation: take,
+        takeMeshLocation: takeMesh,
         xmppAgeSeconds: observed == null ? null : Math.max(0, Math.round((now - observed) / 1000)),
         lastSource
     }
@@ -1457,14 +1590,17 @@ function eachShare(makeFind, orderField, counts, countName, work) {
 /**
  * A removed share's chat links (moqui.chat.ChatLiveShare, plans/archive/Location-Sharing.md §3.5: a live location message's room),
  * in a transaction of their own: chat housekeeping never fails the clean, a failure is logged and the clean goes on. An
- * ended share keeps its links until it is removed here; Chat's revoke skips a share that is not on.
+ * ended share keeps its links until it is removed here; Chat's revoke skips a share that is not on. False when they were
+ * not deleted: the share is then kept for the next clean, so no link is left naming a share that is gone.
  */
 function dropChatLinks(shareId) {
     try {
         ec.transaction.runRequireNew(30, "Could not delete the chat links of location share " + shareId, () =>
             find("moqui.chat.ChatLiveShare").condition("shareId", shareId).deleteAll())
+        return true
     } catch (err) {
         ec.logger.error(`The chat links of location share ${shareId} were not deleted: ${err && err.message ? err.message : err}`)
+        return false
     }
 }
 
@@ -1509,7 +1645,8 @@ function clean() {
         "removedCount",
         shareId => {
             if (find(TRAIL).condition("shareId", shareId).count() > 0) return 0
-            dropChatLinks(shareId)
+            // the links first: a share whose links could not go waits for the next clean
+            if (!dropChatLinks(shareId)) return 0
             find(LATEST).condition("shareId", shareId).deleteAll()
             find(XMPP_LATEST).condition("shareId", shareId).deleteAll()
             find(AUDIENCE_MEMBER).condition("shareId", shareId).deleteAll()
@@ -1841,7 +1978,7 @@ function recordShares(p) {
     return {stoppedCount}
 }
 
-const operations = {create, update, stop, revoke, report, xmppReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status,
+const operations = {create, update, stop, revoke, report, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status,
     chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares}
 
 function execute(op, parameters) {

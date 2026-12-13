@@ -30,6 +30,13 @@ pub fn has_error() -> bool {
     ExecutionContext::with_current(|ctx| !ctx.message().errors().is_empty()).unwrap_or(false)
 }
 
+/// Record a caught error in the current context's messages by its kind: a fault (a database error, a timeout, a remote
+/// that did not answer) unless its kind is a refusal's (MD5-5), so a web answer with it is a 500 that a client retries.
+/// A refusal the code decides itself stays `add_error`.
+pub fn add_caught(err: &(dyn std::error::Error + 'static)) {
+    ExecutionContext::with_current(|ctx| ctx.message().add_caught(err));
+}
+
 /// Java's `getErrorsString()` then `clearErrors()`, for a caller that consumes the errors a call left: their text, or
 /// `None` when there are none.
 pub fn take_errors_string() -> Option<String> {

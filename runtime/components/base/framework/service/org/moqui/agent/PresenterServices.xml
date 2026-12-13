@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Assist as a presenter in a call (plans/archive/Assist-Presenter.md): a host starts a presenter session with a presenter
+    profile (an agent whose surfaces have presenter); a browser worker runs its Chromium, signed in as the profile's
+    run-as user under the read fence; requests run one at a time, each as its requester. Implemented in moqui-host
+    (src/presenter/services.rs) under its presenter feature. A refusal adds an error and answers a reasonCode. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="start" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::start_presenter_session">
+        <description>A host of the call starts a presenter with a profile they may use (AgentUse and the profile's
+            usePermissionId). Refused: presenterOff (calls/presenter@enabled), notFound (not a host of the call, or no such
+            profile), encrypted (an end-to-end encrypted call, D11), noRoom (a call with no chat room), profile (its run-as
+            user may do more than view, D22), notYet (externalWeb, AP5), busy (no worker has room), exists (the call has a
+            presenter), failed (the worker could not start it, or the profile's chat user could not join the call's room,
+            which the host's right to add a member decides). Its chat user joins the call as a CltBrowser leg; after the
+            commit the worker opens the call tab, which sends the content tab, and the leg takes the stage.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="agentId" required="true"/>
+            <parameter name="size"><description>A preset (390, 1024, 1440, 1920, with -tall; 2560, 3840) or WIDTHxHEIGHT[x2]; 1440 by default</description></parameter>
+            <parameter name="externalWeb" type="Boolean" default="false"/>
+            <parameter name="guestsView" type="Boolean" default="false"/>
+            <parameter name="agentMayResize" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="presenterSessionId"/>
+            <parameter name="statusId"><description>AgpnStarting: it goes live once its call tab sends the content tab</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="end" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::end_presenter_session">
+        <description>A host of the call, or an AgentAdmin, ends the presenter: its browser closes, its queue is dropped,
+            its running request cancelled and its web session ended.</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="reason"/>
+        </in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="pause" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::pause_presenter_session">
+        <description>A host of the call or a director pauses the presenter: it stops acting at once, its running request
+            is cancelled, and the picture stays. Only a host resumes it.</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="resume" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::resume_presenter_session">
+        <description>A paused presenter acts again; its queue's next request starts.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/></in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="update" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::update_presenter_session">
+        <description>A host of the call, or an AgentAdmin, changes the content tab's size (whether or not the presenter
+            may change it itself), whether guests may watch, and whether the presenter may change its size; a parameter
+            not given is kept. Refused: notFound, ended, badRequest (a size that is not one).</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="size"><description>A preset or WIDTHxHEIGHT[x2], as at the start</description></parameter>
+            <parameter name="guestsView" type="Boolean"/>
+            <parameter name="agentMayResize" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="size"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="raise" noun="PresenterCap" type="rust" location="moqui_host::presenter::services::raise_presenter_cap">
+        <description>A host of the call, or an AgentAdmin, raises the session's cap of tokens and cost once, each up to
+            the profile's sessionCapMaxTokens and sessionCapMaxCost (the maximum when not given); a presenter paused at its
+            cap goes on when the new cap is above what it used. Refused: notFound, ended, raised (once already), noMax
+            (the profile has no maximum), badRequest (over the maximum).</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="capTokens" type="Long"/>
+            <parameter name="capCost" type="BigDecimal"/>
+        </in-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="request" noun="Presenter" type="rust" location="moqui_host::presenter::services::request_presenter">
+        <description>A request of a host or a director, queued; one runs at a time, each as its requester in their own
+            conversation with the profile (D25). A director's mention of the presenter in the call's room is one too.</description>
+        <in-parameters>
+            <parameter name="presenterSessionId" required="true"/>
+            <parameter name="requestText" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="presenterRequestId"/>
+            <parameter name="statusId"><description>The status at queueing (AgpqQueued): the queue moves once the call
+                commits, so this never says it started</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="ask" noun="Presenter" type="rust" location="moqui_host::presenter::direct::ask_presenter">
+        <description>A signed-in participant of the call asks the presenter; a host decides it (a director's ask is queued at once).</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="requestText" required="true"/></in-parameters>
+        <out-parameters><parameter name="presenterRequestId"/><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="decide" noun="PresenterAsk" type="rust" location="moqui_host::presenter::direct::decide_presenter_ask">
+        <description>A host decides an ask: once (queued), director (queued, and the asker directs from now on) or decline.</description>
+        <in-parameters><parameter name="presenterRequestId" required="true"/><parameter name="decision" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="grant" noun="PresenterDirector" type="rust" location="moqui_host::presenter::direct::grant_presenter_director">
+        <description>A host names a signed-in participant of the call who directs the presenter.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="revoke" noun="PresenterDirector" type="rust" location="moqui_host::presenter::direct::revoke_presenter_director">
+        <description>A host takes back a director.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="drop" noun="PresenterRequest" type="rust" location="moqui_host::presenter::direct::drop_presenter_request">
+        <description>A host drops a waiting request or ask.</description>
+        <in-parameters><parameter name="presenterRequestId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="cancel" noun="PresenterRequest" type="rust" location="moqui_host::presenter::direct::cancel_presenter_request">
+        <description>A host cancels the running request; the next starts.</description>
+        <in-parameters><parameter name="presenterRequestId" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="PresenterProfiles" type="rust" location="moqui_host::presenter::services::get_presenter_profiles">
+        <description>The presenter profiles the caller may pick.</description>
+        <out-parameters><parameter name="profiles" type="List"/></out-parameters>
+    </service>
+
+    <service verb="get" noun="PresenterPanel" type="rust" location="moqui_host::presenter::services::get_presenter_panel">
+        <description>The panel's data for the call's hosts, the presenter's directors and an AgentAdmin (notFound to
+            anyone else): the requests not ended with the asks, the directors and the act log. The notice every leg gets
+            carries none of it.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="queue" type="List"/>
+            <parameter name="directors" type="List"/>
+            <parameter name="acts" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::get_presenter_sessions">
+        <description>The presenters not ended, on every node (AgentAdmin; System › LLM › Presenters).</description>
+        <out-parameters><parameter name="sessions" type="List"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="endAll" noun="PresenterSessions" type="rust" location="moqui_host::presenter::services::end_all_presenter_sessions">
+        <description>End every presenter (AgentAdmin).</description>
+        <out-parameters><parameter name="ended" type="Long"/><parameter name="reasonCode"/></out-parameters>
+    </service>
+
+    <service verb="check" noun="PresenterReadiness" type="rust" location="moqui_host::presenter::services::check_presenter_readiness">
+        <description>The readiness provider agent.presenterWorkers, answering the readiness contract's checks and
+            changing nothing: warning CHILD_WORKER for a browser worker started as a child of a production server (as its
+            user, with its files in reach: plans/archive/Assist-Presenter.md §2.2), NO_WORKER when no worker may take a session
+            (none connected, or its sandbox refused); ready otherwise, or while the presenter is off. Refuses
+            (PERMISSION_DENIED) a caller with neither ADMIN_OVERVIEW_VIEW nor AgentAdmin.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
+    </service>
+
+    <service verb="claim" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::claim_presenter_session"
+            authenticate="false" allow-remote="false">
+        <description>From start#PresenterSession, in a transaction of its own: with the call's row locked, the session's
+            row is made from fields when the call has no presenter not ended, so two hosts starting at once make one.</description>
+        <in-parameters><parameter name="fields" type="Map" required="true"/></in-parameters>
+        <out-parameters><parameter name="presenterSessionId"/></out-parameters>
+    </service>
+
+    <service verb="stageLost" noun="Presenter" type="rust" location="moqui_host::presenter::call::stage_lost"
+            authenticate="false" allow-remote="false">
+        <description>From CallStage after the commit: the presenter's stage (kind browser) was stopped or taken; it pauses
+            and its running request is cancelled (plans/archive/Assist-Presenter.md §2.4).</description>
+        <in-parameters>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="reason"/>
+            <parameter name="byLegId"/>
+        </in-parameters>
+    </service>
+
+    <service verb="rebound" noun="Presenter" type="rust" location="moqui_host::presenter::call::rebound"
+            authenticate="false" allow-remote="false">
+        <description>From Calls.js after the commit: the presenter's call tab connected again (its socket was lost and came
+            back), which ended its stage; a live presenter takes the stage again, or pauses (stageTaken) when another
+            presenter took it meanwhile (plans/archive/Assist-Presenter.md §2.4).</description>
+        <in-parameters><parameter name="callLegId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="stageFreed" noun="Presenter" type="rust" location="moqui_host::presenter::call::stage_freed"
+            authenticate="false" allow-remote="false">
+        <description>From CallStage after the commit: another presenter's stage ended; a presenter of the call paused
+            because it was taken tells its hosts the stage is free, and a host's Present again takes it back.</description>
+        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="legLeft" noun="Presenter" type="rust" location="moqui_host::presenter::call::leg_left"
+            authenticate="false" allow-remote="false">
+        <description>From Calls.js after the commit: the presenter's CltBrowser leg left the call (removed by a host, its
+            socket lost, the call over); its session ends.</description>
+        <in-parameters>
+            <parameter name="callLegId" required="true"/>
+            <parameter name="reason"/>
+        </in-parameters>
+    </service>
+
+    <service verb="signIn" noun="Presenter" type="rust" location="moqui_host::presenter::services::sign_in_presenter"
+            authenticate="anonymous-all" allow-remote="false">
+        <description>The presenter browser's sign-in (/presenter/signin): takes its one-time key once and marks the web
+            session (plans/archive/Assist-Presenter.md §2.3).</description>
+        <in-parameters><parameter name="key" required="true"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/></out-parameters>
+    </service>
+</services>

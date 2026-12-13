@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Artifact Browser" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Artifact Browser with the trace (plans/Dev-HEMP.md H9, §3.5, §6, P6): an artifact in the center and its
+        neighbours in cards beside it, a row expanding into the next column. A HEMP item or file has its sides by the links'
+        flow, what it came from toward requirements and what it led to toward implementation, with the boards it is drawn
+        on; any other artifact has what uses it and what it uses, with the design items naming it. Its terminal form is
+        the Miller columns of BrowseTui, and Trace the whole trace both ways as a list, in both.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Browse.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/BrowseTui.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Artifacts/Trace.xml"/>
+    <link type="code" file="src/browser.rs"/>
+    <link type="code" file="src/browser/flow.rs"/>
+    <link type="code" file="screen/devstatic/DevAideBrowser.js"/>
+    <section id="sbr7w" title="Center">
+        <element id="ec8vn" kind="label" label="The artifact">
+            <shows>its kind, name, full name, component, file and line, and summary; for a HEMP item its id and sentence or
+                label</shows>
+            <interaction>Open in Text, Try, Data, Preview, List view, Doc or Copy name clicked</interaction>
+            <response>the artifact opens in that tool</response>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+        </element>
+        <element id="ezq4m" kind="link" label="Trace">
+            <shows>for a HEMP item, or an artifact a design names or a board draws</shows>
+            <interaction>clicked</interaction>
+            <response>the whole trace both ways as one list by step, the farthest requirement first and the farthest
+                implementation last, each row opening the Browser on it; a removed item marked, and the links that name
+                nothing (broken, not verifiable) and the files with no tag listed after it</response>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <field id="fn3qa" label="Step"><description>the links from the artifact: requirements · 2, the artifact,
+                implementation · 1</description></field>
+            <field id="fv8ld" label="How"><description>the type of the link it was reached by, parent for what the artifact
+                is in</description></field>
+        </element>
+        <element id="eh4ub" kind="form" label="Filters">
+            <interaction>kinds chosen, the framework's artifacts, static and observed links shown or hidden</interaction>
+            <response>the cards show only those; the kinds include the HEMP kinds once a side by flow or a Designed by
+                group shows</response>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+        </element>
+    </section>
+    <section id="stq3k" title="Sides">
+        <element id="ex2pd" kind="table" label="Toward requirements">
+            <shows>for a HEMP item, what it came from one link away by kind: an activity's story, objectives, requirement
+                statements, ideas, experience paragraphs and actors; the items and file it is in</shows>
+            <interaction>a row clicked, or expanded</interaction>
+            <response>the row becomes the center, or its own side toward requirements shows in the next column</response>
+            <link type="designs" ref="story/Implement#afj9h"/>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+        </element>
+        <element id="ej6hm" kind="table" label="Toward implementation">
+            <shows>for a HEMP item, what it led to by kind: an activity's overlap or gap, outline elements, data statements,
+                process outlines, interfaces, scenario steps and reviews with the files they are in, and through them the
+                screens, entities and services built; a link to nothing marked broken or not verifiable</shows>
+            <interaction>a row clicked, or expanded</interaction>
+            <response>the row becomes the center, or its own side toward implementation shows in the next column</response>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+            <link type="designs" ref="story/ReviewImplementation#atmsy"/>
+            <field id="fw2ce" label="How"><description>the link's type (designs, analysed, prototype, implements), parent for
+                a design's file</description></field>
+        </element>
+        <element id="eg5tf" kind="table" label="Designed by">
+            <shows>for an artifact not of HEMP, under what uses it: the design items that name it or one of its parts, each
+                with how (prototype, implements, maps, tag)</shows>
+            <interaction>a row clicked, or expanded</interaction>
+            <response>the design item becomes the center, or its side toward requirements shows in the next column</response>
+            <link type="designs" ref="story/Implement#aq7zv"/>
+        </element>
+        <element id="ek1rw" kind="table" label="Drawn on">
+            <shows>below the center, the boards it is drawn on</shows>
+            <interaction>a row clicked</interaction>
+            <response>the board becomes the center</response>
+            <link type="designs" ref="story/Implement#afj9h"/>
+        </element>
+    </section>
+</screen-outline>

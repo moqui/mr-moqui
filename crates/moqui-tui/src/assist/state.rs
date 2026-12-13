@@ -190,6 +190,8 @@ pub enum Effect {
 pub struct Ctx<'a> {
     pub client_id: &'a str,
     pub follow_on: bool,
+    /// The agent's name as the user knows it, for the notes of what it did elsewhere.
+    pub agent_name: &'a str,
 }
 
 /// One line the pane draws, before wrapping.
@@ -832,9 +834,13 @@ impl Thread {
                             let title = Some(text(&p, "title"))
                                 .filter(|t| !t.is_empty())
                                 .unwrap_or(text(&p, "path"));
-                            self.note(format!("Assist opened {title} (not followed here)"));
+                            self.note(format!("{} opened {title} (not followed here)", ctx.agent_name));
                         }
-                        "ui.fill" => self.note(format!("Assist filled {} (not followed here)", text(&p, "label"))),
+                        "ui.fill" => self.note(format!(
+                            "{} filled {} (not followed here)",
+                            ctx.agent_name,
+                            text(&p, "label")
+                        )),
                         _ => {}
                     }
                 }

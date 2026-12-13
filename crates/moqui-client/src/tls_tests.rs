@@ -42,9 +42,9 @@ enum Answer {
 }
 
 /// A certificate and its key, as a TLS server presents them.
-struct Identity {
-    chain: Vec<CertificateDer<'static>>,
-    key: PrivateKeyDer<'static>,
+pub(crate) struct Identity {
+    pub(crate) chain: Vec<CertificateDer<'static>>,
+    pub(crate) key: PrivateKeyDer<'static>,
 }
 
 /// A certificate for `localhost` that signs itself, which no trusted authority signed.
@@ -61,8 +61,8 @@ fn self_signed() -> Identity {
 }
 
 /// A test authority, and a server certificate for `localhost` it issued: a month long and for TLS servers, as Apple's
-/// verifier wants of a certificate issued today.
-fn issued() -> (CertificateDer<'static>, Identity) {
+/// verifier wants of a certificate issued today. The device speech's download tests serve their files with it too.
+pub(crate) fn issued() -> (CertificateDer<'static>, Identity) {
     let authority_key = rcgen::KeyPair::generate().unwrap();
     let mut authority = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
     authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -73,7 +73,7 @@ fn issued() -> (CertificateDer<'static>, Identity) {
     let root = authority.self_signed(&authority_key).unwrap().der().clone();
     let issuer = rcgen::Issuer::new(authority, authority_key);
 
-    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let ymd = |date: jiff::civil::Date| {
         rcgen::date_time_ymd(
             i32::from(date.year()),
@@ -235,6 +235,19 @@ fn the_clients_requests_refuse_a_certificate_no_trusted_authority_signed_or_for_
     assert_eq!(response.text().unwrap(), "checked");
     let heads = heads_kept(&heads, 2);
     assert!(heads[1].starts_with("GET /proof HTTP/1.1\r\n"), "{heads:?}");
+}
+
+/// A sign-in to a server whose certificate this device does not trust says so (`UNTRUSTED`), not that the server
+/// could not be reached: reqwest counts the TLS handshake as connecting (MD6 check 2's review).
+#[test]
+fn a_sign_in_to_an_untrusted_certificate_says_so() {
+    let (port, _heads) = serve(self_signed(), Answer::Ok);
+    let err = crate::login::sign_in(&format!("https://localhost:{port}"), "ann", "secret", "", "a phone").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNTRUSTED),
+        "{}",
+        err.message()
+    );
 }
 
 /// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-1 (docs/security/proofs/clients/README.md), in-process, for

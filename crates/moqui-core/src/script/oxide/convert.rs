@@ -32,6 +32,8 @@ use crate::script::runtime::{has_special_key, SAFE_INTEGER, SET_KEY, TOO_DEEP, W
 /// (the QuickJS bindings' limits).
 const MAX_HOST_NESTING: usize = crate::script::runtime::MAX_NESTING + 56;
 const MAX_NESTING: usize = crate::script::runtime::MAX_NESTING;
+/// The error for a function where a value is held (a `set` into the context, a service parameter).
+pub(super) const NOT_A_VALUE_FUNCTION: &str = "a function cannot be kept as a value";
 
 /// Why a conversion did not give a value.
 pub(super) enum Conv {
@@ -345,7 +347,7 @@ fn to_host_in<J: Js>(
                 }
             },
             DataRef::Callable => {
-                failed = Some(Conv::Error("cannot convert this value".to_string()));
+                failed = Some(Conv::Error(NOT_A_VALUE_FUNCTION.to_string()));
                 return false;
             }
         }
@@ -399,7 +401,7 @@ fn to_host_in<J: Js>(
         return Ok(HostValue::Map(map));
     }
     if js.as_callable(object)?.is_some() {
-        return Err(Conv::Error("cannot convert this value".to_string()));
+        return Err(Conv::Error(NOT_A_VALUE_FUNCTION.to_string()));
     }
     if let Some(decimal) = js.host_data::<OxDecimal>(object)? {
         return Ok(decimal.inner.clone());

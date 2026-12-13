@@ -73,6 +73,16 @@ fn the_server_sync_is_read_from_the_client_config() {
     assert_eq!(hosts.web_hosts, vec!["api.example.com".to_string()]);
     assert_eq!(hosts.media_hosts, vec!["*.media.example.com".to_string()]);
     assert_eq!(ServerSync::default().client_api, 0);
+    // the contacts sync is offered only where the server has address books
+    assert_eq!(boss.contacts_url, None);
+    let contacts = ServerSync::of(&json!({"server": {"clientApi": 4,
+        "features": {"contacts": {"addressBooksUrl": "https://moqui.example.com/dav/addressbooks/joe/"}}}}));
+    assert_eq!(
+        contacts.contacts_url.as_deref(),
+        Some("https://moqui.example.com/dav/addressbooks/joe/")
+    );
+    let empty = ServerSync::of(&json!({"server": {"features": {"contacts": {"addressBooksUrl": null}}}}));
+    assert_eq!(empty.contacts_url, None);
 }
 
 /// SEC-CLI-108: a key the server did not hear signed out is revoked at a later pass: one the server answers goes, one
@@ -115,4 +125,58 @@ fn a_key_signed_out_unheard_is_revoked_at_a_later_pass() {
     assert_eq!(revoke_pending(&keys, now + 5 * 60_000, &revoke_up), 1);
     assert!(keys.pending_revokes().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A sign-in that reaches no server (the Android app's first open with no network, Mobile-Desktop-Exit-Checks MD6
+/// check 2) says so in words the sign-in page shows, not the transport's "error sending request".
+#[test]
+fn a_sign_in_that_reaches_no_server_says_so() {
+    // a port nothing listens on: bound, then let go
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let base = format!("http://127.0.0.1:{port}");
+    let err = sign_in(&base, "ann", "secret", "", "a phone").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNREACHABLE),
+        "{}",
+        err.message()
+    );
+    assert!(
+        err.message().contains(&format!("{base}/rest/login")),
+        "{}",
+        err.message()
+    );
+    let err = send_code(&base, "ann", "secret", "factor").unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::UNREACHABLE),
+        "{}",
+        err.message()
+    );
+}
+
+/// A sign-in's request that reached the server and got no answer in time says so, not that the server could not be
+/// reached: a server that takes the connection and the request and never answers.
+#[test]
+fn a_sign_in_the_server_does_not_answer_in_time_is_not_told_unreachable() {
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let held = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 4096];
+        let _ = stream.read(&mut buffer);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    });
+    let client = crate::http::client_with(std::time::Duration::from_secs(1)).unwrap();
+    let url = format!("http://127.0.0.1:{port}/rest/login");
+    let err = post_form(&client, &url, &[("username", "ann")], &[]).unwrap_err();
+    assert!(
+        err.message().starts_with(moqui_lib::remote_login::NO_ANSWER),
+        "{}",
+        err.message()
+    );
+    held.join().unwrap();
 }

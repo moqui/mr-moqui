@@ -14,6 +14,11 @@ import androidx.webkit.WebViewAssetLoader
 import java.io.InputStream
 
 class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient() {
+    companion object {
+        // when a renderer was last lost (elapsedRealtime), across the activities made again
+        private var lastRendererGone = 0L
+    }
+
     private val interceptedState = mutableMapOf<String, Boolean>()
     var currentUrl: String = "about:blank"
     private var lastInterceptedUrl: Uri? = null
@@ -82,6 +87,22 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
 
     override fun onPageFinished(view: WebView, url: String) {
         Rust.onPageLoaded((view as RustWebView).id, url)
+    }
+
+    // MR Moqui patch: the renderer gone (a crash, or Android ending it for memory). Unhandled, the WebView ends the app's
+    // whole process with it, so a call's other party heard nothing and the person was left at the home screen. The
+    // activity is made again instead, with a new WebView; the client and its stores stay (a configuration change's
+    // path), and the page's calls end with it as at any new document. A second loss within a minute ends the activity.
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        val activity = view.context as? android.app.Activity ?: return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        val again = now - lastRendererGone < 60_000
+        lastRendererGone = now
+        Logger.error("The WebView's renderer is gone (crashed: ${detail.didCrash()}): " + if (again) "the activity ends" else "the activity is made again")
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        view.destroy()
+        if (again) activity.finish() else activity.recreate()
+        return true
     }
 
     override fun onReceivedError(

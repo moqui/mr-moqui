@@ -1,4 +1,4 @@
-// org.moqui.mail.EmailServices.roll#DkimKey's guards (plans/Sealed-Secrets.md §3.11; crates/moqui-mail/src/auth.rs
+// org.moqui.mail.EmailServices.roll#DkimKey's guards (plans/archive/Sealed-Secrets.md §3.11; crates/moqui-mail/src/auth.rs
 // roll_dkim_key, whose DNS and selector rules are unit tested in auth_tests.rs): next and switch need the sealed
 // KEY_ROTATE beside ADMIN (an ADMIN without it is refused) and a recent sign-in, refused with reasonCode
 // reauthRequired, which reaches the caller (a declared out-parameter), and status needs neither. Nothing is rolled here:

@@ -41,7 +41,7 @@ fn a_notice_is_told_as_a_ban_or_a_lift_from_this_member() {
     assert_eq!(super::body("m-1", &lift)["kind"], "lift");
 }
 
-/// Whose bans are taken (plans/Edge-Node2.md §4.3): another member's once it is a member, a paired node's only where
+/// Whose bans are taken (plans/archive/Edge-Node2.md §4.3): another member's once it is a member, a paired node's only where
 /// links are taken and then for its hosts only, never this member's own, nothing malformed.
 #[test]
 fn a_shared_ban_is_taken_by_whom_it_came_from() {

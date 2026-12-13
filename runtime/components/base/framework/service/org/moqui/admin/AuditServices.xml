@@ -126,7 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="SecretAccess" allow-remote="false">
         <description>The decrypt log and the use log of secrets, newest first (moqui.security.SecretAccessLog,
-            plans/Sealed-Secrets.md §3.10): each read of an encrypted field (accessKind decrypt), the per-minute counts of
+            plans/archive/Sealed-Secrets.md §3.10): each read of an encrypted field (accessKind decrypt), the per-minute counts of
             a field read on a hot path (decrypt-count) and of a secret handle's uses (use), and the gap rows of lines
             that could not be written (gap). Narrowed by entityName, fieldName, userId, accessKind, fromDate and thruDate
             (epoch milliseconds); at most pageSize rows (1 to 500, 100 by default). A line names who, from where, the

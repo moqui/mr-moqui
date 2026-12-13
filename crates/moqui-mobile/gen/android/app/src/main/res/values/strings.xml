@@ -1,6 +1,31 @@
 <resources>
     <string name="app_name">"MR-Moqui"</string>
     <string name="main_activity_title">"MR-Moqui"</string>
+    <!-- the autofill service (plans/archive/Autofill-Tools.md §3.12) -->
+    <string name="autofill_label">MR Moqui vault</string>
+    <string name="autofill_unlock">Sign in with MR Moqui</string>
+    <string name="autofill_pick">Pick a sign-in</string>
+    <string name="autofill_save">Save this sign-in in your vault</string>
+    <string name="autofill_save_name">Name</string>
+    <string name="autofill_save_username">Username</string>
+    <string name="autofill_save_not_now">Not now</string>
+    <string name="autofill_saved">Saved in your vault</string>
+    <!-- the Credential Manager provider (plans/archive/Autofill-Tools.md §3.12, §3.13; MoquiCredentialProviderService.kt) -->
+    <string name="credential_unlock">Unlock your MR Moqui vault</string>
+    <string name="credential_create_locked">Opens your vault, then asks which vault</string>
+    <string name="credential_create_in">In your MR Moqui vault</string>
+    <string name="credential_create_pick">Save it in which vault?</string>
+    <string name="credential_no_vault">No vault is open to save in</string>
+    <string name="credential_opening">Opening your vault…</string>
+    <string name="credential_not_open">The vault did not open</string>
+    <string name="credential_close">Close</string>
+    <string name="credential_settings_subtitle">Passwords and passkeys</string>
+    <string name="credential_verify_title">Use your passkey</string>
+    <string name="credential_verify_get">Confirm it is you to sign in to %1$s</string>
+    <string name="credential_verify_create">Confirm it is you to make a passkey for %1$s</string>
+    <string name="credential_not_verified">You did not confirm it is you</string>
+    <string name="credential_excluded">Already in your MR Moqui vault</string>
+    <string name="credential_working">Working…</string>
 
     <!-- Notification channels (plans/archive/Comms-Messaging.md §7.4, Channels; ChatNotifications.kt) -->
     <string name="channel_messages">Messages</string>
@@ -39,6 +64,7 @@
     <string name="chat_copy_code">Copy code</string>
     <string name="chat_code_copied">Code copied</string>
     <string name="chat_reply_failed">Your reply was not sent: tap to open the room</string>
+    <string name="chat_read_failed">The room was not marked read: tap to open it</string>
     <string name="call_in_app">MR Moqui call</string>
     <string name="pip_hang_up">Hang up</string>
     <string name="pip_mute">Mute</string>
@@ -90,7 +116,49 @@
     <string name="dial_not_called">This number cannot be called through MR Moqui</string>
     <string name="dial_handoff_title">Call through MR Moqui</string>
     <string name="dial_handoff_text">Tap to open %1$s in the Dialer</string>
+    <string name="ask_phone_numbers_title">Your calling account</string>
+    <string name="ask_phone_numbers_reason">On this version of Android the app can tell whether its calling account is turned on only with the phone numbers permission. The app uses it for that alone: it reads no phone number and sends nothing to the server.</string>
+    <string name="ask_calling_accounts">Calling accounts</string>
     <!-- the vault's device memory (KeyVault.authenticated, plans/archive/Vault-Instances.md V5) -->
     <string name="vault_unlock_title">Open your vault key</string>
     <string name="vault_unlock_reason">Confirm it is you to use the vault key this phone remembers</string>
+    <!-- the app's own question before device memory keeps or opens the key (VaultConfirm.kt): the page cannot answer it -->
+    <string name="vault_remember_title">Remember your vault key on this phone?</string>
+    <string name="vault_remember_text">The app keeps your vault key on this phone for %1$s. Until then your vault opens here without its passphrase, after the phone\'s lock or a biometric. %2$s</string>
+    <string name="vault_remember">Remember</string>
+    <string name="vault_restore_title">Open your vault with the key this phone remembers?</string>
+    <string name="vault_restore_text">Your vault opens without its passphrase, with the key this phone keeps, after the phone\'s lock or a biometric. %1$s</string>
+    <string name="vault_asked">Your vault page asked for this; if you did not, choose Not now.</string>
+    <string name="vault_asked_by">The vault page of %1$s asked for this; if you did not, choose Not now.</string>
+    <string name="vault_restore">Open</string>
+    <string name="vault_hours_minutes">%1$s %2$s</string>
+    <plurals name="vault_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="vault_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <!-- the account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10) -->
+    <string name="ask_bluetooth_title">Your mesh radio</string>
+    <string name="ask_bluetooth_reason">Allow nearby devices so the app can find your mesh radio over Bluetooth and connect to it. The app looks only for mesh radios, never for where you are. When the radio asks to pair, type the PIN it shows, or its default 123456.</string>
+    <string name="mesh_bluetooth_refused">Bluetooth is not allowed for the app: allow nearby devices in its settings to use a Bluetooth radio</string>
+    <string name="mesh_bluetooth_off">Bluetooth is off: turn it on to use the radio</string>
+    <string name="mesh_no_bluetooth">This phone has no Bluetooth</string>
+    <string name="mesh_usb_gone">The USB radio is not plugged in</string>
+    <string name="mesh_usb_refused">The app may not use the USB radio: allow it when Android asks</string>
+    <string name="mesh_usb_permission_needed">USB permission needed: open the app and allow the radio when Android asks (after a No, unplug the radio and plug it in again to be asked)</string>
+    <string name="mesh_bluetooth_unpaired">The radio is not paired: pair it with its PIN (open the app to be asked)</string>
+    <string name="mesh_mtu_too_small">The phone and the radio agreed a Bluetooth MTU of %1$d; a whole frame needs 179</string>
+    <string name="mesh_mtu_given_up">The radio\'s Bluetooth MTU is too small for a whole frame: not tried again until it is saved again</string>
+    <string name="channel_mesh_radio">Mesh radio</string>
+    <string name="mesh_radio_kept_title">Mesh radio connected</string>
+    <string name="mesh_radio_kept_text">Kept in the background, so messages by your mesh radio still come</string>
+    <!-- the server's contact books in the phone's contacts (ContactsSync.kt, plans/archive/Comms-Messaging2.md §4); the account
+        type itself is build.gradle.kts's resValue account_type -->
+    <string name="account_label">MR Moqui</string>
+    <string name="account_in_app">Turn the contacts sync on in the MR Moqui app</string>
+    <string name="ask_contacts_sync_title">Contacts on this phone</string>
+    <string name="ask_contacts_sync_reason">Allow contacts so the app can keep the contacts of your MR Moqui account on this phone, in sync both ways with your contact books on the server, for the phone app, the keyboard and the car. Only the contacts under the MR Moqui account are sent to the server; your other contacts stay on this phone.</string>
 </resources>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<business-case title="Dev AIDE by HEMP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Why Dev AIDE is built around HEMP (plans/Dev-HEMP.md, its introduction and H1, H3, H5, H6, H11, H13, H14,
+        H30, H31): the mission, and the objectives each linked to the activities of the Story of HEMP and its detailed
+        stories that serve it.</description>
+    <narrative title="Mission">Dev AIDE is where a team builds on MR Moqui, from what the organization does to the code that
+supports it. HEMP gives it its structure: the book's names are its names, the book's process is its menu, and each
+requirement and design is a file in the component beside the code, shared, reviewed and versioned with it in git. From
+any activity of a story a team finds the designs and the code built for it, and from any code the activities it was
+built for. The book ships in the component as the guide to each step and the help of its screens, and the agents'
+skills, one for each role, draft a step for that role to review.</narrative>
+    <objective id="onl6j" priority="high">
+        <text>Requirements and designs are kept, shared and reviewed with the code.</text>
+        <objective id="ockan" priority="high">
+            <text>Each requirement and design artifact is a file in the component's hemp/ directory, committed, diffed and
+                reviewed in git with the code it is for.</text>
+            <link type="objective" ref="story/GatherRequirements#a42d9"/>
+            <link type="objective" ref="story/GatherRequirements#atmpg"/>
+            <link type="objective" ref="story/GatherRequirements#acowv"/>
+            <link type="objective" ref="story/DesignUserInterface#akvup"/>
+            <link type="objective" ref="story/TechnicalDesign#a2qj9"/>
+        </objective>
+        <objective id="op3aq" priority="medium">
+            <text>Each comment on a story and each revision of it is a change with who made it and its difference.</text>
+            <link type="objective" ref="story/GatherRequirements#abpg4"/>
+            <link type="objective" ref="story/GatherRequirements#aslet"/>
+        </objective>
+    </objective>
+    <objective id="ohn4x" priority="high">
+        <text>From any requirement to what was built for it, and back.</text>
+        <objective id="ok2jx" priority="high">
+            <text>Each overlap, gap and design element names the activities it is based on.</text>
+            <link type="objective" ref="story/AnalyseExistingSystem#aqq70"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#adf23"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#a0kjb"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#ah2lq"/>
+            <link type="objective" ref="story/DesignUserInterface#agkdu"/>
+            <link type="objective" ref="story/TechnicalDesign#a2qj9"/>
+        </objective>
+        <objective id="o2spg" priority="high">
+            <text>What is built names the design it was built from, and a check holds the two equal.</text>
+            <link type="objective" ref="story/Implement#ar4da"/>
+        </objective>
+        <objective id="o2u0i" priority="medium">
+            <text>A review of an implementation starts from the designs and the activities it was built for.</text>
+            <link type="objective" ref="story/ReviewImplementation#aufec"/>
+            <link type="objective" ref="story/ReviewImplementation#axizl"/>
+            <link type="objective" ref="story/ReviewImplementation#aqq34"/>
+        </objective>
+        <objective id="oifmh" priority="medium">
+            <text>A change goes back to the earliest artifact it affects and forward again from there.</text>
+            <link type="objective" ref="story/DesignUserInterface#aruri"/>
+            <link type="objective" ref="story/DesignUserInterface#azj2t"/>
+            <link type="objective" ref="story/Implement#agw9d"/>
+            <link type="objective" ref="story/Implement#a54nw"/>
+            <link type="objective" ref="story/Implement#anbte"/>
+            <link type="objective" ref="story/Implement#as5f0"/>
+            <link type="objective" ref="story/Implement#ak9e9"/>
+            <link type="objective" ref="story/Implement#afp4r"/>
+        </objective>
+    </objective>
+    <objective id="okvxj" priority="high">
+        <text>The tool follows the process.</text>
+        <objective id="o43ue" priority="high">
+            <text>The menu is the six high-level activities of the Story of HEMP under the book's names, each a page with
+                its artifacts, who makes them and its chapter.</text>
+            <link type="objective" ref="story/HempProcess#a55og"/>
+            <link type="objective" ref="story/HempProcess#ash91"/>
+            <link type="objective" ref="story/HempProcess#as0if"/>
+            <link type="objective" ref="story/HempProcess#aor5q"/>
+            <link type="objective" ref="story/HempProcess#a5pzm"/>
+            <link type="objective" ref="story/HempProcess#ahcod"/>
+        </objective>
+    </objective>
+    <objective id="ot7x0" priority="medium">
+        <text>Build on the existing system rather than beside it.</text>
+        <objective id="ogvrb" priority="medium">
+            <text>Each activity is analysed against the upstream components before it is designed, and an overlap is used
+                as it is.</text>
+            <link type="objective" ref="story/AnalyseExistingSystem#a9jfb"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#ak3he"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#ax2sz"/>
+        </objective>
+        <objective id="ofq17" priority="medium">
+            <text>A gap is designed and built as an extension in the site component.</text>
+            <link type="objective" ref="story/AnalyseExistingSystem#axacs"/>
+            <link type="objective" ref="story/DesignUserInterface#a7h09"/>
+            <link type="objective" ref="story/Implement#ar4da"/>
+        </objective>
+    </objective>
+    <objective id="oe4j1" priority="medium">
+        <text>The method is learned on the screens, and its steps drafted by agents.</text>
+        <objective id="ow5t8" priority="medium">
+            <text>The book is in the component, the guide to each step and the help of its screens, with the rules a story
+                is written by.</text>
+            <link type="objective" ref="story/GatherRequirements#atmpg"/>
+            <link type="objective" ref="story/GatherRequirements#axxjj"/>
+        </objective>
+        <objective id="o9bxe" priority="low">
+            <text>An agent drafts a role's step as a change set that the role reviews: the interview, the analysis, the
+                outlines, the data statements and the review.</text>
+            <link type="objective" ref="story/GatherRequirements#atmpg"/>
+            <link type="objective" ref="story/AnalyseExistingSystem#ak3he"/>
+            <link type="objective" ref="story/DesignUserInterface#akvup"/>
+            <link type="objective" ref="story/TechnicalDesign#a2qj9"/>
+            <link type="objective" ref="story/ReviewImplementation#aufec"/>
+        </objective>
+    </objective>
+</business-case>

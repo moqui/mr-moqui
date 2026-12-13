@@ -24,7 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="VoiceTrunk" package="moqui.call" use="configuration" cache="never">
         <description>A SIP trunk: a provider (or a PBX) that carries calls to and from the phone network. TLS signaling
             (transportEnumId VtrTls) with SRTP media (VmeSrtp) is the default; UDP or TCP signaling, or plain RTP, needs a
-            provider profile that allows it (VppPlainLan), never a silent downgrade (D-V4). authJson holds the digest
+            provider profile that allows it (optionValue Y: VppPlainLan, VppJmp), never a silent downgrade (D-V4). A trunk of a
+            profile that takes no emergency calls (VppJmp) is never emergencyCapable. authJson holds the digest
             credentials, encrypted: {username, password, authUsername, realm, algorithms}; a realm, when set, is the only one
             they answer, and algorithms the only digest algorithms (SHA-256 first). inboundAddresses are the provider's
             signaling addresses (IPs or CIDRs no wider than a /8, or a /32 for IPv6; comma separated) whose INVITEs need no
@@ -74,6 +75,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="roomTextsEnabled" type="text-indicator"><description>Y: the number may carry the text members of rooms
             (plans/archive/Comms-Messaging.md §18.3 phase 18, org.moqui.call.SmsRoomServices): one room per outside number on it,
             and that number's texts to it go to the room while it is a member; empty: no</description></field>
+        <field name="callsByEnumId" type="id"><description>How its calls come and go (plans/archive/JMP-Chat.md J5): PcbTrunk (or empty)
+            by its trunk's SIP; PcbBridge by its messaging bridge, a JMP number's (sms-jmp), as Jingle calls through the
+            bridge's gateway over XMPP federation, with no trunk needed</description></field>
         <relationship type="one" related="moqui.call.VoiceTrunk" short-alias="trunk"/>
         <relationship type="one" title="PhoneNumberRoute" related="moqui.basic.Enumeration" short-alias="routeType">
             <key-map field-name="routeTypeEnumId"/></relationship>
@@ -233,7 +237,8 @@ along with this software (see the LICENSE.md file). If not, see
             (a ring group's box, ringGroupId, V3, is shared by its members: any of them reads it, and a message one of them
             heard is heard for all). pinHash is the PIN for phone access
             (argon2, salted; empty: no phone access). greetingLocation is the user's own greeting, under
-            dbresource://moqui/call/voicemail/greeting/ (empty: the default greeting). notifyEmail: an address told of each new
+            dbresource://moqui/call/voicemail/greeting/; greetingText, the greeting as text spoken by the model bound to
+            speak when there is no recording (both empty: the default greeting). notifyEmail: an address told of each new
             voicemail, with a link to it; attachAudio and attachTranscript put the audio and the transcript in that message
             (off by default: mail cannot be recalled). rings: how many rings (6 seconds each) before a call goes to
             voicemail (empty: calls@ring-seconds). The pin* fields are the box's failed PIN entries over the phone: past the
@@ -246,6 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="greetingLocation" type="text-medium"/>
         <field name="greetingContentType" type="text-short"/>
         <field name="greetingDurationMs" type="number-integer"/>
+        <field name="greetingText" type="text-long"/>
         <field name="notifyEmail" type="text-medium"/>
         <field name="attachAudio" type="text-indicator" default="'N'"/>
         <field name="attachTranscript" type="text-indicator" default="'N'"/>
@@ -565,6 +571,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hideCallerId" type="text-indicator"/>
         <field name="spamFilter" type="text-indicator"><description>N: the spam filter never puts the user's phone rooms in
             Spam (SmsSpamServices); on when empty</description></field>
+        <field name="silenceUnknown" type="text-indicator"><description>Y: on the phone app (the phone APK's call
+            screening, plans/archive/Comms-Messaging2.md §3), carrier calls from numbers in no contact and not in the phone's log
+            of 90 days ring silently; off when empty. The phone reads it with the Blocked list (get#PhoneScreening).</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" title="Mobile" related="moqui.call.CommsSchedule" short-alias="mobileSchedule">
             <key-map field-name="mobileScheduleId" related="commsScheduleId"/></relationship>
@@ -596,8 +605,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
-            its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; without one a tone
-            pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
+            its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
+            spoken by the model bound to speak and cached, plans/archive/Machine-Learning.md §2.6; else a tone pattern) and takes the caller's key (maxDigits 1), or up to maxDigits keys ended by # (an extension). No key in
             timeoutSeconds plays it again, up to maxRetries times, then the timeout target runs; a key no option has runs the
             invalid target (without one it counts as a retry). Outside its schedule (commsScheduleId) the closed target runs
             instead. Each target is a CallTarget (CtgUser, CtgGroup, CtgQueue, CtgMenu, CtgVoicemail, CtgNumber, CtgRepeat,
@@ -606,6 +615,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="name" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="promptLocation" type="text-medium"/>
+        <field name="promptText" type="text-long"><description>The prompt as text, spoken when there is no
+            promptLocation</description></field>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="maxRetries" type="number-integer"/>
         <field name="maxDigits" type="number-integer"/>
@@ -633,13 +644,15 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="IvrOption" package="moqui.call" use="configuration" cache="never">
-        <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation, when set, plays
-            before the call goes there ("connecting you to sales").</description>
+        <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation (else
+            promptText, spoken), when set, plays before the call goes there ("connecting you to sales").</description>
         <field name="ivrMenuId" type="id" is-pk="true"/>
         <field name="digits" type="text-short" is-pk="true"/>
         <field name="targetTypeEnumId" type="id"/>
         <field name="targetId" type="text-medium"/>
         <field name="promptLocation" type="text-medium"/>
+        <field name="promptText" type="text-long"><description>The prompt as text, spoken when there is no
+            promptLocation</description></field>
         <field name="description" type="text-medium"/>
         <relationship type="one" related="moqui.call.IvrMenu" short-alias="menu"/>
         <relationship type="one" title="CallTarget" related="moqui.basic.Enumeration" short-alias="targetType">
@@ -677,6 +690,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="announceSeconds" type="number-integer"/>
         <field name="holdMusicLocation" type="text-medium"/>
         <field name="positionPromptLocation" type="text-medium"/>
+        <field name="positionPromptText" type="text-long"><description>The position prompt as text, spoken when there is
+            no positionPromptLocation</description></field>
         <field name="fallbackTypeEnumId" type="id"/>
         <field name="fallbackId" type="text-medium"/>
         <field name="commsScheduleId" type="id"/>
@@ -811,8 +826,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Texts sent a day, for the limits (VoicePolicy smsMaxPerUserPerDay, smsMaxPerDay, smsSystemMaxPerDay):
             counterKey is user:(userId), all (the users' texts in all), system (the sends with no user, counted apart, so
             users' texts cannot use up the budget of sign-in codes) or promo:(phoneNumber) (the promotional texts of one of
-            our numbers, smsMaxPromotionalPerNumber); dayDate the day in UTC (yyyy-MM-dd).</description>
-        <field name="counterKey" type="id" is-pk="true"/>
+            our numbers, smsMaxPromotionalPerNumber) or room:(chatRoomId) (a room's texts to its text members); dayDate the
+            day in UTC (yyyy-MM-dd). counterKey is id-long: a prefix and a 40-character id do not fit an id
+            (plans/Data-Model-Review.md, fault B13).</description>
+        <field name="counterKey" type="id-long" is-pk="true"/>
         <field name="dayDate" type="text-short" is-pk="true"/>
         <field name="sentCount" type="number-integer"/>
         <field name="lastSentDate" type="date-time"/>
@@ -935,7 +952,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerContentTries" type="number-integer"><description>The sweeps that could not delete
             providerContentId; at 5 it is let go</description></field>
         <field name="deliveryNote" type="text-short"><description>What the adapter changed of the send: richRefused (the
-            provider refused the cards, and their text went)</description></field>
+            provider refused the cards, and their text went), rcsOnly (sent with no SMS fallback: a failed report of it is
+            reasonCode rcsOnlyFailed)</description></field>
         <field name="deliveryNoteText" type="text-medium"><description>The provider's words for deliveryNote</description></field>
         <index name="CHAT_DELIVERY_REMOTE"><index-field name="chatBridgeId"/><index-field name="remoteEventId"/></index>
     </extend-entity>

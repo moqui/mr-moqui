@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operator socket's commands (plans/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
+//! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`, `seal`,
 //! `rekey`, `rotate-root`, `export-seal` and `secret-put`, `secret-list` and `secret-rm` (S4), `rotate` and `keyring-reset` (S1, S2),
 //! and `listeners` and
 //! `listener` (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{Error, ExecutionContextFactory};
 use moqui_core::listeners::{Actor, Change};
-use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RotateRoot, UnsealInput};
+use moqui_core::seal::{secrets, Init, Keeper, MethodKind, Rekey, RekeyAuth, RotateRoot, UnsealInput};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -46,6 +46,10 @@ struct Request {
     emergency: bool,
     /// The recovery shares of `rekey` and `rotate-root`.
     shares: Vec<Zeroizing<String>>,
+    /// What authorizes a `rekey`: `shares` (the default), `passphrase` (with `current_passphrase`) or `dev`.
+    auth: Option<String>,
+    /// The current `passphrase` seal's passphrase, for a `rekey` it authorizes (`passphrase` is the new one).
+    current_passphrase: Option<Zeroizing<String>>,
     /// A recovery bundle to restore (`init --from`).
     bundle: Option<String>,
     /// A secret's name and value (`secret put`, `secret rm`); a listener's name (`listener`).
@@ -78,6 +82,8 @@ impl Request {
         let command = text("command").ok_or("a request names its command")?;
         let method = text("method");
         let passphrase = text("passphrase").map(Zeroizing::new);
+        let auth = text("auth");
+        let current_passphrase = text("current_passphrase").map(Zeroizing::new);
         let share = text("share").map(Zeroizing::new);
         let bundle = text("bundle");
         let name = text("name");
@@ -102,6 +108,8 @@ impl Request {
             command,
             method,
             passphrase,
+            auth,
+            current_passphrase,
             share,
             recovery: value["recovery"] == Value::Bool(true),
             take_shares: value["take_shares"] == Value::Bool(true),
@@ -216,12 +224,31 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
             let method = request.method.filter(|method| !method.is_empty()).ok_or_else(|| {
                 Error::new("name the new unseal method: rekey --method tpm|kms|transit|passphrase|shamir|dev")
             })?;
+            let auth = match request.auth.as_deref().unwrap_or("shares") {
+                "shares" => RekeyAuth::RecoveryShares(request.shares),
+                "passphrase" => RekeyAuth::Passphrase(
+                    request
+                        .current_passphrase
+                        .ok_or_else(|| Error::new("rekey by the passphrase: give the current one"))?,
+                ),
+                "dev" => RekeyAuth::Dev,
+                other => {
+                    return Err(Error::new(format!(
+                        "rekey is authorized by shares, passphrase or dev, not {other}"
+                    )))
+                }
+            };
             let issued = keeper.rekey(Rekey {
-                shares: request.shares,
+                auth,
                 method: MethodKind::parse(&method)?,
                 passphrase: request.passphrase,
             })?;
-            Ok(json!({"ok": true, "method_shares": texts(&issued.method_shares), "status": status(keeper)}))
+            Ok(json!({
+                "ok": true,
+                "method_shares": texts(&issued.method_shares),
+                "recovery_shares": texts(&issued.recovery_shares),
+                "status": status(keeper),
+            }))
         }
         "rotate-root" => {
             // the root key every member's seal.json holds: not rotated on one member alone unless forced, and refused
@@ -469,7 +496,7 @@ fn conf_given_refusal(selector: &str) -> Error {
     ))
 }
 
-/// `moqui operator ssh-host-key status|next|switch` (plans/Sealed-Secrets.md §3.11): an SSH server offers one key of an
+/// `moqui operator ssh-host-key status|next|switch` (plans/archive/Sealed-Secrets.md §3.11): an SSH server offers one key of an
 /// algorithm, so a new host key is published first and switched to later. `next` makes the coming key (or keeps the
 /// one made before) and gives its fingerprint, for clients' `known_hosts` and the cluster's peers; `switch` makes it the
 /// host key, taken at the SSH listener's next bind (`listener ssh off` and `on`, or a restart); `status` shows both,

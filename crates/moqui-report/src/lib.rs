@@ -1626,7 +1626,8 @@ fn execute_comparison(ec: &ExecutionContext, options: &Json, budget: &mut usize,
     let (Some(from), Some(thru)) = (range["from"].as_str(), range["thru"].as_str()) else {
         return Err(fail("comparison requires a from and thru time"));
     };
-    let (from, thru) = (time::parse(from, 0)?, time::parse(thru, 0)?);
+    // the width of the range the query reads: its thru as an exclusive end, so now/d to now/d or a day to itself is a day
+    let (from, thru) = (time::parse(from, 0)?, time::parse_thru(thru, 0)?);
     let width = thru
         .checked_sub(from)
         .filter(|v| *v > 0)

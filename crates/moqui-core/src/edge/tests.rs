@@ -40,7 +40,7 @@ const ROLES: [NodeRole; 5] = [
 
 #[test]
 fn every_role_takes_links_and_each_has_its_sets() {
-    // plans/Edge-Node2.md §4.3: normal, front, front_edge, edge, all-in-one
+    // plans/archive/Edge-Node2.md §4.3: normal, front, front_edge, edge, all-in-one
     let of = |test: fn(NodeRole) -> bool| ROLES.map(test);
     assert_eq!(of(NodeRole::takes_links), [false, true, true, true, true]);
     assert_eq!(of(NodeRole::has_front), [false, true, true, false, true]);

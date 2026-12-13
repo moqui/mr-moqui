@@ -160,8 +160,7 @@ feature("a protocol that is not built, one kept off, one that did not start and 
             ["absent", "disabled", "failing", "untrusted", "notStarted", "ready"].includes(row.state)
         )
         out.read.protocolList.find(row => row.protocolKey === "wopi").state === "absent"
-        out.read.protocolList.find(row => row.protocolKey === "speechLocal").state === "absent"
-        out.read.protocolList.filter(row => row.buildFeature && row.protocolKey !== "speechLocal").every(row => row.built) ===
+        out.read.protocolList.filter(row => row.buildFeature).every(row => row.built) ===
             ["smtp", "inbound-smtp", "imap", "axum", "ssh", "git", "xmpp", "rtc", "sip"].every(name =>
                 ec.factory.hasFeature(name)
             )

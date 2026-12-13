@@ -27,9 +27,11 @@ A repeatable bootstrap, run from the repository root with the existing release b
 ```python
 import os, pathlib, shutil, subprocess, tempfile
 repo = pathlib.Path.cwd()
-review = pathlib.Path(tempfile.mkdtemp(prefix="mui-review-", dir="/tmp"))
+scratch = repo / "target" / "ui-review"
+scratch.mkdir(parents=True, exist_ok=True)
+review = pathlib.Path(tempfile.mkdtemp(prefix="review-", dir=scratch))
 for group in ("components/base", "components/dev"):
-    (review / group).mkdir()
+    (review / group).mkdir(parents=True)
     tracked = subprocess.check_output(
         ["git", "ls-files", f"runtime/{group}/*/component.xml"], text=True).splitlines()
     for manifest in tracked:
@@ -39,7 +41,8 @@ shutil.copytree(repo / "runtime/conf", review / "conf")
 for name in ("install", "chromium"):
     if (repo / "runtime" / name).exists():
         (review / name).symlink_to(repo / "runtime" / name, target_is_directory=True)
-(review / "component").mkdir()
+(review / "components/addon").mkdir()
+shutil.copy(repo / "runtime/components/components.xml", review / "components/components.xml")
 env = dict(os.environ, MOQUI_RUNTIME=str(review),
     MOQUI_FRAMEWORK=str(review / "components/base/framework"),
     MOQUI_CONF="conf/MoquiLoadTestConf.xml", moqui_conf__instance__purpose="dev", moqui_conf__email_client__capture_sends="true")
@@ -47,12 +50,15 @@ subprocess.run([str(repo / "target/release/moqui"), "test", "framework", "--spec
     "--db", "fresh", "--serve", "127.0.0.1:8090", "--log-level", "warn"], env=env, check=True)
 ```
 
-The test runner owns its scratch database and prints its actual path. Keep this process attached so it can be
-stopped cleanly. The linked component directories are source: all Dev AIDE write activities must target separate
+Keep the bootstrap on a disk-backed filesystem. On Unix the runner creates each fresh database under
+`$MOQUI_RUNTIME/tmp/` and prints its path. On Linux, `findmnt -T target` shows which filesystem backs the example.
+Each live server owns a PostgreSQL cluster. Reviewers can share one server with separate browser sessions when
+their fixture changes are compatible. Stop each isolated server as soon as its last check finishes, including
+before starting a parallel regression suite. Keep the server process attached so it can be stopped cleanly. The linked component directories are source: all Dev AIDE write activities must target separate
 fixture sites, never these links. Choose other free listener ports if local configuration enables secondary services.
 
 For a review that survives binary restarts, stop a `--keep` fixture runner and its database, then move the entire kept
-runtime to a stable review path outside the runner's `/tmp/mt-<pid>-*` namespace before serving it with `--db existing`.
+runtime to a stable review path outside the runner’s `mt-<pid>-*` directories before serving it with `--db existing`.
 Retain its configuration, `.env`, resources and bootstrap directory targeted by symlinks. A retained scratch path
 still names its original process: later fixture cleanup can stop its Postgres after that process exits, even when
 the keep marker preserves its files. Keep the fixture `--spec` explicit when restarting the served runner.
@@ -70,7 +76,12 @@ Git activities. Capture mail locally; use fake media and local participants for 
   own hostnames. Record each instance's paths, components, loaded data, ports and hostnames.
 - **Components:** the framework-only bootstrap leaves `components/addon/` empty. An application review links Mantle and each
   application component individually into the review runtime's `components/addon/`, never the parent directory. A linked
-  component is source: uploads, issued files and exports must land in the disposable runtime.
+  component is source: uploads, issued files and exports must land in the disposable runtime. `components/components.xml`,
+  copied by the bootstrap, names the sets that load.
+- **Fixtures:** an application review is usually served by its acceptance client suite's server specs (the `server.specs`
+  of its `test/acceptance/client/suite.js`), named in `--spec` with `--acceptance` as `test-client` passes them, since
+  most are acceptance specs; without it the runner finds none. mr-marble's UI review guide
+  (`plan/ui-review-guide.md` in that component) has a worked example.
 - **Prerequisites:** check these before the first batch and record which apply. Embedded Postgres can need host
   (unsandboxed) shared memory, with every runner at one process-visibility level. A delegated agent may have no
   browser tools, so check before assigning it live work. An isolated runtime may need webroot assets materialized

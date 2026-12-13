@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     revision read: the job is marked due and the scheduler starts it at its next pass, under the job's own lock and as the
     scheduler runs it, never as the person who asked and never beside a run under way; when it may not be asked for, why (a
     running job's lock is not cleared here). JobConfiguration: the schedule, pause, priority and wait after an error, each
-    changed only where the owner registered it (store#Job), with the next run in the machine's time zone; the job's service,
+    changed only where the owner registered it (store#Job), with the next run in the server's time zone; the job's service,
     lock expiry and time limit are shown and never changed. JobParameters: the parameters the owner registered as safe, each
     an editable row with its type and bounds; the others by name. JobNotifications: who is told when a run ends: added by
     username, only an account that holds the permission the owner registered for recipients. Reading needs

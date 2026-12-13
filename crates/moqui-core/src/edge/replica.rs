@@ -676,7 +676,7 @@ fn number(row: &EntityValue, field: &str) -> u64 {
 struct AppliedCounts(Mutex<(BTreeMap<String, u64>, u64)>);
 
 /// How many batches of set `set_name` this edge node has applied since it started (of any node), here or on another
-/// member of its edge cluster ([`note_applied`], plans/Edge-Node2.md §4.6): a reader that keeps something built from
+/// member of its edge cluster ([`note_applied`], plans/archive/Edge-Node2.md §4.6): a reader that keeps something built from
 /// the set's copies (the mail listener's recipients, the SIP engine's trunks) builds it again when the count moves.
 pub fn applied_count(facade: &EntityFacade, set_name: &str) -> u64 {
     facade.with_slot_read(AppliedCounts::default, |counts| {
@@ -771,7 +771,7 @@ pub fn apply_batch_within_caps(
 fn applied(facade: &EntityFacade, batch: &Batch, answer: BatchAnswer) -> BatchAnswer {
     if answer == BatchAnswer::Applied {
         note_applied(facade, &batch.set_name);
-        // the other members of an edge cluster build what they keep from this set again (plans/Edge-Node2.md §4.6)
+        // the other members of an edge cluster build what they keep from this set again (plans/archive/Edge-Node2.md §4.6)
         super::cluster_state::tell(facade, false, &[batch.set_name.as_str()]);
     }
     answer

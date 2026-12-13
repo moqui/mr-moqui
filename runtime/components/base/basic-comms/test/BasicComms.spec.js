@@ -2,7 +2,8 @@
 // mount (IronStone's /qapps/Comms, when it is installed) with that app's extensions, and the launcher has one Comms; a
 // user with no party (users only) uses the mail settings; the user search leaves out disabled and system accounts; the
 // provider hooks answer for the apps the user may open, and a hook nobody declares is unavailable; Settings, Chat apps
-// says which app passwords work with XMPP apps; Settings, Chat keeps the people whose calls ring through do not disturb. The every-screen render is not a regression test (one sweep per app per
+// says which app passwords work with XMPP apps; Settings, Chat keeps the people whose calls ring through do not disturb and
+// shows a user's mesh radios (BasicCommsMesh.spec.js has the rules). The every-screen render is not a regression test (one sweep per app per
 // mode belongs in test/acceptance/).
 // Run: ./moq test basic-comms --spec BasicComms
 const root = "component://basic-comms/screen/BasicComms.xml"
@@ -138,7 +139,9 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
             if (emailAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true}))
         const deleteErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        const accountLeft = sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
+        // removed now; each account and its mail are deleted after the call commits, on a service worker
+        ec.factory.waitWorkerPoolEmpty(50)
+        const accountLeft =sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
         login("john.doe")
         const internalShown = Array.from(accounts.accountList || []).some(account => account.isInternal)
         const internalSource = Array.from(providers.providerList || []).length > 0
@@ -235,12 +238,28 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const self = store("add", ec.user.userId)
         const nobody = store("add", "NO_SUCH_USER")
         const prefs = prefsNow()
+        // read receipts to people texting a business RCS number (plans/archive/Comms-Messaging2.md §1): off until chosen
+        sys(() => call("org.moqui.comms.ChatScreenServices.store#ChatPrefs", {rcsReadReceipts: "Y"}))
+        const rcsOn = prefsNow().rcsReadReceipts
+        // a radio of the user's (docs/interfaces/Chat-Mesh.md), linked as the adapter links one: Settings, Chat shows Mesh
+        const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
+        const mesh = sys(() => {
+            ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", meshKey).condition("thruDate", null).updateAll({thruDate: ec.user.nowTimestamp})
+            const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
+            return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
+        })
+        // a number routed to john (plans/archive/JMP-Chat.md J3): Settings, Chat offers its texts through JMP
+        const jmpNumber = "+15550009201"
+        sys(() => ec.entity.makeValue("moqui.call.PhoneNumber").setAll({phoneNumber: jmpNumber, routeTypeEnumId: "PnrUser", routeId: ec.user.userId}).createOrUpdate())
         const page = render(root, "Settings/Chat", "qvt", {})
+        sys(() => ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", jmpNumber).deleteAll())
+        sys(() => call("org.moqui.chat.MeshServices.unlink#Address", {chatAddressId: mesh.chatAddressId}))
         const removed = store("remove", USER)
+        sys(() => call("org.moqui.comms.ChatScreenServices.store#ChatPrefs", {rcsReadReceipts: "N"}))
         const after = prefsNow()
-        return {added, again, self, nobody, prefs, page, removed, after}
+        return {added, again, self, nobody, prefs, rcsOn, page, removed, after}
     },
-    then({added, again, self, nobody, prefs, page, removed, after}) {
+    then({added, again, self, nobody, prefs, rcsOn, page, removed, after}) {
         added == "" && again == "" && removed == ""
         self.includes("Choose a person") && nobody.includes("Choose a person")
         prefs.dndAllowed.length == 1 && prefs.dndAllowed[0].userId == USER && prefs.dndAllowed[0].name == "Basic Comms basic.comms.spec"
@@ -248,6 +267,17 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         page.output.includes("Calls that ring through") && page.output.includes("Basic Comms basic.comms.spec")
         // the user's own GroupMe (on unless chat@groupme-self-service is false): not connected, its token form
         page.output.includes("Paste your GroupMe access token") && page.output.includes("Access token")
+        // Mesh: the user's radio, its fingerprint, and a code to link another
+        page.output.includes("Your radios") && page.output.includes("Spec handheld") && page.output.includes("b1c2 d3e4 f5a6 0000")
+        page.output.includes("Get a code")
+        // JMP: the user's number, not connected, and where its texts would come from
+        page.output.includes("+15550009201") && page.output.includes("Address for JMP") && page.output.includes("Not connected")
+        // or at a JID on another server (plans/JMP-Chat2.md JC1): its account's form
+        page.output.includes("My JID is on another server") && page.output.includes("Sign in")
+        // who on other XMPP servers may write (CHAT_XMPP_REMOTE, federation): contacts by default
+        page.output.includes("Messages from other XMPP servers") && page.output.includes("My contacts, and people I have written to")
+        prefs.rcsReadReceipts === false && rcsOn === true && after.rcsReadReceipts === false
+        page.output.includes("Read receipts to RCS")
         after.dndAllowed.length == 0
     }
 })
@@ -651,5 +681,31 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
         Object.values(mine.counts).every(value => typeof value == "number")
         mine.failedParts.length == 0
         otherErrors != ""
+    }
+})
+
+// plans/archive/JMP-Chat.md J7: Settings, JMP account, of a JMP bridge of john's (its commands asked over federation, here off,
+// which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
+feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
+    when() {
+        login("john.doe")
+        const john = ec.user.userId
+        const bridge = "BC_SPEC_JMP"
+        sys(() => {
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll()
+            ec.entity.makeValue("moqui.chat.ChatBridge").setAll({chatBridgeId: bridge, typeEnumId: "CbtSms", adapterName: "sms-jmp",
+                name: "JMP spec", ownerUserId: john, statusId: "CbsNotConnected",
+                configJson: JSON.stringify({number: "+15550009299", gateway: "cheogram.com"})}).create()
+        })
+        const account = render(root, "Settings/JmpCommands", "html", {chatBridgeId: bridge})
+        const trunks = render("component://tools/screen/System.xml", "Voice/Trunks", "html", {presetProfile: "VppJmp"})
+        sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll())
+        return {account, trunks}
+    },
+    then({account, trunks}) {
+        account.status == 200 && !account.broken
+        account.output.includes("JMP account") && account.output.includes("could not be listed")
+        trunks.status == 200 && !trunks.broken
+        trunks.output.includes("starts from JMP") && trunks.output.includes("5008")
     }
 })

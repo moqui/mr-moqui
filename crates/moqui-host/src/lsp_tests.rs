@@ -699,6 +699,362 @@ fn the_safety_scan_reads_plain_text_everywhere() {
     assert!(unsaved.contains("New.xml:1"), "{unsaved}");
 }
 
+// ---- HEMP links (plans/Dev-HEMP.md §3.5, H32) ----
+
+const HEMP_CONF: &str = r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#;
+
+/// An outline in `site` whose fields map the entity fields of `up.Thing`.
+const OUTLINE: &str = r#"<screen-outline title="Edit Thing">
+    <section id="s1aa" title="Thing">
+        <element id="e1aa" kind="form" label="Thing">
+            <field id="f1aa" label="Heading"><link type="maps" artifact="field:up.Thing.heading"/></field>
+            <field id="f2aa" label="Key"><link type="maps" artifact=" field:up.Thing.thingId "/></field>
+        </element>
+    </section>
+</screen-outline>
+"#;
+
+/// A data statement in `up` that the field `heading` implements; the field carries its tag.
+const DATA_STATEMENT: &str = r#"<data-concept title="Thing">
+    <statement id="d1aa"><text>A thing has a line of text.</text>
+        <link type="implements" artifact="field:up.Thing.heading"/></statement>
+</data-concept>
+"#;
+
+/// A process outline in `site` that the service `save#Thing` implements.
+const PROCESS: &str = r#"<process-outline title="Save Thing">
+    <link type="implements" artifact="service:site.ThingServices.save#Thing"/>
+    <trigger>A thing is edited</trigger>
+    <step id="t1aa"><text>Store the thing</text></step>
+</process-outline>
+"#;
+
+/// A board in `site`: two elements linked to the service on one line, one to the process outline, and a text.
+const BOARD: &str = r#"{
+  "type": "excalidraw",
+  "elements": [
+    { "id": "a", "type": "rectangle", "link": "artifact:service:site.ThingServices.save#Thing" }, { "id": "b", "type": "rectangle", "link":"artifact:service:site.ThingServices.save#Thing" },
+    { "id": "c", "type": "text", "text": "Save", "originalText": "Save", "link": "hemp:site:process/SaveThing" }
+  ]
+}
+"#;
+
+impl LspBed {
+    /// A rename at the 0-based `line` and `character` of `uri` to `new_name`, applied: each changed file's new text, by
+    /// its path under the directory.
+    fn rename_applied(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        new_name: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let result = self.ask(
+            "textDocument/rename",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character }, "newName": new_name }),
+        )?;
+        let mut texts = std::collections::BTreeMap::new();
+        for (uri, edits) in result["changes"].as_object().unwrap() {
+            let path = path_of(uri).unwrap();
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            // the edits are in order and do not overlap: applied from the last, each keeps the others' positions
+            for edit in edits.as_array().unwrap().iter().rev() {
+                text = applied(&text, edit);
+            }
+            let relative = path.strip_prefix(&self.dir).unwrap().display().to_string();
+            texts.insert(relative, text);
+        }
+        Ok(texts)
+    }
+
+    /// The memory index of the bed's files once `texts` (by path under the directory) are written.
+    fn reindexed(&self, texts: &std::collections::BTreeMap<String, String>) -> MemoryIndex {
+        for (path, text) in texts {
+            std::fs::write(self.dir.join(path), text).unwrap();
+        }
+        let Backend::Local { factory, .. } = &self.server.backend else {
+            panic!("the bed is local");
+        };
+        let mut files = Vec::new();
+        for component in ["up", "site", "dep"] {
+            files.extend(index::directory_files(component, &self.dir.join(component)));
+        }
+        MemoryIndex::of_files(factory, &files)
+    }
+}
+
+/// A reference as (file name, reference type, from, to id).
+type HempRef = (String, String, String, String);
+
+/// The `hemp-` references of `index`, sorted.
+fn hemp_refs(index: &MemoryIndex) -> Vec<HempRef> {
+    let mut found: Vec<HempRef> = index
+        .refs
+        .iter()
+        .filter(|(_, row)| row.ref_type.starts_with("hemp-"))
+        .map(|(path, row)| {
+            (
+                path.rsplit('/').next().unwrap_or_default().to_string(),
+                row.ref_type.clone(),
+                row.from.clone(),
+                row.to_id.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// `refs` with `renamed` applied to each one's from and to.
+fn hemp_refs_renamed(refs: &[HempRef], renamed: impl Fn(&str) -> String) -> Vec<HempRef> {
+    refs.iter()
+        .map(|(file, ref_type, from, to)| (file.clone(), ref_type.clone(), renamed(from), renamed(to)))
+        .collect()
+}
+
+/// A field renamed at its definition rewrites the `maps` link of an outline in another component and the `implements`
+/// link of its own component's data statement, each in its `artifact` value alone (one written with spaces around);
+/// the field's tag stays before it, and once the files are read again the tag is from the renamed field and both links
+/// resolve to it.
+#[test]
+fn a_field_rename_rewrites_the_hemp_links_that_name_it() {
+    let entities = UP_ENTITIES.replace(
+        "        <field name=\"heading\"",
+        "        <!-- hemp: up:data-statement/Thing#d1aa -->\n        <field name=\"heading\"",
+    );
+    let mut bed = LspBed::with(
+        "hemp-field",
+        HEMP_CONF,
+        &[
+            ("up/entity/UpEntities.xml", &entities),
+            ("up/hemp/data-statement/Thing.xml", DATA_STATEMENT),
+            ("site/hemp/outline/EditThing.xml", OUTLINE),
+        ],
+    );
+    let before = hemp_refs(&bed.reindexed(&Default::default()));
+    let tag: HempRef = (
+        "UpEntities.xml".to_string(),
+        "hemp-tag".to_string(),
+        "field:up.Thing.heading".to_string(),
+        "data-statement:up:data-statement/Thing#d1aa".to_string(),
+    );
+    assert!(before.contains(&tag), "{before:?}");
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(&entities, "name=\"heading\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "title").unwrap();
+    let renamed = |text: &str| text.replace("field:up.Thing.heading", "field:up.Thing.title");
+    assert_eq!(
+        texts.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "site/hemp/outline/EditThing.xml",
+            "site/service/site/ThingServices.xml",
+            "up/entity/UpEntities.xml",
+            "up/hemp/data-statement/Thing.xml",
+        ]
+    );
+    // nothing else of the HEMP files changes, and the tag stays before the field
+    assert_eq!(texts["site/hemp/outline/EditThing.xml"], renamed(OUTLINE));
+    assert_eq!(texts["up/hemp/data-statement/Thing.xml"], renamed(DATA_STATEMENT));
+    assert_eq!(
+        texts["up/entity/UpEntities.xml"],
+        entities.replace("name=\"heading\"", "name=\"title\"")
+    );
+    let after = hemp_refs(&bed.reindexed(&texts));
+    assert_eq!(after, hemp_refs_renamed(&before, renamed));
+    assert!(after
+        .iter()
+        .any(|(_, ref_type, _, to)| ref_type == "hemp-maps" && to == "field:up.Thing.title"));
+
+    // the key's link is written with spaces around its id: the id alone is edited
+    let mut bed = LspBed::with(
+        "hemp-field-key",
+        HEMP_CONF,
+        &[("site/hemp/outline/EditThing.xml", OUTLINE)],
+    );
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"thingId\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "thingKey").unwrap();
+    assert_eq!(
+        texts["site/hemp/outline/EditThing.xml"],
+        OUTLINE.replace("field:up.Thing.thingId ", "field:up.Thing.thingKey ")
+    );
+}
+
+/// A service renamed from a call rewrites the `implements` link of a process outline and the `artifact:` links of a
+/// board's elements (two on one line, one with no space after its key), leaving the board's JSON valid and the rest of
+/// it as it was; the service's tag stays before it, and read again the links resolve to the renamed service.
+#[test]
+fn a_service_rename_rewrites_a_process_outline_and_a_board() {
+    let services = SITE_SERVICES.replace(
+        "    <service verb=\"save\"",
+        "    <!-- hemp: site:process/SaveThing -->\n    <service verb=\"save\"",
+    );
+    let mut bed = LspBed::with(
+        "hemp-service",
+        "",
+        &[
+            ("site/service/site/ThingServices.xml", &services),
+            ("site/hemp/process/SaveThing.xml", PROCESS),
+            ("site/hemp/board/Session.excalidraw", BOARD),
+        ],
+    );
+    let before = hemp_refs(&bed.reindexed(&Default::default()));
+    let uri = bed.services_uri();
+    let (line, character) = position(&services, "name=\"site.ThingServices.save#Thing\"", 8);
+    let texts = bed.rename_applied(&uri, line, character, "store#Thing").unwrap();
+    let renamed = |text: &str| text.replace("site.ThingServices.save#Thing", "site.ThingServices.store#Thing");
+    assert_eq!(texts["site/hemp/process/SaveThing.xml"], renamed(PROCESS));
+    let board = &texts["site/hemp/board/Session.excalidraw"];
+    assert_eq!(*board, renamed(BOARD));
+    let json: Json = serde_json::from_str(board).unwrap();
+    assert_eq!(
+        json["elements"][1]["link"],
+        "artifact:service:site.ThingServices.store#Thing"
+    );
+    assert_eq!(
+        texts["site/service/site/ThingServices.xml"],
+        services.replace("verb=\"save\"", "verb=\"store\"").replace(
+            "\"site.ThingServices.save#Thing\"",
+            "\"site.ThingServices.store#Thing\""
+        )
+    );
+    let after = hemp_refs(&bed.reindexed(&texts));
+    assert_eq!(after, hemp_refs_renamed(&before, renamed));
+    let to_service: Vec<&str> = after
+        .iter()
+        .filter(|(.., to)| to == "service:site.ThingServices.store#Thing")
+        .map(|(_, ref_type, ..)| ref_type.as_str())
+        .collect();
+    // by file: the process outline's, then the board's two
+    assert_eq!(to_service, ["hemp-implements", "hemp-drawn", "hemp-drawn"]);
+    let tag: HempRef = (
+        "ThingServices.xml".to_string(),
+        "hemp-tag".to_string(),
+        "service:site.ThingServices.store#Thing".to_string(),
+        "process-outline:site:process/SaveThing".to_string(),
+    );
+    assert!(after.contains(&tag), "{after:?}");
+}
+
+/// A HEMP file or board is read by the safety scan as any text: the name in a process outline's prose or a board's
+/// text, where no link writes it, refuses the rename and says the place, and not the links it rewrites.
+#[test]
+fn the_name_in_hemp_prose_refuses_the_rename() {
+    let process = PROCESS.replace(
+        "Store the thing",
+        "Call site.ThingServices.save#Thing to store the thing",
+    );
+    let mut bed = LspBed::with("hemp-prose", "", &[("site/hemp/process/SaveThing.xml", &process)]);
+    let uri = bed.services_uri();
+    let message = bed.rename(&uri, 8, 40, "store#Thing").unwrap_err();
+    assert!(message.contains("SaveThing.xml:4"), "{message}");
+    assert!(!message.contains("SaveThing.xml:2"), "{message}");
+
+    let board = BOARD.replace(
+        "\"text\": \"Save\", \"originalText\": \"Save\"",
+        "\"text\": \"the heading\", \"originalText\": \"the heading\"",
+    );
+    let mut bed = LspBed::with(
+        "hemp-board-text",
+        HEMP_CONF,
+        &[
+            ("site/hemp/board/Session.excalidraw", &board),
+            ("site/hemp/outline/EditThing.xml", OUTLINE),
+        ],
+    );
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
+    let message = bed.rename(&uri, line, character, "title").unwrap_err();
+    assert!(message.contains("Session.excalidraw:5"), "{message}");
+    assert!(!message.contains("EditThing.xml"), "{message}");
+}
+
+/// HEMP links however they are written: a single-quoted `<link>` whose `artifact` is on the line after its start, and
+/// a minified board with two links on its one line, are rewritten; a link to another entity's field of the same name
+/// (`field:up.Other.heading`) is left as it is and does not refuse the rename.
+#[test]
+fn a_rename_finds_hemp_links_however_they_are_written() {
+    let outline = r#"<screen-outline title="Edit Thing">
+    <section id="s1aa" title="Thing">
+        <element id="e1aa" kind="form" label="Thing">
+            <field id="f1aa" label="Heading"><link type='maps'
+                artifact='field:up.Thing.heading'/></field>
+            <field id="f3aa" label="Other"><link type="maps" artifact="field:up.Other.heading"/></field>
+        </element>
+    </section>
+</screen-outline>
+"#;
+    let board = r#"{"type":"excalidraw","elements":[{"id":"a","type":"rectangle","link":"artifact:field:up.Thing.heading"},{"id":"t","type":"text","text":"Thing","link":null},{"id":"b","type":"ellipse","link":"artifact:field:up.Thing.heading"}]}
+"#;
+    let others = r#"<entities>
+    <entity entity-name="Other" package="up">
+        <field name="otherId" type="id" is-pk="true"/>
+        <field name="heading" type="text-medium"/>
+    </entity>
+</entities>
+"#;
+    let mut bed = LspBed::with(
+        "hemp-written",
+        HEMP_CONF,
+        &[
+            ("site/hemp/outline/EditThing.xml", outline),
+            ("site/hemp/board/Session.excalidraw", board),
+            ("up/entity/OtherEntities.xml", others),
+        ],
+    );
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "title").unwrap();
+    let renamed = |text: &str| text.replace("field:up.Thing.heading", "field:up.Thing.title");
+    assert_eq!(texts["site/hemp/outline/EditThing.xml"], renamed(outline));
+    assert!(texts["site/hemp/outline/EditThing.xml"].contains("artifact=\"field:up.Other.heading\""));
+    let minified = &texts["site/hemp/board/Session.excalidraw"];
+    assert_eq!(*minified, renamed(board));
+    let json: Json = serde_json::from_str(minified).unwrap();
+    assert_eq!(json["elements"][2]["link"], "artifact:field:up.Thing.title");
+    assert!(!texts.contains_key("up/entity/OtherEntities.xml"), "{texts:?}");
+}
+
+/// A HEMP file changed on disk since it was indexed (the server reads again only the open buffers): a link that moved
+/// to another line is found in the file as it reads now and rewritten; one that is gone refuses the rename, saying the
+/// file has changed. And a HEMP file of an upstream component is under the upstream lock as any file is.
+#[test]
+fn a_rename_follows_a_hemp_file_changed_on_disk_and_the_upstream_lock() {
+    let moved = OUTLINE.replace(
+        "<screen-outline title=\"Edit Thing\">\n",
+        "<screen-outline title=\"Edit Thing\">\n    <!-- a line added since it was indexed -->\n",
+    );
+    let mut bed = LspBed::with("hemp-stale", HEMP_CONF, &[("site/hemp/outline/EditThing.xml", OUTLINE)]);
+    std::fs::write(bed.dir.join("site/hemp/outline/EditThing.xml"), &moved).unwrap();
+    let uri = bed.uri("up/entity/UpEntities.xml");
+    let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
+    let texts = bed.rename_applied(&uri, line, character, "title").unwrap();
+    assert_eq!(
+        texts["site/hemp/outline/EditThing.xml"],
+        moved.replace("field:up.Thing.heading", "field:up.Thing.title")
+    );
+    let gone = OUTLINE.replace("field:up.Thing.heading", "field:up.Thing.thingId");
+    std::fs::write(bed.dir.join("site/hemp/outline/EditThing.xml"), gone).unwrap();
+    let message = bed.rename(&uri, line, character, "title").unwrap_err();
+    assert!(
+        message.contains("EditThing.xml has changed since it was indexed"),
+        "{message}"
+    );
+
+    // the site's service, linked from an upstream component's process outline
+    let mut locked = LspBed::with(
+        "hemp-locked",
+        r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#,
+        &[("up/hemp/process/SaveThing.xml", PROCESS)],
+    );
+    let uri = locked.services_uri();
+    let message = locked.rename(&uri, 8, 40, "store#Thing").unwrap_err();
+    assert!(
+        message.contains("SaveThing.xml is in the upstream component up"),
+        "{message}"
+    );
+}
+
 // ---- Extend in my-site ----
 
 const UP_SCREEN: &str = r#"<screen>

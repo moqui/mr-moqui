@@ -240,7 +240,7 @@ pub fn parse_formatted(text: &str, pattern: &str) -> Result<Value, String> {
             let civil = jiff::civil::DateTime::strptime(&format, text)
                 .map_err(|err| format!("{text} does not match the date pattern {pattern}: {err}"))?;
             let zoned = civil
-                .to_zoned(moqui_core::l10n::time_zone())
+                .to_zoned_datetime(moqui_core::l10n::time_zone())
                 .map_err(|err| format!("{text}: {err}"))?;
             return Ok(Value::Timestamp(zoned.timestamp()));
         }

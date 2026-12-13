@@ -23,6 +23,7 @@ fn account(id: &str) -> Account {
         display: "John Doe".to_string(),
         server_name: "Example".to_string(),
         device_mode: None,
+        ..Default::default()
     }
 }
 

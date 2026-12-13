@@ -52,6 +52,7 @@ pub struct DeployRequest {
     pub directory: String,
     pub username: Option<String>,
     pub token: Option<String>,
+    pub one_time_credentials: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -116,6 +117,18 @@ pub fn deploy_attested(
     _factory: &Arc<ExecutionContextFactory>,
     _attestation_text: &str,
     _signature: &str,
+) -> Result<AttestedDeploy, String> {
+    Err(NO_GIT.to_string())
+}
+
+/// # Errors
+///
+/// Always: this build has no git.
+pub fn deploy_attested_with(
+    _factory: &Arc<ExecutionContextFactory>,
+    _attestation_text: &str,
+    _signature: &str,
+    _fetch_token: Option<&str>,
 ) -> Result<AttestedDeploy, String> {
     Err(NO_GIT.to_string())
 }

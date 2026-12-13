@@ -314,9 +314,17 @@ feature("the group's box is its members': a message one of them heard is heard f
 feature("a voice admin sets a group box's greeting and notices; a member gets not found for the same group; callers to the group hear its greeting", {
     when() {
         const vm = (userId, name, parameters) => as(userId, "org.moqui.call.VoicemailServices." + name, parameters)
-        const header = "RIFF$\u0000\u0000\u0000WAVEfmt \u0010\u0000\u0000\u0000\u0001\u0000\u0001\u0000\u0080»\u0000\u0000\u0000w\u0001\u0000\u0002\u0000\u0010\u0000data\u0000\u0000\u0000\u0000"
+        // a tenth of a second of a tone, 16-bit PCM at 8 kHz, each character a byte: converted to Ogg Opus in the upload's
+        // transaction where phone calls are built in
+        const u16 = value => String.fromCharCode(value & 255, (value >> 8) & 255)
+        const u32 = value => u16(value & 0xffff) + u16((value >>> 16) & 0xffff)
+        let samples = ""
+        for (let i = 0; i < 800; i++) samples += u16(Math.round(Math.sin(i * 0.3456) * 12000) & 0xffff)
+        const header =
+            "RIFF" + u32(36 + samples.length) + "WAVEfmt " + u32(16) + u16(1) + u16(1) + u32(8000) + u32(16000) + u16(2) + u16(16) +
+            "data" + u32(samples.length) + samples
         const notices = vm(ADMIN, "update#VoicemailSettings", {ringGroupId: groupId, notifyEmail: "sales@example.com", attachAudio: "Y", rings: "4"})
-        const greeting = vm(ADMIN, "store#VoicemailGreeting", {ringGroupId: groupId, file: uploadedFile("sales.wav", header, "audio/wav")})
+        const greeting = vm(ADMIN, "store#VoicemailGreeting", {ringGroupId: groupId, file: uploadedFile("sales.wav", header, "audio/wav", true)})
         const read = vm(ADMIN, "get#VoicemailSettings", {ringGroupId: groupId})
         const played = vm(ADMIN, "get#VoicemailGreeting", {ringGroupId: groupId})
         // a member, with the same parameters

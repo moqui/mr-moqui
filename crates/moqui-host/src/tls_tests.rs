@@ -530,6 +530,23 @@ fn dev_cert_is_generated_once_and_loads() {
     let store = CertStore::new(dir.clone());
     assert!(store.lookup(Some("localhost")).is_some());
     assert!(store.lookup(None).is_some());
+    // one key for both leaves, a private file the issuer names (so no warning asks to seal it)
+    for stem in ["localhost", "default"] {
+        let key = dir.join(format!("{stem}.key"));
+        assert!(
+            dev_issuer::manages_key(&dir, &std::fs::read_to_string(&key).unwrap()),
+            "{stem}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{stem}"
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
@@ -668,11 +685,78 @@ fn the_https_listener_speaks_tls_13_and_12_only_preferring_13() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A handshake in memory between a client on `versions`, which trusts the `localhost` certificate of `dir`, and a
+/// listener on `server`: both ends once it completes, or the error of the end that refused.
+fn handshake(
+    dir: &Path,
+    server: Arc<rustls::ServerConfig>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<(rustls::ClientConnection, rustls::ServerConnection), rustls::Error> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_file_iter(dir.join("localhost.crt")).unwrap() {
+        roots.add(cert.unwrap()).unwrap();
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_protocol_versions(versions)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let mut client = rustls::ClientConnection::new(Arc::new(config), name)?;
+    let mut listener = rustls::ServerConnection::new(server)?;
+    while client.is_handshaking() || listener.is_handshaking() {
+        let mut sent = Vec::new();
+        client.write_tls(&mut sent).unwrap();
+        listener.read_tls(&mut sent.as_slice()).unwrap();
+        listener.process_new_packets()?;
+        let mut answered = Vec::new();
+        listener.write_tls(&mut answered).unwrap();
+        client.read_tls(&mut answered.as_slice()).unwrap();
+        client.process_new_packets()?;
+    }
+    Ok((client, listener))
+}
+
+/// The HTTPS listener prefers the hybrid post-quantum key exchange (rustls's `prefer-post-quantum`, Cargo.toml): the
+/// provider lists X25519MLKEM768 first, and a TLS 1.3 handshake with a client on the same provider settles on it.
+#[test]
+fn the_https_listener_prefers_the_hybrid_post_quantum_key_exchange() {
+    let hybrid = Some(rustls::NamedGroup::X25519MLKEM768);
+    let dir = temp_dir("hybrid-kx");
+    write_pair(&dir, "localhost");
+    let server = Arc::new(server_config(CertStore::new(dir.clone())).unwrap());
+    let first = server.crypto_provider().kx_groups.first().map(|group| group.name());
+    assert_eq!(first, hybrid, "the provider's first key exchange group");
+
+    let (_, listener) = handshake(&dir, server, rustls::ALL_VERSIONS).unwrap();
+    let negotiated = listener.negotiated_key_exchange_group().map(|group| group.name());
+    assert_eq!(negotiated, hybrid, "the group a TLS 1.3 handshake settles on");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// With the webroot webapp's `tls12` off the listener speaks TLS 1.3 only: a client that offers 1.2 alone is refused,
+/// so every connection can take the hybrid key exchange, which TLS 1.2 does not have.
+#[test]
+fn the_https_listener_refuses_tls_12_when_the_conf_turns_it_off() {
+    let dir = temp_dir("tls13-only");
+    write_pair(&dir, "localhost");
+    let store: Arc<CertStore> = Arc::new(CertStore::new(dir.clone()));
+    let server = Arc::new(config_with(store, /* tls12 */ false).unwrap());
+    let (client, _) = handshake(&dir, Arc::clone(&server), rustls::ALL_VERSIONS).unwrap();
+    assert_eq!(client.protocol_version(), Some(rustls::ProtocolVersion::TLSv1_3));
+    assert!(
+        handshake(&dir, server, &[&rustls::version::TLS12]).is_err(),
+        "a client offering 1.2 alone is refused"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The security proof of OWASP ASVS 5.0.0 v5.0.0-11.2.1 (docs/security/proofs/V11-Cryptography.md), in-process: the
 /// cryptography is the validated libraries', not the framework's own. The HTTPS listener's TLS runs on aws-lc-rs's
 /// provider, its cipher suites and key exchange groups exactly that provider's; the other primitives are the RustCrypto
 /// crates (`aes`, `cbc`, `des`, `md-5`, `sha1`, `sha2`, `hmac`, `hkdf`, `pbkdf2`, `aes-gcm`, `chacha20poly1305`,
-/// `p256`, `rsa`), `argon2`, `getrandom`, and `rustls` and `rcgen` on `aws-lc-rs`, each in Cargo.lock from crates.io;
+/// `p256`, `rsa`), `argon2`, `getrandom`, `hpke` with `ml-kem`, `x-wing` and `sha3` (the hybrid key exchange of the
+/// vault's wraps and of age's post-quantum recipient), and `rustls` and `rcgen` on `aws-lc-rs`, each in Cargo.lock from
+/// crates.io;
 /// and no source file of the workspace or its components holds the constants a hand-made SHA-1, SHA-2, MD5, AES or
 /// ChaCha would need (their round constants, initial values or S-box). aws-lc-rs is built without its FIPS feature, so
 /// this is not a FIPS 140-3 validated module, and `rsa` (0.10, constant time) signs with blinding. How each primitive
@@ -732,6 +816,11 @@ fn cryptography_comes_from_the_validated_libraries_and_none_is_home_made() {
         "rsa",
         "argon2",
         "getrandom",
+        // the hybrid key exchange of the vault's wraps and of an age file's post-quantum recipient
+        "hpke",
+        "ml-kem",
+        "x-wing",
+        "sha3",
     ] {
         let sources: Vec<&String> = packages
             .iter()

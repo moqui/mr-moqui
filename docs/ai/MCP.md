@@ -10,7 +10,7 @@ and the client's retry runs it once. The MCP client can never approve. The desig
 
 The code: `crates/moqui-llm/src/mcp/` (`mod.rs` the codes, conf and identity, `server.rs` the transport, its checks,
 `server/discover` and the public documents, `tools.rs` `tools/list` and `tools/call` over the tool registry and the run
-model, `state.rs` the `requestState`) and the host adapter `crates/moqui-host/src/llm/mcp.rs`. Tests:
+model, `state.rs` the `requestState`, `oauth/` [OAuth](#oauth)) and the host adapter `crates/moqui-host/src/llm/mcp.rs`. Tests:
 `crates/moqui-llm/src/mcp/tests.rs` (the state, the header checks, discover, the tool list, reads, a write through
 its approval on the in-memory database) and `crates/moqui-host/tests/it/mcp.rs` (over HTTP on embedded Postgres, the
 owner deciding in a browser session, and the official SDK's smoke script, below). The shapes were checked against the
@@ -25,17 +25,19 @@ The server is off by default; while it is off `/mcp` and its documents answer 40
 <llm-facade>
     <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" agent="mcp"
             public-url="" trust-forwarded-headers="false" request-state-key=""
-            approval-wait="20" max-direct-tools="40"/>
+            approval-wait="20" max-direct-tools="40" turn-minutes="30" turn-replies="3"/>
 </llm-facade>
 ```
 
-- `moqui_conf__llm_facade__mcp__server_enabled=true` turns it on. A caller needs the `McpServerUse` and `AgentUse` permissions.
+- `moqui_conf__llm_facade__mcp__server_enabled=true` turns it on. A caller needs the `McpServerUse` and `AgentUse`
+  permissions, which the seed group `AGENT_MCP_USERS` grants ([Connect-Claude](Connect-Claude.md) for Claude's clients).
 - `agent` names the `AgentDefinition` that bounds the tools: it must serve `mcp` and have `exposeMcp="Y"` (the seed's
   `mcp` agent does). Its `AgentToolPolicy` rows are the server's allowlist and its role group the MCP role group, kept
   apart from the assistant's; what a caller gets is their own authority ∩ that role group ∩ that policy (plan 4.3). The
   agent has no model: nothing is generated on the server.
 - A service becomes a tool with an `AgentToolExposure` row whose `exposeMcp="Y"` (System › LLM › Tools); `exposeAssistant`
-  is the drawer's, separately. The row's `title` and `description` are what MCP clients show and models read, so an
+  is the drawer's, separately. The framework's seed exposes a starter set of chat and report reads
+  ([Connect-Claude](Connect-Claude.md#turning-on-the-server)). The row's `title` and `description` are what MCP clients show and models read, so an
   admin renames a tool for local terms there; each edit moves `lockVersion` on, which `tools/list` gives as
   `_meta["org.moqui/lockVersion"]`.
 - `request-state-key` (standard base64, 32 bytes or more) signs the `requestState` of a write waiting for its approval;
@@ -48,6 +50,8 @@ The server is off by default; while it is off `/mcp` and its documents answer 40
 - `tools-ttl-ms` is the freshness hint of `tools/list` and `server/discover`, and how long the server keeps a caller's
   built tool list (what a call runs is checked again as it runs).
 - `call-timeout` and `client-enabled` are the MCP client's (13.12).
+- `turn-minutes` and `turn-replies` bound a remote chat member's turn ([Remote chat members](#remote-chat-members)), read
+  on each call.
 
 ## Authentication
 
@@ -59,10 +63,100 @@ permissions is 403 (`-31403`). When an `LlmApiClient` row with the `mcp` scope n
 user's must not be disabled and, with `allowedAgents` set, allow the MCP agent (403 otherwise); a credential no row with
 the `mcp` scope names (none, or rows for the gateway or A2A only, as a developer's key with a gateway row) is
 bounded by its user's permissions alone. A refused login counts for web protection. `server/discover` needs no
-credentials.
+credentials. A refused Bearer token's 401 adds `error="invalid_token"` (RFC 6750), and with [OAuth](#oauth) on every
+401 names `resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"` (RFC 9728), which is how a client
+such as claude.ai finds where to sign in.
 
-OAuth comes later: Moqui as the OAuth 2.1 authorization server, with general JWT validation (plan 11, answered question
-10). The seam is `llm::mcp::www_authenticate`, where a 401 will name its protected resource metadata.
+## OAuth
+
+With `oauth-enabled`, Moqui is the OAuth 2.1 authorization server of its own `/mcp`, so a client that signs each person
+in (claude.ai's custom connectors, and so Claude Duet and Cowork; [Connect-Claude](Connect-Claude.md#claudeai-custom-connectors))
+connects with that person's account and permissions. The code is `crates/moqui-llm/src/mcp/oauth/` (`clients.rs`, `consent.rs`, `token.rs`), tested in
+`mcp/oauth/tests.rs` and over HTTP by the proof spec `framework/test/proofs/V10OAuth.spec.js`
+([V10](../security/proofs/V10-OAuth-and-OIDC.md)).
+
+```xml
+<mcp server-enabled="true" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
+        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"/>
+```
+
+- `oauth-enabled` (`moqui_conf__llm_facade__mcp__oauth_enabled=true`) serves it, read on each request; off, or with the
+  server off, every route below answers 404.
+- `oauth-access-minutes`: an access token's life. `oauth-refresh-days`: a grant's hard end, counted from the code's
+  exchange and not moved by a refresh; the person connects again after it. `oauth-code-seconds`: how long a code waits
+  for its exchange (at most 600).
+- `oauth-registration`: `open` takes registered clients and Client ID Metadata Documents, `cimd-only` metadata documents
+  alone, `off` no new client.
+- `oauth-redirect-hosts`: the hosts, comma separated, a client's https redirect URI may name, `claude.ai` by default;
+  empty for none. A redirect URI to loopback (`127.0.0.1`, `[::1]`, `localhost`, http or https: Claude Code and other
+  clients on the person's own computer) is always taken.
+- The base of every URL below is `public-url`, else the request's, as for the documents. **Set `public-url` in
+  production**: without it the issuer and the resource come from each request's `Host` (the documents then answer
+  `Vary: Host`), and an error is logged as the agent runtime starts. A `public-url` with a path
+  (`https://example.com/moqui`) turns OAuth off, logged once: its metadata would be at path-inserted well-known URLs
+  (RFC 8414 §3.1, RFC 9728 §3.1) this server does not route.
+
+The routes:
+
+| Route | What |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
+| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`) with up to 10 exact redirect URIs, each to loopback or https to an allowed host, no user info or fragment; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour; refused when it cannot be counted) |
+| `GET /oauth/mcp/authorize` | The consent page (the webroot screen `oauth/mcp`), below |
+| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`) |
+
+A `client_id` that is an https URL with a path is a Client ID Metadata Document: fetched with no redirect, 64 KiB and
+5 seconds at most, to a public address only; its `client_id` must be its own URL, it must be a public client, and its
+redirect URIs follow the rules above. It is fetched only for a signed-in person's authorization request, each fetch
+counted against their tarpit (`oauth:mcp/metadata`, 20 an hour), and kept on one `AgentMcpOAuthClient` row, unique by
+the hash of its URL (`clientKeyHash`), fetched again after a day.
+
+**The flow.** The client reads the 401's `resource_metadata`, then the authorization server metadata, registers (or
+names its metadata document), and opens `/oauth/mcp/authorize` with `response_type=code`, its `client_id`, an exact
+`redirect_uri`, an S256 `code_challenge` (required), `state`, and `resource` (RFC 8707: when sent, the server's
+`/mcp`). With nobody signed in, nothing is checked or fetched: the request is kept in the session and the browser goes
+through `/Login` (its second factor and identity providers apply) and comes back. Then an unknown client or a
+redirect URI it did not register is shown on the page and never redirected to; the other refusals go back to the
+redirect URI with `error`, `state` and `iss` for a metadata document client, and are shown on the page for a
+registered one, so no one registers a client to use the server as a redirector. The page, never framed, names the
+client (a registered client's name is its own word, marked not verified; a metadata document client's host stands
+behind it), the host the browser goes back to and the user, and offers the access level:
+
+- **Ask before changes** (`AgoaAsk`, the default): the reads run; each write waits for the person's approval in Moqui,
+  through a link in the chat ([Calls and approvals](#calls-and-approvals)).
+- **Read only** (`AgoaRead`): no tool that may change data (a write service, `screen`, `present`) is listed, and one
+  called by name is refused; past `max-direct-tools`, `run_tool` is listed and runs the read services, refusing a write
+  by name.
+
+Allow (a POST with the session's token) needs a sign-in in the last five minutes, as every lasting credential does
+(`require#RecentAuth`'s rule): otherwise the page asks for the password, then, when the account has a second factor,
+its code (an authenticator app's, or one the page's Send button sends to an email or SMS factor), as `/ReAuth` does;
+an account with no password here gets a code mailed to its verified address, or signs out and back in through
+`/Login` with the request kept. Then it stores an
+`AgentMcpOAuthGrant` (its id random) with a single-use code, stored hashed, bound to the client, the challenge, the
+redirect URI and the resource, and redirects with `code`, `state` and `iss`; Deny redirects with `error=access_denied`
+(the person's own answer, on a page that named where it goes). A user without `McpServerUse` and `AgentUse` is told so
+and cannot allow.
+
+**Tokens.** The code, with its verifier, gives an access token, a `UserLoginKey` of the user with the scope `mcp`
+(`user::make_mcp_key`), named `<client> (MCP)` in the user's devices, whose description names its grant
+(`mcp-grant:<grantId>`), and a refresh token, `<grantId>.<random>`, stored hashed. A code used twice revokes its grant
+and ends its access token. A refresh rotates the refresh token and ends the access token it replaces; any token of the
+grant but its current one presented, or the current one used twice at once, revokes the grant. That is OAuth 2.1's
+reuse rule, and it also ends the grant of a client that sends two refreshes at once or retries a refresh whose answer it
+lost: the person then connects again. A refresh for an
+account disabled for good or past its end revokes the grant too. Only the MCP server's login takes a
+key of the `mcp` scope (A2A, the gateway, the REST API, the web and the sockets refuse it), and only while its grant is
+live and OAuth is on; then the grant's access level goes with each call.
+
+**Revocation.** A person ends a connection in their account's devices (`revoke#UserDeviceKey`): the grant the listed
+key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh
+replaced the listed key in the meantime. A live grant whose access token ran out between refreshes is still listed
+there; an MCP key is not renewed as a device's (`renew#UserDeviceKey`), and no REST `key-scope` can name `mcp`. An admin lists the clients and grants in System › LLM › MCP OAuth (`AgentAdmin`), revokes a grant or deletes a
+client with its grants. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
+ended a day ago (a refresh or a revoke ends them; they are kept that long so a device list read before still names
+their grant), and clients no grant uses a day after they were made or last used.
 
 ## The transport
 
@@ -76,17 +170,17 @@ only). Before the request is used:
 | `Content-Type: application/json` | 415 |
 | `Accept`, when sent, takes `application/json` | 406 |
 | one request object (no batch, no response); a notification is 202 with no body | 400 `-32700`/`-32600` |
-| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
+| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
 | `_meta` names `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` | 400 `-32602` |
 | a version the server takes (`protocol-version`) | 400 `-32022` with `{supported, requested}` |
-| a method it implements (`server/discover`, `tools/list`, `tools/call`) | 404 `-32601` |
+| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`) | 404 `-32601` |
 
 Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`. The CORS preflight allows the
 `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers; robots.txt disallows `/mcp`.
 
 ## Discovery and the tools
 
-`server/discover` answers the supported versions, the capabilities (`{"tools": {}}`) and the connect-time instructions
+`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`) and the connect-time instructions
 (`framework/prompt/mcp.md`: the order to discover in, an absent field is null, paging, dates, writes), with `ttlMs` and
 `cacheScope: "public"`.
 
@@ -96,7 +190,9 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   for the `mcp` surface, whose one capability is `approval.link` (no `screen.follow`, no `write_ui`, no `ask`);
 - on a dev instance with the dev-aide loaded, for a caller with a Dev AIDE permission (`DEV_AIDE_VIEW`,
   `DEV_AIDE_EXTEND` or `DEV_AIDE`), the dev tools a component registers for MCP (`ToolSpec.mcp`, the `dev.aide`
-  capability): `artifact` (find, describe, refs and at over the artifact index), `source` (a file's lines or an
+  capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the
+  HEMP trace from an exact id, HEMP reference or file toward requirements or implementation, as `moqui refs --hemp`
+  prints it, each file by its location), `source` (a file's lines or an
   artifact's element, its outline and git status) and `check` (the checks of a file or of proposed text, each problem
   with its rule and skill section; [Dev-AIDE](../tools/Dev-AIDE.md#the-command-line));
 - each exposed service the MCP agent's policy and role group and the caller's own permissions let run, by its tool name
@@ -121,6 +217,19 @@ boots it again), so an answer follows the files with no restart; when it does no
 the error is logged and the index read before answers until it does. `dev-reload@projects` (3) projects are kept, the
 least recently used dropped first. A file that does not parse is logged and left out. `describe` answers a service's
 in and out parameters too, for the server's own services and a project's.
+
+`present` is listed when the Assist presenter is on and a browser worker is connected to the node ([Assist, Presenter in
+a call](Assist.md#presenter-in-a-call)): the browser the people in a call watch as a screen share. Its `action` is
+`start` (`callSessionId`, `profileId`; only a host of the call), `look`, `go` (`path` or `url`), `find`, `do`, `size` or
+`stop`; `session` names the presenter when the caller directs more than one. A `do` on a `ref` acts in that browser,
+whose account only reads; a `do` with `press` (and `set`) presses a button of its screen as the caller, through the
+screen tool (refused when the policy does not offer `screen`), so a write waits for its approval as `screen`'s do; its
+card is also posted in the call's room, where only the caller decides it. The approved write runs only while the caller
+still holds a live presenter: a press whose approval waits longer than `calls/presenter@mcp-hold-minutes` (5) loses its
+hold, and its retry runs nothing and marks the approval failed. Only a press is a run; the other actions read with none.
+The browser is worked from the session's node only: in a cluster, route an MCP client's requests to one node (sticky
+sessions); on another node `present` answers so. Tested in `crates/moqui-llm/tests/mcp_present.rs` (the host's presenter
+faked) and `crates/moqui-host/src/presenter/control_tests.rs` (who starts, directs and stops, on the call's rows).
 
 `screen` takes a `session`: leave it out and the call opens a new screen session, whose id the result names (in its
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one
@@ -174,6 +283,144 @@ authenticated request counts against the AT_LLM tarpit before anything is built 
 `mcp:tools/call` for every call whatever tool it names; 120 a minute by default); a caller over it gets 429 with
 `Retry-After` and `-31429`. A retry's wait counts with the user's A2A waits and streams (16 at once).
 
+An exposure's `mcpApprovalModeEnumId` (`AgentApprovalMode`) sets how its MCP writes are approved. Empty or `AgamAsk`
+is the flow above. With `AgamPolicy` a write runs at once as the caller: no link, and the client needs no URL
+elicitation. It is still a run of the `mcp` surface, and its approval is recorded as approved by the policy
+`AgentToolExposure <toolName>`. With `AgamNever` the tool is not offered over MCP. The other checks stay: `exposeMcp`,
+the caller's permissions, the MCP role group, the agent's classification ceiling and `allowDestructive`.
+
+## Prompts
+
+The server offers the caller's procedure skills as prompts, which Claude Code shows as slash commands
+(`/moqui:<skill>`, or `/mcp__moqui__<skill>` with its arguments): the skills of kind `procedure` that the caller sees
+with the MCP agent on the `mcp` surface, as the `skill` tool resolves them (a personal skill shadows the site's unless
+that one is locked; published rows only; an agent's or surface's own skills only for it). Reference and guide skills
+are not prompts, and neither is a learned skill (`save_skill`, model-written text): a prompt reaches the model as the
+user's own message, where a learned skill's text is only ever given wrapped as untrusted.
+
+- `prompts/list` gives each as `{name, title, description, arguments}`, 100 to a page (`nextCursor`), with `ttlMs`
+  (`tools-ttl-ms`) and `cacheScope: "private"`. A skill's `arguments` come from its front matter
+  ([skill authoring, Front matter](../../runtime/components/base/framework/skill/skill-authoring.md#front-matter)): a map of name to what it is, a name ending in `?` optional.
+- `prompts/get {name, arguments}` reads the skill again (never the list's cache) and answers one `user` message:
+  `Moqui procedure <name> (version <n>): <title>`, then the body with each `{{name}}` filled by its argument in one
+  linear pass (a value that holds `{{other}}` stays as it is), then `With:` and the arguments the body did not use.
+  Each argument is a string of at most 16 KB; the filling stops at `max-result-bytes`, so a value placed many times
+  never makes more. An unknown prompt, arguments that are not an object, a value that is not a string or is too long,
+  or a required argument missing or empty is `-32602`. A skill's `requires` are not loaded with it.
+- Prompts are reads: a read-only OAuth grant uses them, and the tarpit counts them (`mcp:prompts/list`,
+  `mcp:prompts/get`). Their use is not recorded as a skill's use (`AgentSkillUse` is a run's).
+- Built in `crates/moqui-llm/src/mcp/prompts.rs` (the cache and paging in `mcp/lists.rs`); tested in
+  `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`; planned in
+  [MCP-Resources-Prompts-Apps](../../plans/archive/MCP-Resources-Prompts-Apps.md).
+
+## Resources
+
+Resources are what a person attaches as context (Claude Code's `@moqui:<uri>`), named `moqui://<kind>/...`, the scheme
+the desktop and mobile apps take for deep links, and read as the caller:
+
+| Kind | URI | Content | Who may read it |
+| --- | --- | --- | --- |
+| Skill | `moqui://skill/{name}`, a section `moqui://skill/{name}/{section}` | `text/markdown`; a learned skill wrapped as untrusted, as the `skill` tool gives it | the skills the caller sees with the MCP agent on the `mcp` surface |
+| Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
+| Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a space's root page `moqui://wiki/{spaceId}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` with `textOnly` (nothing rendered, no script page run) | the space's and the page's `restrictView` (`get#WikiPageAccess`); a chat room's space (its boards) by the agent rule of chat reads (no encrypted room, no room with outside members, a remote member only its open turns' rooms); a remote member no other space |
+| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob (from the thumbnail kept under `media@variant-location`), a file with no preview made described in text; never the stored bytes | the drive's members and shares (`get#Preview` checks `get#DriveAccess`, `.trash` its owner's), the path held inside the drive; a remote member no drive |
+| Report | `moqui://report/{definitionId}{?format,from,thru}`, a dashboard's panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown, and with `format=csv` (or `png`) its data (several tables come as one zip; another format is not found); a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule; a remote member none |
+
+- `resources/list` names the caller's skills (a learned one's title and description marked as not reviewed), the Constitution, the 50 wiki pages last changed
+  (`WikiPageHistory.changeDateTime`) that the caller may view, the 50 files (not folders) of the caller's drives changed
+  last within the year (`find#Resources`), each with the type a read gives, and the dashboards, reports and
+  calculation grids the caller may read (`list#Definitions`), 100 to a page, with `ttlMs` (`tools-ttl-ms`) and
+  `cacheScope: "private"`; `resources/templates/list` gives each kind's URI template (`cacheScope: "public"`).
+- `resources/read {uri}` answers `{contents: [{uri, mimeType, text | blob, annotations}]}`, cut to
+  `max-result-bytes` (a blob by its base64 size), `ttlMs: 0`. A URI is taken apart strictly (percent-decoded segments; no empty, `.` or `..`
+  segment, no encoded `/`, no control character, no fragment), and a resource the caller may not read answers as one
+  that is not there: `-32602` `Resource not found: <uri>`.
+- Resources are reads: a read-only OAuth grant uses them; the tarpit counts them (`mcp:resources/list`,
+  `mcp:resources/templates/list`, `mcp:resources/read`). They run under the MCP agent's origin, as `tools/call` does
+  (`ec.user.agentId`, so the agent rules of chat hold), and a kind read through a service is bounded by the MCP
+  agent's role group for that service's own action, as an exposed service is. The wiki and drive services they read through are granted to
+  `AGENT_MCP_USERS` (artifact group `AgentMcpResourceServices`), each checking the caller's own access; the report
+  services are not: a report is read only by those the Dashboards app's grant lets read reports.
+- Built in `crates/moqui-llm/src/mcp/resources/` (a module per kind); tested in `mcp/resources/tests.rs`,
+  `mcp/tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
+
+## Apps
+
+A client that renders MCP Apps (the `io.modelcontextprotocol/ui` extension: claude.ai and Claude Desktop) shows a
+panel beside a tool's answer: an HTML page it frames in a sandbox and talks to over `postMessage`.
+
+- A client says it renders them in its capabilities, in each request's `_meta`:
+  `extensions["io.modelcontextprotocol/ui"].mimeTypes` naming `text/html;profile=mcp-app`. Only then does a tool with
+  a panel carry `_meta.ui {resourceUri}` in `tools/list`, and its results `structuredContent` (a service's
+  `{ok, tool, result}` with `tool` its MCP name, when it is within `max-result-bytes`; `screen`'s page, below). Every
+  result keeps its text, for the model and for every other client.
+- Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
+  `report_run_query` the report chart. A panel goes only on a tool that reads (its Refresh calls the tool again), and
+  only one this server serves: either refused when saved, and a row that names one anyway is listed without it.
+  `screen` has the record card of its own.
+- A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of
+  `tools-ttl-ms`, `cacheScope: "public"`: the same page for everyone). It is made from
+  `framework/template/mcp-app/<name>.html` with its scripts put in (the library from webroot's `libs`, then
+  `bridge.js` and the panel's own script, any case of `</script` and `<!--` escaped), so it loads nothing. Its
+  `_meta.ui` has a CSP that names no domain (`connectDomains`, `resourceDomains` and `frameDomains` empty) and
+  `prefersBorder`; no `domain`, since the panel reaches nothing and a host may refuse one that differs from the URL a
+  person typed. The page is the server's own code (about 215 KB with Chart.js), so `max-result-bytes` does not apply to
+  it. A library that is missing is logged and left out, and the panel draws without it.
+- The panel reads only what the host sends it (`ui/notifications/tool-input`, `tool-result`,
+  `host-context-changed`; it answers the host's `ping` and `ui/resource-teardown`, and refuses any other request). It
+  asks the host for two things only: `tools/call` of its own read tool again (its Refresh
+  button), which goes through `tools/call` with the person's grant and approvals like any call, and `ui/open-link` to
+  a page of this server. It never reaches the server itself, holds no button that writes, and puts the server's
+  values into its script as escaped JSON.
+
+| Panel | URI | Tool | Shows |
+|---|---|---|---|
+| Report chart | `ui://moqui/report-chart` | `report_run_query` | the query's frames: a line over time, bars by a text field, or a table (its buttons switch), the range and the notices; Refresh runs the query again; it follows the host's light or dark theme |
+| Record card | `ui://moqui/record-card` | `screen` | the page the session stands on: its title and path, the screen as text exactly as the model read it (so the render's `ai-opt-out` masking holds), the outcome, and Open in Moqui to the page on this server; `structuredContent` `{ok, title, path, parameters, url, text}`. Read only: a press stays in the `screen` tool and its approvals |
+
+- Built in `crates/moqui-llm/src/mcp/apps.rs` with the templates in `runtime/components/base/framework/template/mcp-app/`;
+  tested in `mcp/apps.rs`, `mcp/tests.rs`, over HTTP in `crates/moqui-host/tests/it/mcp.rs`, and in a browser by
+  `framework/test/client/McpAppPanel.spec.js`, whose harness page frames the panel and plays the host. claude.ai and
+  Claude Desktop themselves wait for a public server ([Testing-Needed, A public
+  server](../../plans/Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
+
+## Remote chat members
+
+A caller that is the chat user of an agent with a remote endpoint is a remote chat member ([Assist, Remote
+members](Assist.md#remote-members)): its wake names a turn and its token, and these things change for it.
+
+- **Its writes are off unless its agent allows them** (`AgentRemoteEndpoint.allowWrites`, the **Allow writes** of the
+  agent's Remote member box). Off, `tools/list` gives it what a read-only grant gets, and `chat_reply`: no `chat_post`,
+  `present` or exposed write, `run_tool` for a read service only, and `screen` to read with (a press that would save is
+  refused before any approval or card is made: the MCP agent's write rule is not offered to it); a call of any other tool is `-32602`
+  saying an administrator turns writes on. On, a write waits for a card in its turn's room (below), and an exposure's
+  `mcpApprovalModeEnumId="AgamPolicy"` does not apply to it: its writes never run at once. A member whose endpoint is
+  disabled or removed has none.
+
+- **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
+  `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
+  of a room of its open turns, no drive and no report; its other reads follow its own grants.
+- **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
+  caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
+  text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
+  It is the member's own speech in a room it belongs to, so it is no run and asks no approval: a dedicated kind of
+  listed tool (`Runs::Reply` in `tools.rs`), not a registry tool, so no policy or exposure offers it to anyone else. It
+  checks the token's hash, that the turn has not expired or closed, and that its agent's chat user is the caller; each
+  post counts toward `turn-replies` (taken before the post, given back when the post fails), and the last closes the
+  turn. Its answer says how many newer messages the sender wrote in the thread since the wake. A refusal is an `isError` result saying why. A read-only OAuth grant has no `chat_reply`.
+- **A call in the turn**: a `tools/call` whose `params._meta` has `"org.moqui/turn": "<token>"` must name a live turn
+  of the caller's (else `-32602`). With no token, a member's first call is bound to its newest open turn when all its open turns are
+  in one room and thread (a client whose model cannot set `_meta`), so a write's card goes to that room whatever room
+  the write is about; when they are in more than one room or thread a write must name one (`-32602` says so), and with
+  none it is an ordinary call (a client without URL elicitations cannot write). A write it makes has its run's conversation tied to the turn's room and thread
+  (`AgentConversation.remoteTurnId`), so its approval is a card in the room, posted by the member, which only a
+  moderator or owner of the room decides, under the rules of a chat agent's card otherwise ([Assist, Chat agent
+  members](Assist.md#chat-agent-members)); the card says so, beside its buttons. The member itself never decides one, nor does any agent's chat user. It needs no URL elicitation: it answers
+  `input_required` with its `requestState`, no `inputRequests`, and `_meta["org.moqui/approval"]` with the room
+  (`chatRoomId`, `threadRootEventSeq`) and a message; the retry with that state (the token need not go with it) waits
+  and runs it once decided, as any write's. Another MCP run's card in a room (a `present` press) stays its requester's
+  alone.
+
 ## The documents
 
 All public, cacheable for an hour, readable from any origin, 404 while the server is off:
@@ -205,8 +452,9 @@ The published suite, `@modelcontextprotocol/conformance` (0.2.0-alpha.12; `list 
 server scenarios), tests a server by its reference server's own diagnostic tools, resources and prompts for most of
 them. The host test runs the scenarios that hold for any server, `server-stateless`, `tools-list`,
 `dns-rebinding-protection` and `caching`, through a loopback proxy that adds the Bearer key (the suite sends no
-credentials), and passes when every check passes but the ones that need those tools or resources and prompts (31 checks
-passed as built). It runs when `MCP_CONFORMANCE` names the suite's CLI, with Node 24 on the PATH:
+credentials), and passes when every check passes but the ones that need those diagnostic tools (35 checks passed on
+Dec 11, 2026, the caching hints of `prompts/list`, `resources/list`, `resources/templates/list` and `resources/read`
+among them; the suite's resource and prompt scenarios read its reference server's own and do not apply). It runs when `MCP_CONFORMANCE` names the suite's CLI, with Node 24 on the PATH:
 
 ```sh
 mkdir /tmp/conformance && cd /tmp/conformance && npm install @modelcontextprotocol/conformance@0.2.0-alpha.12
@@ -271,12 +519,14 @@ legacy one with sessions and event streams, the fence and sim refusals, the SSRF
 
 ## Not yet
 
-- OAuth 2.1 (Moqui as the authorization server, protected resource metadata, JWT validation).
-- `subscriptions/listen` and `listChanged` (the TTL is the freshness hint), resources and prompts, progress
-  notifications and SSE answers.
+- JWT access tokens and tokens of another authorization server (an access token is a Moqui login key of the `mcp`
+  scope), more access levels than read only and ask before changes, and a `public-url` with a path for OAuth.
+- `subscriptions/listen`, `listChanged` and resource updates (the TTL is the freshness hint), `completion/complete`
+  for a prompt's arguments, progress notifications and SSE answers.
 - The legacy `initialize` protocol (2025-11-25 and earlier) for older clients; such a client gets 400 HeaderMismatch or
   UnsupportedProtocolVersion and does not connect.
-- A client that cannot show a URL elicitation has no other way to have a write approved.
+- A client that cannot show a URL elicitation has no other way to have a write approved, unless it is a remote chat
+  member writing in its turn.
 - In the client: OAuth sign-in for `perUserAuth` (each user's token is set as a row for now), form elicitations, a
   legacy server's requests in its streams (such a call fails), resources and prompts of remote servers.
 - The conformance scenarios that need the suite's reference tools (`tools-call-*`, `input-required-result-*`,

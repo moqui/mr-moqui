@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- An edge node for several local nodes (conf/multi-domain/README.md; plans/Edge-Node2.md §4.1): one small cloud
+<!-- An edge node for several local nodes (conf/multi-domain/README.md; plans/archive/Edge-Node2.md §4.1): one small cloud
     instance in front of several local nodes, such as branch offices or the separate organizations of one group, each
     on its own database with its own domains. Each local node pairs with a code of its own and is a pairing here; this
     node routes each name, address, number, bridge, domain and site to the pairing that claimed it first, and refuses a
@@ -33,7 +33,7 @@
         is away), so with several give each its own port on Edge Clients › Ports (a moqui.edge.EdgePort row, listening on edge@ssh-tunnel-host, every address when empty). Open
         each port in the firewall. -->
 
-    <!-- PASS (plans/Edge-Node2.md §4.1): mr-pass here asks for the authority by site. Each local node's Configure names
+    <!-- PASS (plans/archive/Edge-Node2.md §4.1): mr-pass here asks for the authority by site. Each local node's Configure names
         its PASS sites, and a call for a site goes to the pairing that names it; a site no pairing names goes to the one
         pairing when there is one, and is refused with several. Set pass@backend-web-url in .env to the web address,
         through this node, of the pairing whose sign-in mr-pass's front channel uses. -->

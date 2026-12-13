@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who holds a name, address, number, bridge or site (plans/archive/Edge-Node.md §10, E12; plans/Edge-Node2.md §4.1,
+//! Who holds a name, address, number, bridge or site (plans/archive/Edge-Node.md §10, E12; plans/archive/Edge-Node2.md §4.1,
 //! E16). Ownership is exclusive: each item belongs to the server itself or to one paired node, and on a node with
 //! several pairings to one of them. [`own_claim`] finds the server's own holder of an item and [`replica_claim`] the
 //! paired node whose copies (its replicated sets, its Configure) hold it; [`pairing_claim`] the same among the other
@@ -121,7 +121,7 @@ pub fn copy_claim(
     }
 }
 
-/// What a paired node is told of an item another pairing holds: never which one (plans/Edge-Node2.md §4.1).
+/// What a paired node is told of an item another pairing holds: never which one (plans/archive/Edge-Node2.md §4.1).
 pub const HELD_BY_ANOTHER: &str = "another node has this name";
 
 /// An item of a paired node's Configure that the server or another pairing holds, so it was taken out of the setup
@@ -167,7 +167,7 @@ fn shared_between_pairings(kind: ClaimKind) -> bool {
 
 /// On a node that takes links, take out of paired node `node`'s setup (the JSON kept on its `EdgeClient`) each item
 /// another holder has: on an all-in-one node the server ([`own_claim`]: a chat bridge, its XMPP domain, its SIP domain,
-/// and a mail domain the server holds whole), and on any such node another active pairing ([`pairing_claim`]: its XMPP
+/// a PASS site of its own `public-site` routes, and a mail domain the server holds whole), and on any such node another active pairing ([`pairing_claim`]: its XMPP
 /// or SIP domain, its PASS sites; the first claim holds). A mail domain is split by address (§10): the server holds
 /// one whole only as its own bounce domain (`mail-delivery@bounce-domain`, or a subdomain of it), and one it merely has
 /// addresses in is kept and noted in [`SetupClaims::shared_domains`]; between pairings a domain is split the same way.
@@ -485,8 +485,12 @@ pub fn own_claim(
             let name = key.trim_end_matches('.').to_ascii_lowercase();
             Ok((!own.is_empty() && name == own).then(|| format!("the server's SIP domain {own}")))
         }
-        // the server's own mr-pass sites are its own authority's, which no Configure names
-        ClaimKind::PassSite => Ok(None),
+        // the server's own mr-pass sites (its `public-site` routes) are its own authority's: mr-pass runs a site no
+        // pairing names in its local mode on an all-in-one node, so a pairing naming one would take it over
+        ClaimKind::PassSite => Ok(crate::screen::public_site_ids(factory)
+            .into_iter()
+            .find(|own| own.eq_ignore_ascii_case(key))
+            .map(|own| format!("the server's PASS site {own}"))),
     }
 }
 

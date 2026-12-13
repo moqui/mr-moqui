@@ -290,8 +290,7 @@
             </field>
             <field name="filtersJson"><conditional-field condition="sri.getRenderMode() !== 'qvt'" title="Filter pills (query, label, pinned, negated, disabled)"><text-area rows="4" cols="80"/></conditional-field><default-field><hidden/></default-field></field>
             <field name="retrievalMode"><default-field title="Retrieval"><drop-down><option key="lexical" text="Lexical"/><option key="semantic" text="Semantic (when supported)"/><option key="hybrid" text="Hybrid (when supported)"/></drop-down></default-field></field>
-            <field name="from"><default-field title="From"><text-line default-value="now-7d"/></default-field></field>
-            <field name="thru"><default-field title="Through"><text-line default-value="now"/></default-field></field>
+            <field name="timeRange"><default-field title="Time"><time-range/></default-field></field>
             <field name="order"><default-field title="Order"><drop-down><option key="newest" text="Newest first"/><option key="oldest" text="Oldest first within page"/></drop-down></default-field></field>
             <field name="pageSize"><default-field title="Page size"><drop-down><option key="50"/><option key="100"/><option key="250"/></drop-down></default-field></field>
             <field name="find"><default-field><submit text="Search"/></default-field></field>
@@ -303,7 +302,7 @@
                     </field-col>
                     <field-col md="4">
                         <field-group title="Range and display" box="true">
-                            <field-row><field-ref name="from"/><field-ref name="thru"/></field-row>
+                            <field-row><field-ref name="timeRange"/></field-row>
                             <field-ref name="retrievalMode"/>
                             <field-row><field-ref name="order"/><field-ref name="pageSize"/></field-row>
                         </field-group>

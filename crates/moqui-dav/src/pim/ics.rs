@@ -150,7 +150,7 @@ impl Reader<'_> {
         match rrule::parse_date_value(value)? {
             Until::Date(date) => Some(When::Day(date)),
             Until::Utc(at) if !is_date => Some(When::At(at, "UTC".to_string())),
-            Until::Utc(at) => Some(When::Day(at.to_zoned(TimeZone::UTC).date())),
+            Until::Utc(at) => Some(When::Day(at.to_zoned_datetime(TimeZone::UTC).date())),
             Until::Local(local) if is_date => Some(When::Day(local.date())),
             Until::Local(local) => {
                 let (name, zone) = self.zone(property.param("TZID"));
@@ -186,9 +186,12 @@ impl Reader<'_> {
                     Some(When::Day(date)) => date.strftime("%Y%m%d").to_string(),
                     Some(When::At(at, zone)) if event_zone == Some(zone.as_str()) && zone != "UTC" => {
                         let zone = self.zone(Some(&zone)).1;
-                        at.to_zoned(zone).strftime("%Y%m%dT%H%M%S").to_string()
+                        at.to_zoned_datetime(zone).strftime("%Y%m%dT%H%M%S").to_string()
                     }
-                    Some(When::At(at, _)) => at.to_zoned(TimeZone::UTC).strftime("%Y%m%dT%H%M%SZ").to_string(),
+                    Some(When::At(at, _)) => at
+                        .to_zoned_datetime(TimeZone::UTC)
+                        .strftime("%Y%m%dT%H%M%SZ")
+                        .to_string(),
                     None => {
                         tracing::warn!("iCalendar {name} {value} is not a date and is left out");
                         continue;
@@ -314,7 +317,7 @@ fn event(reader: &Reader<'_>, component: &Component) -> moqui_lib::object::Value
             end_date = match &end {
                 Some(When::Day(end)) if end > date => Some(*end),
                 Some(When::At(at, zone)) => {
-                    let day = at.to_zoned(reader.zone(Some(zone)).1).date();
+                    let day = at.to_zoned_datetime(reader.zone(Some(zone)).1).date();
                     (day > *date).then_some(day)
                 }
                 _ => None,
@@ -634,7 +637,7 @@ pub(crate) fn millis_of(value: &Value) -> Option<i64> {
         Value::Decimal(number) => number.round().to_string().parse().ok(),
         Value::Timestamp(at) => Some(at.as_millisecond()),
         Value::Date(date) => date
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .ok()
             .map(|zoned| zoned.timestamp().as_millisecond()),
         Value::String(text) => {
@@ -651,7 +654,7 @@ pub(crate) fn millis_of(value: &Value) -> Option<i64> {
             let text = text.replace(' ', "T");
             text.parse::<DateTime>()
                 .ok()
-                .and_then(|local| local.to_zoned(TimeZone::UTC).ok())
+                .and_then(|local| local.to_zoned_datetime(TimeZone::UTC).ok())
                 .map(|zoned| zoned.timestamp().as_millisecond())
         }
         _ => None,
@@ -670,7 +673,9 @@ fn flag(map: &moqui_lib::object::ValueMap, key: &str) -> bool {
 }
 
 fn utc_text(at: Timestamp) -> String {
-    at.to_zoned(TimeZone::UTC).strftime("%Y%m%dT%H%M%SZ").to_string()
+    at.to_zoned_datetime(TimeZone::UTC)
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string()
 }
 
 fn date_value(text: &str) -> Option<Date> {
@@ -713,7 +718,7 @@ fn date_property(
     let at = at?;
     match zone {
         Some(zone) => {
-            let local = at.to_zoned(zone.zone.clone());
+            let local = at.to_zoned_datetime(zone.zone.clone());
             let year = local.year();
             used.entry(zone.name.clone())
                 .and_modify(|entry| {
@@ -761,7 +766,7 @@ fn set_date_properties(name: &str, values: &[String], zone: Option<&Zone>, all_d
             {
                 if all_day {
                     days.push(
-                        at.to_zoned(zone.map_or(TimeZone::UTC, |zone| zone.zone.clone()))
+                        at.to_zoned_datetime(zone.map_or(TimeZone::UTC, |zone| zone.zone.clone()))
                             .strftime("%Y%m%d")
                             .to_string(),
                     );
@@ -883,7 +888,7 @@ pub(crate) fn write(calendar: &moqui_lib::object::ValueMap, now: Timestamp) -> R
             .and_then(|millis| Timestamp::from_millisecond(millis).ok());
         if all_day {
             let day_of = |at: Timestamp| {
-                at.to_zoned(zone.as_ref().map_or(TimeZone::UTC, |zone| zone.zone.clone()))
+                at.to_zoned_datetime(zone.as_ref().map_or(TimeZone::UTC, |zone| zone.zone.clone()))
                     .date()
             };
             let start_day = text_of(event, "startDate")
@@ -930,7 +935,7 @@ pub(crate) fn write(calendar: &moqui_lib::object::ValueMap, now: Timestamp) -> R
             .and_then(|millis| Timestamp::from_millisecond(millis).ok())
         {
             let day = all_day.then(|| {
-                at.to_zoned(zone.as_ref().map_or(TimeZone::UTC, |zone| zone.zone.clone()))
+                at.to_zoned_datetime(zone.as_ref().map_or(TimeZone::UTC, |zone| zone.zone.clone()))
                     .date()
             });
             if let Some(line) = date_property("RECURRENCE-ID", Some(at), day, zone.as_ref(), &mut used) {

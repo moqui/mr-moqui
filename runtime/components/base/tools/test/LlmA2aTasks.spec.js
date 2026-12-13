@@ -1,4 +1,4 @@
-// System › LLM › A2A Tasks (plans/LLM-A2A-Assist2.md AS8): the A2A server's tasks are the runs of the a2a surface, and a
+// System › LLM › A2A Tasks (plans/archive/LLM-A2A-Assist2.md AS8): the A2A server's tasks are the runs of the a2a surface, and a
 // selected task shows where its push configs post and how their deliveries went, never a config's token or
 // credentials, nor a delivery's payload (the run's content, which Runs shows its own user or with AgentAudit). The task's
 // context, its conversation, shows the run's status and dates as text (AI-UI-007). One render of each screen, in qvt.

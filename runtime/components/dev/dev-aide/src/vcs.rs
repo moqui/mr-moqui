@@ -13,9 +13,12 @@
  */
 
 //! `org.moqui.devaide.VcsServices`: the git of a root (plans/archive/design-dev-aide.md 4.5 and 4.6): status, diffs and the log;
-//! stage, unstage and discard by file; commit with the current task's trailer, the user as author and the server's git
-//! identity as committer; fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the
-//! site component's changes staged, committed and pushed, to the publish branch when one is set (question 15).
+//! stage, unstage and discard by file; commit with the current task's trailer and the `Activity:` trailers of the
+//! activities it delivers (plans/Dev-HEMP.md H21), on a shared dev server the user as author and the server's git
+//! identity as committer, on one developer's the repository's git identity as both;
+//! fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's
+//! changes staged, committed and pushed, to the publish branch when one is set (question 15), with the activities
+//! offered from what changed (`crate::activity`).
 //! Network commands answer git's own message on failure; in shared mode they are off until an admin enables them.
 
 use moqui_core::context::{Error, ExecutionContext};
@@ -98,8 +101,14 @@ pub(crate) fn paths(context: &Context, root: &Root, parameters: &Parameters) -> 
     Ok(out)
 }
 
-/// The author of a commit: the logged-in user's name and email (D19: a shared server names who made each commit).
+/// The author of a commit. On a shared dev server, the logged-in user's name and email (D19: a shared server names who
+/// made each commit); on a dev instance of one developer, none, so git takes the repository's own identity
+/// (`user.name`, `user.email`): the developer's, which a release's author audit knows, where the signed-in user may be a
+/// demo account. [`user_author`] decides.
 pub(crate) fn author_env(context: &Context) -> Vec<(&'static str, String)> {
+    if !context.settings.shared {
+        return Vec::new();
+    }
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
     let row = context
         .facade
@@ -113,12 +122,31 @@ pub(crate) fn author_env(context: &Context) -> Vec<(&'static str, String)> {
             .map(moqui_lib::object::to_plain_string)
             .filter(|value| !value.is_empty())
     };
+    user_author(
+        context.settings.shared,
+        field("userFullName").or_else(|| field("username")),
+        field("emailAddress"),
+    )
+}
+
+/// The name and email of a `git var GIT_AUTHOR_IDENT` line (`Name <email> 1700000000 +0000`), when it reads.
+fn ident_parts(line: &str) -> Option<(String, String)> {
+    let (name, rest) = line.trim().split_once(" <")?;
+    let (email, _) = rest.split_once('>')?;
+    Some((name.trim().to_string(), email.to_string()))
+}
+
+/// The author environment for git: the user's `name` and `email` on a `shared` dev server, else nothing (git's own
+/// identity of the repository).
+fn user_author(shared: bool, name: Option<String>, email: Option<String>) -> Vec<(&'static str, String)> {
+    if !shared {
+        return Vec::new();
+    }
     let mut env = Vec::new();
-    let name = field("userFullName").or_else(|| field("username"));
     if let Some(name) = name {
         env.push(("GIT_AUTHOR_NAME", name));
     }
-    if let Some(email) = field("emailAddress") {
+    if let Some(email) = email {
         env.push(("GIT_AUTHOR_EMAIL", email));
     }
     env
@@ -484,26 +512,23 @@ fn get_status(
                 .collect::<Vec<_>>(),
         ),
     );
+    // what git will use where the user is not the author: its own identity, from the environment or the config
+    let ident = |var: &str| {
+        let line = git.read(&root.path, &["var", var]).unwrap_or_default();
+        ident_parts(&line).unwrap_or_else(|| (config("user.name"), config("user.email")))
+    };
+    let (git_author_name, git_author_email) = ident("GIT_AUTHOR_IDENT");
+    let (committer_name, committer_email) = ident("GIT_COMMITTER_IDENT");
     out.insert(
         "authorName".into(),
-        Value::string(
-            author
-                .get("GIT_AUTHOR_NAME")
-                .cloned()
-                .unwrap_or_else(|| config("user.name")),
-        ),
+        Value::string(author.get("GIT_AUTHOR_NAME").cloned().unwrap_or(git_author_name)),
     );
     out.insert(
         "authorEmail".into(),
-        Value::string(
-            author
-                .get("GIT_AUTHOR_EMAIL")
-                .cloned()
-                .unwrap_or_else(|| config("user.email")),
-        ),
+        Value::string(author.get("GIT_AUTHOR_EMAIL").cloned().unwrap_or(git_author_email)),
     );
-    out.insert("committerName".into(), Value::string(config("user.name")));
-    out.insert("committerEmail".into(), Value::string(config("user.email")));
+    out.insert("committerName".into(), Value::string(committer_name));
+    out.insert("committerEmail".into(), Value::string(committer_email));
     out.insert("currentTask".into(), task.map_or(Value::Null, Value::string));
     let conflicted = status.entries.iter().any(|entry| entry.conflicted);
     out.insert(
@@ -730,7 +755,7 @@ fn discard_files(
     Ok(out)
 }
 
-/// The message of a commit: a summary and a body, with the root's current task as a trailer.
+/// The message of a commit: a summary and a body, with the root's current task and the activities as trailers.
 fn message_of(root: &Root, parameters: &Parameters) -> Result<String, LibError> {
     let summary = text(parameters, "summary");
     if summary.trim().is_empty() {
@@ -752,7 +777,30 @@ fn message_of(root: &Root, parameters: &Parameters) -> Result<String, LibError> 
     if task.as_deref().is_some_and(|task| !git::task_key_valid(task)) {
         return Err(LibError::new("a task key is one short line"));
     }
-    Ok(git::with_trailer(&message, task.as_deref()))
+    Ok(git::with_trailers(&message, task.as_deref(), &activities(parameters)?))
+}
+
+/// The activities of an `activities` parameter (a list, or text separated by commas or whitespace), each an
+/// activity's reference with its component, for the commit's `Activity:` trailers (plans/Dev-HEMP.md H21).
+pub(crate) fn activities(parameters: &Parameters) -> Result<Vec<String>, LibError> {
+    let written: Vec<String> = match parameters.get("activities") {
+        Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
+        Some(other) => vec![moqui_lib::object::to_plain_string(other)],
+        None => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    let each = written.iter().flat_map(|text| text.split([',', ' ', '\n', '\r', '\t']));
+    for activity in each.map(str::trim).filter(|activity| !activity.is_empty()) {
+        if !git::activity_reference_valid(activity) {
+            return Err(LibError::new(format!(
+                "{activity} is not an activity's reference (<component>:story/<Name>#<id>)"
+            )));
+        }
+        if !out.iter().any(|have| have == activity) {
+            out.push(activity.to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// Commit what is staged, with the user as author; the hooks run unless `skipHooks`. Answers the new commit and git's
@@ -882,7 +930,8 @@ pub(crate) fn fetch_remote(
 ///
 /// The files the pull changed are reloaded at once (the watcher then passes over them), which keeps the artifact index
 /// current, and the answer names the site's extensions whose targets the pull removed (`extensionsAffected`, the
-/// upgrade checklist of plans/archive/design-dev-aide.md 4.7).
+/// upgrade checklist of plans/archive/design-dev-aide.md 4.7), and beside them the HEMP links and tags whose targets it
+/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/Dev-HEMP.md §3.5, H32).
 pub(crate) fn pull_remote(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -922,6 +971,13 @@ pub(crate) fn pull_remote(
         .collect();
     let report = moqui_devkit::reload_paths(&context.factory, &changed);
     out.insert("reload".into(), json_value(&report));
+    // the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md §3.5, H32)
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, &changed);
+    out.insert(
+        "hempLinksAffected".into(),
+        Value::I64(i64::try_from(broken.len()).unwrap_or(i64::MAX)),
+    );
+    out.insert("brokenHempLinks".into(), json_value(&broken));
     match crate::artifacts::customizations(&context) {
         Ok((extensions, broken)) => {
             let affected: Vec<&serde_json::Value> = extensions
@@ -1188,17 +1244,9 @@ fn publish_branch(root: &Root) -> Option<String> {
     Some(pattern.replace("{user}", &user))
 }
 
-/// `publish#Site`: the site component's changes in this root staged, committed with `summary` (or "Customize: <files>")
-/// and the task trailer, and pushed: to the publish branch when one is set, else to the current branch's upstream.
-fn publish_site(
-    ec: &ExecutionContext,
-    _service: &ServiceInfo<'_>,
-    parameters: &Parameters,
-) -> Result<Parameters, LibError> {
-    let context = Context::of(ec, Tier::Extend)?;
-    let _authz = ec.disable_authz();
-    let root = git_root(&context, parameters)?;
-    let site_dirs: Vec<String> = root
+/// The directories of the root's site components, which Publish commits (`.` for a root that is one).
+pub(crate) fn site_dirs(root: &Root) -> Result<Vec<String>, LibError> {
+    let dirs: Vec<String> = root
         .components
         .iter()
         .filter(|component| component.site)
@@ -1210,9 +1258,25 @@ fn publish_site(
             }
         })
         .collect();
-    if site_dirs.is_empty() {
+    if dirs.is_empty() {
         return Err(LibError::new(format!("{} holds no site component", root.label)));
     }
+    Ok(dirs)
+}
+
+/// `publish#Site`: the site component's changes in this root staged, committed with `summary` (or "Customize:
+/// <files>"), the task trailer and an `Activity:` trailer for each of `activities` (which `get#PublishActivities`
+/// offers), and pushed: to the publish branch when one is set, else to the current branch's upstream. The message is
+/// made, and its task key and activities checked, before anything is staged.
+fn publish_site(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::Extend)?;
+    let _authz = ec.disable_authz();
+    let root = git_root(&context, parameters)?;
+    let site_dirs = site_dirs(root)?;
     let git = context.git();
     let mut status_args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"];
     status_args.extend(site_dirs.iter().map(String::as_str));
@@ -1231,10 +1295,6 @@ fn publish_site(
         );
         return Ok(out);
     }
-    let mut add = vec!["add".to_string(), "-A".to_string(), "--".to_string()];
-    add.extend(site_dirs.iter().cloned());
-    let argv: Vec<&str> = add.iter().map(String::as_str).collect();
-    git.run(&root.path, Mode::Write, &argv, &[], None)?.checked("add")?;
     let mut parameters = parameters.clone();
     if text(&parameters, "summary").trim().is_empty() {
         let names: Vec<&str> = changed
@@ -1252,7 +1312,12 @@ fn publish_site(
             Value::string(format!("Customize: {}{more}", names.join(", "))),
         );
     }
+    // the message first, so a task key or an activity it refuses leaves nothing staged
     let message = message_of(root, &parameters)?;
+    let mut add = vec!["add".to_string(), "-A".to_string(), "--".to_string()];
+    add.extend(site_dirs.iter().cloned());
+    let argv: Vec<&str> = add.iter().map(String::as_str).collect();
+    git.run(&root.path, Mode::Write, &argv, &[], None)?.checked("add")?;
     let (id, commit_output) = commit(&context, root, &message, &parameters)?;
     network_allowed(&context)?;
     let branch = current_branch(&context, root)?;
@@ -1332,6 +1397,33 @@ fn publish_site(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shared dev server names the signed-in user as a commit's author; one developer's leaves the author to the
+    /// repository's git identity, so a demo account's name never goes into a commit there.
+    #[test]
+    fn the_user_is_the_author_only_on_a_shared_dev_server() {
+        let user = || (Some("Ann Dev".to_string()), Some("ann@example.com".to_string()));
+        let (name, email) = user();
+        assert_eq!(
+            user_author(true, name, email),
+            [
+                ("GIT_AUTHOR_NAME", "Ann Dev".to_string()),
+                ("GIT_AUTHOR_EMAIL", "ann@example.com".to_string())
+            ]
+        );
+        let (name, email) = user();
+        assert!(user_author(false, name, email).is_empty());
+        assert_eq!(
+            ident_parts("Dev Server <server@example.com> 1700000000 +0000\n"),
+            Some(("Dev Server".to_string(), "server@example.com".to_string()))
+        );
+        assert_eq!(ident_parts("fatal: no identity"), None);
+        assert_eq!(
+            user_author(true, Some("Ann Dev".to_string()), None),
+            [("GIT_AUTHOR_NAME", "Ann Dev".to_string())],
+            "no email: git's own for the email"
+        );
+    }
 
     /// git's own `credential fill` with the helper for `prefix`, asked for `host`: what it answers.
     fn fill(prefix: &str, host: &str) -> Option<String> {

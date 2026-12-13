@@ -79,6 +79,14 @@ pub fn forget_scripts(files: &[std::path::PathBuf]) -> Vec<String> {
     dropped
 }
 
+/// Whether a production server checks its script files' modified times too (the `resource-facade` `script-recheck`,
+/// read once), as a development one does every [`SCRIPT_CHECK`]: a changed script file then takes effect with no
+/// restart (a deploy of script files only). Off by default: production reads each file once.
+fn production_recheck() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::context::conf_env::setting("resource-facade@script-recheck") == "true")
+}
+
 /// [`read_script`], and whether the file's top level only declares, so its value may be kept for the run.
 pub(crate) fn read_module(location: &str) -> Result<(super::ScriptText, bool), Error> {
     // a script file's unsaved or proposed text held on this thread (F14, for services): neither read from nor kept in
@@ -93,7 +101,7 @@ pub(crate) fn read_module(location: &str) -> Result<(super::ScriptText, bool), E
     {
         let mut texts = lock(script_texts());
         if let Some(found) = texts.get_mut(location) {
-            if production || found.checked.elapsed() < SCRIPT_CHECK {
+            if (production && !production_recheck()) || found.checked.elapsed() < SCRIPT_CHECK {
                 return Ok((found.text.clone(), found.inert));
             }
             if modified_of(&found.path) == found.modified {

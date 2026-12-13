@@ -17,7 +17,8 @@
 //! documentation. A `ChatBridge` of type `CbtRcs` with `adapterName` `rcs-sinch`, on a Conversation API app of its own
 //! with the `RCS` channel (the agent) and the `SMS` channel (and `MMS` for files) set up; its `configJson` has the keys
 //! of an `sms-sinch` bridge, `smsSender` required (the bridge's home number: our number of an RCS message, which names
-//! none), and `smsFallback` (true by default; false sends RCS only).
+//! none), and `smsFallback` (true by default; false sends RCS only; a message's or its room's RCS only wins,
+//! [`crate::sms::may_fall_back`]).
 //!
 //! - **Out.** `messages:send` to the person's `RCS` identity and, with the fallback, their `SMS` identity (`MMS` for a
 //!   file), `channel_priority_order` `["RCS","SMS"]` (or `"MMS"`; `["RCS"]` alone without the fallback), and the
@@ -25,7 +26,9 @@
 //!   a file, a card for words and a file), which Sinch renders for each channel.
 //! - **In.** The `RCS` channel's `MESSAGE_INBOUND` too: `text_message`, `media_message`, `location_message` (a place)
 //!   and `choice_response_message` (a tapped suggestion: its `postback_data`). Its `sender_id` is not read (it is no
-//!   number): our number is `smsSender`. An `OPT_OUT` on the `RCS` channel is a STOP.
+//!   number): our number is `smsSender`, and the message is [`Inbound::to_agent`](crate::sms::Inbound::to_agent)
+//!   (`receive#Sms` takes the person's own number of a bridge of several). An `OPT_OUT` on the `RCS` channel is a STOP,
+//!   for every number of the bridge.
 //! - **The path.** A delivery report's `channel_identity.channel` (`RCS`, `SMS`, `MMS`); `SWITCHING_CHANNEL` (RCS
 //!   failed, the next channel is tried) is the fallback's.
 //! - **Rich messages** (plans/archive/Comms-Messaging.md §18.3 phase 13, [`rich_message`]): a text with chips is a
@@ -36,6 +39,8 @@
 //!   picture is at most 100 MB (Sinch's RCS limit). `READ` is the message read on the phone.
 //! - **Typing.** `events:send` with a `composing_event` to the person's `RCS` identity ([`typing_request`]). None comes
 //!   in: Sinch's RCS channel documents no typing of the person.
+//! - **Our read receipts.** `events:send` with a `read_message_event` ([`read_request`]): the API reference says it is
+//!   supported on WhatsApp and RCS, and marks the person's latest message read (read 2026-12-02).
 
 use moqui_lib::http::Method;
 use serde_json::{json, Value as Json};
@@ -184,6 +189,17 @@ pub fn fallback_override(out: &Outgoing<'_>, rich: &Rich) -> Option<Json> {
 
 /// The typing indicator to `theirs` (`events:send`, a `composing_event` on the RCS channel), without its token.
 pub fn typing_request(config: &Config, theirs: &str) -> ApiRequest {
+    event_request(config, theirs, json!({"composing_event": {}}))
+}
+
+/// Our read receipt to `theirs` (`events:send`, a `read_message_event` on the RCS channel), without its token. Sinch
+/// marks the person's latest message read (its WhatsApp page: a `message_id` is not used), so none is named.
+pub fn read_request(config: &Config, theirs: &str) -> ApiRequest {
+    event_request(config, theirs, json!({"read_message_event": {}}))
+}
+
+/// An app event to `theirs` on the RCS channel (`events:send`), without its token.
+fn event_request(config: &Config, theirs: &str, event: Json) -> ApiRequest {
     ApiRequest {
         method: Method::Post,
         url: format!("{}/v1/projects/{}/events:send", config.api_base, config.project_id),
@@ -191,7 +207,7 @@ pub fn typing_request(config: &Config, theirs: &str) -> ApiRequest {
         body: ApiBody::Json(json!({
             "app_id": config.app_id,
             "recipient": {"identified_by": {"channel_identities": [{"channel": "RCS", "identity": theirs}]}},
-            "event": {"composing_event": {}},
+            "event": event,
             "channel_priority_order": ["RCS"],
         })),
     }

@@ -159,14 +159,21 @@
         };
 
         // Texts that come out the same on every row of a render: a text with no ${ expanded and localized, and the theme's
-        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme.
+        // icon for a link text. New at each render's outermost unit, so a later render sees its own locale and theme. A text
+        // whose localization holds a ${ (a LocalizedMessage template such as ProductNameTemplate) is expanded on each row.
         let renderTexts = new Map();
         let renderIcons = new Map();
+        const PER_ROW = {};
         const xc = (text) => {
             if (!text) return "";
             if (text.indexOf("${") >= 0) return x(text);
             let found = renderTexts.get(text);
+            if (found === PER_ROW) return x(text);
             if (found === undefined) {
+                if (String(L(text) || "").indexOf("${") >= 0) {
+                    renderTexts.set(text, PER_ROW);
+                    return x(text);
+                }
                 found = x(text);
                 renderTexts.set(text, found);
             }
@@ -224,6 +231,14 @@
             return secText;
         };
         const entry = () => (st.entry !== "" ? "_" + st.entry : "");
+        // A screen action's key (shortcut; docs/ui/Qvt-Client.md, Keys) as the browser's own accesskey, and none in a list row,
+        // where every row would have it: one character that is not a space, as ScreenSupport's shortcutOf reads it.
+        const KEY_BAD = /[\s\x00-\x1f\x7f-\x9f]/;
+        const accessKey = (n) => {
+            if (st.entry !== "") return null;
+            const chars = Array.from(String(at(n, "shortcut") || "").trim());
+            return chars.length === 1 && !KEY_BAD.test(chars[0]) ? chars[0] : null;
+        };
         const nodeId = (n) => {
             const id = xn(at(n, "id"));
             return id ? id + entry() + sec() : "";
@@ -266,6 +281,8 @@
             deps.forEach((dep) => { delete params[dep[1]]; });
             return {
                 "data-url": url.url,
+                // a transition declared method="get" answers GET alone, so moqui-html.js asks it with GET
+                "data-method": typeof url.getTransitionMethod === "function" && url.getTransitionMethod() === "get" ? "get" : null,
                 "data-params": json(params),
                 "data-depends": deps.length ? JSON.stringify(deps.map((dep) => [fidByName(dep[0]), dep[1]])) : null,
                 "data-optional": at(holder, "depends-optional") === "true" ? true : null
@@ -402,7 +419,7 @@
             } else body += e(text);
             w("<button" + A({
                 type: "submit", name: fnm(n), value: fnm(n), id: fid(n), "data-confirm": confirmation || null, title: tip(n),
-                "data-btn": "primary", form: owner()
+                "data-btn": "primary", form: owner(), accesskey: accessKey(n)
             }) + ">" + body + "</button>");
         };
 
@@ -477,14 +494,40 @@
             const empty = at(n, "allow-empty") !== "false" ? "<option value=\"\"></option>" : "";
             const option = (value, text, current) => "<option" + A({ value, selected: current === value ? true : null }) + ">" + e(text) + "</option>";
             const common = { title: tip(n), form: owner() };
-            const offsets = [["0", L("This")], ["-1", L("Last")], ["1", L("Next")], ["-2", "-2"], ["2", "+2"], ["-3", "-3"], ["-4", "-4"], ["-6", "-6"], ["-12", "-12"]];
-            const periods = [["day", L("Day")], ["7d", "7 " + L("Days")], ["30d", "30 " + L("Days")], ["week", L("Week")], ["weeks", L("Weeks")],
-                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", "+/-7d"], ["30r", "+/-30d"]];
+            // Each offset reads as the range it gives with the period ("Last 90 Days" for -3 with 30 Days); the period select carries the
+            // labels for every period, and moqui-html.js relabels the offsets when it changes.
+            const offsetValues = ["0", "-1", "1", "-2", "2", "-3", "-4", "-6", "-12"];
+            const offsetWord = (value) => { const count = Number(value); return Math.abs(count) <= 1 ? L(["Last", "This", "Next"][count + 1]) :
+                L(count < 0 ? "{0} Back" : "{0} Ahead").split("{0}").join(String(Math.abs(count))); };
+            const periods = [["day", L("Day")], ["7d", L("7 Days")], ["30d", L("30 Days")], ["week", L("Week")], ["weeks", L("Weeks")],
+                ["month", L("Month")], ["months", L("Months")], ["quarter", L("Quarter")], ["year", L("Year")], ["7r", L("±7 Days")], ["30r", L("±30 Days")]];
+            const offsetLabels = { "": offsetValues.map(offsetWord) };
+            periods.forEach((item) => { offsetLabels[item[0]] = offsetValues.map((value) => ec.user.getPeriodLabel(item[0], value)); });
+            const offsets = offsetValues.map((value, index) => [value, (offsetLabels[period] || offsetLabels[""])[index]]);
             w('<span class="find date-period"><select' + A(Object.assign({ name: name + "_poffset", id: id + "_poffset" }, common)) + ">" + empty +
                 offsets.map((item) => option(item[0], item[1], offset)).join("") + "</select><select" +
-                A(Object.assign({ name: name + "_period", id: id + "_period" }, common)) + ">" + empty +
+                A(Object.assign({ name: name + "_period", id: id + "_period", "data-offset-labels": JSON.stringify(offsetLabels) }, common)) + ">" + empty +
                 periods.map((item) => option(item[0], item[1], period)).join("") + "</select><input" +
                 A({ type: "date", name: name + "_pdate", id: id + "_pdate", value: date, form: owner() }) + "></span>");
+        };
+
+        // A time-range: a from and a through text of date math, each offered the common times by a datalist.
+        const timeRange = (n) => {
+            const id = fid(n);
+            const names = [at(n, "from-name") || "from", at(n, "thru-name") || "thru"];
+            const value = (name, fallback) => { const v = ec.context.get(name); return v === null || v === undefined || v === "" ? x(fallback) : String(v); };
+            const list = id + "_times";
+            const hint = tip(n) || L("A time such as now-7d, now/d or 2026-11-01");
+            const common = { type: "text", size: "16", list, title: hint, form: owner(), autocomplete: "off" };
+            // each text named with the field's title, so two ranges on a form read apart ("First range From")
+            const title = at(n.parent, "title") ? x(at(n.parent, "title")) + " " : "";
+            const times = [["now", L("Now")], ["now-1h", L("1 hour ago")], ["now-24h", L("24 hours ago")], ["now-7d", L("7 days ago")],
+                ["now-30d", L("30 days ago")], ["now-90d", L("90 days ago")], ["now/d", L("Today")], ["now-1d/d", L("Yesterday")],
+                ["now/w", L("This week")], ["now/M", L("This month")], ["now/y", L("This year")]];
+            w('<span class="find time-range"><datalist' + A({ id: list }) + ">" + times.map((time) => "<option" + A({ value: time[0], label: time[1] }) + "></option>").join("") +
+                "</datalist><label><span>" + e(L("From")) + "</span> <input" + A(Object.assign({ name: names[0], id: id + "_from", "aria-label": title + L("From"), value: value(names[0], at(n, "default-from") || "now-7d") }, common)) +
+                "></label> <label><span>" + e(L("Through")) + "</span> <input" + A(Object.assign({ name: names[1], id: id + "_thru", "aria-label": title + L("Through"), value: value(names[1], at(n, "default-thru") || "now") }, common)) +
+                "></label></span>");
         };
 
         const rangeFind = (n) => {
@@ -661,7 +704,8 @@
             const value = sri.getFieldEntityValue(n) || "";
             const alsoHidden = (!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !st.skipForm;
             const body = value ? (rawText(n) ? value : e(value).replace(/\n/g, "<br>")) : "";
-            w("<span" + A({ class: cls("display", xn(at(n, "style"))) }) + ">" + body + "</span>" +
+            // a status word (m-status), which a list cell keeps on its line
+            w("<span" + A({ class: cls("display", /(^|\.)StatusItem$/.test(at(n, "entity-name")) ? "m-status" : null, xn(at(n, "style"))) }) + ">" + body + "</span>" +
                 (alsoHidden ? "<input" + A({ type: "hidden", id: fid(n), name: fnm(n), value: sri.getFieldValuePlainString(fieldOf(n), ""), form: owner() }) + ">" : ""));
         };
 
@@ -781,13 +825,14 @@
                 const load = l.load;
                 return "<a" + A({
                     href: load ? parts.url.getUrlWithParams() : href, id: formId || null, target: l.target || null,
-                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null
+                    "data-confirm": confirmation || null, class: style, "data-btn": st.textLinks ? null : l.btn === undefined ? btnAttr(n) : l.btn, title: tooltip, "data-load-into": load || null,
+                    accesskey: accessKey(n)
                 }) + ">" + body + "</a>";
             }
             if (!formId) return "";
             return "<button" + A({
                 type: "submit", form: formId, id: formId + "_button", "data-btn": xn(l.btnType) || "primary", class: style,
-                "data-confirm": confirmation || null, title: tooltip
+                "data-confirm": confirmation || null, title: tooltip, accesskey: accessKey(n)
             }) + ">" + body + "</button>";
         };
 
@@ -814,7 +859,7 @@
                 } else {
                     out += "<button" + A({
                         type: "submit", "data-btn": btnAttr(n) || "plain", class: xn(at(n, "style")) || null, "data-confirm": confirmation || null,
-                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null
+                        title: at(n, "tooltip") ? x(at(n, "tooltip")) : null, accesskey: accessKey(n)
                     }) + ">" + linkContent(n, parts.text, null) + "</button>";
                 }
             }
@@ -870,7 +915,7 @@
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             return "<button" + A({
                 type: "button", id: id + "-button", "data-dialog": id, "data-btn": xn(at(n, "type")) || "primary", class: xn(at(n, "button-style")) || null,
-                title: tooltip || text, "aria-label": text
+                title: tooltip || text, "aria-label": text, accesskey: accessKey(n)
             }) + ">" + icon(iconClass) + e(text) + "</button>";
         };
         const dialogShell = (n, id, text, bodyAttrs, body, extra) =>
@@ -938,12 +983,20 @@
             return { title, html: "<a" + A({ href: item.disabled ? "#" : item.url }) + ">" + img + e(title) + "</a>" };
         };
 
+        // a menu group (the item's group, a menu-group): the first of a run of items that share one is preceded by a caption, as the
+        // browser's and the terminal's drawers draw it; a plain list item with no link (a list's items stay list items)
+        const groupCaption = (items, index) => {
+            const group = items[index].group;
+            if (!group || (index > 0 && items[index - 1].group === group)) return "";
+            return '<li class="menu-group">' + e(group) + "</li>";
+        };
+
         const popupMenu = (n, moveTo) => {
             const menuId = at(n, "id") || "subscreensMenu";
             const title = ec.resource.expand(at(n, "title") || sri.getActiveScreenDef().getDefaultMenuName() || "Menu", "");
             let out = "<details" + A({ id: menuId, class: "menu", "data-move-to": at(n, "header-menus-id") || moveTo }) + "><summary>" + e(title) + " <i class=\"fa fa-chevron-right\"></i></summary><ul>";
-            sri.getMenuItems().forEach((item) => {
-                out += "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
+            sri.getMenuItems().forEach((item, index, items) => {
+                out += groupCaption(items, index) + "<li" + A({ class: item.inPath ? "active" : null }) + ">" + menuLink(item).html + "</li>";
             });
             w(out + "</ul></details>\n");
         };
@@ -961,10 +1014,10 @@
             if (sri.activeInCurrentMenu) {
                 const items = sri.getMenuItems();
                 let out = "<nav" + A({ id: at(n, "id") || null, class: "tabs" }) + "><ul>";
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
-                    out += "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
-                        (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(L(item.title)) + "</a>") + "</li>";
+                    out += groupCaption(items, index) + "<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + ">" +
+                        (item.disabled ? e(title) : '<a href="' + e(item.url) + '">' + e(title) + "</a>") + "</li>";
                 });
                 w(out + "</ul></nav>\n");
             }
@@ -1012,8 +1065,9 @@
             w("<div" + A({ id: at(n, "id") ? at(n, "id") + "-tabpanel" : null, class: "tabpanel" }) + ">");
             if (items.length > 1 && displayMenu) {
                 w("<nav" + A({ id: at(n, "id") ? menuId : null, class: "tabs", "data-dynamic": isDynamic ? at(n, "id") + "-active" : null }) + "><ul>");
-                items.forEach((item) => {
+                items.forEach((item, index) => {
                     const title = ec.resource.expand(item.title, "");
+                    w(groupCaption(items, index));
                     const url = isDynamic ? sri.buildUrl(item.name).addParameter("lastStandalone", "true").getUrlWithParams() : null;
                     w("<li" + A({ class: item.disabled ? "disabled" : item.inPath ? "active" : null }) + "><a" + A({ href: item.disabled ? "#" : item.url, "data-load-url": isDynamic ? url : null }) + ">" + e(title) + "</a></li>");
                 });
@@ -1156,7 +1210,10 @@
                 (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
             const savedFinds = cfg.savedFinds;
             const selectColumns = cfg.selectColumns;
-            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated) || ec.context.get("hideNav") === "true") return;
+            // an export alone is a tool too (COM-UI-006, as ScreenQvt.js nav)
+            const exports = ["show-csv-button", "show-text-button", "show-pdf-button"].some((name) => at(n, name) === "true") ||
+                (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"));
+            if (!(cfg.headerDialog || savedFinds || selectColumns || paginated || exports) || ec.context.get("hideNav") === "true") return;
             let out = '<tr class="nav-row"><th colspan="' + Math.max(cols.length, 1) + '"><nav>';
             if (savedFinds) {
                 const finds = sri.getUserFormListFinds(at(n, "name"));
@@ -1210,7 +1267,7 @@
             }
             if (at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx")) {
                 const xlsx = sri.getScreenUrlInstance().cloneUrlInstance().addParameter("renderMode", "xlsx").addParameter("pageNoLimit", "true").addParameter("lastStandalone", "true").addParameter("saveFilename", at(n, "name") + ".xlsx");
-                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLS")) + "</a>";
+                out += '<a data-btn="default" href="' + e(xlsx.getUrlWithParams()) + '">' + e(L("XLSX")) + "</a>";
             }
             if (at(n, "show-text-button") === "true") {
                 out += "<button" + A({ type: "button", "data-dialog": formId + "_TextDialog", title: L("Text") }) + '><i class="fa fa-share"></i> ' + e(L("Text")) + "</button>";
@@ -1281,6 +1338,12 @@
                 st.owner = cfg.headerFormId;
                 st.fieldForm = cfg.headerFormId;
                 (cfg.summaryFields || cols.flat()).forEach((f) => { if (f.find) f.dialogField(); });
+                // find fields and no header-field submit: a Find submit of its own, as a declared one (plans/Parity-Diffs.md).
+                // headerSubmit is the header-field's alone: submit falls back to the default-field, a row's submit.
+                const findFields = cfg.summaryFields || cols.flat();
+                if (!findFields.some((f) => f.headerSubmit) && findFields.some((f) => f.findField)) {
+                    w('<div class="field"><span class="label"></span><div class="widget"><button type="submit" data-btn="primary">' + e(L("Find")) + "</button></div></div>");
+                }
                 st.owner = "";
                 st.fieldForm = "";
                 w("</fieldset></form>");
@@ -1652,15 +1715,8 @@
                 if (period) {
                     const offset = String(ec.context.get(name + "_poffset") ?? "0");
                     const date = ec.context.get(name + "_pdate") || "";
-                    const range = ec.user.getPeriodRange(period, offset, date);
-                    const periods = { day: L("Day"), "7d": "7 " + L("Days"), "30d": "30 " + L("Days"),
-                        week: L("Week"), weeks: L("Weeks"), month: L("Month"), months: L("Months"),
-                        quarter: L("Quarter"), year: L("Year"), "7r": "+/-7d", "30r": "+/-30d" };
-                    const offsets = { "0": L("This"), "-1": L("Last"), "1": L("Next") };
-                    return (offsets[offset] || offset) + " " + (periods[period] || "") +
-                        (date ? " " + L("from##period") + " " + date : "") + " (" +
-                        formatted(range[0], "yyyy-MM-dd") + " " + L("to##period") + " " +
-                        formatted(range[1] - 1, "yyyy-MM-dd") + ")";
+                    // "Last 90 Days (2026-07-20 to 2026-10-17)": the label and its dates, the end date inclusive
+                    return ec.user.getPeriodDescription(period, offset, date);
                 }
             }
             if (type === "date-find" || type === "date-period" || type === "range-find") {
@@ -1683,6 +1739,27 @@
             if (sign === 0) return "neutral";
             return (good === "down" ? sign < 0 : sign > 0) ? "good" : "bad";
         };
+        // A number-card's sparkline as an inline svg, decoration beside the value it shows (aria-hidden): the numbers with commas, a
+        // place that is empty, null or not a number a gap that keeps its position (as the qvt m-number-card reads them), the path as
+        // moqui.sparklinePath draws it in a box 100 wide and 24 high (MoquiLib.js); nothing under two numbers.
+        const sparkline = (text) => {
+            if (!text) return "";
+            const values = String(text).split(",").map((part) => (part.trim() === "" || part.trim() === "null" ? null : Number(part)))
+                .map((value) => (value !== null && Number.isFinite(value) ? value : null));
+            const numbers = values.filter((value) => value !== null);
+            if (numbers.length < 2) return "";
+            const min = Math.min(...numbers), max = Math.max(...numbers);
+            let open = false;
+            const path = values.map((value, index) => {
+                if (value === null) { open = false; return ""; }
+                const point = (100 * index / Math.max(1, values.length - 1)).toFixed(2) + "," + (max === min ? 12 : 22 - 20 * (value - min) / (max - min)).toFixed(2);
+                const command = open ? "L" : "M";
+                open = true;
+                return command + point;
+            }).join(" ");
+            return '<svg class="number-card-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+                '<path d="' + path + '" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg>';
+        };
         // status-bar: the stages as chips (moqui-html.css .status-bar, the color of each in data-color) and each transition the
         // user may take as a form that posts it with the new status, the next stage the primary button, as ScreenQvt.js.
         const idList = (text) => {
@@ -1693,14 +1770,16 @@
             if (typeof value === "string") value = value.split(",");
             return Array.from(value || []).map((id) => (id === null || id === undefined ? "" : String(id).trim())).filter((id) => id && id !== "null");
         };
-        const statusBar = (n) => {
+        // labels: the code of the bar's labels (S.statusLabelsCode) as a function, the stages' titles by status id
+        const statusBar = (n, labels) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
             const statusId = xn(at(n, "status-id"));
             if (!statusId || statusId === "null") return;
             const readOnly = xn(at(n, "read-only")) === "true";
             const bar = ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusBar").parameters({
                 statusId, statusTypeId: xn(at(n, "status-type-id")) || null, statusFlowId: xn(at(n, "status-flow-id")) || null,
-                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids"))
+                stageStatusIds: idList(at(n, "stages")), allowedToStatusIds: readOnly ? [] : idList(at(n, "allowed-status-ids")),
+                statusLabels: labels ? labels() : null
             })).call() || {};
             let out = "<div" + A({ id: nodeId(n) || null, class: cls("status-bar", xn(at(n, "style")) || null), "data-status": statusId }) + '><span class="status-stages">';
             Array.from(bar.stages || []).forEach((stage, index) => {
@@ -1716,13 +1795,21 @@
                 const params = url.getParameterMap();
                 const name = at(n, "parameter-name") || "statusId";
                 const title = at(n, "title") ? x(at(n, "title")) : "";
+                // shortcuts: each button's key by its status ("OrderApproved:a"), as a shortcut's accesskey
+                const keys = {};
+                if (st.entry === "") String(at(n, "shortcuts") || "").split(",").forEach((pair) => {
+                    const colon = pair.indexOf(":");
+                    const chars = colon > 0 ? Array.from(pair.slice(colon + 1).trim()) : [];
+                    if (chars.length === 1 && !KEY_BAD.test(chars[0])) keys[pair.slice(0, colon).trim()] = chars[0];
+                });
                 out += '<span class="status-actions">';
                 transitions.forEach((tr) => {
                     out += "<form" + A({ method: "post", action: url.url, class: "status-form" }) + ">" + "<input" + A({ type: "hidden", name: "moquiSessionToken", value: token() }) + ">";
                     Object.keys(params).forEach((key) => { if (key !== name) out += "<input" + A({ type: "hidden", name: key, value: params[key] === null || params[key] === undefined ? "" : params[key] }) + ">"; });
                     out += "<input" + A({ type: "hidden", name, value: tr.toStatusId }) + ">" + "<button" + A({
                         type: "submit", "data-btn": tr.isNext ? "primary" : tr.isDanger ? "danger" : "default", "data-to-status": tr.toStatusId,
-                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?"
+                        "data-confirm": xn(at(n, "confirm")) === "false" ? null : tr.label + (title ? ": " + title : "") + "?",
+                        accesskey: Object.prototype.hasOwnProperty.call(keys, tr.toStatusId) ? keys[tr.toStatusId] : null
                     }) + ">" + e(tr.label) + "</button></form>";
                 });
                 out += "</span>";
@@ -1730,7 +1817,7 @@
             w(out + "</div>\n");
         };
 
-        // A number-card as plain markup: the title, the value and the delta, the whole card a link when it has one. The icon is
+        // A number-card as plain markup: the title, the value, the delta and the sparkline, the whole card a link when it has one. The icon is
         // CSS classes, or a Quasar icon name in the Material Symbols font (icon above).
         const numberCard = (n) => {
             if (at(n, "condition") && !cond(at(n, "condition"))) return;
@@ -1748,6 +1835,7 @@
                 '<span class="number-card-title">' + e(value(x(at(n, "title")))) + "</span>" +
                 '<strong class="number-card-value">' + e(value(xn(at(n, "value")))) + "</strong>" +
                 (delta ? '<span class="number-card-delta" data-tone="' + deltaTone(delta, at(n, "delta-good")) + '">' + e(delta) + "</span>" : "") +
+                sparkline(value(xn(at(n, "sparkline")))) +
                 "</" + tag + ">\n");
         };
 
@@ -1859,7 +1947,7 @@
 
         const h = {
             reset, enter, leave, e, lib, fid, fnm,
-            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, rangeFind, textFind,
+            textLine, scanInput, textArea, password, file, hidden, reset_, submit, dateTime, dateFind, datePeriod, timeRange, rangeFind, textFind,
             dropDown, check: (n) => checkOrRadio(n, "checkbox"), radio: (n) => checkOrRadio(n, "radio"), display, displayEntity,
             image, label, link, editable, containerDialog, dynamicDialog, dynamicContainer, tree,
             subscreensMenu, subscreensPanel, formOpen, formClose, fieldOpen, fieldClose, rowOpen, colOpen, fieldGroup, fieldGroupClose,
@@ -2127,6 +2215,8 @@
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "submit": ${!!(header && child(header, "submit"))},
+                "headerSubmit": ${!!(headerField && child(headerField, "submit"))},
+                "findField": ${S.headerFindField(field)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},
                 ${hide ? `"hide": () => (${raw(hide)}),` : ""}
                 "title": () => ${titleCode(header)},
@@ -2433,7 +2523,8 @@
         "dashboard": dashboardMacro,
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
-        "status-bar": widget("statusBar", true),
+        // status-bar: the node and its labels' code, run when the bar has a status
+        "status-bar": stmt((node) => `$h.statusBar(${wlit(node, true)}, ${attr(node, "labels") ? `() => (${S.statusLabelsCode(node)})` : "null"});\n`),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),
@@ -2453,6 +2544,7 @@
         "check": widget("check"),
         "date-find": widget("dateFind", false),
         "date-period": widget("datePeriod", false),
+        "time-range": widget("timeRange", false),
         "date-time": widget("dateTime", false),
         "display": widget("display", true),
         "display-entity": widget("displayEntity", false),

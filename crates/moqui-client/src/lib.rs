@@ -22,7 +22,13 @@
 //! - [`location`]: a live location share sent from this device (the Android app's foreground service): the newest
 //!   point only, sent with the device key, and the server's answers handled as the browser's Maps page does.
 //! - [`proxy`]: a request of the page forwarded to the server with the key, its answer made safe for the page.
+//! - [`lan`]: the server reached on a local address, its key pinned, when its public name cannot be reached
+//!   (plans/archive/Chat-Mesh.md §4.8).
+//! - [`mesh`]: the account's own mesh radio, a path to its server when IP cannot reach it (feature `mesh`,
+//!   plans/archive/Chat-Mesh.md §4.7).
 //! - [`socket`]: `/notws` and `/callws` held by the host and bridged to the page.
+//! - [`carddav`]: the phone's contacts sync with the server's CardDAV books, the network part and the plan Android's
+//!   sync adapter applies (plans/archive/Comms-Messaging2.md §4).
 //! - [`cache`]: the shell's answers as MD3 kept them in files, moved once into the account's [`store`].
 //! - [`store`]: an account's data on the device for offline reading and writing: cached answers, chat, mail, the
 //!   outbox, drafts and files, in SQLite under a size cap.
@@ -40,6 +46,8 @@
 //!   shell's own files.
 //! - [`vault`]: the vault module run natively for the pages (plans/archive/Vault-Instances.md V5), with rollback memory and
 //!   device memory.
+//! - [`speech`] (feature `speech`): dictation and reading aloud on the device, the built-in engine running the
+//!   framework's speech models with no node (plans/archive/Machine-Learning.md §2.10, M9).
 //!
 //! Blocking I/O on threads, as `moqui tui --server` (`crates/moqui-host/src/tui_remote.rs`), whose patterns this
 //! follows: no async API. reqwest's blocking client runs a runtime of its own, so a caller must be on a plain thread,
@@ -53,18 +61,28 @@ pub mod app;
 pub mod assets;
 pub mod bridge;
 pub mod cache;
+pub mod carddav;
 pub mod conf;
 mod files;
 mod http;
 pub mod keys;
+pub mod lan;
 pub mod location;
 pub mod login;
+#[cfg(feature = "mesh")]
+pub mod mesh;
+#[cfg(not(feature = "mesh"))]
+#[path = "mesh_off.rs"]
+pub mod mesh;
 pub mod modes;
 pub mod offline;
 pub mod packages;
 pub mod proxy;
 pub mod renewal;
 pub mod socket;
+// Its one caller is moqui-client-tauri's `speech`, which has the off stub of the commands.
+#[cfg(feature = "speech")]
+pub mod speech;
 pub mod sso;
 pub mod store;
 pub mod stores;

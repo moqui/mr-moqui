@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The M0 audio core (plans/archive/Comms-Framework.md §6.2): codec round trips and levels, resampling, the jitter buffer's
-//! reorder and loss, the mix-minus mixer, and the queue tap that drops rather than blocks.
+//! The M0 audio core (plans/archive/Comms-Framework.md §6.2): codec round trips and levels, the jitter buffer's reorder
+//! and loss, the mix-minus mixer, and the queue tap that drops rather than blocks. Opus alone and the resampler are
+//! tested in moqui-audio.
 
 use std::sync::Arc;
 
@@ -22,8 +23,7 @@ use super::g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 use super::g722::{G722Decoder, G722Encoder};
 use super::jitter::{JitterConfig, LegDecoder, Pulled};
 use super::mixer::Mixer;
-use super::opus::{packet_valid, OpusDecoder, OpusEncoder, VOICE_BITRATE};
-use super::resample::Resampler;
+use super::opus::{OpusDecoder, OpusEncoder, VOICE_BITRATE};
 use super::room::AudioRoom;
 use super::{level_dbov, FRAME, SILENT_DBOV};
 use crate::tap::{Kind, Kinds, MediaTap, OwnedFrame, QueueTap, TapEvent, TapFrame};
@@ -146,101 +146,6 @@ fn g722_codes_the_reference_vector_and_round_trips_a_tone() {
     assert!(level.abs() < 1.0, "G.722 level moved {level:.2} dB");
 }
 
-/// SEC-COM-87: a panic in the opus library on a packet is caught on the decoding thread: that packet is undecodable,
-/// the decoder is made anew and decodes the next one.
-#[test]
-fn a_panic_in_the_opus_decoder_drops_one_packet() {
-    let pcm = tone(440.0, 8_000.0, 48_000, 48_000);
-    let mut encoder = OpusEncoder::new(VOICE_BITRATE).expect("an encoder");
-    let mut decoder = OpusDecoder::new().expect("a decoder");
-    let caught = decoder.guarded(|_, _| -> usize { panic!("a hostile packet") });
-    assert_eq!(caught, None);
-    let packet = encoder.encode(&pcm[..FRAME]).expect("encoded").to_vec();
-    let mut back = Vec::new();
-    assert_eq!(decoder.decode(&packet, &mut back).expect("decoded"), FRAME);
-}
-
-/// SEC-COM-87: a packet is checked against RFC 6716 §3.4 before the library reads it; real ones pass, and a frame
-/// count, a length or a padding past the packet is refused (and so is a leg past its failures).
-#[test]
-fn an_opus_packet_is_checked_before_it_is_decoded() {
-    let pcm = tone(440.0, 8_000.0, 48_000, 48_000);
-    let mut encoder = OpusEncoder::new(VOICE_BITRATE).expect("an encoder");
-    let packet = encoder.encode(&pcm[..FRAME]).expect("encoded").to_vec();
-    assert!(packet_valid(&packet));
-    assert!(!packet_valid(&[]));
-    // code 0: one frame of at most 1275 bytes
-    assert!(packet_valid(&[0x78, 1, 2, 3]));
-    assert!(!packet_valid(&[vec![0x78], vec![0; 1276]].concat()));
-    // code 1: two equal frames
-    assert!(!packet_valid(&[0x79, 1, 2, 3]));
-    // code 2: a first frame's length past the packet
-    assert!(!packet_valid(&[0x7a, 200, 1, 2]));
-    assert!(packet_valid(&[0x7a, 2, 1, 2, 3]));
-    // code 3: no frames, too long in all, padding past the end, a VBR length past the end
-    assert!(!packet_valid(&[0x7b, 0x00]));
-    assert!(!packet_valid(&[0x7b, 0x3f, 0]));
-    assert!(!packet_valid(&[0x7b, 0x42, 200, 1]));
-    assert!(!packet_valid(&[0x7b, 0x82, 250, 1, 2]));
-    assert!(packet_valid(&[0x7b, 0x02, 1, 2]));
-    let mut decoder = OpusDecoder::new().expect("a decoder");
-    let mut back = Vec::new();
-    for _ in 0..100 {
-        assert!(decoder.decode(&[0x7a, 200, 1, 2], &mut back).is_err());
-    }
-    assert!(decoder.stopped(), "a leg past its failures is no longer decoded");
-    assert!(decoder.decode(&packet, &mut back).is_err());
-}
-
-#[test]
-fn opus_round_trips_a_tone_at_its_level() {
-    let pcm = tone(440.0, 8_000.0, 48_000, 48_000);
-    let mut encoder = OpusEncoder::new(VOICE_BITRATE).expect("an encoder");
-    let mut decoder = OpusDecoder::new().expect("a decoder");
-    let mut back = Vec::new();
-    let mut bytes = 0;
-    for frame in pcm.as_chunks::<FRAME>().0 {
-        let packet = encoder.encode(frame).expect("encoded").to_vec();
-        bytes += packet.len();
-        decoder.decode(&packet, &mut back).expect("decoded");
-    }
-    assert_eq!(back.len(), pcm.len());
-    let (corr, lag) = best_correlation(&pcm, &back, 1_200);
-    assert!(corr > 0.99, "opus tone correlation {corr:.4} at lag {lag}");
-    let level = level_dbov(&back[9_600..]) - level_dbov(&pcm[9_600..]);
-    assert!(level.abs() < 1.0, "opus level moved {level:.2} dB");
-    // VBR keeps near its 32 kbit/s budget for a tone
-    assert!(bytes * 8 < 64_000, "opus spent {} bits a second", bytes * 8);
-}
-
-#[test]
-fn opus_conceals_and_recovers_a_lost_frame() {
-    let pcm = tone(300.0, 8_000.0, 48_000, 48_000);
-    let mut encoder = OpusEncoder::new(VOICE_BITRATE).expect("an encoder");
-    let packets: Vec<Vec<u8>> = pcm
-        .as_chunks::<FRAME>()
-        .0
-        .iter()
-        .map(|f| encoder.encode(f).expect("encoded").to_vec())
-        .collect();
-    let mut decoder = OpusDecoder::new().expect("a decoder");
-    let mut out = Vec::new();
-    for (i, p) in packets.iter().enumerate() {
-        if i == 20 {
-            decoder.recover(&packets[21], FRAME, &mut out);
-        } else if i == 30 {
-            decoder.conceal(FRAME, &mut out);
-        } else {
-            decoder.decode(p, &mut out).expect("decoded");
-        }
-    }
-    assert_eq!(out.len(), pcm.len(), "a lost frame still fills its 20 ms");
-    for lost in [20, 30] {
-        let frame = &out[lost * FRAME..(lost + 1) * FRAME];
-        assert!(level_dbov(frame) > -30.0, "frame {lost} is not a dropout");
-    }
-}
-
 #[test]
 fn codecs_by_name_report_their_rates() {
     for (name, rate, clock, pt) in [
@@ -270,38 +175,6 @@ fn codecs_by_name_report_their_rates() {
         assert_eq!(back.len(), pcm.len() + samples);
     }
     assert!(by_name("g729").is_none());
-}
-
-#[test]
-fn resampling_keeps_the_voice_band_and_stops_aliases() {
-    for low in [8_000u32, 16_000] {
-        let ratio = (48_000 / low) as usize;
-        let pcm = tone(1_000.0, 10_000.0, 48_000, 48_000);
-        let mut down = Resampler::new(48_000, low);
-        let mut up = Resampler::new(low, 48_000);
-        let (mut narrow, mut back) = (Vec::new(), Vec::new());
-        for frame in pcm.as_chunks::<FRAME>().0 {
-            let before = narrow.len();
-            down.process(frame, &mut narrow);
-            assert_eq!(narrow.len() - before, FRAME / ratio, "20 ms in, 20 ms out");
-        }
-        for frame in narrow.chunks_exact(FRAME / ratio) {
-            up.process(frame, &mut back);
-        }
-        assert_eq!(back.len(), pcm.len());
-        let (corr, lag) = best_correlation(&pcm[4_800..], &back[4_800..], 600);
-        assert!(corr > 0.999, "{low} Hz round trip: correlation {corr:.5} at lag {lag}");
-        let level = level_dbov(&back[4_800..]) - level_dbov(&pcm[4_800..]);
-        assert!(level.abs() < 0.2, "{low} Hz round trip moved the level {level:.2} dB");
-
-        // a tone above the narrow band's Nyquist frequency is stopped, not folded back
-        let above = tone(f64::from(low) * 0.75, 10_000.0, 48_000, 48_000);
-        let mut down = Resampler::new(48_000, low);
-        let mut folded = Vec::new();
-        down.process(&above, &mut folded);
-        let attenuation = level_dbov(&folded[1_000..]) - level_dbov(&above);
-        assert!(attenuation < -50.0, "{low} Hz: an alias only {attenuation:.1} dB down");
-    }
 }
 
 /// Opus packets of a tone, 20 ms each, at RTP times 0, 960, ...

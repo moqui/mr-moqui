@@ -44,6 +44,7 @@ pub const OBSERVED: &[&str] = &[
     "approval.decided",
     "question.asked",
     "tool.call",
+    "tool.result",
 ];
 
 /// How often the worker ticks when no event comes.
@@ -163,6 +164,7 @@ fn in_context(factory: &Arc<ExecutionContextFactory>, what: &str, body: impl FnO
 fn dispatch(factory: &Arc<ExecutionContextFactory>, batch: &RunEvents) {
     in_context(factory, "chat", || crate::chat::observe(factory, batch));
     in_context(factory, "trigger", || crate::trigger::observe(factory, batch));
+    in_context(factory, "presenter", || crate::presenter::observe(factory, batch));
 }
 
 /// The tick: an execution context only when a typing status is due.

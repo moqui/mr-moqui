@@ -25,7 +25,7 @@ use moqui_lib::object::Value;
 
 use moqui_core::entity::{EntityFacade, EntityValue};
 
-use super::{add_error, authz_disabled, flag, none, number, out, text};
+use super::{add_caught, add_error, authz_disabled, flag, none, number, out, text};
 use crate::ci::{field, field_value, int, is_yes, opt, yes_no, JOB_RUN, RUNNER_POOL};
 use crate::values::map;
 
@@ -274,7 +274,7 @@ fn create_runner_pool_token(parameters: &Parameters, facade: &EntityFacade) -> O
             ("expireDate", moqui_core::user::stamp_value(expires)),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -292,7 +292,7 @@ fn revoke_runner(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match crate::ci::registered::revoke(facade, &id) {
         Ok(revoked) => Ok(out([("revoked", Value::Bool(revoked))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }

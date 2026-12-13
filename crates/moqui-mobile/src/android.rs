@@ -20,8 +20,11 @@
 //! `ndk-context` is never set here, since tao sets it once and would fail if it were set.
 //!
 //! The call path's call into the native code: the page's call state to `CallManager` ([`page_call_state`]); the
-//! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`]) and the calling account of the phone's
-//! dialer (`DialAccount`, [`dial_account`]).
+//! phone's contacts (`PhoneBook`, [`contacts_search`], [`contact_names`], [`contact_photos`]), the contacts sync's
+//! permissions and Android account (`ContactsSync`, [`contacts_sync_ask`] and the rest, plans/archive/Comms-Messaging2.md §4)
+//! and the calling account of the phone's dialer (`DialAccount`, [`dial_account`]). The mesh radio's device I/O (`MeshRadio`, [`mesh_open`] and the rest,
+//! plans/archive/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
+//! (`LanMulticast`, [`lan_multicast_hold`], §4.8).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -139,6 +142,22 @@ pub(crate) fn activity_ended_for_good() -> bool {
     })
 }
 
+/// The process ended at once, as the activity ended for good (`Process.killProcess` of its own pid): no C or C++
+/// static destructors run, as they did in an `exit` while the WebView's render threads (libhwui's pool, its
+/// RenderThread) still used what they destroy; a swipe from the recent apps then ended in a native crash about one
+/// time in three (SIGABRT "pthread_mutex_lock called on a destroyed mutex", or SIGSEGV), Mobile-Desktop-Exit-Checks
+/// MD6 on the emulator. What is unsent is in the store already (`shut_down`). Returns only when it fails.
+pub(crate) fn end_process() -> Result<(), String> {
+    with_context(|env, _app| {
+        let process = env.find_class(jni_str!("android/os/Process"))?;
+        let pid = env
+            .call_static_method(&process, jni_str!("myPid"), jni_sig!("()I"), &[])?
+            .i()?;
+        env.call_static_method(&process, jni_str!("killProcess"), jni_sig!("(I)V"), &[JValue::Int(pid)])?;
+        Ok(())
+    })
+}
+
 /// Whether the native code has a call or a decline under way (`CallManager.busyNow`); not when it cannot be asked.
 pub(crate) fn call_busy() -> bool {
     with_context(|env, app| {
@@ -162,6 +181,23 @@ pub(crate) fn page_call_state(id: &str, state: &str, name: &str) -> Result<(), S
             jni_str!("pageCallState"),
             jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             &[JValue::Object(&id), JValue::Object(&state), JValue::Object(&name)],
+        )?;
+        Ok(())
+    })
+}
+
+/// The call's notification shows `notice` (`mute`, `unmute` or `none`) for its microphone (`CallManager.pageCallMute`,
+/// AT7).
+pub(crate) fn page_call_mute(id: &str, notice: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.CallManager"))?;
+        let id = env.new_string(id)?;
+        let notice = env.new_string(notice)?;
+        env.call_static_method(
+            &class,
+            jni_str!("pageCallMute"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&id), JValue::Object(&notice)],
         )?;
         Ok(())
     })
@@ -331,6 +367,94 @@ pub(crate) fn contact_names(numbers: &[String]) -> Result<String, String> {
     })
 }
 
+/// The thumbnails the phone's contacts have for `numbers` (`PhoneBook.photos`, JSON `{number: data URL}`); never asks.
+pub(crate) fn contact_photos(numbers: &[String]) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.PhoneBook"))?;
+        let numbers = env.new_string(numbers.join("\n"))?;
+        let photos = env
+            .call_static_method(
+                &class,
+                jni_str!("photos"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&numbers)],
+            )?
+            .l()?;
+        let photos = env.cast_local::<jni::objects::JString>(photos)?;
+        photos.try_to_string(env)
+    })
+}
+
+/// The contacts permissions for the contacts sync, asked after the app's dialog that says why when they are not given
+/// (`ContactsSync.ask`, plans/archive/Comms-Messaging2.md §4): whether both are given. Waits for the answer, so never on the main
+/// thread.
+pub(crate) fn contacts_sync_ask() -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("ask"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(app)],
+        )?
+        .z()
+    })
+}
+
+/// The Android account of the MR Moqui account `account`, named `name`, made with its automatic and periodic syncs
+/// (every `period` seconds) and a first sync (`ContactsSync.addAccount`): whether Android took it.
+pub(crate) fn contacts_add_account(account: &str, name: &str, period: u32) -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let (account, name) = (env.new_string(account)?, env.new_string(name)?);
+        env.call_static_method(
+            &class,
+            jni_str!("addAccount"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Z"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Object(&name),
+                JValue::Long(i64::from(period)),
+            ],
+        )?
+        .z()
+    })
+}
+
+/// The Android account of `account` removed, with its raw contacts and groups (`ContactsSync.removeAccount`).
+pub(crate) fn contacts_remove_account(account: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            &class,
+            jni_str!("removeAccount"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&account)],
+        )?;
+        Ok(())
+    })
+}
+
+/// The phone's side of the sync's state of `account` (`ContactsSync.state`, JSON `{exists, lastSync, error, message}`).
+pub(crate) fn contacts_state(account: &str) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ContactsSync"))?;
+        let account = env.new_string(account)?;
+        let state = env
+            .call_static_method(
+                &class,
+                jni_str!("state"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&account)],
+            )?
+            .l()?;
+        let state = env.cast_local::<jni::objects::JString>(state)?;
+        state.try_to_string(env)
+    })
+}
+
 /// The app's calling account for the phone's dialer registered (`on`) or taken away (`DialAccount.set`): whether
 /// Telecom took it.
 pub(crate) fn dial_account(on: bool) -> Result<bool, String> {
@@ -346,16 +470,22 @@ pub(crate) fn dial_account(on: bool) -> Result<bool, String> {
     })
 }
 
-/// A room of `account` read in the app: its notification from a push goes (`ChatNotifications.clearRoom`).
-pub(crate) fn chat_clear(account: &str, room: &str) -> Result<(), String> {
+/// A room of `account` read in the app or on another device, up to `up_to` (0: not known): its notification from a
+/// push goes unless it shows a newer message (`ChatNotifications.clearRoom`).
+pub(crate) fn chat_clear(account: &str, room: &str, up_to: i64) -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.ChatNotifications"))?;
         let (account, room) = (env.new_string(account)?, env.new_string(room)?);
         env.call_static_method(
             &class,
             jni_str!("clearRoom"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-            &[JValue::Object(app), JValue::Object(&account), JValue::Object(&room)],
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&account),
+                JValue::Object(&room),
+                JValue::Long(up_to),
+            ],
         )?;
         Ok(())
     })
@@ -404,6 +534,30 @@ pub(crate) fn location_allow(exact: bool) -> Result<bool, String> {
             jni_str!("allow"),
             jni_sig!("(Landroid/content/Context;Z)Z"),
             &[JValue::Object(app), JValue::Bool(exact)],
+        )?
+        .z()
+    })
+}
+
+/// The app's own question before the vault's device memory keeps the open key on the phone for `minutes` (`remember`)
+/// or opens it from there (`restore`) (`VaultConfirm.confirm`, plans/archive/Vault-Instances.md V5), naming `account`
+/// (`moqui_client_tauri::vault::account_text`, the app's record): whether the person confirmed. Waits for the answer,
+/// so never on the main thread.
+pub(crate) fn vault_confirm(action: &str, minutes: u32, account: &str) -> Result<bool, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.VaultConfirm"))?;
+        let action = env.new_string(action)?;
+        let account = env.new_string(account)?;
+        env.call_static_method(
+            &class,
+            jni_str!("confirm"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)Z"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&action),
+                JValue::Int(i32::try_from(minutes).unwrap_or(i32::MAX)),
+                JValue::Object(&account),
+            ],
         )?
         .z()
     })
@@ -602,6 +756,16 @@ pub(crate) fn package_worker_cancel(package_id: Option<&str>, account: &str) -> 
     })
 }
 
+/// An account signed in: what calls need (notifications, the microphone) asked now in the app's activity
+/// (`CallManager.accountSignedIn`), once, rather than at its next resume.
+pub(crate) fn ask_for_calls() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.CallManager"))?;
+        env.call_static_method(&class, jni_str!("accountSignedIn"), jni_sig!("()V"), &[])?;
+        Ok(())
+    })
+}
+
 /// The UnifiedPush instances registered for the accounts signed in here (`UnifiedPushes.registerAll`).
 pub(crate) fn unified_register_all() -> Result<(), String> {
     with_context(|env, app| {
@@ -765,38 +929,77 @@ pub(crate) fn device_model() -> Result<String, String> {
     })
 }
 
-/// Open `url` with Android's handler of its scheme (the browser for http and https), as a new task.
-pub(crate) fn open_url(url: &str) -> Result<(), String> {
+/// Whether the network now is metered, or there is none (`ConnectivityManager.isActiveNetworkMetered`, under the
+/// `ACCESS_NETWORK_STATE` permission the app's manifest declares): a speech model's download the person kept to
+/// unmetered networks waits while it is (plans/archive/Machine-Learning.md §2.10, src/speech.rs).
+#[cfg_attr(not(feature = "speech"), allow(dead_code))]
+pub(crate) fn network_metered() -> Result<bool, String> {
     with_context(|env, app| {
-        let text = env.new_string(url)?;
-        let uri_class = env.find_class(jni_str!("android/net/Uri"))?;
-        let uri = env
-            .call_static_method(
-                &uri_class,
-                jni_str!("parse"),
-                jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
-                &[JValue::Object(&text)],
+        let name = env.new_string("connectivity")?;
+        let manager = env
+            .call_method(
+                app,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&name)],
             )?
             .l()?;
-        let action = env.new_string("android.intent.action.VIEW")?;
-        let intent_class = env.find_class(jni_str!("android/content/Intent"))?;
-        let intent = env.new_object(
-            &intent_class,
-            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
-            &[JValue::Object(&action), JValue::Object(&uri)],
+        if manager.is_null() {
+            return Ok(true);
+        }
+        let metered = env
+            .call_method(&manager, jni_str!("isActiveNetworkMetered"), jni_sig!("()Z"), &[])?
+            .z()?;
+        Ok(metered)
+    })
+}
+
+/// Open `url` with an external handler on Android, excluding this app so builds claiming web hosts never loop back.
+pub(crate) fn open_url(url: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
+        let text = env.new_string(url)?;
+        env.call_static_method(
+            &class,
+            jni_str!("openExternal"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+            &[JValue::Object(app), JValue::Object(&text)],
         )?;
-        // FLAG_ACTIVITY_NEW_TASK: started from the application context
-        env.call_method(
-            &intent,
-            jni_str!("addFlags"),
-            jni_sig!("(I)Landroid/content/Intent;"),
-            &[JValue::Int(0x1000_0000)],
+        Ok(())
+    })
+}
+
+/// Open Android's native share chooser for plain text and/or URL, excluding this app.
+pub(crate) fn share_text(title: &str, text: &str, url: &str) -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
+        let j_title = env.new_string(title)?;
+        let j_text = env.new_string(text)?;
+        let j_url = env.new_string(url)?;
+        env.call_static_method(
+            &class,
+            jni_str!("shareText"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                JValue::Object(app),
+                JValue::Object(&j_title),
+                JValue::Object(&j_text),
+                JValue::Object(&j_url),
+            ],
         )?;
-        env.call_method(
-            app,
-            jni_str!("startActivity"),
-            jni_sig!("(Landroid/content/Intent;)V"),
-            &[JValue::Object(&intent)],
+        Ok(())
+    })
+}
+
+/// Open Android's "Open by default" link settings for this app (API 31+), falling back to App Details.
+pub(crate) fn open_link_settings() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ExternalLinks"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("openLinkSettings"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(app)],
         )?;
         Ok(())
     })
@@ -1002,4 +1205,172 @@ pub(crate) fn screen_state() -> Result<String, String> {
         let state = env.cast_local::<jni::objects::JString>(state)?;
         state.try_to_string(env)
     })
+}
+
+/// A Kotlin answer of the mesh radio's (`MeshRadio`) as a string: empty (or null) for done, else what went wrong.
+fn mesh_answer(env: &mut Env<'_>, answer: JObject<'_>) -> Result<String, Error> {
+    if answer.is_null() {
+        return Ok(String::new());
+    }
+    let answer = env.cast_local::<jni::objects::JString>(answer)?;
+    answer.try_to_string(env)
+}
+
+/// Done for an empty answer, else the answer as the error.
+fn mesh_done(answer: String) -> Result<(), String> {
+    if answer.is_empty() {
+        Ok(())
+    } else {
+        Err(answer)
+    }
+}
+
+/// Opens the mesh radio `address` of `kind` (`usb`, `ble`) as connection `conn` (`MeshRadio.open`), returning once it
+/// is connected or failed; what it reads comes back by `Native.meshData` and `Native.meshClosed`. Waits for the device
+/// (a Bluetooth connection, its MTU and notifications), so never on the main thread.
+pub(crate) fn mesh_open(conn: i64, kind: &str, address: &str) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let address = env.new_string(address)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("open"),
+                jni_sig!("(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                &[
+                    JValue::Object(app),
+                    JValue::Long(conn),
+                    JValue::Object(&kind),
+                    JValue::Object(&address),
+                ],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// Writes to the radio of `conn` (`MeshRadio.write`): bytes on USB, one whole frame on Bluetooth (written with
+/// response, so it returns once the radio took it).
+pub(crate) fn mesh_write(conn: i64, data: &[u8]) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let data = env.byte_array_from_slice(data)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("write"),
+                jni_sig!("(J[B)Ljava/lang/String;"),
+                &[JValue::Long(conn), JValue::Object(&data)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// Closes the radio of `conn` (`MeshRadio.close`); nothing more comes from it.
+pub(crate) fn mesh_close(conn: i64) {
+    if let Err(err) = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        env.call_static_method(&class, jni_str!("close"), jni_sig!("(J)V"), &[JValue::Long(conn)])?;
+        Ok(())
+    }) {
+        log::warn!("Mesh radio: connection {conn} was not closed: {err}");
+    }
+}
+
+/// The radios of `kind` there to choose (`MeshRadio.devices`), as JSON `{devices: [{address, name}]}` or `{error}`: the
+/// USB serial devices attached, or the Bluetooth radios a short scan found, its permissions asked first with the
+/// app's dialog that says why. Waits for the scan and the answer, so never on the main thread.
+pub(crate) fn mesh_devices(kind: &str) -> Result<String, String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("devices"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&kind)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })
+}
+
+/// What Android asks before a radio is added (`MeshRadio.prepare`): the USB device's permission, Bluetooth's
+/// permissions. Waits for the person's answer, so never on the main thread.
+pub(crate) fn mesh_prepare(kind: &str, address: &str) -> Result<(), String> {
+    mesh_done(with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        let kind = env.new_string(kind)?;
+        let address = env.new_string(address)?;
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("prepare"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(app), JValue::Object(&kind), JValue::Object(&address)],
+            )?
+            .l()?;
+        mesh_answer(env, answer)
+    })?)
+}
+
+/// Multicast held open for the LAN path's DNS-SD browse (`LanMulticast.hold`, plans/archive/Chat-Mesh.md §4.8): Android
+/// drops multicast to an app that holds no `WifiManager.MulticastLock`. The hold gives the lock back when dropped; none
+/// when it was not taken (logged), and the browse then likely finds nothing, as before.
+pub(crate) fn lan_multicast_hold() -> Option<Box<dyn Send>> {
+    /// The lock taken for one browse.
+    struct Held;
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if !lan_multicast(false) {
+                log::warn!("LAN: the multicast lock was not given back");
+            }
+        }
+    }
+
+    if lan_multicast(true) {
+        Some(Box::new(Held))
+    } else {
+        log::warn!("LAN: the multicast lock was not taken; DNS-SD may find nothing");
+        None
+    }
+}
+
+/// `LanMulticast.hold(context, on)`: whether the lock was taken or given back.
+fn lan_multicast(on: bool) -> bool {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.LanMulticast"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("hold"),
+            jni_sig!("(Landroid/content/Context;Z)Z"),
+            &[JValue::Object(app), JValue::Bool(on)],
+        )?
+        .z()
+    })
+    .unwrap_or_else(|err| {
+        log::warn!("LAN: the multicast lock was not reached: {err}");
+        false
+    })
+}
+
+/// A radio is (or none is any more) kept while the app is in the background (`MeshRadio.keepInBackground`): the
+/// foreground service of type connectedDevice, with its notification, starts or stops.
+pub(crate) fn mesh_keep_in_background(wanted: bool) {
+    if let Err(err) = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.MeshRadio"))?;
+        env.call_static_method(
+            &class,
+            jni_str!("keepInBackground"),
+            jni_sig!("(Landroid/content/Context;Z)V"),
+            &[JValue::Object(app), JValue::Bool(wanted)],
+        )?;
+        Ok(())
+    }) {
+        log::warn!("Mesh radio: the background service was not told: {err}");
+    }
 }

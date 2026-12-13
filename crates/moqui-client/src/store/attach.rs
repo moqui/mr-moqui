@@ -56,8 +56,14 @@ impl Store {
             })
             .collect();
         let stored = format!("{}-{plain}", moqui_lib::codec::hex_encode(&random));
-        crate::files::write_private(&self.files.join(&stored), bytes)
-            .map_err(|err| Error::new(format!("Client store file {stored} not written: {err}")))?;
+        let path = self.files.join(&stored);
+        let written = crate::files::write_private(&path, bytes);
+        // what is on disk counts, also of a write cut short
+        self.file_added(match &written {
+            Ok(()) => bytes.len() as u64,
+            Err(_) => std::fs::metadata(&path).map_or(0, |meta| meta.len()),
+        });
+        written.map_err(|err| Error::new(format!("Client store file {stored} not written: {err}")))?;
         Ok(stored)
     }
 
@@ -87,24 +93,21 @@ impl Store {
         let Some(path) = self.file_path(name) else {
             return Err(Error::new(format!("Client store: {name} is not a file name")));
         };
+        let len = std::fs::symlink_metadata(&path).map_or(0, |meta| if meta.is_file() { meta.len() } else { 0 });
         match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.file_removed(len);
+                Ok(())
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(Error::new(format!("Client store file {name} not removed: {err}"))),
         }
     }
 
-    /// The bytes of the store's files, for a cap on what pages keep; files that cannot be read count none.
+    /// The bytes of the store's files, for a cap on what pages keep: the running total, measured when the store
+    /// opened and kept as files are written and removed.
     pub fn files_bytes(&self) -> u64 {
-        let Ok(entries) = std::fs::read_dir(&self.files) else {
-            return 0;
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| entry.metadata().ok())
-            .filter(std::fs::Metadata::is_file)
-            .map(|meta| meta.len())
-            .sum()
+        u64::try_from(self.files_total.get()).unwrap_or(0)
     }
 
     /// Remove the files no outbox operation or draft refers to and older than `grace`; gives how many. Nothing is

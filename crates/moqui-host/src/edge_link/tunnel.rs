@@ -23,7 +23,7 @@
 //!   pairing (refused with several, and while it is away).
 //! - **XMPP** ([`super::TUNNEL_XMPP`], [`super::TUNNEL_XMPPS`]): each connection to `edge@xmpp-port` (STARTTLS) or
 //!   `edge@xmpp-tls-port` (direct TLS), to the XMPP server of the local node whose XMPP domain the connection names
-//!   (plans/Edge-Node2.md §4.1, E16: the TLS server name on the direct TLS port, the stream header's `to` on the
+//!   (plans/archive/Edge-Node2.md §4.1, E16: the TLS server name on the direct TLS port, the stream header's `to` on the
 //!   STARTTLS port; that node's `xmpp-server@domain` while its `xmpp-server@enabled` is true), which ends the TLS (§5.4). The edge node reads only that, sees no stanza,
 //!   and channel binding works as on the local node's own ports. An all-in-one node's own XMPP ports do the same for
 //!   its pairings' domains ([`xmpp_to_pairing`]), so one pair of ports serves every domain.
@@ -31,14 +31,14 @@
 //!   server runs, each with a stop of its own ([`ConfTunnels`], `crate::listeners`, plans/archive/Runtime-Config.md RC8).
 //! - **A port per pairing** ([`watch_rows`], E16): each `moqui.edge.EdgePort` row, an SSH or XMPP port whose
 //!   connections go to its pairing only, opened and closed as the System app sets the rows.
-//! - **SMTP on a front node** ([`super::TUNNEL_SMTP`], plans/Edge-Node2.md §4.7, E19): an `EdgePort` row of kind `smtp`,
+//! - **SMTP on a front node** ([`super::TUNNEL_SMTP`], plans/archive/Edge-Node2.md §4.7, E19): an `EdgePort` row of kind `smtp`,
 //!   on a front node only (port 25 before an edge cluster): a PROXY v2 header with the client's address goes first,
 //!   then the client's SMTP, which the member's own SMTP listener serves as its mail edge. The member takes the client
 //!   from that header only because it came down its own front link (`crate::smtp::serve_tunneled`); its own port never
 //!   reads one unless its conf says so.
 //!
 //! Each tunnel goes to one member of the pairing's pool, by the client's address (an IPv6 one by its /64,
-//! plans/Edge-Node2.md §4.4): a client's connections stay on one member, whose XMPP sessions are its own. Any member
+//! plans/archive/Edge-Node2.md §4.4): a client's connections stay on one member, whose XMPP sessions are its own. Any member
 //! may still take a client's next connection after a failover, so the members of a pool share one SSH host key
 //! (`ssh-server@host-key`, runtime/conf/local-cluster). A tunnel that is not opened counts toward setting its member aside,
 //! and a client the pairing banned (shared bans, §4.3) is refused as its requests to the pairing's hosts are. A
@@ -68,7 +68,7 @@ const MAX_SMTP_TUNNELS: usize = 128;
 pub(crate) const MAX_XMPP_TUNNELS: usize = 256;
 
 /// Open a tunnel of `kind` down `node`'s link for `client`, to the member of its pool the client's address chooses, or
-/// to `member` alone (an edge member's link name, plans/Edge-Node2.md §4.7).
+/// to `member` alone (an edge member's link name, plans/archive/Edge-Node2.md §4.7).
 async fn open(
     server: &EdgeServer,
     node: &str,
@@ -148,7 +148,7 @@ where
 }
 
 /// A passthrough host's connection from `remote`, whose first bytes, `hello`, were read already: down `node`'s link
-/// behind a PROXY v2 header, to `member` alone for an edge member's link name (plans/Edge-Node2.md §4.7), until it
+/// behind a PROXY v2 header, to `member` alone for an edge member's link name (plans/archive/Edge-Node2.md §4.7), until it
 /// closes, the listeners stop, or `closing` (the closing of the listener it came over) turns true.
 pub(crate) async fn passthrough(
     server: Arc<EdgeServer>,
@@ -166,7 +166,7 @@ pub(crate) async fn passthrough(
 }
 
 /// [`passthrough`] on any stream, whose address on this node is `local`: also a passthrough tunnel a front node sent
-/// down this node's own link, for a passthrough host of a node linked here (plans/Edge-Node2.md §4.7, `down.rs`).
+/// down this node's own link, for a passthrough host of a node linked here (plans/archive/Edge-Node2.md §4.7, `down.rs`).
 pub(crate) async fn relay_passthrough<S>(
     server: Arc<EdgeServer>,
     stream: S,
@@ -193,7 +193,7 @@ async fn relay_to<S>(
     S: AsyncRead + AsyncWrite + Unpin,
 {
     // a link name's tunnels have a budget of their own, so a flood of a pairing's passthrough hosts leaves its members'
-    // links room (plans/Edge-Node2.md §4.7)
+    // links room (plans/archive/Edge-Node2.md §4.7)
     let budget = match member {
         Some(member) => format!("{node} link name of {member}"),
         None => node.to_string(),
@@ -264,7 +264,7 @@ fn only_pairing(server: &EdgeServer) -> Result<String, String> {
     }
 }
 
-/// Where an XMPP client's connection goes on a port of every domain (plans/Edge-Node2.md §4.1, E16).
+/// Where an XMPP client's connection goes on a port of every domain (plans/archive/Edge-Node2.md §4.1, E16).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum XmppRoute {
     /// Down this pairing's link.
@@ -453,7 +453,7 @@ fn row_bind(kind: &str, port: u16) -> Result<SocketAddr, String> {
 /// by hand).
 const ROWS_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The `EdgePort` rows' listeners (plans/Edge-Node2.md §4.10 Ports, E16), until the listeners stop: read at start,
+/// The `EdgePort` rows' listeners (plans/archive/Edge-Node2.md §4.10 Ports, E16), until the listeners stop: read at start,
 /// again within a second of a change on this node (`moqui_core::edge::ports::changed`, and once more two seconds
 /// after, for the change's commit), when the host table's active pairings change, when a host the ports listen on
 /// changes (`edge@ssh-tunnel-host`, `edge@smtp-tunnel-host`, `edge@xmpp-host`, which apply while the server runs), and
@@ -579,7 +579,7 @@ fn reconcile(
             },
         );
     }
-    // an SMTP port is a front node's alone (plans/Edge-Node2.md §4.7): a node with the edge set takes mail itself
+    // an SMTP port is a front node's alone (plans/archive/Edge-Node2.md §4.7): a node with the edge set takes mail itself
     let front_only = server.config().front && !server.config().edge;
     for row in rows {
         if running.contains_key(&row.port) {
@@ -823,7 +823,7 @@ pub(crate) fn serve_port(
 /// How long a client has to name its XMPP domain on a port of every domain.
 const DOMAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// A ban the node told this edge node of (shared bans, plans/Edge-Node2.md §4.3) refuses its client's connections to
+/// A ban the node told this edge node of (shared bans, plans/archive/Edge-Node2.md §4.3) refuses its client's connections to
 /// that node's tunnel ports as it refuses its requests to the node's hosts: why, when `client` is banned for `node`.
 pub(crate) fn banned_by_node(guard: &crate::guard::Guard, node: &str, client: std::net::IpAddr) -> Option<String> {
     guard
@@ -921,7 +921,7 @@ impl Port<'_> {
     }
 }
 
-/// On an all-in-one node, a connection to its own XMPP port that names a pairing's XMPP domain (plans/Edge-Node2.md
+/// On an all-in-one node, a connection to its own XMPP port that names a pairing's XMPP domain (plans/archive/Edge-Node2.md
 /// §4.1, E16): down that pairing's link, with what was read for the domain first. One pair of ports then serves every
 /// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. The pipe
 /// ends when the listeners stop or `stop` turns true: the XMPP server's node stopping, which waits for it

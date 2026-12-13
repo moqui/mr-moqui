@@ -62,7 +62,7 @@ fn answer(id: &str, short: &str, kind: &str) -> Value {
         "center": { "id": id, "kind": kind, "shortName": short, "name": id,
             "lines": [id, "example · ExampleEntities.xml:12", "An example entity"],
             "links": [{ "key": "t", "label": "Text", "url": "/qapps/dev/Workspace?rootId=example&path=entity/ExampleEntities.xml&line=12" },
-                { "key": "d", "label": "Data", "url": "/qapps/dev/Entities/Edit?artifact=entity%3Amoqui.example.Example" },
+                { "key": "d", "label": "Data", "url": "/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity%3Amoqui.example.Example" },
                 { "key": "r", "label": "Refs", "url": "/qapps/dev/Artifacts/Refs?artifactId=entity%3Amoqui.example.Example" },
                 { "key": "D", "label": "Doc", "url": "/qapps/dev/Artifacts/Doc?artifactId=entity%3Amoqui.example.Example" }] },
         "usedBy": [

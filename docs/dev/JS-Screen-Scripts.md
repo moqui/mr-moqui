@@ -132,7 +132,9 @@ The response is chosen after the actions (`pick_response`):
 3. Else the `default-response`.
 
 The response's `url` is a `${}` template, and its `parameter` elements and `parameter-map` are evaluated in the
-context the actions left. A `type="none"` response sends nothing: the actions answered.
+context the actions left. A `type="none"` response sends nothing: the actions answered. When they left errors and
+answered nothing themselves, the errors are the answer, as JSON with their status (400 for a refusal): a drop-down's
+choices that are refused say why.
 
 A transition with no `service-call` and no `actions` is read-only: a link, not a post.
 
@@ -301,7 +303,9 @@ screens](../ui/Qvt-Client.md#server-static-screens)). This changes where its Jav
 
 The data package is the context after the actions, as plain data (`screen/statics.rs`): a decimal is a string, a
 timestamp is text, an entity value is a map of its fields, credential names are removed, and the lists and page keys
-of each form-list are left out and fetched by `GET <screen>/actions/<form>`.
+of each form-list are left out and fetched by `GET <screen>/actions/<form>`. A form-list's list the template also reads
+beside the form (a section's `condition="rowList.length"`) is sent whole in the package as well, so that condition
+does not read undefined; the template's build logs a warning for it, as a flag the actions set (`hasRows`) sends less.
 
 **Only the names the template reads.** When the template is built, the names its compiled render function reads
 (`_ctx.name`, `$scope['name']`) are recorded, and the package holds only those, `hideNav`, and the names listed in
@@ -445,6 +449,7 @@ naming a screen there overwrites that screen. With no file the report goes to st
 | `<text template="true">` bodies | Must compile as a fancy template |
 | Widget elements | An element no macro names is reported: it would render as a placeholder |
 | Attributes | An attribute the XSD does not define on its element (`<container condition>`, `<display align>`) is listed as a warning: the renderers ignore it, or the XSD has not caught up with one they read. It does not change the exit code, as `moqui check`'s schema warnings do not |
+| `plain-screen-link` | A `link`, `image` or transition response (`default-response`, `conditional-response`, `error-response`) with `url-type="plain"` whose `url` is a screen path: a literal `//Name...` (not a host: its first name has no `.` or `:` and is not `localhost`) or a `${}` expression that reads `sharedLinks`, `appLinks` or `linkBase`. A plain url is written as it is, so the browser takes `//People/Person` for the host `People` (a response redirects there); leave out `url-type` or use `screen`. Listed under its name as a warning, with its count (zero when none), and it does not change the exit code. Only what the XML decides is checked: a url from another variable is not |
 
 A parse failure, an unknown element or a template that does not compile is printed and makes the command exit 1.
 

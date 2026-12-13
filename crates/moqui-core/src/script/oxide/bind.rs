@@ -616,7 +616,8 @@ fn call_method(binder: &Rc<Binder>, method: &'static Method, scope: &mut Scope<'
                 let passes_context =
                     (0..method.args.len()).any(|index| matches!(args.get(index), Some(Arg::WholeContext)));
                 // The tracked values are written back now; the body reads the context from the stack itself, the whole
-                // of it or only what it needs (a service call's declared in-parameters, plans/Profiling3.md W2).
+                // of it or only what it needs (a service call's declared in-parameters,
+                // plans/archive/Profiling3.md W2).
                 if passes_context {
                     ops.flush(FlushBefore::Keep)?;
                 }
@@ -897,8 +898,7 @@ pub(super) fn throw(scope: &mut impl Js, err: HostError, thrown: Option<RuntimeE
     }
 }
 
-/// An `Error` of the message with the diagnostic after its stack and the kind and retry seconds marked, as runtime.rs's
-/// `throw_diagnostic`.
+/// An `Error` of the message with the diagnostic after its stack, and its kind, retry seconds and refused artifact marked.
 fn marked_error(scope: &mut impl Js, marked: &host::Thrown<'_>) -> JsResult<ObjectRef> {
     let error = new_error(scope, marked.message)?;
     let detail = marked
@@ -920,6 +920,17 @@ fn marked_error(scope: &mut impl Js, marked: &host::Thrown<'_>) -> JsResult<Obje
         #[allow(clippy::cast_precision_loss)] // retry seconds are small
         let seconds = JsValue::number(seconds as f64);
         scope.set_property(&error, &key(host::RETRY_AFTER_PROPERTY)?, seconds)?;
+    }
+    if let Some(denied) = marked.denied {
+        let mark = scope.new_object()?;
+        scope.set_property(&mark, &key("artifactType")?, text(&denied.artifact_type)?)?;
+        scope.set_property(&mark, &key("name")?, text(&denied.name)?)?;
+        scope.set_property(&mark, &key("action")?, text(&denied.action)?)?;
+        scope.set_property(
+            &error,
+            &key(crate::script::runtime::DENIED_PROPERTY)?,
+            JsValue::Object(mark),
+        )?;
     }
     Ok(error)
 }

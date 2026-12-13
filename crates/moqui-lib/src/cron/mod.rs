@@ -36,7 +36,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use jiff::civil::{Date, DateTime, Time};
-use jiff::{ToSpan as _, Zoned};
+use jiff::{ToSpan as _, ZonedDateTime};
 
 mod describe;
 
@@ -123,12 +123,12 @@ impl Cron {
 
     /// The first time strictly after `after` that the expression is due, in `after`'s time zone. `None` when it is
     /// never due again (its years are past, or a date such as 31 February that never comes).
-    pub fn next_after(&self, after: &Zoned) -> Option<Zoned> {
+    pub fn next_after(&self, after: &ZonedDateTime) -> Option<ZonedDateTime> {
         let zone = after.time_zone();
         let mut from = whole_second(after.datetime())?.checked_add(1.second()).ok()?;
         loop {
             let due = self.first_at_or_after(from)?;
-            let zoned = zone.to_ambiguous_zoned(due).compatible().ok()?;
+            let zoned = zone.to_ambiguous_zoned_datetime(due).compatible().ok()?;
             if zoned.timestamp() > after.timestamp() {
                 return Some(zoned);
             }
@@ -138,12 +138,12 @@ impl Cron {
     }
 
     /// The latest time at or before `at` that the expression came due, in `at`'s time zone. `None` when it never did.
-    pub fn last_at_or_before(&self, at: &Zoned) -> Option<Zoned> {
+    pub fn last_at_or_before(&self, at: &ZonedDateTime) -> Option<ZonedDateTime> {
         let zone = at.time_zone();
         let mut from = whole_second(at.datetime())?;
         loop {
             let due = self.last_at_or_before_civil(from)?;
-            let zoned = zone.to_ambiguous_zoned(due).compatible().ok()?;
+            let zoned = zone.to_ambiguous_zoned_datetime(due).compatible().ok()?;
             if zoned.timestamp() <= at.timestamp() {
                 return Some(zoned);
             }

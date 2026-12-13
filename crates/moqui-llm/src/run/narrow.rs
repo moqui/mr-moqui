@@ -70,7 +70,7 @@ pub fn for_run(run: &super::RunRow) -> Result<Option<Arc<Withheld>>, Error> {
         joined.artifact_groups.extend(started.artifact_groups);
         joined.tools.extend(started.tools);
     }
-    // started under a narrow credential: every sealed permission but its scope's own (plans/Sealed-Secrets.md §3.6)
+    // started under a narrow credential: every sealed permission but its scope's own (plans/archive/Sealed-Secrets.md §3.6)
     if let Some(scope) = scope {
         joined.permissions.extend(withhold::credential_floor(scope).permissions);
     }

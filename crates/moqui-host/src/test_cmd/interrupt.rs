@@ -16,7 +16,7 @@
 //!
 //! `pg_ctl` starts the postmaster in a session of its own, so it outlives the test process: a run stopped by SIGINT,
 //! SIGTERM or SIGHUP, or by Ctrl-C on Windows, skips the fixture's drop and leaves the postmaster running on a
-//! `/tmp/mt-<pid>-<nanos>` directory. Once a scratch runtime is tracked, those signals stop its postmasters and
+//! `mt-<pid>-<hex>` scratch directory. Once a scratch runtime is tracked, those signals stop its postmasters and
 //! remove it (a kept one stays), then end the process. A run that is killed outright is cleaned up by the next one:
 //! [`remove_stale`] stops the postmasters of the scratch runtimes whose process is gone.
 
@@ -81,19 +81,19 @@ fn stop_postmasters(dir: &Path, install: &Path, keep: bool) {
     }
 }
 
-/// The pid in a scratch runtime's name, `mt-<pid>-<nanos>`.
+/// The pid in a scratch runtime's name, `mt-<pid>-<hex>`.
 fn owner_pid(name: &str) -> Option<u32> {
-    let (pid, nanos) = name.strip_prefix("mt-")?.split_once('-')?;
-    if nanos.is_empty() || !nanos.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let (pid, suffix) = name.strip_prefix("mt-")?.split_once('-')?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     pid.parse().ok()
 }
 
-/// Stop the postmasters of the scratch runtimes under `/tmp` whose process is gone, and remove those runtimes unless
+/// Stop the postmasters of the scratch runtimes under this scratch parent whose process is gone, and remove those runtimes unless
 /// kept with `--keep`. A runtime of a live process, or of another user, is left as it is.
-pub(super) fn remove_stale(install: &Path) {
-    let Ok(entries) = std::fs::read_dir("/tmp") else {
+pub(super) fn remove_stale(parent: &Path, install: &Path) {
+    let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
     let own = std::process::id();
@@ -102,7 +102,11 @@ pub(super) fn remove_stale(install: &Path) {
             continue;
         };
         let dir = entry.path();
-        if pid == own || crate::db::embedded::process_live(pid) || !dir.is_dir() || !owned(&dir) {
+        if pid == own
+            || crate::db::embedded::process_live(pid)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            || !owned(&dir)
+        {
             continue;
         }
         let keep = dir.join(KEEP_MARK).exists();
@@ -128,6 +132,10 @@ pub(super) const KEEP_MARK: &str = ".moqui-test-keep";
 /// On Windows a postmaster that has just been stopped still holds its files for a moment (`ERROR_SHARING_VIOLATION`,
 /// os error 32, or access denied, os error 5). The removal waits those out.
 pub(super) fn remove_scratch(dir: &Path) {
+    #[cfg(unix)]
+    for data in data_dirs(dir) {
+        crate::db::embedded::remove_scratch_socket(&data);
+    }
     if !detach_links(dir) {
         tracing::warn!(
             "could not remove the scratch runtime {}: a link inside it is still there",
@@ -386,6 +394,27 @@ fn watch_signals() {}
 #[cfg(test)]
 mod tests {
     use super::owner_pid;
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_cleanup_is_limited_to_real_directories_in_the_selected_parent() {
+        let root = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-test-sweep").unwrap();
+        let parent = root.join("runtime/tmp");
+        let stale = parent.join("mt-2147483647-1");
+        let kept = parent.join("mt-2147483647-2");
+        let active = parent.join(format!("mt-{}-3", std::process::id()));
+        let sibling = root.join("other/tmp/mt-2147483647-4");
+        for dir in [&stale, &kept, &active, &sibling] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(kept.join(super::KEEP_MARK), "").unwrap();
+        let link = parent.join("mt-2147483647-5");
+        std::os::unix::fs::symlink(&sibling, &link).unwrap();
+        super::remove_stale(&parent, &root.join("install"));
+        assert!(!stale.exists());
+        assert!(kept.is_dir() && active.is_dir() && sibling.is_dir() && link.is_symlink());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_owner_pid_is_read_from_the_scratch_runtime_name() {

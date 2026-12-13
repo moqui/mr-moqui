@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::Value as Json;
 
@@ -238,7 +238,10 @@ enum Test {
 }
 
 /// The tests of `where`, and the date phrases they resolved, by field.
-fn tests_of(filters: &serde_json::Map<String, Json>, now: &Zoned) -> (Vec<(String, Test)>, BTreeMap<String, String>) {
+fn tests_of(
+    filters: &serde_json::Map<String, Json>,
+    now: &ZonedDateTime,
+) -> (Vec<(String, Test)>, BTreeMap<String, String>) {
     let mut tests = Vec::new();
     let mut resolved = BTreeMap::new();
     let week = jiff::civil::Weekday::Monday;
@@ -376,7 +379,7 @@ fn find_parameters(tests: &[(String, Test)]) -> Vec<(String, String)> {
 }
 
 /// The user's time now in their time zone (UTC when they have none).
-pub(crate) fn user_now(ctx: &TurnContext<'_>) -> Zoned {
+pub(crate) fn user_now(ctx: &TurnContext<'_>) -> ZonedDateTime {
     let zone = facade()
         .ok()
         .and_then(|facade| {
@@ -391,7 +394,7 @@ pub(crate) fn user_now(ctx: &TurnContext<'_>) -> Zoned {
         .and_then(|user| crate::text_of(&user, "timeZone"))
         .and_then(|zone| jiff::tz::TimeZone::get(&zone).ok())
         .unwrap_or(jiff::tz::TimeZone::UTC);
-    jiff::Timestamp::now().to_zoned(zone)
+    jiff::Timestamp::now().to_zoned_datetime(zone)
 }
 
 fn resolved_line(resolved: &BTreeMap<String, String>) -> Option<String> {
@@ -1142,7 +1145,7 @@ mod tests {
 
     #[test]
     fn where_values_become_find_parameters_with_dates_resolved() {
-        let now: Zoned = "2026-10-21T14:30:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-21T14:30:00[UTC]".parse().unwrap();
         let filters = json!({"statusId": ["Open", "Held"], "username": "john%", "name": "%acme%",
             "thruDate": "end of last month", "fromDate": ">=2026-01-01", "partyId": "!=X", "note": null,
             "entryDate": {"from": "start of this week", "thru": "today"}});
@@ -1178,7 +1181,7 @@ mod tests {
     /// day; the resolved line shows both ends.
     #[test]
     fn a_span_on_a_date_field_is_a_range() {
-        let now: Zoned = "2026-10-21T14:30:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-21T14:30:00[UTC]".parse().unwrap();
         let filters = json!({"fromDate": "last 7 days", "thruDate": "2026-10-20", "statusId": "Open"});
         let (tests, resolved) = tests_of(filters.as_object().unwrap(), &now);
         let parameters = find_parameters(&tests);
@@ -1205,7 +1208,7 @@ mod tests {
     /// field, as `{"from": …}` and `{"thru": …}` do.
     #[test]
     fn a_range_bound_key_bounds_its_field() {
-        let now: Zoned = "2026-10-21T14:30:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-21T14:30:00[UTC]".parse().unwrap();
         let filters = json!({"fromDate_from": "2026-10-14", "fromDate_thru": "2026-10-21",
             "entryDate_from": "2026-10-01 08:00", "initialRequest": "/x/%"});
         let (tests, _) = tests_of(filters.as_object().unwrap(), &now);

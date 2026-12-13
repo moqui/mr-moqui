@@ -43,7 +43,7 @@
 //! On an edge node (`moqui_conf__instance__node_role=front_edge`) the listener takes mail for its local node's accounts and queues it for the
 //! local node instead of storing it ([`queue`], plans/archive/Edge-Node.md §5.4).
 //!
-//! Behind a front node (plans/Edge-Node2.md §4.7, E19) the front's port 25 passes each connection down an edge member's
+//! Behind a front node (plans/archive/Edge-Node2.md §4.7, E19) the front's port 25 passes each connection down an edge member's
 //! front link, a PROXY v2 header naming the client first: the listener serves it in process ([`serve_tunneled`]) and
 //! takes the client from that header, as it came over the member's own authenticated link. A connection to the
 //! listener's own port never has a PROXY header read unless `proxy-protocol` is on.
@@ -1044,7 +1044,7 @@ pub(crate) fn takes_tunnels(factory: &ExecutionContextFactory) -> bool {
     moqui_lib::sync::lock(&factory.extension(|_| SmtpTunnels::default()).0).is_some()
 }
 
-/// Serve `stream`, a connection a front node's SMTP port sent down this node's own front link (plans/Edge-Node2.md
+/// Serve `stream`, a connection a front node's SMTP port sent down this node's own front link (plans/archive/Edge-Node2.md
 /// §4.7), on the running listener: it starts with a PROXY v1 or v2 header naming the client, which is believed because
 /// it came over that link, and its address must be allowed as a direct client's would. `front` is the client the
 /// front named for the tunnel, kept while the header names none. False when no listener runs.
@@ -1134,7 +1134,7 @@ pub(crate) async fn serve<B: Backend>(
 enum Via {
     /// Its own port: a PROXY header is read only with `proxy-protocol` on.
     Listener,
-    /// Down this node's own front link from a front node's SMTP port (plans/Edge-Node2.md §4.7): its PROXY header names
+    /// Down this node's own front link from a front node's SMTP port (plans/archive/Edge-Node2.md §4.7): its PROXY header names
     /// the client.
     FrontLink,
 }

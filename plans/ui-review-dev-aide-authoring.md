@@ -1,5 +1,25 @@
 # MR Moqui — UI review: Dev AIDE artifact authoring
 
+## December 5 follow-up
+
+Dev AIDE → Find artifacts opened the authoring search at both widths. Name, Kind, Component and Find were visible. Searching for UserAccount returned both the framework entity and the Tools screen, distinguished by kind and component at both widths. At 390 px the local navigation strip had 568 px of tabs in 374 px of space. Search was visible first and the remaining authoring destinations continued horizontally.
+
+The December 4 DEVA-08 result remains the evidence for nested input and output parameters in service documentation and execution through Tools. The editor keymap fix is verified in the [Workspace review](ui-review-dev-aide-workspace.md#december-5-follow-up). [Desktop and phone layout review and build details](ui-review-high-level.md)
+
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| DEVA-08 · Nested service parameters | `deb7504e1` | Find a service with nested auto-parameters in Artifacts. Compare the displayed nested names and directions with the service definition. Try a valid nested input on a harmless service and inspect the returned fields. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| DEVA-08 | Passed nested parameter review | Artifact Search found the disposable read#ReviewMap service. Its documentation grouped row.enumId and row.note under In parameters and echo under Out parameters. Through Tools → Service Run, the nested input returned both original values in Echo. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 28.** [DEVA-UI-003 passed its live recheck.](#november-28-finding-recheck)
 
 **Active pass · November 26.** [DEVA-B03](#deva-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
@@ -14,6 +34,12 @@ Contents: [scope](#1-purpose-scope-and-sources) · [method](#2-review-method-and
 [inventory](#3-screen-and-surface-inventory) · [activities](#4-end-to-end-activities) ·
 [verification](#5-existing-checks-and-future-verification) · [record](#6-coverage-findings-and-running-record) ·
 [decisions](#7-decisions).
+
+## December 6 companion check · HEMP design handoffs
+
+At `ac88b896c`, Review Intake opened the screen builder on the generated Gallery subscreen and Preview rendered its content. Add to data model opened the entity modeler for the new site extension of `moqui.basic.Enumeration`. Data Mapping led back to Intake exchange. Trace opened the Artifact Browser on the chosen outline element and recentered on its linked activity. These handoffs used the disposable example site. The full guided-editor, service execution and schema-change matrices retain their earlier statuses. [HEMP design, board and trace receipts](ui-review-dev-aide-hemp.md#hemp-b03--design-boards-and-trace)
+
+**DEVA-UI-004 · P3 · Screen-builder entry from Coverage.** In a second fixture, Coverage → Screen preserved `component=review-hub` in the URL but opened the global `/qapps` tree with Comms, Gallery and System. The visible tree gave no site or outline context. Offer a list of the selected component’s outline implementations here, with a way to open the global builder. **Fixed in `e6de1b44d`:** given a component, Implementation › Screen lists the screens of its Screen Outlines with each outline, state and Design, under the HEMP head; All screens opens the global tree. HempOps renders it once. Live recheck pending. [HEMP Overview handoffs](ui-review-dev-aide-hemp.md#hemp-b05--overview-book-and-change-diagnostics)
 
 ## 1. Purpose, scope and sources
 
@@ -93,7 +119,7 @@ isolated after read/schema comparison; Git/publish handoff waits until intended 
 
 ## 3. Screen and surface inventory
 
-This inventory accounts for **22 XML definitions** assigned to this file; screen containers and helper
+This inventory accounts for **31 XML definitions** assigned to this file; screen containers and helper
 definitions are included. Routes below are Material paths unless labelled otherwise; app routes have Standard
 `/apps` counterparts. A file's physical presence does not prove access or a supported interaction in every mode.
 Each row maps to §4; helper inspection does not replace its parent workflow. Counts describe definitions, not user
@@ -101,14 +127,19 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 ### dev-aide: `DevAide`
 
+The menu is the HEMP process ([Dev-HEMP §4](Dev-HEMP.md#4-the-menu-by-process)); the Overview is in
+[ui-review-dev-aide-workspace.md](ui-review-dev-aide-workspace.md) with the other landing and tool screens.
+
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Artifacts` | [Artifacts.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts.xml) | Default: `Search`. | DEVA-01, DEVA-02, DEVA-03 |
-| `/qapps/dev/Data` | [Data.xml](../runtime/components/dev/dev-aide/screen/DevAide/Data.xml) | Context: `filter`, `type`, `component`. | DEVA-07 |
-| `/qapps/dev/Eca` | [Eca.xml](../runtime/components/dev/dev-aide/screen/DevAide/Eca.xml) | Context: `kind`, `component`, `target`, `when`. | DEVA-09 |
-| `/qapps/dev/Entities` | [Entities.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities.xml) | Default: `List`. | DEVA-04 |
-| `/qapps/dev/Screens` | [Screens.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens.xml) | Default: `Tree`. | DEVA-11 |
-| `/qapps/dev/Services` | [Services.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services.xml) | Default: `List`. | DEVA-08 |
+| `/qapps/dev/Artifacts` | [Artifacts.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts.xml) | Default: `Search`. | DEVA-01, DEVA-02 |
+| `/qapps/dev/Boards` | [Boards.xml](../runtime/components/dev/dev-aide/screen/DevAide/Boards.xml) | What a board is and its kinds; read only. | None yet |
+| `/qapps/dev/ExistingSystem` | [ExistingSystem.xml](../runtime/components/dev/dev-aide/screen/DevAide/ExistingSystem.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/Implementation` | [Implementation.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation.xml) | Default: `Summary`. | DEVA-03, DEVA-08, DEVA-09, DEVA-11 |
+| `/qapps/dev/Requirements` | [Requirements.xml](../runtime/components/dev/dev-aide/screen/DevAide/Requirements.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/Review` | [Review.xml](../runtime/components/dev/dev-aide/screen/DevAide/Review.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+| `/qapps/dev/TechnicalDesign` | [TechnicalDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign.xml) | Default: `Summary`. | DEVA-04, DEVA-07 |
+| `/qapps/dev/UiDesign` | [UiDesign.xml](../runtime/components/dev/dev-aide/screen/DevAide/UiDesign.xml) | Default: `Summary` (the phase's page); `Outlines` (Screen Outlines, Create screen, Finish, attached images), `Flow` (Screen Flow Diagram). | None yet |
 
 ### dev-aide: `DevAide/Artifacts`
 
@@ -116,35 +147,52 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | --- | --- | --- | --- |
 | `/qapps/dev/Artifacts/Browse` | [Browse.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Browse.xml) | Companions: [Browse.qvue](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Browse.qvue). Authored text: `qvue`, `tui`. Context: `artifactId`, `text`. Declared modes: `qvue,tui`. | DEVA-02 |
 | `/qapps/dev/Artifacts/BrowseTui` | [BrowseTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/BrowseTui.xml) | Authored text: `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifactId`, `text`. | DEVA-02 |
-| `/qapps/dev/Artifacts/Customizations` | [Customizations.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Customizations.xml) | Inspect the route and its visible controls through the activity. | DEVA-03 |
 | `/qapps/dev/Artifacts/Doc` | [Doc.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Doc.xml) | Context: `artifactId`, `includeSource`. | DEVA-02 |
 | `/qapps/dev/Artifacts/DocExport` | [DocExport.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/DocExport.xml) | Inspect the route and its visible controls through the activity. | DEVA-02 |
 | `/qapps/dev/Artifacts/Refs` | [Refs.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Refs.xml) | Context: `artifactId`. | DEVA-01 |
 | `/qapps/dev/Artifacts/Search` | [Search.xml](../runtime/components/dev/dev-aide/screen/DevAide/Artifacts/Search.xml) | Context: `text`, `kind`, `component`. | DEVA-01 |
 
-### dev-aide: `DevAide/Entities`
+### dev-aide: `DevAide/Implementation`
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Entities/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. Declared modes: `qvue,tui`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
-| `/qapps/dev/Entities/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
-| `/qapps/dev/Entities/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Entities/List.xml) | Context: `filter`, `component`, `kind`. | DEVA-04 |
+| `/qapps/dev/Implementation/Customizations` | [Customizations.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Customizations.xml) | Inspect the route and its visible controls through the activity. | DEVA-03 |
+| `/qapps/dev/Implementation/Rules` | [Rules.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Rules.xml) | Context: `kind`, `component`, `target`, `when`. | DEVA-09 |
+| `/qapps/dev/Implementation/Screens` | [Screens.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens.xml) | Default: `Tree`. | DEVA-11 |
+| `/qapps/dev/Implementation/Services` | [Services.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services.xml) | Default: `List`. | DEVA-08 |
+| `/qapps/dev/Implementation/Summary` | [Summary.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Summary.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
 
-### dev-aide: `DevAide/Screens`
-
-| Route / surface | XML source | Default / variants / boundary | Activities |
-| --- | --- | --- | --- |
-| `/qapps/dev/Screens/Design` | [Design.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/Design.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. Declared modes: `qvue,tui`. | DEVA-12, DEVA-13 |
-| `/qapps/dev/Screens/DesignTui` | [DesignTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/DesignTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. | DEVA-12, DEVA-13 |
-| `/qapps/dev/Screens/Tree` | [Tree.xml](../runtime/components/dev/dev-aide/screen/DevAide/Screens/Tree.xml) | Authored text: `qvt`, `tui`. Context: `location`, `path`, `parentRootId`, `parentPath`. | DEVA-11 |
-
-### dev-aide: `DevAide/Services`
+### dev-aide: `DevAide/Implementation/Screens`
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Services/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. Declared modes: `qvue,tui`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
-| `/qapps/dev/Services/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
-| `/qapps/dev/Services/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Services/List.xml) | Context: `filter`, `component`. | DEVA-08 |
+| `/qapps/dev/Implementation/Screens/Design` | [Design.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/Design.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. Declared modes: `qvue,tui`. | DEVA-12, DEVA-13 |
+| `/qapps/dev/Implementation/Screens/DesignTui` | [DesignTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/DesignTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `rootId`, `path`, `page`, `node`, `tab`, `previewQuery`. | DEVA-12, DEVA-13 |
+| `/qapps/dev/Implementation/Screens/Tree` | [Tree.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Screens/Tree.xml) | Authored text: `qvt`, `tui`. Context: `location`, `path`, `parentRootId`, `parentPath`. | DEVA-11 |
+
+### dev-aide: `DevAide/Implementation/Services`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/Implementation/Services/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. Declared modes: `qvue,tui`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
+| `/qapps/dev/Implementation/Services/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`. | DEVA-08, DEVA-09, DEVA-10, DEVA-13 |
+| `/qapps/dev/Implementation/Services/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/Implementation/Services/List.xml) | Context: `filter`, `component`. | DEVA-08 |
+
+### dev-aide: `DevAide/TechnicalDesign`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/TechnicalDesign/DataModel` | [DataModel.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml) | Default: `List`. | DEVA-04 |
+| `/qapps/dev/TechnicalDesign/InitialData` | [InitialData.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/InitialData.xml) | Context: `filter`, `type`, `component`. | DEVA-07 |
+| `/qapps/dev/TechnicalDesign/Summary` | [Summary.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/Summary.xml) | The phase's page (template/HempParts.xml): the activity, who, the artifacts and About; read only. | None yet |
+
+### dev-aide: `DevAide/TechnicalDesign/DataModel`
+
+| Route / surface | XML source | Default / variants / boundary | Activities |
+| --- | --- | --- | --- |
+| `/qapps/dev/TechnicalDesign/DataModel/Edit` | [Edit.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/Edit.xml) | Authored text: `qvue`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. Declared modes: `qvue,tui`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
+| `/qapps/dev/TechnicalDesign/DataModel/EditTui` | [EditTui.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/EditTui.xml) | Authored text: `html,qvt`, `tui`. Hidden/helper entry; enter through its parent action and inspect direct access. Context: `artifact`, `tab`, `confirmRemove`. | DEVA-04, DEVA-05, DEVA-06, DEVA-07, DEVA-13 |
+| `/qapps/dev/TechnicalDesign/DataModel/List` | [List.xml](../runtime/components/dev/dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml) | Context: `filter`, `component`, `kind`. | DEVA-04 |
 
 ### Embedded surfaces, dialogs, outputs and reconciliation
 
@@ -517,7 +565,7 @@ John Doe used a private embedded PostgreSQL database with WalkEntry, WalkKind, t
 | DEVA-03 | partial | Guided XML added extraNote in a standalone extend-entity file. Save bytes matched and the upstream SHA stayed identical. Restart exposed Extra Note beside E1 in both consumer sessions. | Create a broken reference in a separate fixture overlay and verify Customizations diagnostics and repair. | [extension-docs.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/extension-docs.json) · [reload.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/reload.json) |
 | DEVA-04 | partial | The extend-entity file was reopened from disk. Dev AIDE's field location and the scoped Tools reader showed the added field and preserved entry. | Use a distinct configured site component to check site/upstream provenance labels and localized dialog edits. | [extension-docs.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/extension-docs.json) · [reload.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/reload.json) |
 | DEVA-05 | partial | The joined model returned E1, Seed entry, Review kind. The database index catalog showed the unique index; SQL independently read the same join and the exported graph named the relationship. | Create/edit/remove the relationship entirely in the guided editor. Try a duplicate alias/index and verify recovery before saving. | [author.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/author.json) · [extension-docs.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/extension-docs.json) |
-| DEVA-06 | failed November 27 | On the private embedded PostgreSQL table, the wrong typed table name retained urb_retired. The matching name executed the shown DROP COLUMN. A retry refused. Copy and Recreate ran their shown SQL; the original fixture row was restored. Selecting label in Change a column’s type displayed “no SQL type for text-short on postgres”. | DEVA-UI-003 fixed 2026-11-27; passed the [November 28 recheck](#november-28-finding-recheck). The recheck covered the planned SQL, resulting type and original row. | [type-ui.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/type-ui.json) · [table-rebuild.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/table-rebuild.json) · [author.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/author.json) · [rules.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/rules.txt) |
+| DEVA-06 | partial (failed November 27; DEVA-UI-003 passed November 28) | On the private embedded PostgreSQL table, the wrong typed table name retained urb_retired. The matching name executed the shown DROP COLUMN. A retry refused. Copy and Recreate ran their shown SQL; the original fixture row was restored. Selecting label in Change a column’s type displayed “no SQL type for text-short on postgres”. | DEVA-UI-003 fixed 2026-11-27; passed the [November 28 recheck](#november-28-finding-recheck). The recheck covered the planned SQL, resulting type and original row. | [type-ui.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/type-ui.json) · [table-rebuild.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/table-rebuild.json) · [author.json](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/author.json) · [rules.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/rules.txt) |
 | DEVA-07 | partial | DataLoad checked three-way decisions, stale hash refusal, selected loads and omitted rows. The original Seed data fix stays closed. | Retry a guided load with a rejected row visible in the editor and compare the unaffected saved rows. | [rules.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/rules.txt) |
 | DEVA-08 | partial | ServiceWriter and the service composer verified unsaved Try, trace and input edits. | Change a nested input/output contract in a disposable site and call valid and invalid requests through its consuming screen. | [rules.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/rules.txt) · [editor-vectors.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/editor-vectors.txt) |
 | DEVA-09 | partial | GuidedOps exercised SECA authoring. Prior saved rule fixture reached its trigger and reported the executed source line. | Trigger the authored ECA from the ordinary consumer and independently count its single stored side effect. | [rules.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/rules.txt) · [editor-vectors.txt](https://github.com/moqui/mr-moqui-info/blob/master/ui-review/2026-11-27-pass-2320/B/editor-vectors.txt) |

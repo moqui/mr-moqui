@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="lengthText"><default-field title="Length"><display/></default-field></field>
             <field name="byText"><default-field title="Recorded by"><display/></default-field></field>
             <field name="actions"><default-field title="">
-                <link url="delete" text="Delete" icon="sym_o_delete" condition="canDelete" confirmation="Delete this recording and its files?">
+                <link url="delete" text="Delete" icon="sym_o_delete" condition="canDelete" confirmation="Delete this recording and its files? An export still being made is cancelled; files already exported stay in their owners' Files.">
                     <parameter name="callRecordingId"/><parameter name="callSessionId"/></link>
             </default-field></field>
         </form-list>

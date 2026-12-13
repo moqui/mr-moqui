@@ -83,9 +83,9 @@ impl SideSpend {
 const SCHEMA_REPAIR: &str = "You fix the arguments of a tool call so that they fit the tool's JSON schema. Keep the values \
 the call meant, convert them to the schema's types, and leave out what has no place in it. Answer with only the arguments \
 as one JSON object.";
-/// The tool calls of a run on a model that sets no `max-tool-calls` (plan 7.9): small and standard prompt variants.
+/// The tool calls of a run on a small model that sets no `max-tool-calls` (plan 7.9). A standard model's follow the run's
+/// step cap ([`Budget::turn_tool_calls`]).
 pub(crate) const SMALL_TOOL_CALLS: u32 = 12;
-pub(crate) const STANDARD_TOOL_CALLS: u32 = 30;
 /// Independent reads run at most this many at a time, fewer when the connection pool has less room
 /// ([`super::Engine::parallel_reads`]).
 pub(crate) const PARALLEL_READS: usize = 4;
@@ -313,6 +313,88 @@ fn resolve_target(
         }),
         None => bound,
     }
+}
+
+/// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
+/// and nothing came back of it (no text, no call, no output): [`crate::registry::Registry::unreachable_fallback`]. None
+/// for any other reply, so an answer of the model, an error status or a stream cut after it began is never sent twice.
+pub(crate) fn unreachable_fallback(
+    registry: &crate::registry::Registry,
+    target: &Target,
+    reply: &provider::Reply,
+    local_only: bool,
+) -> Option<Target> {
+    let unreachable = reply.finish.error().is_some_and(provider::ProviderError::unreachable);
+    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
+    (unreachable && nothing)
+        .then(|| registry.unreachable_fallback(target, local_only))
+        .flatten()
+}
+
+/// How long a run keeps to the fallback of an endpoint it found down.
+const DOWN_KEEP: Duration = Duration::from_secs(3600);
+
+/// The endpoints runs found down (plans/archive/Chat-Mesh.md §4.5), by run: for the rest of the run a step whose model is on one
+/// of them goes to its fallback at once (following a fallback found down too), so it waits out no connect timeout again,
+/// and its window is the fallback model's. Each endpoint a run found down is kept, so a later failure of the fallback
+/// does not send the run back to the first. Kept in memory for [`DOWN_KEEP`]; a run taken up on another node tries the
+/// endpoints again.
+#[derive(Default)]
+pub(crate) struct DownEndpoints {
+    runs: std::sync::Mutex<HashMap<String, RunDown>>,
+}
+
+/// What one run found down: when it last did, and each endpoint with the fallback it went to.
+struct RunDown {
+    at: Instant,
+    found: Vec<(String, Target)>,
+}
+
+impl DownEndpoints {
+    /// `run_id` found `down` (an endpoint id) unreachable and went to `fallback`; what it found before stays.
+    pub(crate) fn remember(&self, run_id: &str, down: &str, fallback: &Target) {
+        let mut runs = moqui_lib::sync::lock(&self.runs);
+        runs.retain(|_, run| run.at.elapsed() < DOWN_KEEP);
+        let run = runs.entry(run_id.to_string()).or_insert_with(|| RunDown {
+            at: Instant::now(),
+            found: Vec::new(),
+        });
+        run.at = Instant::now();
+        if let Some(kept) = run.found.iter_mut().find(|(endpoint, _)| endpoint == down) {
+            kept.1 = fallback.clone();
+        } else {
+            run.found.push((down.to_string(), fallback.clone()));
+        }
+    }
+
+    /// Where `run_id` goes for `target`: the fallback of its endpoint when the run found that down, and on along the
+    /// fallbacks found down; None when `target`'s endpoint is not one of them.
+    pub(crate) fn recall(&self, run_id: &str, target: &Target) -> Option<Target> {
+        let runs = moqui_lib::sync::lock(&self.runs);
+        let RunDown { at, found } = runs.get(run_id)?;
+        if at.elapsed() >= DOWN_KEEP {
+            return None;
+        }
+        let next = |endpoint: &str| {
+            found
+                .iter()
+                .find(|(down, _)| down == endpoint)
+                .map(|(_, fallback)| fallback)
+        };
+        let mut current = next(&target.endpoint.id)?;
+        // at most once round every endpoint found down, so a loop of fallbacks ends
+        for _ in 0..found.len() {
+            match next(&current.endpoint.id) {
+                Some(further) if further.endpoint.id != target.endpoint.id => current = further,
+                _ => break,
+            }
+        }
+        Some(current.clone())
+    }
+}
+
+fn down_endpoints(factory: &ExecutionContextFactory) -> Arc<DownEndpoints> {
+    factory.extension(|_| DownEndpoints::default())
 }
 
 /// Input for a run not taken yet.
@@ -888,8 +970,12 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     // what the user turned off for agents narrows every check of a drawer or terminal run; the others keep the user's
     // full authority (plans: assist agent security granularity, phase 2)
     let withheld = narrow::for_run(&run)?;
+    // a run a line over a mesh started runs marked, so its tools are refused what the command line is
+    // (plans/archive/Chat-Mesh.md §4.6)
+    let mesh_session = quietly(|| moqui_core::service::mesh_admin::run_mark(&facade, run_id));
     ExecutionContext::with_current(|ec| {
         ec.set_agent_origin(Some(AgentOrigin {
+            mesh_session,
             floor_scope: run.narrow_scope.clone(),
             agent_id: run.agent_id.clone(),
             run_id: Some(run_id.to_string()),
@@ -940,10 +1026,19 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let screen = (run.caps.has(caps::SCREEN) && crate::screen::installed())
         .then(|| ScreenHandle::new(&run.conversation_id).sized(target.model.behavior.screen_size));
+    // a model's own max-tool-calls, else a small model's 12, is a cap the model is told to answer within; a standard
+    // model's calls follow the run's step cap, at which an interactive run asks the user to go on as at its steps
+    let follows_steps = target.model.behavior.max_tool_calls.is_none()
+        && variant == crate::conf::PromptVariant::Standard
+        && budget.caps.max_tool_calls.is_none();
     let model_tool_calls = target.model.behavior.max_tool_calls.unwrap_or(match variant {
         crate::conf::PromptVariant::Small => SMALL_TOOL_CALLS,
-        crate::conf::PromptVariant::Standard => STANDARD_TOOL_CALLS,
+        crate::conf::PromptVariant::Standard => budget.caps.max_steps.unwrap_or(u32::MAX),
     });
+    let mut budget = budget;
+    if follows_steps && run.caps.interactive() {
+        budget.turn_tool_calls = budget.caps.max_steps;
+    }
     let mut turn = Turn {
         screen,
         factory: Arc::clone(factory),
@@ -1252,7 +1347,13 @@ impl Turn {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
-        let text = format!("This run reached its limit of {}. Continue?", exhausted.as_str());
+        // steps, and a standard model's tool calls that follow them, are the user's turns
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        let text = match self.budget.caps.max_steps {
+            Some(max) if turns => format!("This run reached its limit of {max} turns. Continue?"),
+            _ => format!("This run reached its limit of {}. Continue?", exhausted.as_str()),
+        };
         let holder = self.sink.holder().clone();
         let question_id = quietly(|| {
             in_tx(&facade, || {
@@ -1398,6 +1499,7 @@ impl Turn {
                         .unwrap_or_else(|| "the user".to_string()),
                     language_name: prompt::language_name(fact("locale").as_deref()),
                     room_name: crate::chat::room_name(facade, &conversation_id).unwrap_or_default(),
+                    agent_name: crate::name::assistant_name(&self.agent.agent_id, &self.run.user_id, self.run.surface),
                     ..PromptVars::default()
                 };
                 let constitution = self
@@ -1405,7 +1507,11 @@ impl Turn {
                     .constitution
                     .as_ref()
                     .and_then(|picked| {
-                        crate::constitution::snapshot::section(facade, picked, &self.agent.constitution_domains)
+                        // the conversation's domains, set at its start (its agent's and its screen's, AS31)
+                        let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
+                            .unwrap_or_else(|| self.agent.constitution_domains.clone());
+                        let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
                     })
                     .unwrap_or_default();
                 let instructions = self
@@ -1534,15 +1640,19 @@ impl Turn {
     fn call_model(&mut self, target: &Target, started: Instant) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
+        // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
+        let remembered = down_endpoints(&self.factory).recall(&run_id, target);
+        let target = remembered.as_ref().unwrap_or(target);
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
         }
         let json_tools = frozen.json_tools;
-        let window = Window::for_model(
+        let window = Window::for_agent(
             &target.model,
             None,
             target.reasoning != crate::conf::ReasoningLevel::None,
+            self.agent.min_context_window,
         );
         let holder = self.sink.holder().clone();
         let compactor = Compactor {
@@ -1677,6 +1787,39 @@ impl Turn {
         let first_request = request.clone();
         let mut reply = provider::call(target, &first_request, &mut options);
         drop(options);
+        // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
+        // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
+        let fallback = unreachable_fallback(&llm.registry(&facade), target, &reply, self.agent.local_only);
+        if let Some(fallback) = &fallback {
+            tracing::warn!(
+                "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
+                target.model.id,
+                reply.finish.error().map(ToString::to_string).unwrap_or_default(),
+                fallback.model.id
+            );
+            let again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            let mut options = CallOptions::new(CallSource::Agent);
+            options.user_id = Some(self.run.user_id.clone());
+            options.run_id = Some(run_id.clone());
+            options.step_seq = Some(step_seq);
+            options.cancel = self.local.cancel.clone();
+            options.deadline = deadline;
+            options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+            options.quota = Some("agent");
+            options.recorder = Some(Recorder {
+                llm: &llm,
+                facade: &facade,
+            });
+            options.sink = Some(&mut on_signal);
+            reply = provider::call(fallback, &again, &mut options);
+        }
+        if let Some(fallback) = &fallback {
+            down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
+        }
+        let target = fallback.as_ref().unwrap_or(target);
+        if let Some(fallback) = &fallback {
+            self.note_fallback(fallback);
+        }
         if let Some(outcome) = overflowed.take() {
             compactions.push(outcome);
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -1758,25 +1901,41 @@ impl Turn {
             );
             metadata.insert("promptChars".to_string(), json!(sent_chars));
         }
-        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         // links no tool returned are made plain in every assistant text before it is stored, a step's that also calls
         // a tool included, so a conversation read again (a reload, another tab) shows none live (plan 7.7, SEC-AI-92)
         let mut invented = Vec::new();
-        if tools::format::may_link(&reply.text) {
+        let links = tools::format::may_link(&reply.text);
+        let records = reply.text.contains("[[record:");
+        if links || records {
             let seen = quietly(|| seen_references(&facade, &self.run.conversation_id)).unwrap_or_else(|error| {
                 tracing::error!("the references of agent run {run_id} could not be read: {error}");
                 tools::format::Seen::default()
             });
-            let checked = tools::format::check_answer(&reply.text, &seen);
-            if !checked.invented.is_empty() {
-                reply.text = tools::format::stored_text(&checked);
-                self.sink.emit(
-                    "answer.references",
-                    json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
-                );
-                invented = checked.invented;
+            if links {
+                let checked = tools::format::check_answer(&reply.text, &seen);
+                if !checked.invented.is_empty() {
+                    reply.text = tools::format::stored_text(&checked);
+                    self.sink.emit(
+                        "answer.references",
+                        json!({"messageId": message_id, "invented": checked.invented, "text": reply.text}),
+                    );
+                    invented = checked.invented;
+                }
+            }
+            // the record chips of the records a tool showed with their path; any other reference stays its label
+            // (plans/archive/LLM-A2A-Assist2.md AS16)
+            let chips = if records {
+                tools::format::record_chips(&reply.text, &seen)
+            } else {
+                serde_json::Map::new()
+            };
+            if !chips.is_empty() {
+                self.sink
+                    .emit("answer.chips", json!({"messageId": message_id, "chips": chips}));
+                metadata.insert("chips".to_string(), Json::Object(chips));
             }
         }
+        let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
         let calls = quietly(|| self.store_reply(target, &reply, &mut message, metadata.as_ref()))?;
         self.budget.steps += 1;
         self.budget.tokens += reply.usage.input + reply.usage.output;
@@ -1879,6 +2038,29 @@ impl Turn {
                 super::engine(&self.factory).forget_if(&run_id, &self.local);
                 ended
             }
+        }
+    }
+
+    /// A call of this step went to `fallback` because its model could not be reached: the run says so
+    /// (`AgentRun.fellBackFromModelId`, the event `model.fallback`). A row that cannot be written is logged.
+    fn note_fallback(&mut self, fallback: &Target) {
+        let from = fallback.fell_back_from.clone().unwrap_or_default();
+        self.sink.emit(
+            "model.fallback",
+            json!({"stepSeq": self.run_ref.step_seq, "from": from, "to": fallback.model.id}),
+        );
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let holder = self.sink.holder().clone();
+        let noted = quietly(|| {
+            in_tx(&facade, || {
+                let mut row = held(&facade, &run_id, &holder, Hold::LeaseOrNone)?;
+                row.set("fellBackFromModelId", Value::string(&from));
+                row.update(&facade)
+            })
+        });
+        if let Err(error) = noted {
+            tracing::error!("agent run {run_id}: its fallback from model {from} was not recorded: {error}");
         }
     }
 
@@ -2390,7 +2572,19 @@ impl Turn {
         if self.budget.caps.max_tool_calls.is_some_and(|max| calls_so_far >= max) {
             return Err("This run has used all of its tool calls.".to_string());
         }
-        // the model's own budget a turn (plan 7.9: 12 for a small model, 30 for a large one)
+        // past the run's turns an interactive run asks the user before its next step; this call waits for that
+        if self.budget.turn_tool_calls.is_some_and(|max| calls_so_far >= max) {
+            return Err(tools::format::ToolError::new(
+                "budget",
+                format!(
+                    "This call is past the run's limit of {} turns. The user is asked whether to go on; when they do, \
+                     call it again.",
+                    self.budget.turn_tool_calls.unwrap_or_default()
+                ),
+            )
+            .to_text());
+        }
+        // the model's own budget a run (plan 7.9: 12 for a small model; a standard one's follow the step cap)
         if calls_so_far >= self.model_tool_calls {
             return Err(tools::format::ToolError::new(
                 "budget",
@@ -2655,6 +2849,8 @@ impl Turn {
         }
         let this = &*self;
         let can_ask = this.run.caps.has(caps::APPROVAL_INLINE) || this.run.caps.has(caps::APPROVAL_LINK);
+        // the step's mark of a run over a mesh, kept in each tool call's own context
+        let mesh_session = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
         let results: Vec<(ToolOutcome, EventSink, Budget)> = std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .iter()
@@ -2662,12 +2858,14 @@ impl Turn {
                     let mut sink = this.sink.detached();
                     let mut budget = this.budget.clone();
                     let args = args.clone();
+                    let mesh_session = mesh_session.clone();
                     scope.spawn(framework_thread(move || {
                         let context = this.factory.new_context();
                         let _entered = context.enter();
                         let outcome = match login(&this.user) {
                             Ok(()) => {
                                 context.set_agent_origin(Some(AgentOrigin {
+                                    mesh_session: mesh_session.clone(),
                                     floor_scope: this.run.narrow_scope.clone(),
                                     agent_id: this.agent.agent_id.clone(),
                                     run_id: Some(this.run_ref.run_id.clone()),

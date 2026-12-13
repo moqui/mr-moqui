@@ -101,18 +101,30 @@ feature("a merge request waits for its review and check, then merges", {
         git("create#GitCommitStatus", { repositoryId: REPO, commitId: head, state: "success", context: "ci/build",
             target_url: "https://ci.example.com/run/1" })
         const detail = review("get#MergeRequest", { mergeRequestId })
-        const merged = review("merge#MergeRequest", { mergeRequestId })
+        // the merge reads main's head now, the status is on the head the merge request kept: if this fails again (about
+        // 1 run in 10 in a full run of Oct 25, 2026), these say whether main moved or the status was not seen
+        const moved = git("get#GitCompare", { repositoryId: REPO, base: head, head: "main" })
+        let merged = {}
+        let mergeError = ""
+        try {
+            merged = review("merge#MergeRequest", { mergeRequestId })
+        } catch (err) {
+            mergeError = String(err && err.message ? err.message : err)
+        }
         const row = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one()
         const after = git("get#GitCompare", { repositoryId: REPO, base: "release", head: "main" })
-        return { created, waitingApproval, direct, waiting, waitingCheck, detail, merged, row, after }
+        return { created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }
     },
-    then({ created, waitingApproval, direct, waiting, waitingCheck, detail, merged, row, after }) {
+    then({ created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }) {
         created.mergeRequestNum == 1
         waitingApproval.includes("0 of 1 approvals")
         direct.includes("protected branch")
         waiting.length == 1
         waitingCheck.includes("checks not passed: ci/build")
         detail.canMerge == true
+        moved.aheadBy == 0
+        moved.behindBy == 0
+        mergeError == ""
         merged.commitId.length == 40
         row.statusId == "GmrMerged"
         row.mergeCommitId == merged.commitId

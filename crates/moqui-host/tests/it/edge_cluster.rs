@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A local node linked to every member of an edge cluster (plans/Edge-Node2.md §4.6, E18 part A). The edge cluster is
+//! A local node linked to every member of an edge cluster (plans/archive/Edge-Node2.md §4.6, E18 part A). The edge cluster is
 //! two servers on one database in the test's own process: the first a gate, the second `common::start_member` on its
 //! database, each with its own HTTPS port and `edge@link-url` and the one shared `edge@link-key`. The local node is a
 //! gate on a database of its own, started first (`instance@node-role` is a process property it must not read), linked by a

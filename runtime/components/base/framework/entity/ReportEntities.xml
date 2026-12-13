@@ -45,8 +45,10 @@
         <field name="fieldsChangedDate" type="date-time"/>
         <!-- the fields and conditions of its document this dataset added (fieldSeqId, conditionSeqId, comma separated): the
             only ones its steward changes or removes (crates/moqui-report/src/business.rs, SEC-TLS-92) -->
-        <field name="fieldSeqIds" type="text-medium"/>
-        <field name="conditionSeqIds" type="text-medium"/>
+        <!-- text-long: these lists decide what a steward may change and once stopped at 255 characters
+            (plans/Data-Model-Review.md, fault S4) -->
+        <field name="fieldSeqIds" type="text-long"/>
+        <field name="conditionSeqIds" type="text-long"/>
         <field name="versionNumber" type="number-integer"/>
     </entity>
     <!-- A definition folder (body.folder) kept in a directory of a git repository, one JSON file per definition: a save
@@ -125,8 +127,9 @@
         <description>One recipient's outcome in an occurrence, unique by occurrence, recipient and channel: pending,
             sending (claimed by an attempt), sent, skipped, failed or uncertain, with a safe reason code (scope-differs,
             inactive, no-address, over-cap, removed-audience, schedule-changed, delivery-blocked, transport-failure,
-            uncertain) and the attempt's identity. scopeHash is the scope fingerprint the delivery was sent under, which
-            get#RecipientReport compares with the recipient's own before it renders for them.</description>
+            source-failure, not-sent, uncertain) and the attempt's identity. scopeHash is the scope fingerprint the
+            delivery was sent under, which get#RecipientReport compares with the recipient's own before it renders for
+            them.</description>
         <field name="deliveryId" type="id" is-pk="true"/>
         <field name="occurrenceId" type="id"/>
         <field name="userId" type="id"/>
@@ -172,6 +175,10 @@
         <field name="definitionId" type="id-long" is-pk="true"/><field name="contactId" type="id-long" is-pk="true"/><field name="groupId" type="id-long" is-pk="true"/>
         <field name="firstPending" type="date-time"/><field name="lastSent" type="date-time"/>
         <field name="stateHash" type="id-long"/><field name="lastSentHash" type="id-long"/><field name="payloadJson" type="text-very-long"/>
+        <!-- The send under way (crates/moqui-report/src/alert.rs notify): when it was claimed on the wall clock,
+            committed before the send and cleared after it. A claim older than the send bound was left by an evaluator
+            that stopped mid-send, and the group is sent again. -->
+        <field name="sendingSince" type="date-time"/>
         <relationship type="one" related="moqui.report.Definition"/>
     </entity>
     <entity entity-name="AlertRecipientDelivery" package="moqui.report" use="transactional" cache="never">

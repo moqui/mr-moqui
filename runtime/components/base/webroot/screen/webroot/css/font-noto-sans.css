@@ -1,0 +1,8 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* Noto Sans (OFL): the NOTO_SANS ScreenFontOption's style sheet, linked only while a user or a scheme uses it (the KDE style theme's
+   text). The faces are the map labels' (libs/mapfonts/noto-sans, every subset, each loaded only for the characters a page shows). */
+@import url(../libs/mapfonts/noto-sans/400.css);
+@import url(../libs/mapfonts/noto-sans/400-italic.css);
+@import url(../libs/mapfonts/noto-sans/500.css);
+@import url(../libs/mapfonts/noto-sans/700.css);

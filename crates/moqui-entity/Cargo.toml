@@ -22,19 +22,19 @@ cbc = { workspace = true }
 csv = { workspace = true }
 des = { workspace = true }
 getrandom = { workspace = true }
-# the blind index of a field found by value (plans/Sealed-Secrets.md §3.2)
+# the blind index of a field found by value (plans/archive/Sealed-Secrets.md §3.2)
 hmac = { workspace = true }
 indexmap = { workspace = true }
 inventory = { workspace = true }
 jiff = { workspace = true }
 md-5 = { workspace = true }
-# The v2 field format's AEAD, HKDF and zeroized keys (plans/Sealed-Secrets.md §3.2).
+# The v2 field format's AEAD, HKDF and zeroized keys (plans/archive/Sealed-Secrets.md §3.2).
 moqui-vault = { workspace = true, features = ["std"] }
 pbkdf2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-# The crypt pass cleared when its config drops (plans/Sealed-Secrets.md §3.5).
+# The crypt pass cleared when its config drops (plans/archive/Sealed-Secrets.md §3.5).
 zeroize = { workspace = true }
 similar = { workspace = true }
 tracing = { workspace = true }

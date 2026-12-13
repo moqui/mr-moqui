@@ -82,3 +82,49 @@ fn a_wait_ends_at_its_timeout_or_the_shutdown() {
     assert!(started.elapsed() < Duration::from_secs(1));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_entered_local_addresses_are_kept_and_shown_with_the_announced_and_whether_there_is_a_pin() {
+    let (client, dir) = client("local");
+    assert_eq!(
+        client.set_local_addresses("acct", &["10.1.0.1".to_string()]),
+        Err("The account is not on this device".to_string())
+    );
+    assert!(client.local_addresses("acct").is_none());
+    moqui_lib::sync::lock(client.accounts()).put(Account {
+        id: "acct".to_string(),
+        server: "https://moqui.example.com".to_string(),
+        username: "john.doe".to_string(),
+        server_local: vec!["192.168.1.5:8443".to_string()],
+        ..Default::default()
+    });
+    client
+        .set_local_addresses(
+            "acct",
+            &[" 10.1.0.1 ".to_string(), String::new(), "10.1.0.1".to_string()],
+        )
+        .unwrap();
+    let shown = client.local_addresses("acct").unwrap();
+    assert_eq!(shown["entered"], serde_json::json!(["10.1.0.1"]));
+    assert_eq!(shown["announced"], serde_json::json!(["192.168.1.5:8443"]));
+    assert_eq!(shown["remembered"], serde_json::json!([]));
+    // no pin learned over the public name yet: the addresses are kept but not used
+    assert_eq!(shown["pinned"], serde_json::json!(false));
+    // signed in again, the pin learned: what was entered is kept
+    moqui_lib::sync::lock(client.accounts()).put(Account {
+        id: "acct".to_string(),
+        server: "https://moqui.example.com".to_string(),
+        username: "john.doe".to_string(),
+        pins: vec![moqui_lib::tls_pin::hex(&[3; 32])],
+        ..Default::default()
+    });
+    assert_eq!(
+        client.local_addresses("acct").unwrap()["entered"],
+        serde_json::json!(["10.1.0.1"])
+    );
+    assert_eq!(
+        client.local_addresses("acct").unwrap()["pinned"],
+        serde_json::json!(true)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

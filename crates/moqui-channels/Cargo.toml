@@ -6,11 +6,23 @@
 
 [package]
 name = "moqui-channels"
-description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, and GroupMe."
+description = "Business messaging channels: the SMS adapters, one for each provider, business RCS on them, GroupMe, iMessage and mesh radios."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = ["mesh"]
+# Mesh radios (plans/archive/Chat-Mesh.md §4.2, §4.3; docs/interfaces/Chat-Mesh.md): the MeshCore adapter (src/mesh) on
+# moqui-mesh's serial and TCP links. moqui-host's channels feature turns it on.
+mesh = ["dep:moqui-mesh", "dep:moqui-helper"]
+# The iMessage adapter, bluebubbles (src/bluebubbles, plans/archive/Comms-Messaging2.md §5, docs/interfaces/iMessage.md): BlueBubbles
+# Server on the user's Mac, on this crate's own HTTP client; no crate of its own. moqui-host's imessage feature turns it on
+# (in Maximal only, until it is checked with a Mac).
+imessage = []
+# The sms-jmp-client adapter (plans/archive/JMP-Chat.md J6). moqui-host's channels feature turns it on.
+jmp-client = ["dep:moqui-xmpp", "dep:tokio", "dep:rustls", "dep:webpki-roots", "dep:hickory-resolver"]
 
 [dependencies]
 moqui-core = { workspace = true, features = ["http"] }
@@ -19,6 +31,18 @@ moqui-lib = { workspace = true, features = ["http"] }
 aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 jiff = { workspace = true }
+# The mesh feature's radios: the MeshCore codec and its serial (MPL-2.0 serialport, a deny.toml exception) and TCP links,
+# and a radio driven by a helper process (helper: moqui-gpl-helper, started as a process, nothing of it linked; CM11b).
+moqui-mesh = { workspace = true, optional = true, features = ["serial", "tcp", "helper"] }
+# Where the helper's program is found (chat/mesh@helper-command): moqui-helper's lookup, which the media helper shares.
+moqui-helper = { workspace = true, optional = true }
+# A JMP number whose JID is on another server (src/jmp_client.rs, plans/archive/JMP-Chat.md J6): moqui-xmpp's client, on its own
+# runtime and TLS, with the public roots and SRV lookups, under the jmp-client feature.
+moqui-xmpp = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
+rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+hickory-resolver = { workspace = true, optional = true }
 # Only to tell a request that never reached the provider (a refused connection) from one whose answer was lost.
 reqwest = { workspace = true }
 serde_json = { workspace = true }
@@ -27,6 +51,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 # moqui_core::testing, the in-memory entity facade the tests open.
 moqui-core = { workspace = true, features = ["http", "test-support"] }
+# The mesh adapter's tests (src/mesh/tests.rs) against fake radios on loopback.
+moqui-mesh = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

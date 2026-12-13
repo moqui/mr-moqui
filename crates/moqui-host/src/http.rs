@@ -110,7 +110,7 @@ pub(crate) struct ListenLimits {
     /// `request-timeout` (`webapp-list/webapp[webroot]/web-protection/requests@request-timeout`), default 300: from the request head to the response head, or the
     /// answer is 504. `/notws`, `/termws` and `/agentws` are exempt, and a response body, such as a long download, is sent after it.
     pub request: Option<Duration>,
-    /// `max` (`webapp-list/webapp[webroot]/web-protection/connections@max`), default 4096: connections served at once, HTTP and HTTPS together, upgraded
+    /// `max` (`webapp-list/webapp[webroot]/web-protection/connections@max`), default 4096: connections served at once, HTTP, HTTPS and the gRPC listener's together, upgraded
     /// WebSockets included until they close. Past it the listeners stop accepting until one closes.
     pub connections: usize,
     /// `shutdown-timeout` (`webapp-list/webapp[webroot]/web-protection/connections@shutdown-timeout`), default 30: after a stop, how long open connections may take to
@@ -285,7 +285,7 @@ pub(crate) async fn listen(
     guard.log_start(&factory);
     // the SSH server asks the same guard: a banned client is refused at accept, its sign-ins counted (§3.9)
     crate::guard::publish(&factory, &guard);
-    // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/Edge-Node2.md §4.3)
+    // its bans told to and taken from the cluster and the edge links, and its view in the System app (plans/archive/Edge-Node2.md §4.3)
     crate::guard_share::install(&factory, &guard);
     // a conf reload that changes the webapp's web-protection rules gives the guard the new ones; the listener limits
     // (`connections`, `requests`) wait for a restart (plans/archive/Component-Deploy.md)
@@ -306,6 +306,11 @@ pub(crate) async fn listen(
     reload_conf_on_hangup(&factory, shutdown_rx.clone());
     crate::monitor::register_guard_gauges(&factory, &guard);
     tokio::spawn(sweep(Arc::clone(&guard), shutdown_rx.clone()));
+    tokio::spawn(sample_load(
+        Arc::clone(&factory),
+        Arc::clone(&guard),
+        shutdown_rx.clone(),
+    ));
     // the certificates of the names set up with ACME, written by each member, and the late bind's signal, from now on
     // (the first sync was `acme::load`'s above)
     crate::acme::start(&factory, shutdown_rx.clone());
@@ -406,7 +411,7 @@ pub(crate) async fn listen(
     #[cfg(feature = "xmpp")]
     let app = crate::xmpp::routes(app, &state);
     // a host whose root screen refuses the framework's routes (root-screen framework-routes="refuse", a site of its
-    // own, plans/Edge-Node2.md §4.2) gets none of the routes above but git, LFS and the CI runner REST; the screens'
+    // own, plans/archive/Edge-Node2.md §4.2) gets none of the routes above but git, LFS and the CI runner REST; the screens'
     // fallback decides the rest
     let app = app.route_layer(axum::middleware::from_fn_with_state(
         Arc::clone(&factory),
@@ -457,6 +462,15 @@ pub(crate) async fn listen(
         shutdown: shutdown_rx.clone(),
     };
     let started = crate::edge_link::start(&link_factory, certs, shutdown_rx.clone(), down);
+    // the apps' LAN path (plans/archive/Chat-Mesh.md §4.8): the link key's certificate for moqui-lan/1, the pin and addresses of
+    // the client config, and the DNS-SD responder
+    #[cfg(feature = "lan")]
+    crate::lan::start(
+        &link_factory,
+        tls.as_ref().map(|material| Arc::clone(&material.lan)),
+        https_at_boot,
+        shutdown_rx.clone(),
+    );
     let web = WebApp {
         edge: started.front,
         ..web
@@ -483,7 +497,7 @@ pub(crate) async fn listen(
         let pass = crate::pass_authority::direct_enabled();
         Arc::new(move || pass || switches.serves(&factory, Carried::OtlpGrpc)) as serve::GrpcServes
     });
-    // a host whose root screen refuses the framework's routes gets no gRPC service either (plans/Edge-Node2.md §4.2)
+    // a host whose root screen refuses the framework's routes gets no gRPC service either (plans/archive/Edge-Node2.md §4.2)
     #[cfg(feature = "grpc")]
     let web = {
         let factory = Arc::clone(&grpc_factory);
@@ -563,6 +577,7 @@ pub(crate) async fn listen(
         }
         crate::edge_link::stopped(&link_factory);
         in_process.stop();
+        stop_builtin_engine().await;
         return Err(err);
     }
     let address = listeners
@@ -619,8 +634,18 @@ pub(crate) async fn listen(
     // the app held for the edge link's down connections, and for the host in process, holds the factory
     crate::edge_link::stopped(&link_factory);
     in_process.stop();
+    stop_builtin_engine().await;
     let _ = signal.await;
     Ok(())
+}
+
+/// The built-in engine's sessions closed and their threads waited for, so none is on a GPU when the process exits
+/// (plans/ML-Burn-Engine.md §7); a bounded wait, on a blocking thread.
+async fn stop_builtin_engine() {
+    #[cfg(feature = "llm")]
+    if let Err(err) = tokio::task::spawn_blocking(moqui_llm::stop).await {
+        tracing::error!("The built-in engine's stop did not finish: {err}");
+    }
 }
 
 /// How often the HTTPS listener's certificates are looked at for a first one added or the last one gone, as the
@@ -707,6 +732,35 @@ async fn sweep(guard: Arc<Guard>, mut stopped: tokio::sync::watch::Receiver<bool
         tokio::select! {
             _ = stopped.wait_for(|stopped| *stopped) => return,
             () = tokio::time::sleep(Duration::from_secs(30)) => guard.sweep(),
+        }
+    }
+}
+
+/// Sample CPU and queue saturation every second to drive adaptive load shedding for the HTTP edge and OTLP receiver.
+/// With both shedders off (the default) it reads nothing: the CPU and queue-wait gauges stay where they were, and the
+/// first second after one is turned on primes the CPU reading.
+async fn sample_load(
+    factory: Arc<ExecutionContextFactory>,
+    guard: Arc<Guard>,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut cpu = crate::shed::CpuSampler::new();
+    loop {
+        tokio::select! {
+            _ = stopped.wait_for(|stopped| *stopped) => return,
+            () = tokio::time::sleep(Duration::from_secs(1)) => {
+                let receiver_on = crate::monitor::receiver_shedding_on(&factory);
+                if !guard.shedding_on() && !receiver_on {
+                    cpu.reset();
+                    continue;
+                }
+                let now = std::time::Instant::now();
+                let reading = cpu.sample();
+                guard.tick_shedder(now, reading);
+                if receiver_on {
+                    crate::monitor::tick_receiver(&factory, now, reading);
+                }
+            }
         }
     }
 }
@@ -1218,6 +1272,14 @@ async fn metrics(
         stats.checked_out, stats.parked, stats.waiting, idle, stats.checkouts, depth, statements, statement_ms
     );
     text.push_str(&state.guard.metrics());
+    let shed = state.guard.shed_snapshot();
+    text.push_str(&format!(
+        "cpu_ewma {:.4}\nrequest_queue_wait_ms_ewma {:.2}\n",
+        shed.cpu_ewma, shed.secondary_ewma
+    ));
+    for (name, value) in crate::monitor::receiver_metrics_values(&state.factory) {
+        text.push_str(&format!("{name} {value}\n"));
+    }
     let counters = moqui_core::telemetry::for_factory(&state.factory).counters();
     text.push_str(&format!("telemetry_queued_total {}\ntelemetry_exported_total {}\ntelemetry_dropped_total {}\ntelemetry_export_failures_total {}\n", counters.queued, counters.exported, counters.dropped, counters.failed));
     text.push_str(&format!(
@@ -1270,6 +1332,14 @@ async fn prometheus_metrics(
     let guard = state.guard.values();
     let guard_names: Vec<String> = guard.iter().map(|(name, _)| format!("moqui_{name}")).collect();
     for (name, (_, value)) in guard_names.iter().zip(guard) {
+        observed.push((name.as_str(), value as f64));
+    }
+    let shed = state.guard.shed_snapshot();
+    observed.push(("moqui_cpu_ewma", shed.cpu_ewma));
+    observed.push(("moqui_request_queue_wait_ms_ewma", shed.secondary_ewma));
+    let receiver = crate::monitor::receiver_metrics_values(&state.factory);
+    let receiver_names: Vec<String> = receiver.iter().map(|(name, _)| format!("moqui_{name}")).collect();
+    for (name, (_, value)) in receiver_names.iter().zip(receiver) {
         observed.push((name.as_str(), value as f64));
     }
     let totals = [
@@ -1565,6 +1635,12 @@ async fn edge_forward(mut request: Request, next: Next) -> Response {
     }
 }
 
+/// Whether the request log is on: the `logging` `request-log`, read once.
+fn request_log_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| moqui_core::context::conf_env::setting("logging@request-log") == "true")
+}
+
 /// One SERVER root span for every route but the OTLP receiver and probes, including refusals before the screen worker.
 async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, next: Next) -> Response {
     // Instrumenting collector traffic would produce more telemetry for the collector to send back, and probes and
@@ -1636,6 +1712,12 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     {
         span.set_attribute("moqui.page.trace_id", Value::string(page_trace));
     }
+    if let Some(shed_note) = request.extensions().get::<crate::guard::ShedNote>().copied() {
+        span.set_attribute("moqui.shed.limited", Value::Bool(true));
+        span.set_attribute("moqui.shed.enforced", Value::Bool(false));
+        span.set_attribute("moqui.cpu.ewma", Value::F64(shed_note.cpu_ewma));
+        span.set_attribute("moqui.request.queue_wait_ms_ewma", Value::F64(shed_note.queue_wait_ms));
+    }
     let response = next.run(request).await;
     if let Some(length) = response
         .headers()
@@ -1686,6 +1768,20 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
         if let Some(visit) = &identity.visit_id {
             span.set_attribute("moqui.visit.id", Value::string(visit));
         }
+    }
+    // The request log (logging@request-log="true"): one line per request with its user and status, so a client's
+    // failing calls (a send that stays queued) can be traced. The path is redacted as the span's is; no query, no header.
+    if request_log_on() {
+        let user = identity
+            .as_ref()
+            .and_then(|identity| identity.user_id.as_deref())
+            .unwrap_or("-");
+        tracing::info!(
+            target: "moqui_host::request_log",
+            "{method} {path} {status} {ms} ms user={user} client={client_ip} route={route}",
+            status = response.status().as_u16(),
+            ms = started.elapsed().as_millis(),
+        );
     }
     // A server error keeps the request's own error, which names its error group.
     if response.status().is_server_error() && !has_error {

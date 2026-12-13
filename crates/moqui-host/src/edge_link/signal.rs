@@ -22,7 +22,7 @@
 //! the link lost is opened again for the next message, and what it was carrying is not sent again (signaling is
 //! renegotiated, a control's node ends its calls when its heartbeat stops).
 //!
-//! **Pools** (plans/Edge-Node2.md §4.4). On an edge node each member of a pairing has a route of its own while its
+//! **Pools** (plans/archive/Edge-Node2.md §4.4). On an edge node each member of a pairing has a route of its own while its
 //! down connection lasts ([`member_route`]), named `<member>@<pairing>` ([`route_name`]; `@` is in no node id), so two
 //! pairings' members of one id never meet. A frame a member sends names itself as its origin; the edge node takes it
 //! as from that route ([`edge_takes`]), so its media driver's replies for the leg go to the member whose socket bound
@@ -174,13 +174,13 @@ fn kind(message: &TopicMessage) -> &str {
 /// a relay or room frame of a media node) a local node has no business sending. Each message taken is stamped with
 /// `node` ([`moqui_core::edge::signal::LINK_NODE`]), so the media driver keys its call's room by node and call (E12) and
 /// two databases' call ids never meet in one room; one that already names a node is refused. A web protection ban
-/// (17C) is taken as from the node. A front node (`calls` false, plans/Edge-Node2.md §4.7) has no calls, so it takes a
+/// (17C) is taken as from the node. A front node (`calls` false, plans/archive/Edge-Node2.md §4.7) has no calls, so it takes a
 /// ban and nothing else.
 pub(crate) fn edge_takes(node: &str, member: &str, calls: bool) -> Take {
     let node = node.to_string();
     let (member, route) = (member.to_string(), route_name(&node, member));
     std::sync::Arc::new(move |topic: &str, message: &TopicMessage| {
-        // a web protection ban the node made or lifted, which holds here for its hosts only (plans/Edge-Node2.md §4.3)
+        // a web protection ban the node made or lifted, which holds here for its hosts only (plans/archive/Edge-Node2.md §4.3)
         if topic == moqui_core::notify::WEB_BAN {
             if !matches!(kind(message), "ban" | "lift") {
                 return Err(format!(

@@ -80,6 +80,13 @@ fn spec(kind: Kind, name: &str) -> Option<&'static serde_json::Value> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingError(pub String);
 
+impl SettingError {
+    /// The refusal as an error of a client kind, so a caller that records it by its kind keeps it a refusal.
+    fn refusal(self) -> Error {
+        moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::BadRequest, self.0).into()
+    }
+}
+
 impl std::fmt::Display for SettingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -251,7 +258,7 @@ fn set_row(
         find.delete_all()?;
         return Ok(());
     }
-    check(kind, name, value).map_err(|err| Error::new(err.0))?;
+    check(kind, name, value).map_err(SettingError::refusal)?;
     let mut row = facade.make_value(entity)?;
     row.set(key_field, Value::string(name));
     row.set(value_field, Value::string(json_text(value)));
@@ -313,7 +320,7 @@ pub fn client_writes(patch: &Map<String, serde_json::Value>) -> Result<Vec<(&Str
 ///
 /// A name not in the schema, a device setting, a value of the wrong type or too long, or a write failing.
 pub fn set_client(patch: &Map<String, serde_json::Value>) -> Result<(), Error> {
-    let writes = client_writes(patch).map_err(Error::new)?;
+    let writes = client_writes(patch).map_err(|text| SettingError::refusal(SettingError(text)))?;
     for (name, text) in writes {
         moqui_core::user::set_preference(&format!("{PREFERENCE_PREFIX}{name}"), text.as_deref())?;
     }

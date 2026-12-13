@@ -1,4 +1,4 @@
-// A gateway client's key made in System › LLM › Gateway › a client (plans/LLM-A2A-Assist2.md AS7;
+// A gateway client's key made in System › LLM › Gateway › a client (plans/archive/LLM-A2A-Assist2.md AS7;
 // org.moqui.agent.AgentAdminServices.make#LlmApiClientKey): only after a recent sign-in; a key of the client's user that
 // opens the gateway alone, kept on the client as its hash and shown once, the one made before ending; a key of another
 // account than yours needs ADMIN_LOGIN_AS; a client without the gateway scope gets none.

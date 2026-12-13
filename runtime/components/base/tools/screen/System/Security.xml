@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     ConfigurationServices, AccessServices and IdentityServices, which check their permissions themselves, the sign-in
     policy with the groups' sign-in rules (SignInPolicy), the sign-in providers (IdentityProviders, a provider:
     IdentityProviderDetail), the sessions of every account (Sessions), and the key inventory with its rotations (Keys,
-    plans/Sealed-Secrets.md S14). The last four have the sibling names an app that
+    plans/archive/Sealed-Secrets.md S14). The last four have the sibling names an app that
     shows them under its own root uses (README, "Mounting the administration screens"), so their links to each other are
     relative. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"

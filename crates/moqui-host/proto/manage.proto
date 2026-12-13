@@ -246,7 +246,7 @@ message RestartCommand {}
 message DrainCommand {
   bool drain = 1;
 }
-// operator secret put (plans/Sealed-Secrets.md S4)
+// operator secret put (plans/archive/Sealed-Secrets.md S4)
 message PutSecretCommand {
   string name = 1;
   string value = 2;

@@ -331,7 +331,7 @@ async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
     listener.stop().await;
 }
 
-/// A gRPC call to a host whose root screen refuses the framework's routes (plans/Edge-Node2.md §4.2) does not reach the
+/// A gRPC call to a host whose root screen refuses the framework's routes (plans/archive/Edge-Node2.md §4.2) does not reach the
 /// listener's services: it goes to the app, which has no such route.
 #[tokio::test]
 async fn a_grpc_call_to_a_refusing_host_goes_to_the_app() {

@@ -139,7 +139,7 @@ impl DocumentInfo {
                 } else {
                     name.clone()
                 };
-                row.get(&alias).map(to_plain_string).unwrap_or_default()
+                row.get(&alias).map(id_part_text).unwrap_or_default()
             })
             .collect::<Vec<_>>()
             .join("::")
@@ -390,9 +390,10 @@ pub fn documents_by_ids(facade: &EntityFacade, data_document_id: &str, ids: &[St
         return Ok(Vec::new());
     }
     let info = document_info(facade, data_document_id)?;
+    let types = pk_java_types(facade, &info.primary_entity, &info.primary_pk)?;
     let mut out = Vec::new();
     for chunk in ids.chunks(200) {
-        let condition = ids_condition(&info, chunk)?;
+        let condition = ids_condition(&info, &types, chunk)?;
         out.extend(data_documents(facade, data_document_id, Some(condition), None, None)?);
     }
     Ok(out)
@@ -413,6 +414,7 @@ pub fn feed_documents(
     mut sink: impl FnMut(Vec<Document>) -> Result<bool, Error>,
 ) -> Result<usize, Error> {
     let info = document_info(facade, data_document_id)?;
+    let types = pk_java_types(facade, &info.primary_entity, &info.primary_pk)?;
     let batch_size = batch_size.max(1);
     let stamp = thru.unwrap_or_else(Timestamp::now);
     let mut after: Option<Vec<Value>> = None;
@@ -443,12 +445,12 @@ pub fn feed_documents(
             .map(|value| {
                 info.primary_pk
                     .iter()
-                    .map(|name| value.get(name).map(to_plain_string).unwrap_or_default())
+                    .map(|name| value.get(name).map(id_part_text).unwrap_or_default())
                     .collect::<Vec<_>>()
                     .join("::")
             })
             .collect();
-        let condition = ids_condition(&info, &ids)?;
+        let condition = ids_condition(&info, &types, &ids)?;
         let docs = query_documents(facade, &info, Some(condition), from, thru, stamp)?;
         let docs = post_process(facade, &info, docs)?;
         count += docs.len();
@@ -479,9 +481,70 @@ fn after_key(names: &[String], last: &[Value]) -> Condition {
     Condition::or(ors)
 }
 
-fn ids_condition(info: &DocumentInfo, ids: &[String]) -> Result<Condition, Error> {
-    if let [pk] = info.primary_pk.as_slice() {
-        let values = ids.iter().map(Value::string).collect();
+/// The text of one primary key value in a document's `_id` and in a data feed's pending `primaryKey`:
+/// [`to_plain_string`], so a timestamp, date or time is its epoch milliseconds. The two must be the same text, or the
+/// feed's delivery takes a record it just assembled for one that is gone and calls the feed's delete service for it.
+#[must_use]
+pub fn id_part_text(value: &Value) -> String {
+    to_plain_string(value)
+}
+
+/// One part of an id as the value of a primary key field of `java_type`: epoch milliseconds, or the ISO text of a
+/// pending row queued before ids were millis, become the timestamp, date or time they name. A part that does not
+/// convert stays text.
+pub(crate) fn id_part_value(part: &str, java_type: &str) -> Value {
+    let text = Value::string(part);
+    crate::hooks::convert_checked(&text, java_type).unwrap_or(text)
+}
+
+/// The Java type of each of `names`, fields of `entity_name`; empty for a field with no dictionary type.
+pub(crate) fn pk_java_types(facade: &EntityFacade, entity_name: &str, names: &[String]) -> Result<Vec<String>, Error> {
+    facade.with_entity(entity_name, |entity, _, model| {
+        Ok(names
+            .iter()
+            .map(|name| {
+                entity
+                    .fields
+                    .iter()
+                    .find(|field| &field.name == name)
+                    .and_then(|field| model.dictionary_type(&field.field_type))
+                    .map(|dictionary| dictionary.java_type.clone())
+                    .unwrap_or_default()
+            })
+            .collect())
+    })
+}
+
+/// `id` in the text a document's `_id` has: each part read as its primary key field's type and written again with
+/// [`id_part_text`], so a pending row queued with a timestamp's ISO text names the same record as its document. An id
+/// that does not fit the document (no definition, the wrong number of parts) is given back as it is.
+#[must_use]
+pub fn canonical_id(facade: &EntityFacade, data_document_id: &str, id: &str) -> String {
+    let Ok(info) = document_info(facade, data_document_id) else {
+        return id.to_string();
+    };
+    let Ok(types) = pk_java_types(facade, &info.primary_entity, &info.primary_pk) else {
+        return id.to_string();
+    };
+    let parts: Vec<&str> = if types.len() == 1 {
+        vec![id]
+    } else {
+        id.split("::").collect()
+    };
+    if parts.len() != types.len() {
+        return id.to_string();
+    }
+    parts
+        .iter()
+        .zip(&types)
+        .map(|(part, java_type)| id_part_text(&id_part_value(part, java_type)))
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+fn ids_condition(info: &DocumentInfo, types: &[String], ids: &[String]) -> Result<Condition, Error> {
+    if let ([pk], [java_type]) = (info.primary_pk.as_slice(), types) {
+        let values = ids.iter().map(|id| id_part_value(id, java_type)).collect();
         return Ok(Condition::is_in(FieldRef::new(pk_alias(pk)), values));
     }
     let mut ors = Vec::with_capacity(ids.len());
@@ -497,8 +560,11 @@ fn ids_condition(info: &DocumentInfo, ids: &[String]) -> Result<Condition, Error
         let ands = info
             .primary_pk
             .iter()
+            .zip(types)
             .zip(parts)
-            .map(|(name, part)| Condition::equals(FieldRef::new(pk_alias(name)), Value::string(part)))
+            .map(|((name, java_type), part)| {
+                Condition::equals(FieldRef::new(pk_alias(name)), id_part_value(part, java_type))
+            })
             .collect();
         ors.push(Condition::and(ands));
     }

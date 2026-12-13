@@ -50,7 +50,7 @@ use super::{
     adapter_of, bridge_info, current_factory, now_millis, param, stamp, text_of, DeliveryKind, DeliveryOutcome,
     DeliveryRequest, BRIDGE, DELIVERY,
 };
-use crate::context::ExecutionContextFactory;
+use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 
 pub(super) fn register(
@@ -117,7 +117,39 @@ impl WebhookRequest {
             .find(|(known, _)| known == name)
             .map(|(_, value)| value.as_str())
     }
+
+    /// Whether the secret a network posted in the URL's query as `parameter` is `secret` (in constant time); for a
+    /// request an edge node queued, whose URL keeps no secret, whether its [`QUERY_DIGEST_HEADER`] is the secret's
+    /// SHA-256. That header is honoured only on a queued request: [`webhook`] drops it from a request that came here.
+    pub fn secret_matches(&self, parameter: &str, secret: &str) -> bool {
+        if secret.is_empty() {
+            return false;
+        }
+        if let Some(given) = self.query(parameter) {
+            return moqui_lib::codec::constant_time_eq(given.as_bytes(), secret.as_bytes());
+        }
+        let Some(digest) = self.header(QUERY_DIGEST_HEADER) else {
+            return false;
+        };
+        let expected = moqui_lib::codec::hex_encode(&<sha2::Sha256 as sha2::Digest>::digest(secret.as_bytes()));
+        moqui_lib::codec::constant_time_eq(digest.trim().as_bytes(), expected.as_bytes())
+    }
+
+    /// A query parameter's first value of the URL it came to, decoded ([`crate::web::form_pairs`]).
+    pub fn query(&self, name: &str) -> Option<String> {
+        let (_, query) = self.url.split_once('?')?;
+        let query = query.split('#').next().unwrap_or_default();
+        crate::web::form_pairs(query)
+            .into_iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
 }
+
+/// The header an edge node's queued webhook carries in place of a secret its network posted in the URL's query
+/// ([`super::WebhookVerification::CoreQuery`]): the secret's SHA-256 in hex, so the queue and the refused webhooks never
+/// keep the secret itself ([`WebhookRequest::secret_matches`]).
+pub const QUERY_DIGEST_HEADER: &str = "x-moqui-query-secret-sha256";
 
 /// What the route answers. `auth_failure` counts the request for the host's web protection, as a refused login does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +280,22 @@ pub struct FetchedMedia {
 /// A request to `/channels/{chatBridgeId}/webhook`, in the current context (the host's request worker): the bridge's
 /// adapter answers it. See the module notes.
 pub fn webhook(factory: &ExecutionContextFactory, bridge_id: &str, request: &WebhookRequest) -> WebhookResponse {
+    // a queued request's digest of its query's secret is the edge queue's alone: never taken from the network's request
+    let stripped;
+    let request = if request.header(QUERY_DIGEST_HEADER).is_some() {
+        stripped = WebhookRequest {
+            headers: request
+                .headers
+                .iter()
+                .filter(|(name, _)| name != QUERY_DIGEST_HEADER)
+                .cloned()
+                .collect(),
+            ..request.clone()
+        };
+        &stripped
+    } else {
+        request
+    };
     let Some(facade) = factory.entity() else {
         return WebhookResponse::text(503, "the server is starting");
     };
@@ -341,7 +389,7 @@ pub struct MediaFile {
 }
 
 /// The keys file addresses are signed and checked with: the keyring's `channels-media` purpose, each version a key of
-/// its own, so a rotation leaves the addresses of the version before working for their life (plans/Sealed-Secrets.md
+/// its own, so a rotation leaves the addresses of the version before working for their life (plans/archive/Sealed-Secrets.md
 /// §3.11); with no keyring (no seal) `channels@media-key`, as before. None when neither gives one.
 pub(super) fn media_keys() -> Option<crate::seal::keyring::SigningKeys> {
     crate::seal::keyring::signing_keys(crate::seal::keyring::CHANNELS_MEDIA, "channels-media", || {
@@ -449,7 +497,7 @@ pub fn media(factory: &ExecutionContextFactory, bridge_id: &str, token: &str, no
 }
 
 /// [`media`] for a request to host name `host` (its `Host`): on a node that takes links, a pairing's host name serves
-/// only that pairing's files (plans/Edge-Node2.md §4.1).
+/// only that pairing's files (plans/archive/Edge-Node2.md §4.1).
 pub fn media_at(
     factory: &ExecutionContextFactory,
     host: Option<&str>,
@@ -457,17 +505,63 @@ pub fn media_at(
     token: &str,
     now: i64,
 ) -> Option<MediaFile> {
+    match media_answer(factory, host, bridge_id, token, now) {
+        MediaAnswer::File(file) => Some(file),
+        MediaAnswer::HeldByBoth(_) | MediaAnswer::NotFound => None,
+    }
+}
+
+/// What the media route answers: the file, a refusal of a bridge both sides of an all-in-one node have (409), or not
+/// found, which also stands for a token that does not check out, so bridge ids cannot be probed.
+#[derive(Debug)]
+pub enum MediaAnswer {
+    File(MediaFile),
+    /// The bridge is the server's own and a paired node's too: the text to answer with.
+    HeldByBoth(String),
+    NotFound,
+}
+
+/// [`media_at`] with the all-in-one node's refusal: a bridge held by the server and a paired node is refused once a
+/// token checks out on either side, as its webhook is (plans/archive/Edge-Node.md §10).
+pub fn media_answer(
+    factory: &ExecutionContextFactory,
+    host: Option<&str>,
+    bridge_id: &str,
+    token: &str,
+    now: i64,
+) -> MediaAnswer {
     let settings = crate::edge::settings(factory);
     // an edge node serves the files its local node put there (chatMedia), by their own tokens
     if settings.edge_node() {
-        return super::edge::media(factory, host, bridge_id, token, now);
+        return super::edge::media(factory, host, bridge_id, token, now)
+            .map_or(MediaAnswer::NotFound, MediaAnswer::File);
     }
     // an all-in-one node (plans/archive/Edge-Node.md §10): a token of the server's own first, else a paired node's file
-    let own = own_media(factory, bridge_id, token, now);
-    if own.is_none() && settings.all_in_one() {
-        return super::edge::media(factory, host, bridge_id, token, now);
+    let mut file = own_media(factory, bridge_id, token, now);
+    if settings.all_in_one() {
+        if file.is_none() {
+            file = super::edge::media(factory, host, bridge_id, token, now);
+        }
+        if file.is_some() {
+            let held = factory
+                .entity()
+                .map(|facade| super::edge::media_held_by_both(&facade, host, bridge_id));
+            match held {
+                Some(Ok(Some(_))) => {
+                    return MediaAnswer::HeldByBoth(format!(
+                        "chat bridge {bridge_id} is held by both the server and a paired node"
+                    ))
+                }
+                Some(Ok(None)) => {}
+                Some(Err(error)) => {
+                    tracing::warn!("chat bridge {bridge_id}: whether a paired node also has it was not read: {error}");
+                    return MediaAnswer::NotFound;
+                }
+                None => return MediaAnswer::NotFound,
+            }
+        }
     }
-    own
+    file.map_or(MediaAnswer::NotFound, MediaAnswer::File)
 }
 
 /// [`media`] of the server's own messages.
@@ -575,6 +669,9 @@ fn safe_name(given: Option<&str>, content_type: &str) -> String {
         "image/png" => ".png",
         "image/gif" => ".gif",
         "image/webp" => ".webp",
+        "image/bmp" => ".bmp",
+        "image/heic" => ".heic",
+        "image/heif" => ".heif",
         "application/pdf" => ".pdf",
         "text/vcard" | "text/x-vcard" => ".vcf",
         "text/plain" => ".txt",
@@ -599,10 +696,28 @@ fn media_day_bytes(facade: &EntityFacade, bridge_id: &str) -> Result<u64, LibErr
         .unwrap_or(0))
 }
 
+/// What bridge `bridge_id`'s files may still take today under `channels@inbound-media-bytes-per-day`: none when that
+/// is not set (no limit). For what is made of a bridge's file later (moqui-host's chat media: a poster, a playable
+/// variant), counted as its rendition is.
+///
+/// # Errors
+///
+/// The day's row not read.
+pub fn bridge_media_left(facade: &EntityFacade, bridge_id: &str) -> Result<Option<u64>, LibError> {
+    let day_quota = crate::context::conf_env::setting("channels@inbound-media-bytes-per-day")
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0);
+    if day_quota == 0 {
+        return Ok(None);
+    }
+    Ok(Some(day_quota.saturating_sub(media_day_bytes(facade, bridge_id)?)))
+}
+
 /// Add `size` bytes to bridge `bridge_id`'s count of today, in a short transaction of its own after the file was
 /// fetched, so files of one bridge are not fetched one at a time. Two first files of a day at once: the one whose
 /// create lost adds to the row the other made. A count that fails is logged and the file stays.
-fn count_media_day(facade: &EntityFacade, bridge_id: &str, size: i64) {
+pub fn count_media_day(facade: &EntityFacade, bridge_id: &str, size: i64) {
     let add = || {
         super::force_new(facade, MEDIA_DAY, || {
             let now = stamp(now_millis());
@@ -736,6 +851,33 @@ fn store_bridge_media(
     attachment.set("fileSize", Value::I64(size));
     attachment.set("uploadedDate", stamp(now_millis()));
     attachment.create(facade)?;
+    // a HEIC photo gets a JPEG rendition for the room to show (plans/archive/Media.md §2.1), once its row is kept; a bridged
+    // room is never an encrypted one, whose files only the browsers read. Its bytes count against the bridge's day
+    // (channels@inbound-media-bytes-per-day) when that is set, and against nothing else: a bridge's file is no user's
+    // upload. One that is not made leaves the file as it came.
+    if crate::service::chat_rendition::wants_rendition(&file_name, &content_type) {
+        let left = day_left.map(|left| left.saturating_sub(u64::try_from(size).unwrap_or(u64::MAX)));
+        if let Some(made) = crate::service::chat_rendition::make_rendition(&fetched.bytes, &room, &id, &file_name, left)
+        {
+            let made_size = i64::try_from(made.size).unwrap_or(i64::MAX);
+            attachment.set("renditionLocation", Value::string(&made.location));
+            attachment.set("renditionSize", Value::I64(made_size));
+            match attachment.update(facade) {
+                Ok(_) if day_left.is_some() => count_media_day(facade, &bridge_id, made_size),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!("chat bridge {bridge_id}: file {id}'s rendition was not recorded: {error}");
+                    crate::service::chat_rendition::remove_rendition(&made.location);
+                }
+            }
+        }
+    }
+    // a sound's or a video's length, waveform and poster, and for AMR or 3GP a variant a browser plays (plans/archive/Media.md
+    // §2.5, docs/interfaces/SMS.md), made by moqui-host's chat media once the message is kept, so its transaction never
+    // waits on the media helper; counted against the bridge's day as the rendition is
+    if crate::service::chat_rendition::wants_media(&file_name, &content_type) {
+        register_attachment_media(&id, &bridge_id);
+    }
     Ok(BTreeMap::from([
         ("chatAttachmentId".to_string(), Value::string(id)),
         ("fileName".to_string(), Value::string(file_name)),
@@ -744,12 +886,33 @@ fn store_bridge_media(
     ]))
 }
 
+/// `make#AttachmentMedia` of bridged file `id` registered to run once the transaction commits, as the framework's own
+/// work (authorization off); nothing where its Rust function is not linked (a build with no moqui-host: the service is
+/// defined in ChatServices.xml either way, so its registration is what tells). One not registered is logged and the
+/// file stays as it came.
+fn register_attachment_media(id: &str, bridge_id: &str) {
+    const MAKE: &str = "org.moqui.chat.ChatServices.make#AttachmentMedia";
+    if crate::service::rust_services::get("moqui_host::chat_media::make_attachment_media").is_none() {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let parameters = BTreeMap::from([
+        ("chatAttachmentId".to_string(), Value::string(id)),
+        ("chatBridgeId".to_string(), Value::string(bridge_id)),
+    ]);
+    if let Err(error) = crate::service::call::register_on_end(MAKE, &parameters, true) {
+        tracing::warn!("chat bridge {bridge_id}: file {id}'s media were not asked for: {error}");
+    }
+}
+
 // ---- send#BridgeDirect ----
 
 /// `send#BridgeDirect`: one message straight to bridge `chatBridgeId`'s adapter, to `externalRoomId`, outside any room:
-/// `text`, `idempotencyKey` (made when empty), `senderUserId`. No delivery row is kept and nothing is tried again; the
-/// caller checked what the network's rules need. Out: outcome (accepted, retry, failed, uncertain), remoteEventId,
-/// reasonCode, error.
+/// `text`, `idempotencyKey` (made when empty), `senderUserId`, `rcsOnly`. `rich` (plans/archive/Comms-Messaging2.md §1) is
+/// checked by `ChatRichServices.normalize#Rich` as an app's (its own postbacks and template) with no files, so no
+/// pictures; its text form is then the text, as a room's rich message's is. No delivery row is kept and nothing is tried
+/// again; the caller checked what the network's rules need. Out: outcome (accepted, retry, failed, uncertain),
+/// remoteEventId, reasonCode, error.
 fn send_bridge_direct(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -765,6 +928,22 @@ fn send_bridge_direct(
             ("error".to_string(), text(error)),
         ]))
     };
+    // a rich message: checked and cleaned as an app's, its text form the text (no files: a direct send has no room),
+    // refused before anything of the bridge is asked
+    let mut text = parameters
+        .get("text")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    let mut rich = None;
+    if let Some(given) = parameters.get("rich").filter(|value| !is_empty(value)) {
+        match normalize_rich(given) {
+            Ok((clean, fallback)) => {
+                rich = Some(clean);
+                text = Some(fallback);
+            }
+            Err((reason, error)) => return answer("failed", None, Some(&reason), Some(error)),
+        }
+    }
     let Some(row) = facade
         .find(BRIDGE)?
         .eq("chatBridgeId", Value::string(&bridge_id))
@@ -795,6 +974,15 @@ fn send_bridge_direct(
             Some(format!("No chat bridge adapter for {bridge_id} in this build")),
         );
     };
+    let rcs_only = match parameters.get("rcsOnly") {
+        Some(Value::Bool(only)) => Some(*only),
+        Some(value) if !is_empty(value) => match to_plain_string(value).as_str() {
+            "true" | "Y" => Some(true),
+            "false" | "N" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
     let key = param(parameters, "idempotencyKey").unwrap_or_else(|| {
         let mut bytes = [0u8; 12];
         let _ = getrandom::fill(&mut bytes);
@@ -811,19 +999,21 @@ fn send_bridge_direct(
         external_room_id: param(parameters, "externalRoomId").unwrap_or_default(),
         external_thread_id: None,
         kind: DeliveryKind::Message,
-        text: parameters
-            .get("text")
-            .filter(|value| !is_empty(value))
-            .map(to_plain_string),
+        text,
         html: None,
         sender_name: None,
         sender_user_id: param(parameters, "senderUserId"),
+        origin_network: None,
+        relay_mark: None,
         attachments: Vec::new(),
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
-        rich: None,
+        rich,
         location: None,
         text_form: None,
+        poll: None,
+        rcs_only,
         attempt: 1,
     };
     match std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(&info, &request))) {
@@ -839,6 +1029,54 @@ fn send_bridge_direct(
             Some("uncertain"),
             Some("the adapter failed while it sent".to_string()),
         ),
+    }
+}
+
+/// A direct send's `rich`, by `ChatRichServices.normalize#Rich` as an app's with no files: the clean rich message and its
+/// text form, or the reason code and the error of its refusal (the refusal's errors taken, so the caller sees an
+/// outcome, as for any other failed send).
+fn normalize_rich(given: &Value) -> Result<(serde_json::Value, String), (String, String)> {
+    let parameters = BTreeMap::from([
+        ("rich".to_string(), given.clone()),
+        ("attachmentTypeList".to_string(), Value::List(Vec::new())),
+        ("allowProviderContent".to_string(), Value::Bool(true)),
+    ]);
+    let mark = crate::context::ExecutionContext::with_current(|ec| ec.message().error_mark());
+    let result = crate::service::call::sync_with(
+        "org.moqui.chat.ChatRichServices.normalize#Rich",
+        &parameters,
+        // it reads nothing: outside the caller's transaction, so its refusal marks none for rollback
+        &crate::service::call::CallOptions {
+            ignore_transaction: Some(true),
+            ..crate::service::call::CallOptions::default()
+        },
+    );
+    let errors: Vec<String> = mark
+        .and_then(|mark| crate::context::ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
+        .unwrap_or_default();
+    let out = match result {
+        Ok(out) => out,
+        Err(error) => return Err(("badRich".to_string(), error.to_string())),
+    };
+    let reason = out
+        .get("reasonCode")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    let clean = out.get("rich").filter(|value| !is_empty(value));
+    let fallback = out
+        .get("fallbackText")
+        .filter(|value| !is_empty(value))
+        .map(to_plain_string);
+    match (errors.is_empty(), reason, clean, fallback) {
+        (true, None, Some(clean), Some(fallback)) => Ok((moqui_lib::json::to_json(clean), fallback)),
+        (_, reason, ..) => Err((
+            reason.unwrap_or_else(|| "badRich".to_string()),
+            if errors.is_empty() {
+                "The rich message was refused".to_string()
+            } else {
+                errors.join("; ")
+            },
+        )),
     }
 }
 
@@ -888,7 +1126,7 @@ mod tests {
         assert!(media_token_valid("B1", "../x.1.2", 2_000).is_none());
     }
 
-    /// Under a keyring (plans/Sealed-Secrets.md §3.11) a file address is signed by the `channels-media` purpose: one
+    /// Under a keyring (plans/archive/Sealed-Secrets.md §3.11) a file address is signed by the `channels-media` purpose: one
     /// made before a rotation still works for its life, and after an emergency rotation it does not.
     #[test]
     fn a_file_address_outlives_a_rotation_and_not_an_emergency() {

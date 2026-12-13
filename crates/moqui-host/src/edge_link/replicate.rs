@@ -20,7 +20,7 @@
 //! the trunks and fallbacks while phones are off, plans/archive/Edge-Node.md §5.7 E10 phones) is sent empty, so the edge node's
 //! copy is emptied, and its changes are dropped; it is sent whole again when that changes.
 //!
-//! **From a pool** (plans/Edge-Node2.md §4.4): every member of a clustered local node links, and one sends. Each link
+//! **From a pool** (plans/archive/Edge-Node2.md §4.4): every member of a clustered local node links, and one sends. Each link
 //! runs [`keep_sender_lock`], which claims the lock row `moqui.edge.EdgeSenderLock` (`moqui_core::edge::replica::sender`)
 //! and tells this member's link tasks whether it holds it ([`sender_role`]): only the holder's [`Sender`] sends, and
 //! only its link keeps the edge node's `CallMediaNode` and `SipNode` rows and runs the minute's

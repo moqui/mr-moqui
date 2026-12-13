@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 
 use base64::Engine as _;
 
-use super::{decrypt, Decryptor, Encryptor, Identity, Recipient};
+use super::{b64, bech32, decrypt, Decryptor, Encryptor, Identity, Key, Recipient, CHUNK};
 
 /// A key pair and a file that rage (pyrage 1.x) made, with one of its grease stanzas, whose body is two lines.
 const IDENTITY: &str = "AGE-SECRET-KEY-1L30V3C6NPLGY2HV2MY5KH2UE0T7VHJDVD5LUTKW4ARAKFD42K6PQ32HY9N";
@@ -95,8 +95,94 @@ fn a_low_order_share_or_recipient_is_refused() {
     let err = decrypt(&identity, &mut file.as_bytes()).unwrap_err();
     assert!(err.to_string().contains("low-order"), "{err}");
 
-    let low_order = Recipient::parse(&Recipient([0_u8; 32]).to_string()).unwrap();
+    let low_order = Recipient::parse(&Recipient(Key::X25519([0_u8; 32])).to_string()).unwrap();
     assert!(Encryptor::new(Vec::new(), &low_order).is_err());
+}
+
+/// The identity the age spec gives as its example of a hybrid one: its Bech32 checksum holds here.
+const SPEC_HYBRID_IDENTITY: &str = "AGE-SECRET-KEY-PQ-1XX76JRALNLXDMEW0CRK45QMCCH4X06SE84UN3VPM33W6HWDX0H3SK3ZQFR";
+
+/// A hybrid (MLKEM768-X25519) key pair prints and parses as the spec's: `AGE-SECRET-KEY-PQ-1...` for the 32-byte seed
+/// and `age1pq1...` for the 1216-byte public key, apart from the X25519 forms.
+#[test]
+fn hybrid_keys_parse_and_print_with_their_own_prefixes() {
+    let spec = Identity::parse(SPEC_HYBRID_IDENTITY).unwrap();
+    assert_eq!(spec.secret_text(), SPEC_HYBRID_IDENTITY);
+    assert!(spec.recipient().is_hybrid());
+
+    let identity = Identity::generate_hybrid().unwrap();
+    assert!(identity.secret_text().starts_with("AGE-SECRET-KEY-PQ-1"));
+    let recipient = identity.recipient();
+    let text = recipient.to_string();
+    assert!(text.starts_with("age1pq1"), "{text}");
+    // 1216 bytes in 5-bit characters, the prefix, the separator and the checksum
+    assert_eq!(text.len(), "age1pq".len() + 1 + (1216 * 8_usize).div_ceil(5) + 6);
+    assert_eq!(Recipient::parse(&text).unwrap(), recipient);
+    assert_eq!(Identity::parse(&identity.secret_text()).unwrap().recipient(), recipient);
+    assert!(Recipient::parse(&text.to_ascii_uppercase()).is_err());
+    assert!(Identity::parse(&text).is_err());
+    // an X25519 recipient's bytes under the hybrid prefix are not a hybrid key
+    assert!(Recipient::parse(&bech32::encode("age1pq", &[7_u8; 32])).is_err());
+    assert!(!Identity::parse(IDENTITY).unwrap().recipient().is_hybrid());
+}
+
+/// A file sealed to a hybrid recipient has the one `mlkem768x25519` stanza of the spec (the 1120-byte encapsulated
+/// key as its argument, a 32-byte body) and opens with that identity only.
+#[test]
+fn a_file_to_a_hybrid_recipient_opens_with_its_identity_only() {
+    let identity = Identity::generate_hybrid().unwrap();
+    let plain: Vec<u8> = (0..(CHUNK + 300)).map(|i| (i % 253) as u8).collect();
+    let sealed = encrypt(&identity.recipient(), &plain, 5000);
+    let header_end = sealed.windows(4).position(|w| w == b"\n---").unwrap();
+    let header = std::str::from_utf8(&sealed[..header_end]).unwrap();
+    let lines: Vec<&str> = header.split('\n').collect();
+    assert_eq!(lines.len(), 3, "{header}");
+    assert_eq!(lines[0], "age-encryption.org/v1");
+    let args: Vec<&str> = lines[1].split(' ').collect();
+    assert_eq!(args[..2], ["->", "mlkem768x25519"]);
+    assert_eq!(args.len(), 3);
+    assert_eq!(b64().decode(args[2]).unwrap().len(), 1120);
+    assert_eq!(b64().decode(lines[2]).unwrap().len(), 32);
+
+    assert_eq!(decrypt(&identity, &mut sealed.as_slice()).unwrap(), plain);
+    let other = Identity::generate_hybrid().unwrap();
+    assert!(decrypt(&other, &mut sealed.as_slice()).is_err());
+    let x25519 = Identity::generate().unwrap();
+    let err = decrypt(&x25519, &mut sealed.as_slice()).unwrap_err();
+    assert!(err.to_string().contains("no stanza for this identity"), "{err}");
+    // and a hybrid identity finds no stanza of its own in an X25519 file
+    let to_x25519 = encrypt(&x25519.recipient(), b"plain", 100);
+    assert!(decrypt(&identity, &mut to_x25519.as_slice()).is_err());
+}
+
+/// The spec's checks of a hybrid stanza, made before anything is decrypted: exactly two arguments, the second the
+/// base64 of 1120 bytes, and a body of exactly 32 bytes.
+#[test]
+fn a_malformed_hybrid_stanza_is_refused() {
+    let identity = Identity::generate_hybrid().unwrap();
+    let sealed = encrypt(&identity.recipient(), b"plain", 100);
+    let header_end = sealed.windows(4).position(|w| w == b"\n---").unwrap();
+    let header = std::str::from_utf8(&sealed[..header_end]).unwrap();
+    let lines: Vec<&str> = header.split('\n').collect();
+    let enc = lines[1].rsplit(' ').next().unwrap();
+    let file = |stanza: String| {
+        let mut out = format!("age-encryption.org/v1\n{stanza}\n").into_bytes();
+        out.extend_from_slice(&sealed[header_end + 1..]);
+        out
+    };
+    // unchanged, it opens: the MAC covers the same header bytes
+    let whole = file(format!("-> mlkem768x25519 {enc}\n{}", lines[2]));
+    assert_eq!(decrypt(&identity, &mut whole.as_slice()).unwrap(), b"plain");
+    let short_enc = b64().encode([1_u8; 1119]);
+    let long_body = b64().encode([1_u8; 33]);
+    for stanza in [
+        format!("-> mlkem768x25519 {enc} extra\n{}", lines[2]),
+        format!("-> mlkem768x25519 {short_enc}\n{}", lines[2]),
+        format!("-> mlkem768x25519 {enc}\n{long_body}"),
+    ] {
+        let err = decrypt(&identity, &mut file(stanza.clone()).as_slice()).unwrap_err();
+        assert!(err.to_string().contains("stanza"), "{err}: {}", &stanza[..40]);
+    }
 }
 
 /// A reader that hands out at most `step` bytes a call, as a pipe or a slow file can.

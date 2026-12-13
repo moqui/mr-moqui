@@ -135,26 +135,57 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
   }
 
-  /** A call or dial link the activity is started with again from the recent apps is not taken again (its nonce is gone
-   *  anyway): it goes before tao reads the intent. */
+  /** A call, dial, web-link, or share intent replayed from recent apps (FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) is dropped
+   *  before tao reads the intent. */
   private fun replayed(intent: Intent?) {
-    val data = intent?.data ?: return
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && data.scheme == "org.moqui.mobile" &&
-      (data.path == "/call" || data.path == "/dial")
-    ) {
+    if (intent == null) return
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (fromHistory && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) {
+      intent.action = Intent.ACTION_MAIN
       intent.data = null
+      intent.removeExtra(Intent.EXTRA_TEXT)
+      intent.removeExtra(Intent.EXTRA_STREAM)
+      intent.clipData = null
+      return
+    }
+    val data = intent.data ?: return
+    val scheme = data.scheme?.lowercase() ?: ""
+    val isLinkReplay = fromHistory && (
+      (scheme == "org.moqui.mobile" && (data.path == "/call" || data.path == "/dial")) ||
+      (intent.action == Intent.ACTION_VIEW && (scheme == "http" || scheme == "https" || BuildConfig.LINK_SCHEMES.any { it.equals(scheme, ignoreCase = true) }))
+    )
+    if (isLinkReplay) {
+      intent.data = null
+      intent.action = Intent.ACTION_MAIN
       return
     }
     // a number from the phone's dialer came: its notification, if one was shown, goes
     if (data.scheme == "org.moqui.mobile" && data.path == "/dial") DialAccount.handedOver(this)
   }
 
-  /** Text shared to the app (a build with link hosts, README "Links to the app"): its first link to one of the hosts
-   *  goes on as the link opened (VIEW), before tao reads the intent; other text is not taken. */
+  /** What another app shared to this one: in a build with link hosts (README "Links to the app") a text's first link
+   *  to one of the hosts goes on as the link opened (VIEW), before tao reads the intent; any other text, and the files
+   *  and images (copied to the cache on a thread of their own, [SharedFiles]), go to the shell's Share to
+   *  (plans/archive/Autofill-Tools.md §3.12, src/share.rs). */
   private fun shared(intent: Intent?) {
-    if (intent?.action != Intent.ACTION_SEND || BuildConfig.LINK_HOSTS.isEmpty()) return
+    if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
-    val link = SharedLinks.first(text, BuildConfig.LINK_HOSTS)
+    val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString() ?: ""
+    val streams = SharedFiles.streams(intent)
+    val hasLinkConfig = BuildConfig.LINK_HOSTS.isNotEmpty() || BuildConfig.LINK_SCHEMES.isNotEmpty()
+    val link = if (!hasLinkConfig || streams.isNotEmpty()) null else SharedLinks.first(text, BuildConfig.LINK_HOSTS, BuildConfig.LINK_SCHEMES)
+    if (link == null && (text.isNotBlank() || streams.isNotEmpty()) && Native.ensure(this)) {
+      val app = applicationContext
+      kotlin.concurrent.thread(name = "moqui-share") {
+        val files = try {
+          SharedFiles.copy(app, streams)
+        } catch (err: Exception) {
+          Log.w("moqui-mobile", "Share: the shared files were not read", err)
+          org.json.JSONArray()
+        }
+        Native.work { Native.shared(text.take(20_000), subject.take(300), files.toString()) }
+      }
+    }
     intent.action = if (link != null) Intent.ACTION_VIEW else Intent.ACTION_MAIN
     intent.data = link?.let { Uri.parse(it) }
     intent.removeExtra(Intent.EXTRA_TEXT)
@@ -174,6 +205,8 @@ class MainActivity : TauriActivity() {
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
     PhoneBook.check(this)
+    // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/archive/Comms-Messaging2.md §4)
+    ContactsSync.onFront(this)
     askForCallsOnce()
     tellForceStopOnce()
   }
@@ -191,7 +224,9 @@ class MainActivity : TauriActivity() {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     if (requestCode == ASK_CALLS) askForFullScreenOnce()
     if (requestCode == PhoneBook.ASK_CONTACTS) PhoneBook.answered(this)
+    if (requestCode == ContactsSync.ASK_CONTACTS_SYNC) ContactsSync.answered(this)
     if (requestCode == LocationShare.ASK_LOCATION) LocationShare.answered()
+    if (requestCode == MeshRadio.ASK_BLUETOOTH) MeshRadio.answered()
   }
 
   private companion object {
@@ -222,8 +257,20 @@ class MainActivity : TauriActivity() {
     )
   }
 
+  override fun onStart() {
+    super.onStart()
+    // the account's mesh radio opens again with the app in front (one not kept in the background closed at onStop);
+    // only now may an open ask for a USB permission or a Bluetooth pairing
+    MeshRadio.inFront = true
+    Native.meshForegroundSafe(true)
+  }
+
   override fun onStop() {
     super.onStop()
+    // a mesh radio not kept in the background closes (plans/archive/Chat-Mesh.md §4.7: read only while the app is in
+    // front)
+    MeshRadio.inFront = false
+    Native.meshForegroundSafe(false)
     // the vault locks with the app's screen; a key the phone remembers opens again with the lock or biometrics
     Native.lockVault()
     // the outbox sent in the background (WorkManager)
@@ -283,8 +330,11 @@ class MainActivity : TauriActivity() {
 
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {
-    // in a call the app goes to the background rather than end (its activity's end ends the process, and the call)
-    if (CallManager.inCall()) {
+    // in a call, or with a mesh radio kept in the background, the app goes to the background rather than end (its
+    // activity's end ends the process, and the call or the radio with it). The same at the task's root: Back leaves
+    // the app as Home does, so a page's media goes on and the page is the same when the app comes back. Android 12+
+    // does this only for a task the launcher started; a task from a link or a notification ended here.
+    if (CallManager.inCall() || MeshRadio.kept || MediaPlayback.active || isTaskRoot) {
       moveTaskToBack(true)
       return
     }
@@ -383,7 +433,7 @@ class MainActivity : TauriActivity() {
    * only after a dialog that says why (SEC-CLI-120): the microphone's reason, answering a call on a locked phone, and
    * the notifications' when those are missing too.
    */
-  private fun askForCallsOnce() {
+  internal fun askForCallsOnce() {
     val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
     if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
     val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -397,6 +447,8 @@ class MainActivity : TauriActivity() {
       if (Native.hasAccount(dir)) {
         main.post {
           if (isFinishing || isDestroyed) return@post
+          // asked again here, on the main thread: a resume and a sign-in may each have posted before either asked
+          if (prefs.getBoolean("askedForCalls", false)) return@post
           prefs.edit().putBoolean("askedForCalls", true).apply()
           Log.i(CallManager.TAG, "Asking for what calls need: $missing")
           // the reason first (plans/archive/Comms-Messaging.md §7.4, Permissions), then the system's question, asked only from

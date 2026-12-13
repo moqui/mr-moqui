@@ -186,6 +186,30 @@ feature("UDP or plain RTP needs a profile that allows it, never a silent downgra
     }
 })
 
+feature("a JMP trunk takes UDP and plain RTP by its profile and is never emergency-capable", {
+    when() {
+        const jmp = {name: "JMP", host: "jmp.example.test", port: 5008, transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain",
+            providerProfileEnumId: "VppJmp", registerFlag: "Y", username: "15550100009", password: "three word secret"}
+        const emergency = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "Y"}, jmp))
+        const plain = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "N"}, jmp))
+        const later = plain.voiceTrunkId ? admin("store#VoiceTrunk", {voiceTrunkId: plain.voiceTrunkId, emergencyCapable: "Y"}) : {}
+        const config = sys(() => ec.service.sync().name("org.moqui.call.VoiceServices.get#EngineConfig").call())
+        const engine = config.trunkList.find(t => t.voiceTrunkId == plain.voiceTrunkId)
+        if (plain.voiceTrunkId) admin("delete#VoiceTrunk", {voiceTrunkId: plain.voiceTrunkId})
+        return {emergency, plain, later, engine}
+    },
+    then({emergency, plain, later, engine}) {
+        emergency.reasonCode == "emergencyNotOffered"
+        emergency.voiceTrunkId == null
+        plain.errors == ""
+        plain.voiceTrunkId != null
+        later.reasonCode == "emergencyNotOffered"
+        engine.profile == "jmp"
+        engine.inboundDigest == false
+        engine.emergencyCapable == false
+    }
+})
+
 feature("only a PBX trunk's credentials sign a call in; inbound addresses wider than a /8 or a /32 are refused", {
     when() {
         const pbx = admin("store#VoiceTrunk", {name: "Office PBX", host: "10.0.0.6", transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain",

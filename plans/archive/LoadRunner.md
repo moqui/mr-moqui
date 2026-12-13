@@ -89,7 +89,7 @@ one is missing. It was last changed in 2017 and no longer runs as written: the l
    to be the same on both (§11), so its parameters are the target and a few options, not a server flavor.
 
 Not in scope: reading or writing JMeter's `.jmx`; a recorder or a visual script builder; a distributed runner that
-spreads the generator across machines or a cluster's nodes (§17); replacing the opt-in speed tests ([Profiling2](../Profiling2.md)), which measure single
+spreads the generator across machines or a cluster's nodes (§17); replacing the opt-in speed tests ([Profiling2](Profiling2.md)), which measure single
 paths without a client.
 
 ## 3. Decisions

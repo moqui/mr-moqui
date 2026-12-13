@@ -201,9 +201,12 @@ feature("the first read starts the cursor; arrivals then page in the order they 
 feature("the client config names what the app's inbox source supports offline, in server.features", {
     when() {
         ec.user.internalLoginUser(OWNER)
-        // the hosts a server page may reach through the app are the conf's (client-pages), on the same render
-        const str = withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>
-            ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null))
+        // the hosts a server page may reach through the app are the conf's (client-pages), and the contact books
+        // (dav-server@contact-services, mr-mantle's) give the phone's contacts sync its address (plans/archive/Comms-Messaging2.md
+        // §4), on the same render
+        const str = withConf("dav-server@contact-services", "mantle.party.ContactDavServices", () =>
+            withConf("client-pages@web-hosts", "api.example.com, *.cdn.example.org", () =>
+                ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("qapps/clientConfig", {}, null)))
         const errors = str.errorMessages.join(" | ")
         ec.message.clearErrors()
         let json = {}
@@ -226,6 +229,7 @@ feature("the client config names what the app's inbox source supports offline, i
         features.placeRef == true
         JSON.stringify(features.webHosts) == '["api.example.com","*.cdn.example.org"]'
         JSON.stringify(features.mediaHosts) == "[]"
+        features.contacts.addressBooksUrl.endsWith("/dav/addressbooks/" + OWNER + "/")
     }
 })
 
@@ -455,6 +459,37 @@ feature("a seen check that finds nothing keeps the request's clientRef, and a me
         labels.conflict == false
         unknown.errors == ""
         unknown.found == false
+    }
+})
+
+feature("a queued change the server has already made is done, not a conflict, unless a newer message came", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const thread = makeMessage("Fourth")
+        // read online since the client's mirror saw it unread: the read queued offline from the mirror is done
+        setFields(thread, {isRead: "Y"})
+        const seen = {isRead: false, latestMessageId: thread}
+        const read = attempt("org.moqui.comms.InboxServices.set#ThreadState", {
+            action: "read",
+            targetList: [{store: "email", threadId: thread, seen}]
+        })
+        // a reply came, and was read: the read still does not take a message the client did not see
+        const reply = makeMessage("Re: Fourth", thread)
+        setFields(reply, {isRead: "Y"})
+        const newer = attempt("org.moqui.comms.InboxServices.set#ThreadState", {
+            action: "read",
+            targetList: [{store: "email", threadId: thread, seen}]
+        })
+        return {thread, reply, read, newer}
+    },
+    then({thread, reply, read, newer}) {
+        read.errors == ""
+        read.updatedCount == 1
+        read.failedList.length == 0
+        read.doneKeys[0] == "email:" + thread
+        newer.updatedCount == 0
+        newer.failedList[0].reason == "conflict"
+        newer.failedList[0].current.latestMessageId == reply
     }
 })
 

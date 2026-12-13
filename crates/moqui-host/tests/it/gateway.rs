@@ -26,8 +26,10 @@
 //! (`semantic embedder="llm"`) and the skill retrieval's semantic branch over the fake embeddings, keeps the batches
 //! before a failed one, skips a server that does not answer, and refuses once its binding moves to another model. A
 //! second server checks the gateway's own timeout (504 in the OpenAI shape, past the webapp request deadline) and that
-//! an app password needs a client without `require-client`. With `OPENAI_PYTHON` naming a python that has the `openai`
-//! package, `tests/fixtures/gateway/openai_client.py` runs the official client against the first server.
+//! an app password needs a client without `require-client`, and the audio routes on the built-in engine (a fake speech
+//! to text model through an alias row given a multipart form, a fake text to speech model's audio). With
+//! `OPENAI_PYTHON` naming a python that has the `openai` package, `tests/fixtures/gateway/openai_client.py` runs the
+//! official client against the first server.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "llm"))]
 
@@ -574,6 +576,35 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// A POST of `body` (bytes, of `content_type`) over HTTP/1.0, so the response is not chunked: its head and its body.
+fn post_bytes(address: SocketAddr, key: &str, path: &str, content_type: &str, body: &[u8]) -> (String, Vec<u8>) {
+    let mut request = format!(
+        "POST /llm/v1{path} HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {key}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(body);
+    let mut connection = TcpStream::connect(address).unwrap();
+    connection.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    connection.write_all(&request).unwrap();
+    let mut out = Vec::new();
+    let _ = connection.read_to_end(&mut out);
+    let split = out
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .unwrap_or(out.len());
+    let head = String::from_utf8_lossy(&out[..split]).into_owned();
+    (head, out.get(split + 4..).unwrap_or_default().to_vec())
+}
+
+/// A header's value in a response head.
+fn header_line<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim())
 }
 
 /// A stream request on a connection of its own, its head read, the connection handed back unread beyond that.
@@ -1258,8 +1289,10 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
     let input: u64 = field(canceled, "inputTokens").parse().unwrap();
     assert!(input > 10_000 && field(canceled, "usageEstimated") == "Y", "{input}");
 
-    // a whole call the caller leaves is canceled too: the gateway stops waiting and logs it (the blocking upstream
-    // request itself ends when the model server answers or the call's timeout passes)
+    // a whole call the caller leaves is canceled too: the gateway stops waiting, logs it, and drops the upstream request,
+    // closing its connection, so a model server with one slot (a local llama.cpp) stops working on it and the endpoint's
+    // slot is free at once: on the one-slot `tight` endpoint the next call is answered long before the upstream would
+    // have answered the first (20 s)
     let canceled_rows = |factory: &Arc<ExecutionContextFactory>| {
         calls(factory, "GW_ANN")
             .iter()
@@ -1267,7 +1300,7 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
             .count()
     };
     let before = canceled_rows(&factory);
-    let body = json!({"model": "fast", "messages": [{"role": "user", "content": "slow-whole"}]}).to_string();
+    let body = json!({"model": "tight", "messages": [{"role": "user", "content": "slow-whole"}]}).to_string();
     let mut connection = TcpStream::connect(address).unwrap();
     connection
         .write_all(
@@ -1280,7 +1313,20 @@ fn the_gateway_passes_calls_through_with_keys_quotas_and_usage_on_postgres() {
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     drop(connection);
+    let left = Instant::now();
     wait_until("the whole call to be canceled", || canceled_rows(&factory) > before);
+    wait_until("the upstream to see the whole call dropped", || {
+        upstream.dropped("slow-whole")
+    });
+    let (status, _, body) = send(
+        address,
+        &bearer(&ann),
+        "POST",
+        "/chat/completions",
+        &json!({"model": "tight", "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(left.elapsed() < Duration::from_secs(10), "{:?}", left.elapsed());
 
     // a caller that stops reading frees the endpoint's one slot within its idle limit (2 s): the next call gets it
     let mut stalled = open_stream(
@@ -1467,7 +1513,11 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
         r#"<llm-facade>
     <endpoint id="gw-up" protocol="chat-completions" url="http://127.0.0.1:{}"/>
     <model id="gw-chat" endpoint="gw-up" name="upstream-chat"/>
-    <gateway enabled="true" require-client="false" timeout="3"><alias name="fast" model="gw-chat"/></gateway>
+    <model id="gw-local" endpoint="local" name="fake:embed"><api-config>{{"dimensions": 4}}</api-config></model>
+    <model id="gw-stt" endpoint="local" name="fake:stt"/>
+    <model id="gw-tts" endpoint="local" name="fake:tts"/>
+    <gateway enabled="true" require-client="false" timeout="3"><alias name="fast" model="gw-chat"/>
+        <alias name="local-embed" model="gw-local"/><alias name="local-tts" model="gw-tts"/></gateway>
 </llm-facade>"#,
         upstream.port
     );
@@ -1511,6 +1561,104 @@ fn the_gateway_bounds_a_call_by_its_own_timeout_and_app_passwords_need_a_client(
         "model": "fast", "messages": [{"role": "user", "content": "hi"}]}),
     );
     assert_eq!(status, 200, "{body}");
+    // embeddings of a model on the built-in engine (the framework conf's local endpoint, a fake model) answer in
+    // process, logged as any gateway call; chat with it is not taken
+    let sent = upstream.count();
+    let (status, _, body) = send(
+        address,
+        &format!("Bearer {ann}"),
+        "POST",
+        "/embeddings",
+        &json!({"model": "local-embed", "input": ["forgot password", "ship order"]}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"][1]["embedding"].as_array().map(Vec::len), Some(4), "{body}");
+    assert_eq!(upstream.count(), sent);
+    let logged = calls(&factory, "GW_ANN");
+    let logged = logged.last().unwrap();
+    assert_eq!(
+        (field(logged, "endpointId").as_str(), field(logged, "source").as_str()),
+        ("local", "gateway")
+    );
+    let (status, _, body) = send(
+        address,
+        &format!("Bearer {ann}"),
+        "POST",
+        "/chat/completions",
+        &json!({"model": "local-embed", "messages": [{"role": "user", "content": "hi"}]}),
+    );
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (400, Some("unsupported_model")),
+        "{body}"
+    );
+    // the audio routes on the built-in engine (plans/archive/Machine-Learning.md §2.6): a speech to text model reached
+    // through an alias row, given a multipart form, and a text to speech model's WAV
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        create(
+            &factory,
+            "moqui.llm.LlmModelAlias",
+            &[("alias", "row-stt"), ("modelId", "gw-stt")],
+        );
+    }
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for field in [
+        &16_u32.to_le_bytes()[..],
+        &1_u16.to_le_bytes(),
+        &1_u16.to_le_bytes(),
+        &16_000_u32.to_le_bytes(),
+        &32_000_u32.to_le_bytes(),
+        &2_u16.to_le_bytes(),
+        &16_u16.to_le_bytes(),
+        b"data",
+        &32_000_u32.to_le_bytes(),
+    ] {
+        wav.extend_from_slice(field);
+    }
+    wav.extend(std::iter::repeat_n(0_u8, 32_000));
+    let riff = u32::try_from(wav.len() - 8).unwrap().to_le_bytes();
+    wav[4..8].copy_from_slice(&riff);
+    let mut form = b"--gw-form\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nrow-stt\r\n--gw-form\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".to_vec();
+    form.extend_from_slice(&wav);
+    form.extend_from_slice(b"\r\n--gw-form--\r\n");
+    let (head, body) = post_bytes(
+        address,
+        &ann,
+        "/audio/transcriptions",
+        "multipart/form-data; boundary=gw-form",
+        &form,
+    );
+    let text: Json = serde_json::from_slice(&body).unwrap_or(Json::Null);
+    assert!(
+        head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200"),
+        "{head} {text}"
+    );
+    assert_eq!(text["text"], "Fake transcript of 1.0 seconds of audio.", "{text}");
+    let logged = calls(&factory, "GW_ANN");
+    let logged = logged.last().unwrap();
+    assert_eq!(
+        (
+            field(logged, "modelId").as_str(),
+            field(logged, "source").as_str(),
+            field(logged, "usageEstimated").as_str()
+        ),
+        ("gw-stt", "gateway", "Y")
+    );
+    let (head, body) = post_bytes(
+        address,
+        &ann,
+        "/audio/speech",
+        "application/json",
+        json!({"model": "local-tts", "input": "Hello there"})
+            .to_string()
+            .as_bytes(),
+    );
+    assert!(head.contains(" 200 "), "{head} {}", String::from_utf8_lossy(&body));
+    assert_eq!(header_line(&head, "content-type"), Some("audio/wav"), "{head}");
+    assert!(body.starts_with(b"RIFF"), "{head}");
     let app_password = {
         let context = factory.new_context();
         let _entered = context.enter();

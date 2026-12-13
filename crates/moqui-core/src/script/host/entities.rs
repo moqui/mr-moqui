@@ -62,7 +62,7 @@ pub(super) static PATHS: &[Path] = &[
 ];
 
 static FIND_FN: Method = method!("ec.entity", "find", [Text], None, leaf, find);
-// a generated <entity-find-one>, one crossing for its chain (plans/Profiling3.md S3b)
+// a generated <entity-find-one>, one crossing for its chain (plans/archive/Profiling3.md S3b)
 static FIND_ONE_XML: Method = method!(
     "ec.entity",
     "findOneXml",
@@ -737,7 +737,7 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let facade = entity_facade()?;
     let (state, mut find) = take_find(call)?;
     // which of the entries are fields, in their order: no set of every field name made per call
-    // (plans/Profiling3.md W8)
+    // (plans/archive/Profiling3.md W8)
     let mut fields = None;
     let lent = call.ops.lend(&mut || {
         fields = Some(facade.with_entity(find.entity_name(), |entity, _, _| {
@@ -1030,7 +1030,7 @@ const XML_NO_KEY: i32 = 256;
 
 /// `ec.entity.findOneXml(name, flags, autoMap, fields, selectFields)`: a generated `<entity-find-one>` in one crossing,
 /// where `find(..)`, an option each, `.condition(..)` each, `.selectField(..)` each and `.one()` were five or more
-/// (plans/Profiling3.md S3b). `flags` are the options' bits; `autoMap` is the auto-field-map (`ec.context`: the
+/// (plans/archive/Profiling3.md S3b). `flags` are the options' bits; `autoMap` is the auto-field-map (`ec.context`: the
 /// entity's fields read from the stack, not a copy of the whole context), a map whose entries that are fields
 /// condition the find, or null; `fields` the field-maps as an object (each an equals condition) or null; and
 /// `selectFields` an array of field names or null. The result is `one()`'s.

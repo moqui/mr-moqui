@@ -183,3 +183,25 @@ fn the_offer_takes_web_access_and_ports_from_the_front() {
     assert_eq!(names, ["erp.example.com", "example.com"]);
     assert_eq!(answered.offer.public_names, ["front.example.com"]);
 }
+
+/// Behind a front node (E19) the mail comes in at the front's name and leaves from the edge members: the merged offer
+/// keeps the edge pairing's MX host and sender addresses, which the front's public addresses do not replace.
+#[test]
+fn the_merged_offer_keeps_the_edge_members_mail_senders() {
+    let mut edge = EdgeOffer {
+        addresses: vec!["198.51.100.11".to_string()],
+        ..EdgeOffer::default()
+    };
+    edge.mail.available = true;
+    edge.mail.mx_host = "front.example.com".to_string();
+    edge.mail.sender_addresses = vec!["198.51.100.11".to_string(), "198.51.100.12".to_string()];
+    let front = EdgeOffer {
+        public_names: vec!["front.example.com".to_string()],
+        addresses: vec!["203.0.113.80".to_string()],
+        ..EdgeOffer::default()
+    };
+    let merged = merge_offer(edge.clone(), front);
+    assert_eq!(merged.addresses, ["203.0.113.80"], "the A records name the front");
+    assert_eq!(merged.mail.mx_host, "front.example.com");
+    assert_eq!(merged.mail.sender_addresses, edge.mail.sender_addresses);
+}

@@ -45,7 +45,7 @@ const PROPERTIES: [(&str, &str); 3] = [
     ("moqui_conf__media_server__cascade_enabled", "true"),
 ];
 /// The generated secrets a second member of the cluster takes from the first, by selector: kept in the first's seal
-/// (plans/Sealed-Secrets.md S4), not its properties, and given to the child by their environment names.
+/// (plans/archive/Sealed-Secrets.md S4), not its properties, and given to the child by their environment names.
 const SHARED_SECRETS: [&str; 5] = [
     "webapp-list/webapp[webroot]/session-config@cookie-key",
     "cluster-member@tls-cert",

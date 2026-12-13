@@ -184,7 +184,7 @@ feature('compiled Find Options keeps header-only filters outside table columns',
     const context = {
         sri: { doBoundaryComments: () => false, openFormList: () => ({}), pushContext() {}, popContext() {}, write() {} },
         $v: { formList: (info, form, columns, cfg) => { config = cfg; },
-            fieldBox() {}, radio: () => rendered.push('radio'), textFind: () => rendered.push('text-find') }
+            fieldBox() {}, fieldBoxClose() {}, radio: () => rendered.push('radio'), textFind: () => rendered.push('text-find') }
     };
     runInContext(module.macros['form-list'](form, []), context);
     assert.equal(config.allFields.length, 0);

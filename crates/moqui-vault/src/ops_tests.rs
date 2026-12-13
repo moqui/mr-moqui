@@ -429,7 +429,7 @@ fn a_recovery_of_k_holders_combines_in_the_module_and_rewraps_to_the_new_key() {
     not_mine["held"] = shares[0].clone();
     assert!(call(&mut holders[1], &mut rng, not_mine).is_err());
     let mut forged = deliver.clone();
-    forged["session"]["ephemeral"] = made[1]["public"].as_str().unwrap()[..64].into();
+    forged["session"]["ephemeral"] = made[1]["public"].as_str().unwrap()[..2 * crate::hpke::PUBLIC_LEN].into();
     assert!(call(&mut holders[1], &mut rng, forged)
         .unwrap_err()
         .contains("signature"));
@@ -910,4 +910,128 @@ fn one_time_codes_come_from_the_module_without_the_seed() {
     )
     .unwrap_err()
     .contains("HOTP"));
+}
+
+/// plans/archive/Autofill-Tools.md §3.13: a passkey is made in the module, its body opens like any item's with its key wrapped
+/// in it, an assertion is refused for another relying party or an item that is no passkey, and a passkey body sealed
+/// with no item key of its own to move its key from is refused.
+#[test]
+fn a_passkey_is_made_and_used_in_the_module_and_its_key_never_answered() {
+    let mut rng = TestRng::new("ops-passkey");
+    let mut session = Session::default();
+    call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "vault_key_new", "vault_id": "v", "key_version": 1 }),
+    )
+    .unwrap();
+    let made = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk1", "key_version": 1, "rp_id": "example.com",
+                "user_handle": "dXNlci0x", "user_name": "ada", "user_display_name": "Ada" }),
+    )
+    .unwrap();
+    for name in [
+        "credential_id",
+        "attestation_object",
+        "authenticator_data",
+        "public_key",
+    ] {
+        assert!(made[name].as_str().is_some_and(|text| !text.is_empty()), "{name}");
+    }
+    let args = json!({ "vault_id": "v", "item_id": "pk1", "key_version": 1, "wrapped_item_key": made["wrapped_item_key"],
+                       "sealed_body": made["sealed_body"] });
+    let mut open = args.clone();
+    open["op"] = json!("item_open");
+    let opened = call(&mut session, &mut rng, open).unwrap();
+    let body: Value = serde_json::from_str(opened["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["type"], json!("passkey"));
+    assert_eq!(body["fields"]["rpId"], json!("example.com"));
+    assert_eq!(body["fields"]["credentialId"], made["credential_id"]);
+    assert_eq!(body["fields"]["userHandle"], json!("dXNlci0x"));
+    assert_eq!(body["uris"], json!(["https://example.com"]));
+    // an app's passkey keeps the app among its websites; anything else is refused
+    let app = "androidapp://com.bank.app#sha256=aa11";
+    let for_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk3", "key_version": 1, "rp_id": "example.com",
+                "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": app }),
+    )
+    .unwrap();
+    let opened_app = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "item_open", "vault_id": "v", "item_id": "pk3", "key_version": 1,
+                "wrapped_item_key": for_app["wrapped_item_key"], "sealed_body": for_app["sealed_body"] }),
+    )
+    .unwrap();
+    let app_body: Value = serde_json::from_str(opened_app["body"].as_str().unwrap()).unwrap();
+    assert_eq!(app_body["uris"], json!(["https://example.com", app]));
+    for bad in ["https://evil.example", "androidapp://a b"] {
+        assert!(call(
+            &mut session,
+            &mut rng,
+            json!({ "op": "passkey_create", "vault_id": "v", "item_id": "pk4", "key_version": 1,
+                    "rp_id": "example.com", "user_handle": "dXNlci0x", "user_name": "ada", "app_uri": bad }),
+        )
+        .is_err());
+    }
+    // the key in the body is wrapped: a nonce, the 32 bytes and a tag
+    assert_eq!(body["fields"]["privateKey"].as_str().unwrap().len(), 2 * (12 + 32 + 16));
+    let mut summary = args.clone();
+    summary["op"] = json!("item_summary");
+    assert!(call(&mut session, &mut rng, summary).unwrap()["fields"]
+        .get("privateKey")
+        .is_none());
+
+    let mut assert_args = args.clone();
+    assert_args["op"] = json!("passkey_assert");
+    assert_args["rp_id"] = json!("example.com");
+    assert_args["client_data_hash"] = json!("07".repeat(32));
+    let asserted = call(&mut session, &mut rng, assert_args.clone()).unwrap();
+    assert_eq!(asserted["credential_id"], made["credential_id"]);
+    // the user verified only when the caller says so: UP always, UV with user_verified
+    let flags_of =
+        |answer: &Value| crate::passkey::from_base64url(answer["authenticator_data"].as_str().unwrap()).unwrap()[32];
+    let present = crate::passkey::FLAG_UP | crate::passkey::FLAG_BE | crate::passkey::FLAG_BS;
+    assert_eq!(
+        flags_of(&made),
+        present | crate::passkey::FLAG_AT,
+        "created with no user_verified"
+    );
+    assert_eq!(flags_of(&asserted), present);
+    let mut verified = assert_args.clone();
+    verified["user_verified"] = json!(true);
+    assert_eq!(
+        flags_of(&call(&mut session, &mut rng, verified).unwrap()),
+        present | crate::passkey::FLAG_UV
+    );
+    assert!(asserted["signature"].as_str().is_some_and(|text| text.len() > 80));
+    let mut other_rp = assert_args.clone();
+    other_rp["rp_id"] = json!("evil.example");
+    assert!(call(&mut session, &mut rng, other_rp)
+        .unwrap_err()
+        .contains("relying party"));
+    // a passkey body with no item key of its own to move from: refused, never a key the module did not make
+    let forged = json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk2", "key_version": 1,
+                         "body": json!({ "v": 1, "type": "passkey", "fields": { "rpId": "example.com",
+                                         "privateKey": body["fields"]["privateKey"] } }).to_string() });
+    assert!(call(&mut session, &mut rng, forged)
+        .unwrap_err()
+        .contains("own item key"));
+    // a body edited at the same item key keeps its key as it is, and still asserts
+    let mut edited = body.clone();
+    edited["name"] = json!("My example");
+    let resealed = call(
+        &mut session,
+        &mut rng,
+        json!({ "op": "item_seal", "vault_id": "v", "item_id": "pk1", "key_version": 1, "body": edited.to_string(),
+                "wrapped_item_key": made["wrapped_item_key"], "wrapped_key_version": 1, "item_key_version": 1 }),
+    )
+    .unwrap();
+    assert_eq!(resealed["new_item_key"], json!(false));
+    assert_args["sealed_body"] = resealed["sealed_body"].clone();
+    assert!(call(&mut session, &mut rng, assert_args).is_ok());
 }

@@ -1,4 +1,4 @@
-// The sign-in matrix (plans/Sealed-Secrets.md §4 S7, §2.1, §3.6): each sign-in path over HTTP × the cases the core
+// The sign-in matrix (plans/archive/Sealed-Secrets.md §4 S7, §2.1, §3.6): each sign-in path over HTTP × the cases the core
 // decides one way on every path, against a server with the users of test/ClientFixtures.spec.js (sec.signin.*,
 // sec.mfa.totp). The paths over HTTP: the REST login (/rest/login), HTTP Basic, the authUsername and authPassword
 // parameters, and the api_key and login_key headers. The cases: the right credential (the control), a wrong one, an

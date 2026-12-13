@@ -64,7 +64,7 @@ feature("v5.0.0-7.2.3: a session id is at least 128 bits, a new one for each ses
     when() {
         const ids = [0, 1, 2].map(() => {
             const cookie = session().get("/Login").cookie(SESSION_COOKIE)
-            // the cookie is <id>.<key generation>.<mac> (plans/Sealed-Secrets.md S2): the id is its first part
+            // the cookie is <id>.<key generation>.<mac> (plans/archive/Sealed-Secrets.md S2): the id is its first part
             return cookie == null ? "" : cookie.value.split(".")[0]
         })
         return { ids }

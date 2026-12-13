@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Derived state" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The state of an activity, derived and never typed in (plans/Dev-HEMP.md H10, §3.6 with its amendment of
+        P3): one rule that the story rows, the Existing System and the Overview read, so a story becomes the overview of
+        what is supported and what is not.</description>
+    <link type="designs" ref="story/AnalyseExistingSystem#ak3he"/>
+    <link type="designs" ref="story/AnalyseExistingSystem#axacs"/>
+    <link type="designs" ref="story/AnalyseExistingSystem#axnw5"/>
+    <link type="designs" ref="story/DesignUserInterface#abwbk"/>
+    <link type="designs" ref="story/Implement#afj9h"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempStory"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.get#HempAnalysis"/>
+    <link type="implements" artifact="service:org.moqui.devaide.OverviewServices.get#HempOverview"/>
+    <link type="code" file="src/hemp/state.rs"/>
+    <link type="code" file="src/overview.rs"/>
+    <trigger>A story's rows, the Existing System's activities or the Overview are read.</trigger>
+    <step id="tk2wd"><text>Read the analysis items of every loaded set that name the activity; of several, take the partial
+        overlap, then the gap, then the overlap, then no system interaction. None is not analysed, and for a component
+        built from scratch every activity counts as a gap.</text></step>
+    <step id="t5pyb"><text>An overlap, full or partial, that names a screen or service the index does not have is overlap,
+        broken; while the index is not built nothing is verified.</text></step>
+    <step id="tr9am"><text>A gap or partial overlap that an outline element, a process outline or a system interface designs is
+        designed; a data statement alone does not design an activity.</text></step>
+    <step id="tc0vh"><text>Designed, and each design that designs it has a resolved implements link, is implemented; a prototype
+        is not.</text></step>
+    <step id="tx6ge"><text>The newest review item of the activity decides over the analysis: not supported; else accepted when
+        Expert User accepted; else functionally supported or not applicable.</text></step>
+    <step id="tf1sz"><text>A high-level activity takes the least advanced state of its detailed story's activities, in the order
+        of §3.6, walking each story once with a visited path; one whose detailed story is in a component not loaded is
+        unknown.</text></step>
+</process-outline>

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The secret store of S4 (plans/Sealed-Secrets.md §3.1): SecretValue rows sealed under their name and generation, a
+//! The secret store of S4 (plans/archive/Sealed-Secrets.md §3.1): SecretValue rows sealed under their name and generation, a
 //! generated secret made once into its row, a boot with no seal that keeps nothing, and the names a script never gets.
 
 use std::path::PathBuf;

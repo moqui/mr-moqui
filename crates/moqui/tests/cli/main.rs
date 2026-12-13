@@ -19,6 +19,7 @@ use std::process::Command;
 
 mod check;
 mod lint;
+mod models;
 mod serve;
 mod skeleton;
 mod template;

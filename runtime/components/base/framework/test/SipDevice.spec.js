@@ -177,7 +177,7 @@ feature("a phone of an account past its end date or disabled for good gets no ve
         setAccount({terminateDate: null, disabled: "Y"})
         const disabled = auth()
         // the account's password guessed into a lock window: the phone has its own credential, which the lock does not
-        // stop (plans/Sealed-Secrets.md §3.6)
+        // stop (plans/archive/Sealed-Secrets.md §3.6)
         setAccount({disabledDateTime: new Date()})
         const locked = auth()
         setAccount({disabled: "N", disabledDateTime: null, requirePasswordChange: "Y"})

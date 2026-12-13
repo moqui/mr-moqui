@@ -117,7 +117,17 @@ fn agent_args_parse() {
     let replay = parse_test_args(&["--agents".to_string(), "--replay".to_string(), "dir".to_string()]).unwrap();
     assert_eq!(replay.replay, Some(PathBuf::from("dir")));
     assert_eq!(replay.runs, 1);
-    for bad in [["--runs", "0"], ["--seed", "x"], ["--min-pass", "2"]] {
+    let level =
+        parse_test_args(&["--agents", "--reasoning", "high", "--compare", "a", "--compare", "b"].map(String::from))
+            .unwrap();
+    assert_eq!(level.reasoning.as_deref(), Some("high"));
+    assert_eq!(level.compare, [PathBuf::from("a"), PathBuf::from("b")]);
+    for bad in [
+        ["--runs", "0"],
+        ["--seed", "x"],
+        ["--min-pass", "2"],
+        ["--reasoning", "xhigh"],
+    ] {
         let bad: Vec<String> = bad.iter().map(|arg| (*arg).to_string()).collect();
         assert!(parse_test_args(&bad).is_err(), "{bad:?}");
     }
@@ -567,14 +577,14 @@ fn worker_units_follow_the_suite_chain_and_depends_on() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A live agent evaluation takes only the `llm-facade` entries of the runtime's `.env` into the scratch runtime's
-/// process.
+/// A live agent evaluation takes only the `llm-facade` and `ml` entries of the runtime's `.env` into the scratch
+/// runtime's process.
 #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
 #[test]
 fn a_live_agent_run_carries_only_the_llm_settings_of_the_dotenv() {
     let text = "# secrets\nmoqui_conf__entity_facade__crypt_pass=secret\n\
         moqui_conf__llm_facade__endpoint__ANTHROPIC__api_key=sk-ant-test\nmoqui_conf__llm_facade__default_model=claude-haiku\n\
-        MOQUI_CONF__LLM_FACADE__MODEL__DEFAULT__NAME=\n";
+        MOQUI_CONF__LLM_FACADE__MODEL__DEFAULT__NAME=\nmoqui_conf__ml__model_roots=/disk/models\n";
     assert_eq!(
         super::agents::llm_settings(text),
         vec![
@@ -585,6 +595,10 @@ fn a_live_agent_run_carries_only_the_llm_settings_of_the_dotenv() {
             (
                 "moqui_conf__llm_facade__default_model".to_string(),
                 "claude-haiku".to_string()
+            ),
+            (
+                "moqui_conf__ml__model_roots".to_string(),
+                "/disk/models".to_string()
             ),
         ]
     );
@@ -639,4 +653,21 @@ fn serve_sees_a_setting_the_user_named_in_any_spelling() {
     moqui_lib::env::set_property(name, "");
     assert!(!serve::user_named(selector), "an empty value names nothing");
     moqui_lib::env::clear_property(name);
+}
+
+#[test]
+fn an_acceptance_run_finds_the_models_of_the_real_runtime() {
+    let real = Path::new("/work/checkout/runtime");
+    let scratch = Path::new("/tmp/moqui-test-1/runtime");
+    assert_eq!(
+        acceptance_models_location(real, scratch, ""),
+        Some(PathBuf::from("/work/checkout/runtime/models"))
+    );
+    assert_eq!(
+        acceptance_models_location(real, scratch, "ml/models"),
+        Some(PathBuf::from("/work/checkout/runtime/ml/models"))
+    );
+    // set to a place of its own, or run on the real runtime: as it is
+    assert_eq!(acceptance_models_location(real, scratch, "/data/models"), None);
+    assert_eq!(acceptance_models_location(real, real, ""), None);
 }

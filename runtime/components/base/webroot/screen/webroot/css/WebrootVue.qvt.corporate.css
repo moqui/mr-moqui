@@ -1,0 +1,23 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The Corporate theme (CORPORATE_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css
+   in that theme only: a brand-gradient header with light text, a page wash toward the brand, gradient primary buttons and the accent on
+   the menu's current screen, all drawn from the scheme's brand colors, so any scheme (Slate, Ocean, Crimson, ...) is a corporate look.
+
+   It only sets shape tokens, at the specificity of a scheme's sheet (:where), so a scheme's own shape tokens (Rainbow's flag) and the
+   user's color overrides still win. The light header's text is the theme's own token, --m-corporate-header-fg: a scheme's header-fg
+   is for its light header, which this theme replaces. */
+body.m-theme-corporate {
+    --m-btn-primary-bg:linear-gradient(135deg, var(--q-primary), color-mix(in srgb, var(--q-primary) 40%, var(--q-secondary)));
+    --m-drawer-current-bg:color-mix(in srgb, var(--q-accent) 15%, var(--m-drawer-bg));
+    --m-drawer-current-fg:var(--m-text);
+    --m-header-shadow:0 2px 10px rgba(0,0,0,.18);
+    --m-card-shadow:0 1px 2px rgba(0,0,0,.05), 0 2px 8px color-mix(in srgb, var(--q-primary) 10%, transparent); }
+body.m-theme-corporate:where(:not(.body--dark)) {
+    --m-header-bg-image:linear-gradient(90deg, color-mix(in srgb, var(--q-primary) 35%, #0b1120), var(--q-primary));
+    --m-page-bg-image:linear-gradient(180deg, color-mix(in srgb, var(--q-primary) 7%, var(--m-page-bg)), var(--m-page-bg) 260px); }
+body.m-theme-corporate:where(.body--dark) {
+    --m-header-bg-image:linear-gradient(90deg, var(--m-header-bg), color-mix(in srgb, var(--q-primary) 35%, var(--m-header-bg)));
+    --m-page-bg-image:linear-gradient(180deg, color-mix(in srgb, var(--q-primary) 10%, var(--m-page-bg)), var(--m-page-bg) 260px); }
+/* set on the header itself, so it wins over the scheme's header-fg on the body */
+body.m-theme-corporate:not(.body--dark) .q-header { --m-header-fg:var(--m-corporate-header-fg, #fff); }

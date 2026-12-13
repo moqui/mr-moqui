@@ -24,8 +24,9 @@ use crate::components::Line;
 use crate::forms::FocusKind;
 use crate::keys::Action;
 use crate::layout::{
-    display_width, dotted_label, frame_with, layout_levels, truncate_width, Breakpoints, FormLine, Frame, Inline,
-    LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Piece, TreeMark, WidthClass,
+    display_width, dotted_label, frame_with, layout_levels, parts_height, truncate_width, Breakpoints, FormLine, Frame,
+    Inline, LabelMode, LaidBox, LaidCol, LaidField, LaidList, LaidOut, LaidStatus, LaidTree, Part, Piece, TreeMark,
+    WidthClass,
 };
 use crate::model::{Cell, Node, Widget};
 use crate::session::{DrawerRow, Session};
@@ -125,7 +126,20 @@ pub fn draw(
         target
     };
     if let Some((y, h)) = target {
-        if y < top {
+        // The first thing to focus has nothing to focus above it, only the screen's header lines: going back up to it
+        // shows them too, as far as it stays in view (Marble's home, whose first link is under its title and text). A
+        // list, tree or component counts at its top only (its first row), so moving up its rows scrolls a row at a time.
+        let first = session.focus().is_some_and(|focus| {
+            session.focus_order().first().is_some_and(|item| item.key == focus.key)
+                && match focus.kind {
+                    FocusKind::List => session.row_at(&focus.key) == 0,
+                    FocusKind::Tree | FocusKind::Component => false,
+                    _ => true,
+                }
+        });
+        if first && y + h <= top + body_rows {
+            top = top.min((y + h).saturating_sub(body_rows).min(y));
+        } else if y < top {
             top = y;
         } else if y + h > top + body_rows {
             top = (y + h).saturating_sub(body_rows);
@@ -240,10 +254,12 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
         left.push(' ');
     }
     left.push_str(&names.join(&crumb));
-    let spin = if session.is_busy() {
-        format!("{}  ", spinner(paint.theme.ascii))
-    } else {
-        String::new()
+    // where the record shown is in the list it was opened from (`3 of 212`, F5), kept before the counters at every width
+    let spin = match session.walk_place() {
+        Some((_, place)) if session.is_busy() => format!("{}  {place}  ", spinner(paint.theme.ascii)),
+        Some((_, place)) => format!("{place}  "),
+        None if session.is_busy() => format!("{}  ", spinner(paint.theme.ascii)),
+        None => String::new(),
     };
     // The counters: `Today 3  Chat 1  Notif 2`, then `Tdy 3 Cht 1 Ntf 2`, then `T3 C1 N2`, the first that does not cut
     // the crumbs (the long one from the md width); then the user and the clock, dropped in that order while the crumbs
@@ -286,16 +302,24 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     };
     let clock = match clock {
         Some(clock) => format!("{clock} "),
-        None => format!("{} ", jiff::Zoned::now().strftime("%a %H:%M")),
+        None => format!("{} ", jiff::ZonedDateTime::now().strftime("%a %H:%M")),
     };
+    // the chips of the shell's indicators (Marble's organization: `[ACME]`), first on the right, each a link to its screen;
+    // dropped, with the user, before the counters when the crumbs need the room
+    let chips: String = session
+        .indicators()
+        .iter()
+        .map(|chip| format!("[{}]  ", chip.label))
+        .collect();
     let mut choices = Vec::new();
     if framed.class >= WidthClass::Md {
-        choices.push(format!("{spin}{long}{user}{clock}"));
+        choices.push(format!("{chips}{spin}{long}{user}{clock}"));
     }
     if !middle.is_empty() {
         middle.push(' ');
-        choices.push(format!("{spin}{middle}{user}{clock}"));
+        choices.push(format!("{chips}{spin}{middle}{user}{clock}"));
     }
+    choices.push(format!("{chips}{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{clock}"));
     choices.push(format!("{spin}{short}"));
@@ -313,6 +337,26 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     }
     let x = u16::try_from(width.saturating_sub(display_width(&right))).unwrap_or(0);
     paint.fixed(x, 0, &right, Look::role(Role::Muted), display_width(&right));
+    if !chips.is_empty() && right.starts_with(&chips) {
+        let mut at = x;
+        for chip in session.indicators() {
+            let shown = u16::try_from(display_width(&chip.label) + 2).unwrap_or(0);
+            paint.fixed(
+                at,
+                0,
+                &format!("[{}]", chip.label),
+                Look::role(Role::Primary),
+                usize::from(shown),
+            );
+            if !chip.url.is_empty() {
+                paint.area(
+                    Rect::new(at, 0, shown, 1),
+                    Target::Tab(crate::session::terminal_url(&chip.url)),
+                );
+            }
+            at = at.saturating_add(shown + 2);
+        }
+    }
 }
 
 /// A counter's word in three letters: its first and the consonants after it (`Today` is `Tdy`, `Notif` is `Ntf`), or
@@ -496,7 +540,13 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
         Some(FocusKind::Text) => {
             if matches!(
                 session.field_widget(session.focus_id()),
-                Some(Widget::DateTime { .. } | Widget::DateFind { .. } | Widget::TextFind { .. })
+                Some(
+                    Widget::DateTime { .. }
+                        | Widget::DateFind { .. }
+                        | Widget::DatePeriod { .. }
+                        | Widget::TimeRange { .. }
+                        | Widget::TextFind { .. }
+                )
             ) {
                 actions.push(Action::Prompt);
             }
@@ -534,38 +584,62 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
         Some(FocusKind::Component) if session.view_of(session.focus_id()).is_some() => actions.push(Action::View),
         _ => {}
     }
-    actions.extend([
-        Action::Back,
-        Action::Refresh,
-        Action::Drawer,
-        Action::Cancel,
-        Action::NumberLinks,
-        Action::Quit,
-        Action::Palette,
-        Action::QuickCreate,
-        Action::Mouse,
-    ]);
+    // the screen's own keys (`h=Hold`) come after Back, before the keys every screen has
+    let mut hints: Vec<(String, Target)> = actions
+        .into_iter()
+        .chain([Action::Back])
+        .filter_map(|action| keys.hint(action).map(|hint| (hint, Target::KeyLine(action))))
+        .collect();
+    // on a record opened from a list, its keys to the one before and after it (`[ ]=Prev/Next`, F5)
+    if session.walk_place().is_some() {
+        if let (Some(prev), Some(next)) = (
+            keys.chords(Action::RecordPrev).first(),
+            keys.chords(Action::RecordNext).first(),
+        ) {
+            hints.push((
+                format!("{} {}=Prev/Next", prev.label(), next.label()),
+                Target::KeyLine(Action::RecordNext),
+            ));
+        }
+    }
+    hints.extend(session.shortcuts().into_iter().map(|shortcut| {
+        (
+            format!("{}={}", shortcut.key, shortcut.label),
+            Target::Shortcut(shortcut.key),
+        )
+    }));
+    hints.extend(
+        [
+            Action::Refresh,
+            Action::Drawer,
+            Action::Cancel,
+            Action::NumberLinks,
+            Action::Quit,
+            Action::Palette,
+            Action::QuickCreate,
+            Action::Mouse,
+        ]
+        .into_iter()
+        .filter_map(|action| keys.hint(action).map(|hint| (hint, Target::KeyLine(action)))),
+    );
     let mut line = String::new();
     let mut entries = Vec::new();
-    for action in actions {
-        let Some(hint) = keys.hint(action) else {
-            continue;
-        };
+    for (hint, target) in hints {
         if display_width(&line) + display_width(&hint) + 2 > usize::from(width) {
             break;
         }
         line.push(' ');
-        entries.push((display_width(&line), display_width(&hint), action));
+        entries.push((display_width(&line), display_width(&hint), target));
         line.push_str(&hint);
         line.push(' ');
     }
     paint.fixed(0, row, &line, Look::role(Role::Muted), usize::from(width));
     // A click on an entry presses its key.
-    for (start, used, action) in entries {
+    for (start, used, target) in entries {
         let (Ok(start), Ok(used)) = (u16::try_from(start), u16::try_from(used)) else {
             continue;
         };
-        paint.area(Rect::new(start, row, used, 1), Target::KeyLine(action));
+        paint.area(Rect::new(start, row, used, 1), target);
     }
 }
 
@@ -597,9 +671,17 @@ fn find_in(piece: &Piece, id: &str, session: &Session, y: usize) -> Option<(usiz
         }
         Piece::Row(placed) => placed.iter().find_map(|item| find_in(&item.piece, id, session, y)),
         Piece::Box(laid) => {
-            let mut at = y + 1 + usize::from(!laid.toolbar.is_empty());
-            if laid.toolbar.iter().any(|item| item.id() == id) || laid.id == id {
+            let mut at = y + 1 + laid.toolbar.len();
+            if laid.id == id {
                 return Some((y, 2));
+            }
+            // a toolbar button: the box's top down to its line
+            if let Some(line) = laid
+                .toolbar
+                .iter()
+                .position(|line| line.iter().any(|item| item.id() == id))
+            {
+                return Some((y, 2 + line));
             }
             for piece in &laid.body {
                 if let Some(found) = find_in(piece, id, session, at) {
@@ -618,10 +700,14 @@ fn find_in(piece: &Piece, id: &str, session: &Session, y: usize) -> Option<(usiz
                     FormLine::Text(text) => text.lines.len(),
                     FormLine::Buttons(_) | FormLine::Group(_) => 1,
                     FormLine::Link(link) => link.height(),
+                    FormLine::Parts(parts) => parts_height(parts),
                 };
                 let found = match line {
                     FormLine::Field(field) => field.id == id,
                     FormLine::Cells(cells) => cells.iter().any(|(_, field)| field.id == id),
+                    FormLine::Parts(parts) => parts
+                        .iter()
+                        .any(|(_, part)| matches!(part, Part::Field(field) if field.id == id)),
                     FormLine::Buttons(items) => items.iter().any(|item| item.id() == id),
                     FormLine::Link(link) => link.link.id() == id,
                     FormLine::Text(_) | FormLine::Group(_) => false,
@@ -817,12 +903,12 @@ fn draw_box(paint: &mut Painter, session: &Session, laid: &LaidBox, x: u16, y: u
     }
     let inner_x = x + 2;
     let mut at = y + 1;
-    if !laid.toolbar.is_empty() {
-        draw_inline(paint, session, &laid.toolbar, inner_x, at);
-        at += 1;
-    }
     let right = paint.right;
     paint.right = (x + laid.w).saturating_sub(1).min(right);
+    for line in &laid.toolbar {
+        draw_inline(paint, session, line, inner_x, at);
+        at += 1;
+    }
     for piece in &laid.body {
         draw_piece(paint, session, piece, inner_x, at);
         at += piece.height();
@@ -894,6 +980,29 @@ fn draw_form_line(paint: &mut Painter, session: &Session, line: &FormLine, x: u1
             }
             text.lines.len()
         }
+        FormLine::Parts(parts) => {
+            for (part_x, part) in parts {
+                let at = x + part_x;
+                let room = usize::from(paint.right.saturating_sub(at));
+                match part {
+                    Part::Label { text, label_width } => {
+                        let label = dotted_label(text, label_width + 2);
+                        paint.text(at, y, &label, Look::role(Role::Text), label_width + 2);
+                        let colon = at + u16::try_from(label_width + 2).unwrap_or(0);
+                        paint.text(colon, y, ":", Look::role(Role::Muted), 1);
+                    }
+                    Part::Text(text) => {
+                        paint.text(at, y, text, Look::role(Role::Text), room);
+                    }
+                    Part::Field(field) => {
+                        paint.target(Target::Focus(field.id.clone()), |paint| {
+                            draw_field(paint, session, field, at, y)
+                        });
+                    }
+                }
+            }
+            parts_height(parts)
+        }
     }
 }
 
@@ -957,7 +1066,8 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
     let id = &field.id;
     let width = field.value_width.max(4);
     let focus_key = session.focus_id();
-    let after = |paint: &mut Painter, used: usize, key: &str| {
+    // the marks after a part of the value that ends `used` columns from its start, on row `y`
+    let after_at = |paint: &mut Painter, used: usize, key: &str, y: usize| {
         let mut col = x + u16::try_from(used).unwrap_or(0);
         if session.is_dirty(key) {
             col += u16::try_from(paint.text(col, y, paint.theme.glyph(Glyph::Changed), Look::role(Role::Changed), 1))
@@ -976,6 +1086,40 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
         // A value Assist filled is tagged, so color is not the only cue (plan 4.11).
         if session.assist_filled(key) {
             paint.text(col, y, " Assist", Look::role(Role::Info), 7);
+        }
+    };
+    let after = |paint: &mut Painter, used: usize, key: &str| after_at(paint, used, key, y);
+    // from – thru of a range of dates, `width` columns from column `at` of row `row`
+    let from_thru = |paint: &mut Painter, at: u16, row: usize, width: usize| {
+        let half = width.saturating_sub(3) / 2;
+        let from = format!("{id}#from");
+        let thru = format!("{id}#thru");
+        paint.spot(&from, at, row);
+        let used = input(paint, session, &from, at, row, half, false, false);
+        after_at(paint, used + usize::from(at - x), &from, row);
+        let thru_x = at + u16::try_from(half + 3).unwrap_or(0);
+        paint.text(
+            at + u16::try_from(half + 1).unwrap_or(0),
+            row,
+            "–",
+            Look::role(Role::Muted),
+            1,
+        );
+        paint.spot(&thru, thru_x, row);
+        let used = input(paint, session, &thru, thru_x, row, half, false, false);
+        after_at(paint, used + usize::from(thru_x - x), &thru, row);
+    };
+    // the choice of a date period or a time range takes the first row; its dates go beside it, or under it when the
+    // field has a second row for them (`layout::lay_field`)
+    let dates_at = |width: usize| {
+        if field.rows > 1 {
+            (x, y + 1, width)
+        } else {
+            (
+                x + u16::try_from(PERIOD_WIDTH + 2).unwrap_or(0),
+                y,
+                width.saturating_sub(PERIOD_WIDTH + 2),
+            )
         }
     };
     match widget {
@@ -1016,7 +1160,64 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
                 );
             }
         }
-        Widget::DateFind { .. } | Widget::RangeFind { .. } | Widget::DatePeriod { .. } => {
+        Widget::DatePeriod { choices, .. } => {
+            // the period choice ("Last 30 Days"), then from – thru for a range of dates when none is chosen
+            let key = format!("{id}#period");
+            let chosen = session.buffer(&key);
+            // the empty choice is a range of dates, labelled by the server in the user's language
+            let label = match label_of(choices, chosen) {
+                label if label.is_empty() => "Range".to_string(),
+                label => label,
+            };
+            paint.spot(&key, x, y);
+            let inner = PERIOD_WIDTH.saturating_sub(4);
+            let shown = format!(
+                "[{:<inner$} {}]",
+                truncate_width(&label, inner),
+                paint.theme.glyph(Glyph::DropDown)
+            );
+            let used = paint.text(
+                x,
+                y,
+                &shown,
+                Look::role(Role::Field).focused(focus_key == key.as_str()),
+                PERIOD_WIDTH,
+            );
+            after(paint, used, &key);
+            if chosen.is_empty() {
+                let (at, row, room) = dates_at(width);
+                from_thru(paint, at, row, room);
+            }
+        }
+        Widget::TimeRange { choices, .. } => {
+            // the range's name ("Last 7 days", or "Custom" for texts no quick range has), then from – thru
+            let key = format!("{id}#range");
+            let from = format!("{id}#from");
+            let thru = format!("{id}#thru");
+            let current = format!("{}|{}", session.buffer(&from), session.buffer(&thru));
+            let label = choices
+                .iter()
+                .find(|choice| choice.value == current)
+                .map_or_else(|| "Custom".to_string(), |choice| choice.label.clone());
+            paint.spot(&key, x, y);
+            let inner = PERIOD_WIDTH.saturating_sub(4);
+            let shown = format!(
+                "[{:<inner$} {}]",
+                truncate_width(&label, inner),
+                paint.theme.glyph(Glyph::DropDown)
+            );
+            let used = paint.text(
+                x,
+                y,
+                &shown,
+                Look::role(Role::Field).focused(focus_key == key.as_str()),
+                PERIOD_WIDTH,
+            );
+            after(paint, used, &key);
+            let (at, row, room) = dates_at(width);
+            from_thru(paint, at, row, room);
+        }
+        Widget::DateFind { .. } | Widget::RangeFind { .. } => {
             let half = width.saturating_sub(3) / 2;
             let from = format!("{id}#from");
             let thru = format!("{id}#thru");
@@ -1724,7 +1925,14 @@ pub(crate) fn filter_summary(session: &Session, list: &crate::model::FormList) -
             let value = session.buffer(id);
             let from = session.buffer(&format!("{id}#from"));
             let thru = session.buffer(&format!("{id}#thru"));
-            if !value.is_empty() {
+            let period = format!("{id}#period");
+            let chosen = session.buffer(&period);
+            if !chosen.is_empty() {
+                parts.push(format!(
+                    "{title} {}",
+                    label_of(session.index().choices(&period), chosen)
+                ));
+            } else if !value.is_empty() {
                 let shown = match w {
                     Widget::DropDown { .. } | Widget::Radio { .. } | Widget::Check { .. } => {
                         let choices = session.index().choices(id);
@@ -1748,6 +1956,9 @@ pub(crate) fn filter_summary(session: &Session, list: &crate::model::FormList) -
     });
     (!parts.is_empty()).then(|| format!("Find: {}", parts.join(", ")))
 }
+
+/// The columns of a date period's period choice, "[Last 30 Days  ▾]".
+const PERIOD_WIDTH: usize = 18;
 
 /// A part of a list cell as drawn: a link with its number, a field of a row form with its current value and marks, or
 /// text.

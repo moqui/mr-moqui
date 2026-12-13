@@ -74,7 +74,7 @@ const CRYPT_PASS_OLD: &str = "entity-facade@crypt-pass-old";
 /// before the keyring.
 const MACHINE_LABEL: &str = "vault-machine";
 
-/// The server's machine key, to seal under: the keyring's active `vault-machine` version (plans/Sealed-Secrets.md S1),
+/// The server's machine key, to seal under: the keyring's active `vault-machine` version (plans/archive/Sealed-Secrets.md S1),
 /// else, with no keyring (no seal), HKDF of the field pass, read through the factory's secret handle as the entity
 /// facade's cipher is made from it.
 pub(crate) fn machine_key() -> Result<Key32, LibError> {

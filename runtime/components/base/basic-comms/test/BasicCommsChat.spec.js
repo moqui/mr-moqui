@@ -134,6 +134,24 @@ feature("a user with no party makes a room with john.doe and they talk in it", {
     }
 })
 
+// MD5-5: a refusal is a 4xx, so an outbox (WebrootChat.js and moqui-client classify) shows it not sent instead of
+// retrying it, and posting it once the user is in the room again
+feature("a send to a room the user is not in is refused with a 400, and nothing is posted", {
+    when() {
+        ec.user.internalLoginUser("basic.comms.chat.client")
+        const refused = post("send", {chatRoomId: roomId, body: "<p>Not a member</p>", clientRef: "bc-refused-1"})
+        login("john.doe")
+        const posted = sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", roomId).condition("clientRef", "bc-refused-1").count())
+        return {refused, posted}
+    },
+    then({refused, posted}) {
+        refused.status == 400
+        refused.errors.includes(roomId)
+        refused.json != null && refused.json.eventSeq == null
+        posted == 0
+    }
+})
+
 feature("john.doe gets the app's message actions and record providers through either mount", {
     when() {
         login("john.doe")

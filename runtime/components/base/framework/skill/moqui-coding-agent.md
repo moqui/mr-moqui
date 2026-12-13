@@ -53,7 +53,17 @@ before changing a file for one. References, expressions and XML that does not pa
 Names in a file are checked against what the server loaded. `moqui refs <name>` lists what uses an artifact (`--in`)
 or what it uses (`--out`): the name is an artifact id (`entity:moqui.example.Example`, `service:a.B.run#Thing`,
 `screen:component://...`, `form:component://...#Name`), a full or short name (`OrderHeader`, `place#Order`), or a file.
-On a dev server the same index answers the MCP tools `artifact` (find, describe, refs, at), `source` and `check`.
+On a dev server the same index answers the MCP tools `artifact` (find, describe, refs, at, trace), `source` and
+`check`.
+
+Before changing an artifact in a component with a `hemp/` set, find what it was built for:
+`moqui refs <file or id> --hemp` (the `artifact` tool's `trace`) lists the designs, activities and stories it traces to,
+and from a HEMP item the code built for it. A design names what is built for it with a link
+(`<link type="implements" artifact="form:component://...#Name"/>`) and the code names the design with a tag on its own
+line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust or JavaScript);
+write or change the link and the tag in the same change, and keep a tag when you move or rename what it is on. A
+commit that delivers an activity names it in a trailer at the end of its message, one a line with the component:
+`Activity: my-site:story/FulfilOrder#a7k2`.
 
 - No entity or view entity has this name.
 - No service has this name, and it is not an entity-auto name of an entity.

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sign-in core (plans/Sealed-Secrets.md §3.6, S7c): one check of whether an identity may sign in, which every path
+//! The sign-in core (plans/archive/Sealed-Secrets.md §3.6, S7c): one check of whether an identity may sign in, which every path
 //! runs after it checked its own credential, and the tables every path reads.
 //!
 //! - **The one check** ([`admit`]): an account disabled for good or past its end date is refused on every path; a lock

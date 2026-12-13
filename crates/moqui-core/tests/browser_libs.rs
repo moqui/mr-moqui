@@ -119,11 +119,14 @@ fn the_manifest_licenses_are_the_reviewed_set() {
             name if name.starts_with("font-noto-sans") => "OFL-1.1",
             "fontawesome" => "OFL-1.1 AND MIT",
             "atkinson-next" | "atkinson-mono" => "OFL-1.1",
+            // the Lab theme's fonts and font options (plans/archive/License-Review.md)
+            "orbitron" | "barlow" => "OFL-1.1",
             // the map label fonts (Noto Sans from @fontsource/noto-sans)
             "mapfonts" => "OFL-1.1",
             // the TypeScript compiler of the dev-aide's type checker (plans/archive/design-dev-aide.md 5.4)
             "tom-select" | "material-icons" | "material-symbols" | "pdfjs" | "typescript" => "Apache-2.0",
-            "mermaid" => "MIT AND ISC AND BSD-3-Clause AND Apache-2.0",
+            // Mermaid 12 bundles elkjs (EPL-2.0 OR GPL-3.0-or-later, taken as EPL-2.0; plans/archive/License-Review.md)
+            "mermaid" => "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0",
             "dompurify" => "MPL-2.0 OR Apache-2.0",
             "highlightjs" => "BSD-3-Clause",
             // ol, ol-mapbox-style, ol-pmtiles, pmtiles and what they bundle (libs/NOTICES.md, OPENLAYERS_PACKAGES), with the

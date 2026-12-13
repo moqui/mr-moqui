@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The tools walk's relying party (§3.13): makes a passkey and signs in with it; the walk reads what it got. -->
+<html><head><meta charset="utf-8"><title>Walk passkey</title></head><body><script>
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64 = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+window.challenge = b64(crypto.getRandomValues(new Uint8Array(32)));
+window.makeKey = (rpId) => { window.__made = null;
+  navigator.credentials.create({ publicKey: { rp: { id: rpId || location.hostname, name: "Walk" },
+    user: { id: new TextEncoder().encode("walker-1"), name: "walker", displayName: "Walk Er" },
+    challenge: fromB64(window.challenge), pubKeyCredParams: [{ type: "public-key", alg: -7 }] } })
+  .then((c) => { window.__made = { id: c.id, rawId: b64(c.rawId), clientDataJSON: b64(c.response.clientDataJSON),
+      attestationObject: b64(c.response.attestationObject), publicKey: b64(c.response.getPublicKey()),
+      algorithm: c.response.getPublicKeyAlgorithm(), isCredential: c instanceof PublicKeyCredential }; },
+    (e) => { window.__made = { error: e.name }; }); };
+window.useKey = (id) => { window.__used = null;
+  navigator.credentials.get({ publicKey: { rpId: location.hostname, challenge: fromB64(window.challenge),
+    allowCredentials: [{ type: "public-key", id: fromB64(id) }] } })
+  .then((c) => { window.__used = { id: c.id, clientDataJSON: b64(c.response.clientDataJSON),
+      authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature),
+      userHandle: c.response.userHandle ? b64(c.response.userHandle) : null }; },
+    (e) => { window.__used = { error: e.name }; }); };
+</script></body></html>

@@ -351,23 +351,9 @@ const READABLE: f64 = 3.0;
 /// The contrast below which a fill is taken for the paper itself and not drawn.
 const SAME_AS_PAPER: f64 = 1.1;
 
-/// WCAG 2's relative luminance of a color.
-fn luminance(rgb: Rgb) -> f64 {
-    let linear = |value: u8| {
-        let value = f64::from(value) / 255.0;
-        if value <= 0.039_28 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(rgb.0) + 0.7152 * linear(rgb.1) + 0.0722 * linear(rgb.2)
-}
-
 /// WCAG 2's contrast ratio of two colors, 1 (the same) to 21 (black and white).
 pub fn contrast(a: Rgb, b: Rgb) -> f64 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    moqui_lib::color::contrast_ratio((a.0, a.1, a.2), (b.0, b.1, b.2))
 }
 
 /// `COLORFGBG` is `fg;bg` with ANSI numbers; a background of 7 or 15 is light.
@@ -381,27 +367,7 @@ fn light_background(value: &str) -> bool {
 
 /// `#rrggbb`, `#rgb`, or `rgb(r, g, b)`.
 pub fn parse_color(text: &str) -> Option<Rgb> {
-    let text = text.trim();
-    if let Some(hex) = text.strip_prefix('#') {
-        let digits: Vec<u8> = hex
-            .chars()
-            .map(|ch| ch.to_digit(16).and_then(|d| u8::try_from(d).ok()))
-            .collect::<Option<_>>()?;
-        return match digits.as_slice() {
-            [r, g, b] => Some(Rgb(r * 17, g * 17, b * 17)),
-            [r1, r2, g1, g2, b1, b2] => Some(Rgb(r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2)),
-            _ => None,
-        };
-    }
-    let inner = text.strip_prefix("rgb(")?.strip_suffix(')')?;
-    let parts: Vec<u8> = inner
-        .split(',')
-        .map(|part| part.trim().parse().ok())
-        .collect::<Option<_>>()?;
-    match parts.as_slice() {
-        [r, g, b] => Some(Rgb(*r, *g, *b)),
-        _ => None,
-    }
+    moqui_lib::color::parse_rgb(text).map(|(r, g, b)| Rgb(r, g, b))
 }
 
 /// The 16 ANSI colors as xterm draws them.

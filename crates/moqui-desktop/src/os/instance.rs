@@ -144,7 +144,10 @@ pub(crate) fn claim(path: &Path, links: &[tauri::Url]) -> Claim {
     // reaches the socket in the moment before its own mode is set (plans/archive/Security-Review.md SEC-CLI-09)
     if let Some(dir) = path.parent() {
         if let Err(err) = private_dir(dir) {
-            tracing::warn!("Single instance: {} is not this user's alone ({err}); no socket", dir.display());
+            tracing::warn!(
+                "Single instance: {} is not this user's alone ({err}); no socket",
+                dir.display()
+            );
             return Claim::Alone;
         }
     }

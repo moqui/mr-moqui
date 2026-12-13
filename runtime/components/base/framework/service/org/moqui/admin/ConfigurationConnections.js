@@ -314,7 +314,9 @@ function engine(def) {
     // ----- store -----
     function writeCheck(connectionKey, fields) {
         const key = {adapterKey: def.adapterKey, connectionKey}
-        write(CHECK, Object.assign(key, fields), !one(CHECK, key))
+        // looked up by the key alone, before the fields go on a copy (find one applies a map's other fields too)
+        const missing = !one(CHECK, key)
+        write(CHECK, Object.assign({}, key, fields), missing)
     }
     function store(p) {
         lib.requireManage(MANAGE)

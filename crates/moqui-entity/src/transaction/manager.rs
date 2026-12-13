@@ -954,7 +954,7 @@ impl TransactionManager {
         // The census has one line for the transaction: its holding member's frame, else this manager's.
         let census = self.tx_cache_everywhere() || crate::entity::cache::census_measures();
         let mut census_line: Option<CensusLine> = None;
-        // the statement shapes of every member's frame (plans/Profiling3.md M2)
+        // the statement shapes of every member's frame (plans/archive/Profiling3.md M2)
         let mut shapes: Option<super::shapes::Log> = None;
         for (member, mut phase, committed) in ended {
             if let Some(log) = super::shapes::end(phase.token) {

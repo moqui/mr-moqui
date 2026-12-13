@@ -578,7 +578,12 @@ fn deliver(
         .iter()
         .filter_map(|doc| doc.get("_id").map(to_plain_string))
         .collect();
-    let gone: Vec<&String> = record_ids.iter().filter(|id| !found.contains(*id)).collect();
+    // A record is gone when no document has its id in the text of `_id`: a row queued with a timestamp key's ISO text,
+    // as ids were written before they were epoch millis, is the same record as its document, not a delete.
+    let gone: Vec<&String> = record_ids
+        .iter()
+        .filter(|id| !found.contains(*id) && !found.contains(&document::canonical_id(facade, document_id, id)))
+        .collect();
     let stamp = Value::Timestamp(Timestamp::now());
     for feed in feeds {
         if !documents.is_empty() {

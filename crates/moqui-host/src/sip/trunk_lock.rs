@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which member of an edge cluster registers the trunks (plans/Edge-Node2.md §4.6, "By area", SIP). Every member runs
+//! Which member of an edge cluster registers the trunks (plans/archive/Edge-Node2.md §4.6, "By area", SIP). Every member runs
 //! a SIP engine and loads every trunk, so each can place a call out and take one a trunk sends it; but a provider sends
 //! its calls to the contact that registered, and two members registering one account would split its calls or replace
 //! each other's binding. So on a node that takes links only the holder of the lock row `moqui.edge.EdgeSenderLock`

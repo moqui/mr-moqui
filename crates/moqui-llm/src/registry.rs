@@ -33,6 +33,7 @@ use super::conf::{
     ReasoningLevel, ReasoningReplay, Secret, Tier, ToolMode,
 };
 use super::{decimal_of, flag_of, int_of, text_of};
+use moqui_core::context::ErrorKind;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 const LLM_ENDPOINT: &str = "moqui.llm.LlmEndpoint";
@@ -82,6 +83,48 @@ pub struct Model {
 pub struct Binding {
     pub conf: BindConf,
     pub source: Source,
+}
+
+/// Why a model cannot take a call, and the kind of answer that is when a caller named the model ([`Registry::resolve_model`],
+/// MD5-5): a model that is not there is `NotFound` and one turned off (disabled, or not local where only a local one will
+/// do) `Conflict`, refusals a client does not retry; a configuration left incomplete (no provider model name, an endpoint
+/// that is not configured or has no url) is a fault for an administrator to fix. A model a binding, a tier, a fallback or
+/// an agent's conf names is the configuration's, so every reason it cannot take a call is a fault ([`Registry::resolve`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unusable {
+    pub kind: ErrorKind,
+    pub reason: String,
+}
+
+impl Unusable {
+    fn of(kind: ErrorKind, reason: String) -> Self {
+        Self { kind, reason }
+    }
+
+    fn fault(reason: String) -> Self {
+        Self::of(ErrorKind::General, reason)
+    }
+
+    /// The reason as an error of its kind: a model the caller named.
+    #[track_caller]
+    fn error(self) -> Error {
+        if self.kind == ErrorKind::General {
+            Error::new(self.reason)
+        } else {
+            crate::refused(self.kind, self.reason)
+        }
+    }
+
+    /// The reason as a fault: a model the configuration named.
+    fn fault_error(self) -> Error {
+        Error::new(self.reason)
+    }
+}
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
 }
 
 /// Where a provider call goes: the endpoint, the model on it and the reasoning level, and for a feature, the feature and
@@ -185,7 +228,8 @@ impl Registry {
                     Some(protocol) => Some(protocol),
                     None => {
                         self.problems.push(format!(
-                            "LlmEndpoint {id} protocol {text} is not chat-completions, responses, anthropic-messages or fake; the row is left out"
+                            "LlmEndpoint {id} protocol {text} is not {}; the row is left out",
+                            ProtocolId::names()
                         ));
                         continue;
                     }
@@ -310,7 +354,12 @@ impl Registry {
             }
             if let Some(text) = text_of(row, "apiConfigJson") {
                 match json_object(&text) {
-                    Ok(patch) => model.api_config = Some(patch),
+                    Ok(mut patch) => {
+                        if let Some(problem) = crate::conf::take_cache_key_flag(&mut patch) {
+                            self.problems.push(format!("LlmModel {id} apiConfigJson: {problem}"));
+                        }
+                        model.api_config = Some(patch);
+                    }
                     Err(problem) => self
                         .problems
                         .push(format!("LlmModel {id} apiConfigJson: {problem}; it is left out")),
@@ -369,6 +418,7 @@ impl Registry {
             if let Some(on) = flag_of(row, "sideCalls") {
                 behavior.no_side_calls = !on;
             }
+            set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),
@@ -424,8 +474,19 @@ impl Registry {
     pub fn tier_model(&self, tier: Tier, local_only: bool) -> Option<&str> {
         self.models
             .values()
-            .find(|model| model.conf.tier == tier && self.usable(&model.conf.id, local_only).is_ok())
+            .find(|model| {
+                model.conf.tier == tier && self.chats(&model.conf) && self.usable(&model.conf.id, local_only).is_ok()
+            })
             .map(|model| model.conf.id.as_str())
+    }
+
+    /// Whether a tier or a fallback for an unreachable endpoint may pick `model`: not one on the built-in engine
+    /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/archive/Machine-Learning.md
+    /// §2.2, M11); such a model is reached by a binding or its id.
+    fn chats(&self, model: &ModelConf) -> bool {
+        self.endpoints
+            .get(&model.endpoint)
+            .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
     }
 
     /// The tiers some usable model has, in order: what a client may choose from.
@@ -436,39 +497,53 @@ impl Registry {
             .collect()
     }
 
-    pub fn usable(&self, model_id: &str, local_only: bool) -> Result<(&Model, &Endpoint), String> {
+    /// The model `model_id` and its endpoint, when they can take a call.
+    ///
+    /// # Errors
+    ///
+    /// Why they cannot, with the kind of refusal that is ([`Unusable`]).
+    pub fn usable(&self, model_id: &str, local_only: bool) -> Result<(&Model, &Endpoint), Unusable> {
         let model = self
             .models
             .get(model_id)
-            .ok_or_else(|| format!("model {model_id} is not configured"))?;
+            .ok_or_else(|| Unusable::of(ErrorKind::NotFound, format!("model {model_id} is not configured")))?;
         if model.conf.disabled {
-            return Err(format!("model {model_id} is disabled"));
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("model {model_id} is disabled"),
+            ));
         }
         if model.conf.name.is_empty() {
-            return Err(format!("model {model_id} has no provider model name"));
+            return Err(Unusable::fault(format!("model {model_id} has no provider model name")));
         }
         let endpoint = self.endpoints.get(&model.conf.endpoint).ok_or_else(|| {
-            format!(
+            Unusable::fault(format!(
                 "model {model_id} names endpoint {}, which is not configured",
                 model.conf.endpoint
-            )
+            ))
         })?;
         if endpoint.conf.disabled {
-            return Err(format!("endpoint {} of model {model_id} is disabled", endpoint.conf.id));
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("endpoint {} of model {model_id} is disabled", endpoint.conf.id),
+            ));
         }
-        if endpoint.conf.url.is_empty() && endpoint.conf.protocol != ProtocolId::Fake {
-            return Err(format!("endpoint {} of model {model_id} has no url", endpoint.conf.id));
+        if endpoint.conf.url.is_empty() && !endpoint.conf.protocol.in_process() {
+            return Err(Unusable::fault(format!(
+                "endpoint {} of model {model_id} has no url",
+                endpoint.conf.id
+            )));
         }
         if local_only && !endpoint.conf.local {
-            return Err(format!(
-                "endpoint {} of model {model_id} is not local",
-                endpoint.conf.id
+            return Err(Unusable::of(
+                ErrorKind::Conflict,
+                format!("endpoint {} of model {model_id} is not local", endpoint.conf.id),
             ));
         }
         Ok((model, endpoint))
     }
 
-    fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, String> {
+    fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, Unusable> {
         let (model, endpoint) = self.usable(model_id, local_only)?;
         Ok(Target {
             endpoint: endpoint.conf.clone(),
@@ -479,13 +554,13 @@ impl Registry {
         })
     }
 
-    /// A model by id.
+    /// A model by id, one a caller named.
     ///
     /// # Errors
     ///
-    /// Returns an error saying why the model cannot take a call.
+    /// Returns an error saying why the model cannot take a call, of the kind [`Unusable`] gives it.
     pub fn resolve_model(&self, model_id: &str, reasoning: ReasoningLevel) -> Result<Target, Error> {
-        self.target(model_id, reasoning, false).map_err(Error::new)
+        self.target(model_id, reasoning, false).map_err(Unusable::error)
     }
 
     /// The model bound to `feature`, else its fallback.
@@ -512,16 +587,57 @@ impl Registry {
         })
     }
 
+    /// Where a call goes when `target`'s endpoint could not be reached at call time (a connect error or a timeout, not
+    /// an answer of the model; plans/archive/Chat-Mesh.md §4.5): its binding's fallback when that is another model that
+    /// can take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
+    /// `fell_back_from` names `target`'s model. None when there is nowhere else to go.
+    pub fn unreachable_fallback(&self, target: &Target, local_only: bool) -> Option<Target> {
+        let to = |model_id: &str| {
+            self.target(model_id, target.reasoning, local_only)
+                .ok()
+                .filter(|next| next.endpoint.id != target.endpoint.id)
+                .map(|mut next| {
+                    next.feature = target.feature.clone();
+                    next.fell_back_from = Some(target.model.id.clone());
+                    next
+                })
+        };
+        let bound = target
+            .feature
+            .as_deref()
+            .and_then(|feature| self.bindings.get(feature))
+            .and_then(|binding| binding.conf.fallback.as_deref())
+            .filter(|fallback| *fallback != target.model.id)
+            .and_then(to);
+        if bound.is_some() {
+            return bound;
+        }
+        let local = |same_tier: bool| {
+            self.models
+                .values()
+                .filter(|model| !same_tier || model.conf.tier == target.model.tier)
+                .filter(|model| self.chats(&model.conf))
+                .filter(|model| {
+                    self.endpoints
+                        .get(&model.conf.endpoint)
+                        .is_some_and(|endpoint| endpoint.conf.local)
+                })
+                .find_map(|model| to(&model.conf.id))
+        };
+        local(true).or_else(|| local(false))
+    }
+
     /// What `want` asks for: its model, else its feature's binding (with the fallback), else its tier.
     ///
     /// # Errors
     ///
-    /// Returns an error saying why nothing that was asked for can take a call.
+    /// Returns an error saying why nothing that was asked for can take a call: a fault, as the models it reaches are the
+    /// configuration's (a model by an id a caller gave is [`Self::resolve_model`]).
     pub fn resolve(&self, want: &Want<'_>) -> Result<Target, Error> {
         if let Some(model_id) = want.model {
             return self
                 .target(model_id, want.reasoning.unwrap_or_default(), want.local_only)
-                .map_err(Error::new);
+                .map_err(Unusable::fault_error);
         }
         if let Some(feature) = want.feature {
             let Some(binding) = self.bindings.get(feature) else {
@@ -560,6 +676,7 @@ impl Registry {
         let usable = |wanted: Option<Tier>| {
             self.models.values().find(|model| {
                 wanted.is_none_or(|tier| model.conf.tier == tier)
+                    && self.chats(&model.conf)
                     && self.usable(&model.conf.id, want.local_only).is_ok()
             })
         };
@@ -568,7 +685,7 @@ impl Registry {
             .or_else(|| usable(None))
             .ok_or_else(|| Error::new(format!("no usable model for tier {}", tier.as_str())))?;
         self.target(&model.conf.id, reasoning, want.local_only)
-            .map_err(Error::new)
+            .map_err(Unusable::fault_error)
     }
 }
 

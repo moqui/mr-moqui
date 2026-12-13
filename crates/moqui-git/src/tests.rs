@@ -1465,7 +1465,7 @@ fn an_object_is_read_by_its_primary_key() {
 }
 
 /// A repository's `localPath` names no place the server writes but under `runtime/git` or a root the conf lists
-/// (plans/Sealed-Secrets.md §3.7): a name lands under `runtime/git`, `git/<name>` too; a path that leaves its root and
+/// (plans/archive/Sealed-Secrets.md §3.7): a name lands under `runtime/git`, `git/<name>` too; a path that leaves its root and
 /// an absolute one under no listed root are refused.
 #[test]
 fn a_local_path_is_a_name_under_runtime_git_or_under_a_listed_root() {
@@ -1510,7 +1510,7 @@ fn a_local_path_is_a_name_under_runtime_git_or_under_a_listed_root() {
 }
 
 /// A relative `localPath` written before S8a meant a place under the runtime directory; it is now a name under
-/// `runtime/git` (plans/Sealed-Secrets.md S8a). A repository whose old place holds its directory and whose new place
+/// `runtime/git` (plans/archive/Sealed-Secrets.md S8a). A repository whose old place holds its directory and whose new place
 /// holds nothing is not opened as a new, empty one: its definition is refused naming both places, until an administrator
 /// moves the directory (then it opens) or gives `git/<name>`; a db repository's refused `localPath` still reads, its
 /// export under `runtime/git/<id>`.

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The keyring (plans/Sealed-Secrets.md §3.1, S1): versioned data keys, one per purpose, kept as
+//! The keyring (plans/archive/Sealed-Secrets.md §3.1, S1): versioned data keys, one per purpose, kept as
 //! `moqui.security.SecretKeyring` rows in the database. Each row's key is wrapped (AES-256-GCM) under the keyring key,
 //! with its id, purpose, state and generation as associated data, so a writer of the database can neither change a
 //! row's state nor move it to another purpose. `seal.json` keeps the keyring key, wrapped by the root key, and the
@@ -77,8 +77,11 @@ pub const LFS_TOKEN: &str = "lfs-token";
 pub const CHANNELS_MEDIA: &str = "channels-media";
 /// The purpose of the XMPP download tokens of chat files (`xmpp-server/upload@secret` before the keyring).
 pub const XMPP_UPLOAD: &str = "xmpp-upload";
+/// The purpose of the private keys of the server's mesh radios, kept sealed so a replacement radio is given its key
+/// back (plans/archive/Chat-Mesh.md §4.12; moqui-channels `mesh::custody`).
+pub const MESH_RADIO_KEY: &str = "mesh-radio-key";
 
-/// How a purpose's previous versions retire (plans/Sealed-Secrets.md §3.11).
+/// How a purpose's previous versions retire (plans/archive/Sealed-Secrets.md §3.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// An encryption key: a previous version stays `decrypt-only` until the rewrap has moved every value off it.
@@ -175,6 +178,11 @@ pub const PURPOSES: &[Purpose] = &[
             lifetime: std::time::Duration::from_secs(DAY),
         },
         protects: "the XMPP download addresses of chat files (each kept as the hash of its row)",
+    },
+    Purpose {
+        name: MESH_RADIO_KEY,
+        kind: Kind::Encryption,
+        protects: "the private keys of the mesh radios, kept to give a replacement radio",
     },
 ];
 
@@ -289,10 +297,10 @@ impl Keeper {
         };
         let mut seal = seal.clone();
         seal.keyring = Some(keyring);
-        file::stage(&self.path, &seal)?.commit()?;
+        file::stage(&self.path, &mut seal, root)?.commit()?;
         inner.file = Some(seal);
         tracing::warn!(
-            "Made the keyring of a seal from before it (plans/Sealed-Secrets.md S1): export the recovery bundle again \
+            "Made the keyring of a seal from before it (plans/archive/Sealed-Secrets.md S1): export the recovery bundle again \
              (moqui operator export-seal), as one made before holds no keyring key"
         );
         Ok(opened)
@@ -319,7 +327,7 @@ impl Keeper {
         if !edit(keyring)? {
             return Ok(());
         }
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         // a version cached from before the change (its floor, its generation) is read again
         changed();
@@ -506,7 +514,7 @@ struct Read {
 
 impl Read {
     /// The newest generation among the versions that open: the only one `seal.json` may record, so a row a writer of
-    /// the database adds that does not open cannot move the record (plans/Sealed-Secrets.md §3.2).
+    /// the database adds that does not open cannot move the record (plans/archive/Sealed-Secrets.md §3.2).
     fn newest(&self) -> u64 {
         self.opened.iter().map(|version| version.generation).max().unwrap_or(0)
     }
@@ -686,8 +694,9 @@ fn create_version_in(
 /// field that is not null, counted by an entity find that reads no encrypted value (a raw scan for `v2:` text would
 /// tell a value of the keyring from one in a Java format, which the crypt pass still reads, but a find refuses a
 /// condition on an encrypted field other than null, and the in-memory test database runs no raw SQL). An entity that
-/// cannot be counted counts as holding one, so a reset is refused rather than made over values it could not see. The
-/// other purposes hold no value in the database that a reset would lose.
+/// cannot be counted counts as holding one, so a reset is refused rather than made over values it could not see. For
+/// `vault-machine` and `mesh-radio-key`, the rows sealed under it (machine access, a radio's kept key). The other
+/// purposes hold no value in the database that a reset would lose.
 fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
     if purpose == VAULT_MACHINE {
         return match unchecked(|| Ok(facade.find(MACHINE_ACCESS)?.use_cache(false).count()?)) {
@@ -696,6 +705,24 @@ fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
             Err(_) if !moqui_entity::entity::info::is_entity_defined(facade, MACHINE_ACCESS) => false,
             Err(err) => {
                 tracing::error!(error = %err, "{MACHINE_ACCESS} could not be counted");
+                true
+            }
+        };
+    }
+    if purpose == MESH_RADIO_KEY {
+        let counted = unchecked(|| {
+            Ok(facade
+                .find(MESH_RADIO)?
+                .condition(Condition::IsNotNull(FieldRef::new("keySealed")))
+                .use_cache(false)
+                .count()?)
+        });
+        return match counted {
+            Ok(held) => held > 0,
+            // no chat in this build: no radio's key kept
+            Err(_) if !moqui_entity::entity::info::is_entity_defined(facade, MESH_RADIO) => false,
+            Err(err) => {
+                tracing::error!(error = %err, "{MESH_RADIO} could not be counted");
                 true
             }
         };
@@ -743,6 +770,8 @@ fn holds_values(facade: &EntityFacade, purpose: &str) -> bool {
 
 /// The vault's machine-access rows, sealed under the `vault-machine` key.
 const MACHINE_ACCESS: &str = "moqui.security.vault.VaultMachineAccess";
+/// The mesh radios, whose kept private keys are sealed under the `mesh-radio-key` key (`keySealed`).
+const MESH_RADIO: &str = "moqui.chat.MeshRadio";
 
 /// A refusal of the keyring's: logged as an alert, and the error.
 fn refused(message: String) -> Error {
@@ -797,7 +826,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
                     "the database holds no {name} key of the keyring that opens, but holds encrypted values written under one, \
                      and this server's seal.json names generation {recorded}: restore the {ENTITY} rows from a \
                      backup, or accept losing those values (moqui operator keyring-reset {name} --accept) \
-                     (plans/Sealed-Secrets.md §3.2)"
+                     (plans/archive/Sealed-Secrets.md §3.2)"
                 )));
             }
             let generation = recorded.saturating_add(1);
@@ -826,7 +855,7 @@ fn versions_of(keeper: &Keeper, facade: &EntityFacade, name: &str) -> Result<(Ve
         return Err(refused(format!(
             "the keyring's newest {name} key in the database that opens is generation {newest}, but this server's \
              seal.json names generation {recorded}: a key row was dropped or put back to an older one; restore the \
-             {ENTITY} rows from a backup (plans/Sealed-Secrets.md §3.2)"
+             {ENTITY} rows from a backup (plans/archive/Sealed-Secrets.md §3.2)"
         )));
     }
     if newest > recorded {
@@ -1009,7 +1038,7 @@ pub struct Rotated {
     pub waiting_for: Vec<String>,
 }
 
-/// Rotate `purpose` (`moqui operator rotate`, plans/Sealed-Secrets.md §3.11): a new version above every generation,
+/// Rotate `purpose` (`moqui operator rotate`, plans/archive/Sealed-Secrets.md §3.11): a new version above every generation,
 /// recorded in `seal.json`; the version that was active only decrypts (an encryption key, until the rewrap moves its
 /// values) or only verifies for the purpose's lifetime (a signing key). With `emergency` a previous signing version
 /// verifies nothing from now on, nor does the key from the conf. The new version binds until when the ones before it
@@ -1858,7 +1887,7 @@ pub fn ring() -> Option<Ring> {
 }
 
 /// The keys of a signing purpose for code: the one to sign with and its generation, and the ones a signature is
-/// verified with, each a key of its own for `label` (HKDF of the version's key, plans/Sealed-Secrets.md §3.1). With no
+/// verified with, each a key of its own for `label` (HKDF of the version's key, plans/archive/Sealed-Secrets.md §3.1). With no
 /// keyring (no seal), the one key `legacy` gives, with no generation, as before the keyring. With a keyring, `legacy`
 /// still verifies while the purpose's first version does and `seal.json` marks the purpose for it (from the first
 /// version's making until a reset or an emergency rotation): a value signed before the keyring stays good for as long
@@ -1983,6 +2012,52 @@ pub fn sealing_keys(name: &str, label: &str) -> Result<Option<Vec<(String, Key32
     ))
 }
 
+/// `plaintext` sealed under encryption purpose `name`'s active version (HKDF for `label`), bound to `ad` (what it is
+/// and whose: a copy into another row does not open): `<keyId>:<base64>`, the nonce in the ciphertext. `None` with no
+/// keyring (no seal), where nothing is sealed.
+///
+/// # Errors
+///
+/// A refused or sealed keyring, or one with no active version.
+pub fn seal_value(name: &str, label: &str, ad: &[&[u8]], plaintext: &[u8]) -> Result<Option<String>, Error> {
+    let Some(keys) = sealing_keys(name, label)? else {
+        return Ok(None);
+    };
+    let (key_id, key) = keys
+        .first()
+        .ok_or_else(|| Error::new(format!("the keyring has no active {name} key")))?;
+    let sealed = moqui_vault::aead::seal(key, ad, plaintext, &mut OsRng);
+    Ok(Some(format!("{key_id}:{}", encode(&sealed))))
+}
+
+/// A value [`open_value`] opened, and whether it was under the active version.
+pub type Opened = (zeroize::Zeroizing<Vec<u8>>, bool);
+
+/// What [`seal_value`] sealed, opened with the version its key id names, and whether that version is the active one
+/// (one sealed under an earlier version is sealed again at its next use, as the rewrap of an encryption purpose
+/// asks). `None` with no keyring.
+///
+/// # Errors
+///
+/// A refused or sealed keyring, a key id it holds no version of (retired, or another keyring's), or a value that does
+/// not open with `ad` (changed, or copied from another row).
+pub fn open_value(name: &str, label: &str, ad: &[&[u8]], sealed: &str) -> Result<Option<Opened>, Error> {
+    let Some(keys) = sealing_keys(name, label)? else {
+        return Ok(None);
+    };
+    let (key_id, body) = sealed
+        .trim()
+        .rsplit_once(':')
+        .ok_or_else(|| Error::new("a sealed value is <keyId>:<base64>"))?;
+    let at = keys
+        .iter()
+        .position(|(id, _)| id == key_id)
+        .ok_or_else(|| Error::new(format!("no {name} key {key_id} decrypts now")))?;
+    let opened = moqui_vault::aead::open(&keys[at].1, ad, &decode(body)?)
+        .map_err(|_| Error::new(format!("the sealed value does not open under {key_id}")))?;
+    Ok(Some((opened, at == 0)))
+}
+
 /// Add the field values sealed since the last time ([`crate::entity::crypto::take_write_counts`]) to their key rows'
 /// `writeCount`, each in a transaction of its own with the row locked, so two flushes at once (two members, a reload
 /// and the Keys screen) both count. A count goes only to the row whose key it was sealed under (its id and
@@ -2091,7 +2166,7 @@ pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_jso
     Ok(out)
 }
 
-/// The entity facade's field keys from the keyring (plans/Sealed-Secrets.md §3.1), while the keeper is unsealed. A
+/// The entity facade's field keys from the keyring (plans/archive/Sealed-Secrets.md §3.1), while the keeper is unsealed. A
 /// keeper with a memory-only root (a production instance before `moqui operator init`) keeps no keyring: the facade
 /// stays on its crypt pass, which the boot refuses there.
 pub struct KeyringSource {

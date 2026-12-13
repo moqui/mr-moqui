@@ -31,7 +31,7 @@
 //! (plans/archive/Edge-Node.md §10, E12, where all of this is for the paired node's items only, `owners.rs`), the
 //! server's own greetings at the same paths; within the pairing's queue cap (SEC-CLU-90).
 //!
-//! With several pairings (plans/Edge-Node2.md §4.1, E16) each of these is by pairing: the trunks of every pairing's
+//! With several pairings (plans/archive/Edge-Node2.md §4.1, E16) each of these is by pairing: the trunks of every pairing's
 //! copy, a number's fallback from its owner's copy, and a message queued (and requeued after a restart) to the
 //! pairing whose call it was.
 

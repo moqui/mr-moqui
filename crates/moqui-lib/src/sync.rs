@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Lock guards and condition-variable waits that ignore poisoning, and a process-wide install slot.
+//! Lock guards and condition-variable waits that ignore poisoning, a process-wide install slot, and the abort check of a
+//! blocking operation.
 //!
 //! A panic while a lock is held leaves the data as the panicking thread left it. Every lock here
 //! guards state that stays usable after such a panic (maps, queues, counters), so the guard is taken
@@ -98,6 +99,36 @@ impl<T: ?Sized> InstallSlot<T> {
 impl<T: ?Sized> Default for InstallSlot<T> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Whether a blocking operation should stop: a check the operation makes between its waits (the abortable HTTP open,
+/// `http::RestClient::open_abortable`, every 100 ms). Clones share the check.
+#[derive(Clone)]
+pub struct Abort(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Abort {
+    /// An abort that stops when `check` answers true.
+    pub fn new(check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(check))
+    }
+
+    /// An abort that stops once `flag` is set.
+    #[must_use]
+    pub fn flag(flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self::new(move || flag.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Whether the operation should stop now.
+    #[must_use]
+    pub fn is_aborted(&self) -> bool {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for Abort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Abort").field(&self.is_aborted()).finish()
     }
 }
 

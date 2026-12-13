@@ -40,6 +40,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="location" type="text-medium"/>
         <field name="label" type="text-medium"/>
         <field name="readOnly" type="text-indicator"/>
+        <field name="developed" type="text-indicator"><description>Y: the app or framework developed on this instance is
+            in this root, so its components are changed in place (not extended from a site component) and are not
+            upstream</description></field>
         <field name="publishBranch" type="text-medium"><description>Publish pushes here: a name or a pattern with {user}
             (question 15).</description></field>
         <field name="publishBranchRequired" type="text-indicator"><description>Y hides the plain Push.</description></field>

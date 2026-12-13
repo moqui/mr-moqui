@@ -226,6 +226,8 @@ pub fn media_type(name: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         "ico" => "image/x-icon",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
@@ -310,54 +312,125 @@ impl Conditional {
     }
 }
 
-/// Whether `v`, a file's version parameter, names the bytes `content` when it is a SHA-256 digest (a subresource
-/// integrity hash, `sha256-` and base64, or bare base64 or hex): None when it is not one (a server's start stamp), else
-/// whether it is theirs. A digest that is not the file's is never given the year-long cache, so a request made with a
-/// new hash before an upgrade reached this server does not keep the old bytes under it.
-#[must_use]
-pub fn digest_names(content: &[u8], v: &str) -> Option<bool> {
-    use base64::Engine as _;
-    use sha2::Digest as _;
-    let given = v.trim().strip_prefix("sha256-").unwrap_or(v.trim());
-    let is_hex = given.len() == 64 && given.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let decoded = if is_hex {
-        None
-    } else {
-        base64::engine::general_purpose::STANDARD
-            .decode(given)
-            .ok()
-            .filter(|bytes| bytes.len() == 32)
-    };
-    if !is_hex && decoded.is_none() {
-        return None;
-    }
-    let digest = sha2::Sha256::digest(content);
-    Some(match decoded {
-        Some(bytes) => bytes.as_slice() == digest.as_slice(),
-        None => given.eq_ignore_ascii_case(&digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
-    })
-}
+/// The hex digits of a file's SHA-256 its links carry as `?v=` ([`content_version`]): 64 bits, enough that two versions of
+/// one file do not share them.
+pub const VERSION_DIGITS: usize = 16;
 
-/// Whether a request with version parameter `v` for the file at `location` may be cached as versioned: any `v` that
-/// is not a digest, and a digest only when it is the file's ([`digest_names`]).
+/// The SHA-256 of each file a version was asked of, by location, with the size and modification time it was read at: a
+/// file is read again only when one of them changed, so neither a page's links nor a request's `?v=` hash it each time.
+static DIGESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, KeptDigest>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A file's size, modification time and SHA-256 when it was read ([`DIGESTS`]).
+type KeptDigest = (u64, Option<i64>, [u8; 32]);
+
+/// The SHA-256 of the file at `location` ([`DIGESTS`]), None when it is not a file.
 ///
 /// # Errors
 ///
 /// Returns an error when the file cannot be read.
-pub fn version_holds(factory: &ExecutionContextFactory, location: &str, v: &str) -> Result<bool, Error> {
-    if v.is_empty() {
-        return Ok(false);
-    }
-    // a start stamp names no content: the file is read only for a digest
-    if digest_names(&[], v).is_none() {
-        return Ok(true);
+fn content_digest(factory: &ExecutionContextFactory, location: &str) -> Result<Option<[u8; 32]>, Error> {
+    use sha2::Digest as _;
+    let Some(stat) = factory.resource().stat(location)?.filter(|stat| stat.is_file) else {
+        return Ok(None);
+    };
+    let kept = DIGESTS
+        .lock()
+        .ok()
+        .and_then(|digests| digests.get(location).copied())
+        .filter(|(size, modified, _)| *size == stat.size && *modified == stat.last_modified);
+    if let Some((_, _, digest)) = kept {
+        return Ok(Some(digest));
     }
     let Some(opened) = factory.resource().open(location)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let total = usize::try_from(opened.source.len()).unwrap_or(usize::MAX);
-    let content = opened.source.read_at(0, total)?;
-    Ok(digest_names(&content, v).unwrap_or(true))
+    let digest: [u8; 32] = sha2::Sha256::digest(opened.source.read_at(0, total)?).into();
+    if let Ok(mut digests) = DIGESTS.lock() {
+        digests.insert(
+            location.to_string(),
+            (opened.stat.size, opened.stat.last_modified, digest),
+        );
+    }
+    Ok(Some(digest))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The version of the file at `location` a link carries as `?v=`: the first [`VERSION_DIGITS`] hex digits of its SHA-256.
+/// It changes with the file's content and only then, the same on every node of a cluster and across a restart. None when
+/// it is not a file.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read.
+pub fn content_version(factory: &ExecutionContextFactory, location: &str) -> Result<Option<String>, Error> {
+    Ok(content_digest(factory, location)?.map(|digest| hex(&digest[..VERSION_DIGITS / 2])))
+}
+
+/// What `v`, a file's version parameter, says of its content: a SHA-256 digest (a subresource integrity hash,
+/// `sha256-` and base64, or bare base64 or hex) as its 32 bytes, else None.
+fn digest_given(v: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let given = v.trim().strip_prefix("sha256-").unwrap_or(v.trim());
+    if given.len() == 64 && given.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return (0..32)
+            .map(|index| u8::from_str_radix(&given[index * 2..index * 2 + 2], 16).ok())
+            .collect();
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(given)
+        .ok()
+        .filter(|bytes| bytes.len() == 32)
+}
+
+/// Whether `v`, a file's version parameter, names the bytes `content` when it is a SHA-256 digest (a subresource
+/// integrity hash, `sha256-` and base64, or bare base64 or hex): None when it is not one, else whether it is theirs.
+#[must_use]
+pub fn digest_names(content: &[u8], v: &str) -> Option<bool> {
+    use sha2::Digest as _;
+    digest_given(v).map(|given| given.as_slice() == sha2::Sha256::digest(content).as_slice())
+}
+
+/// What a request's version parameter `v` says of the file it asks for ([`asked_version`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedVersion {
+    /// No `v`: the conf's cache.
+    None,
+    /// A `v` that names the file's content (its [`content_version`] or its whole digest): kept a year, `immutable`.
+    Own,
+    /// A `v` that names no content of this file (a page of a newer node answered by an older one in a rolling deploy, a
+    /// later load carrying the client's version, a server's start): `no-cache`, so the browser asks again each time and
+    /// gets a 304 by the `ETag` while the bytes are the same, and never keeps bytes the URL does not name.
+    Other,
+}
+
+/// What `v` says of the file at `location`: [`AskedVersion`]. The digest is [`content_digest`]'s, kept per file.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read.
+pub fn asked_version(factory: &ExecutionContextFactory, location: &str, v: &str) -> Result<AskedVersion, Error> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(AskedVersion::None);
+    }
+    let short = v.len() == VERSION_DIGITS && v.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let whole = if short { None } else { digest_given(v) };
+    if !short && whole.is_none() {
+        return Ok(AskedVersion::Other);
+    }
+    let Some(digest) = content_digest(factory, location)? else {
+        return Ok(AskedVersion::Other);
+    };
+    let own = match whole {
+        Some(given) => given.as_slice() == digest.as_slice(),
+        None => hex(&digest[..VERSION_DIGITS / 2]).eq_ignore_ascii_case(v),
+    };
+    Ok(if own { AskedVersion::Own } else { AskedVersion::Other })
 }
 
 /// Write the response for the file at `location` into the thread's web slot.
@@ -369,7 +442,7 @@ pub fn respond(
     factory: &ExecutionContextFactory,
     request: &WebRequest,
     location: &str,
-    versioned: bool,
+    version: AskedVersion,
 ) -> Result<(), Error> {
     let Some(opened) = factory.resource().open(location)? else {
         return Err(Error::of_kind(ErrorKind::NotFound, format!("no such file: {location}")));
@@ -399,7 +472,10 @@ pub fn respond(
         headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
         headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
         headers.push(("Service-Worker-Allowed".to_string(), "/".to_string()));
-    } else if versioned || name.contains(".min.") {
+    } else if version == AskedVersion::Other {
+        headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
+        headers.push(("Cache-Control".to_string(), "no-cache".to_string()));
+    } else if version == AskedVersion::Own || name.contains(".min.") {
         headers.retain(|(key, _)| !key.eq_ignore_ascii_case("Cache-Control"));
         headers.push(("Cache-Control".to_string(), LONG_CACHE.to_string()));
     }

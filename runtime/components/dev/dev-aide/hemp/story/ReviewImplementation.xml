@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="System Architect, UI Designer, Business Analyst, and Expert User review implementation"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The sixth high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the tests
+        of chapter 7's quality assurance (book/Implementation.md#quality-assurance), which developers and QA engineers
+        write (chapter 6, initial and test data).</description>
+    <activity id="aufec" actors="SystemArchitect"><action>reviews where the implementation's data comes from and goes to against
+        the fields of the data mapping</action></activity>
+    <activity id="atmsy" actors="SystemArchitect"><action>reviews service and API implementations and other system interfaces
+        for consistency with the technical designs</action></activity>
+    <activity id="axizl" actors="UIDesigner"><action>tests the interactions of the user interfaces against the descriptions in
+        the screen and report outlines, and their layout against the wireframes</action></activity>
+    <activity id="aqq34" actors="BusinessAnalyst"><action>reviews the implementation by performing the business activities
+        described in the business process story</action></activity>
+    <activity id="ap2ac" actors="BusinessAnalyst"><action>hands off each activity that is functionally supported to Expert
+        User for final review and testing</action></activity>
+    <activity id="aw4s2" actors="ExpertUser"><action>reviews everything from a user perspective</action></activity>
+    <activity id="a7ywr" actors="ExpertUser"><action>accepts each activity delivered</action></activity>
+    <break/>
+    <activity id="aunsc" actors="SoftwareDeveloper QATechnician"><action>write high level and end-to-end test scenarios from
+        the business process stories</action></activity>
+    <activity id="ase51" actors="SoftwareDeveloper QATechnician"><action>write lower level tests from the user interface
+        designs, process outlines, system interfaces and their data mappings</action></activity>
+    <activity id="alc4u" actors="QATechnician">
+        <condition>If QA Technician is involved</condition>
+        <action>performs a comprehensive test of the implementation against the individual designs and an end-to-end test
+            based on the requirements in the business process story</action>
+    </activity>
+    <activity id="aiq8e" actors="QATechnician">
+        <condition>If QA Technician is involved</condition>
+        <action>tests possible uses of the implementation that are not part of the business process story, nor an explicit
+            part of the user and system interface designs</action>
+    </activity>
+    <activity id="az3xe" actors="SystemArchitect UIDesigner BusinessAnalyst">
+        <condition>With comprehensive testing done by QA Technician</condition>
+        <action>reduce their own review and testing to spot checks</action>
+    </activity>
+</process-story>

@@ -1404,6 +1404,8 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
                 sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion)
             const xmppLatest = shareId => rows("moqui.maps.LocationXmppLatest", {shareId})
             const own = shareId => as(A, "get#Share", {shareId})
+            // what a contact's XMPP session is sent when it first asks for user location: each share's last stored position
+            const lastOf = (user, id) => Array.from(as(user, "get#XmppLastPositions").positionList || []).filter(row => row.shareId === id)
 
             // a share with a person, a group, a link and an XMPP contact, a trail kept, and no opt-in
             later(6000)
@@ -1448,6 +1450,8 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
             out.ownerRead = own(shareId)
             // an exact share's XMPP latest holds its times, no coordinates
             out.exactKept = xmppLatest(shareId).map(row => [row.latitude, row.longitude, row.accuracy].join("|")).join()
+            // an exact position from the XMPP app is not stored, so a contact's session that connects now is sent none
+            out.lastExact = lastOf(C, shareId)
             // the rate, then a value out of range, then a clock ahead taken as now
             out.soon = as(A, XMPP, {latitude: "44.3", longitude: "-111.9"})
             later(6000)
@@ -1485,6 +1489,9 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
             out.pageWeb = pushes(shareId).filter(push => push.event === "position").map(push => push.userIds.sort().join())
             out.pageXmpp = xmppPushes(shareId).filter(push => push.event === "position").map(push => push.userIds.join())
             out.pageSource = own(shareId).share.lastSource
+            // the page's report is stored: the contact's session is sent it; a person of the share is no XMPP contact
+            out.lastPage = lastOf(C, shareId)
+            out.lastOfPerson = lastOf(B, shareId)
 
             // two shares that take it: each gets it, the approximate one as its cell, and each tells the owner once
             later(6000)
@@ -1502,6 +1509,7 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
             out.feedingAgain = xmppPushes(shareId).filter(push => push.event === "feeding").length
             // the approximate one keeps only its cell, the base of its next
             out.roughKept = xmppLatest(rough).map(row => Number(row.latitude)).join()
+            out.lastRough = lastOf(C, rough)
 
             // a share the phone sends takes it too once its owner opts in, which raises the version: the phone's report of
             // the old version is refused until its person confirms, and its dialog's words say where the XMPP app's goes
@@ -1596,6 +1604,11 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
         out.ownerRead.share.takeXmppLocation == true
         out.ownerRead.share.xmppAgeSeconds == 0
         out.exactKept == "||"
+        out.lastExact.length == 0
+        out.lastPage.length == 1 && out.lastPage[0].latitude == 44.4 && out.lastPage[0].event == "position"
+        out.lastPage[0].ownerUserId == A && out.lastPage[0].thruDate != null && out.lastPage[0].observedDate != null
+        out.lastOfPerson.length == 0
+        out.lastRough.length == 1 && String(out.lastRough[0].latitude) == out.roughKept
         out.soon.statusCode == 429
         out.bad.statusCode == 400
         out.bad.reasonCode == "BAD_POSITION"

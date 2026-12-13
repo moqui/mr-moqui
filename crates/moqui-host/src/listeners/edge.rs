@@ -393,7 +393,7 @@ impl Listener for EdgeTunnels {
         let Some(tunnels) = web.edge_tunnels() else {
             return Wanted::Off("this node takes no links".to_string());
         };
-        // the TCP ports are the front set's (plans/Edge-Node2.md §4.3): an edge node behind a front binds none
+        // the TCP ports are the front set's (plans/archive/Edge-Node2.md §4.3): an edge node behind a front binds none
         if !tunnels.server.config().front {
             return Wanted::Off("instance@node-role edge has no ports: its front node takes them".to_string());
         }

@@ -217,7 +217,7 @@ fn tag(key: &[u8], payload: &str) -> Result<Vec<u8>, Error> {
 }
 
 /// The keys tokens are signed and checked with: the keyring's `lfs-token` purpose, its versions each a key of its own
-/// (plans/Sealed-Secrets.md §3.11), so `moqui operator rotate lfs-token` changes the key while tokens of the version
+/// (plans/archive/Sealed-Secrets.md §3.11), so `moqui operator rotate lfs-token` changes the key while tokens of the version
 /// before still read for their life; with no keyring (no seal) `git-server@lfs-token-key`, as before. The conf's key,
 /// and `lfs-token-key-previous`, still read while the keyring lets the key from the conf verify.
 fn token_keys() -> Result<moqui_core::seal::keyring::SigningKeys, Error> {
@@ -1171,7 +1171,7 @@ mod tests {
         assert!(read_token_with(&rotated[..1], &header).unwrap().is_err());
     }
 
-    /// Under a keyring (plans/Sealed-Secrets.md §3.11) a token is signed by the `lfs-token` purpose: one issued before
+    /// Under a keyring (plans/archive/Sealed-Secrets.md §3.11) a token is signed by the `lfs-token` purpose: one issued before
     /// a rotation still reads for its life, and after an emergency rotation it does not.
     #[test]
     fn a_token_outlives_a_rotation_and_not_an_emergency() {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A member of an edge cluster (conf/edge-cluster/README.md; plans/Edge-Node2.md §4.6): every member runs this conf, on
+<!-- A member of an edge cluster (conf/edge-cluster/README.md; plans/archive/Edge-Node2.md §4.6): every member runs this conf, on
     one external database, as an edge node that can fail or that needs more capacity. It is conf/edge/MoquiEdgeConf.xml
     with the members of a cluster in place of one node: that conf's comments say what each area needs, and this one what
     differs. Each local node pairs once, with any member, and then links to every live member at its own address

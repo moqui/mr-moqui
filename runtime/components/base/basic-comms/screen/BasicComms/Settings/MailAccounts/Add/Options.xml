@@ -42,6 +42,10 @@ along with this software (see the LICENSE.md file). If not, see
     <actions><script><![CDATA[
         hasAccount = false
         deliveredHere = false
+        // mail goes on customer and supplier records only where an app keeps them and answers the Inbox (its inbox-source
+        // provider); a plain server has no records to put it on, so the choice is not offered there
+        recordsAvailable = Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#Providers').parameter('hook', 'inbox-source')
+                .call()?.providerList || []).length > 0
         memberRows = []
         if (!emailAccountId) return
         const detail = ec.service.sync().name('org.moqui.comms.MailSettingsServices.get#MailAccountDetail').parameter('emailAccountId', emailAccountId).call()
@@ -76,11 +80,12 @@ along with this software (see the LICENSE.md file). If not, see
                         <option key="all" text="All of it (a large mailbox takes a while)"/></radio></conditional-field>
                         <default-field><hidden/></default-field></field>
                     <field name="accountKindEnumId"><default-field title="Whose mail is it?"><radio><list-options list="kindOptions" key="${key}" text="${text}"/></radio></default-field></field>
-                    <field name="recordFilingEnumId"><default-field title="Put mail on customer and supplier records">
+                    <field name="recordFilingEnumId"><conditional-field condition="recordsAvailable" title="Put mail on customer and supplier records">
                         <radio no-current-selected-key="ErfLinkedOnly">
                             <option key="ErfLinkedOnly" text="Only what I link: my mail stays private until I link a message to a contact, an order or another record (best for your own mail)"/>
                             <option key="ErfAllMatches" text="Every message with a known contact: mail from or to someone in Contacts goes on their records for the team to see (best for sales@ or support@)"/>
-                        </radio></default-field></field>
+                        </radio></conditional-field>
+                        <default-field><ignored/></default-field></field>
                     <field name="memberUserIds"><conditional-field condition="isShared" title="Add people who share it">
                         <drop-down allow-multiple="true" allow-empty="true"><dynamic-options transition="searchUsers" server-search="true" min-length="1"/></drop-down></conditional-field>
                         <default-field><ignored/></default-field></field>

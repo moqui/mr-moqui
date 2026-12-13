@@ -184,7 +184,7 @@ pub struct ExecutionContextFactory {
     started_millis: i64,
     native: crate::native::NativeRegistry,
     pub(crate) native_tools: crate::native::ToolSet,
-    /// The seal of this runtime (plans/Sealed-Secrets.md S4): where its secrets are kept. Unset for a test's factory.
+    /// The seal of this runtime (plans/archive/Sealed-Secrets.md S4): where its secrets are kept. Unset for a test's factory.
     seal_keeper: std::sync::OnceLock<Arc<crate::seal::Keeper>>,
     /// A test's factory, which has no seal: the secrets run-time code keeps (`conf_env::keep_in_env`, a persisted
     /// `set_conf_value`) go to `.env` and a process property, as before S4. False on every booted factory.
@@ -239,7 +239,7 @@ pub struct BootOptions {
     /// is started, no extension's after-boot hook or session hook runs, a `service-type` whose runner is not linked is
     /// logged and left out, and the factory is not the last booted one that locations fall back to.
     pub artifacts_only: bool,
-    /// The seal's gate (plans/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
+    /// The seal's gate (plans/archive/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
     /// the database and every listener: a server passes the host's, which opens the operator socket and waits there
     /// while sealed. None opens the seal unattended ([`crate::seal::open_unattended`]): a purpose other than
     /// `production` makes or opens the `dev` seal, and an automatic method unseals. Not run for `artifacts_only`.
@@ -347,35 +347,53 @@ impl ExecutionContextFactory {
         let artifacts_only = options.artifacts_only;
         // a port set to turn a listener on whose switch is still off, kept for its Off row (plans/archive/Runtime-Config.md
         // §8.2; remove after one release); a factory for the artifacts alone starts no listener
-        let upgrade_warnings = if artifacts_only {
-            Vec::new()
+        // the files merged, for the listeners' upgrade check and the seal's report of where a setting came from
+        let conf_files = if artifacts_only {
+            Ok(Vec::new())
         } else {
             let named: Vec<(String, PathBuf)> = components
                 .iter()
                 .map(|info| (info.name.clone(), info.location.clone()))
                 .collect();
-            match conf::conf_files_of(&framework_dir, &runtime_dir, &named, options.test_confs) {
-                Ok(files) => crate::listeners::upgrade_warnings(
-                    &conf_node,
-                    &overrides,
-                    &files,
-                    runtime_dir.parent().unwrap_or(&runtime_dir),
-                ),
-                Err(err) => {
-                    tracing::error!("The listeners' upgrade check did not run: {err}");
-                    Vec::new()
-                }
+            conf::conf_files_of(&framework_dir, &runtime_dir, &named, options.test_confs)
+        };
+        let upgrade_warnings = match &conf_files {
+            Ok(files) if !artifacts_only => crate::listeners::upgrade_warnings(
+                &conf_node,
+                &overrides,
+                files,
+                runtime_dir.parent().unwrap_or(&runtime_dir),
+            ),
+            Ok(_) => Vec::new(),
+            Err(err) => {
+                tracing::error!("The listeners' upgrade check did not run: {err}");
+                Vec::new()
             }
         };
+        let conf_files = conf_files.unwrap_or_default();
+        let gate = crate::seal::GateRequest {
+            runtime_dir: &runtime_dir,
+            conf: &conf_node,
+            overrides: &overrides,
+            conf_files: &conf_files,
+        };
+        // the boot's own hook, else at a terminal the gate that asks there, else unattended
+        let terminal = crate::seal::terminal::gate();
+        let opener = match (&options.unseal, &terminal) {
+            (Some(_), _) => crate::seal::report::Opener::Hook,
+            (None, Some(_)) => crate::seal::report::Opener::Terminal,
+            (None, None) => crate::seal::report::Opener::Unattended,
+        };
         if !artifacts_only {
-            let gate = crate::seal::GateRequest {
-                runtime_dir: &runtime_dir,
-                conf: &conf_node,
-                overrides: &overrides,
+            let opened = match (&options.unseal, &terminal) {
+                (Some(hook), _) => hook(&gate),
+                (None, Some(terminal)) => terminal(&gate),
+                (None, None) => crate::seal::open_unattended(&gate),
             };
-            match &options.unseal {
-                Some(hook) => hook(&gate)?,
-                None => crate::seal::open_unattended(&gate)?,
+            // a stop at the seal says why in the log, with every file it read (plans/archive/Sealed-Secrets.md §3.3)
+            if let Err(err) = opened {
+                tracing::error!("{}", crate::seal::report::report(&gate, opener, &err.to_string()));
+                return Err(err);
             }
         }
         let native = crate::native::NativeRegistry::discover(&components, &conf_node, artifacts_only)?;
@@ -383,8 +401,11 @@ impl ExecutionContextFactory {
             .then(|| crate::seal::keeper_of(&runtime_dir))
             .flatten();
         if !artifacts_only {
-            // the secrets go to seal.json and SecretValue, never runtime/.env (plans/Sealed-Secrets.md S4)
-            crate::seal::secrets::prepare_boot(&conf_node, &overrides, keeper.as_deref())?;
+            // the secrets go to seal.json and SecretValue, never runtime/.env (plans/archive/Sealed-Secrets.md S4)
+            if let Err(err) = crate::seal::secrets::prepare_boot(&conf_node, &overrides, keeper.as_deref()) {
+                tracing::error!("{}", crate::seal::report::report(&gate, opener, &err.to_string()));
+                return Err(err);
+            }
             let cookie_key = super::conf_env::conf_attribute(&conf_node, crate::user::session::COOKIE_KEY);
             // an .env value the seal's rule ignored (secrets::prepare_boot) is back at CHANGEME, for the store
             let dotenv_ignored = keeper
@@ -402,12 +423,13 @@ impl ExecutionContextFactory {
                 check_session_cookie_key(&cookie_key)?;
             }
             log_instance_purpose(&conf_node, &overrides, &discovered_purpose);
-            // the unsafe settings a production start refuses (plans/Sealed-Secrets.md §3.8)
+            // the unsafe settings a production start refuses (plans/archive/Sealed-Secrets.md §3.8)
             super::start_refusals::check(&conf_node, &overrides, dotenv_ignored)?;
         }
         if let Some(before_init) = &options.before_init {
             before_init(&conf_node)?;
         }
+        crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
         crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(&conf_node, super::conf_env::TIME_ZONE));
         let entity = Arc::new(RwLock::new(None));
         let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity));
@@ -1009,7 +1031,7 @@ impl ExecutionContextFactory {
     /// has no such attribute or `selector` is not one. A live override of it (Monitor › Settings) comes first while it
     /// lasts. The caller decides what a secret shows: a script never gets one (`ec.factory.getConfValue`).
     ///
-    /// A secret the conf leaves empty or at `CHANGEME` is answered from the seal's store (plans/Sealed-Secrets.md S4):
+    /// A secret the conf leaves empty or at `CHANGEME` is answered from the seal's store (plans/archive/Sealed-Secrets.md S4):
     /// a transitional shim for the readers that still take a `String`, until each reads its handle
     /// ([`Self::secret`]).
     pub fn conf_value(&self, selector: &str) -> Option<super::conf_env::ConfValue> {
@@ -1049,7 +1071,7 @@ impl ExecutionContextFactory {
         }
     }
 
-    /// The handle of the secret `selector` (plans/Sealed-Secrets.md §3.1, Secret handles): the value the conf files,
+    /// The handle of the secret `selector` (plans/archive/Sealed-Secrets.md §3.1, Secret handles): the value the conf files,
     /// the environment or `runtime/.env` give, else the seal's store, made there now when the conf schema marks it
     /// generated and the conf leaves it at `CHANGEME`. `None` when neither has one.
     ///
@@ -1057,7 +1079,7 @@ impl ExecutionContextFactory {
     ///
     /// The server is sealed, or the store cannot be read or written.
     pub fn secret(&self, selector: &str) -> Result<Option<zeroize::Zeroizing<String>>, Error> {
-        // the use log of secret handles: counted per caller, handle and minute (plans/Sealed-Secrets.md §3.10)
+        // the use log of secret handles: counted per caller, handle and minute (plans/archive/Sealed-Secrets.md §3.10)
         crate::secret_log::note_use(selector);
         if let Some(found) = self
             .conf_value_files(selector)
@@ -1286,10 +1308,14 @@ pub struct AgentOrigin {
     /// sets it on the context's session, after the login, and the context's async and queued work carries it: it is
     /// filled from the session when the work is submitted and set again on the worker's context after its login.
     pub withheld: Option<std::sync::Arc<crate::user::withhold::Withheld>>,
-    /// The scope of the narrow credential the work was started under (plans/Sealed-Secrets.md §3.6 "Credential
+    /// The scope of the narrow credential the work was started under (plans/archive/Sealed-Secrets.md §3.6 "Credential
     /// scope"): [`ExecutionContext::set_agent_origin`] sets its floor on the context, so no narrowing set later there
     /// widens past it.
     pub floor_scope: Option<String>,
+    /// The mesh admin session a command over a mesh runs under (plans/archive/Chat-Mesh.md §4.6,
+    /// [`ExecutionContext::mesh_origin`]): carried with the context's async work as the rest of the origin is, and
+    /// never cleared by a script. An origin with only this (no `agent_id`) is no agent's.
+    pub mesh_session: Option<String>,
 }
 
 impl AgentOrigin {
@@ -1300,12 +1326,13 @@ impl AgentOrigin {
             run_id: None,
             withheld: Some(withheld),
             floor_scope: crate::user::withhold::floor_scope(),
+            mesh_session: None,
         }
     }
 
     /// Whether this origin carries only a narrowing ([`Self::narrowing_only`]).
     pub fn is_narrowing_only(&self) -> bool {
-        self.agent_id.is_empty()
+        self.agent_id.is_empty() && self.mesh_session.is_none()
     }
 }
 
@@ -1378,7 +1405,46 @@ impl ExecutionContext {
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
     /// hook can tell the agent's own writes from others' (the loop guard of plans/archive/LLM-A2A-Assist.md 4.4, 4.14).
     pub fn agent_origin(&self) -> Option<AgentOrigin> {
+        self.state
+            .agent_origin
+            .borrow()
+            .clone()
+            .filter(|origin| !origin.agent_id.is_empty())
+    }
+
+    /// The whole origin this context carries to its async work: an agent run's, or a mesh admin session's alone
+    /// ([`Self::mesh_origin`]).
+    pub fn carried_origin(&self) -> Option<AgentOrigin> {
         self.state.agent_origin.borrow().clone()
+    }
+
+    /// The mesh admin session a command over a mesh runs under (plans/archive/Chat-Mesh.md §4.6): set by the node's
+    /// handler around a bridged command ([`Self::set_mesh_origin`]), carried with async work, never cleared by a
+    /// script. Under it the entity layer refuses the writes that would widen the session's own access
+    /// (`mesh_admin::guarded_write`), a conf setting is not changed, and no mesh admin switch, mark or key is set.
+    pub fn mesh_origin(&self) -> Option<String> {
+        self.state
+            .agent_origin
+            .borrow()
+            .as_ref()
+            .and_then(|origin| origin.mesh_session.clone())
+    }
+
+    /// Mark this context as running a command over a mesh, under `session` (Rust only: no script reaches it).
+    pub fn set_mesh_origin(&self, session: &str) {
+        let mut slot = self.state.agent_origin.borrow_mut();
+        match slot.as_mut() {
+            Some(origin) => origin.mesh_session = Some(session.to_string()),
+            None => {
+                *slot = Some(AgentOrigin {
+                    agent_id: String::new(),
+                    run_id: None,
+                    withheld: None,
+                    floor_scope: None,
+                    mesh_session: Some(session.to_string()),
+                });
+            }
+        }
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
@@ -1396,7 +1462,25 @@ impl ExecutionContext {
         if let Some(withheld) = withheld.filter(|held| !held.is_empty()) {
             crate::user::withhold::narrow_context(self, Some(withheld));
         }
-        *self.state.agent_origin.borrow_mut() = origin.filter(|origin| !origin.is_narrowing_only());
+        // a mesh admin session's mark stays: nothing set later clears it
+        let mesh = self.mesh_origin();
+        let mut origin = origin.filter(|origin| !origin.is_narrowing_only());
+        if let Some(mesh) = mesh {
+            origin = Some(match origin {
+                Some(origin) => AgentOrigin {
+                    mesh_session: Some(mesh),
+                    ..origin
+                },
+                None => AgentOrigin {
+                    agent_id: String::new(),
+                    run_id: None,
+                    withheld: None,
+                    floor_scope: None,
+                    mesh_session: Some(mesh),
+                },
+            });
+        }
+        *self.state.agent_origin.borrow_mut() = origin;
     }
 
     /// The listener this context's work came over, as its host set it ([`Self::set_listener_origin`]); a served

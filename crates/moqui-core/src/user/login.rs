@@ -34,17 +34,18 @@ const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
-/// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP. A row with no scope, made before there were scopes, is taken
-/// by each of them.
-pub const APP_PASSWORD_SCOPES: [&str; 5] = ["dav", "ssh", "git", "xmpp", "ai"];
+/// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
+/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
+pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
 /// The scope of an XMPP sign-in ([`login_verified_app_password`]).
 const XMPP_SCOPE: &str = "xmpp";
 
 /// Whether an app password's row may be used where `scope` is asked (none: anywhere, for a check before the login that
-/// asks its own): a row with no scope is taken everywhere.
+/// asks its own): a row with no scope is taken everywhere, and a `dav` row where `carddav` is asked too (the DAV server
+/// asks `carddav` for the address books, `dav` for the rest).
 fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
     let own = text_field(row, "scope");
-    own.is_empty() || scope.is_none_or(|scope| own == scope)
+    own.is_empty() || scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
@@ -497,10 +498,8 @@ fn save_history(user_id: &str, successful: bool) {
     if user_id.is_empty() || !policy::login_history_store() {
         return;
     }
-    let from_date = now_effective_millis();
     let mut fields = BTreeMap::from([
         ("userId".to_string(), Value::string(user_id)),
-        ("fromDate".to_string(), stamp_value(from_date)),
         (
             "successfulLogin".to_string(),
             Value::string(if successful { "Y" } else { "N" }),
@@ -530,12 +529,12 @@ fn save_history(user_id: &str, successful: bool) {
         factory.extension(|_| HistoryWritten::default()),
         user_id,
         &kind,
-        from_date,
+        now_effective_millis(),
     ) else {
         return;
     };
     factory.service_pools().spawn("UserLoginHistory create", move || {
-        let stored = store_history(&claim.user_id, &kind, from_date, &fields);
+        let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
         // a failure releases the minute (the claim's drop), so a later login is recorded
         claim.keep(stored.is_ok());
         stored
@@ -558,7 +557,14 @@ enum HistoryKind {
 /// other to be counted.
 #[derive(Default)]
 struct HistoryWritten {
-    claimed: Mutex<HashMap<(String, HistoryKind), i64>>,
+    claimed: Mutex<HistoryClaims>,
+}
+
+/// The claims of [`HistoryWritten`], under one lock.
+#[derive(Default)]
+struct HistoryClaims {
+    /// Each user's last claim of each kind.
+    kinds: HashMap<(String, HistoryKind), i64>,
 }
 
 /// The minute a login claimed in [`HistoryWritten`]. Dropped without [`HistoryClaim::keep`] (the store failed, or
@@ -572,19 +578,20 @@ struct HistoryClaim {
 }
 
 impl HistoryClaim {
-    /// The minute from `from_date` for `user_id` and `kind`, or `None` when a login of that kind within the minute
-    /// before claimed it.
-    fn take(written: Arc<HistoryWritten>, user_id: &str, kind: &HistoryKind, from_date: i64) -> Option<Self> {
+    /// The minute from `now` for `user_id` and `kind`, or `None` when a login of that kind within the minute before
+    /// claimed it. Its `fromDate` is `now`.
+    fn take(written: Arc<HistoryWritten>, user_id: &str, kind: &HistoryKind, now: i64) -> Option<Self> {
         let key = (user_id.to_string(), kind.clone());
+        let from_date = now;
         {
             let mut claimed = moqui_lib::sync::lock(&written.claimed);
-            if claimed.get(&key).is_some_and(|stamp| *stamp > from_date - 60_000) {
+            if claimed.kinds.get(&key).is_some_and(|stamp| *stamp > now - 60_000) {
                 return None;
             }
-            if claimed.len() >= HISTORY_CLAIMS_KEPT {
-                claimed.retain(|_, stamp| *stamp > from_date - 60_000);
+            if claimed.kinds.len() >= HISTORY_CLAIMS_KEPT {
+                claimed.kinds.retain(|_, stamp| *stamp > now - 60_000);
             }
-            claimed.insert(key.clone(), from_date);
+            claimed.kinds.insert(key.clone(), from_date);
         }
         Some(Self {
             written,
@@ -606,19 +613,20 @@ impl Drop for HistoryClaim {
             return;
         }
         let mut claimed = moqui_lib::sync::lock(&self.written.claimed);
-        if claimed.get(&self.key) == Some(&self.from_date) {
-            claimed.remove(&self.key);
+        if claimed.kinds.get(&self.key) == Some(&self.from_date) {
+            claimed.kinds.remove(&self.key);
         }
     }
 }
 
-/// Create the history row in `fields` unless a row of the user and `kind` is there from the minute before `from_date`
-/// (written by another node, or before a restart).
+/// Create the history row in `fields` at `from_date` unless a row of the user and `kind` is there from the minute before
+/// it (written by another node, or before a restart): at most one a minute. The row has an id of its own, so two nodes
+/// that write at the same moment no longer meet on a key (plans/Data-Model-Review.md, fault B10).
 fn store_history(
     user_id: &str,
     kind: &HistoryKind,
     from_date: i64,
-    fields: &BTreeMap<String, Value>,
+    mut fields: BTreeMap<String, Value>,
 ) -> Result<(), Error> {
     let _authz = without_authz();
     let mut find = entity_facade()?
@@ -635,10 +643,16 @@ fn store_history(
             .condition(Condition::is_null("visitId")),
     };
     let recent = find.count()?;
-    if recent == 0 {
-        crate::service::call::sync("create#moqui.security.UserLoginHistory", fields)?;
+    if recent > 0 {
+        return Ok(());
     }
-    Ok(())
+    fields.insert("fromDate".to_string(), stamp_value(from_date));
+    create_history(&fields)
+}
+
+fn create_history(fields: &BTreeMap<String, Value>) -> Result<(), Error> {
+    let options = crate::service::call::CallOptions::default();
+    crate::service::call::sync_checked("create#moqui.security.UserLoginHistory", fields, &options).map(|_| ())
 }
 
 /// The password checks of each user running on this factory, and a signal when one ends. A Rust-only bound on concurrent
@@ -1024,6 +1038,9 @@ pub fn credential_user(
             .one()?
             .filter(|row| field_millis(row, "revokedDate").is_none() && scope_allows(row, scope))
         {
+            if !device_key_live(&facade, &row)? {
+                return Ok(None);
+            }
             let user_id = text_field(&row, "userId");
             let owner = find_user_id(&facade, &user_id)?;
             // the core's one check, as the sign-in of the same request would make it: no user for an account disabled
@@ -1138,7 +1155,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
         return Err(refused_credential());
     }
     let key_scope = key_scope(&row);
-    if !key_scope.is_empty() && !scopes.contains(&key_scope.as_str()) {
+    // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
+    if key_scope == PRESENTER_KEY_SCOPE || (!key_scope.is_empty() && !scopes.contains(&key_scope.as_str())) {
         return Err(refused_credential());
     }
     if let Some(thru) = field_millis(&row, "thruDate") {
@@ -1325,6 +1343,10 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     if !scope_allows(&row, Some(scope)) {
         return Err(refused_credential());
     }
+    // made for a device whose key has ended
+    if !device_key_live(&facade, &row)? {
+        return Err(refused_credential());
+    }
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Err(refused_credential());
     };
@@ -1338,6 +1360,64 @@ fn check_app_password(username: &str, password: &str, scope: &str) -> Result<(),
     session::set_narrow_scope(Some(scope));
     note_app_password_used(&facade, &row);
     Ok(())
+}
+
+/// Whether the device key an app password was made for (`deviceLoginKey`, `create#UserAppPassword` `forThisDevice`) still
+/// signs in: its row is there, the password's user's, and not past its `thruDate`, the test
+/// `web_push::request_device_key` makes. A password made for no device is always so. The password lives only as long as
+/// its key, however the key ended (a sign-out, a revoke, `revoke#AllAccess`, an end of the credential, or its expiry).
+fn device_key_live(facade: &EntityFacade, row: &EntityValue) -> Result<bool, Error> {
+    let hashed = text_field(row, "deviceLoginKey");
+    if hashed.is_empty() {
+        return Ok(true);
+    }
+    let Some(key) = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("loginKey", Value::string(&hashed))
+        .one()?
+    else {
+        return Ok(false);
+    };
+    Ok(text_field(&key, "userId") == text_field(row, "userId")
+        && field_millis(&key, "thruDate").is_none_or(|thru| thru > now_millis()))
+}
+
+/// Revoke the app passwords made for the device key `hashed` (its stored hash), as the key is revoked or signs out, so
+/// the user's list shows them ended ([`device_key_live`] refuses them anyway). Logged: a failure leaves only the list's
+/// tidying undone.
+pub(crate) fn revoke_key_app_passwords(facade: &EntityFacade, hashed: &str) {
+    if hashed.is_empty() {
+        return;
+    }
+    let revoked = facade.find(USER_APP_PASSWORD).and_then(|find| {
+        find.eq("deviceLoginKey", Value::string(hashed))
+            .condition(Condition::is_null("revokedDate"))
+            .update_all([("revokedDate".to_string(), now_value())])
+    });
+    if let Err(err) = revoked {
+        tracing::warn!(error = %err, "the app passwords of a revoked device key were not revoked");
+    }
+}
+
+/// Move the app passwords made for the device key `old_key` to its renewal `new_key` (both stored hashes), so the
+/// phone's contacts sync outlives the old key. In a transaction of its own, after the new key is made, as
+/// `web_push::move_device_key`. Logged: when it fails, the password ends with the old key and the phone's sync asks
+/// to be turned on again.
+fn move_key_app_passwords(facade: &EntityFacade, old_key: &str, new_key: &str) {
+    if old_key.is_empty() || new_key.is_empty() {
+        return;
+    }
+    let moved = facade.transactions_for(USER_APP_PASSWORD).and_then(|tx| {
+        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+            facade
+                .find(USER_APP_PASSWORD)?
+                .eq("deviceLoginKey", Value::string(old_key))
+                .update_all([("deviceLoginKey".to_string(), Value::string(new_key))])
+        })
+    });
+    if let Err(err) = moved {
+        tracing::warn!(error = %err, "the app passwords of a renewed device key were not moved");
+    }
 }
 
 /// Write an app password's `lastUsedDate`, at most once a minute, in a transaction of its own; the login stands
@@ -1388,6 +1468,7 @@ pub fn login_verified_app_password(username: &str, app_password_id: Option<&str>
             let owner = find_user_id(&facade, &text_field(&row, "userId"))?;
             if field_millis(&row, "revokedDate").is_some()
                 || !scope_allows(&row, Some(XMPP_SCOPE))
+                || !device_key_live(&facade, &row)?
                 || !owner
                     .is_some_and(|account| super::canonical::same_username(&text_field(&account, "username"), username))
             {
@@ -1480,7 +1561,10 @@ pub const KEY_SCOPES: [&str; 4] = ["gateway", ACCESS_TOKEN_SCOPE, "tasks", "term
 /// Returns an error for a scope not in [`KEY_SCOPES`], when nobody is logged in, or when a write fails.
 pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
     if !KEY_SCOPES.contains(&scope) {
-        return Err(Error::new(format!("{scope} is not a scope a key is made for")));
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            format!("{scope} is not a scope a key is made for"),
+        ));
     }
     let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::of_kind(
@@ -1495,12 +1579,13 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
     )
 }
 
 /// A new key of `user_id` that opens only `scope` (one of [`KEY_SCOPES`]), as [`get_scoped_key`] makes the logged-in
 /// user's own, for an administrator who sets up a client of that account (the LLM gateway's client key,
-/// plans/LLM-A2A-Assist2.md AS7). A key signs in as its account, so another account than the maker's is theirs to key
+/// plans/archive/LLM-A2A-Assist2.md AS7). A key signs in as its account, so another account than the maker's is theirs to key
 /// only as Login as allows: `ADMIN_LOGIN_AS`, and an account holding no access the maker lacks ([`super::held_beyond`],
 /// SEC-TLS-109). Each key made for another account is logged to `moqui.monitor.audit`. The caller asks for a recent
 /// sign-in, as every lasting credential needs.
@@ -1511,7 +1596,10 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
 /// authority or that does not exist, or when a write fails.
 pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<String, Error> {
     if !KEY_SCOPES.contains(&scope) {
-        return Err(Error::new(format!("{scope} is not a scope a key is made for")));
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            format!("{scope} is not a scope a key is made for"),
+        ));
     }
     let Some(maker) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::of_kind(
@@ -1523,12 +1611,16 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
     let device = if device.is_empty() { scope.to_string() } else { device };
     if user_id != maker {
         if !super::has_permission("ADMIN_LOGIN_AS")? {
-            return Err(Error::new(format!(
-                "a key of {user_id} signs in as that account: making one needs ADMIN_LOGIN_AS"
-            )));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::Unauthorized,
+                format!("a key of {user_id} signs in as that account: making one needs ADMIN_LOGIN_AS"),
+            ));
         }
         if let Some(reason) = super::held_beyond(user_id)? {
-            return Err(Error::new(format!("no key of {user_id} is made for you: {reason}")));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::Unauthorized,
+                format!("no key of {user_id} is made for you: {reason}"),
+            ));
         }
         let exists = {
             let _authz = without_authz();
@@ -1539,7 +1631,10 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
                 > 0
         };
         if !exists {
-            return Err(Error::new(format!("there is no user account {user_id}")));
+            return Err(Error::of_kind(
+                crate::context::ErrorKind::NotFound,
+                format!("there is no user account {user_id}"),
+            ));
         }
         tracing::info!(
             target: "moqui.monitor.audit",
@@ -1555,6 +1650,49 @@ pub fn get_scoped_key_for(user_id: &str, scope: &str, device: &str) -> Result<St
         policy::login_key_device_expire_hours(),
         Some(device.as_str()),
         Some(scope),
+        None,
+    )
+}
+
+/// The scope of an MCP OAuth access token ([`make_mcp_key`]): the MCP server's login takes it, and every other refuses it,
+/// as for any scoped key ([`check_login_key`]). Not one of [`KEY_SCOPES`]: such a key is made only by the MCP server's
+/// token endpoint, for a user's consent, never by `create#UserScopedKey`.
+pub const MCP_KEY_SCOPE: &str = "mcp";
+
+/// The `description` of an MCP access token before the id of the grant it belongs to (`AgentMcpOAuthGrant`): every key
+/// of a grant, the current one and those a refresh ended, names it, so signing any of them out revokes the grant.
+pub const MCP_GRANT_MARK: &str = "mcp-grant:";
+
+/// A new access token of `user_id` for the OAuth grant `grant_id` of the MCP server, a key that opens only the MCP
+/// server ([`MCP_KEY_SCOPE`]), named `device` in the user's device list (where signing it out revokes its grant,
+/// [`MCP_GRANT_MARK`]) and good for `minutes`. Made by the token endpoint for a grant the user consented to, with
+/// nobody signed in; the key itself is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error for no user or grant, minutes that are not positive, or when the row cannot be written.
+pub fn make_mcp_key(user_id: &str, grant_id: &str, device: &str, minutes: i64) -> Result<String, Error> {
+    if user_id.is_empty() || grant_id.is_empty() || minutes <= 0 {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::BadRequest,
+            "an MCP access token needs a user and a lifetime",
+        ));
+    }
+    let device: String = device.trim().chars().take(255).collect();
+    let device = if device.is_empty() {
+        "MCP client".to_string()
+    } else {
+        device
+    };
+    #[allow(clippy::cast_precision_loss)] // minutes of a token's life, far below 2^52
+    let hours = minutes as f64 / 60.0;
+    let description = format!("{MCP_GRANT_MARK}{grant_id}");
+    make_key(
+        user_id,
+        hours,
+        Some(device.as_str()),
+        Some(MCP_KEY_SCOPE),
+        Some(description.as_str()),
     )
 }
 
@@ -1584,16 +1722,55 @@ pub fn revoke_login_key(key: &str) -> Result<bool, Error> {
         .eq("userId", Value::string(&user_id))
         .update_all([("thruDate".to_string(), now_value())])?;
     if updated > 0 {
+        // and the key it replaced, still in its grace: a device signing out leaves no key of its own signing in
+        end_replaced_keys(&facade, &user_id, &hashed)?;
         // a device signing out gets no more pushes (plans/archive/Mobile-Desktop.md §5, native push), and the location shares
         // it sends stop (plans/archive/Location-Sharing.md §3.4)
         crate::service::web_push::forget_device_key(&facade, &hashed);
         stop_key_location_shares(&hashed, &user_id);
+        // and its contacts sync's app password ends (plans/archive/Comms-Messaging2.md §4)
+        revoke_key_app_passwords(&facade, &hashed);
     }
     Ok(updated > 0)
 }
 
 /// How long a renewed device's old key still signs in, so a request already on its way with it is not refused.
 const RENEW_GRACE_MILLIS: i64 = 10 * 60 * 1000;
+
+/// The `description` of a device's key that a renewal replaced, before the new key's stored hash: such a key is not
+/// listed as a device of its own (`get#UserDeviceKeys`; it is the same device, for the rest of its grace), and it ends
+/// when the key that replaced it is revoked ([`end_replaced_keys`]). A device's key is a device by its `deviceName`
+/// whatever its description, so the mark changes nothing of how it signs in.
+pub const RENEWED_MARK: &str = "renewed:";
+
+/// End the user's keys that `hashed` (a key's stored hash) replaced, and those they replaced, while their grace lasts:
+/// a revoked device keeps no key signing in. A few renewals at most fall in one grace.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be written.
+pub(crate) fn end_replaced_keys(facade: &EntityFacade, user_id: &str, hashed: &str) -> Result<(), Error> {
+    let now = now_millis();
+    let mut successor = hashed.to_string();
+    for _ in 0..8 {
+        let replaced = facade
+            .find(USER_LOGIN_KEY)?
+            .eq("userId", Value::string(user_id))
+            .eq("description", Value::string(format!("{RENEWED_MARK}{successor}")))
+            .use_cache(false)
+            .one()?;
+        let Some(mut replaced) = replaced else {
+            return Ok(());
+        };
+        let key = text_field(&replaced, "loginKey");
+        if field_millis(&replaced, "thruDate").is_none_or(|thru| thru > now) {
+            replaced.set("thruDate", now_value());
+            replaced.update(facade)?;
+        }
+        successor = key;
+    }
+    Ok(())
+}
 
 /// A new key for the logged-in user's device whose key is `key` (as the client holds it), with the same `deviceName`
 /// and a full `login-key/@device-expire-hours`; the old key ends a few minutes later (plans/archive/Mobile-Desktop.md §4,
@@ -1621,22 +1798,31 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     else {
         return Ok(None);
     };
-    // A find by the primary key alone: the owner and the device are checked here.
+    // A find by the primary key alone: the owner and the device are checked here. A key made for one service alone
+    // (an MCP access token, a gateway key) is not a device's: it is renewed by its own service, or not at all
     let device = text_field(&old, "deviceName");
     let old_thru = field_millis(&old, "thruDate");
-    if text_field(&old, "userId") != user_id || device.is_empty() || old_thru.is_some_and(|thru| thru <= now) {
+    if text_field(&old, "userId") != user_id
+        || device.is_empty()
+        || !key_scope(&old).is_empty()
+        || old_thru.is_some_and(|thru| thru <= now)
+    {
         return Ok(None);
     }
     let hours = policy::login_key_device_expire_hours();
     let renewed = make_login_key_for(&user_id, hours, Some(device.as_str()))?;
     let grace = now.saturating_add(RENEW_GRACE_MILLIS);
+    let renewed_hash = password::hash_login_key(&renewed)?;
     old.set("thruDate", stamp_value(old_thru.map_or(grace, |thru| thru.min(grace))));
+    // marked as replaced by the new key: the same device, not listed apart, and ended with it (RENEWED_MARK)
+    old.set("description", Value::string(format!("{RENEWED_MARK}{renewed_hash}")));
     old.update(&facade)?;
     // the device's push registration goes with it to the new key (plans/archive/Mobile-Desktop.md §5, native push)
-    let renewed_hash = password::hash_login_key(&renewed)?;
     crate::service::web_push::move_device_key(&facade, &hashed, &renewed_hash);
     // and so do the location shares it sends (plans/archive/Location-Sharing.md §3.4: a share's device, LocationShare.userLoginKeyId)
     move_location_shares(&facade, &hashed, &renewed_hash);
+    // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
+    move_key_app_passwords(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
     Ok(Some((renewed, thru)))
@@ -1742,10 +1928,16 @@ fn make_login_key(hours: f64, device: Option<&str>) -> Result<String, Error> {
 }
 
 fn make_login_key_for(user_id: &str, hours: f64, device: Option<&str>) -> Result<String, Error> {
-    make_key(user_id, hours, device, None)
+    make_key(user_id, hours, device, None, None)
 }
 
-fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>) -> Result<String, Error> {
+fn make_key(
+    user_id: &str,
+    hours: f64,
+    device: Option<&str>,
+    scope: Option<&str>,
+    description: Option<&str>,
+) -> Result<String, Error> {
     let login_key = super::factor::random_string(40)?;
     let hashed = password::hash_login_key(&login_key)?;
     let from = now_millis();
@@ -1764,6 +1956,9 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     if let Some(scope) = scope {
         row.set("scope", Value::string(scope));
     }
+    if let Some(description) = description {
+        row.set("description", Value::string(description));
+    }
     // A device's key made right after a strong sign-in of this session (a second factor, SSO) is a strong one: it
     // counts toward strong_recent_auth with a recent sign-in on the device. One made after a password alone is not,
     // until a strong re-authentication in a request it signs in (note_strong_auth_at).
@@ -1777,15 +1972,101 @@ fn make_key(user_id: &str, hours: f64, device: Option<&str>, scope: Option<&str>
     tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
         row.create(&facade)
     })?;
+    // an MCP access token's ended keys stay a day, each naming its grant, so a device list read before a refresh still
+    // revokes it (`moqui_llm::mcp::oauth` `clean` removes them)
     let expired = facade
         .find(USER_LOGIN_KEY)?
         .eq("userId", Value::string(user_id))
         .condition(moqui_db::sql::Condition::less("thruDate", stamp_value(from)))
+        .condition(moqui_db::sql::Condition::or(vec![
+            moqui_db::sql::Condition::is_null("scope"),
+            moqui_db::sql::Condition::not_equals("scope", Value::string(MCP_KEY_SCOPE)),
+        ]))
         .list()?;
     for old in expired.iter() {
         old.delete(&facade)?;
     }
     Ok(login_key)
+}
+
+/// The scope of a presenter's one-time sign-in key (plans/archive/Assist-Presenter.md §2.3): every key login refuses it
+/// ([`check_login_key`] takes a scoped key only where a login names its scope, and none does); only
+/// [`sign_in_presenter_key`] takes it.
+pub const PRESENTER_KEY_SCOPE: &str = "presenter";
+
+/// How long a presenter's sign-in key may wait to be taken.
+const PRESENTER_KEY_MILLIS: i64 = 60_000;
+
+/// A one-time key that signs the presenter's browser in as `user_id` (a presenter profile's run-as or chat user), good
+/// for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
+/// ([`super::session::set_presenter_mark`]). The key itself is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub fn make_presenter_key(user_id: &str, mark: &str) -> Result<String, Error> {
+    let login_key = super::factor::random_string(40)?;
+    let hashed = password::hash_login_key(&login_key)?;
+    let from = now_millis();
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let mut row = facade.make_value(USER_LOGIN_KEY)?;
+    row.set("loginKey", Value::string(hashed));
+    row.set("userId", Value::string(user_id));
+    row.set("fromDate", stamp_value(from));
+    row.set("thruDate", stamp_value(from.saturating_add(PRESENTER_KEY_MILLIS)));
+    row.set("scope", Value::string(PRESENTER_KEY_SCOPE));
+    row.set("description", Value::string(mark));
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        row.create(&facade)
+    })?;
+    Ok(login_key)
+}
+
+/// Take a presenter's sign-in key once and sign this request's web session in as its account, with the session
+/// marked by the key's mark, which is returned. The row is deleted in a transaction of its own before the login: of
+/// two requests with one key only the one whose delete removed the row signs in, and a key past its minute is refused.
+///
+/// # Errors
+///
+/// Returns [`INVALID_LOGIN`](Error) for a key that is unknown, taken, ended or of another scope, and the login's own
+/// refusals (a disabled account).
+pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
+    if key.is_empty() {
+        return Err(refused_credential());
+    }
+    let hashed = password::hash_login_key(key)?;
+    let _authz = without_authz();
+    let facade = entity_facade()?;
+    let Some(row) = facade
+        .find(USER_LOGIN_KEY)?
+        .eq("loginKey", Value::string(&hashed))
+        .use_cache(false)
+        .one()?
+    else {
+        return Err(refused_credential());
+    };
+    if text_field(&row, "scope") != PRESENTER_KEY_SCOPE
+        || field_millis(&row, "thruDate").is_none_or(|thru| key_ended(thru, now_millis()))
+    {
+        return Err(refused_credential());
+    }
+    let user_id = text_field(&row, "userId");
+    let mark = text_field(&row, "description");
+    let tx = facade.transactions_for(USER_LOGIN_KEY)?;
+    let taken = tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+        facade.delete_value_counted(&row)
+    })?;
+    if taken != 1 || mark.is_empty() {
+        return Err(refused_credential());
+    }
+    let Some(account) = find_user_id(&facade, &user_id)? else {
+        return Err(refused_credential());
+    };
+    recorded_login(&text_field(&account, "username"), false, Credential::Key)?;
+    session::set_presenter_mark(&mark);
+    Ok(mark)
 }
 
 /// Header login. Uses `api_key` when it is present, otherwise `login_key`, and returns whether either was there.
@@ -2293,9 +2574,10 @@ fn pre_authc(account: &EntityValue, flag: &str) {
     session::set_session_attribute(flag, Some("true"));
 }
 
-/// A legacy stored hash becomes argon2 once the password has been checked against it.
+/// A legacy stored hash becomes argon2, and an argon2 one under the conf's cost one at it, once the password has been
+/// checked against it.
 fn rehash_legacy(facade: &EntityFacade, account: &EntityValue, plain: &str) -> Result<(), Error> {
-    if !legacy_hash(account) {
+    if !stale_hash(account) {
         return Ok(());
     }
     let hashed = hash_password(plain)?;
@@ -2337,7 +2619,7 @@ fn finish_login(
     // `internal_login_user`, which checks the address too.
     check_ip_allowed(account, &client_ip(), address)?;
     let mut fields = Vec::new();
-    if rehash && legacy_hash(account) {
+    if rehash && stale_hash(account) {
         if let Some(plain) = plain {
             let hashed = hash_password(plain)?;
             fields.push(("currentPassword", Value::string(hashed)));
@@ -2494,6 +2776,12 @@ fn legacy_hash(account: &EntityValue) -> bool {
     )
 }
 
+/// A stored hash a sign-in writes again: a legacy one, or an argon2 one made under the conf's cost
+/// (`password/@argon2-memory-kib`, `@argon2-passes`).
+fn stale_hash(account: &EntityValue) -> bool {
+    legacy_hash(account) || password::under_cost(&text_field(account, "currentPassword"))
+}
+
 /// Whether the account has failed logins counted or is disabled (what a login that passes resets).
 fn failed_or_disabled(account: &EntityValue) -> bool {
     field_i64(account, "successiveFailedLogins").unwrap_or(0) != 0
@@ -2621,7 +2909,7 @@ fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The account of a username a client gave, by its canonical form (plans/Sealed-Secrets.md §3.6, S7b): the lookup of
+/// The account of a username a client gave, by its canonical form (plans/archive/Sealed-Secrets.md §3.6, S7b): the lookup of
 /// every sign-in, before the lockout count, so `Bob` and `bob` are one account and one count.
 fn find_username(facade: &EntityFacade, username: &str) -> Result<Option<EntityValue>, Error> {
     super::canonical::find_account(facade, username, false)

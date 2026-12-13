@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The production start refusals of plans/Sealed-Secrets.md §3.8 (S9), one test each.
+//! The production start refusals of plans/archive/Sealed-Secrets.md §3.8 (S9), one test each.
 
 use moqui_lib::node::MNode;
 

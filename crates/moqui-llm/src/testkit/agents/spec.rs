@@ -56,6 +56,9 @@ pub struct TaskPlan {
     pub slug: String,
     pub start: Option<StartPlan>,
     pub user: Option<String>,
+    /// nav, dev or analysis: the work it stands for, reported apart.
+    #[serde(default)]
+    pub role: String,
     pub turns: Vec<TurnPlan>,
     #[serde(default)]
     pub approvals: Vec<ScriptedApproval>,

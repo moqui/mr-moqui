@@ -35,14 +35,17 @@
 //!   UnifiedPush's (404, 410) disable it.
 //! - `queue#ReadClear` (`mark#Read`, in a transaction of its own): the user's rows of the room not yet sent are dropped
 //!   (one newer than the read counts only what is left), and each other device that was sent one gets a `clear` push,
-//!   unless a newer push of the room is unread there. A device that moves to another user drops what waits for it
+//!   unless a newer push of the room is unread there. A SIM room's phone (plans/archive/Comms-Messaging2.md §2: the device key of a
+//!   `CbtSim` bridge mapped to the room, [`sim_phones`]) gets none of the room's message pushes, since it notified from
+//!   the SIM already, and a clear of every read of its owner, naming the room's key on the bridge (`simRoom`), which it
+//!   takes to mark that thread read. A device that moves to another user drops what waits for it
 //!   ([`forget_device_pushes`]). `ack#Push` (the app or the service worker showed a push) keeps the device's acked
 //!   count.
 //! - `queue#ReminderPush` (plans/archive/Comms-Messaging.md phase 15, §7.2 rule 9): a reminder the user set, one `PokReminder`
 //!   row a device ([`queue_reminder`]), sent as a `notification` push: not dropped by a read marker nor closed by a
 //!   room's clear, with a collapse key of its own; held during do not disturb as messages are.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
@@ -92,6 +95,11 @@ const MEMBER: &str = "moqui.chat.ChatRoomMember";
 const ACTIVITY: &str = "moqui.chat.ChatUserActivity";
 const STATUS: &str = "moqui.security.UserStatus";
 const PREFERENCE: &str = "moqui.security.UserPreference";
+const MAPPING: &str = "moqui.chat.ChatRoomBridge";
+const BRIDGE: &str = "moqui.chat.ChatBridge";
+const EXTERNAL: &str = "moqui.chat.ChatEventExternal";
+/// The bridge type of a phone's SIM texts (plans/archive/Comms-Messaging2.md §2).
+const SIM_BRIDGE: &str = "CbtSim";
 
 const PENDING: &str = "PosPending";
 const HELD: &str = "PosHeld";
@@ -129,6 +137,12 @@ const KEEP_MILLIS: i64 = 7 * 86_400_000;
 const WAITED_CHECK: i64 = 30_000;
 const MAX_SNIPPET: usize = 140;
 const MAX_NAME: usize = 100;
+/// The longest outside sender's avatar URL a push carries (`senderAvatarUrl`), in bytes: a link, never the image.
+const MAX_AVATAR_URL: usize = 512;
+/// The most bytes a message push's payload takes as queued, before the outbox adds `pushId` and `ackId`: sealed (RFC
+/// 8291 adds 103 bytes) and in base64url in an FCM data message (4 bytes for 3), it stays under FCM's and a Web Push
+/// service's 4096 bytes. The sender's avatar URL is left out of a payload that would be longer.
+const MAX_PAYLOAD_BYTES: usize = 2_800;
 
 // ---- helpers ----
 
@@ -574,6 +588,13 @@ struct Content {
     room_name: Option<String>,
     direct: bool,
     sender_name: String,
+    /// The sender's user id, a local user's (none for an outside actor): the app's key of the person and their avatar.
+    sender_user_id: Option<String>,
+    /// An outside sender's avatar (`ChatExternalUser.avatarUrl`), an https URL of at most [`MAX_AVATAR_URL`] bytes.
+    sender_avatar_url: Option<String>,
+    /// An outside sender's phone number (`ChatExternalUser.externalUserId` when it is E.164: a text's sender on an SMS
+    /// or RCS bridge), for the app to name and show them from the phone's contacts (plans/archive/Comms-Messaging2.md §4).
+    sender_address: Option<String>,
     snippet: Option<String>,
     encrypted: bool,
     sent_date: i64,
@@ -649,8 +670,14 @@ impl Content {
                 .and_then(|content| content["otp"]["code"].as_str().map(str::to_string))
                 .filter(|code| (4..=8).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit()))
         };
+        // a chat command's answer (docs/tools/Chat-Commands.md): what a command read is shown in the room only
+        let private_text = text_of(event, "contentJson")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .is_some_and(|content| content["privateText"].as_bool() == Some(true));
         let snippet = if encrypted || call.is_some() || expires.is_some() {
             None
+        } else if private_text {
+            Some("Command answer".to_string())
         } else {
             let text = text_of(event, "bodyText").unwrap_or_default();
             let shown = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -690,15 +717,37 @@ impl Content {
                 }
             })
             .collect();
+        let sender_name = cut_chars(
+            &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
+            MAX_NAME,
+        );
+        // who sent it, for the app's avatar: only with the sender's name (a push that names no sender shows no face)
+        let (sender_user_id, sender_avatar_url, sender_address) = if sender_name.is_empty() {
+            (None, None, None)
+        } else {
+            let external = external_sender(facade, event)?;
+            (
+                text_of(event, "senderUserId"),
+                external
+                    .as_ref()
+                    .and_then(|row| text_of(row, "avatarUrl"))
+                    .map(|url| url.trim().to_string())
+                    .filter(|url| avatar_url_ok(url)),
+                external
+                    .as_ref()
+                    .and_then(|row| text_of(row, "externalUserId"))
+                    .and_then(|id| e164_of(&id)),
+            )
+        };
         Ok(Self {
             link: format!("{root}/Chat?chatRoomId={encoded}"),
             event_seq: count_of(event, "eventSeq"),
             room_name: text_of(room, "roomName").map(|name| cut_chars(&name, MAX_NAME)),
             direct: text_of(room, "roomTypeEnumId").as_deref() == Some("CrtDirect"),
-            sender_name: cut_chars(
-                &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
-                MAX_NAME,
-            ),
+            sender_name,
+            sender_user_id,
+            sender_avatar_url,
+            sender_address,
             snippet,
             encrypted,
             sent_date: millis_of(event, "sentDate").unwrap_or(0),
@@ -724,6 +773,7 @@ impl Content {
             "roomName": self.room_name,
             "direct": self.direct,
             "senderName": self.sender_name,
+            "senderUserId": self.sender_user_id,
             "snippet": if preview { self.snippet.clone() } else { None },
             "count": count,
             "mention": mention,
@@ -741,8 +791,75 @@ impl Content {
             payload["otp"] = json!({"code": code});
         }
         payload["title"] = title_of(&payload).into();
+        // the outside sender's number, which the app looks up in the phone's contacts, and their avatar, a link the app
+        // fetches (never the image: a push is at most 4096 bytes), each where it fits. In the payload only, which goes
+        // sealed or encrypted to a device: a device without push keys gets none of it
+        for (name, value) in [
+            ("senderAddress", &self.sender_address),
+            ("senderAvatarUrl", &self.sender_avatar_url),
+        ] {
+            if let Some(value) = value {
+                payload[name] = value.as_str().into();
+                if payload.to_string().len() > MAX_PAYLOAD_BYTES {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove(name);
+                    }
+                }
+            }
+        }
         payload
     }
+}
+
+/// The `ChatExternalUser` of an outside sender (the event's actor), for a push's avatar and number; none for a local
+/// user (the server keeps no image of them: a theme's `STRT_AVATAR_URL` is a template the browser fills in).
+fn external_sender(facade: &EntityFacade, event: &EntityValue) -> Result<Option<EntityValue>, LibError> {
+    if text_of(event, "senderUserId").is_some() {
+        return Ok(None);
+    }
+    let Some(actor) = text_of(event, "senderActorId") else {
+        return Ok(None);
+    };
+    let external = facade
+        .find("moqui.chat.ChatActor")?
+        .eq("chatActorId", Value::string(&actor))
+        .disable_authz()
+        .one()?
+        .and_then(|row| text_of(&row, "chatExternalUserId"));
+    let Some(external) = external else {
+        return Ok(None);
+    };
+    facade
+        .find("moqui.chat.ChatExternalUser")?
+        .eq("chatExternalUserId", Value::string(&external))
+        .disable_authz()
+        .one()
+}
+
+/// A phone number in E.164 (`+` and 8 to 15 digits, the first not 0), as an SMS or RCS bridge keeps a sender's
+/// `externalUserId` (a `tel:` before it is dropped); none for any other id (an XMPP JID, a Matrix id, a short code).
+fn e164_of(id: &str) -> Option<String> {
+    let id = id.trim();
+    let number = id.strip_prefix("tel:").unwrap_or(id);
+    let digits = number.strip_prefix('+')?;
+    (digits.len() >= 8
+        && digits.len() <= 15
+        && !digits.starts_with('0')
+        && digits.bytes().all(|byte| byte.is_ascii_digit()))
+    .then(|| number.to_string())
+}
+
+/// Whether `url` may be a push's `senderAvatarUrl`: `https://`, a host, no user or password, no space or control
+/// character, at most [`MAX_AVATAR_URL`] bytes.
+fn avatar_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    url.len() <= MAX_AVATAR_URL
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// The level a member's pushes follow (§7.2 rule 1).
@@ -935,6 +1052,8 @@ fn fan_out_job(
     let hidden = preview_off(facade, &users)?;
     let dnd = on_dnd(facade, &users, now)?;
     let content = Content::of(facade, &room, &event)?;
+    // the phone whose SIM texts the room is notified from the SIM itself
+    let phones = sim_phones(facade, &room_id)?;
     let mut queued = 0;
     for device in &devices {
         let Some(user) = text_of(device, "userId") else {
@@ -943,6 +1062,9 @@ fn fan_out_job(
         let Some(mention) = recipients.get(&user) else {
             continue;
         };
+        if text_of(device, "loginKey").is_some_and(|key| phones.contains(&(user.clone(), key))) {
+            continue;
+        }
         if !transport.available(Provider::of(device)) {
             continue;
         }
@@ -975,8 +1097,10 @@ struct Push<'a> {
 }
 
 /// Write the push of `content` to `device`, or merge it into the device's pending or held push of the room that no
-/// worker holds: one push per room, with the count (an edit is not another message). Nothing when the device already
-/// has a push of the room at this event or later (the job worked again). Out: whether a row was written or merged.
+/// worker holds: one push per room, with the count (an edit is not another message). A new row behind a push of the
+/// room a worker holds waits until that lease ends, so the device gets the room's pushes in order. Nothing when the
+/// device already has a push of the room at this event or later (the job worked again). Out: whether a row was
+/// written or merged.
 fn queue_message(
     facade: &EntityFacade,
     device: &EntityValue,
@@ -997,7 +1121,7 @@ fn queue_message(
     if rows > 0 {
         return Ok(false);
     }
-    let open = facade
+    let rows = facade
         .find(OUTBOX)?
         .eq("subscriptionId", Value::string(&subscription))
         .eq("chatRoomId", Value::string(&content.room_id))
@@ -1009,11 +1133,15 @@ fn queue_message(
         .use_cache(false)
         .for_update(true)
         .disable_authz()
-        .list()?
+        .list()?;
+    let open = rows.values().iter().find(|row| !leased(row, now)).cloned();
+    // a push of the room on its way (another node's send, or one a crash left leased): the new one goes after it
+    let held_until = rows
         .values()
         .iter()
-        .find(|row| !leased(row, now))
-        .cloned();
+        .filter(|row| leased(row, now))
+        .filter_map(|row| millis_of(row, "leaseExpiresDate"))
+        .max();
     // a disappearing message's push is not sent past the message's own time (phase 16)
     let ttl_end = now + MESSAGE_TTL_SECONDS * 1000;
     let ends = content.expires.map_or(ttl_end, |end| end.min(ttl_end));
@@ -1051,7 +1179,7 @@ fn queue_message(
         Value::string(content.payload(push.preview, 1, push.mention).to_string()),
     );
     row.set("attemptCount", Value::I64(0));
-    row.set("nextAttemptDate", stamp(now));
+    row.set("nextAttemptDate", stamp(held_until.map_or(now, |until| until.max(now))));
     row.set("createdDate", stamp(now));
     row.set("expireDate", expire);
     row.create(facade)?;
@@ -1337,6 +1465,29 @@ fn newer_unread(facade: &EntityFacade, subscription: &str, room_id: &str, seq: i
         > 0)
 }
 
+/// Whether a message push of the device and room older than `seq` is held by a worker (pending and leased).
+fn older_leased(
+    facade: &EntityFacade,
+    subscription: &str,
+    room_id: &str,
+    seq: i64,
+    now: i64,
+) -> Result<bool, LibError> {
+    Ok(facade
+        .find(OUTBOX)?
+        .eq("subscriptionId", Value::string(subscription))
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("kindEnumId", Value::string(KIND_MESSAGE))
+        .eq("statusEnumId", Value::string(PENDING))
+        .condition(Condition::less("eventSeq", Value::I64(seq)))
+        .use_cache(false)
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .any(|row| leased(row, now)))
+}
+
 fn deliver_one(
     facade: &EntityFacade,
     transport: &dyn PushTransport,
@@ -1354,6 +1505,10 @@ fn deliver_one(
     let room_id = text_of(row, "chatRoomId").unwrap_or_default();
     let clear = text_of(row, "kindEnumId").as_deref() == Some(KIND_CLEAR);
     let reminder = text_of(row, "kindEnumId").as_deref() == Some(KIND_REMINDER);
+    // an older push of the device and room still on its way: this one waits for it, so they arrive in order
+    if !clear && !reminder && older_leased(facade, &subscription, &room_id, count_of(row, "eventSeq"), now)? {
+        return Ok(Step::Skipped);
+    }
     let fail = |reason: &str, error: Option<&str>| -> Result<Step, LibError> {
         finish(facade, &id, attempts, FAILED, Some(reason), error, now)?;
         device_result(facade, &subscription, DeviceResult::Failed, now);
@@ -1604,7 +1759,7 @@ fn finish_sent(facade: &EntityFacade, row: &EntityValue, attempt: i64, now: i64)
         let room_id = text_of(row, "chatRoomId").unwrap_or_default();
         let subscription = text_of(row, "subscriptionId").unwrap_or_default();
         force_new(facade, OUTBOX, || {
-            queue_clear(facade, &user, &subscription, &room_id, seq, now)
+            queue_clear(facade, &user, &subscription, &room_id, seq, now, None)
         })?;
     }
     Ok(())
@@ -1704,7 +1859,18 @@ fn clean(worker: &Worker, facade: &EntityFacade, now: i64) {
 
 // ---- read on another device, acknowledgements ----
 
-/// Queue a clear of the room for the device, merged into its pending clear of the room that no worker holds.
+/// What a SIM room's phone is told of a read (plans/archive/Comms-Messaging2.md §2): the room's key on its SIM bridge (the
+/// thread) and the origin date of the newest SIM text read (epoch ms, the date of its `s:`/`m:<id>:<date>` external
+/// id), so a text that came after it stays unread there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SimClear {
+    room: String,
+    read_date: i64,
+}
+
+/// Queue a clear of the room for the device, merged into its pending clear of the room that no worker holds. A SIM
+/// room's phone gets the room's key on its SIM bridge (`simRoom`) and the date of the newest SIM text read
+/// (`simReadDate`), so its SIM texts mark that thread read up to it; both in the sealed payload only.
 fn queue_clear(
     facade: &EntityFacade,
     user: &str,
@@ -1712,10 +1878,15 @@ fn queue_clear(
     room_id: &str,
     seq: i64,
     now: i64,
+    sim: Option<&SimClear>,
 ) -> Result<(), LibError> {
-    let payload = json!({"v": 1, "kind": "clear", "chatRoomId": room_id, "lastReadEventSeq": seq,
-        "tag": room_tag(room_id)})
-    .to_string();
+    let mut payload = json!({"v": 1, "kind": "clear", "chatRoomId": room_id, "lastReadEventSeq": seq,
+        "tag": room_tag(room_id)});
+    if let Some(sim) = sim {
+        payload["simRoom"] = sim.room.clone().into();
+        payload["simReadDate"] = sim.read_date.into();
+    }
+    let payload = payload.to_string();
     let open = facade
         .find(OUTBOX)?
         .eq("subscriptionId", Value::string(subscription))
@@ -1812,24 +1983,31 @@ fn queue_read_clear(
             .eq("statusEnumId", Value::string(SENT))
             .condition(Condition::is_null("clearedDate"))
             .list()?;
-        let devices: BTreeSet<String> = shown
+        let mut devices: BTreeSet<String> = shown
             .values()
             .iter()
             .filter_map(|row| text_of(row, "subscriptionId"))
             .collect();
+        if !devices.is_empty() {
+            read(facade.find(OUTBOX)?)
+                .eq("statusEnumId", Value::string(SENT))
+                .condition(Condition::is_null("clearedDate"))
+                .update_all([("clearedDate".to_string(), stamp(now))])?;
+        }
+        // the phone of a SIM room was sent none of its pushes, and clears the thread's notification on the read: its
+        // clear names the room's key on the phone's SIM bridge and the newest SIM text read
+        let sim_rooms: HashMap<String, SimClear> =
+            sim_phone_devices(facade, &user, room_id, seq)?.into_iter().collect();
+        devices.extend(sim_rooms.keys().cloned());
         if devices.is_empty() {
             continue;
         }
-        read(facade.find(OUTBOX)?)
-            .eq("statusEnumId", Value::string(SENT))
-            .condition(Condition::is_null("clearedDate"))
-            .update_all([("clearedDate".to_string(), stamp(now))])?;
         for device in devices.iter().filter(|device| !reader.contains(*device)) {
             // its notification shows a newer message, not read: it stays
             if newer_unread(facade, device, room_id, seq)? {
                 continue;
             }
-            queue_clear(facade, &user, device, room_id, seq, now)?;
+            queue_clear(facade, &user, device, room_id, seq, now, sim_rooms.get(device))?;
             clears += 1;
         }
     }
@@ -1837,6 +2015,141 @@ fn queue_read_clear(
         wake_after_commit(facade);
     }
     out(clears)
+}
+
+/// The phones whose SIM texts room `room_id` is (plans/archive/Comms-Messaging2.md §2): each `CbtSim` bridge mapped to it, as
+/// its owner and the device key that last posted from the phone (`deviceLoginKey`).
+fn sim_phones(facade: &EntityFacade, room_id: &str) -> Result<HashSet<(String, String)>, LibError> {
+    Ok(sim_phone_rooms(facade, room_id)?
+        .into_iter()
+        .map(|phone| (phone.owner, phone.login_key))
+        .collect())
+}
+
+/// A SIM bridge mapped to a room: its owner, the device key that last posted from the phone, the room's key on it (the
+/// mapping's `externalRoomId`: the other number, `x:<sender>` or `g:<hash>`, which names the phone's thread) and the
+/// bridge.
+struct SimPhone {
+    owner: String,
+    login_key: String,
+    room: String,
+    bridge: String,
+}
+
+/// [`sim_phones`] with the room's key on each bridge, and the bridge.
+fn sim_phone_rooms(facade: &EntityFacade, room_id: &str) -> Result<Vec<SimPhone>, LibError> {
+    let rooms: BTreeMap<String, String> = facade
+        .find(MAPPING)?
+        .eq("chatRoomId", Value::string(room_id))
+        .condition(Condition::is_null("thruDate"))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| {
+            Some((
+                text_of(row, "chatBridgeId")?,
+                text_of(row, "externalRoomId").unwrap_or_default(),
+            ))
+        })
+        .collect();
+    if rooms.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(facade
+        .find(BRIDGE)?
+        .condition(Condition::is_in(
+            "chatBridgeId",
+            rooms.keys().map(Value::string).collect(),
+        ))
+        .eq("typeEnumId", Value::string(SIM_BRIDGE))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| {
+            let bridge = text_of(row, "chatBridgeId")?;
+            Some(SimPhone {
+                owner: text_of(row, "ownerUserId")?,
+                login_key: text_of(row, "deviceLoginKey")?,
+                room: rooms.get(&bridge)?.clone(),
+                bridge,
+            })
+        })
+        .collect())
+}
+
+/// The origin date (epoch ms) of a SIM text's external id, `s:<_id>:<date>` or `m:<_id>:<date>[:2]`; none for another.
+fn sim_event_date(external_id: &str) -> Option<i64> {
+    let mut parts = external_id.split(':');
+    let kind = parts.next()?;
+    let _row = parts.next()?;
+    let date = parts.next()?;
+    ((kind == "s" || kind == "m") && !date.is_empty() && date.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| date.parse().ok())
+        .flatten()
+}
+
+/// The origin date of the newest SIM text of room `room_id` on `bridge` up to the read at `seq`: the most recent of its
+/// last 20 external ids, in or out; none when it has none.
+fn sim_read_date(facade: &EntityFacade, room_id: &str, bridge: &str, seq: i64) -> Result<Option<i64>, LibError> {
+    Ok(facade
+        .find(EXTERNAL)?
+        .eq("chatRoomId", Value::string(room_id))
+        .eq("chatBridgeId", Value::string(bridge))
+        .condition(Condition::less_equal("eventSeq", Value::I64(seq)))
+        .order_by("eventSeq", true)
+        .limit(20)
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "externalEventId").as_deref().and_then(sim_event_date))
+        .max())
+}
+
+/// The push registrations of `user`'s phones whose SIM texts room `room_id` is ([`sim_phone_rooms`]), not disabled,
+/// each with what its clear of the read at `seq` names ([`SimClear`]). A phone with no SIM text read in the room (only
+/// texts from the desktop that wait for it) gets no clear: it would read nothing.
+fn sim_phone_devices(
+    facade: &EntityFacade,
+    user: &str,
+    room_id: &str,
+    seq: i64,
+) -> Result<Vec<(String, SimClear)>, LibError> {
+    let mut rooms: HashMap<String, SimClear> = HashMap::new();
+    for phone in sim_phone_rooms(facade, room_id)?
+        .into_iter()
+        .filter(|phone| phone.owner == user)
+    {
+        let Some(read_date) = sim_read_date(facade, room_id, &phone.bridge, seq)? else {
+            continue;
+        };
+        rooms.insert(
+            phone.login_key,
+            SimClear {
+                room: phone.room,
+                read_date,
+            },
+        );
+    }
+    if rooms.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(facade
+        .find(DEVICE)?
+        .eq("userId", Value::string(user))
+        .condition(Condition::is_in("loginKey", rooms.keys().map(Value::string).collect()))
+        .condition(Condition::is_null("disabledDate"))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| {
+            let room = rooms.get(&text_of(row, "loginKey")?)?.clone();
+            Some((text_of(row, "subscriptionId")?, room))
+        })
+        .collect())
 }
 
 /// A waiting push of the room newer than the read at `seq` counted messages the user has now read: its count becomes

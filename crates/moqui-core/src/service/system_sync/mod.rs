@@ -103,7 +103,7 @@ fn call_service(name: &str, parameters: BTreeMap<String, Value>) -> BTreeMap<Str
             ExecutionContext::with_current(|ctx| {
                 let known = ctx.message().errors().iter().any(|known| known == &text);
                 if !known {
-                    ctx.message().add_error(text);
+                    ctx.message().add_failure(text, err.kind());
                 }
             });
             BTreeMap::new()

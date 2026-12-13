@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A JMP personal number's texts (plans/archive/JMP-Chat.md J3, docs/interfaces/SMS.md#jmp): a ChatBridge of type CbtSms with
+    adapter sms-jmp, crates/moqui-channels/src/jmp.rs, whose texts are XMPP messages with JMP's gateway over the server's
+    federation. The logic is Jmp.js beside this file. ensure#BotRoom is internal (the adapter); get#MyJmp, connect#MyJmp
+    and disconnect#MyJmp are the current user's own numbers (Settings, Chat), unless chat@jmp-self-service is false. The
+    inbound stanzas are org.moqui.call.SmsServices.receive#JmpStanza's. A number whose JID is on another XMPP server is an
+    sms-jmp-client bridge (crates/moqui-channels/src/jmp_client.rs, connect#MyJmpElsewhere, plans/JMP-Chat2.md JC1). No
+    Java counterpart. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="ensure" noun="BotRoom" allow-remote="false">
+        <description>Internal (the adapter, for a message of JMP's bot): the room of the conversation with JMP's bot, found or
+            made under the bridge's row lock: a private room the bridge's owner (its ownerUserId, else the user its number is
+            routed to) owns, mapped by externalRoomId bot. The owner's messages there go to the gateway.</description>
+        <in-parameters><parameter name="chatBridgeId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomId"/>
+            <parameter name="chatRoomBridgeId"/>
+            <parameter name="created" type="Boolean"/>
+            <parameter name="syncCursor"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('ensureBotRoom', context))</script></actions>
+    </service>
+
+    <service verb="store" noun="SyncCursor" allow-remote="false">
+        <description>Internal (the sms-jmp-client adapter): keep syncCursor, the last archive id (XEP-0313) of the account
+            taken, on the bridge's bot room's mapping (ensure#BotRoom), where the next catch-up starts after.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="syncCursor"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatRoomBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('storeSyncCursor', context))</script></actions>
+    </service>
+
+    <service verb="get" noun="MyJmp">
+        <description>The current user's JMP texts: enabled (whether users may connect their own here), federation (whether the
+            server's XMPP federation is on, which a JMP number needs), xmppDomain, gateway, and numberList, the numbers routed
+            to the user: [{phoneNumber, jmp (texts through JMP), available (may be connected), chatBridgeId, statusId, jid
+            (the address to give JMP by "change jabber id"), elsewhere (its JID is on another server: an sms-jmp-client
+            bridge), accountJid (that JID), lastErrorText (why it is not connected)}]; never a password.</description>
+        <out-parameters>
+            <parameter name="enabled" type="Boolean"/>
+            <parameter name="federation" type="Boolean"/>
+            <parameter name="xmppDomain"/>
+            <parameter name="gateway"/>
+            <parameter name="numberList" type="List"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('getMine', context))</script></actions>
+    </service>
+
+    <service verb="connect" noun="MyJmp">
+        <description>Connect the texts of the current user's number phoneNumber (routed to them) through JMP: makes its sms-jmp
+            bridge, owned by them, and texts the number through it. Out: jid, the address to give JMP by "change jabber id".
+            Refused (reasonCode) when chat@jmp-self-service is false (selfServiceOff), XMPP is off (xmppOff), the number is
+            not the user's (notMine), texts through another connector (numberTaken), or is the system's text sender or a
+            rooms' text member (jmpNoAutomation).</description>
+        <in-parameters><parameter name="phoneNumber" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="jid"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('connectMine', context))</script></actions>
+    </service>
+
+    <service verb="connect" noun="MyJmpElsewhere">
+        <description>Connect the texts of the current user's number phoneNumber (routed to them) through JMP at a JID they keep
+            on another XMPP server: makes or changes its sms-jmp-client bridge, owned by them, which signs in to jid with
+            password (an app password where the server has them; empty keeps the one kept for the same JID), and host, port
+            and directTls when given (else the JID's SRV records). The password is kept only in the bridge's encrypted
+            configJson. Refused (reasonCode) as connect#MyJmp (selfServiceOff, notMine, numberTaken, jmpNoAutomation), and
+            badJid, badHost, passwordRequired.</description>
+        <in-parameters>
+            <parameter name="phoneNumber" required="true"/>
+            <parameter name="jid" required="true"/>
+            <parameter name="password" allow-html="any"/>
+            <parameter name="host"/>
+            <parameter name="port" type="Integer"/>
+            <parameter name="directTls" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('connectMineElsewhere', context))</script></actions>
+    </service>
+
+    <service verb="disconnect" noun="MyJmp">
+        <description>Disconnect the JMP texts of the current user's number phoneNumber: its bridge is disabled, and the number
+            texts through no connector. Its rooms keep their history.</description>
+        <in-parameters><parameter name="phoneNumber" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="chatBridgeId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('disconnectMine', context))</script></actions>
+    </service>
+
+    <service verb="list" noun="Commands" type="rust" location="moqui_channels::jmp_commands::list_jmp_commands" allow-remote="false">
+        <description>JMP's account commands (plans/archive/JMP-Chat.md J7): the ad-hoc commands (XEP-0050) the gateway offers the
+            number of JMP bridge chatBridgeId, asked over the server's federation from the number's JID, or on the account's
+            session for a JID elsewhere (sms-jmp-client, on the node that holds it). The bridge's owner's (or a
+            ChatBridgeAdmin's). commandList [{node, name}]; reasonCode notMine, notJmp, federationOff, notConnected or
+            noAnswer.</description>
+        <in-parameters><parameter name="chatBridgeId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="commandList" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="run" noun="Command" type="rust" location="moqui_channels::jmp_commands::run_jmp_command" allow-remote="false">
+        <description>Run a JMP account command (XEP-0050) for the number of JMP bridge chatBridgeId: action (execute, next,
+            prev, complete, cancel) of command node in session sessionId (none to start), with the form's fieldMap (var to
+            value, or a list of values). Its answer: status (executing, completed, canceled), sessionId, actionList, noteList
+            [{type, text}], the form's title, instructionList and fieldList [{var, kind, label, description, required,
+            optionList [{label, value}], valueList, value}]. A completed command whose result names a SIP account (a username,
+            a password and a server) sets the number's JMP trunk from it (apply#SipAccount): voiceTrunkId. The bridge's
+            owner's (or a ChatBridgeAdmin's); reasonCode notMine, notJmp, federationOff, notConnected, noAnswer, or the command's
+            refusal.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="node" required="true"/>
+            <parameter name="action" default-value="execute"/>
+            <parameter name="sessionId"/>
+            <parameter name="fieldMap" type="Map" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="status"/>
+            <parameter name="sessionId"/>
+            <parameter name="actionList" type="List"/>
+            <parameter name="noteList" type="List"/>
+            <parameter name="title"/>
+            <parameter name="instructionList" type="List"/>
+            <parameter name="fieldList" type="List"/>
+            <parameter name="voiceTrunkId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="apply" noun="SipAccount" allow-remote="false">
+        <description>Internal (run#Command): a JMP SIP account a command's result names (username, password, server as
+            host:port) as the trunk of the number of JMP bridge chatBridgeId: its JMP trunk made or changed (profile JMP, UDP,
+            plain RTP, registering, not emergency-capable), and the number's voiceTrunkId set to it. Out: voiceTrunkId.</description>
+        <in-parameters>
+            <parameter name="chatBridgeId" required="true"/>
+            <parameter name="username" required="true"/>
+            <parameter name="password" required="true"/>
+            <parameter name="server" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="voiceTrunkId"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Jmp.js').execute('applySipAccount', context))</script></actions>
+    </service>
+</services>

@@ -58,17 +58,17 @@ pub const CALC_UPDATE: &str = "calc-update";
 /// "area", "left"}`), for the viewers of the document on the others.
 pub const CALC_PRESENCE: &str = "calc-presence";
 
-/// A local node's replication notes for the member of its cluster that sends replication (plans/Edge-Node2.md §4.4,
+/// A local node's replication notes for the member of its cluster that sends replication (plans/archive/Edge-Node2.md §4.4,
 /// "Work from the pool to the edge node"), `{"from", "notes": [[entity, key], ..], "whole": [entity, ..]}`: that member
 /// takes them, the others drop them (`crate::edge::replica::sender`).
 pub const EDGE_REPLICA_NOTE: &str = "edge-replica-note";
 
-/// A web protection ban made or lifted on one server (plans/Edge-Node2.md §4.3), `{"kind": "ban"|"lift", "address",
+/// A web protection ban made or lifted on one server (plans/archive/Edge-Node2.md §4.3), `{"kind": "ban"|"lift", "address",
 /// "seconds", "ban", "from"}`, so the other members of its cluster, and the edge node it is paired with,
 /// refuse or serve that client too (the host's `guard_share`).
 pub const WEB_BAN: &str = "web-ban";
 
-/// An edge node's host table or replicated copies changed on one member of an edge cluster (plans/Edge-Node2.md
+/// An edge node's host table or replicated copies changed on one member of an edge cluster (plans/archive/Edge-Node2.md
 /// §4.6), `{"from", "hosts": bool, "sets": [..]}`, so the other members load their host table again and build again
 /// what they keep from those sets (`crate::edge::cluster_state`).
 pub const EDGE_STATE: &str = "edge-state";
@@ -78,16 +78,35 @@ pub const EDGE_STATE: &str = "edge-state";
 /// two-second poll of the row (moqui-vault-server `lease`).
 pub const VAULT_LEASE: &str = "vault-lease";
 
+/// A presenter session's work for the node that holds its browser worker's link (plans/archive/Assist-Presenter.md
+/// §2.2, the node named by `AgentPresenterSession.ownerInstanceId`), `{"member", "action":
+/// "next"|"resume"|"end"|"size", "session", "run"}`: the queue's next request, a paused run resumed after an approval
+/// decided on another member, the browser closed after the session ended there, or the content tab's new size
+/// (moqui-host `presenter::route`).
+pub const PRESENTER: &str = "presenter";
+
+/// What a leg of a call said, for the member that hears the call while Assist listens
+/// (plans/archive/Machine-Learning.md §2.8, docs/ai/Assist.md "Assist in calls"; the node named by
+/// `CallCaptions.assistNodeId`), `{"target", "callSessionId", "callLegId", "text"}`: `hear#CallAssist` sends it there
+/// when an edge link's delegation brings it to another member, so one node keeps the call's "Yes?" turns and speaking
+/// order (moqui-llm `call_assist`).
+pub const CALL_ASSIST: &str = "call-assist";
 /// A listener change made on one member for every member (`set#Listener`'s `allMembers`, plans/archive/Runtime-Config.md §3.6,
 /// RC10), `{"changeId", "from", "user", "listener", "service", "settings": [{"selector", "value"}], "reason", ..}`: each
 /// other member makes the same change of itself, once, with its own guards (`crate::listeners::receive`, called from
 /// [`crate::cluster::apply_remote`], not a subscriber of this bus).
 pub const LISTENER_CHANGE: &str = "listener-change";
 /// A member's notice that the keyring changed (a rotation, a pending version made active, an emergency;
-/// plans/Sealed-Secrets.md §3.4), `{"purpose"}`: each other member reads its keyring again at the next use of a key
+/// plans/archive/Sealed-Secrets.md §3.4), `{"purpose"}`: each other member reads its keyring again at the next use of a key
 /// ([`crate::seal::keyring::reload_notice`], called from [`crate::cluster::apply_remote`]), so a version refused in an
 /// emergency stops verifying at once there.
 pub const KEYRING_RELOAD: &str = "keyring-reload";
+/// What a git repository's refs reach for its readers changed on one member (a merge request hidden or shown, commits
+/// released by a collection, the repository deleted; moqui-git `reach`), `{"repositoryId"}`: each other member drops its
+/// set of the commits they reach and builds it again at its next read by id, so none answers from a set it kept for up
+/// to two seconds (plans/Dogfood.md DG13). The rows that change are `cache="never"`, so no entity invalidation tells
+/// the peers.
+pub const GIT_REACH: &str = "git-reach";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -106,6 +125,9 @@ pub const TOPICS: &[&str] = &[
     VAULT_LEASE,
     LISTENER_CHANGE,
     KEYRING_RELOAD,
+    PRESENTER,
+    GIT_REACH,
+    CALL_ASSIST,
 ];
 
 const RECENT_IDS: usize = 1024;

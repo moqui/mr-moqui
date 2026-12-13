@@ -91,6 +91,7 @@ const MEMBER_COLUMNS: &[&str] = &[
     "binaryVersion",
     "edgeLinkUrl",
     "edgeMemberKey",
+    "mailAddresses",
 ];
 const DEFAULT_PORT: u16 = 8444;
 const RETRIES: u32 = 3;
@@ -485,6 +486,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
             .trim()
             .to_string(),
         edge_member_key: env::get_prop_or_env(EDGE_MEMBER_KEY_PROPERTY),
+        mail_addresses: mail_addresses(),
     };
     write_member(&facade, &member)?;
     // a row a previous run of this member left says what its listeners did then: none until the first heartbeat
@@ -619,11 +621,11 @@ fn apply_invalidation(facade: &EntityFacade, body: &serde_json::Value) -> Result
 ///
 /// When the entity caches cannot be cleared.
 pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &EntityFacade) -> Result<(), Error> {
-    // a keyring notice lost in the gap: the keys held here are read again (plans/Sealed-Secrets.md §3.4)
+    // a keyring notice lost in the gap: the keys held here are read again (plans/archive/Sealed-Secrets.md §3.4)
     crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
     if let Some(factory) = factory {
-        // an edge cluster member's host table and what it built from the replicated copies (plans/Edge-Node2.md §4.6)
+        // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);
         match crate::user::session::retire_gone(factory) {
             Ok(0) => {}
@@ -715,7 +717,7 @@ pub fn is_live_cluster_member(
 }
 
 /// The instance ids of the other live members of `facade`'s cluster (live by their rows and of this member's material),
-/// which a keyring rotation waits for (plans/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
+/// which a keyring rotation waits for (plans/archive/Sealed-Secrets.md §3.4). None with no cluster; when the rows cannot be
 /// read, none, logged.
 pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
     live_peers(facade).unwrap_or_else(|err| {
@@ -725,7 +727,7 @@ pub fn live_peer_ids(facade: &EntityFacade) -> Vec<String> {
 }
 
 /// [`live_peer_ids`], with an error when this member is linked to a cluster and its members cannot be read: for a check
-/// that must fail closed (`rotate-root`, plans/Sealed-Secrets.md §3.3). Empty with no cluster.
+/// that must fail closed (`rotate-root`, plans/archive/Sealed-Secrets.md §3.3). Empty with no cluster.
 ///
 /// # Errors
 ///
@@ -768,7 +770,7 @@ pub fn is_live_member(
         .any(|member| member.instance_id == instance_id && is_live(member.heartbeat, now, window)))
 }
 
-/// One member of this factory's cluster as an edge node is told it (plans/Edge-Node2.md §4.4): its id, how long ago
+/// One member of this factory's cluster as an edge node is told it (plans/archive/Edge-Node2.md §4.4): its id, how long ago
 /// its heartbeat was written by the database's clock, whether that is within the liveness window, and its version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberReport {
@@ -776,12 +778,15 @@ pub struct MemberReport {
     pub heartbeat_age_ms: u64,
     pub live: bool,
     pub version: String,
-    /// Where a local node dials it, on a member of an edge cluster (`edge@link-url`, plans/Edge-Node2.md §4.6).
+    /// Where a local node dials it, on a member of an edge cluster (`edge@link-url`, plans/archive/Edge-Node2.md §4.6).
     pub edge_link_url: String,
     /// The fingerprint of its own edge link key (`runtime/db/edge_member_key`), which a linked member tells its edge
     /// node with its cluster's list, so the edge node admits that id only with that key (SEC-CLU-81). Empty before it
     /// has one.
     pub edge_member_key: String,
+    /// The addresses its mail leaves from ([`mail_addresses`]), on a member of an edge cluster: the mail of the edge
+    /// node's local nodes leaves from any live member, so their SPF records name each one's (plans/archive/Edge-Node2.md E19).
+    pub mail_addresses: String,
 }
 
 /// The members of this factory's cluster from their rows, live or not, in id order.
@@ -803,6 +808,7 @@ pub fn member_report(factory: &ExecutionContextFactory, facade: &EntityFacade) -
             version: member.version,
             edge_link_url: member.edge_link_url,
             edge_member_key: member.edge_member_key,
+            mail_addresses: member.mail_addresses,
         })
         .collect();
     members.sort_by(|left, right| left.instance_id.cmp(&right.instance_id));
@@ -931,7 +937,7 @@ pub(crate) fn generate_cert_pair() -> Result<(String, String), Error> {
     let mut name = rcgen::DistinguishedName::new();
     name.push(rcgen::DnType::CommonName, "moqui-cluster");
     params.distinguished_name = name;
-    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let until = today
         .checked_add(jiff::Span::new().years(10))
         .map_err(|err| Error::new(format!("could not generate cluster tls material: {err}")))?;
@@ -977,17 +983,36 @@ struct Member {
     cert_fp: String,
     /// This member's SSH host key, which a peer pins for the `ssh://` cluster channel. Empty without one.
     ssh_fp: String,
-    /// The moqui binary's version, which an edge node reports its pool's members with (plans/Edge-Node2.md §4.4).
+    /// The moqui binary's version, which an edge node reports its pool's members with (plans/archive/Edge-Node2.md §4.4).
     version: String,
-    /// Where a local node dials this member of an edge cluster (`edge@link-url`, plans/Edge-Node2.md §4.6), read at
+    /// Where a local node dials this member of an edge cluster (`edge@link-url`, plans/archive/Edge-Node2.md §4.6), read at
     /// start as `cluster-member@base-url` is. Empty on any other node.
     edge_link_url: String,
     /// The fingerprint of this member's own edge link key ([`EDGE_MEMBER_KEY_PROPERTY`]); empty before the host has it.
     edge_member_key: String,
+    /// The addresses this member's mail leaves from ([`mail_addresses`]), read at start as `edge@link-url` is.
+    mail_addresses: String,
 }
 
-/// The property that names where a local node dials this member of an edge cluster (plans/Edge-Node2.md §4.6).
+/// The property that names where a local node dials this member of an edge cluster (plans/archive/Edge-Node2.md §4.6).
 pub const EDGE_LINK_URL_PROPERTY: &str = "edge@link-url";
+
+/// The setting of the addresses this node's mail leaves from, which a member's row publishes for its edge node's offer
+/// (plans/archive/Edge-Node2.md E19); empty for [`PUBLIC_ADDRESSES_SETTING`].
+pub const MAIL_ADDRESSES_SETTING: &str = "edge@mail-addresses";
+/// The setting of this node's public addresses, which its host names' A and AAAA records name (behind a front node in
+/// the full stack, the front's).
+pub const PUBLIC_ADDRESSES_SETTING: &str = "edge@public-addresses";
+
+/// The addresses this node's mail leaves from, as their setting writes them: `edge@mail-addresses`, else
+/// `edge@public-addresses`.
+#[must_use]
+pub fn mail_addresses() -> String {
+    match crate::context::conf_env::setting(MAIL_ADDRESSES_SETTING) {
+        addresses if !addresses.is_empty() => addresses,
+        _ => crate::context::conf_env::setting(PUBLIC_ADDRESSES_SETTING),
+    }
+}
 
 /// The process property the host sets to the fingerprint of this instance's own edge link key
 /// (`runtime/db/edge_member_key`), which its member row publishes (SEC-CLU-81).
@@ -1369,7 +1394,7 @@ pub fn heartbeat(factory: &ExecutionContextFactory) {
     refresh_peers(&state, factory);
     warn_loopback_peers(&state, factory);
     request_resync(&state);
-    // the keyring across members (plans/Sealed-Secrets.md §3.4): this member's loads of pending versions, and those
+    // the keyring across members (plans/archive/Sealed-Secrets.md §3.4): this member's loads of pending versions, and those
     // every live member loaded made active
     if let Some(keeper) = factory.seal_keeper() {
         match live_cluster_members(factory, &facade) {
@@ -1772,6 +1797,7 @@ struct LoadedMember {
     version: String,
     edge_link_url: String,
     edge_member_key: String,
+    mail_addresses: String,
 }
 
 fn load_members(facade: &EntityFacade) -> Result<Vec<LoadedMember>, Error> {
@@ -1797,6 +1823,7 @@ fn member_from_row(row: &DbRow) -> LoadedMember {
         version: row_text(row, "binaryVersion"),
         edge_link_url: row_text(row, "edgeLinkUrl"),
         edge_member_key: row_text(row, "edgeMemberKey"),
+        mail_addresses: row_text(row, "mailAddresses"),
     }
 }
 
@@ -1842,6 +1869,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
                     "binaryVersion",
                     "edgeLinkUrl",
                     "edgeMemberKey",
+                    "mailAddresses",
                 ],
                 Some(&by_id),
             )?
@@ -1860,6 +1888,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
         Value::string(&member.version),
         Value::string(&member.edge_link_url),
         Value::string(&member.edge_member_key),
+        Value::string(&member.mail_addresses),
     ];
     let update_params = vec![
         Value::string(&member.base_url),
@@ -1870,6 +1899,7 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
         Value::string(&member.version),
         Value::string(&member.edge_link_url),
         Value::string(&member.edge_member_key),
+        Value::string(&member.mail_addresses),
         instance.clone(),
     ];
     let tx = facade.transactions_for(MEMBER).map_err(Error::from)?;

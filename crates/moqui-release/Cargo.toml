@@ -1,0 +1,23 @@
+[package]
+name = "moqui-release"
+description = "Release tools: the audit (licenses, AUTHORS signatures, versions), the release test report, setting the version and tagging (docs/Build-Test.md, Releasing). Run by ./moq release-*; not linked into moqui."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "moqui-release"
+path = "src/main.rs"
+
+[dependencies]
+# JUnit reports and component.xml; the version edits are text replacements (src/set_version.rs).
+quick-xml = { workspace = true }
+regex = { workspace = true }
+semver = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+jiff = { workspace = true }
+
+[lints]
+workspace = true

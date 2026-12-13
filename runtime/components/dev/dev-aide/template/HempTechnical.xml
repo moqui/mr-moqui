@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The parts the Technical Design screens share (plans/Dev-HEMP.md 7.3, 7.4; screen/DevAide/TechnicalDesign/**): the
+    Built dialog of a design item, each one a transition a screen takes in by transition-include (one include a
+    transition) and the section HempBuilt.
+
+    The Built dialog lists what was built for the design item `reference` (its implements and code links, from
+    get#HempLinks), each with Open (the entity modeler for an entity, a field or a relationship, the Workspace else) and
+    Remove (unlink#HempBuilt, which takes its tag out too), and Link what was built: an artifact of `builtKinds` picked
+    from the artifact index's search (the components this user may write, since what was built carries the item's tag),
+    or a code file of the component with the line its tag goes above (link#HempBuilt: the link and the tag in one change
+    set). `builtHash` is the design file's hash as the screen read it; `builtTitle` names the item. The dialog's screen
+    sets builtKinds and builtCarry (the parameters of the screen it is of) in its actions. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <!-- the artifacts a design may name as built for it: the index's search over builtKinds, the upstream components'
+        left out (an upstream file is never tagged; link#HempBuilt refuses one) -->
+    <transition name="builtChoices" read-only="true">
+        <actions><script><![CDATA[
+            const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
+                .parameters({text: String(term || ''), kinds: String(builtKinds || ''), limit: 20}).call() || {}
+            const options = (found.artifacts || []).filter((row) => row.upstream !== true)
+                .map((row) => ({value: String(row.id), label: String(row.id)}))
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse(options)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="linkBuilt">
+        <actions><script><![CDATA[
+            if (!artifact && !file) ec.message.addError('Pick what was built, or name the code file')
+            else {
+                const parameters = {component, rootId, reference, hash: builtHash, type: file ? 'code' : 'implements'}
+                if (file) Object.assign(parameters, {file, line: line || ''})
+                else parameters.artifact = artifact
+                const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                    .write('link#HempBuilt', parameters)
+                if (!ec.message.hasError()) ec.message.addMessage('Linked, with its tag in ' + (out.targetPath || 'the file'), 'success')
+            }
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <transition name="unlinkBuilt">
+        <actions><script><![CDATA[
+            const parameters = {component, rootId, reference, hash: builtHash, type: builtType}
+            if (builtAttribute == 'file') parameters.file = builtTarget
+            else parameters.artifact = builtTarget
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('unlink#HempBuilt', parameters)
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <widgets>
+        <section name="HempBuilt"><actions>
+            <script><![CDATA[
+                const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                const found = lib.read('get#HempLinks', {component, rootId, reference})
+                const componentDir = lib.componentPath(found.component || component, found.rootId || rootId)
+                builtError = found.error
+                builtSummary = found.summary || reference
+                builtRows = (found.outgoing || []).filter(link => ['implements', 'code', 'prototype', 'spec'].includes(link.type))
+                    .map(link => Object.assign({}, link, {openUrl: lib.builtUrl(link.attribute, link.target, found.rootId, componentDir)}))
+                builtMayWrite = !found.error && !found.readOnly
+                builtParams = Object.assign({component, rootId, reference, builtHash: builtHash || ''}, builtCarry || {})
+                ]]></script>
+        </actions><widgets>
+            <label type="p" text="${builtSummary}" style="text-subtitle1"/>
+            <label type="p" text="${builtError}" style="text-negative" condition="builtError"/>
+            <label type="p" text="Nothing is linked as built for it yet." style="m-muted" condition="!builtError &amp;&amp; !builtRows.length"/>
+            <form-list name="BuiltLinks" list="builtRows" skip-form="true" paginate="false">
+                <field name="type"><default-field title="Link"><display/></default-field></field>
+                <field name="target">
+                    <conditional-field condition="openUrl" title="Built"><link url="${openUrl}" url-type="plain" text="${target}" link-type="anchor"/></conditional-field>
+                    <default-field title="Built"><display/></default-field></field>
+                <field name="remove" align="right"><default-field title="">
+                    <link url="unlinkBuilt" text="Remove" link-type="hidden-form" condition="builtMayWrite"
+                            confirmation="Take out the link to ${target}, and its tag there?"
+                            parameter-map="Object.assign({builtType: type, builtAttribute: attribute, builtTarget: target}, builtParams)"/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="target"/></column>
+                    <column><field-ref name="type"/><field-ref name="remove"/></column>
+                </columns>
+            </form-list>
+            <section name="LinkBuilt" condition="builtMayWrite"><widgets>
+                <form-single name="LinkBuilt" transition="linkBuilt">
+                    <field name="component" from="builtParams.component"><default-field><hidden/></default-field></field>
+                    <field name="rootId" from="builtParams.rootId"><default-field><hidden/></default-field></field>
+                    <field name="reference" from="builtParams.reference"><default-field><hidden/></default-field></field>
+                    <field name="builtHash" from="builtParams.builtHash"><default-field><hidden/></default-field></field>
+                    <field name="concept" from="builtParams.concept"><default-field><hidden/></default-field></field>
+                    <field name="outline" from="builtParams.outline"><default-field><hidden/></default-field></field>
+                    <field name="interface" from="builtParams.interface"><default-field><hidden/></default-field></field>
+                    <field name="artifact"><default-field title="Link what was built" tooltip="${builtKindsText}"><drop-down allow-empty="true">
+                        <dynamic-options transition="builtChoices" server-search="true" min-length="2"
+                            parameter-map="{builtKinds: builtKinds}"/></drop-down></default-field></field>
+                    <field name="file"><default-field title="or a code file" tooltip="A Rust, .qvue or client JavaScript file of the component, by its path there (src/pack.rs)"><text-line size="40"/></default-field></field>
+                    <field name="line"><default-field title="Above line" tooltip="The line of the function it is for; after the file's head when empty"><text-line size="6"/></default-field></field>
+                    <field name="submitButton"><default-field title="Link with its tag"><submit/></default-field></field>
+                </form-single>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

@@ -111,18 +111,30 @@ pub fn read_budget(component_dir: &Path, key: &str) -> Option<f64> {
 
 /// The budget check of a run of the regression suite: each regression spec over [`SPEC_LIMIT`] fails, and each
 /// component's feature time (the serial sum of its cases, so workers do not hide growth) is set against its budget,
-/// with a warning over it and a failure over [`BUDGET_MARGIN`] times it. `budget` gives a component's budget, if it
-/// has one. Returns the text for the end of the run and the failures. Acceptance results are left out.
-pub fn budget_check(specs: &[ComponentSpec], budget: &dyn Fn(&str) -> Option<f64>) -> (String, usize) {
+/// with a warning over it and a failure over [`BUDGET_MARGIN`] times it. Both are the reference machine's, stretched
+/// by `speed`, this machine's speed factor (`moqui_lib::test_budget::speed_factor`, at least 1). `budget` gives a
+/// component's budget, if it has one. Returns the text for the end of the run and the failures. Acceptance results are
+/// left out.
+pub fn budget_check(specs: &[ComponentSpec], budget: &dyn Fn(&str) -> Option<f64>, speed: f64) -> (String, usize) {
+    let speed = if speed.is_finite() { speed.max(1.0) } else { 1.0 };
+    let stretched = if speed > 1.0 {
+        format!(", stretched {speed:.2} times for this machine's speed")
+    } else {
+        String::new()
+    };
     let mut out = String::new();
     let mut failures = 0;
+    let spec_limit = SPEC_LIMIT.mul_f64(speed);
     let mut slow: Vec<&ComponentSpec> = specs
         .iter()
-        .filter(|spec| !acceptance_result(spec) && spec.result.duration > SPEC_LIMIT)
+        .filter(|spec| !acceptance_result(spec) && spec.result.duration > spec_limit)
         .collect();
     if !slow.is_empty() {
         slow.sort_by_key(|spec| std::cmp::Reverse(spec.result.duration));
-        out.push_str("\nFAILED: regression specs over 15 seconds (move each to test/acceptance/ or delete it):\n");
+        let _ = writeln!(
+            out,
+            "\nFAILED: regression specs over 15 seconds{stretched} (move each to test/acceptance/ or delete it):"
+        );
         for spec in slow {
             failures += 1;
             let _ = writeln!(out, "  {} ({})", spec.result.display, seconds(spec.result.duration));
@@ -139,21 +151,21 @@ pub fn budget_check(specs: &[ComponentSpec], budget: &dyn Fn(&str) -> Option<f64
     let mut lines = String::new();
     for (name, time) in &components {
         match budget(name) {
-            Some(limit) if *time > limit * BUDGET_MARGIN => {
+            Some(limit) if *time > limit * speed * BUDGET_MARGIN => {
                 failures += 1;
                 let _ = writeln!(
                     lines,
-                    "  {name}: {time:.1}s, FAILED: over 1.5 times its budget of {limit}s (test/budget)"
+                    "  {name}: {time:.1}s, FAILED: over 1.5 times its budget of {limit}s (test/budget){stretched}"
                 );
             }
-            Some(limit) if *time > limit => {
+            Some(limit) if *time > limit * speed => {
                 let _ = writeln!(
                     lines,
-                    "  {name}: {time:.1}s, over its budget of {limit}s (test/budget): cut duplicates or move scenarios to test/acceptance/"
+                    "  {name}: {time:.1}s, over its budget of {limit}s (test/budget){stretched}: cut duplicates or move scenarios to test/acceptance/"
                 );
             }
             Some(limit) => {
-                let _ = writeln!(lines, "  {name}: {time:.1}s of {limit}s");
+                let _ = writeln!(lines, "  {name}: {time:.1}s of {limit}s{stretched}");
             }
             None => {
                 let _ = writeln!(lines, "  {name}: {time:.1}s (no test/budget)");
@@ -405,7 +417,7 @@ mod tests {
         accepted.result.name = "Walk".to_string();
         accepted.result.display = "comp-a/test/acceptance/Walk.spec.js".to_string();
         accepted.result.duration = Duration::from_secs(50);
-        let (text, failures) = budget_check(&[long, accepted], &|_| None);
+        let (text, failures) = budget_check(&[long, accepted], &|_| None, 1.0);
         assert_eq!(failures, 1, "{text}");
         assert!(
             text.contains("FAILED: regression specs over 15 seconds (move each to test/acceptance/ or delete it):\n  comp-a/test/OrderFlow.spec.js (16.00s)\n"),
@@ -416,22 +428,41 @@ mod tests {
         // within, over (a warning) and over 1.5 times (a failure)
         let spec = || vec![sample()];
         assert_eq!(
-            budget_check(&spec(), &|_| Some(2.0)),
+            budget_check(&spec(), &|_| Some(2.0), 1.0),
             (
                 "\nFeature time by component (serial):\n  comp-a: 1.3s of 2s\n".to_string(),
                 0
             )
         );
-        let (over, failures) = budget_check(&spec(), &|_| Some(1.0));
+        let (over, failures) = budget_check(&spec(), &|_| Some(1.0), 1.0);
         assert!(over.contains("over its budget of 1s") && failures == 0, "{over}");
-        let (far, failures) = budget_check(&spec(), &|_| Some(0.5));
+        let (far, failures) = budget_check(&spec(), &|_| Some(0.5), 1.0);
         assert!(
             far.contains("FAILED: over 1.5 times its budget of 0.5s") && failures == 1,
             "{far}"
         );
         // a budget with a fraction shows as written, as it is compared
-        let (fraction, _) = budget_check(&spec(), &|_| Some(2.5));
+        let (fraction, _) = budget_check(&spec(), &|_| Some(2.5), 1.0);
         assert!(fraction.contains("comp-a: 1.3s of 2.5s"), "{fraction}");
+        // a slower machine (its speed factor 1.2): the 16-second spec is within 18 seconds, and a budget of 0.5 s
+        // fails only over 0.9 s (1.5 times 0.6), said so; a factor below 1 is taken as 1
+        let mut long = sample();
+        long.result.duration = Duration::from_secs(16);
+        let (slower, failures) = budget_check(&[long], &|_| Some(0.5), 1.2);
+        assert!(!slower.contains("regression specs over"), "{slower}");
+        assert!(
+            slower.contains("FAILED: over 1.5 times its budget of 0.5s (test/budget), stretched 1.20 times for this machine's speed") && failures == 1,
+            "{slower}"
+        );
+        let (within, failures) = budget_check(&spec(), &|_| Some(1.0), 2.0);
+        assert!(
+            within.contains("comp-a: 1.3s of 1s, stretched 2.00 times") && failures == 0,
+            "{within}"
+        );
+        assert_eq!(
+            budget_check(&spec(), &|_| Some(2.0), 0.5),
+            budget_check(&spec(), &|_| Some(2.0), 1.0)
+        );
     }
 
     #[test]

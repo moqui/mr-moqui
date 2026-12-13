@@ -1140,7 +1140,7 @@ fn public_bind(bind: &str) -> bool {
 
 /// Whether HTTP, `on`, serves plain HTTP to every network that reaches the server: bound at a public address (`bind`)
 /// with no proxy believed in front (`proxies` empty). The System listener row's `plainPublic`, and what a production
-/// start refuses (plans/Sealed-Secrets.md §3.8).
+/// start refuses (plans/archive/Sealed-Secrets.md §3.8).
 pub(crate) fn plain_http_public(on: bool, bind: &str, proxies: &str) -> bool {
     on && public_bind(bind) && proxies.trim().is_empty()
 }

@@ -188,6 +188,33 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="start" noun="ChatCommandAssist" type="rust" location="moqui_llm::chat_command::start_chat_command_assist"
+            allow-remote="false" transaction="ignore">
+        <description>assist of chat commands (plans/archive/Chat-Mesh.md §4.5, docs/tools/Chat-Commands.md): ChatCommandServices'
+            handle#NodeLine hands the instructions (text) of userId's line eventSeq in chatRoomId, the user's room with the
+            node. A run of the agent the user chose (the preference CHAT_ASSIST_AGENT) among those serving chat, else
+            assist, else the first that serves chat, as the user with their own authorization, on the chat surface, in
+            their conversation of the room; its answer, cards and, after 15 seconds, a line that it is working are the
+            node's messages in the room. The same line again starts no second run. Out: runId, or reasonCode (noModel: the
+            agents are off or no model can take a call; notAllowed: no AgentUse, an external user, or not a room with the
+            node; noAgent; failed) with the one line message the node says. Not callable remotely and granted to nobody:
+            the node's handler calls it with authorization disabled.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="eventSeq" type="Integer"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="nodeUserId"/>
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="meshLineHash"><description>The line over a mesh it came on (MeshAdminLine): the run is noted
+                on it before it starts, so its steps and tools run under the mesh mark (plans/archive/Chat-Mesh.md §4.6)</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="runId"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <service verb="decide" noun="ChatCard" type="rust" location="moqui_llm::chat::decide_chat_card"
             transaction="ignore">
         <description>The current user's press of a button on an agent's card in a chat room (content.assist of message
@@ -207,6 +234,21 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="valuesJson" allow-html="any"><description>A form question's answer, its values by field name
                 as JSON, checked as the drawer's answer is (ask's check_answer); the card then says only that it was
                 answered</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="status"/></out-parameters>
+    </service>
+
+    <service verb="decide" noun="MeshApproval" type="rust" location="moqui_llm::chat::decide_mesh_approval"
+            allow-remote="false" transaction="ignore">
+        <description>An approval decided by its confirmation number from a registered mesh address (plans/archive/Chat-Mesh.md
+            §4.5, §4.6; docs/tools/Chat-Commands.md#admin-over-a-mesh): approve or reject approvalId, by the holder of the
+            unlocked admin session meshAdminSessionId (Decider::mesh, channel mesh), on their own approval, only while the
+            session is open. Not callable remotely and granted to nobody: the node's handler calls it with authorization
+            disabled, and an agent's run never decides. Out: status.</description>
+        <in-parameters>
+            <parameter name="approvalId" required="true"/>
+            <parameter name="decision" required="true"/>
+            <parameter name="meshAdminSessionId" required="true"/>
         </in-parameters>
         <out-parameters><parameter name="status"/></out-parameters>
     </service>

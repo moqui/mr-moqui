@@ -29,7 +29,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_lib::sync::{lock, wait_timeout};
 
-use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
+use crate::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::screen::sri::{
     inherited_theme_id, theme_resource_values, user_theme_id, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE,
@@ -45,6 +45,7 @@ pub(in crate::service) fn register(
     rust_service!(map, get_appearance)?;
     rust_service!(map, get_appearance_policy)?;
     rust_service!(map, get_color_scheme_css)?;
+    rust_service!(map, get_scheme_contrast)?;
     rust_service!(map, set_user_screen_theme)?;
     Ok(())
 }
@@ -83,13 +84,19 @@ pub(crate) fn call_tolerant_with(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
     let result = super::call::sync_with(name, parameters, options);
-    let errors: Vec<String> = mark
-        .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
-        .unwrap_or_default();
-    match result {
-        Err(err) => Err(err),
-        Ok(_) if !errors.is_empty() => Err(Error::new(errors.join("; "))),
-        Ok(results) => Ok(results),
+    // the errors taken back keep what they were (MessageFacade::kind_since: refusals only a Conflict, a fault among them
+    // a general error), so a caller that records the error again records it as the same (MD5-5)
+    let taken: Option<(Vec<String>, Option<ErrorKind>)> = mark.and_then(|mark| {
+        ExecutionContext::with_current(|ec| {
+            let mut messages = ec.message();
+            let kind = messages.kind_since(mark);
+            (messages.take_errors_since(mark), kind)
+        })
+    });
+    match (result, taken) {
+        (Err(err), _) => Err(err),
+        (Ok(_), Some((errors, Some(kind)))) if !errors.is_empty() => Err(Error::of_kind(kind, errors.join("; "))),
+        (Ok(results), _) => Ok(results),
     }
 }
 
@@ -221,7 +228,7 @@ fn call_providers(
             }
             Err(err) if mutation => {
                 tracing::error!("{hook} provider {name} ({}) failed: {err}", provider.service);
-                ExecutionContext::with_current(|ec| ec.message().add_error(err.to_string()));
+                ExecutionContext::with_current(|ec| ec.message().add_caught(&err));
                 break;
             }
             Err(err) => {
@@ -368,6 +375,33 @@ fn get_color_scheme_css(
         None => String::new(),
     };
     Ok(BTreeMap::from([("css".to_string(), Value::String(css))]))
+}
+
+/// `get#SchemeContrast`: the WCAG 2 contrast of the pairs of a color scheme's tokens that must read
+/// ([`crate::screen::sri::appearance::scheme_contrast`]), in light and then dark mode. In: `colorSchemeId`. Out:
+/// `checks` (`mode`, `foreground`, `background`, their values, `ratio`, `minimum`, `passes`) and `passes`, true when
+/// every check passes; an unknown scheme has none.
+fn get_scheme_contrast(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let scheme = match text(parameters, "colorSchemeId") {
+        Some(id) => crate::screen::sri::appearance::color_scheme(&id).map_err(|err| LibError::new(err.to_string()))?,
+        None => None,
+    };
+    let checks = scheme
+        .as_ref()
+        .map(crate::screen::sri::appearance::scheme_contrast)
+        .unwrap_or_default();
+    let passes = checks.iter().all(crate::screen::sri::appearance::ContrastCheck::passes);
+    let checks: Vec<Value> = checks
+        .iter()
+        .map(crate::screen::sri::appearance::ContrastCheck::as_value)
+        .collect();
+    Ok(BTreeMap::from([
+        ("checks".to_string(), Value::List(checks)),
+        ("passes".to_string(), Value::Bool(passes)),
+    ]))
 }
 
 /// `set#UserScreenTheme`: the current user's Quasar theme (docs/ui/Qvt-Client.md, Themes), one of the `themes` the

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The check before a name is set up (plans/Edge-Node2.md §4.8): that the name's DNS has an address, and that a TLS
+//! The check before a name is set up (plans/archive/Edge-Node2.md §4.8): that the name's DNS has an address, and that a TLS
 //! connection to it on the challenge port (443, `acme@challenge-port`), as the authority will open, reaches this node.
 //! This node opens a challenge of its own for the name with a random digest, connects to the name as the authority
 //! would, offering `acme-tls/1`, and looks for that digest in the certificate it is served: only this node (or a member

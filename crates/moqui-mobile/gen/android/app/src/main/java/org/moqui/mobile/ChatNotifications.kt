@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -27,8 +28,9 @@ import org.json.JSONObject
  * pushId, enc}` by FCM, or the whole payload by UnifiedPush, [UnifiedPushService]); Rust opens it, and only the account
  * whose keys open it is its (`Native.openPush`, src/push.rs); this shows it: one notification per room of an account
  * ([ChatRules.tag]), in the channel of its kind ([ChatRules.channel]), a `MessagingStyle` with the sender, grouped under a
- * summary per account, with a conversation shortcut; Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a
- * tap opens the room at the message (a room link this app signed, `Native.roomLink`, src/lib.rs). An encrypted room's
+ * summary per account, with a conversation shortcut, the sender's face on both ([Avatars]: initials, or an outside
+ * sender's avatar; an outside number's name and photo from the phone's contacts first, [PhoneBook.lookup]); Reply (inline), Mark read and Mute 1 hour ([ChatActionReceiver]); a tap opens the room at the message
+ * (a room link this app signed, `Native.roomLink`, src/lib.rs), as a reminder's does ([showNotification]). An encrypted room's
  * push has the room and the sender only, and its Reply opens the app (the page encrypts). A `clear` (the room read on
  * another device) or a read in the app ([clearRoom]) removes the room's notification, and a room the app shows in front
  * ([roomShown]) shows none. Each push shown is acknowledged (`Native.ackPush`, System, Push Health) and noted for the
@@ -39,6 +41,8 @@ object ChatNotifications {
     /** The notification id of every room notification: the tag tells them apart. */
     private const val ROOM_ID = 1
     private const val SUMMARY_ID = 2
+    /** A room notification's extra: the event seq of the message it shows. */
+    private const val EXTRA_SEQ = "org.moqui.mobile.eventSeq"
     private val main = Handler(Looper.getMainLooper())
 
     /** Whether the app's activity is in front (MainActivity's onResume and onPause). */
@@ -46,6 +50,71 @@ object ChatNotifications {
 
     /** The room the shell shows now, `<account>/<room>` (the page tells: `chat_room_shown`), or null. */
     @Volatile private var shownRoom: String? = null
+
+    /** The message each room notification shows (its tag's), so a face that came later redraws only the newest. */
+    private val shownSeq = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The push each room notification shows (its tag's), to post it again quietly ([repost]). */
+    private val shownPayload = java.util.concurrent.ConcurrentHashMap<String, Pair<String, JSONObject>>()
+
+    /**
+     * Each room's newest message and how far it was read, the accounts' sign-outs, the posts' pace and the summaries'
+     * counts ([ChatRules.RoomOrder]).
+     */
+    private val order = ChatRules.RoomOrder({ System.currentTimeMillis() })
+
+    /** A push's extra: [ChatRules.RoomOrder.now] when it was received ([stamp]). */
+    private const val STAMP = "org.moqui.mobile.received"
+
+    /**
+     * A room notification waiting to be posted, the newest of its room, with [ChatRules.RoomOrder.now] when its push was
+     * received (`stamp`): a sign-out since posts nothing, and nor does a read up to its message.
+     */
+    private class Pending(val context: Context, val account: String, val payload: JSONObject, val quiet: Boolean, val stamp: Long)
+    /**
+     * The room notifications waiting for the next post, by tag, and whether a post is queued. Guarded by `pending`, which
+     * a room's post, a summary's post, a clear and a sign-out each hold while they notify or cancel, so a clear waits for
+     * a post under way and then cancels it, or comes first and the post makes nothing (the lock order is always
+     * `pending`, then `order`).
+     */
+    private val pending = LinkedHashMap<String, Pending>()
+    private var postQueued = false
+
+    /**
+     * When each room's notification was last posted here: Android's list lags a post, so a room posted in the last
+     * [LIST_LAG_MS] counts as shown though the list does not have it yet (and one swiped away long ago does not).
+     */
+    private val postedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val LIST_LAG_MS = 2_000L
+
+    /** The rooms of `account` shown: Android's list, and the ones posted here in the last [LIST_LAG_MS], but for `except`. */
+    private fun shownRooms(context: Context, account: String, except: String? = null): Set<String> {
+        val prefix = ChatRules.tag(account, "")
+        val since = System.currentTimeMillis() - LIST_LAG_MS
+        return roomTags(context, account, except).toSet() + postedAt.filter { it.key.startsWith(prefix) && it.value >= since && it.key != except }.keys
+    }
+
+    /** Whether the room's notification was posted here and not cleared since (for the tests: Android's list lags it). */
+    internal fun posted(tag: String): Boolean = shownSeq.containsKey(tag)
+
+    /** The other notifications of each account posted here (a test, a reminder: [ChatRules.otherTag]), for its sign-out. */
+    private val otherTags = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** [ChatRules.RoomOrder.now], read as a push is received, before it is opened: [stamp] it with this. */
+    fun receivedAt(): Long = order.now()
+
+    /**
+     * An opened push stamped with `at` ([receivedAt], read before it was opened), before it goes to the main thread: a
+     * sign-out that comes before it is shown leaves it unshown.
+     */
+    fun stamp(payload: JSONObject, at: Long): JSONObject =
+        if (payload.optString("kind", "") in setOf("message", "notification", "test")) payload.put(STAMP, at) else payload
+
+    /** When a push was received ([stamp]), else now. */
+    private fun stampOf(payload: JSONObject): Long = if (payload.has(STAMP)) payload.optLong(STAMP, 0L) else order.now()
+
+    /** Whether `account` signed out since `stamp`: what was taken before it posts nothing. */
+    fun signedOutSince(account: String, stamp: Long): Boolean = order.signedOutSince(account, stamp)
 
     /** The app's channels, made once (idempotent): Messages, Mentions, Texts, Missed calls, Other. */
     fun ensureChannels(context: Context) {
@@ -83,6 +152,7 @@ object ChatNotifications {
             else Log.i(TAG, "A push of kind $kind with nothing sealed is not shown")
             return
         }
+        val received = receivedAt()
         Native.open {
             if (!Native.ensure(app)) {
                 Log.w(TAG, "The app's library is not ready: a push is not shown")
@@ -98,6 +168,7 @@ object ChatNotifications {
                 Log.w(TAG, "A push of kind $kind that does not open is dropped")
                 return@open
             }
+            stamp(payload, received)
             main.post { show(app, payload) }
         }
     }
@@ -111,11 +182,12 @@ object ChatNotifications {
         }
         val kind = payload.optString("kind", "")
         when (kind) {
-            "clear" -> clear(context, account, payload.optString("chatRoomId", ""))
+            // read up to its seq on another device (lastReadEventSeq), or with none up to what shows
+            "clear" -> clear(context, account, payload.optString("chatRoomId", ""),
+                payload.optLong("lastReadEventSeq", 0L).takeIf { it > 0 })
             "test" -> showOther(context, account, payload, context.getString(R.string.push_test_title),
                 context.getString(R.string.push_test_body), ChatRules.channel(kind, false, null, false))
-            "notification" -> showOther(context, account, payload, payload.optString("title", context.getString(R.string.chat_new_message)),
-                null, ChatRules.OTHER)
+            "notification" -> showNotification(context, account, payload)
             "message" -> showRoom(context, account, payload)
             else -> Log.i(TAG, "A push of kind $kind is not shown")
         }
@@ -161,21 +233,57 @@ object ChatNotifications {
         notify(context, "chat-bare", ROOM_ID, builder)
     }
 
-    /** A test or a reminder of `account`, tagged by the account ([ChatRules.otherTag]) so its sign-out finds it. */
-    private fun showOther(context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String) {
+    /**
+     * A `notification` push (a message reminder, topic `ChatReminder`): its title and body (the message's start in a plain
+     * room, else the server's words), and a tap that opens the room at the message when it names one
+     * ([ChatRules.notificationRoom]: a link this app signs, never the server's web `link`), else the app.
+     */
+    private fun showNotification(context: Context, account: String, payload: JSONObject) {
+        val title = ChatRules.text(payload.optString("title", ""))?.take(200) ?: context.getString(R.string.chat_new_message)
+        val body = ChatRules.snippet(ChatRules.text(payload.optString("body", "")))
+        val link = ChatRules.notificationRoom(payload.optString("chatRoomId", ""))
+            ?.let { roomLink(context, account, it, payload.optLong("eventSeq", 0L)) }
+        showOther(context, account, payload, title, body, ChatRules.OTHER, link)
+    }
+
+    /**
+     * A test or a reminder of `account`, tagged by the account ([ChatRules.otherTag]) so its sign-out finds it; a tap opens
+     * `link` (a room link this app signed), else the app.
+     */
+    private fun showOther(context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String, link: String? = null) {
         if (!allowed(context)) return
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentIntent(openApp(context, null))
+            .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
-        if (body != null) builder.setContentText(body)
-        val tag = payload.optString("tag", "moqui-other").ifEmpty { "moqui-other" }
-        notify(context, ChatRules.otherTag(account, tag), ROOM_ID, builder)
+        if (body != null) builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        val tag = ChatRules.otherTag(account, payload.optString("tag", "moqui-other").ifEmpty { "moqui-other" })
+        val stamp = stampOf(payload)
+        synchronized(pending) {
+            // signed out since it was received: nothing of the account is posted again
+            if (order.signedOutSince(account, stamp)) return
+            notify(context, tag, ROOM_ID, builder)
+            otherTags.add(tag)
+        }
     }
 
-    private fun showRoom(context: Context, account: String, payload: JSONObject) {
+    /**
+     * A message's room notification; `quiet`: shown again with the sender's face that came after it ([Avatars.fetch]),
+     * with no sound, and only while it shows that message.
+     */
+    private fun showRoom(context: Context, account: String, payload: JSONObject, quiet: Boolean = false, taken: Long? = null) {
         val room = ChatRules.plainId(payload.optString("chatRoomId", "")) ?: return
+        val eventSeq = payload.optLong("eventSeq", 0L)
+        val tag = ChatRules.tag(account, room)
+        if (quiet && (shownSeq[tag] != eventSeq || tag !in roomTags(context, account))) return
+        // a push of a message read already, or of an earlier one than the room's newest (they came out of order), changes
+        // nothing (RoomOrder.take); the newest is kept here, as Android's list of the notifications that show lags a post,
+        // and read from that list when a process started for this push has taken none
+        if (!quiet && !order.take(tag, eventSeq, { shownOf(context, tag) }, { isShown(context, tag, ROOM_ID) })) {
+            Log.i(TAG, "A push of the room $room read already or older than its newest message: not shown")
+            return
+        }
         if (foreground && shownRoom == "$account/$room") {
             Log.i(TAG, "The room $room shows in the app: its push is not shown")
             return
@@ -186,17 +294,67 @@ object ChatNotifications {
             return
         }
         if (!allowed(context)) return
+        // posted at once when nothing was posted a moment ago, else a moment later, the room's newest only: a burst is a few
+        // posts, under Android's rate (POST_DELAY_MS)
+        val delay = synchronized(pending) {
+            // a face's silent redraw never takes the place of a newer message waiting for its post
+            if (quiet && pending[tag]?.quiet == false) return
+            // when the push was received (or the face's message taken), else now
+            pending[tag] = Pending(context.applicationContext, account, payload, quiet, taken ?: stampOf(payload))
+            if (postQueued) return
+            postQueued = true
+            order.postDelay()
+        }
+        main.postDelayed({ postPending() }, delay)
+    }
+
+    /**
+     * The room notifications that waited, each room's newest, at most [ChatRules.POSTS_PER_BATCH] (the rest at the next
+     * post), then each account's summary once, when its count changed.
+     */
+    private fun postPending() {
+        val (batch, more) = synchronized(pending) {
+            val list = pending.entries.take(ChatRules.POSTS_PER_BATCH).map { it.key to it.value }
+            for ((tag, _) in list) pending.remove(tag)
+            val left = pending.isNotEmpty()
+            postQueued = left
+            Pair(list.map { it.second }, left)
+        }
+        if (batch.isEmpty()) return
+        order.posted()
+        if (more) main.postDelayed({ postPending() }, ChatRules.POST_DELAY_MS)
+        val posted = batch.filter { postRoom(it) }
+        for ((account, rooms) in posted.groupBy { it.account }) {
+            val tags = rooms.mapNotNull { ChatRules.plainId(it.payload.optString("chatRoomId", "")) }.map { ChatRules.tag(account, it) }
+            synchronized(pending) {
+                // no summary for an account signed out since its rooms' pushes came
+                if (rooms.any { order.signedOutSince(account, it.stamp) }) return@synchronized
+                summary(rooms.first().context, account, tags)
+            }
+        }
+    }
+
+    /** A room's notification that waited, posted unless its message was read or its account signed out since: whether it was. */
+    private fun postRoom(one: Pending): Boolean {
+        val context = one.context
+        val account = one.account
+        val payload = one.payload
+        val quiet = one.quiet
+        val room = ChatRules.plainId(payload.optString("chatRoomId", "")) ?: return false
+        val eventSeq = payload.optLong("eventSeq", 0L)
         val encrypted = payload.optBoolean("encrypted", false)
         val call = payload.optString("call", "").takeIf { it.isNotEmpty() && it != "null" }
         val mention = payload.optBoolean("mention", false)
         val channel = ChatRules.channel("message", mention, call, payload.optBoolean("external", false))
         val roomName = payload.optString("roomName", "").takeIf { it.isNotEmpty() && it != "null" }
+        // an outside sender's number (`senderAddress`, sealed: a text's sender on an SMS or RCS bridge): their name and
+        // photo from the phone's contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), before the server's
+        val contact = PhoneBook.lookup(context, ChatRules.text(payload.optString("senderAddress", "")))
         // no sender (a push of an encrypted room may name none): the room, else the app
-        val sender = payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }
+        val sender = contact?.name ?: payload.optString("senderName", "").takeIf { it.isNotEmpty() && it != "null" }
             ?: roomName ?: context.applicationInfo.loadLabel(context.packageManager).toString()
         val direct = payload.optBoolean("direct", false)
         val count = payload.optInt("count", 1)
-        val eventSeq = payload.optLong("eventSeq", 0L)
         val text = when (call) {
             "missed" -> context.getString(R.string.chat_missed_call)
             "voicemail" -> context.getString(R.string.chat_voicemail)
@@ -205,14 +363,29 @@ object ChatNotifications {
         }
         val shown = if (count > 1) "$text (${context.getString(R.string.chat_new_messages, count)})" else text
         val me = Person.Builder().setName(context.getString(R.string.chat_you)).setKey("me").build()
-        val from = Person.Builder().setName(sender).setKey("$account:$sender").build()
+        // the sender's face: an outside sender's avatar kept here, else their initials; a push that names no sender has none
+        val named = contact != null || ChatRules.text(payload.optString("senderName", "")) != null
+        val contactPhoto = PhoneBook.bitmap(context, contact)
+        val avatarUrl = if (named && contactPhoto == null) ChatRules.avatarUrl(payload.optString("senderAvatarUrl", "")) else null
+        val face = contactPhoto?.let { IconCompat.createWithBitmap(it) } ?: if (named) Avatars.icon(context, account, sender, avatarUrl) else null
+        val from = Person.Builder().setName(sender)
+            .setKey(ChatRules.personKey(account, payload.optString("senderUserId", ""), sender))
+            .apply { if (face != null) setIcon(face) }
+            .build()
         val style = NotificationCompat.MessagingStyle(me)
             .setConversationTitle(if (direct) null else roomName)
             .setGroupConversation(!direct)
             .addMessage(shown, payload.optLong("sentDate", System.currentTimeMillis()), from)
         val link = roomLink(context, account, room, eventSeq)
         val shortcutId = ChatRules.shortcutId(account, room)
-        pushShortcut(context, shortcutId, roomName ?: sender, link)
+        // a direct room's shortcut has the person's face, another room's its name's initials
+        val shortcutIcon = if (direct && contactPhoto != null) {
+            IconCompat.createWithAdaptiveBitmap(contactPhoto)
+        } else if (direct && named) {
+            Avatars.shortcutIcon(context, account, sender, avatarUrl)
+        } else {
+            Avatars.shortcutIcon(context, account, roomName ?: sender, null)
+        }
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setStyle(style)
@@ -224,7 +397,8 @@ object ChatNotifications {
             .setGroup(ChatRules.group(account))
             .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(quiet)
+            .addExtras(android.os.Bundle().apply { putLong(EXTRA_SEQ, eventSeq) })
         val room0 = RoomAction(account, room, eventSeq)
         if (encrypted) {
             // the page encrypts: Reply opens the room
@@ -254,13 +428,32 @@ object ChatNotifications {
             builder.addAction(0, context.getString(R.string.chat_copy_code), copyAction(context, room0, code))
             builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
         }
-        notify(context, ChatRules.tag(account, room), ROOM_ID, builder)
-        summary(context, account)
+        val tag = ChatRules.tag(account, room)
+        synchronized(pending) {
+            // read up to its message, or signed out, since it was taken: nothing is posted, the shortcut not made again
+            if (order.signedOutSince(account, one.stamp) || (eventSeq > 0 && eventSeq <= order.readUpTo(tag))) return false
+            if (quiet && shownSeq[tag] != eventSeq) return false
+            pushShortcut(context, shortcutId, roomName ?: sender, link, shortcutIcon)
+            notify(context, tag, ROOM_ID, builder)
+            shownSeq[tag] = eventSeq
+            shownPayload[tag] = Pair(account, payload)
+            postedAt[tag] = System.currentTimeMillis()
+        }
+        // the face comes later: the notification is shown again with it, silently, if it still shows this message
+        if (!quiet && avatarUrl != null && Avatars.wanted(context, account, avatarUrl)) {
+            val app = context.applicationContext
+            // with the clears this message was taken with: a read or sign-out since leaves the face unposted
+            Avatars.fetch(app, account, avatarUrl) { showRoom(app, account, payload, quiet = true, taken = one.stamp) }
+        }
+        return true
     }
 
-    /** The summary of an account's room notifications, which groups them. */
-    private fun summary(context: Context, account: String) {
-        val rooms = roomTags(context, account).size
+    /**
+     * The summary of an account's room notifications, which groups them: its count the rooms shown and those just posted
+     * (`posted`, which Android's list may not show yet), posted again only when that count changed.
+     */
+    private fun summary(context: Context, account: String, posted: List<String>) {
+        val rooms = order.summaryCount(account, roomTags(context, account), posted, { isShown(context, ChatRules.summaryTag(account), SUMMARY_ID) }) ?: return
         if (rooms < 2) return
         val builder = NotificationCompat.Builder(context, ChatRules.MESSAGES)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -273,13 +466,29 @@ object ChatNotifications {
         notify(context, ChatRules.summaryTag(account), SUMMARY_ID, builder)
     }
 
+    /**
+     * The message the room's notification `tag` shows and when it was posted (its seq kept in its extras), for a process
+     * started for a later push, which has no newest of its own; null when none shows.
+     */
+    private fun shownOf(context: Context, tag: String): Pair<Long, Long>? {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        val shown = manager.activeNotifications.firstOrNull { it.id == ROOM_ID && it.tag == tag } ?: return null
+        val seq = shown.notification.extras.getLong(EXTRA_SEQ, -1L).takeIf { it >= 0 } ?: return null
+        return Pair(seq, shown.postTime)
+    }
+
+    /** Whether the notification `tag` (of `id`) shows, by Android's list (which lags a post). */
+    private fun isShown(context: Context, tag: String, id: Int): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.activeNotifications.any { it.id == id && it.tag == tag }
+    }
+
     /** The room notifications of `account` that show, but for the one of `except` (a tag). */
     private fun roomTags(context: Context, account: String, except: String? = null): List<String> =
         shownTags(context, ChatRules.tag(account, ""), except)
 
     /** The tags of the notifications that show whose tag starts with `prefix`, but for `except`. */
     private fun shownTags(context: Context, prefix: String, except: String? = null): List<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return emptyList()
         return manager.activeNotifications
             .filter { it.id == ROOM_ID && it.tag?.startsWith(prefix) == true && it.tag != except }
@@ -287,21 +496,171 @@ object ChatNotifications {
     }
 
     /**
-     * A room of `account` read here or on another device: its notification goes, and the summary only when no other
-     * room's shows (cancelling a group's summary cancels its children, and the count is read before the cancel lands).
+     * A room of `account` read here or on another device, up to `upTo` (the server's clear's `lastReadEventSeq`, Mark read's
+     * or a reply's message), or with none (the room shown in the app, the page's read, a mute) up to its newest here: no
+     * message at or below that shows again, and its notification goes when what it shows is read, a newer message staying
+     * ([ChatRules.RoomOrder.read]). The summary goes only when no other room of the account shows, by Android's list and
+     * the rooms posted here (the list lags a post), read in the lock with the cancels. After a Reply from the shade it
+     * comes through [afterReply], since Android 15 and later drop a cancel during the reply.
      */
-    fun clear(context: Context, account: String, room: String) {
-        val plain = ChatRules.plainId(room) ?: return
+    fun clear(context: Context, account: String, room: String, upTo: Long? = null): Boolean {
+        val plain = ChatRules.plainId(room) ?: return true
         val tag = ChatRules.tag(account, plain)
-        val others = roomTags(context, account, tag)
-        manager(context).cancel(tag, ROOM_ID)
-        if (others.isEmpty()) manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+        synchronized(pending) {
+            // a failed reply's or read's notice of the room goes with any read of it
+            for (notice in listOf(failedTag(account, plain, "reply"), failedTag(account, plain, "read"))) {
+                manager(context).cancel(notice, ROOM_ID)
+                otherTags.remove(notice)
+            }
+            // what the notification shows: the message posted here, else its extras (a process that posted none)
+            val goes = order.read(tag, upTo) { shownSeq[tag] ?: shownOf(context, tag)?.first }
+            val floor = order.readUpTo(tag)
+            pending[tag]?.let { waiting -> if (waiting.payload.optLong("eventSeq", 0L) in 1..floor) pending.remove(tag) }
+            if (!goes) return false
+            manager(context).cancel(tag, ROOM_ID)
+            shownSeq.remove(tag)
+            shownPayload.remove(tag)
+            postedAt.remove(tag)
+            val prefix = ChatRules.tag(account, "")
+            val others = shownRooms(context, account, tag) + pending.keys.filter { it.startsWith(prefix) && it != tag }
+            if (others.isEmpty()) {
+                manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+                order.summaryGone(account)
+            }
+        }
+        return true
     }
 
-    /** Every room's notification of `account` goes (the page's Mark all read), and its summary. */
+    /** `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY` (Android 15), which a post again must not carry. */
+    private const val LIFETIME_EXTENDED = 0x10000
+
+    /** How long a cancel after a post again waits for Android to have posted it. */
+    private const val REPOST_MS = 1000L
+
+    /** Where [afterReply]'s work waits out [REPOST_MS], so no thread of the app's (Native.work's) is held for it. */
+    private val later by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { run -> Thread(run, "moqui-reply").apply { isDaemon = true } }
+    }
+
+    /**
+     * What follows a Reply from the room's notification in the shade, `work` (its [clear] or [repost], the failed reply's
+     * notice, then the receiver's `finish`): on Android 15 and later, which keep the notification while a direct reply is
+     * under way and drop the app's cancel, the notification is posted again without that hold first ([endReply]) and
+     * `work` runs [REPOST_MS] later on a thread of its own, holding none of the app's; else at once. [repost]'s cancel
+     * of a room with nothing posted here holds then too.
+     */
+    fun afterReply(context: Context, account: String, room: String, work: () -> Unit) {
+        val tag = ChatRules.plainId(room)?.let { ChatRules.tag(account, it) }
+        val reposted = tag != null && synchronized(pending) { endReply(context, tag) }
+        if (reposted) {
+            try {
+                // an error of the work is logged (a scheduled task's is otherwise kept in its future, unseen); the work's
+                // own finally still finishes the receiver
+                val logged = Runnable {
+                    try {
+                        work()
+                    } catch (err: Throwable) {
+                        Log.e(TAG, "The reply's clear failed", err)
+                    }
+                }
+                later.schedule(logged, REPOST_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                return
+            } catch (err: java.util.concurrent.RejectedExecutionException) {
+                Log.w(TAG, "The reply's clear was not put off: ${err.message}")
+            }
+        }
+        work()
+    }
+
+    /**
+     * The room's notification `tag` posted again as it shows, quietly and without [LIFETIME_EXTENDED], after a Reply from
+     * it in the shade: while a direct reply is under way Android 15 and later keep the notification and drop the app's
+     * cancel, until the app posts it again. Whether it was posted: a cancel then waits [REPOST_MS], since Android posts an
+     * update a moment after it is asked and cancels at once. Called in the lock of `pending`.
+     */
+    private fun endReply(context: Context, tag: String): Boolean {
+        // below Android 15 a cancel during a reply holds
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val shown = try {
+            manager.activeNotifications.firstOrNull { it.id == ROOM_ID && it.tag == tag }
+        } catch (err: Exception) {
+            null
+        } ?: return false
+        val again = shown.notification
+        again.flags = (again.flags or Notification.FLAG_ONLY_ALERT_ONCE) and LIFETIME_EXTENDED.inv()
+        return try {
+            manager.notify(tag, ROOM_ID, again)
+            true
+        } catch (err: SecurityException) {
+            // notifications turned off meanwhile
+            false
+        }
+    }
+
+    /** The tag of a room's notice that a reply (`what` reply) or a read (read) from a notification failed. */
+    private fun failedTag(account: String, room: String, what: String) = ChatRules.otherTag(account, "$what-failed-$room")
+
+    /**
+     * The room's notification posted again as it was, quietly, after a reply from it in the shade: Android shows the
+     * reply's spinner until the app posts or cancels that notification. With nothing posted here to post again (a
+     * process started for the reply), it goes.
+     */
+    fun repost(context: Context, account: String, room: String) {
+        val plain = ChatRules.plainId(room) ?: return
+        val tag = ChatRules.tag(account, plain)
+        val shown = shownPayload[tag]
+        if (shown == null) {
+            synchronized(pending) { manager(context).cancel(tag, ROOM_ID) }
+            return
+        }
+        postRoom(Pending(context.applicationContext, shown.first, shown.second, true, order.now()))
+    }
+
+    /** When the room's notification was last posted here (for the tests), or null. */
+    internal fun postedAtOf(tag: String): Long? = postedAt[tag]
+
+    /**
+     * Every room of `account` read (the page's Mark all read), each up to its newest here: their notifications and the
+     * summary go, and what waits to be posted.
+     */
     fun clearAll(context: Context, account: String) {
-        for (tag in roomTags(context, account)) manager(context).cancel(tag, ROOM_ID)
-        manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+        val prefix = ChatRules.tag(account, "")
+        synchronized(pending) {
+            val tags = roomTags(context, account).toSet() + shownSeq.keys.filter { it.startsWith(prefix) } + pending.keys.filter { it.startsWith(prefix) }
+            pending.keys.removeAll { it.startsWith(prefix) }
+            for (tag in tags) {
+                order.read(tag, null) { shownSeq[tag] ?: shownOf(context, tag)?.first }
+                manager(context).cancel(tag, ROOM_ID)
+            }
+            manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+            order.summaryGone(account)
+            shownSeq.keys.removeAll { it.startsWith(prefix) }
+            shownPayload.keys.removeAll { it.startsWith(prefix) }
+            postedAt.keys.removeAll { it.startsWith(prefix) }
+        }
+    }
+
+    /**
+     * `account` signed out: a sign-out counted ([ChatRules.RoomOrder.signedOut]), what waits dropped, and every room and
+     * other notification of the account posted here or in Android's list cancelled, in the lock: what was received before
+     * it and is shown after posts nothing.
+     */
+    private fun signOut(context: Context, account: String) {
+        val prefix = ChatRules.tag(account, "")
+        val others = ChatRules.otherTag(account, "")
+        synchronized(pending) {
+            order.signedOut(prefix, account)
+            val tags = roomTags(context, account).toSet() + shownSeq.keys.filter { it.startsWith(prefix) } + pending.keys.filter { it.startsWith(prefix) }
+            pending.keys.removeAll { it.startsWith(prefix) }
+            for (tag in tags) manager(context).cancel(tag, ROOM_ID)
+            manager(context).cancel(ChatRules.summaryTag(account), SUMMARY_ID)
+            shownSeq.keys.removeAll { it.startsWith(prefix) }
+            shownPayload.keys.removeAll { it.startsWith(prefix) }
+            postedAt.keys.removeAll { it.startsWith(prefix) }
+            for (tag in shownTags(context, others).toSet() + otherTags.filter { it.startsWith(others) }) manager(context).cancel(tag, ROOM_ID)
+            otherTags.removeAll { it.startsWith(others) }
+        }
     }
 
     /**
@@ -315,8 +674,8 @@ object ChatNotifications {
     fun forgetAccount(context: Context, account: String) {
         val plainAccount = ChatRules.accountId(account) ?: return
         val app = context.applicationContext
-        clearAll(app, plainAccount)
-        for (tag in shownTags(app, ChatRules.otherTag(plainAccount, ""))) manager(app).cancel(tag, ROOM_ID)
+        signOut(app, plainAccount)
+        Avatars.forget(app, plainAccount)
         if (shownRoom?.startsWith("$plainAccount/") == true) shownRoom = null
         try {
             val prefix = ChatRules.shortcutId(plainAccount, "")
@@ -330,12 +689,15 @@ object ChatNotifications {
         }
     }
 
-    /** The page read a room of `account` (`notify_clear`, src/commands.rs; `*`: every room): its notification goes. */
+    /**
+     * The page read a room of `account` up to `upTo` (`notify_clear`, src/commands.rs; 0: not known, up to its newest
+     * here), here or on another device; `*`: every room. Its notification goes unless it shows a newer message.
+     */
     @JvmStatic
-    fun clearRoom(context: Context, account: String, room: String) {
+    fun clearRoom(context: Context, account: String, room: String, upTo: Long) {
         val plainAccount = ChatRules.accountId(account) ?: return
         if (room == "*") clearAll(context.applicationContext, plainAccount)
-        else clear(context.applicationContext, plainAccount, room)
+        else clear(context.applicationContext, plainAccount, room, upTo.takeIf { it > 0 })
     }
 
     /**
@@ -362,19 +724,50 @@ object ChatNotifications {
         clear(context, account, room)
     }
 
-    /** A reply that could not be queued: the room's notification says so and keeps its text, and a tap opens the room. */
-    fun replyFailed(context: Context, account: String, room: String, text: String) {
+    /**
+     * A reply that could not be queued: a notification of its own says so and keeps its text (the room's keeps its message,
+     * a newer one too), and a tap opens the room; it goes with the account's sign-out.
+     */
+    fun replyFailed(context: Context, account: String, room: String, text: String, stamp: Long) {
         val plain = ChatRules.plainId(room) ?: return
         if (!allowed(context)) return
         val builder = NotificationCompat.Builder(context, ChatRules.MESSAGES)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(context.getString(R.string.chat_reply_failed))
             .setContentText(text)
-            .setGroup(ChatRules.group(account))
             .setContentIntent(openApp(context, roomLink(context, account, plain, 0L)))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-        notify(context, ChatRules.tag(account, plain), ROOM_ID, builder)
+        synchronized(pending) {
+            // signed out since the reply was taken: the text is not shown again
+            if (order.signedOutSince(account, stamp)) return
+            val tag = failedTag(account, plain, "reply")
+            notify(context, tag, ROOM_ID, builder)
+            otherTags.add(tag)
+        }
+    }
+
+    /**
+     * A Mark read that could not be queued: a short notice of its own says so (the room's notification stays, to mark
+     * read again or open), and a tap opens the room; it goes with a read of the room or the account's sign-out.
+     */
+    fun readFailed(context: Context, account: String, room: String, stamp: Long) {
+        val plain = ChatRules.plainId(room) ?: return
+        if (!allowed(context)) return
+        val builder = NotificationCompat.Builder(context, ChatRules.MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.chat_read_failed))
+            .setContentIntent(openApp(context, roomLink(context, account, plain, 0L)))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(60_000)
+        synchronized(pending) {
+            if (order.signedOutSince(account, stamp)) return
+            val tag = failedTag(account, plain, "read")
+            notify(context, tag, ROOM_ID, builder)
+            otherTags.add(tag)
+        }
     }
 
     /** A room's tap link, signed by Rust so no other app can send one (`Native.roomLink`); null without the library. */
@@ -391,8 +784,8 @@ object ChatNotifications {
         }
     }
 
-    /** The conversation shortcut of a room, so Android shows its notification as a conversation. */
-    private fun pushShortcut(context: Context, id: String, name: String, link: String?) {
+    /** The conversation shortcut of a room, so Android shows its notification as a conversation; `icon` null: the app's. */
+    private fun pushShortcut(context: Context, id: String, name: String, link: String?, icon: IconCompat?) {
         val intent = if (link != null) {
             Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(context.packageName)
         } else {
@@ -402,7 +795,7 @@ object ChatNotifications {
             val shortcut = ShortcutInfoCompat.Builder(context, id)
                 .setShortLabel(name.take(40))
                 .setLongLived(true)
-                .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                .setIcon(icon ?: IconCompat.createWithResource(context, R.mipmap.ic_launcher))
                 .setIntent(intent)
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)

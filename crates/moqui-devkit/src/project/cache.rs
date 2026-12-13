@@ -251,14 +251,22 @@ impl ProjectIndex {
         })
     }
 
+    /// The artifact `name` spells exactly ([`index::exact_ids`]), or the candidates to offer.
+    #[must_use]
+    pub fn lookup(&self, name: &str) -> index::Lookup {
+        self.with_index(|index| index.lookup(name))
+    }
+
     #[must_use]
     pub fn children(&self, id: &str) -> Vec<ArtifactRow> {
         self.with_index(|index| index.children(id))
     }
 
+    /// What uses `id` or what it uses, the other side of `kinds` and the reference of the types `ref_type`
+    /// ([`index::type_matches`]) when not empty.
     #[must_use]
-    pub fn refs(&self, id: &str, direction: Direction, kinds: &[String]) -> Vec<RefEntry> {
-        self.with_index(|index| index.refs_of_kinds(id, direction, kinds))
+    pub fn refs(&self, id: &str, direction: Direction, kinds: &[String], ref_type: &str) -> Vec<RefEntry> {
+        self.with_index(|index| index.refs_filtered(id, direction, kinds, ref_type))
     }
 
     /// The bindings `from` makes and those into `to` (either left empty to match any).

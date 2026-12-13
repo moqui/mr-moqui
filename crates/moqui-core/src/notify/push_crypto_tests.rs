@@ -128,6 +128,10 @@ fn an_endpoint_must_be_https_but_for_loopback() {
         "https://fcm.googleapis.com"
     );
     assert_eq!(origin("http://127.0.0.1:9000/push").unwrap(), "http://127.0.0.1:9000");
+    // an IPv6 loopback with and without a port (with none, it was taken for the host "[:" and refused)
+    assert_eq!(origin("http://[::1]:9000/push").unwrap(), "http://[::1]:9000");
+    assert_eq!(origin("http://[::1]/push").unwrap(), "http://[::1]");
+    assert!(origin("http://[::2]/push").is_err());
     assert!(origin("http://push.example.net/x").is_err());
     assert!(origin("https://user@push.example.net/x").is_err());
     assert!(origin("push.example.net").is_err());

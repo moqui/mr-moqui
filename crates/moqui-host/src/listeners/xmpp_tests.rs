@@ -43,6 +43,7 @@ fn wanted_with(given: &[(&str, &str)], edge_node: bool, decoy_key: &str) -> Want
         &|selector: &str| conf.get(selector).cloned().unwrap_or_default(),
         edge_node,
         decoy_key,
+        "a-dialback-secret",
     )
 }
 
@@ -82,6 +83,7 @@ fn the_switch_decides_and_an_edge_node_runs_none() {
             rooms_domain: "rooms.chat.example".to_string(),
             upload_domain: "upload.chat.example".to_string(),
             ports: [Some(("0.0.0.0".to_string(), 5222)), Some(("0.0.0.0".to_string(), 5223)),],
+            s2s: None,
         }
     );
     assert_eq!(live.upload_base_url, "https://chat.example");
@@ -216,6 +218,7 @@ fn a_number_that_is_not_one_takes_its_default_and_is_named() {
     let at = |text: &str| Some(text.parse::<SocketAddr>().unwrap());
     let State::On(text) = state_of(
         [at("127.0.0.1:5222"), None],
+        None,
         "chat.example",
         &live,
         &["xmpp-server@tls-port did not open: busy".to_string()],

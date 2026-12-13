@@ -345,15 +345,23 @@ feature("Mail offers only what an account allows and asks before deleting foreve
         const source = ec.resource.getLocationText("component://basic-comms/screen/BasicComms/Inbox/Mail.qvue", false)
         const detail = ec.resource.getLocationText("component://basic-comms/screen/BasicComms/Inbox/MessageDetail.xml", false)
         const composer = ec.resource.getLocationText("component://basic-comms/screen/BasicComms/Inbox/Compose.qvue", false)
+        const mailScreen = ec.resource.getLocationText("component://basic-comms/screen/BasicComms/Inbox/Mail.xml", false)
         // COM-UI-038: the print, as its link opens it (/apps, html-print), shows the message itself
         ec.user.internalLoginUser("basic.comms.inbox")
         const printed = sys(() => ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").renderMode("html-print")
             .render("apps/BasicComms/Inbox/MessageDetail", {emailMessageId: MESSAGE}, null))
         const print = {output: String(printed.output || ""), errors: Array.from(printed.errorMessages || []).join(" | ")}
         ec.message.clearErrors()
-        return {source, detail, composer, print}
+        const gated = (source.match(/<q-item v-if="data\.recordsAvailable" clickable v-close-popup @click="(openLink|createFrom)\(/g) || []).length
+        return {source, detail, composer, print, mailScreen, gated}
     },
-    then({source, detail, composer, print}) {
+    then({source, detail, composer, print, mailScreen, gated}) {
+        // linking to a record and Create a task, request or event are an app's (its inbox-source): on a plain server neither
+        // More menu nor MessageDetail offers them
+        mailScreen.includes("recordsAvailable: !!ran.source")
+        gated == 8
+        !/<q-item clickable v-close-popup @click="(openLink|createFrom)\(/.test(source)
+        detail.includes('<container-dialog id="LinkRecordDialog" condition="recordsAvailable"')
         // COM-UI-021: the mutations are gated on the account's send right, and applyAction refuses the rest
         source.includes('v-if="selectionCanChange"') && source.includes('v-if="rowCanChange(row)"') && source.includes('v-if="threadCanChange"')
         source.includes("You may read this account but not change its mail")

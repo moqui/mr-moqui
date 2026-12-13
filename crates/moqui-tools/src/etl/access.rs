@@ -127,7 +127,7 @@ pub fn expand_location(location: &str) -> Result<String, Error> {
     if !location.contains("${") {
         return Ok(location.to_string());
     }
-    let now = jiff::Zoned::now().with_time_zone(moqui_core::l10n::time_zone());
+    let now = jiff::ZonedDateTime::now().with_time_zone(moqui_core::l10n::time_zone());
     let date = now.date();
     let yesterday = date.yesterday().unwrap_or(date);
     let value_of = |token: &str| match token {

@@ -32,6 +32,7 @@
 
 pub mod apps;
 pub mod ask;
+pub mod browser;
 pub mod catalog;
 pub mod data;
 pub mod dates;
@@ -40,8 +41,10 @@ pub mod discover;
 pub mod format;
 pub mod lazy;
 pub mod mcp_client;
+pub mod present;
 pub mod remember;
 pub mod repair;
+pub mod rule;
 pub mod schema;
 pub mod screen;
 pub mod search;
@@ -49,6 +52,7 @@ pub mod skill;
 pub mod spill;
 pub mod suggest;
 pub mod ui;
+pub mod worker;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -138,6 +142,12 @@ pub mod caps {
     pub const UI_SCREEN_XML: &str = "ui.write:screen-xml";
     /// The `qvue-screen` canvas dialect (plans/archive/design-dev-aide.md 13.5), beside `screen-xml`.
     pub const UI_QVUE_SCREEN: &str = "ui.write:qvue-screen";
+    /// The presenter's browser (plans/archive/Assist-Presenter.md §2.7): the host installed `BrowserSessions`
+    /// ([`crate::browser`]) and the run is a presenter request.
+    pub const BROWSER: &str = "browser";
+    /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
+    /// node can ([`crate::presenter::controls`]).
+    pub const PRESENT: &str = "presenter.control";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower
@@ -159,6 +169,9 @@ impl ClientCaps {
                 caps::QUESTION_INLINE,
             ],
             Surface::Chat => &[caps::QUESTION_INLINE, caps::APPROVAL_LINK],
+            // a chat request with the presenter's browser (plans/archive/Assist-Presenter.md §2.7); no questions, so a
+            // request answers in text rather than holding the call's queue on a form
+            Surface::Presenter => &[caps::APPROVAL_LINK, caps::BROWSER],
             Surface::A2a => &[caps::QUESTION_DATA, caps::APPROVAL_LINK],
             Surface::Mcp => &[caps::APPROVAL_LINK],
             Surface::Job => &[caps::APPROVAL_POLICY],
@@ -344,16 +357,19 @@ pub enum PauseKind {
     RemoteTask,
     Auth,
     Budget,
+    /// A worker agent's child run the run waits on (plans/archive/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
+    Worker,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 6] = [
+    pub const ALL: [PauseKind; 7] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
         PauseKind::RemoteTask,
         PauseKind::Auth,
         PauseKind::Budget,
+        PauseKind::Worker,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -364,6 +380,7 @@ impl PauseKind {
             PauseKind::RemoteTask => "AgpsRemoteTask",
             PauseKind::Auth => "AgpsAuth",
             PauseKind::Budget => "AgpsBudget",
+            PauseKind::Worker => "AgpsWorker",
         }
     }
 

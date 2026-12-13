@@ -15,14 +15,19 @@
 //! The reader-thread pump (plan 4.2): a short-lived thread drains a response body into a bounded channel, and the
 //! step thread waits on the channel [`WAIT`] at a time, checking the cancel token, the deadline and the idle limit in
 //! between, so a read blocked on a silent server never delays a cancel. The request itself is sent on the reader
-//! thread ([`open`]), so the wait for the response headers is bounded the same way. The reader thread ends at the end
-//! of the body, at a read error, or at its next read once the step thread has stopped listening.
+//! thread ([`open`]), so the wait for the response headers is bounded the same way. The opener gets an [`Abort`] that
+//! is set once the call is canceled or the step thread stops listening, and an HTTP opener passes it to the request
+//! (`moqui_core::outbound::open_with_abort`), which then closes its connection, before the headers or in the body. The
+//! reader thread ends at the end of the body, at a read error (an aborted read is one), or at its next read once the
+//! step thread has stopped listening.
 
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub use moqui_lib::sync::Abort;
 
 /// How long the step thread waits for bytes before it checks the cancel token, the deadline and the idle limit.
 pub const WAIT: Duration = Duration::from_millis(500);
@@ -99,13 +104,22 @@ enum Chunk {
     Failed(String),
 }
 
-/// What opens a response on the reader thread: its status, headers and body, or why it failed.
-pub type Opener = Box<dyn FnOnce() -> Result<(u16, Vec<(String, String)>, Box<dyn Read + Send>), String> + Send>;
+/// What opens a response on the reader thread: its status, headers and body, or why it failed. It should stop (and its
+/// body's reads fail) once the [`Abort`] it is given is set.
+pub type Opener = Box<dyn FnOnce(Abort) -> Result<(u16, Vec<(String, String)>, Box<dyn Read + Send>), String> + Send>;
 
 /// The body of a response opened by [`open`], read on its reader thread.
 pub struct Stream {
     receiver: mpsc::Receiver<Chunk>,
     last_bytes: Instant,
+    /// Set when the stream is dropped: the step thread stopped listening, so the opener's [`Abort`] is set.
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.abandoned.store(true, Ordering::SeqCst);
+    }
 }
 
 /// How [`open`] went.
@@ -122,16 +136,26 @@ pub enum Opened {
 }
 
 /// Send the request on a reader thread (`opener`), which then drains the body, and wait for the response headers as
-/// the body is waited for: [`WAIT`] at a time, checking the cancel token, the deadline and the idle limit. `keep` lives
-/// on the reader thread until it ends, so a resource the call holds (an endpoint's slot) is not given back while the
-/// server may still be working on the request.
+/// the body is waited for: [`WAIT`] at a time, checking the cancel token, the deadline and the idle limit.
+///
+/// The opener's [`Abort`] is set once `cancel` is, or once the step thread stops listening (a limit ended the wait,
+/// or the [`Stream`] was dropped). `keep` lives on the reader thread until it ends, so a resource the call holds (an
+/// endpoint's slot) is given back once the request's connection is closed, since the server then stops working on it:
+/// within moments of a cancel for an opener that honors the abort, and only when the server answers for one that does
+/// not.
 pub fn open<K: Send + 'static>(opener: Opener, keep: K, limits: &Limits, cancel: &CancelToken) -> Opened {
     let (sender, receiver) = mpsc::sync_channel::<Chunk>(CHANNEL_SIZE);
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let abort = {
+        let cancel = cancel.clone();
+        let abandoned = Arc::clone(&abandoned);
+        Abort::new(move || cancel.is_canceled() || abandoned.load(Ordering::SeqCst))
+    };
     let spawned = std::thread::Builder::new()
         .name("llm-stream".to_string())
         .spawn(move || {
             let _keep = keep;
-            match opener() {
+            match opener(abort) {
                 Ok((status, headers, reader)) => {
                     if sender.send(Chunk::Head { status, headers }).is_ok() {
                         read_into(reader, &sender);
@@ -148,6 +172,7 @@ pub fn open<K: Send + 'static>(opener: Opener, keep: K, limits: &Limits, cancel:
     let mut stream = Stream {
         receiver,
         last_bytes: Instant::now(),
+        abandoned,
     };
     match stream.next(limits, cancel) {
         Ok(Chunk::Head { status, headers }) => Opened::Head {
@@ -182,6 +207,8 @@ impl Stream {
                 wait = wait.min(deadline.saturating_duration_since(now));
             }
             match self.receiver.recv_timeout(wait.max(Duration::from_millis(1))) {
+                // the opener's abort follows the cancel, so a failure after a cancel is the cancel's
+                Ok(Chunk::OpenFailed(_) | Chunk::Failed(_)) if cancel.is_canceled() => return Err(End::Canceled),
                 Ok(chunk) => {
                     self.last_bytes = Instant::now();
                     return Ok(chunk);
@@ -219,7 +246,7 @@ pub fn pump(
     cancel: &CancelToken,
     on_bytes: impl FnMut(&[u8]) -> bool,
 ) -> End {
-    match open(Box::new(move || Ok((200, Vec::new(), reader))), (), limits, cancel) {
+    match open(Box::new(move |_| Ok((200, Vec::new(), reader))), (), limits, cancel) {
         Opened::Head { stream, .. } => stream.pump(limits, cancel, on_bytes),
         Opened::Failed(error) => End::Failed(error),
         Opened::Ended(end) => end,

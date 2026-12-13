@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The sealed start (plans/Sealed-Secrets.md §3.1, §3.3, §3.5): a root key made once at `init`, kept wrapped in
+//! The sealed start (plans/archive/Sealed-Secrets.md §3.1, §3.3, §3.5): a root key made once at `init`, kept wrapped in
 //! `seal.json` (`file`) and in memory only while the server is unsealed, in a [`Keeper`] per runtime directory. The
 //! states are sealed, unsealing (shares being entered) and unsealed, and back to sealed on `seal`, which drops the key.
 //!
@@ -48,15 +48,17 @@ pub mod keyring;
 pub mod memory;
 pub mod methods;
 mod recovery;
+pub mod report;
 pub mod rotate;
 pub mod secrets;
+pub mod terminal;
 pub mod v2_only;
 
 pub use file::SealFile;
 pub use methods::{Method, MethodKind};
-pub use rotate::{Rekey, RotateRoot};
+pub use rotate::{Rekey, RekeyAuth, RotateRoot};
 
-/// The settings of the `seal` conf element (plans/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
+/// The settings of the `seal` conf element (plans/archive/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
 #[derive(Clone, Debug)]
 pub struct SealConf {
     /// `seal@method`: the method `init` uses when none is named, and on a production instance's first start an
@@ -80,12 +82,12 @@ pub struct SealConf {
     pub database_identity: Value,
     /// The `kms` and `transit` methods' settings (S11), from the conf files only.
     pub cloud: methods::CloudConf,
-    /// `seal@zone` (plans/Sealed-Secrets.md §1, S6): the zone `init` records, from the conf files only. Once
+    /// `seal@zone` (plans/archive/Sealed-Secrets.md §1, S6): the zone `init` records, from the conf files only. Once
     /// `seal.json` exists its zone wins.
     pub zone: Zone,
 }
 
-/// A node's zone (plans/Sealed-Secrets.md §1): each zone has its own keyring, and an outer node holds no inner key.
+/// A node's zone (plans/archive/Sealed-Secrets.md §1): each zone has its own keyring, and an outer node holds no inner key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Zone {
     /// BOSS: the system of record.
@@ -155,7 +157,7 @@ impl SealConf {
             if set_outside {
                 tracing::error!(
                     "{selector} is set by an environment name or runtime/.env, which the server's own user can write: \
-                     it is ignored and its default used; set it in a conf file (plans/Sealed-Secrets.md §3.3)"
+                     it is ignored and its default used; set it in a conf file (plans/archive/Sealed-Secrets.md §3.3)"
                 );
                 return String::new();
             }
@@ -270,7 +272,7 @@ static TEST_RUN: AtomicBool = AtomicBool::new(false);
 /// Make this process a test run (`moqui test`, `moqui test-client`, and the servers they start): its runtimes take the
 /// `dev` seal at their first start, as a dev instance's do, whatever their purpose, so a test server on a production
 /// purpose keeps its crypt pass and generated keys in its scratch runtime's seal rather than refusing them as a
-/// production boot with no seal does (plans/Sealed-Secrets.md S4). Never set by a server or a production tool.
+/// production boot with no seal does (plans/archive/Sealed-Secrets.md S4). Never set by a server or a production tool.
 pub fn set_test_run() {
     TEST_RUN.store(true, Ordering::SeqCst);
 }
@@ -580,6 +582,23 @@ pub fn keeper_for(runtime_dir: &Path, conf: SealConf) -> Result<Arc<Keeper>, Err
     Ok(keeper)
 }
 
+/// The keeper of `runtime_dir` for a process that works on its seal with no server and no boot (`moqui operator` on the
+/// files): the conf merged as a boot merges it ([`crate::context::gate_conf`]), with the conf it was made from. Its
+/// writes take the seal file's lock as a server's do; it is never opened unattended here, so a production runtime with
+/// no seal makes none, and the dev seal is not opened.
+///
+/// # Errors
+///
+/// The conf does not merge, its seal settings do not parse, or an existing `seal.json` cannot be read.
+pub fn offline_keeper(
+    runtime_dir: &Path,
+    framework_dir: &Path,
+) -> Result<(Arc<Keeper>, crate::context::GateConf), Error> {
+    let gate = crate::context::gate_conf(framework_dir, runtime_dir)?;
+    let keeper = keeper_for(runtime_dir, SealConf::from_gate(&gate.conf, &gate.overrides)?)?;
+    Ok((keeper, gate))
+}
+
 /// The keeper of `runtime_dir`, when a gate has made one in this process.
 #[must_use]
 pub fn keeper_of(runtime_dir: &Path) -> Option<Arc<Keeper>> {
@@ -591,11 +610,13 @@ pub fn keeper_of(runtime_dir: &Path) -> Option<Arc<Keeper>> {
     })
 }
 
-/// What the factory's gate is given: the runtime directory, the merged conf, and the environment names applied over it.
+/// What the factory's gate is given: the runtime directory, the merged conf, the environment names applied over it, and
+/// the conf files merged (in merge order, for [`report`]).
 pub struct GateRequest<'a> {
     pub runtime_dir: &'a Path,
     pub conf: &'a MNode,
     pub overrides: &'a [Override],
+    pub conf_files: &'a [crate::context::ConfFile],
 }
 
 impl GateRequest<'_> {
@@ -656,10 +677,17 @@ impl Drop for SealWatch {
 /// The error of the dev seal on a production instance (§3.8).
 fn dev_refused() -> Error {
     Error::new(
-        "the dev seal is refused on a production instance (plans/Sealed-Secrets.md §3.8): instance@purpose is \
-         production; seal it with another method (moqui operator rekey, with the recovery shares) or set the purpose",
+        "the dev seal is refused on a production instance (plans/archive/Sealed-Secrets.md §3.8): instance@purpose is \
+         production, and this runtime's seal.json is the dev seal, whose file holds its root key. Make its production \
+         seal (a new root key, and recovery shares printed once) with `moqui operator rekey --method passphrase` in the \
+         runtime directory, with or without a server running; at a terminal, `moqui load` and `moqui` offer to make it. \
+         Or set instance@purpose when this is not a production instance",
     )
 }
+
+/// Why a production server's start waits with the dev seal: [`dev_refused`], and the way off it.
+const DEV_ON_PRODUCTION: &str = "a dev seal on a production instance: `moqui operator rekey --method passphrase` (or \
+                                 another method) makes its production seal";
 
 impl Keeper {
     /// A keeper of the seal at `path`, loaded when the file is there.
@@ -839,19 +867,27 @@ impl Keeper {
         if !conf.method.is_empty() && conf.method != kind.name() {
             tracing::warn!(
                 "seal@method names {}, but this runtime's seal.json records {}: the recorded method is used, and only \
-                 `moqui operator rekey` changes it (plans/Sealed-Secrets.md §3.3)",
+                 `moqui operator rekey` changes it (plans/archive/Sealed-Secrets.md §3.3)",
                 conf.method,
                 kind.name()
             );
         }
         if kind == MethodKind::Dev && conf.production() {
-            return Err(dev_refused());
+            // the dev seal's file holds its root key: a production server opens nothing with it, and waits for the
+            // rekey off it (rotate::RekeyAuth::Dev)
+            return match mode {
+                Mode::Operator => {
+                    inner.reason = DEV_ON_PRODUCTION.to_string();
+                    Ok(Start::Waiting(DEV_ON_PRODUCTION.to_string()))
+                }
+                Mode::Unattended | Mode::NoSocket => Err(dev_refused()),
+            };
         }
         if let Some(recorded) = inner.file.as_ref().map(SealFile::zone) {
             if recorded != conf.zone {
                 tracing::warn!(
                     "seal@zone names {}, but this runtime's seal.json records {}: the recorded zone is used; a node \
-                     moves to another zone only with a new seal (plans/Sealed-Secrets.md §1)",
+                     moves to another zone only with a new seal (plans/archive/Sealed-Secrets.md §1)",
                     conf.zone.name(),
                     recorded.name()
                 );
@@ -878,6 +914,7 @@ impl Keeper {
         match self.unwrap_automatic(&inner, kind, &conf) {
             Ok(root) => {
                 self.opened(&mut inner, root);
+                self.add_mac(&mut inner);
                 tracing::info!("Unsealed by the {} method", kind.name());
                 Ok(Start::Unsealed)
             }
@@ -998,12 +1035,35 @@ impl Keeper {
         if inner.file.is_none() {
             inner.file = file::load(&self.path)?;
         }
-        if inner.file.is_some() {
-            return Err(Error::new(
-                "this runtime has a seal already: `moqui operator rekey` changes its method",
-            ));
+        match inner.file.as_ref().map(SealFile::method_kind) {
+            None => self.init_locked(&mut inner, &conf, request.method, request.passphrase),
+            // the dev seal holds no secret of its own: making a seal over it is the rekey off it, which keeps its
+            // bootstrap secrets and data keys and makes the recovery shares (plans/archive/Sealed-Secrets.md §3.8)
+            Some(kind) if kind == MethodKind::Dev.name() && request.method != MethodKind::Dev => {
+                drop(inner);
+                tracing::info!(
+                    "init over the dev seal of {}: rekeyed off it to the {} method",
+                    self.path.display(),
+                    request.method.name()
+                );
+                self.rekey(Rekey {
+                    auth: RekeyAuth::Dev,
+                    method: request.method,
+                    passphrase: request.passphrase,
+                })
+            }
+            Some(kind) => Err(Error::new(format!(
+                "this runtime has a seal already ({}, method {kind}): `moqui operator rekey --method M` changes its \
+                 method",
+                self.path.display()
+            ))),
         }
-        self.init_locked(&mut inner, &conf, request.method, request.passphrase)
+    }
+
+    /// Whether `moqui operator seal` closed this seal: a start waits for `unseal` whatever the method.
+    #[must_use]
+    pub fn operator_sealed(&self) -> bool {
+        self.inner().operator_sealed
     }
 
     fn init_locked(
@@ -1027,7 +1087,7 @@ impl Keeper {
             Some(recovery)
         };
         let held = file::lock(&self.path)?;
-        let seal = SealFile {
+        let mut seal = SealFile {
             format: file::FORMAT.to_string(),
             version: file::VERSION,
             created: jiff::Timestamp::now().to_string(),
@@ -1048,8 +1108,10 @@ impl Keeper {
             v2_only: std::collections::BTreeSet::new(),
             // fixed here: an outer node never takes another zone's seal (S6)
             zone: Some(conf.zone.name().to_string()),
+            // set as it is written
+            mac: None,
         };
-        if !file::stage(&self.path, &seal)?.commit_new(&held)? {
+        if !file::stage(&self.path, &mut seal, &root)?.commit_new(&held)? {
             // another process made this runtime's seal first: use that one
             inner.file = file::load(&self.path)?;
             let other = inner
@@ -1122,7 +1184,7 @@ impl Keeper {
             .as_ref()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
         let root = methods::automatic(kind)?.unwrap(&file.method, conf)?;
-        check_root(file, &root)?;
+        check_root(file, &root, OpenedBy::Method)?;
         Ok(root)
     }
 
@@ -1144,6 +1206,47 @@ impl Keeper {
         self.unsealed.store(true, Ordering::SeqCst);
         self.changed.notify_all();
         crate::security_events::note(crate::security_events::UNSEAL, "the root key is open");
+    }
+
+    /// Write `seal` over this runtime's file, with its MAC under the open root key (`file::stage`); the caller holds the
+    /// file's lock.
+    ///
+    /// # Errors
+    ///
+    /// Sealed, or the file cannot be written.
+    fn write(&self, inner: &Inner, seal: &mut SealFile) -> Result<(), Error> {
+        let root = inner
+            .root
+            .as_ref()
+            .ok_or_else(|| Error::new("sealed: seal.json is written only while unsealed"))?;
+        file::stage(&self.path, seal, root)?.commit()
+    }
+
+    /// Write the open seal's file with its MAC when it has none: a seal written before it, opened as [`check_root`]
+    /// lets one be (the dev seal, or by its recovery shares). A failure is logged; the next unseal tries again.
+    fn add_mac(&self, inner: &mut Inner) {
+        let (Some(root), Some(seal)) = (inner.root.as_ref(), inner.file.as_ref()) else {
+            return;
+        };
+        if seal.mac.is_some() {
+            return;
+        }
+        let mut seal = seal.clone();
+        let written = file::lock(&self.path).and_then(|_held| file::stage(&self.path, &mut seal, root)?.commit());
+        match written {
+            Ok(()) => {
+                if seal.method_kind() == MethodKind::Dev.name() {
+                    tracing::info!("Wrote the MAC of the dev seal's file, written before it");
+                } else {
+                    tracing::warn!(
+                        "Alert: this seal's file had no MAC (written before it) and was opened by its recovery shares: \
+                         it has one now"
+                    );
+                }
+                inner.file = Some(seal);
+            }
+            Err(err) => tracing::error!("Could not write the MAC of {}: {err}", self.path.display()),
+        }
     }
 
     /// One unseal step: an automatic method's unseal, a passphrase, or a share.
@@ -1193,7 +1296,7 @@ impl Keeper {
                     .as_ref()
                     .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
                 match methods::passphrase::unwrap(&file.method, &passphrase, &conf)? {
-                    Some(root) => check_root(file, &root).map(|()| Some(root)),
+                    Some(root) => check_root(file, &root, OpenedBy::Method).map(|()| Some(root)),
                     None => Err(self.wrong_entry(&mut inner, &conf, "passphrase")),
                 }
             }
@@ -1213,6 +1316,7 @@ impl Keeper {
         match opened {
             Ok(Some(root)) => {
                 self.opened(&mut inner, root);
+                self.add_mac(&mut inner);
                 tracing::info!("Unsealed by an operator ({})", kind.name());
             }
             Ok(None) => {}
@@ -1292,7 +1396,12 @@ impl Keeper {
         } else {
             methods::shamir::unwrap(&file.method, &shares)?
         };
-        check_root(&file, &root)?;
+        let by = if kind == "recovery" {
+            OpenedBy::Recovery
+        } else {
+            OpenedBy::Method
+        };
+        check_root(&file, &root, by)?;
         Ok(Some(root))
     }
 
@@ -1442,7 +1551,7 @@ impl Keeper {
         }
         seal.recovery = Some(prepared.recovery);
         seal.generation += 1;
-        file::stage(&self.path, &seal)?.commit()?;
+        self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
         tracing::warn!("Kept a new set of recovery shares: the old ones no longer open this seal");
         Ok(())
@@ -1503,13 +1612,37 @@ fn marker_of(path: &Path) -> PathBuf {
     path.with_file_name("sealed-by-operator")
 }
 
-/// Check that `root` is the root key `file` names.
-fn check_root(file: &SealFile, root: &RootKey) -> Result<(), Error> {
+/// How a root key was unwrapped, for [`check_root`]: by the seal's method, or by its recovery shares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenedBy {
+    Method,
+    Recovery,
+}
+
+/// Check that `root` is the root key `file` names, and that the file is as a keeper holding that key wrote it: its MAC
+/// ([`SealFile::mac_for`]) matches. A file with no MAC, written before it, passes only as the dev seal (whose file holds
+/// its root key anyway) or opened by its recovery shares; [`Keeper::add_mac`] then writes it.
+fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error> {
     use subtle::ConstantTimeEq as _;
-    if bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
-        Ok(())
-    } else {
-        Err(Error::new("the unwrapped key is not this seal's root key"))
+    if !bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
+        return Err(Error::new("the unwrapped key is not this seal's root key"));
+    }
+    match &file.mac {
+        Some(mac) if file.mac_matches(mac, root)? => Ok(()),
+        Some(_) => {
+            tracing::error!(
+                "Alert: seal.json does not match its MAC: it was changed by something other than the keeper"
+            );
+            Err(Error::new(
+                "seal.json was changed outside the keeper (its MAC does not match): put back the file the server \
+                 wrote, or restore the recovery bundle",
+            ))
+        }
+        None if by == OpenedBy::Recovery || file.method_kind() == MethodKind::Dev.name() => Ok(()),
+        None => Err(Error::new(
+            "seal.json has no MAC, written before it: open it once with its recovery shares (`moqui operator unseal \
+             --recovery`), which writes it",
+        )),
     }
 }
 

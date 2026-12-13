@@ -35,10 +35,10 @@ pub struct GateConf {
     /// `require-passed-run`: only attested commits are put in place.
     pub require_passed_run: bool,
     /// `attestation-secret`, its handle: the conf's, else the one `moqui operator secret put` keeps in the seal's store
-    /// (plans/Sealed-Secrets.md S4); empty takes no attested deploy.
+    /// (plans/archive/Sealed-Secrets.md S4); empty takes no attested deploy.
     pub(crate) secret: zeroize::Zeroizing<String>,
     /// `attestation-secret-previous`, by its handle as the secret is: still taken while the source changes to the new
-    /// secret (plans/Sealed-Secrets.md §3.11); empty takes only the secret.
+    /// secret (plans/archive/Sealed-Secrets.md §3.11); empty takes only the secret.
     pub(crate) previous_secret: zeroize::Zeroizing<String>,
     /// `max-age-seconds`, in milliseconds.
     pub max_age_millis: i64,

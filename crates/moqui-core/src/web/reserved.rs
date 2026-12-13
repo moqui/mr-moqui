@@ -110,6 +110,8 @@ pub const RESERVED: &[Reserved] = &[
     screen("ChatKeys"),
     screen("emailOAuth"),
     screen("sso"),
+    // the MCP server's OAuth: the consent page (a screen) and its registration and token routes
+    screen("oauth"),
     screen("rum"),
     screen("PublicShell"),
     screen("s"),
@@ -142,7 +144,16 @@ pub struct PartlyReserved {
 pub const PARTLY_RESERVED: &[PartlyReserved] = &[
     PartlyReserved {
         segment: ".well-known",
-        sub_paths: &["caldav", "carddav", "agent-card.json", "mcp.json", "ai-catalog.json", "moqui"],
+        sub_paths: &[
+            "caldav",
+            "carddav",
+            "agent-card.json",
+            "mcp.json",
+            "ai-catalog.json",
+            "oauth-protected-resource",
+            "oauth-authorization-server",
+            "moqui",
+        ],
     },
     PartlyReserved {
         segment: "ci",
@@ -219,7 +230,7 @@ pub fn reserved_paths_of(factory: &crate::context::ExecutionContextFactory) -> V
 
 /// The host routes a host whose root screen refuses the framework's routes (`framework-routes="refuse"`, a site of
 /// its own) still serves, each behind its own authentication and web protection: git over HTTP and Git LFS under
-/// `/git/`, and the CI runner REST under `/ci/runner/` (plans/Edge-Node2.md §4.2). Everything else of the host's is
+/// `/git/`, and the CI runner REST under `/ci/runner/` (plans/archive/Edge-Node2.md §4.2). Everything else of the host's is
 /// Not Found there.
 pub const SERVED_ON_REFUSING_HOSTS: [&str; 2] = ["/git/", "/ci/runner/"];
 

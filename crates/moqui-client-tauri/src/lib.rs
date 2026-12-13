@@ -26,17 +26,29 @@
 //!   [`sockets`]: the sockets of a page whose sockets are all the server's (the mobile app; the desktop app has its
 //!   own, with the node's in process).
 //! - [`packages`]: the offline map packages' commands (plans/archive/Maps-Offline.md §2.4); their files are the schemes'.
+//! - [`speech`]: dictation and reading aloud on the device (plans/archive/Machine-Learning.md §2.10, M9): the shell's
+//!   `speech_transcribe`, `speech_speak` (and `speech_speak_stream`, `speech_speak_stop`) and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
+//!   answering that the build has none without it.
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
+//! - [`mesh`]: the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): the shell's setting, link and status, and
+//!   what came by it for the pages; [`lan`]: the account's local addresses entered for a routed network (§4.8).
 //!
 //! The commands are `pub` at the crate root, where `tauri::command` puts the macros `generate_handler!` looks for, so an
 //! app lists them as `moqui_client_tauri::client_state`.
 
 pub mod commands;
+pub mod lan;
+pub mod mesh;
 pub mod outbox;
 pub mod packages;
 pub mod scheme;
 pub mod shell_load;
 pub mod sockets;
+#[cfg(feature = "speech")]
+pub mod speech;
+#[cfg(not(feature = "speech"))]
+#[path = "speech_off.rs"]
+pub mod speech;
 pub mod vault;
 
 use std::collections::HashMap;
@@ -53,6 +65,8 @@ pub use commands::{
     client_add_account, client_open_remote, client_remove_account, client_send_code, client_sign_in, client_sign_out,
     client_sso_cancel, client_sso_providers, client_sso_start, client_state, client_switch_account, client_take_open,
 };
+pub use lan::client_lan;
+pub use mesh::{client_mesh, outbox_mesh};
 pub use outbox::{
     draft_get, draft_list, draft_put, draft_remove, file_save, outbox_add, outbox_discard, outbox_kinds, outbox_list,
     outbox_retry, outbox_unsent,
@@ -61,6 +75,7 @@ pub use packages::{
     packages_addresses, packages_cancel, packages_delete, packages_download, packages_list, packages_status,
 };
 pub use sockets::{socket_close, socket_open, socket_send};
+pub use speech::{speech_models, speech_speak, speech_speak_stop, speech_speak_stream, speech_transcribe};
 pub use vault::{vault_call, vault_memory};
 
 /// The scheme of the shell, and its origin (`http://<scheme>.localhost` on CEF and on Android's WebView).
@@ -127,6 +142,20 @@ pub trait ShellHost: Send + Sync {
         false
     }
 
+    /// Ask the person, in the app's own native dialog, whether the vault's device memory may do `ask`: keep the open key
+    /// on this device for a time, or open it from there (plans/archive/Vault-Instances.md V5). Its words are the app's
+    /// own, never the page's, and it is the control: a server page's script can call `vault_memory` itself, so nothing
+    /// the page sends counts as the person's consent. Waits for the answer, on a thread that may block (never the main
+    /// thread), and at most about a minute, no answer being a no: a restore asks while it holds the account's memory
+    /// lock, which the account's sign-out waits for. `account`: the account it is for, as the dialog names it
+    /// ([`vault::account_text`], from the app's own record; empty when the app has none). The answer: yes, no, or busy
+    /// when an earlier dialog is still open and nothing was shown; a host that cannot ask answers no, and device memory
+    /// is refused there.
+    fn confirm_vault_memory(&self, ask: vault::MemoryAsk, account: &str) -> vault::MemoryAnswer {
+        let _ = (ask, account);
+        vault::MemoryAnswer::No
+    }
+
     /// An account signed in (a new key) and is the current one: the mobile app registers its push token with it.
     fn account_signed_in(&self, account: &str) {
         let _ = account;
@@ -149,6 +178,11 @@ pub trait ShellHost: Send + Sync {
     /// The current account is changing or signing out. The mobile app blocks the shared server-page origin
     /// until its storage has been cleared (SEC-CLI-81). Desktop windows have separate browser profiles.
     fn clear_page_storage(&self) {}
+
+    /// An account's data on this device is deleted (a shared device's sign-out, a sign-out that forgets, a removal):
+    /// the desktop clears its shell window's HTTP cache, where the server's answers the shell showed may be kept
+    /// (its app windows' caches are in the account's own browser profile, deleted at the next start).
+    fn clear_http_cache(&self) {}
 
     /// Start the download of `revision` of an account's offline map package, queued already
     /// (plans/archive/Maps-Offline.md §2.4): by default a task of the host, a thread ([`packages::run_task`], the desktop's);
@@ -219,14 +253,19 @@ pub struct ClientState {
     /// An SSO sign-in waiting for the browser to come back, with the device mode chosen for it.
     pub sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
     /// A comms screen to show in the shell (a link of the OS or a notification), until the shell of a signed-in account
-    /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after.
+    /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after. A sign-in keeps
+    /// it only for the account that was current when it came, signed out: another account's sign-in drops it.
     pub open_pending: Mutex<Option<String>>,
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.
     pub load_token: Mutex<Option<String>>,
-    /// Which pages (by webview label) may call the vault: those whose top-level document is a vault screen's and that
-    /// loaded no other screen or frame since ([`vault::note_request`]).
-    pub vault_pages: Mutex<HashMap<String, bool>>,
+    /// Which pages (by webview label) may call the vault, each with its top-level document's path: those whose document
+    /// is a vault screen's and that loaded no other screen or frame since but that document's own ([`vault::note_request`]);
+    /// `None` for a page that may not.
+    pub vault_pages: Mutex<HashMap<String, Option<String>>>,
+    /// The app's dialog of the vault's device memory ([`ShellHost::confirm_vault_memory`]): one at a time, and none
+    /// for a while after the person declines.
+    pub vault_asking: Arc<vault::MemoryAsking>,
 }
 
 impl ClientState {
@@ -248,6 +287,7 @@ impl ClientState {
             open_pending: Mutex::new(None),
             load_token: Mutex::new(None),
             vault_pages: Mutex::new(HashMap::new()),
+            vault_asking: Arc::new(vault::MemoryAsking::default()),
         }
     }
 

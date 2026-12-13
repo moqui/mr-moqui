@@ -16,8 +16,9 @@
 //!
 //! The Java class loads a PKCS#8 key from a classpath resource, signs with `SHA1withRSA`, and returns the
 //! signature as Base64. QZ Tray asks the server to sign each print job string with it (`qzSign` transition in
-//! `apps.xml`, `WebFacadeImpl.sendQzSignedResponse`). This port keeps that output byte for byte and also reads a
-//! PKCS#1 `RSA PRIVATE KEY` PEM.
+//! `apps.xml`, `WebFacadeImpl.sendQzSignedResponse`). This port keeps that output byte for byte under the same
+//! signature name and also reads a PKCS#1 `RSA PRIVATE KEY` PEM. The server signs for QZ Tray with `SHA512withRSA`
+//! instead (`moqui-core` `web/mod.rs` `qz_signer`), which the page tells QZ Tray to check.
 //!
 //! RSA PKCS#1 v1.5 signing is deterministic, so a signature made here equals the Java one for the same key and
 //! data. The `rsa` crate's private-key operations are constant time since 0.10.0 (on `crypto-bigint`), which fixes
@@ -141,11 +142,12 @@ impl SimpleSigner {
         signer
     }
 
-    /// A signer for the PEM file at `path`. A file that cannot be read is kept as a load failure.
-    pub fn from_file(path: &Path) -> Self {
+    /// A signer for the PEM file at `path` with a signature name, `None` for the Java default, as
+    /// [`Self::from_pem_with`]. A file that cannot be read is kept as a load failure.
+    pub fn from_file(path: &Path, signature_type: Option<&str>) -> Self {
         let label = path.display().to_string();
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_pem(&label, &text),
+            Ok(text) => Self::from_pem_with(&label, &text, None, signature_type),
             Err(err) => Self {
                 key_resource: label,
                 hash: Hash::Sha1,
@@ -294,6 +296,31 @@ mod tests {
         assert_eq!(signer.sign(MSG2).unwrap(), SHA256_MSG2);
     }
 
+    /// What QZ Tray is signed with (`web/mod.rs` `qz_signer`). The vectors are
+    /// `openssl dgst -sha512 -sign key.pem | base64` on PKCS8.
+    #[test]
+    fn sha512_with_rsa_matches_openssl() {
+        const SHA512_MSG1: &str = concat!(
+            "Hni8ZGU6eFqW2snXQBZ6w8oUCzFZBd9FSoJ94kEv38xBn8eA/7pgLswVHh+I+wLd",
+            "a+Kl2vTQwQLklFzcuASJHPft+j4BZIoIcSNNM5SoxdKgSEcOrn70N+ThuvOypfXW",
+            "YU02qxCVYtFYR3s9iDh6UofAXZPW5jrgvqefu1kF5320nQzAduAQcNNYLyxQjL0c",
+            "uIlDbYkw3ojbzQP06yZzKD4Yyf9EuYcV0dr8TnLSQoHdzjCtn/1Q11Jeo04pvbHl",
+            "Fifdjkp7aherMYV41wOlXyHNzgmcMuBvk3eX3Bnn8jCGygejixh6Fc5wnRtwXN5x",
+            "RqYhP0dNbfobCZL8M1EDZw=="
+        );
+        const SHA512_MSG2: &str = concat!(
+            "o2jvS8h9fZ2uuwqLdlTfwLvuc+0Rk1OcPgKqy5b0myz8wOhn5/Zk7I3KMhigzBxA",
+            "3UTvcFCkUWMNzmWmP3OUtFSOQGZWnbIwAoyLyORBW2XxvLTVo6L/4nLTf5s4FySC",
+            "CM8xrTBXEP74OFGL/LIkBKprgoXWDxUJpTmC3Wbxz37KqRrVPaE/pEwDDps3gUL0",
+            "FFnR6F5FZl7cUpQtJBen4mkoPcRLtFwiwKPayF5QvCd6f7BtPJ+xg0JwlIIV8xTZ",
+            "0cfb34xqHPJI4BI0UTgilukxoppcA1tF3ez7XdR8AZzECNAhrqnuRp7AFXlBvqII",
+            "cTwD0d6GbDYdM5bhOy1HvA=="
+        );
+        let signer = SimpleSigner::from_pem_with("test", PKCS8, None, Some("SHA512withRSA"));
+        assert_eq!(signer.sign(MSG1).unwrap(), SHA512_MSG1);
+        assert_eq!(signer.sign(MSG2).unwrap(), SHA512_MSG2);
+    }
+
     #[test]
     fn crlf_and_indented_pem_still_reads() {
         let crlf = PKCS8.replace('\n', "\r\n");
@@ -327,7 +354,7 @@ mod tests {
         assert!(SimpleSigner::from_pem_with("t", PKCS8, None, Some("MD5withRSA"))
             .sign("x")
             .is_err());
-        assert!(SimpleSigner::from_file(Path::new("/nonexistent/qz.pem"))
+        assert!(SimpleSigner::from_file(Path::new("/nonexistent/qz.pem"), None)
             .sign("x")
             .is_err());
     }

@@ -12,19 +12,19 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Artifacts (plans/archive/design-dev-aide.md 7): Search, an artifact's references as lists (Refs, the browser's List view), and
-    the site's Customizations, all from the framework's artifact index, plain forms and lists so the terminal reaches
-    them; the Browser, the canvas of the same references (a qvue page, P9, with BrowseTui its terminal twin); and Docs and Export docs, the Markdown docs
-    of the artifacts (plans/archive/Autodoc.md). -->
+<!-- Artifacts (plans/archive/design-dev-aide.md 7): Search and an artifact's references as lists (Refs, the browser's List
+    view), from the framework's artifact index, plain forms and lists so the terminal reaches them; the Browser, the canvas
+    of the same references (a qvue page, P9, with BrowseTui its terminal twin); and Docs and Export docs, the Markdown
+    docs of the artifacts (plans/archive/Autodoc.md). The site's customizations are Implementation's (plans/Dev-HEMP.md
+    4). -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Artifacts" default-menu-index="4" menu-image="sym_o_brick" menu-image-type="icon">
+        default-menu-title="Artifacts" default-menu-index="11" menu-image="sym_o_brick" menu-image-type="icon">
     <subscreens default-item="Search">
         <subscreens-item name="Search" menu-title="Search" menu-index="1" location="component://dev-aide/screen/DevAide/Artifacts/Search.xml"/>
         <subscreens-item name="Refs" menu-title="References" menu-index="2" location="component://dev-aide/screen/DevAide/Artifacts/Refs.xml"/>
-        <subscreens-item name="Customizations" menu-title="Customizations" menu-index="3" location="component://dev-aide/screen/DevAide/Artifacts/Customizations.xml"/>
-        <subscreens-item name="Browse" menu-title="Browser" menu-index="4" location="component://dev-aide/screen/DevAide/Artifacts/Browse.xml"/>
-        <subscreens-item name="Doc" menu-title="Docs" menu-index="5" location="component://dev-aide/screen/DevAide/Artifacts/Doc.xml"/>
-        <subscreens-item name="DocExport" menu-title="Export docs" menu-index="6" location="component://dev-aide/screen/DevAide/Artifacts/DocExport.xml"/>
+        <subscreens-item name="Browse" menu-title="Browser" menu-index="3" location="component://dev-aide/screen/DevAide/Artifacts/Browse.xml"/>
+        <subscreens-item name="Doc" menu-title="Docs" menu-index="4" location="component://dev-aide/screen/DevAide/Artifacts/Doc.xml"/>
+        <subscreens-item name="DocExport" menu-title="Export docs" menu-index="5" location="component://dev-aide/screen/DevAide/Artifacts/DocExport.xml"/>
     </subscreens>
     <widgets>
         <subscreens-panel id="dev-aide-artifacts" type="tab"/>

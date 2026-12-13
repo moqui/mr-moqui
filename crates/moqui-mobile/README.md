@@ -17,7 +17,13 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   call, a str0m leg the page signals for (`screen.rs` and the Kotlin `ScreenShare`, `ScreenRules`;
   [Mobile-Client](../../docs/ui/Mobile-Client.md#sharing-the-screen-in-a-call)), and a live location share sent from
   the phone, also in the background, by a foreground service of type location (`location.rs` and the Kotlin
-  `LocationShare`, `LocationRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#live-location)).
+  `LocationShare`, `LocationRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#live-location)), and the account's
+  own mesh radio over USB (usb-serial-for-android) and Bluetooth LE, its device I/O in Kotlin and its codec in Rust
+  (`radio.rs` and the Kotlin `MeshRadio`, `MeshRules`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-mesh-radio)),
+  and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
+  the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)), and
+  dictation and reading aloud on the phone in a build with the `speech` feature (`speech.rs`; [Speech on this
+  device](#speech-on-this-device)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
@@ -97,22 +103,87 @@ Do not change the Tauri `identifier`: the Kotlin package and the Rust glue use `
 
 ### Links to the app
 
-A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`) takes web links to those hosts:
+A build with `MOQUI_ANDROID_LINK_HOSTS` (for example `example.com,www.example.com`), `MOQUI_ANDROID_LINK_SCHEMES`
+(for example `myapp`), or both, takes links to those hosts and with those schemes:
 
-- Android offers the app for an http or https link to one of them ("Open with"), and as a share target for text.
-- A shared text's first link to one of the hosts opens; text without one opens only the app.
+- Android offers the app for an http or https link to one of the hosts, and for a link with one of the schemes ("Open
+  with").
+- A shared text's first such link opens as that link; any other shared text goes to the shell's Share to
+  ([Share and autofill](#share-and-autofill)).
 - The link goes to the server page, not to the browser. The page takes it with `moquiDesktop.links.on(fn)`: `fn`
   gets each link's URL, also the links that came before the page loaded (at most 4 are kept).
-- The page opens the link itself. The app checks only the scheme (http or https), the host (exactly one of the list),
-  the port and that the link has no user or password.
+- The page opens the link itself. For a web link the app checks only the scheme (http or https), the host (exactly
+  one of the list), the port and that the link has no user or password; for a custom scheme, that it is one of the
+  list. Any app can claim a custom scheme, so the page treats the link as untrusted input.
+- `moquiDesktop.openExternal(url)` never opens a link back in the app: when the app takes the URL, the user's
+  default handler opens it if that is another app, or else a chooser without the app.
+- Either variable checks its names at build time: a scheme is 2 to 32 letters, digits, `+`, `.` or `-`, starts with a
+  letter, and is not http, https, file, content, javascript, data, intent, about, blob or `org.moqui.mobile`.
 
-Without the variable, the app has no such filter and takes no web link.
+Without these variables, the app has no such filter and takes no web or custom-scheme link.
+
+### Share and autofill
+
+[Autofill-Tools §3.12](../../plans/archive/Autofill-Tools.md#312-android) (AT7). The Kotlin of both compiles and its rules
+have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (Testing-Needed). Details:
+[Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill).
+
+- **Share target:** every build takes text, images and files any app shares (`SEND`, `SEND_MULTIPLE`). Files are copied
+  to the cache by `SharedFiles`, from another app's `content:` address only, at most 10 of 20 MB each. They are kept
+  (`src/share.rs`), and the shell's Share to offers today's note in Knowledge, a task, a chat room (Chat's draft) and a
+  mail for text. For files it offers Files (`capture#File`, in Shared) and, for images that fit, today's note. The app
+  sends the files itself (`share_send`) and deletes its copies.
+- **Autofill service** (Android 11 and later, where the vault's device memory key opens): `MoquiAutofillService`
+  answers the OS one entry, "Sign in with MR Moqui", whose `AutofillActivity` opens the vault from device memory (a
+  biometric or the lock screen), lists what the rules allow (`src/autofill.rs` over `moqui_vault::fill::app`: an app by
+  its package and signing certificate, a site only from a known browser) and fills the pick. An app with no sign-in
+  can be added to one. An item's code goes to the clipboard marked sensitive. The OS's offer to save a sign-in opens
+  the same activity to save it as a new item or a matching item's new password.
+- **Credential Manager provider** (Android 14 and later): `MoquiCredentialProviderService` offers the vault's
+  passwords and passkeys in the OS's sign-in sheet, and saves new ones into an open vault; `CredentialActivity` unlocks
+  and answers (`src/passkey.rs`: a browser's origin only from a known browser, an app's passkey only for a site an item
+  names it for). Turn it on in Settings › Passwords, passkeys & accounts, and in Chrome with "Autofill using another
+  service" ([Mobile-Client](../../docs/ui/Mobile-Client.md#share-and-autofill)).
+- **Calls:** the call's notification has Mute or Unmute by the page's microphone (`call_status`); none with
+  push-to-talk, whose Hold to talk is on the call's screen.
 - The start screen is the whole app: the shell shows no account menu. The server's page must offer sign-out.
+
+## The phone APK
+
+A second build, a direct download and not on Google Play: the default APK plus the phone's SIM texts as Android's
+default SMS app and the app as its default phone app ([Comms-Messaging2 §2, §3](../../plans/archive/Comms-Messaging2.md)).
+Their Android parts are the libraries of two plugin crates, [tauri-plugin-sim-sms](../tauri-plugin-sim-sms/README.md)
+and [tauri-plugin-sim-dialer](../tauri-plugin-sim-dialer/README.md), members of this workspace and optional
+dependencies behind the features `sim-sms`, `sim-dialer` and `phone` (both). A build without them merges none of their
+libraries, so the default APK asks for no SMS, call log, call or phone-state permission (`android_settings` checks it).
+The shell's `sim_*` commands are in every build and answer `{unavailable: true}` without their part.
+
+```sh
+./moq android build --phone                   # org.moqui.phone, "MR Moqui Phone"
+./moq android build --release --phone         # a release makes both: build --release, then this
+```
+
+It uses the "Another app" variables (`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_LABEL`, defaulting to the phone APK's),
+so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
+`org.moqui.mobile`) it looks for. Native push needs a client for `org.moqui.phone` in `google-services.json` too.
+
+## Speech on this device
+
+Dictation and reading aloud on the phone by the built-in engine (moqui-ml, with its script engine), on the CPU while
+the app is in front: the `speech` feature, **on by default** (about 20 MB in the APK;
+[Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10, D40). How it works is
+[Mobile-Client](../../docs/ui/Mobile-Client.md#speech-on-this-device), with what it adds to the APK.
+
+```sh
+./moq android build --no-speech               # without it (dev --no-speech likewise; --release too)
+```
 
 ## Test
 
 ```sh
-./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test)
+./moq test-clients mobile     # the host logic, on the desktop (cd crates/moqui-mobile && cargo test), then the
+                              # phone APK's with its plugin crates and speech on the device (cargo test --workspace
+                              # --features moqui-mobile/phone,moqui-mobile/speech)
 scripts/check-android.sh      # clippy for aarch64-linux-android and x86_64-linux-android
 scripts/android-smoke.sh      # on the emulator, when asked: the shell's ready line, a forged notification tap
                               # refused, the frame check, a relaunch
@@ -121,6 +192,8 @@ scripts/android-maps-offline.sh   # acceptance MapsOfflinePackage, when asked: a
                                   # and searched offline, a place saved offline and sent when the network is back
 scripts/android-location-share.sh # acceptance LocationShareWalk's phone half, when asked: a live location share
                                   # confirmed in the app's dialog, sent in the background, stopped by its notification
+scripts/android-autofill.sh       # when asked: the autofill in Chrome, a save, Share to (a note, Files), the
+                                  # Credential Manager provider (a password, a passkey on http://localhost)
 ```
 
 The Kotlin has JVM tests (`./gradlew :app:testUniversalDebugUnitTest` in `gen/android`) and instrumented tests on

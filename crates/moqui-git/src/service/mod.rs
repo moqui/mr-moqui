@@ -60,7 +60,6 @@ mod wiki_tests;
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     rust_service!(map, fetch_repository)?;
     rust_service!(map, fetch_all_repositories)?;
-    rust_service!(map, push_mirror)?;
     rust_service!(map, init_repository)?;
     rust_service!(map, export_repository)?;
     rust_service!(map, import_repository)?;
@@ -94,6 +93,15 @@ pub(super) fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<St
 pub(super) fn add_error(text: impl Into<String>) {
     let text = text.into();
     ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
+}
+
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a git failure) unless its kind
+/// is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these services decide
+/// themselves stays [`add_error`].
+pub(super) fn add_caught(text: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let text = text.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    ExecutionContext::with_current(|ec| ec.message().add_failure(text, kind));
 }
 
 /// The code of a refusal an application must tell from the others: an error's text starts with it and `: `
@@ -195,26 +203,7 @@ fn fetch_repository(
     match provider.fetch(&id) {
         Ok(head) => Ok(out([("headCommitId", head.map_or(Value::Null, Value::string))])),
         Err(err) => {
-            add_error(err.message());
-            Ok(BTreeMap::new())
-        }
-    }
-}
-
-/// `push#GitMirror`: push a repository to its push mirror. Out: `pushResult`, empty when it has none. Needs the
-/// delete right on the repository, as its `GitRepositoryMirror` rows do, or authorization disabled (the rule's async
-/// call).
-fn push_mirror(
-    parameters: &BTreeMap<String, Value>,
-    _facade: &EntityFacade,
-) -> Result<BTreeMap<String, Value>, LibError> {
-    let Some((provider, id)) = hosting::allowed(parameters, "delete") else {
-        return Ok(BTreeMap::new());
-    };
-    match provider.push_mirror(&id) {
-        Ok(done) => Ok(out([("pushResult", done.map_or(Value::Null, Value::string))])),
-        Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -241,7 +230,7 @@ fn fetch_all_repositories(
             ),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -260,20 +249,20 @@ fn init_repository(
     let content = flag(parameters, "contentRepository");
     if content {
         if let Err(err) = moqui_core::user::authorize_own(GIT_ARTIFACT_TYPE, &id, "update") {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return Ok(BTreeMap::new());
         }
     }
     match provider.init(&id) {
         Ok(done) => add_message(done),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return Ok(BTreeMap::new());
         }
     }
     if content {
         if let Err(err) = provider.setup_lfs(&id, &crate::attributes::DEFAULT_LFS_PATTERNS) {
-            add_error(err.message());
+            add_caught(err.message(), &err);
         }
     }
     Ok(BTreeMap::new())
@@ -289,7 +278,7 @@ fn setup_lfs(
         return Ok(BTreeMap::new());
     };
     if let Err(err) = moqui_core::user::authorize_own(GIT_ARTIFACT_TYPE, &id, "update") {
-        add_error(err.message());
+        add_caught(err.message(), &err);
         return Ok(BTreeMap::new());
     }
     let given: Vec<String> = match parameters.get("patterns") {
@@ -316,7 +305,7 @@ fn setup_lfs(
             made.map_or(Value::Null, |id| Value::string(id.to_string())),
         )])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -373,7 +362,7 @@ fn export_repository(
             ]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -403,7 +392,7 @@ fn import_repository(
             ]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -474,7 +463,7 @@ pub(super) fn viewable(parameters: &BTreeMap<String, Value>) -> Option<(GitProvi
     match moqui_core::user::authorize_own(GIT_ARTIFACT_TYPE, &id, "view") {
         Ok(()) => Some((provider, id)),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             None
         }
     }
@@ -585,7 +574,7 @@ fn get_refs(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Res
             ),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -616,7 +605,7 @@ fn get_log(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Resu
             ("hasMore", Value::Bool(page.more)),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -673,7 +662,7 @@ fn get_commit(
         }
         Ok(None) => Ok(BTreeMap::new()),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -732,7 +721,7 @@ fn get_commit_diff(
         )])),
         Ok(None) => Ok(BTreeMap::new()),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -768,7 +757,7 @@ fn get_blob(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Res
         }
         Ok(None) => Ok(BTreeMap::new()),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -894,7 +883,7 @@ fn process_update(
     match provider.process_update(&update_id) {
         Ok(status) => Ok(out([("ecaStatus", Value::string(status))])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -914,7 +903,7 @@ fn process_pending_updates(
             ("failedCount", count(failed)),
         ])),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -959,7 +948,7 @@ fn gc_repositories(
                     }
                     Err(err) => {
                         // recorded on the repository and logged; the others still ran
-                        add_error(format!("git gc of {repository_id}: {}", err.message()));
+                        add_caught(format!("git gc of {repository_id}: {}", err.message()), &err);
                         entries.push(("error", Value::string(err.message())));
                     }
                 }
@@ -968,7 +957,7 @@ fn gc_repositories(
             Ok(out([("results", Value::List(results))]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }
@@ -1012,7 +1001,7 @@ fn fsck_repository(
             ]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             Ok(BTreeMap::new())
         }
     }

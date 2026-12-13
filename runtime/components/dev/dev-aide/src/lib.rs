@@ -20,6 +20,7 @@
 //! Every service checks the instance purpose (dev) and the user's tier ([`tier`]) first; paths are confined to the roots
 //! ([`confine`]); the git layer runs the developer's own git command ([`git`]); every write is audited ([`audit`]).
 
+mod activity;
 pub mod agent;
 mod artifacts;
 pub mod audit;
@@ -35,11 +36,13 @@ mod eca_specs;
 mod editor;
 mod entities;
 pub mod git;
+mod hemp;
 mod hosted;
 mod hosting;
 mod libraries;
 mod local_run;
 mod notify;
+mod overview;
 mod patch;
 mod rebuild;
 mod replace;
@@ -80,11 +83,13 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     types::register(registry)?;
     replace::register(registry)?;
     entities::register(registry)?;
+    hemp::register(registry)?;
     data_load::register(registry)?;
     screens::register(registry)?;
     services::register(registry)?;
     eca_specs::register(registry)?;
     vcs::register(registry)?;
+    activity::register(registry)?;
     repo::register(registry)?;
     repos::register(registry)?;
     hosted::register(registry)?;
@@ -92,5 +97,6 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     worktree::register(registry)?;
     local_run::register(registry)?;
     rebuild::register(registry)?;
+    overview::register(registry)?;
     tasks::register(registry)
 }

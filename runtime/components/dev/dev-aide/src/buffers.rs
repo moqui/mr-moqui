@@ -12,13 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The unsaved buffers of the visual views (plans/archive/design-dev-aide.md F14, D14): by user and buffer id, the texts of
-//! files at their locations, for two hours since their last put. A Design frame's canvas buffer
+//! The unsaved buffers of the visual views (plans/archive/design-dev-aide.md F14, D14): by user and buffer id, the
+//! texts of files at their locations, for two hours since their last put. A Design frame's canvas buffer
 //! (`put#CanvasBuffer`, `crate::screens`) holds the texts its frame renders; a guided editor's edit buffer (the
-//! terminal's guided editors, `Entities/EditTui`, `Services/EditTui` and `Screens/DesignTui`) holds the files its
-//! edits are staged in, each with the hash of the disk text it started from, until Save writes them in kind order
-//! (entities, services, ECA rules, screens, data, as the browser's Save all) or Discard drops them. The screen
-//! overlay's provider answers a `buffer:<id>` token from either kind, so a preview renders the staged text.
+//! terminal's guided editors, `TechnicalDesign/DataModel/EditTui`, `Implementation/Services/EditTui` and
+//! `Implementation/Screens/DesignTui`) holds the files its edits are staged in, each with the hash of the disk text
+//! it started from, until Save writes them in kind order (entities, services, ECA rules, screens, data, as the
+//! browser's Save all) or Discard drops them. The screen overlay's provider answers a `buffer:<id>` token from
+//! either kind, so a preview renders the staged text.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

@@ -89,18 +89,59 @@ fn the_wait_for_headers_is_bounded_and_the_kept_value_lives_on_the_reader_thread
             self.0.store(true, Ordering::SeqCst);
         }
     }
+    // an opener that waits up to `ms` for its answer and gives up once aborted, as an HTTP request closes its connection
+    fn honoring(ms: u64) -> Opener {
+        Box::new(move |abort: Abort| {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(ms) {
+                if abort.is_aborted() {
+                    return Err("aborted".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok((
+                200,
+                Vec::new(),
+                Box::new(std::io::Cursor::new(Vec::new())) as Box<dyn Read + Send>,
+            ))
+        })
+    }
+
+    // a cancel ends the wait, and the opener's abort gives the kept value (an endpoint's slot) back soon after
     let dropped = Arc::new(AtomicBool::new(false));
-    let slow: Opener = Box::new(|| {
-        std::thread::sleep(Duration::from_millis(400));
-        Ok((
-            200,
-            Vec::new(),
-            Box::new(std::io::Cursor::new(Vec::new())) as Box<dyn Read + Send>,
-        ))
-    });
+    let cancel = CancelToken::new();
+    let canceling = {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            cancel.cancel();
+        })
+    };
     let started = Instant::now();
     let ended = open(
-        slow,
+        honoring(10_000),
+        Flag(Arc::clone(&dropped)),
+        &limits(10_000, None),
+        &cancel,
+    );
+    canceling.join().unwrap();
+    assert!(matches!(ended, Opened::Ended(End::Canceled)));
+    let waited_for = Instant::now();
+    while !dropped.load(Ordering::SeqCst) && waited_for.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(dropped.load(Ordering::SeqCst), "the kept value outlived the cancel");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // the idle limit ends the wait for the headers and aborts the opener too
+    let dropped = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+    let ended = open(
+        honoring(10_000),
         Flag(Arc::clone(&dropped)),
         &limits(100, None),
         &CancelToken::new(),
@@ -111,14 +152,33 @@ fn the_wait_for_headers_is_bounded_and_the_kept_value_lives_on_the_reader_thread
         "{:?}",
         started.elapsed()
     );
-    // the reader thread still holds the kept value until its open returns
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(dropped.load(Ordering::SeqCst));
+
+    // an opener that does not honor the abort keeps the value on the reader thread until it returns
+    let dropped = Arc::new(AtomicBool::new(false));
+    let slow: Opener = Box::new(|_| {
+        std::thread::sleep(Duration::from_millis(400));
+        Ok((
+            200,
+            Vec::new(),
+            Box::new(std::io::Cursor::new(Vec::new())) as Box<dyn Read + Send>,
+        ))
+    });
+    let ended = open(
+        slow,
+        Flag(Arc::clone(&dropped)),
+        &limits(100, None),
+        &CancelToken::new(),
+    );
+    assert!(matches!(ended, Opened::Ended(End::Idle)));
     assert!(!dropped.load(Ordering::SeqCst));
     std::thread::sleep(Duration::from_millis(600));
     assert!(dropped.load(Ordering::SeqCst));
 
     let cancel = CancelToken::new();
     cancel.cancel();
-    let slow: Opener = Box::new(|| {
+    let slow: Opener = Box::new(|_| {
         std::thread::sleep(Duration::from_millis(300));
         Err("late".to_string())
     });
@@ -126,7 +186,7 @@ fn the_wait_for_headers_is_bounded_and_the_kept_value_lives_on_the_reader_thread
         open(slow, (), &limits(10_000, None), &cancel),
         Opened::Ended(End::Canceled)
     ));
-    let failing: Opener = Box::new(|| Err("connection refused".to_string()));
+    let failing: Opener = Box::new(|_| Err("connection refused".to_string()));
     assert!(
         matches!(open(failing, (), &limits(10_000, None), &CancelToken::new()), Opened::Failed(error) if error == "connection refused")
     );

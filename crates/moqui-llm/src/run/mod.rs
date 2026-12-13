@@ -36,6 +36,7 @@ pub mod observe;
 pub mod pool;
 pub mod state;
 pub mod step;
+pub(crate) mod workers;
 pub mod stream;
 
 #[cfg(test)]
@@ -317,6 +318,13 @@ pub(crate) fn quietly<T>(body: impl FnOnce() -> T) -> T {
 }
 
 /// `body` in a transaction of its own, or the one in place.
+/// Whether this is the first time this process refuses Vue SFC to `agent_id` (its error is logged once).
+fn first_refusal(agent_id: &str) -> bool {
+    static REFUSED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut guard = REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.get_or_insert_with(Default::default).insert(agent_id.to_string())
+}
+
 pub(crate) fn in_tx<T>(facade: &EntityFacade, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     facade
         .transactions_for(RUN)?
@@ -487,6 +495,9 @@ pub struct StartRequest {
     /// Files the user attached to the message (the drawer's `attachments`): each the data of a `file` part,
     /// `{attachmentId, ref, fileName, mediaType, size, location}`, checked by the caller as the user's.
     pub attachments: Vec<Json>,
+    /// The manager run of a worker's run (plans/archive/LLM-A2A-Assist2.md AS30): the new run and its conversation name it, the
+    /// run is narrowed as the manager is, and the agent need not serve the surface, which is the manager's.
+    pub parent_run_id: Option<String>,
 }
 
 /// What [`start_run`] did.
@@ -515,7 +526,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
     let engine = engine(factory);
     let llm = crate::facade(factory);
     if !llm.enabled() {
-        return Err(Error::new("the llm-facade is disabled"));
+        return Err(crate::refused(
+            moqui_core::context::ErrorKind::BadRequest,
+            "the llm-facade is disabled",
+        ));
     }
     let agent_id = if request.agent_id.is_empty() {
         "assist"
@@ -541,19 +555,33 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
     let started = quietly(|| -> Result<Started, Error> {
         let agent = AgentDef::load(&facade, agent_id)?
             .filter(|agent| !agent.disabled)
-            .ok_or_else(|| Error::new(format!("there is no agent {agent_id}")))?;
-        if !agent.serves(request.surface) {
-            return Err(Error::new(format!(
-                "agent {agent_id} does not serve the {} surface",
-                request.surface.as_str()
-            )));
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent {agent_id}"),
+                )
+            })?;
+        if request.parent_run_id.is_none() && !agent.serves(request.surface) {
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
+                format!(
+                    "agent {agent_id} does not serve the {} surface",
+                    request.surface.as_str()
+                ),
+            ));
         }
         if request.user_id.is_empty() {
-            return Err(Error::new("a run needs a user"));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::AuthenticationRequired,
+                "a run needs a user",
+            ));
         }
         // an external user (EXTERNAL_USER) runs no agent, whatever the caller checked
         if moqui_core::user::is_external_user(&request.user_id) {
-            return Err(Error::new("the agents are not available to this user"));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::Unauthorized,
+                "the agents are not available to this user",
+            ));
         }
         if let Some(existing) = existing_message(&facade, &request.user_id, request.client_message_id.as_deref())? {
             return Ok(existing);
@@ -607,10 +635,30 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 caps = caps.with([crate::tools::caps::UI_SCREEN_XML, crate::tools::caps::UI_QVUE_SCREEN]);
             }
         }
-        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default)
-        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect));
+        // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
+        // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
+        // row made it (AS27), with an error naming it once
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
+                        agent = agent.agent_id.as_str(),
+                        "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
+                        agent.agent_id,
+                        sources.join("; ")
+                    );
+                }
+                !sources.is_empty()
+            });
+        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
-        let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits);
+        // the user's Turns allowed on their own surfaces, the drawer and the terminal
+        let user_steps = caps
+            .interactive()
+            .then(|| crate::turns::user_turns(&request.user_id, &llm.conf().limits))
+            .flatten();
+        let limits = RunLimits::of(&agent, &llm.conf().limits, &request.limits, user_steps);
         let quota = crate::usage::check_quota(&facade, &llm.conf().limits, &request.user_id, "agent", now_millis())?;
         // an @name of a skill loads it after the message (plan 7.5)
         let mentions = request.text.contains('@').then(|| {
@@ -624,6 +672,22 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 },
             )
         });
+        // under the mark of a command over a mesh, the conversation's active run is marked before the message is
+        // queued to it, so no step of it reads the message unmarked (plans/archive/Chat-Mesh.md §4.6)
+        let mesh_mark = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten();
+        if let (Some(mark), Some(conversation_id)) = (&mesh_mark, &request.conversation_id) {
+            let active = quietly(|| {
+                facade
+                    .find(CONVERSATION)?
+                    .eq("conversationId", Value::string(conversation_id))
+                    .disable_authz()
+                    .one()
+            })?
+            .and_then(|row| text_of(&row, "activeRunId"));
+            if let Some(active) = active {
+                quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
+            }
+        }
         // one try, and one more when the active run the conversation names turns out to have ended
         for _ in 0..2 {
             let outcome = in_tx(&facade, || {
@@ -648,6 +712,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     conversation_id,
                     state,
                 } => {
+                    // the run the message went to keeps the mark before it is resumed
+                    if let Some(mark) = &mesh_mark {
+                        quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &run_id, mark))?;
+                    }
                     if state.is_paused() {
                         resume(factory, &facade, &run_id)?;
                     }
@@ -681,6 +749,13 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         }
         sink.signal(payload);
         quietly(|| sink.flush_logged());
+    }
+    // a run started, or a message queued to one, under the mark of a command over a mesh keeps the mark for its whole
+    // life, its resumes and its child runs included (plans/archive/Chat-Mesh.md §4.6); before it is handed to the pool
+    if let Some(mark) = ExecutionContext::with_current(ExecutionContext::mesh_origin).flatten() {
+        if !started.existing {
+            quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &started.run_id, &mark))?;
+        }
     }
     if !request.defer_submit {
         submit_started(factory, &started)?;
@@ -823,6 +898,18 @@ fn begin_run(
             row.set("surfaceEnumId", Value::string(request.surface.enum_id()));
             row.set("statusId", Value::string("AgcActive"));
             row.set("lastMessageSeq", Value::I64(0));
+            if let Some(parent) = &request.parent_run_id {
+                row.set("parentRunId", Value::string(parent));
+            }
+            // the Constitution's notes it carries: its agent's domains and its screen's (AS31)
+            let domains = crate::constitution::snapshot::conversation_domains(
+                facade,
+                &agent.constitution_domains,
+                request.screen_state.as_ref().map(|state| state.path.as_str()),
+            );
+            if !domains.is_empty() {
+                row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
             row.set("createdDate", stamp(now));
             if let Some(state) = &request.screen_state {
                 if let Ok(text) = serde_json::to_string(state) {
@@ -893,6 +980,17 @@ fn begin_run(
     }
     if let Some(client_request_id) = &request.client_request_id {
         run.set("clientRequestId", Value::string(client_request_id));
+    }
+    // a worker's run: its manager named, and narrowed as its manager is
+    if let Some(parent) = &request.parent_run_id {
+        run.set("parentRunId", Value::string(parent));
+        if let Some(manager) = facade.find(RUN)?.eq("runId", Value::string(parent)).disable_authz().one()? {
+            for field in ["narrowUserId", "narrowScope", "runAsUserId"] {
+                if let Some(value) = text_of(&manager, field) {
+                    run.set(field, Value::string(value));
+                }
+            }
+        }
     }
     // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
     if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
@@ -1181,24 +1279,39 @@ pub fn submit_input(
         "answer" => "AgikAnswer",
         // an approval is decided only through decide#AgentApproval, by its user in an interactive session
         "decision" => {
-            return Err(Error::new(
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
                 "an approval is decided with decide#AgentApproval, not as run input",
             ))
         }
         "remote" => "AgikRemote",
-        other => return Err(Error::new(format!("{other} is not a kind of run input"))),
+        other => {
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::BadRequest,
+                format!("{other} is not a kind of run input"),
+            ))
+        }
     };
     quietly(|| {
         let run = load_run(&facade, run_id)?
             .filter(|run| run.user_id == user_id)
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent run {run_id}"),
+                )
+            })?;
         if run.state.is_terminal() {
-            return Err(Error::new(format!("agent run {run_id} has ended")));
+            return Err(crate::refused(
+                moqui_core::context::ErrorKind::Conflict,
+                format!("agent run {run_id} has ended"),
+            ));
         }
         // a form's answer must fit the form before the run takes it
         if kind == "answer" && run.pause_kind == Some(PauseKind::Question) {
             if let Some(question_id) = &run.pause_ref {
-                crate::tools::ask::check_answer(&facade, question_id, data).map_err(Error::new)?;
+                crate::tools::ask::check_answer(&facade, question_id, data)
+                    .map_err(|text| crate::refused(moqui_core::context::ErrorKind::BadRequest, text))?;
             }
         }
         in_tx(&facade, || {
@@ -1211,7 +1324,9 @@ pub fn submit_input(
         })?;
         // a run waiting for an approval or a hand-off goes on only with its decision or the user's save; a message
         // meanwhile waits for the step after it
-        let decided_elsewhere = matches!(run.pause_kind, Some(PauseKind::Approval | PauseKind::Handoff));
+        // and one waiting on a worker goes on with the worker's end (a message meanwhile waits likewise)
+        let decided_elsewhere = matches!(run.pause_kind, Some(PauseKind::Approval | PauseKind::Handoff))
+            || (run.pause_kind == Some(PauseKind::Worker) && kind != "remote");
         if run.state.is_paused() && !decided_elsewhere {
             resume(factory, &facade, run_id)?;
         }
@@ -1248,6 +1363,11 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
     if run.surface == Surface::Mcp {
         return Ok(());
     }
+    // a presenter run goes on at the node of its session's browser, which acts on it (plans/archive/Assist-Presenter.md
+    // §2.2)
+    if run.surface == Surface::Presenter && crate::presenter::resume_elsewhere(factory, run_id) {
+        return Ok(());
+    }
     let engine = engine(factory);
     let mut sink = EventSink::new(factory, facade, run_id, &run.user_id);
     if run.pause_kind == Some(PauseKind::Budget) {
@@ -1274,7 +1394,14 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
             );
         }
         let agent = AgentDef::load(facade, &run.agent_id)?.unwrap_or_default();
-        let base = RunLimits::of(&agent, &crate::facade(factory).conf().limits, &RunLimits::default());
+        let llm = crate::facade(factory);
+        let conf = &llm.conf().limits;
+        let user_steps = run
+            .caps
+            .interactive()
+            .then(|| crate::turns::user_turns(&run.user_id, conf))
+            .flatten();
+        let base = RunLimits::of(&agent, conf, &RunLimits::default(), user_steps);
         in_tx(facade, || raise_caps(facade, &run, &base))?;
     }
     let Some(generation) = lease::claim_generation(facade, run_id, engine.node(), lease::lease_millis(factory))? else {
@@ -1315,7 +1442,8 @@ fn raise_caps(facade: &EntityFacade, run: &RunRow, base: &RunLimits) -> Result<(
     };
     let caps = &run.limits;
     if let (Some(max), Some(add)) = (caps.max_steps, base.max_steps) {
-        if run.step_count >= max {
+        // a standard model's tool calls follow the step cap when the run has none of its own (`Budget::turn_tool_calls`)
+        if run.step_count >= max || (caps.max_tool_calls.is_none() && run.tool_call_count >= max) {
             row.set("maxSteps", Value::I64(i64::from(max + add)));
         }
     }
@@ -1368,7 +1496,12 @@ pub fn cancel_run(
     quietly(|| {
         let run = load_run(&facade, run_id)?
             .filter(|run| user_id.is_none_or(|user_id| run.user_id == user_id))
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+            .ok_or_else(|| {
+                crate::refused(
+                    moqui_core::context::ErrorKind::NotFound,
+                    format!("there is no agent run {run_id}"),
+                )
+            })?;
         if run.state.is_terminal() {
             return Ok(run.state);
         }
@@ -1413,8 +1546,12 @@ pub fn wait_for(factory: &ExecutionContextFactory, run_id: &str, timeout: Durati
     let engine = engine(factory);
     let deadline = Instant::now() + timeout;
     loop {
-        let run = quietly(|| load_run(&facade, run_id))?
-            .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+        let run = quietly(|| load_run(&facade, run_id))?.ok_or_else(|| {
+            crate::refused(
+                moqui_core::context::ErrorKind::NotFound,
+                format!("there is no agent run {run_id}"),
+            )
+        })?;
         let settled = (run.state.is_terminal() || run.state.is_paused())
             && engine
                 .local_if(run_id)
@@ -1461,7 +1598,12 @@ pub(crate) fn held(facade: &EntityFacade, run_id: &str, holder: &Holder, hold: H
         .for_update(true)
         .disable_authz()
         .one()?
-        .ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))?;
+        .ok_or_else(|| {
+            crate::refused(
+                moqui_core::context::ErrorKind::NotFound,
+                format!("there is no agent run {run_id}"),
+            )
+        })?;
     let node = holder.node();
     if let Some(mine) = holder.generation() {
         let generation = int_of(&row, "leaseGeneration").unwrap_or(0);
@@ -1596,6 +1738,14 @@ pub(crate) fn transition(
             step::close_open_calls(facade, run_id, sink)?;
             // what it left waiting can no longer be decided or saved for it
             crate::approval::expire_for_run(facade, sink, run_id)?;
+            // once it is committed: its workers end, and a worker's manager goes on (plans/archive/LLM-A2A-Assist2.md AS30)
+            workers::after_end(facade, sink.factory(), run_id, text_of(&row, "parentRunId"));
+        }
+        // a worker that waits on the user: its manager's conversation shows the card
+        if to.is_paused() {
+            if let (Some(parent), Some(pause)) = (text_of(&row, "parentRunId"), &change.pause) {
+                workers::after_pause(facade, sink.factory(), run_id, parent, pause.kind.enum_id());
+            }
         }
         let mut payload = json!({"runId": run_id, "conversationId": run.conversation_id, "state": to.wire(),
             "statusId": to.status_id(), "reason": change.reason});

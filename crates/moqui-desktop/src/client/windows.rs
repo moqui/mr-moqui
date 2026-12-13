@@ -40,8 +40,9 @@ use serde_json::Value;
 use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
-/// packages' (plans/archive/Maps-Offline.md §2.4), and the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 46] = [
+/// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
+/// the notification plugin's check its `window.Notification` makes.
+const SHELL_PERMISSIONS: [&str; 56] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -63,6 +64,9 @@ const SHELL_PERMISSIONS: [&str; 46] = [
     "allow-outbox-retry",
     "allow-outbox-discard",
     "allow-outbox-unsent",
+    "allow-outbox-mesh",
+    "allow-client-mesh",
+    "allow-client-lan",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",
@@ -80,6 +84,8 @@ const SHELL_PERMISSIONS: [&str; 46] = [
     "allow-push-test",
     "allow-set-counts",
     "allow-set-presence",
+    "allow-call-state",
+    "allow-call-status",
     "allow-open-external",
     "allow-packages-list",
     "allow-packages-download",
@@ -87,13 +93,18 @@ const SHELL_PERMISSIONS: [&str; 46] = [
     "allow-packages-delete",
     "allow-packages-status",
     "allow-packages-addresses",
+    "allow-speech-transcribe",
+    "allow-speech-speak",
+    "allow-speech-speak-stream",
+    "allow-speech-speak-stop",
+    "allow-speech-models",
     "notification:allow-is-permission-granted",
 ];
 
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
 /// not), the vault module the app runs for its account (V5), and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 22] = [
+const APP_PERMISSIONS: [&str; 23] = [
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -102,6 +113,7 @@ const APP_PERMISSIONS: [&str; 22] = [
     "allow-outbox-kinds",
     "allow-outbox-retry",
     "allow-outbox-discard",
+    "allow-outbox-mesh",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",
@@ -118,19 +130,25 @@ const APP_PERMISSIONS: [&str; 22] = [
     "notification:allow-is-permission-granted",
 ];
 
-/// The capabilities of the two origins, each on its own windows. Tauri counts a page of the app's own schemes as local,
-/// so a capability names the windows: the main window shows only the shell, and an app window only the server's pages
-/// (each window's navigation stays on its origin, `goes`).
-pub(crate) fn add_capabilities(app: &AppHandle) {
+/// The capabilities of the two origins, each on its own windows' webviews. Tauri counts a page of the app's own schemes
+/// as local, so a capability names the webviews: the main window's shows only the shell, and an app window's only the
+/// server's pages (each window's navigation stays on its origin, `goes`). A webview label and not a window label,
+/// since Tauri grants a command when either matches and a window may hold a child webview, a web tab
+/// (plans/archive/Autofill-Tools.md §3.2 rule 2).
+pub(crate) fn capabilities() -> [(&'static str, CapabilityBuilder); 2] {
     let shell = SHELL_PERMISSIONS.iter().fold(
-        CapabilityBuilder::new("client-shell").local(true).window("main"),
+        CapabilityBuilder::new("client-shell").local(true).webview("main"),
         |capability, permission| capability.permission(*permission),
     );
     let pages = APP_PERMISSIONS.iter().fold(
-        CapabilityBuilder::new("client-app").local(true).window("remote-*"),
+        CapabilityBuilder::new("client-app").local(true).webview("remote-*"),
         |capability, permission| capability.permission(*permission),
     );
-    for (name, capability) in [("shell", shell), ("app windows", pages)] {
+    [("shell", shell), ("app windows", pages)]
+}
+
+pub(crate) fn add_capabilities(app: &AppHandle) {
+    for (name, capability) in capabilities() {
         if let Err(err) = app.add_capability(capability) {
             tracing::error!("The client's {name} have no commands: {err}");
         }
@@ -182,6 +200,24 @@ impl ShellHost for DesktopShell {
     /// commands to the main window only, and the nonce holds if another document is ever shown there (SEC-CLI-07).
     fn is_shell_page(&self, webview: &Webview, nonce: Option<&str>) -> bool {
         webview.label() == super::SHELL_WINDOW && self.load.is_shell(webview.url().ok().as_ref(), nonce)
+    }
+
+    /// Clear the shell window's HTTP cache and cookies, where the server's answers the shell showed may be kept: its
+    /// own profile's only, as the app windows' and the web tabs' are their accounts' own.
+    fn clear_http_cache(&self) {
+        if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
+            if let Err(err) = window.clear_all_browsing_data() {
+                tracing::error!("The shell's HTTP cache was not cleared: {err}");
+            }
+        }
+    }
+
+    fn confirm_vault_memory(
+        &self,
+        ask: moqui_client_tauri::vault::MemoryAsk,
+        account: &str,
+    ) -> moqui_client_tauri::vault::MemoryAnswer {
+        super::vault_confirm::confirm(&self.app, ask, account)
     }
 }
 
@@ -243,7 +279,7 @@ fn goes(url: &Url, origin: &str) -> Goes {
 }
 
 /// Whether a window on `origin` may go to `url`; the server's page from the shell opens in an app window, and the web
-/// in the system browser.
+/// in a web tab of the main window or the system browser (`browser::open_link`).
 fn stays_on(url: &Url, origin: &str) -> bool {
     match goes(url, origin) {
         Goes::Here => true,
@@ -254,7 +290,10 @@ fn stays_on(url: &Url, origin: &str) -> bool {
             false
         }
         Goes::Outside => {
-            crate::open_externally(url);
+            match APP.get() {
+                Some(app) => crate::browser::open_link(app, url),
+                None => crate::open_externally(url),
+            }
             false
         }
         Goes::Nowhere => false,
@@ -484,24 +523,62 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// The folder, under Chromium's (`<cache>/<identifier>/cef`), of the profile of `account`'s app windows: relative, so
-/// the runtime keeps it under its own folder (tauri-runtime-cef's `data_directory`). An account id is a host name's
-/// letters, digits, dots and dashes and a hash (`moqui_client::account::account_id`), one plain folder name.
+/// the runtime keeps it under its own folder (tauri-runtime-cef's `data_directory`), and a direct child of it, as
+/// Chromium makes no profile in a nested folder (it gives the webview one that keeps nothing: plans/archive/Autofill-Tools.md
+/// §9 item 4). An account id is a host name's letters, digits, dots and dashes and a hash
+/// (`moqui_client::account::account_id`), one plain folder name.
 pub(crate) fn profile_dir(account: &str) -> PathBuf {
-    Path::new(PROFILES).join(account)
+    PathBuf::from(format!("{PROFILE_PREFIX}{account}"))
 }
 
-/// The folder under Chromium's that holds the accounts' profiles ([`profile_dir`]).
-const PROFILES: &str = "accounts";
+/// The start of the folder name of an account's app windows' profile ([`profile_dir`]).
+const PROFILE_PREFIX: &str = "account-";
+/// The folder that held the accounts' profiles before: Chromium made none in it, so it never kept anything.
+const OLD_PROFILES: &str = "accounts";
 
-/// The profiles under `root` (Chromium's folder, [`PROFILES`] in it) of accounts no longer in `kept`.
+/// The folders under `root` (Chromium's folder) of accounts no longer in `kept`: their app windows' profiles
+/// ([`profile_dir`]) and their web tabs' (`browser::guard::profile_dir`), and the old nested folder of profiles.
+/// The node's web profile, a file, and any other folder stay.
 pub(crate) fn old_profiles(root: &Path, kept: &[String]) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root.join(PROFILES)) else {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let web_kept: Vec<String> = kept.iter().map(|id| crate::browser::guard::profile_dir(id)).collect();
+    let node = crate::browser::guard::profile_dir("node");
+    let mut old: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                return false;
+            };
+            match name.strip_prefix(PROFILE_PREFIX) {
+                Some(account) => !kept.iter().any(|id| id == account),
+                None if name.starts_with("web-") => name != node && !web_kept.contains(&name),
+                None => name == OLD_PROFILES,
+            }
+        })
+        .map(|entry| entry.path())
+        .collect();
+    old.sort();
+    old
+}
+
+/// The web tabs' history, bookmarks and site answers (`browser/<id>/` of the app's config folder) of accounts no
+/// longer in `kept`; the node's stay.
+pub(crate) fn old_browser_folders(root: &Path, kept: &[String]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut old: Vec<PathBuf> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| !kept.iter().any(|id| entry.file_name().to_str() == Some(id.as_str())))
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name != "node" && !kept.iter().any(|id| id == name))
+        })
         .map(|entry| entry.path())
         .collect();
     old.sort();
@@ -518,7 +595,12 @@ pub(crate) fn forget_old_profiles(app: &AppHandle, kept: &[String]) {
             return;
         }
     };
-    for old in old_profiles(&root, kept) {
+    let browser = crate::browser::root(app);
+    let old_browsing = browser
+        .as_deref()
+        .map(|root| old_browser_folders(root, kept))
+        .unwrap_or_default();
+    for old in old_profiles(&root, kept).into_iter().chain(old_browsing) {
         match std::fs::remove_dir_all(&old) {
             Ok(()) => tracing::info!(
                 "The browser profile of a removed account was deleted: {}",
@@ -620,6 +702,8 @@ pub(crate) fn close_remotes(app: &AppHandle, account: Option<&str>) {
             let _ = window.destroy();
         }
     }
+    // the account's web tabs close with its windows: its profile's cookies go with the account (AT3)
+    crate::browser::close_profile_tabs(app, account);
 }
 
 /// An app window closed: its sockets go, and it is no longer the account's. Its vault session locks, as a browser's
@@ -630,9 +714,9 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
     };
     client.core.sockets().close_for(label);
     moqui_lib::sync::lock(&client.windows).retain(|(window, _)| window != label);
-    client.core.vault().lock_label(label);
-    if let Some(state) = app.try_state::<moqui_client_tauri::ClientState>() {
-        moqui_lib::sync::lock(&state.vault_pages).remove(label);
+    match app.try_state::<moqui_client_tauri::ClientState>() {
+        Some(state) => moqui_client_tauri::vault::page_closed(&state, label),
+        None => client.core.vault().page_closed(label),
     }
 }
 

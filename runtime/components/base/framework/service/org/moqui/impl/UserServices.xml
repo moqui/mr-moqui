@@ -584,7 +584,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Whether the system has no user accounts yet, so the first administrator is to be created: the Login
             screen's create form, its initialAdminNeeded transition and the terminal's login dialog ask this, and
             create#InitialAdminAccount refuses unless it holds. Seed data has accounts nobody logs in as, which do not
-            count: _NA_, the edge node's delegate _EDGE_ (EdgeSetupData.xml) and the chat users of agents
+            count: _NA_, the edge node's delegate _EDGE_ (EdgeSetupData.xml), the chat commands' _NODE_
+            (ChatCommandData.xml) and the chat users of agents
             (AgentTypeData.xml). It is needed only while user-facade/login@initial-admin-enabled is true (MoquiDefaultConf.xml, false by
             default): with no account and the property off, needed is false and disabled is true. The password rules are
             answered only while needed is true.</description>
@@ -598,7 +599,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions>
             <set field="noAccounts" from="ec.entity.find('moqui.security.UserAccount').condition('userId', 'not-in',
-                ['_NA_', '_EDGE_'].concat(Array.from(ec.entity.find('moqui.agent.AgentDefinition').selectField('chatUserId').disableAuthz().list())
+                ['_NA_', '_EDGE_', '_NODE_'].concat(Array.from(ec.entity.find('moqui.agent.AgentDefinition').selectField('chatUserId').disableAuthz().list())
                     .map((agent) => agent.chatUserId).filter(Boolean))).disableAuthz().count() == 0"/>
             <set field="enabled" from="String(ec.factory.getConfValue('user-facade/login@initial-admin-enabled') || '').trim() == 'true'"/>
             <set field="needed" from="noAccounts &amp;&amp; enabled"/>
@@ -1193,7 +1194,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
-                a condition (plans/Sealed-Secrets.md §3.2) -->
+                a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">
                 <date-filter/>
                 <econdition field-name="userId"/>
@@ -1227,7 +1228,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.impl.UserServices.check#AccountAction" in-map="{userId: userId, recentAuth: true}" out-map="accountActionOut"/>
             <if condition="!accountActionOut.allowed"><return/></if>
             <!-- factorOption is encrypted with a random nonce, so the same one is found among the user's factors, not by
-                a condition (plans/Sealed-Secrets.md §3.2) -->
+                a condition (plans/archive/Sealed-Secrets.md §3.2) -->
             <entity-find entity-name="moqui.security.UserAuthcFactor" list="userFactorList">
                 <date-filter/>
                 <econdition field-name="userId"/>
@@ -1428,7 +1429,12 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="name" required="true"><description>The device or app, such as "Pat's iPhone"</description></parameter>
             <parameter name="scope" required="true"><description>dav (CalDAV, CardDAV, WebDAV), ssh (SSH, SFTP, git over
-                SSH), git (git over HTTP), xmpp, or ai (the LLM gateway, A2A, MCP)</description></parameter>
+                SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's address books
+                alone, /dav/addressbooks/username/)</description></parameter>
+            <parameter name="forThisDevice" type="Boolean" default="false"><description>Bind it to the device key this
+                request signed in with (UserAppPassword.deviceLoginKey): refused without one; the password is then
+                refused once the key ends, is revoked with it and moves to its renewal (the phone's contacts sync,
+                plans/archive/Comms-Messaging2.md §4)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="appPasswordId"/>
@@ -1441,7 +1447,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="UserAppPasswords" type="rust" location="moqui_core::service::user_keys::get_app_passwords">
         <description>The current user's app passwords, newest first: appPasswordId, name, scope, createdDate,
-            lastUsedDate, and revokedDate (revoked ones only with includeRevoked). No password or hash.</description>
+            lastUsedDate, revokedDate (revoked ones only with includeRevoked), and deviceLoginKey (the device key it was
+            made for, as get#UserDeviceKeys names the device; empty for none). No password or hash.</description>
         <in-parameters><parameter name="includeRevoked" type="Boolean" default="false"/></in-parameters>
         <out-parameters><parameter name="appPasswordList" type="List"/></out-parameters>
     </service>
@@ -1449,13 +1456,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The current user's devices signed in by key: the desktop and mobile clients, each a UserLoginKey made
             by the REST login with createLoginKey and deviceName (plans/archive/Mobile-Desktop.md, MD3). Unexpired ones, most
             recently used first: loginKey (the stored hash, which names the device for revoke), deviceName, fromDate,
-            lastUsedDate, thruDate, and current (the device of this request's login_key header).</description>
+            lastUsedDate, thruDate, and current (the device of this request's login_key header); an MCP OAuth client's
+            connection also with its grantId, listed while its grant lives.</description>
         <out-parameters><parameter name="deviceList" type="List"/></out-parameters>
     </service>
     <service verb="revoke" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::revoke_device_key">
         <description>Sign one of the current user's devices out, by its loginKey (the stored hash): its next request is
-            refused, and its notification socket closes within a minute.</description>
-        <in-parameters><parameter name="loginKey" required="true"/></in-parameters>
+            refused, and its notification socket closes within a minute. An MCP OAuth client's key revokes its grant (the
+            one its key names, or grantId from the device row), so the client cannot refresh it.</description>
+        <in-parameters><parameter name="loginKey" required="true"/>
+            <parameter name="grantId"><description>The MCP OAuth grant of the device row, when it has one</description></parameter></in-parameters>
     </service>
     <service verb="renew" noun="UserDeviceKey" type="rust" location="moqui_core::service::user_keys::renew_device_key">
         <description>A new key for the device of this request's login_key header, with the same deviceName and a full

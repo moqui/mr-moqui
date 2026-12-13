@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<experience-story actor="GroupManager" title="Group Manager" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The user experience story of the HEMP book's appendix (dev-aide/book/Examples.md#user-experience-story).
+        The last two paragraphs tell of work the story has no activity for.</description>
+    <paragraph id="pkzk7">
+        <text>Group Manager reviews requests and tasks assigned to the group, records comments as needed, and assigns them
+            to a Contributor in the group or if required expertise or working time is not available in the group then
+            delegates to another group.</text>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#amn0l"/>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#ax09q"/>
+    </paragraph>
+    <paragraph id="pmi6k">
+        <text>If milestones (sprints, etc) are used Group Manager works with group members to plan upcoming work by
+            associating tasks with milestones, moving tasks between milestones or un-associating deferred tasks. Group
+            Manager reviews upcoming schedule and reassigns requests and tasks between group members to balance work
+            load.</text>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#a3wcn"/>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#agxzp"/>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#afw62"/>
+        <link type="experience" ref="story/GroupManagerReviewsGroupTasks#ag6qc"/>
+    </paragraph>
+    <paragraph id="ptk0e">
+        <text>Group Manager supports group members to get questions answered, manage expectations, adjust schedule and
+            requirements, and so on. Group Manager works with other Group Managers to coordinate within the larger
+            project.</text>
+    </paragraph>
+    <paragraph id="p3bwi">
+        <text>Group Manager works with Account Manager and Client Representative to review incoming requests, report on
+            status and estimates of requests and tasks, establish priorities, and so on.</text>
+    </paragraph>
+</experience-story>

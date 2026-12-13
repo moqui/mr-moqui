@@ -373,7 +373,7 @@ fn declared(
     kept: &ExpandedParams,
     facade: Option<&EntityFacade>,
 ) -> Result<Arc<[ParamDef]>, Error> {
-    let reads_entity = params.iter().any(|param| param.name.is_empty() && param.auto.is_some());
+    let reads_entity = has_auto(params);
     let key = facade.filter(|_| reads_entity).map(facade_key);
     let generation = facade
         .filter(|_| reads_entity)
@@ -401,13 +401,9 @@ fn declared(
 }
 
 /// The out-parameters with `auto-parameters` expanded to the entity's fields, made at the first call and kept on the
-/// definition as the in-parameters are (plans/Profiling3.md W4); the declared list when it has none.
+/// definition as the in-parameters are (plans/archive/Profiling3.md W4); the declared list when it has none.
 pub(crate) fn expanded_out(def: &ServiceDef) -> OutParams<'_> {
-    let has_auto = def
-        .out_params
-        .iter()
-        .any(|param| param.name.is_empty() && param.auto.is_some());
-    if has_auto {
+    if has_auto(&def.out_params) {
         if let Ok(params) = declared(def, &def.out_params, &def.expanded_out, current_facade().as_ref()) {
             return OutParams::Expanded(params);
         }
@@ -432,6 +428,13 @@ impl std::ops::Deref for OutParams<'_> {
     }
 }
 
+/// Whether `params` has an `auto-parameters`, of its own or in a parameter (a Map's entries from an entity's fields).
+fn has_auto(params: &[ParamDef]) -> bool {
+    params
+        .iter()
+        .any(|param| (param.name.is_empty() && param.auto.is_some()) || has_auto(&param.children))
+}
+
 pub(crate) fn expand_params(
     def: &ServiceDef,
     params: &[ParamDef],
@@ -448,6 +451,13 @@ pub(crate) fn expand_params(
                 }
                 continue;
             }
+        }
+        // a Map parameter's own auto-parameters are its entries, expanded the same way
+        if has_auto(&param.children) {
+            let mut param = param.clone();
+            param.children = expand_params(def, &param.children, facade)?;
+            merge_param(&mut out, param);
+            continue;
         }
         merge_param(&mut out, param.clone());
     }
@@ -1032,7 +1042,9 @@ fn bound_millis(text: &str, format: Option<&str>) -> Option<i64> {
         return Some(now);
     };
     let stamp = jiff::Timestamp::from_millisecond(now).ok()?;
-    let written = moqui_lib::format::format_timestamp(stamp, Some(pattern), &crate::l10n::time_zone()).ok()?;
+    let written =
+        moqui_lib::format::format_timestamp(stamp, Some(pattern), &crate::l10n::time_zone(), &crate::l10n::locale())
+            .ok()?;
     crate::l10n::parse_timestamp_format(&written, Some(pattern))
         .as_ref()
         .and_then(stamp_millis)
@@ -1099,7 +1111,7 @@ mod time_range_tests {
         assert!(apply_check(&after_now, &Value::string("soon")).is_empty());
         // this month is not before now read as a month
         let this_month =
-            moqui_lib::format::format_timestamp(jiff::Timestamp::now(), Some("MM/yyyy"), &crate::l10n::time_zone())
+            moqui_lib::format::format_timestamp(jiff::Timestamp::now(), Some("MM/yyyy"), &crate::l10n::time_zone(), "")
                 .unwrap();
         assert!(apply_check(&after_now, &Value::string(&this_month)).is_empty());
         // the bounds are inclusive

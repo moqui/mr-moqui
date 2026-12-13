@@ -54,6 +54,9 @@ The engine needs:
 | `calls@forward-ring-seconds` | `30` | How long a forward to an outside number rings before the call goes on (to voicemail, or the next step). 10 to 120 |
 | `calls/queue@tick-seconds` | `5` | How often the engine asks about each call waiting in a queue ([Queues](#queues)): offers that rang out, the next offer, the wait limit, the caller's place. 1 to 30 |
 | `calls@transfer-ring-seconds` | `30` | How long a blind transfer's target rings before the far end goes to the target's voicemail ([Transfer and merge](#transfer-and-merge)). 10 to 120 |
+| `calls@prompt-voice` | empty | The voice of every prompt given as text ([Prompts from text](#prompts-from-text)), one of the `speak` model's; empty is its default |
+| `calls@prompt-speak-seconds` | `15` | How long a call waits for a prompt's text to be spoken (1 to 120) before it plays the recording or tones |
+| `calls@prompt-cache-mb` | `256` | The most the prompts spoken from text keep under `runtime/tmp/speech-prompts`; the oldest played go first; 0 keeps no limit |
 | `calls@hold-music-location` | empty | Hold music for calls on hold and in queues without their own (any resource location; WAV or Ogg Opus, looped). Empty: a tone pattern. Use only audio you may use |
 | `calls/queue@prompt-location` | empty | A folder with `0.wav` to `9.wav`: a queue caller's place spoken as digits. Without all ten, the place is pips |
 
@@ -248,6 +251,64 @@ and SRTP for Elastic SIP Trunks); check each against the Sinch dashboard, and th
 - Its certificates are Let's Encrypt's, which the server's roots trust. Codecs: G.711 μ-law and A-law, Opus, G.729.
 - SMS goes through the Conversation API ([SMS](SMS.md#sinch)), not the trunk.
 
+### JMP (not yet verified)
+
+[JMP](https://jmp.chat/) is a personal US or Canadian number, for a person rather than a business's bulk use
+([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md)). Its texts come by XMPP, not SIP; the trunk carries its calls. From
+JMP's FAQ and the Soprani.ca hub; the live check (J0) will settle the values.
+
+- At JMP, in a chat with the bot `cheogram.com`:
+  - `reset sip account` gives the username (all digits), a three-word password and a host on Bandwidth with its port
+    (the hub's example `jmp.cbcbc7.auth.bandwidth.com:5008`). Running it again changes the password, so update the
+    trunk each time.
+  - `configure calls` sends calls in to the SIP account.
+- In Moqui, the trunk:
+  - host and port as given, transport UDP, media plain RTP, profile JMP (it allows UDP and plain RTP by name, never
+    as a silent downgrade);
+  - the username and password the bot gave;
+  - register on;
+  - emergency off: JMP takes no emergency calls (911, 112, 999), and a JMP trunk cannot be marked
+    emergency-capable (`emergencyNotOffered`).
+- The leg to JMP is not encrypted (JMP says its SIP calls are not); the browser's leg is. Use TLS and SRTP instead if
+  the live check finds the host offers them.
+- **From Moqui** (J7): with the number's texts through its JMP bridge, Settings, Chat, JMP, Account lists the bot's
+  commands (XEP-0050, asked over federation from the number's address) and runs one step by step, its form a row a
+  field. A completed command whose result names a SIP account (a username, a password and a server) makes or changes
+  the number's JMP trunk with it (`JmpServices.apply#SipAccount`: the JMP preset, registering) and sets the number's
+  trunk, so `reset sip account` needs no copying. System, Voice, Trunks also starts its add dialog from a provider's
+  preset (`get#TrunkPresets`; JMP: UDP, plain RTP, registering, port 5008, not emergency-capable).
+- A home or office that needs emergency calls keeps another trunk marked emergency-capable.
+
+### Calls by Jingle (JMP, not yet verified)
+
+With no SIP account at all, a JMP number's calls can be Jingle calls through JMP's gateway
+([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J5): its number's Calls by is "Its JMP bridge" (`callsByEnumId`
+`PcbBridge`), its Texts through its JMP bridge ([SMS, JMP](SMS.md#jmp)), and at JMP `configure calls` sends calls to
+the number's address. Over XMPP federation (`sms-jmp`) that address is the number's JID here; with the JID on another
+server (`sms-jmp-client`, [plans/JMP-Chat2.md](../../plans/JMP-Chat2.md) JC2) the calls come on the bridge's own session
+to that account, as to one of its apps. No trunk is needed. Each call is a phone leg like a trunk's (`CltPstn`; D-J8), so its
+route, call handling, voicemail, the pair room, recording and captions are the same.
+
+- **Signalling** (host `src/sip/jingle.rs`, moqui-xmpp `jingle.rs`): the gateway proposes a call (XEP-0353) to the
+  number's address and gets `proceed` from its resource `moqui` (on a bridge's session, from the session's JID: the call
+  is then this server's, and the person's other XMPP apps stop ringing); its `session-initiate` (XEP-0166, RTP XEP-0167, ICE-UDP
+  XEP-0176, DTLS XEP-0320) goes to `receive#PhoneCall` with `jingle` and the stream's domain, which takes it only for a
+  number whose calls are by its bridge and only from that bridge's gateway. The leg rings (`session-info` ringing), and
+  answering it sends `session-accept`. A call out proposes to `<outside>@<gateway>` (on a bridge's session, from the
+  node that holds it), and the gateway's `proceed` gets the `session-initiate`; a proposal not taken up in a minute is
+  retracted. `transport-info` candidates join the session; `session-terminate` ends it either way; hold
+  and resume are `session-info` with hold music, as for a trunk's caller.
+- **Media** (`src/sip/jingle_media.rs`): str0m as a full ICE agent with DTLS-SRTP on a socket from `sip-server@rtp-ports`
+  (its host candidate the engine's public address), Opus, PCMU or PCMA, decoded and resampled to the room's 48 kHz. The
+  leg is encrypted to JMP's media server, unlike its SIP calls. Behind a NAT, `sip-server@stun-server` (a STUN server,
+  `host` or `host:port`, empty by default) adds a server-reflexive candidate from the leg's own socket. DTMF is RFC 4733
+  `telephone-event` both ways (at 48 and 8 kHz), so an IVR menu's keys and a voicemail PIN work as on a trunk's call.
+- **Limits.** The SIP engine and the federation stream must be in one process (one cluster member), and a local node
+  that federates through an edge node takes no Jingle calls (the edge node refuses iqs to its JIDs); a bridge's session
+  hands its calls to the SIP engine of its own node. No emergency calls.
+- The number's texts, MMS and voicemail come through JMP's XMPP gateway, by federation or the bridge's session, not this
+  trunk ([plans/archive/JMP-Chat.md](../../plans/archive/JMP-Chat.md) J3, J6).
+
 ### Other providers
 
 The generic profile, TLS and SRTP, fits providers that take digest-registered or IP-authenticated trunks:
@@ -366,8 +427,9 @@ A number routed to a menu (`PnrIvr`, System, Voice, IVR menus; `IvrMenu`, `IvrOp
 `receive#PhoneCall` answers `ivr`, the menu, and the engine runs its keys (`src/sip/ivr.rs`, a state machine with no
 I/O, like voicemail's):
 
-- the menu's prompt (the admin's uploaded audio, made Ogg Opus as a greeting is; without one, three rising tones), then
-  a key; a key during the prompt cuts it short;
+- the menu's prompt (the admin's uploaded audio, made Ogg Opus as a greeting is: WAV or Ogg Opus, or with the media
+  helper any audio file, its loudness made even, [Voicemail, Greetings](Voicemail.md#greetings); else its text spoken, [Prompts from
+  text](#prompts-from-text); else three rising tones), then a key; a key during the prompt cuts it short;
 - `maxDigits` above 1 is an extension: keys until `#`, the most keys, or a pause of `timeoutSeconds`;
 - no key in `timeoutSeconds` plays the menu again, `maxRetries` times, then the timeout target;
 - a key no option has goes to the invalid target; a menu without one plays two falling tones and the menu again, and
@@ -385,17 +447,42 @@ Where a choice goes is `IvrServices.route#IvrCall`'s answer (`CallTarget`):
 | `CtgMenu`, `CtgRepeat` | Another menu, or this one again; a call goes through at most 20 menus (`CallIvrState`), so a loop of menus ends |
 | `CtgEnd` | The engine hangs up |
 
-An option may have its own prompt ("connecting you to sales"), played as the call goes on. The call's path through
-the menus is kept in `CallIvrState.pathText`. Moqui ships no recorded speech and calls no text to speech: prompts are
-the admin's recordings or tones.
+An option may have its own prompt ("connecting you to sales"), recorded or as text, played as the call goes on. The
+call's path through the menus is kept in `CallIvrState.pathText`. Moqui ships no recorded speech: prompts are the
+admin's recordings, their texts spoken, or tones.
+
+### Prompts from text
+
+A menu's prompt, an option's, a queue's position prompt, a voicemail greeting
+([Voicemail](Voicemail.md#prompts-from-text)) and a notice may each be text instead of a recording (plans/archive/Machine-Learning.md
+§2.6): `IvrMenu.promptText`, `IvrOption.promptText` and `CallQueue.positionPromptText` (System, Voice, IVR menus and
+Queues: the Prompt and Audio dialogs, or `store#IvrPrompt` and `store#CallQueueAudio` with `promptText`),
+`calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text` and
+`calls/assist@prompt-text`. A recording wins over its text. The services pass the
+text in their answers (`promptText`, `sayText`, `positionPromptText`, `greetingText`) and the engine
+(`src/sip/prompt.rs` `text_audio`) gets its audio from `SpeechServices`' prompt cache (`text_prompt`, also the service
+`get#TextPrompt`): spoken by the model bound to `speak` in the voice `calls@prompt-voice` (empty: the model's default)
+as a 48 kHz WAV, kept under `runtime/tmp/speech-prompts/` by text, voice and the model's version (its endpoint, name,
+`api-config` and revision), so it is spoken once and again only when one changes; the directory is held to
+`calls@prompt-cache-mb` (256, the oldest played going first). A text is spoken ahead when it is saved (an async
+`get#TextPrompt`, counted against the admin or box owner who saved it), so calls normally find it ready. A call never
+waits long for one: the speaking is cut at `calls@prompt-speak-seconds` (15) and at the prompt's length, a prompt
+another call is speaking answers at once, and one that failed is not tried again by a call for three minutes, so a slow
+model is not asked once per caller (a queue's announcements included). A box owner's greeting text is spoken as them
+(their quota, the external-user refusal, their `LlmCall`); an admin's menu or queue text in a call as the framework's.
+Nothing bound to `speak` is logged as a warning once (then at debug, as a deployment with no speech model plays its
+notices' tones on every call), and a model not downloaded, a timeout or a failure as a warning each time; the prompt
+plays its recording or tones as it would with no text: never a broken call.
 
 ## Queues
 
 A call goes into a queue (`CallQueue`; System, Voice, Queues) from a number routed to it (`PnrQueue`), an IVR option or
 a transfer: a `CallQueueEntry`, waiting.
 
-- **What the caller hears.** Hold music looped (the queue's uploaded audio, else `calls@hold-music-location`, else a soft
-  four-tone figure), and every `announceSeconds` their place: a chime, the queue's position prompt when uploaded, then
+- **What the caller hears.** Hold music looped (the queue's uploaded audio, converted as a prompt is, so any audio file
+  with the media helper, else `calls@hold-music-location`, else a soft
+  four-tone figure), and every `announceSeconds` their place: a chime, the queue's position prompt when uploaded (else
+  its text spoken, [Prompts from text](#prompts-from-text)), then
   the place as digits when `calls/queue@prompt-location` has `0.wav` to `9.wav`, else a pip a place (a long tone past 9).
 - **Offers.** Every `calls/queue@tick-seconds` the engine asks `tick#QueueCall`. The waiting calls are offered oldest
   first to the queue's free agents (`CallQueueAgent`: logged in, not paused, not in a call, out of wrap-up, not ringing
@@ -481,14 +568,20 @@ access with a PIN. All of it is in [Voicemail](Voicemail.md).
 What a browser in the call sees as an `rtc` frame, a phone leg hears as a prompt mixed over the call's audio. The
 services send it with `VoiceServices.notify#PhoneLeg` (`send#SipControl`, action `prompt`) to the engine of the call's
 node, which plays a tone pattern for each notice (`src/sip/prompt.rs`) and then the deployment's audio, when a
-property names a WAV file (16-bit PCM, mono or stereo, 8 to 48 kHz, at most a minute; any resource location). A
-notice that comes while another plays waits for it.
+property names a WAV file (16-bit PCM, mono or stereo, 8 to 48 kHz, at most a minute; any resource location), else the
+notice's text spoken (`calls/recording@prompt-text`, `calls/captions@prompt-text`, `calls/transcript@prompt-text`,
+`calls/assist@prompt-text`; [Prompts from text](#prompts-from-text)). A notice's text is localized first, as the
+browser's notice is: a phone leg has no locale, so the `LocalizedMessage` of the server's default locale is spoken (the
+default `calls/assist@prompt-text` is the browser notice's own words, so one translation serves both). A notice that
+comes while another plays waits for it.
 
 | Notice | When | Tones | Audio |
 | --- | --- | --- | --- |
 | `recording` | A recording starts, or the phone answers while one goes ([Call recording](Call-Recording.md#the-notice-and-consent)) | 1400 Hz, 400 ms | `calls/recording@prompt-audio` |
 | `recordingAck` | The same, under `calls/recording@ack-required` | 1400 Hz twice | `calls/recording@prompt-audio` |
 | `captions` | Captions turn on, or the phone answers while they are on ([WebRTC, Captions](WebRTC.md#captions)) | 900 then 1200 Hz | `calls/captions@prompt-audio` |
+| `transcript`, `transcriptAck` | A host keeps a transcript, or the phone answers while one is kept ([Call recording, Transcripts](Call-Recording.md#transcripts)); twice under `calls/transcript@ack-required` | 1100 Hz (twice) | `calls/transcript@prompt-audio` |
+| `assist` | Assist starts listening, or the phone answers while it listens, after `captions` when they came on with it ([Assist in calls](../ai/Assist.md#assist-in-calls)) | 900, 1200 then 1500 Hz | `calls/assist@prompt-audio` |
 
 - **Acknowledging** a recording is pressing 1. The phone's DTMF comes back through `note#PhoneLeg`, and
   `CallRecordingServices.ack#LegRecordingNotice` logs it with the method `dtmf`. Other keys, and a 1 when nothing asks
@@ -653,7 +746,8 @@ and limits (D-V2).
 
 Before emergency calling is enabled for a deployment, check off:
 
-1. The trunk's provider takes emergency calls, and the trunk is marked emergency-capable.
+1. The trunk's provider takes emergency calls, and the trunk is marked emergency-capable. A profile whose provider
+   takes none (JMP) cannot be.
 2. Each location's address is validated with the provider, and its provider reference recorded.
 3. Each callback number is provisioned with the provider for its location (Telnyx: emergency calling enabled on the
    number with its address).
@@ -719,7 +813,7 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   number dialled: the server's own `PhoneNumber`, else the local node's copies, else the trunk's owner. Phones go by
   realm: the server's `sip-server@domain` is checked on the server, the local node's domain is delegated to it. The local
   node's ids are keyed by node, and the fallback applies only to its numbers.
-- **Several local nodes** ([Edge-Node2](../../plans/Edge-Node2.md) §4.1, E16). One engine takes every pairing's
+- **Several local nodes** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.1, E16). One engine takes every pairing's
   trunks, each pairing's keyed by its node. An inbound call goes by the number dialled to the pairing whose copies
   have it: a number of its trunks (`PhoneNumber` replicates in `voiceTrunks`, its trunk alone), so a number with no
   fallback row is found too, or one with a fallback; else by the trunk it came on. A number two pairings' copies have
@@ -730,11 +824,11 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   the only one paired. A number's fallback is read from its owner's copy, and a message the engine recorded is queued
   to the pairing whose call it was, also after a restart (its spool sidecar names the pairing). Each offer lists only
   that pairing's trunks.
-- **Not through a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
+- **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node runs no SIP engine and
   takes no call signaling. Before an edge cluster ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the SRV
   records and each member's `sip-server@public-address` are at the edge members' own addresses, with their SIP and RTP ports
   open there; a front pairing carries no `SipNode` row.
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18). Every member runs an engine and loads every
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Every member runs an engine and loads every
   trunk, so each places calls out and takes those a trunk sends it. Only one registers the trunks: the holder of the
   lock row `EdgeSenderLock` `sipTrunks` (a 30-second lease by the database's clock, renewed every 10 seconds, taken over
   by another member within a few seconds of lapsing, let go when its engine stops); the others ping them. A provider

@@ -18,6 +18,31 @@ fn names(text: &str) -> Vec<&'static str> {
     classify(text).into_iter().map(|(idiom, _)| idiom.name()).collect()
 }
 
+/// BOSS PR-UI-041: a form field named `tagName` replaced the form element's `tagName`, which Vue reads, so the Release
+/// dialog never opened. A form's field of such a name fails; a `skip-form` list's column and an ordinary name do not.
+#[test]
+fn a_form_field_named_for_an_element_property_fails() {
+    let text = r#"<screen><widgets>
+    <form-single name="Tag" transition="t">
+        <field name="tagName"><default-field><text-line/></default-field></field>
+        <field name="releaseTagName"><default-field><text-line/></default-field></field>
+    </form-single>
+    <form-list name="Rows" list="rows" skip-form="true">
+        <field name="style"><default-field><display/></default-field></field>
+    </form-list>
+    <form-list name="Edit" list="rows">
+        <field name="className"><default-field><display/></default-field></field>
+    </form-list>
+</widgets></screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Fields.xml"), text)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        file.shadowing_fields,
+        [(3, "tagName".to_string()), (10, "className".to_string())]
+    );
+}
+
 #[test]
 fn unnamed_containers_are_listed_as_anchors_a_screen_extend_cannot_use() {
     let text = r#"<screen><widgets>
@@ -32,6 +57,52 @@ fn unnamed_containers_are_listed_as_anchors_a_screen_extend_cannot_use() {
     assert_eq!(
         file.unnamed_anchors,
         [(2, "container".to_string()), (5, "container-row".to_string())]
+    );
+}
+
+/// BOSS PPL-UI-001: `plain-screen-link` lists a plain url that is a screen path (a literal `//Name`, or an expression
+/// reading sharedLinks, appLinks or linkBase), which the browser reads as a host; a protocol-relative host, another
+/// plain url, and a screen path with the default or `screen` url type are not listed.
+#[test]
+fn a_plain_url_that_is_a_screen_path_is_listed() {
+    let text = r#"<screen><widgets>
+    <link url="//People/Person" url-type="plain" text="Person"/>
+    <link url="${sharedLinks['Customers/Customer360']}?partyId=${partyId}" url-type="plain" text="Customer"/>
+    <image url="${appLinks.logo}" url-type="plain"/>
+    <link url="${linkBase}/Detail" url-type="plain" text="Detail"/>
+    <link url="//cdn.example.test/file.pdf" url-type="plain" text="Host"/>
+    <link url="//localhost/x" url-type="plain" text="Local"/>
+    <link url="https://example.test/x" url-type="plain" text="Full"/>
+    <link url="${printUrl}" url-type="plain" text="Print"/>
+    <link url="${sharedLinksText}" url-type="plain" text="Not the map"/>
+    <link url="${sharedLinks['Stores/StoreGroups']}" text="Default type"/>
+    <link url="//People/Person" url-type="screen" text="Screen type"/>
+</widgets>
+<transition name="go">
+    <conditional-response url="//People/Person" url-type="plain"><condition><expression>a</expression></condition></conditional-response>
+    <default-response url="${sharedLinks['People/Person']}" url-type="plain"/>
+    <error-response url="//Marketing/Lists" url-type="plain"/>
+</transition>
+<transition name="away">
+    <default-response url="https://example.test/done" url-type="plain"/>
+    <error-response url="//People/Person"/>
+</transition>
+</screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Links.xml"), text)
+        .unwrap()
+        .unwrap();
+    let lines: Vec<u32> = file.plain_screen_links.iter().map(|(line, _)| *line).collect();
+    // a transition's responses with a plain screen path, as the widgets'; another plain url and a screen-path one are not
+    assert_eq!(lines, [2, 3, 4, 5, 15, 16, 17], "{:?}", file.plain_screen_links);
+    assert!(
+        file.plain_screen_links[1].1.contains("reads sharedLinks"),
+        "{:?}",
+        file.plain_screen_links
+    );
+    assert!(
+        file.plain_screen_links[0].1.contains("is a screen path"),
+        "{:?}",
+        file.plain_screen_links
     );
 }
 
@@ -175,6 +246,15 @@ fn ranges_closures_and_maps() {
 fn gstrings_regex_decimals_and_types() {
     assert!(names("\"Hi ${name}\"").contains(&"gstring"));
     assert!(names("'Hi ${name}'").is_empty());
+    // an apostrophe in a comment, or a quote in a regular expression, opens no string: the quotes after it are read as
+    // they are, so a single-quoted text holding "${b}" is no GString
+    assert!(!names("// don't\nconst x = 'a \"${b}\" c'").contains(&"gstring"));
+    assert!(!names("/* it's */ const x = 'a \"${b}\" c'").contains(&"gstring"));
+    assert!(!names("const q = /\"/g; const t = '${a}'; const u = \"b\"").contains(&"gstring"));
+    assert!(!names("if (/['\"]/.test(s)) t = '${a} \"'").contains(&"gstring"));
+    // a `/` after an operand divides, and the GString after it is still found
+    assert!(names("const r = a / 2; const t = \"${c}\"").contains(&"gstring"));
+    assert!(names("// a note\nconst t = \"Hi ${name}\"").contains(&"gstring"));
     assert_eq!(names("a =~ /x/"), vec!["regex-operator"]);
     assert!(names("price * 10g").contains(&"decimal-literal"));
     assert!(names("price * 1.5").contains(&"decimal-point-literal"));
@@ -387,6 +467,23 @@ fn browser_only_parts_and_bare_expansions_in_tui_texts_are_listed() {
     let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
     assert_eq!(report.files[0].tui_missing.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
+    // a file of screen parts under template/ (a section-include's target): its browser-only parts are on the worklist too
+    let dir = std::env::temp_dir().join(format!("moqui-screen-lint-{}-template", std::process::id()));
+    std::fs::create_dir_all(dir.join("template/order")).unwrap();
+    std::fs::write(
+        dir.join("template/order/Parts.xml"),
+        r#"<screen><widgets><section name="Chart"><widgets>
+            <render-mode><text type="qvt"><![CDATA[<m-chart/>]]></text></render-mode>
+        </widgets></section></widgets></screen>"#,
+    )
+    .unwrap();
+    let report = lint_screens(std::slice::from_ref(&dir)).unwrap();
+    assert_eq!(report.files.len(), 1);
+    assert_eq!(report.files[0].tui_missing.len(), 1, "{:?}", report.files[0]);
+    assert!(report
+        .render()
+        .contains("TUI worklist: 1 browser-only part(s) in 1 screen(s)"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -463,4 +560,37 @@ fn a_deep_block_is_narrowed_within_a_budget() {
     assert!(!file.generated_errors.is_empty(), "{:?}", file.unchecked);
     // unbounded, each level was checked again (250 levels of a 200 KB script took minutes)
     assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+/// A field's `priority` (columns chosen by width) is a form-list field's only, and a positive integer: one on a form-single field,
+/// and one that is not a positive integer, are listed with the attributes the XSD does not define; a valid one is not.
+#[test]
+fn a_field_priority_is_a_form_list_fields_positive_integer() {
+    let text = r#"<screen><widgets>
+    <form-list name="L" list="l"><field name="a" priority="2"><default-field><display/></default-field></field>
+        <field name="b" priority="0"><default-field><display/></default-field></field>
+        <field name="c" priority="high"><default-field><display/></default-field></field></form-list>
+    <form-single name="S"><field name="d" priority="3"><default-field><display/></default-field></field></form-single>
+</widgets></screen>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Priorities.xml"), text)
+        .unwrap()
+        .unwrap();
+    let mine: Vec<&(u32, String)> = file
+        .unknown_attributes
+        .iter()
+        .filter(|(_, detail)| detail.contains("priority"))
+        .collect();
+    assert_eq!(
+        mine,
+        [
+            &(3, "<field> priority 0 is not a positive integer".to_string()),
+            &(4, "<field> priority high is not a positive integer".to_string()),
+            &(
+                5,
+                "<field> priority is a form-list field's only, not a form-single's".to_string()
+            ),
+        ],
+        "{:?}",
+        file.unknown_attributes
+    );
 }

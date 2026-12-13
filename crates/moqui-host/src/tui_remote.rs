@@ -45,6 +45,24 @@ pub type HttpLink = Link<Http>;
 /// Seconds a request may take before the client says the server did not answer.
 const TIMEOUT_SECONDS: u64 = 60;
 
+/// Seconds to connect, as the apps' client (`moqui-client` `http::CONNECT_SECONDS`): a host that drops the packets is
+/// told as not reached (`remote_login::UNREACHABLE`), not as one that did not answer.
+const CONNECT_SECONDS: u64 = 10;
+
+/// The client of [`Http`], with its connect and whole-request timeouts.
+fn client(connect: std::time::Duration, whole: std::time::Duration) -> Result<reqwest::blocking::Client, Error> {
+    moqui_lib::dev_ca::builder(false)?
+        // Session attributes (including one-time values across redirects) belong to this live connection.
+        // The jar stays in memory; only the existing device login key is written to the key file.
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect)
+        .timeout(whole)
+        .user_agent(concat!("moqui-tui/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|err| Error::new(format!("HTTP client: {err}")))
+}
+
 /// Requests to one server, as the user whose login key it holds.
 #[derive(Clone)]
 pub struct Http {
@@ -77,15 +95,10 @@ impl HttpLink {
 impl Http {
     /// Requests to `base` (checked by [`base_url`]), with the key in `store` when there is one.
     fn new(base: String, store: Option<PathBuf>) -> Result<Self, Error> {
-        let client = moqui_lib::dev_ca::builder(false)?
-            // Session attributes (including one-time values across redirects) belong to this live connection.
-            // The jar stays in memory; only the existing device login key is written to the key file.
-            .cookie_store(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(TIMEOUT_SECONDS))
-            .user_agent(concat!("moqui-tui/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|err| Error::new(format!("HTTP client: {err}")))?;
+        let client = client(
+            std::time::Duration::from_secs(CONNECT_SECONDS),
+            std::time::Duration::from_secs(TIMEOUT_SECONDS),
+        )?;
         let login = store.as_deref().and_then(read_stored);
         Ok(Http {
             base,

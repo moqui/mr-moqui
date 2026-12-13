@@ -7,7 +7,7 @@
 
 mod cef_impl;
 // MR Moqui patch: the application's own screen picker (patches/README.md)
-pub use cef_impl::client::grant_next_desktop_capture;
+pub use cef_impl::client::{grant_next_desktop_capture, requesting_origin};
 mod devtools;
 mod dialog;
 /// The `Last Version` breadcrumb in the root cache path, and what a rollback to an older CEF
@@ -36,6 +36,9 @@ mod sandbox;
 /// Helpers for the Chromium command line the runtime hands to CEF.
 mod switches;
 mod tauri_ext;
+// MR Moqui patch: the application's hooks into a web content browser (patches/README.md)
+mod web_hooks;
+pub use web_hooks::*;
 mod webview;
 pub use devtools::{DevToolsMessageIdExhausted, allocate_devtools_message_id};
 pub use frame::{FrameEvent, FrameEventHandler, FrameEventKind};
@@ -45,6 +48,17 @@ mod window_builder;
 mod window_handle;
 
 pub use cef::sys::CEF_API_VERSION_LAST;
+
+/// MR Moqui patch: the version of the Chromium this CEF build is, as `154.0.8037.98`.
+pub fn chromium_version() -> String {
+  format!(
+    "{}.{}.{}.{}",
+    cef::sys::CHROME_VERSION_MAJOR,
+    cef::sys::CHROME_VERSION_MINOR,
+    cef::sys::CHROME_VERSION_BUILD,
+    cef::sys::CHROME_VERSION_PATCH
+  )
+}
 #[cfg(target_os = "macos")]
 pub use platform::macos::setup_application as prepare_macos_application;
 pub use runtime::*;

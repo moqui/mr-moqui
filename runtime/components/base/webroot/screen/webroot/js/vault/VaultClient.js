@@ -39,6 +39,12 @@
         return url.href;
     };
 
+    // The app's answer to a page that may not call its vault (moqui-client-tauri vault.rs): a vault screen whose page loaded
+    // another screen since its document (the app's menu, then back) gets the vault again only as a new document.
+    const REFUSED_HERE = "Only the vault's own screens may use the vault";
+    // a page loaded anew for that within this long is not loaded again: a refusal that a new document does not end
+    const RELOAD_GAP_MS = 10000;
+
     class MoquiVaultClient {
         constructor(options) {
             const o = options || {};
@@ -55,6 +61,7 @@
             this.idleTimer = null;
             this.native = nativeVault();
             this.nativeReady = false;
+            this.reload = o.reload || (() => global.location.reload());
             // the highest revision seen of each item: the app keeps it; a browser in this client, and in localStorage per user
             // (options.userId) and vault, so a page loaded anew keeps it too (§3.12)
             this.revisions = new Map();
@@ -67,11 +74,32 @@
             return response;
         }
 
+        /**
+         * A call of the app's native vault (call or memory); when the app answers that this page may not call it, the page
+         * loads itself again, as a new document the app lets call (once in RELOAD_GAP_MS, so a refusal that persists is
+         * shown instead), and the refusal still goes to the caller.
+         */
+        async nativeDo(kind, ...args) {
+            try {
+                return await this.native[kind](...args);
+            } catch (err) {
+                if (String((err && err.message) || err) === REFUSED_HERE) {
+                    let last = 0;
+                    try { last = Number(global.sessionStorage.getItem("moqui.vault.reloadedAt")) || 0; } catch (e) { last = 0; }
+                    if (Date.now() - last > RELOAD_GAP_MS) {
+                        try { global.sessionStorage.setItem("moqui.vault.reloadedAt", String(Date.now())); } catch (e) { /* none kept */ }
+                        this.reload();
+                    }
+                }
+                throw err;
+            }
+        }
+
         /** Loads the worker and the module; resolves once the module is ready. */
         async start() {
             if (this.native) {
                 if (!this.nativeReady) {
-                    await this.native.call("configure", { idle_minutes: Math.max(1, Math.round(this.idleMs / 60000)) });
+                    await this.nativeDo("call", "configure", { idle_minutes: Math.max(1, Math.round(this.idleMs / 60000)) });
                     this.nativeReady = true;
                 }
                 return;
@@ -114,7 +142,7 @@
             if (this.native) {
                 await this.start();
                 if (active) this.touch();
-                return this.native.call(op, args || {});
+                return this.nativeDo("call", op, args || {});
             }
             if (!this.worker) await this.start();
             if (active) this.touch();
@@ -236,18 +264,18 @@
         /** Device memory in the app: {available, kind, until, open, maxMinutes}; a browser has none. */
         async deviceMemory() {
             if (!this.native) return { available: false, kind: null, until: null, open: false };
-            return this.native.memory("state");
+            return this.nativeDo("memory", "state");
         }
         /** The app remembers the open personal key for minutes (at most what the server allows): {until, kind}. */
-        remember(minutes) { return this.native ? this.native.memory("remember", minutes) : Promise.reject(new Error((global.moqui && global.moqui.l10n && global.moqui.l10n.localize) ? global.moqui.l10n.localize("Only the desktop and mobile apps remember the key") : "Only the desktop and mobile apps remember the key")); }
+        remember(minutes) { return this.native ? this.nativeDo("memory", "remember", minutes) : Promise.reject(new Error((global.moqui && global.moqui.l10n && global.moqui.l10n.localize) ? global.moqui.l10n.localize("Only the desktop and mobile apps remember the key") : "Only the desktop and mobile apps remember the key")); }
         /**
          * The personal key opened from the app's memory, once the server confirms it (and, on a phone, the device's lock
          * or biometrics): {opened: true, result} as personalOpen answers, or {opened: false, reason: none, ended,
          * unlock or unconfirmed}.
          */
-        restore() { return this.native ? this.native.memory("restore") : Promise.resolve({ opened: false, reason: "none" }); }
+        restore() { return this.native ? this.nativeDo("memory", "restore") : Promise.resolve({ opened: false, reason: "none" }); }
         /** The app forgets the key it remembers, and the server's record of it. */
-        forget() { return this.native ? this.native.memory("forget") : Promise.resolve({ forgotten: false }); }
+        forget() { return this.native ? this.nativeDo("memory", "forget") : Promise.resolve({ forgotten: false }); }
 
         vectors() { return this.call("vectors"); }
         status() { return this.call("status"); }

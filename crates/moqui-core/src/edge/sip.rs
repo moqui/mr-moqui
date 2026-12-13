@@ -26,7 +26,7 @@
 //! registrar signs no phone in, no phone rings through a binding there (`SipDevices.js` `liveSipNodes`), and Apply
 //! removes its bindings ([`remove_edge_bindings`]). Calls already on it go on.
 //!
-//! **Several pairings** (plans/Edge-Node2.md §4.1, E16). The edge node's engine loads every pairing's trunks and reads
+//! **Several pairings** (plans/archive/Edge-Node2.md §4.1, E16). The edge node's engine loads every pairing's trunks and reads
 //! each one's copies. A number's owner is the claim of [`super::claims`] (`PhoneNumber` in `voiceTrunks`, so a number
 //! with no fallback row is found too, or `PhoneNumberFallback` in `voiceFallbacks`; a number another owner holds is
 //! held back as a replica conflict); here are each pairing's `sipDomain` ([`pairing_domains`]) and the realm a
@@ -630,7 +630,7 @@ pub fn linked_sip_node(status: &super::LinkStatus) -> Result<&EdgeInfo, String> 
 }
 
 /// The lock row (`moqui.edge.EdgeSenderLock`) whose holder registers the trunks, on a node that takes links
-/// (plans/Edge-Node2.md §4.6): of the members of an edge cluster, each with a SIP engine that loads every trunk, only
+/// (plans/archive/Edge-Node2.md §4.6): of the members of an edge cluster, each with a SIP engine that loads every trunk, only
 /// the holder registers them, so a provider's calls go to one contact.
 pub const TRUNK_LOCK: &str = "sipTrunks";
 

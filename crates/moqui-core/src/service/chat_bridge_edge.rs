@@ -17,7 +17,7 @@
 //!
 //! - **Webhooks** (kind [`KIND_WEBHOOK`], edge node to local node). On the edge node [`webhook`] reads the bridge from
 //!   a local node's replicated set [`REPLICA_SET`]: by the bridge id within the request's host name
-//!   (plans/Edge-Node2.md §4.1), since ids come from separate databases and two pairings may have the same one. A host
+//!   (plans/archive/Edge-Node2.md §4.1), since ids come from separate databases and two pairings may have the same one. A host
 //!   name of a pairing (its `EdgeHost`, where the edge node answers the bridges that pairing routes through it) picks
 //!   that pairing's copy only; at the edge node's own names the id must be one pairing's. The copy holds the bridge's
 //!   network, adapter, status and the webhook's public key, never its `configJson`, whose provider keys stay on the
@@ -34,7 +34,9 @@
 //! - **Verified on the local node only.** A network that signs with a secret (Twilio's auth token, Sinch's webhook
 //!   secret) cannot be checked on the edge node, which never holds one ([`WebhookVerification::Core`]). For its adapter
 //!   the edge node checks only the method, the size (`channels/edge-limits@unverified-max-bytes`, 32 KiB), that the signature
-//!   header is there, a rate a client address (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
+//!   header is there (for a network that posts to a URL with a secret in its query, BlueBubbles',
+//!   [`WebhookVerification::CoreQuery`]: that the query parameter is there), a rate a client address
+//!   (`channels/edge-limits@webhooks-per-client-minute`, 120) and a bridge
 //!   (`channels/edge-limits@webhooks-per-minute`, 600; token buckets on each edge node), and how many of the bridge's items
 //!   wait (`channels/edge-limits@unverified-waiting`, 500, so at most 16 MiB), then reads the event key from the unverified
 //!   body and queues the request, its idempotency key including a hash of the signature so a forged item cannot take a
@@ -71,7 +73,7 @@ use sha2::Digest;
 use super::web::{marked, media_keys, media_minutes, public_base, safe_type};
 use super::{
     adapter_of, bridge_info, current_factory, param, text_of, BridgeInfo, DeliveryRequest, MediaFile, WebhookRequest,
-    WebhookResponse, WebhookVerification, BRIDGE,
+    WebhookResponse, WebhookVerification, BRIDGE, QUERY_DIGEST_HEADER,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::edge::queue::{self, NewItem};
@@ -130,6 +132,32 @@ fn sha256_hex(text: &str) -> String {
     moqui_lib::codec::hex_encode(&sha2::Sha256::digest(text.as_bytes()))
 }
 
+/// `url` (a path and query) without the query parameter `parameter`, every other part as it came.
+fn without_parameter(url: &str, parameter: &str) -> String {
+    let Some((path, rest)) = url.split_once('?') else {
+        return url.to_string();
+    };
+    let (query, fragment) = match rest.split_once('#') {
+        Some((query, fragment)) => (query, Some(fragment)),
+        None => (rest, None),
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| crate::web::percent_decode(pair.split('=').next().unwrap_or_default()) != parameter)
+        .collect();
+    let mut out = path.to_string();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
 fn transaction<T>(
     facade: &EntityFacade,
     entity: &str,
@@ -186,7 +214,7 @@ fn normal_host(host: &str) -> Option<String> {
 /// The bridge `bridge_id` as a paired local node replicated it: the node and the set's fields. Looked up in the copies
 /// of pairing `only` when the request's host name names one, else of every active pairing. None when no active node
 /// has it, or (with no host naming a pairing) more than one does: ids of separate databases can collide, and then
-/// each pairing's webhooks must come to its own host name (plans/Edge-Node2.md §4.1).
+/// each pairing's webhooks must come to its own host name (plans/archive/Edge-Node2.md §4.1).
 fn replicated_bridge(
     facade: &EntityFacade,
     bridge_id: &str,
@@ -259,7 +287,7 @@ pub(super) fn owner_of(own: bool, paired: Option<(String, serde_json::Value)>) -
 
 /// On an all-in-one node: who has bridge `bridge_id`, given whether the server has its own row. The replica is read
 /// only then, as a dedicated edge node reads it. A request whose host name is a pairing's goes to that pairing's copy
-/// alone, the server's own row aside (plans/Edge-Node2.md §4.1).
+/// alone, the server's own row aside (plans/archive/Edge-Node2.md §4.1).
 ///
 /// # Errors
 ///
@@ -287,6 +315,42 @@ pub(super) fn both_refused(bridge_id: &str, node: &str) -> WebhookResponse {
         409,
         &format!("chat bridge {bridge_id} is held by both the server and a paired node"),
     )
+}
+
+/// On an all-in-one node: the paired node that has bridge `bridge_id` beside the server's own `ChatBridge`, for a file
+/// request at host name `host`, so the media route refuses it as the webhook does ([`both_refused`]); none when one side
+/// has it, or the host is a pairing's own name, which serves only that pairing's copy (plans/archive/Edge-Node.md §10,
+/// plans/archive/Edge-Node2.md §4.1). Logged when found.
+///
+/// # Errors
+///
+/// Returns the database's error.
+pub(super) fn media_held_by_both(
+    facade: &EntityFacade,
+    host: Option<&str>,
+    bridge_id: &str,
+) -> Result<Option<String>, LibError> {
+    let owner = transaction(facade, BRIDGE, TransactionAttribute::UseOrBegin, || {
+        if host_name_pairing(facade, host)?.is_some() {
+            return Ok(BridgeOwner::None);
+        }
+        let own = facade
+            .find(BRIDGE)?
+            .eq("chatBridgeId", Value::string(bridge_id))
+            .select_field("chatBridgeId")
+            .disable_authz()
+            .one()?
+            .is_some();
+        Ok(owner_of(own, replicated_bridge(facade, bridge_id, None)?))
+    })?;
+    let BridgeOwner::Both(node) = owner else {
+        return Ok(None);
+    };
+    tracing::error!(
+        "chat bridge {bridge_id} is both the server's own ChatBridge and one paired node {node} replicated; its files \
+         are refused until one side removes it"
+    );
+    Ok(Some(node))
 }
 
 /// A request to `/channels/{chatBridgeId}/webhook` on an edge node. See the module notes.
@@ -381,15 +445,21 @@ pub(super) fn paired_webhook_within(
                 Err(_) => return WebhookResponse::not_signed(),
             }
         }
-        WebhookVerification::Core { signature_header } => {
+        verification @ (WebhookVerification::Core { .. } | WebhookVerification::CoreQuery { .. }) => {
             // nothing here proves the sender, so a disabled bridge is answered as one that does not exist, before it
             // spends a rate or tells that it exists (SEC-COM-89)
             if field(fields, "statusId") == "CbsDisabled" {
                 return WebhookResponse::not_signed();
             }
+            // what the local node checks: the signature header, or the secret in the URL's query
+            let credential = match verification {
+                WebhookVerification::CoreQuery { parameter } => request.query(parameter),
+                WebhookVerification::Core { signature_header } => request.header(signature_header).map(str::to_string),
+                WebhookVerification::Edge => None,
+            };
             let rates = factory.extension(|_| EdgeRates::default());
             let key = format!("{node}:{bridge_id}");
-            if let Some(refused) = deferred_checks(&rates, &key, request, signature_header, limits) {
+            if let Some(refused) = deferred_checks(&rates, &key, request, credential.as_deref(), limits) {
                 return shaped(adapter.as_ref(), &info, refused);
             }
             match unverified_waiting(facade, node, bridge_id) {
@@ -410,7 +480,7 @@ pub(super) fn paired_webhook_within(
                     return WebhookResponse::text(503, "try again later");
                 }
             }
-            request.header(signature_header)
+            credential
         }
     };
     if field(fields, "statusId") == "CbsDisabled" {
@@ -420,7 +490,11 @@ pub(super) fn paired_webhook_within(
     let Ok(Some(key)) = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.webhook_event_id(&info, request))) else {
         return WebhookResponse::text(400, "the request names no event");
     };
-    let item = webhook_item(bridge_id, &key, request, signed_by);
+    let query_secret = match adapter.webhook_verification() {
+        WebhookVerification::CoreQuery { parameter } => Some(parameter),
+        _ => None,
+    };
+    let item = webhook_item(bridge_id, &key, request, signed_by.as_deref(), query_secret);
     match queue::enqueue(factory, facade, Some(node), &item) {
         Ok(queued) => {
             let outcome = if queued.created { "queued" } else { "duplicate" };
@@ -573,15 +647,16 @@ struct Rate<'a> {
 }
 
 /// What an edge node checks of a webhook it cannot verify (the network signs with a secret only the local node holds,
-/// [`WebhookVerification::Core`]), before it queues it: the size bound (413), the signature header there (else the
-/// answer of an unsigned request, counted by web protection), and the rates: the bridge's (`key`, its node and id) and
+/// [`WebhookVerification::Core`], or posts it in the URL's query, [`WebhookVerification::CoreQuery`]), before it queues
+/// it: the size bound (413), the signature or secret (`credential`) there (else the answer of an unsigned request,
+/// counted by web protection), and the rates: the bridge's (`key`, its node and id) and
 /// the client address's share of it, both or neither, so one address cannot spend the bridge's (429, so the network
 /// tries again). None when it may be queued. The local node verifies it before applying.
 pub(super) fn deferred_checks(
     rates: &EdgeRates,
     key: &str,
     request: &WebhookRequest,
-    signature_header: &str,
+    credential: Option<&str>,
     limits: &UnverifiedLimits,
 ) -> Option<WebhookResponse> {
     if request.body.len() > limits.max_bytes {
@@ -590,10 +665,7 @@ pub(super) fn deferred_checks(
             &format!("the request is over {} bytes", limits.max_bytes),
         ));
     }
-    if request
-        .header(signature_header)
-        .is_none_or(|value| value.trim().is_empty())
-    {
+    if credential.is_none_or(|value| value.trim().is_empty()) {
         return Some(WebhookResponse::not_signed());
     }
     let now = request.now_millis;
@@ -637,23 +709,36 @@ fn unverified_waiting(facade: &EntityFacade, node: &str, bridge_id: &str) -> Res
 /// The queue item of a webhook request: the request as the payload (the body in base64, the path and query it came
 /// to), keyed by the network's event id, ordered by `key.conversation` within the bridge. A request the edge node did
 /// not verify (`signed_by`, its signature) is keyed by its signature too: its event id comes from a body anyone could
-/// have sent, so a forged one must not take the key of the network's own event.
+/// have sent, so a forged one must not take the key of the network's own event. A secret in the URL's query
+/// (`query_secret`, [`WebhookVerification::CoreQuery`]'s parameter) is never kept: it is taken out of the URL and its
+/// SHA-256 goes as [`QUERY_DIGEST_HEADER`], which the local node compares ([`WebhookRequest::secret_matches`]); a
+/// request's own header of that name is dropped.
 fn webhook_item(
     bridge_id: &str,
     key: &super::WebhookEventKey,
     request: &WebhookRequest,
     signed_by: Option<&str>,
+    query_secret: Option<&str>,
 ) -> NewItem {
-    let headers: Vec<[&str; 2]> = request
+    let mut headers: Vec<[String; 2]> = request
         .headers
         .iter()
-        .filter(|(name, _)| !DROPPED_HEADERS.contains(&name.as_str()))
-        .map(|(name, value)| [name.as_str(), value.as_str()])
+        .filter(|(name, _)| !DROPPED_HEADERS.contains(&name.as_str()) && name != QUERY_DIGEST_HEADER)
+        .map(|(name, value)| [name.clone(), value.clone()])
         .collect();
+    let url = match query_secret {
+        Some(parameter) => {
+            if let Some(value) = request.query(parameter) {
+                headers.push([QUERY_DIGEST_HEADER.to_string(), sha256_hex(&value)]);
+            }
+            without_parameter(&request.url, parameter)
+        }
+        None => request.url.clone(),
+    };
     let payload = serde_json::json!({
         "chatBridgeId": bridge_id,
         "method": request.method,
-        "url": request.url,
+        "url": url,
         "headers": headers,
         "body": base64::engine::general_purpose::STANDARD.encode(&request.body),
         "clientIp": request.client_ip,
@@ -1116,7 +1201,7 @@ pub fn media_urls(bridge_id: &str, request: &DeliveryRequest, now: i64) -> Media
 
 /// The queue item's idempotency key of a send's file, which its token is made from: the send, the file, the window and
 /// the media key version. A send tried again after a rotation in the same window then names a new item, which carries
-/// the new token's hash, so the address the network gets is one the edge node holds (plans/Sealed-Secrets.md §3.11).
+/// the new token's hash, so the address the network gets is one the edge node holds (plans/archive/Sealed-Secrets.md §3.11).
 fn media_item_key(bridge_id: &str, send: &str, file: &str, window: i64, generation: Option<u64>) -> String {
     let version = generation.map_or_else(|| "c".to_string(), |generation| generation.to_string());
     format!("chatMedia:{bridge_id}:{send}:{file}:{window}:{version}")
@@ -1460,7 +1545,7 @@ fn active_node(facade: &EntityFacade, node: &str) -> Result<bool, LibError> {
 
 /// A file at `/channels/{chatBridgeId}/media/{token}` on an edge node: one its local node put there for that bridge,
 /// while it has not run out, and at a pairing's host name (`host`, the request's `Host`) only that pairing's file
-/// (plans/Edge-Node2.md §4.1). One that ran out is removed.
+/// (plans/archive/Edge-Node2.md §4.1). One that ran out is removed.
 pub(super) fn media(
     factory: &ExecutionContextFactory,
     host: Option<&str>,

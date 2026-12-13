@@ -12,6 +12,9 @@ risk: confirm
 ---
 Adds a column to a form-list through a `screen-extend` of the site component.
 
+Before changing the page's screen, `artifact` trace it (`{action: "trace", id: "<screen id>"}`): the designs and
+activities it and its extensions were built for, so the change keeps to them or says which one it departs from.
+
 ## Steps
 1. `artifact` find the screen of the page and its forms (`describe`: parts of kind form); pick the form-list.
 2. `source` the form-list to see its fields and the entity it lists; check the field exists on that entity (or is a

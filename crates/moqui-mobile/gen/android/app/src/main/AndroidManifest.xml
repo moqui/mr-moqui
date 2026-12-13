@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The incoming call (MT2, CallManager.kt): the ring's notification (asked at run time on Android 13+, once an
         account is signed in), its full-screen screen over the lock screen (Android 14+ lets the user turn it off: a
@@ -27,9 +28,24 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- A network change during a call (Wi-Fi to mobile data, MainActivity's NetworkWatch): the page restarts ICE. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The LAN path's DNS-SD browse (LanMulticast, plans/archive/Chat-Mesh.md §4.8): a normal permission, granted at install -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- The phone's contacts (PhoneBook.kt, plans/archive/Comms-Messaging.md §9.2): names of outside numbers and the new-chat
         picker's search, read on the phone only; asked at the first search, with the reason. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- The server's contact books in the phone's contacts, both ways (ContactsSync.kt, plans/archive/Comms-Messaging2.md §4):
+        written by the sync adapter under the app's own account only; asked with READ_CONTACTS only when the user turns
+        the sync on, after the app's dialog that says why. The sync settings are the account's automatic and periodic
+        syncs, and its last sync's state. -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_SYNC_STATS" />
+    <!-- Whether the app's calling account is turned on (DialAccount.kt): Telecom tells an app its own account with no
+         permission before Android 12 and from Android 15 (getRegisteredPhoneAccounts), but on 12 to 14 only with this one.
+         Declared for those versions alone, and asked only by the notification check's Calling accounts row, after a
+         dialog that says why; the app reads no phone number with it. -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" android:maxSdkVersion="34" />
     <!-- The location: a chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20), asked at first
          use by the WebView's geolocation prompt (RustWebChromeClient), and a live location share (plans/archive/Location-Sharing.md
          §3.4), asked with the app's reason before the first share. Read in the background only by LocationShareService, a
@@ -40,6 +56,71 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- The live location confirmation hides other apps' overlays while it shows (Android 12+, LocationShare.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- The vault's device memory key asks for the phone's lock or a biometric through BiometricPrompt (KeyVault.kt),
+         which refuses an app without this (a normal permission, granted at install). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- androidx.biometric (a dependency of androidx.credentials, the Credential Manager provider) asks for the old
+         fingerprint permission, for Android 8 and 9's FingerprintManager; the app's prompt is BiometricPrompt alone. -->
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
+    <!-- A page's navigator.vibrate (Chat's swipe to reply, Send later's long press, the message sheet): the WebView
+         vibrates only for an app that declares this (a normal permission, granted at install), and does nothing
+         otherwise. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The camera app for a page's file input with capture (Chat's Attach › Camera, RustWebChromeClient's
+         showImageCapturePicker and showVideoCapturePicker): Android 11+ hides other apps from this one unless it names
+         what it asks for, so resolveActivity found no camera and the page got the photo picker instead.
+         The browsers whose site the autofill service takes (moqui_vault::fill::app::KNOWN_BROWSERS): the service reads
+         the signing certificates of the app it fills, which Android hides from it too (AppsFilter BLOCKED), so it
+         answered no browser at all. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+        <!-- ExternalLinks.openExternal finds the other apps that open a web link, so a build that takes the hosts of
+             MOQUI_ANDROID_LINK_HOSTS opens one in the browser and not in itself (Android 11 and later hide them
+             otherwise); a build's custom schemes are added by the generated manifest (app/build.gradle.kts) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="com.chrome.dev" />
+        <package android:name="com.chrome.canary" />
+        <package android:name="org.chromium.chrome" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.mozilla.firefox_beta" />
+        <package android:name="org.mozilla.fenix" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.vivaldi.browser" />
+        <package android:name="com.duckduckgo.mobile.android" />
+    </queries>
+    <!-- The account's own mesh radio (MeshRadio.kt, plans/archive/Chat-Mesh.md §4.7, CM10). Bluetooth LE: scanning (never for the
+         location; before Android 12 a scan needs the precise location above) and connecting, asked with the app's
+         reason when a Bluetooth radio is added. USB: the USB host API, the device's permission asked when it is added.
+         A radio kept in the background (off by default) has MeshRadioService, a foreground service of type
+         connectedDevice; Android 14 asks such a service for a device permission, and CHANGE_NETWORK_STATE (granted at
+         install) is the one a Wi-Fi radio's service has. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -104,7 +185,80 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="org.moqui.mobile" android:path="/join" />
             </intent-filter>
+            <!-- A mesh radio plugged in (MeshRadio.kt, CM10): Android offers the app for the USB serial chips of MeshCore
+                companions (res/xml/mesh_usb_devices.xml); "always" there gives the app the device's permission. -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/mesh_usb_devices" />
+            <!-- Text, links, images and files any app shares (plans/archive/Autofill-Tools.md §3.12, src/share.rs): the shell's
+                Share to; a link to one of a build's own hosts still opens as a link (MainActivity.shared). The files are
+                copied by SharedFiles within ShareRules' limits, from another app's content: address only. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
+
+        <!-- The vault's autofill service (plans/archive/Autofill-Tools.md §3.12, src/autofill.rs): bound by the OS only; from Android 11,
+            where the vault's device memory key opens (values-v30/bools.xml). -->
+        <service
+            android:name=".MoquiAutofillService"
+            android:enabled="@bool/autofill_enabled"
+            android:label="@string/autofill_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
+        </service>
+        <!-- The autofill's unlock and picker (AutofillActivity.kt): the dataset's authentication, its own task, no
+            WebView. -->
+        <activity
+            android:name=".AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.autofill"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+        <!-- The vault as a Credential Manager provider of passwords and passkeys (plans/archive/Autofill-Tools.md §3.12, §3.13,
+            src/passkey.rs): bound by the OS only; from Android 14 (values-v34/bools.xml). -->
+        <service
+            android:name=".MoquiCredentialProviderService"
+            android:enabled="@bool/credential_provider_enabled"
+            android:label="@string/autofill_label"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider" />
+        </service>
+        <!-- The provider's entries open this (CredentialActivity.kt): the unlock, a sign-in's answer, a save; its own
+            task, no WebView. -->
+        <activity
+            android:name=".CredentialActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density|smallestScreenSize"
+            android:taskAffinity="${applicationId}.credential"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
 
         <!-- The ring on the screen, over the lock screen; its own task, so it never shows the app's pages. -->
         <activity
@@ -151,6 +305,12 @@
             android:name=".CallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone|camera" />
+        <!-- The mesh radio kept, and polled, while the app is in the background (MeshRadio.kt): only when the person
+            chose that for the radio, started from the app in front. -->
+        <service
+            android:name=".MeshRadioService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <!-- The media notification of a server page's audio or video (MediaPlayback.kt) -->
         <service
             android:name=".MediaPlaybackService"
@@ -163,6 +323,29 @@
         <receiver
             android:name=".ChatActionReceiver"
             android:exported="false" />
+        <!-- The contacts sync (plans/archive/Comms-Messaging2.md §4): the app's account type, whose authenticator makes no account
+            and gives out no token (Add account opens the app), and the sync adapter, which AccountManager and the sync
+            manager bind. No android.provider.CONTACTS_STRUCTURE metadata: the account is Android's writable fallback type. -->
+        <service
+            android:name=".ContactsAuthenticatorService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accounts.AccountAuthenticator"
+                android:resource="@xml/authenticator" />
+        </service>
+        <service
+            android:name=".ContactsSyncService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.content.SyncAdapter" />
+            </intent-filter>
+            <meta-data
+                android:name="android.content.SyncAdapter"
+                android:resource="@xml/syncadapter" />
+        </service>
         <!-- UnifiedPush's events: an account's endpoint and its messages (UnifiedPushService.kt; the connector's own
             receiver, exported, hands them over to this, which is not) -->
         <service

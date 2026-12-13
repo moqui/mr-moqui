@@ -453,7 +453,7 @@ fn cancel_run_admin(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             Value::string(state.status_id()),
         )])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }

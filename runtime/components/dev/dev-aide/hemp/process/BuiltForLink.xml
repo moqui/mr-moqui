@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Built-for link" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A design and what was built from it, written together (plans/Dev-HEMP.md H30, §3.3, §3.4): the link in the
+        design's HEMP file and the tag in the screen, form, service, entity, data file or code file, in one change set, so
+        the check finds the two equal. Create screen, Finish, Add to data model and Link to on a design item do
+        it.</description>
+    <link type="designs" ref="story/Implement#ar4da"/>
+    <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+    <link type="designs" ref="story/TechnicalDesign#asgsv"/>
+    <link type="designs" ref="story/TechnicalDesign#ao55s"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.link#HempBuilt"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.unlink#HempBuilt"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.add#HempDataModel"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.create#HempOutlineScreen"/>
+    <link type="implements" artifact="service:org.moqui.devaide.HempServices.finish#HempOutlineScreen"/>
+    <link type="code" file="src/hemp/built.rs"/>
+    <link type="code" file="src/hemp/outline/screen.rs"/>
+    <trigger>A user links a design item to what was built for it: Create screen or Finish on a Screen Outline, Add to data
+        model on a Data Statement, or Link to on a design item.</trigger>
+    <step id="tm8ce"><text>Refuse a link the registry does not allow from the item's kind, or a target that is not an exact
+        index id, or a code file outside the component.</text></step>
+    <step id="t4hqz"><text>Refuse a target in a file the user may not write: the tag goes only in a writable component, and an
+        upstream entity is extended in the site component instead.</text></step>
+    <step id="ty1wo"><text>Write the link under the design item in its HEMP file.</text></step>
+    <step id="tl7ds"><text>Write the tag with the item's reference, its component always named, directly before the target
+        element of an XML file or as a line comment above the line named in a code file; add the reference to a tag that
+        is there.</text></step>
+    <step id="t0bxk"><text>Commit both files in one change set; Finish turns the prototype link into implements and leaves the
+        tag as it is.</text></step>
+</process-outline>

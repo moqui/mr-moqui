@@ -71,7 +71,7 @@ const answers = {
     "/apps/BasicComms/Inbox/Mail/threads": () => ({ threadList: [], hasMore: false, nextCursor: null, storeList: ["email"], failedStores: [], termList: [] }),
     "/apps/BasicComms/Inbox/Compose/composeData": () => ({ compose: clone(server.compose || { identityList: [{ value: "acct1", label: "ann@example.com" }],
         fromValue: "acct1", to: [], kind: "new" }) }),
-    "/apps/BasicComms/Inbox/Compose/saveDraft": () => ({ emailMessageId: "E9", draftStamp: 77 })
+    "/apps/BasicComms/Inbox/Compose/saveDraft": () => ({ emailMessageId: server.draftId || "E9", draftStamp: 77 })
 };
 const requests = [];
 const asked = (path, method) => requests.filter((request) => request.path === path && request.method === (method || "GET"));
@@ -79,12 +79,17 @@ moqui.request = (url, options) => {
     const path = String(url).split("?")[0];
     const method = (options && options.method) || "GET";
     const params = options && moqui.isPlainObject(options.params) ? options.params : {};
-    const request = { path, method, params, events: 0 };
+    const request = { path, method, params, events: 0, at: performance.now() };
     requests.push(request);
     const answer = answers[path];
     if (!server.online && method !== "GET") {
         moqui.noteAnswer(502, unreachableHeaders);
         return Promise.reject({ ok: false, status: 502, headers: unreachableHeaders, text: "The server could not be reached", json: undefined });
+    }
+    // a send refused (500) after server.sendDelay ms, when a test sets server.sendFail
+    if (path === "/apps/BasicComms/Inbox/Compose/send" && server.sendFail) {
+        return new Promise((resolve, reject) => setTimeout(() => { request.answeredAt = performance.now();
+            reject({ ok: false, status: 500, headers: plainHeaders, json: { errors: "Not sent" } }); }, server.sendDelay || 0));
     }
     if (path === "/apps/BasicComms/Inbox/Compose/saveDraft" && server.saveError) {
         return Promise.reject({ ok: false, status: 503, headers: plainHeaders, json: { errors: server.saveError } });
@@ -94,6 +99,16 @@ moqui.request = (url, options) => {
     const json = answer ? answer(params) : {};
     // how many events the answer has, for a check of how often a page decrypts them
     request.events = ((json.eventList || (json.timeline && json.timeline.eventList)) || []).length;
+    // a draft's save answered after server.saveDelay ms, a send after server.sendDelay, and a composeData of a subject after
+    // server.composeDelay[subject], when a test sets them; answeredAt is when, for a check of order
+    const delay = path === "/apps/BasicComms/Inbox/Compose/saveDraft" ? server.saveDelay
+        : path === "/apps/BasicComms/Inbox/Compose/send" ? server.sendDelay
+        : path === "/apps/BasicComms/Inbox/Compose/composeData" && server.composeDelay ? server.composeDelay[params.subject] : 0;
+    if (delay) {
+        return new Promise((resolve) => setTimeout(() => { request.answeredAt = performance.now(); resolve({ ok: true, status: 200, headers, json, text: "" }); },
+            delay));
+    }
+    request.answeredAt = performance.now();
     return Promise.resolve({ ok: true, status: 200, headers, json, text: "" });
 };
 
@@ -107,6 +122,11 @@ const MD5_KINDS = MD4_KINDS.concat(["chat-edit", "chat-redact", "chat-react", "p
 const ops = [];
 const listeners = [];
 const host = { kinds: { clientApi: 3, kinds: MD4_KINDS, internalSend: false }, added: [], retried: [], discarded: [], pendingOpen: null };
+// the SIM texts' stand-in (window.moquiDesktop.sim below): one thread, shown once a test holds the role
+const simSent = Date.now() - 60000;
+const simHost = { held: false, dialer: false, dialed: [],
+    threads: [{ threadId: 1, key: "+16505551212", numbers: ["+16505551212"], snippet: "Hello from the network", date: simSent, unreadCount: 0, subId: 1, outgoing: false }],
+    messages: { 1: [{ id: "s:1", date: simSent, text: "Hello from the network", outgoing: false, status: "received", sender: "+16505551212", files: [] }] } };
 const tell = (event) => listeners.slice().forEach((fn) => fn(event || { kind: "changed" }));
 const opOf = (id) => ops.find((op) => op.id === id);
 // an operation moved on by the host (its state, error, refusal or conflict), and the pages told
@@ -167,7 +187,23 @@ window.moquiDesktop = {
     outbox, drafts,
     signOut: () => Promise.resolve(),
     openRemote: () => Promise.resolve(),
-    setCounts() {}, setPresence() {}, storageScope: "a1"
+    setCounts() {}, setPresence() {}, storageScope: "a1",
+    // the phone APK's SIM texts: not the texting app (no threads listed) until a test makes it so (simHost.held)
+    sim: Object.freeze({
+        state: () => Promise.resolve({ sms: { built: true, held: simHost.held, lost: false, syncAccount: null }, dialer: { built: simHost.dialer } }),
+        threads: () => Promise.resolve({ threads: simHost.held ? simHost.threads : [] }),
+        thread: (args) => Promise.resolve({ messages: simHost.messages[String(args.threadId)] || [], more: false }),
+        read: () => Promise.resolve({ read: true }),
+        send: () => Promise.resolve({ reasonCode: "standIn" }),
+        remove: () => Promise.resolve({ deleted: true }),
+        lines: () => Promise.resolve({ lines: [] }),
+        callLog: () => Promise.resolve({ calls: [] }),
+        // the SIM's voicemail placed; a number left to the page (no SIM line: goOn)
+        dial: (args) => {
+            simHost.dialed.push(args);
+            return Promise.resolve(args.voicemail && !args.number ? { state: "placed", emergency: false, reason: null } : { state: "goOn", emergency: false, reason: null });
+        }
+    })
 };
 
 // the shell, mounted once; open(path) shows a bundled screen as a link from the host does
@@ -520,10 +556,13 @@ test("the Inbox: a thread change that conflicted says it changed on the server a
     await open("/qapps/BasicComms/Inbox", "mail");
     await until(() => document.querySelector(".m-inbox-outbox") && document.querySelector(".m-inbox-outbox").textContent.includes("1 change waits to be made"), "the change waiting");
     const lists = asked("/apps/BasicComms/Inbox/Mail/threads").length;
-    move(state.id, { state: "conflict", current: { conflicts: [{ key: "email:E1", current: { archived: false }, message: "A new message came" }] } });
+    // with a thread that failed on the server every time beside it (MD5-5): named too, with its reason
+    move(state.id, { state: "conflict", current: { conflicts: [{ key: "email:E1", current: { archived: false }, message: "A new message came" }],
+        failed: [{ key: "email:T2", message: "lock wait timeout", fault: true }] } });
     const conflict = await until(() => document.querySelector(".m-inbox-outbox-change[data-outbox='conflict']"), "the conflict");
     assert.ok(conflict.textContent.includes("Archive"));
-    assert.ok(conflict.textContent.includes("Changed on the server: the thread shows its state there (A new message came)"));
+    assert.ok(conflict.textContent.includes("Changed on the server: the thread shows its state there (A new message came); Not made: lock wait timeout"),
+        conflict.textContent);
     await until(() => asked("/apps/BasicComms/Inbox/Mail/threads").length > lists, "the list read again");
     assert.ok(!document.querySelector(".m-inbox-outbox").textContent.includes("change waits"), "not counted as waiting");
     // a later change of the same thread waits: Retry would land after it and undo it, so it asks first
@@ -726,7 +765,7 @@ test("the Inbox: a thread change that conflicted says it changed on the server a
     assert.equal(kept.get("ironstone.compose.email.E123"), edited, "the offline edits kept as they were");
 });
 
-test("Compose: offline, an internal message waits in the outbox where the server takes its send once, and a server draft's send carries its stamp", async () => {
+test("Compose: offline, an internal message waits in the outbox where the server takes its send once; a server draft's saves and send carry its stamp, and a file dropped while it sends is refused", async () => {
     const readyCompose = async (matches, description) => {
         const current = await until(() => {
             const candidate = root.$refs.view;
@@ -773,12 +812,303 @@ test("Compose: offline, an internal message waits in the outbox where the server
     compose = await open("/qapps/BasicComms/Inbox/Compose?emailMessageId=E5", "compose");
     compose = await readyCompose(current => current.query.emailMessageId === 'E5' && current.draft.emailMessageId === 'E5' &&
         current.draftStamp === 1234, 'the server draft');
+    // online, its saves carry the stamp it last had: the one it opened with, then the one its save answered
+    server.online = true;
+    const saves = () => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.emailMessageId === "E5");
+    compose.draft.subject = "Plan again";
+    assert.equal(await compose.save(true), true, "saved");
+    assert.equal(saves().slice(-1)[0].params.baseStamp, "1234", "the stamp it opened with");
+    compose.draft.subject = "Plan once more";
+    assert.equal(await compose.save(true), true, "saved again");
+    assert.equal(saves().slice(-1)[0].params.baseStamp, "77", "the stamp the last save answered");
+    // a send under way: a file dropped or picked has no draft to go to, so it is refused and nothing goes up
+    const uploads = asked("/apps/BasicComms/Inbox/Compose/upload", "POST").length;
+    compose.sending = true;
+    await Vue.nextTick();
+    const attach = document.querySelector(".m-compose [aria-label='Attach files']");
+    assert.ok(attach && (attach.disabled || attach.classList.contains("disabled")), "Attach is off while it sends");
+    compose.onDrop({ dataTransfer: { files: [new File(["x"], "late.txt", { type: "text/plain" })] } });
+    compose.onPicked([new File(["y"], "picked.txt", { type: "text/plain" })]);
+    assert.equal(asked("/apps/BasicComms/Inbox/Compose/upload", "POST").length, uploads, "nothing uploaded while it sends");
+    compose.sending = false;
+    server.online = false;
     compose.send();
     const mail = await until(() => host.added.find((op) => op.kind === "mail-send" && op.payload.fields.emailMessageId === "E5"), "the send queued");
-    assert.equal(mail.payload.fields.baseStamp, "1234");
+    assert.equal(mail.payload.fields.baseStamp, "77");
     assert.equal(mail.id, "mE5", "by the draft's clientRef");
     server.online = true;
     server.compose = null;
+});
+
+test("Compose: an email draft saved online is read once for each save, after it or as it is left (Close, Back), so the app keeps it and Drafts reopens it offline (MD4 check 4)", async () => {
+    server.online = true;
+    server.compose = null;
+    const draftRead = (id) => asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.emailMessageId === id);
+    const write = async (subject) => {
+        const compose = await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        // the change seen (its watcher, which saves a moment later)
+        await Vue.nextTick();
+        return ready || compose;
+    };
+    try {
+        // Close, which saves it first
+        server.draftId = "E41";
+        const closed = await write("Kept");
+        await closed.close();
+        await until(() => draftRead("E41").length, "the saved draft read as Compose closes");
+        assert.deepEqual(draftRead("E41")[0].params, { emailMessageId: "E41" });
+        // saved, then left for another screen (Back in the shell, a link), not by Close: read as it goes
+        server.draftId = "E42";
+        const left = await write("Left");
+        assert.equal(await left.save(true), true, "saved");
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E42").length, "the saved draft read as Compose is left");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(draftRead("E42").length, 1, "read once");
+        assert.equal(draftRead("E41").length, 1, "the closed one read once too");
+
+        const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+        // left within the timed save's wait (its last edit not saved yet): saved as it goes, by Compose's own path, then read
+        server.draftId = "E43";
+        await write("Window");
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E43").length, "the last edit saved and the draft read as Compose is left");
+        await settle();
+        assert.equal(saves("Window offline").length, 1, "the last edit saved, once, by Compose's saveDraft");
+        assert.ok(draftRead("E43")[0].at >= saves("Window offline")[0].answeredAt, "read after the save was answered");
+        assert.equal(draftRead("E43").length, 1, "read once");
+        // a new message left during its first save (no id until it is answered): read with the id it is given
+        server.draftId = "E44";
+        server.saveDelay = 200;
+        const first = await write("First");
+        first.save(true);
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E44").length, "the new message read once its first save gave it an id");
+        await settle();
+        assert.ok(draftRead("E44")[0].at >= saves("First offline")[0].answeredAt, "read after the first save was answered");
+        assert.equal(draftRead("E44").length, 1, "read once");
+        // saved online, then the server lost with Compose still open (MD4-4 on a Mac): read after its save, before it is
+        // left, so the app has it; left offline, nothing more is asked
+        server.draftId = "E47";
+        const kept = await write("Kept before");
+        assert.equal(await kept.save(true), true, "saved");
+        await until(() => draftRead("E47").length, "the draft read after its save, Compose still open");
+        assert.ok(draftRead("E47")[0].at >= saves("Kept before offline")[0].answeredAt, "read after the save was answered");
+        server.online = false;
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await settle();
+        assert.equal(draftRead("E47").length, 1, "read once: its save was kept already");
+        server.online = true;
+        // a draft on the server left with a save in flight: read after each save, the last after that save, not one
+        // save behind
+        server.saveDelay = 0;
+        server.draftId = "E45";
+        const flight = await write("Flight");
+        assert.equal(await flight.save(true), true, "saved");
+        flight.draft.subject = "Flight again";
+        await Vue.nextTick();
+        server.saveDelay = 200;
+        flight.save(true);
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => draftRead("E45").length, "the draft read as Compose is left");
+        await settle();
+        assert.ok(draftRead("E45").slice(-1)[0].at >= saves("Flight again")[0].answeredAt, "read after the save in flight was answered");
+        assert.equal(draftRead("E45").length, 2, "read once for each of its two saves");
+    } finally {
+        server.online = true;
+        server.draftId = null;
+        server.saveDelay = 0;
+    }
+});
+
+// COM-04, December 4 review: a rich draft left by Back kept its subject, but the reopened editor did not show its body
+test("Compose: a rich body typed in the editor and left by Back before its timed save is saved, and shown again when the draft is reopened", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const composeAnswer = answers["/apps/BasicComms/Inbox/Compose/composeData"];
+    const ready = (check) => until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && check(current) && current; },
+        "Compose ready");
+    const editorOf = (compose) => until(() => compose.$refs.editor && compose.$refs.editor.state === "ready" && compose.$refs.editor.editor, "the rich editor");
+    let dockKey = null;
+    try {
+        server.draftId = "E46";
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Rich", "compose");
+        const compose = await ready((current) => current.query.subject === "Rich");
+        compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        compose.draft.subject = "Rich back";
+        // typed: the text a keystroke becomes in ProseMirror (a transaction inserting it at the selection), with a bold word
+        const editor = await editorOf(compose);
+        const view = editor.view;
+        view.dispatch(view.state.tr.insertText("Typed rich "));
+        editor.commands.toggleBold();
+        view.dispatch(view.state.tr.insertText("body"));
+        await Vue.nextTick();
+        assert.ok(editor.getHTML().includes("<strong>body</strong>"), "typed in the editor: " + editor.getHTML());
+        assert.ok(String(compose.draft.body).includes("Typed rich "), "the editor's text is the draft's body: " + compose.draft.body);
+        // left by the shell's Back (the header's, Android's) within the timed save's wait
+        root.goBack();
+        await until(() => root.view === "mail", "Back to the Inbox");
+        const saved = await until(() => saves("Rich back")[0], "the draft saved as Compose is left");
+        assert.ok(String(saved.params.body).includes("Typed rich <strong>body</strong>"), "the save on Back carries the typed body: " + saved.params.body);
+        // reopened from Drafts: the server answers with the body it was given
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = (params) => (params.emailMessageId !== "E46" ? composeAnswer(params) : { compose: {
+            identityList: [{ value: "acct1", label: "ann@example.com" }], fromValue: "acct1", to: [{ value: "cy@example.com", label: "Cy", kind: "email" }],
+            subject: saves("Rich back").slice(-1)[0].params.subject, body: saves("Rich back").slice(-1)[0].params.body, emailMessageId: "E46", kind: "draft", draftStamp: 77 } });
+        // as a Drafts row opens it: in a composer dock of the Inbox
+        const mail = root.$refs.view;
+        mail.compose({ emailMessageId: "E46" });
+        const dock = mail.docks.find((item) => item.query.emailMessageId === "E46");
+        const reopened = await until(() => { const container = root.activeContainers["inbox-dock-" + dock.key]; const screen = container && container.$refs.screen;
+            return screen && screen.state === "ready" && screen.draft && screen.draft.emailMessageId === "E46" && screen; }, "the draft in its dock");
+        dockKey = dock.key;
+        assert.equal(reopened.layout, "dock");
+        assert.equal(reopened.draft.subject, "Rich back");
+        assert.ok(String(reopened.draft.body).includes("Typed rich "), "the reopened draft's body: " + reopened.draft.body);
+        const shown = await editorOf(reopened);
+        await until(() => shown.getHTML().includes("Typed rich <strong>body</strong>"), "the typed body in the reopened editor", 1000)
+            .catch((err) => { throw new Error(err.message + ": " + shown.getHTML()); });
+    } finally {
+        if (dockKey && root.view === "mail") root.$refs.view.closeDock(dockKey);
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = composeAnswer;
+        server.draftId = null;
+    }
+});
+
+test("Compose left with a send under way makes no draft beside it; left for another query it shows loading while it saves; a late composeData of an earlier start is dropped", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 400));
+    const composeAnswer = answers["/apps/BasicComms/Inbox/Compose/composeData"];
+    const write = async (subject) => {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        await Vue.nextTick();
+        return ready;
+    };
+    try {
+        // a new message sent within the timed save's wait, left while its send is under way: the send makes the message,
+        // and no saveDraft makes a second one beside it
+        server.sendDelay = 300;
+        const sending = await write("Sending");
+        sending.send();
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await settle(600);
+        assert.equal(saves("Sending offline").length, 0, "no draft saved beside the send");
+        assert.equal(asked("/apps/BasicComms/Inbox/Compose/send", "POST").filter((request) => request.params.subject === "Sending offline").length, 1, "sent once");
+        server.sendDelay = 0;
+
+        // left for another Compose query with a save that takes a while: the old draft shows loading at once, not editable
+        // under the new URL, and the page starts on the new query once the save ends
+        server.saveDelay = 300;
+        const loading = await write("Loading");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Next", "compose");
+        assert.equal(loading.state, "loading", "the old draft shows loading while it is saved");
+        assert.equal(saves("Loading offline")[0].answeredAt, undefined, "its save not answered yet while it shows loading");
+        assert.equal(saves("Loading offline").length, 1, "its edit saved");
+        await until(() => loading.state === "ready" && loading.query.subject === "Next", "the page started on the new query");
+        server.saveDelay = 0;
+
+        // two quick starts, the first one's composeData answered last: dropped, the page is the second's
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = (params) => Object.assign(composeAnswer(params), { compose: Object.assign(composeAnswer(params).compose,
+            { subject: params.subject || "" }) });
+        server.composeDelay = { First: 300 };
+        await open("/qapps/BasicComms/Inbox/Compose?subject=First", "compose");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Second", "compose");
+        const page = await until(() => { const current = root.$refs.view; return current && current.state === "ready" && current.draft.subject === "Second" && current; }, "the second start");
+        await settle(500);
+        assert.equal(page.draft.subject, "Second", "the first start's late answer did not replace the second's draft");
+        assert.ok(asked("/apps/BasicComms/Inbox/Compose/composeData").some((request) => request.params.subject === "First"), "the first start asked for its composeData");
+    } finally {
+        server.sendDelay = 0;
+        server.saveDelay = 0;
+        server.composeDelay = null;
+        answers["/apps/BasicComms/Inbox/Compose/composeData"] = composeAnswer;
+    }
+});
+
+test("Compose waits for a send under way: left and the send refused, the edit is saved once; for another query, the page starts after the send with none of the old ids; Close saves nothing beside it; back again during the send goes to Sent and never sends twice", async () => {
+    server.online = true;
+    server.compose = null;
+    const saves = (subject) => asked("/apps/BasicComms/Inbox/Compose/saveDraft", "POST").filter((request) => request.params.subject === subject);
+    const sends = (subject) => asked("/apps/BasicComms/Inbox/Compose/send", "POST").filter((request) => request.params.subject === subject);
+    const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 400));
+    const write = async (subject) => {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=" + encodeURIComponent(subject), "compose");
+        const ready = await until(() => { const current = root.$refs.view; return root.view === "compose" && current && current.state === "ready" && current; }, "Compose ready");
+        ready.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        ready.draft.subject = subject + " offline";
+        await Vue.nextTick();
+        return ready;
+    };
+    // the refused send's own warning, which the page logs as it should
+    const warn = console.warn;
+    console.warn = (...args) => { if (!/request failed, status 500/.test(String(args[0]))) warn.apply(console, args); };
+    try {
+        // the page left while its send is under way, and the send refused: what was written is saved, once
+        server.sendDelay = 300;
+        server.sendFail = true;
+        const refused = await write("Refused");
+        refused.send();
+        await open("/qapps/BasicComms/Inbox/Mail", "mail");
+        await until(() => sends("Refused offline")[0] && sends("Refused offline")[0].answeredAt, "the send refused");
+        await settle();
+        assert.equal(saves("Refused offline").length, 1, "the edit saved once after the refused send");
+        server.sendFail = false;
+
+        // another Compose query while a draft's send is under way: the page starts on it only once the send is answered,
+        // and the new draft has none of the old one's ids
+        server.draftId = "E47";
+        const busy = await write("Busy");
+        assert.equal(await busy.save(true), true, "saved as E47");
+        busy.draft.subject = "Busy again";
+        await Vue.nextTick();
+        busy.send();
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Fresh", "compose");
+        assert.equal(busy.state, "loading", "the old draft shows loading while its send is under way");
+        await until(() => busy.state === "ready" && busy.query.subject === "Fresh", "the page started on the new query");
+        const fresh = asked("/apps/BasicComms/Inbox/Compose/composeData").filter((request) => request.params.subject === "Fresh");
+        assert.ok(fresh.length && fresh[0].at >= sends("Busy again")[0].answeredAt, "started after the send was answered");
+        assert.equal(busy.draft.emailMessageId, null, "no old id on the new draft");
+        assert.equal(busy.sent, false, "the new draft is not sent");
+        assert.equal(saves("Busy again").length, 0, "no save beside the send");
+
+        // Close while a send is under way: nothing saved beside it
+        server.draftId = "E48";
+        const closing = await write("Closing");
+        closing.send();
+        closing.close();
+        await settle(600);
+        assert.equal(saves("Closing offline").length, 0, "Close saved nothing beside the send");
+        assert.equal(sends("Closing offline").length, 1, "sent once");
+
+        // another query and back again while the send is under way, the send then made: not the sent message shown as a
+        // draft to send again, but Sent, as after any send; and a second Send makes no second message
+        server.draftId = "E49";
+        const twice = await write("Twice");
+        twice.send();
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Other", "compose");
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Twice", "compose");
+        await until(() => sends("Twice offline")[0] && sends("Twice offline")[0].answeredAt, "the send made");
+        await until(() => root.view !== "compose", "gone to Sent");
+        twice.send();
+        await settle();
+        assert.equal(sends("Twice offline").length, 1, "sent once");
+        assert.equal(saves("Twice offline").length, 0, "no save beside the send");
+    } finally {
+        console.warn = warn;
+        server.sendDelay = 0;
+        server.sendFail = false;
+        server.draftId = null;
+    }
 });
 
 test("Compose keeps unsaved changes open without an identity or after storage failures, and recovery preserves the message", async () => {
@@ -1021,9 +1351,10 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
     }
 });
 
-test("a revoked key holds what waits, each saying to sign in again; a held item stops no other", async () => {
+test("a revoked key holds what waits, each saying to sign in again; a held item stops no other; a stuck one says why", async () => {
     server.online = true;
-    ops.push({ id: "h1", kind: "chat-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", text: "held for the key", threadRootEventSeq: null } },
+    ops.push({ id: "s1", kind: "chat-send", state: "retry", attempts: 2, error: "Server busy", createdMs: Date.now(), payload: { chatRoomId: "R1", text: "tried twice", threadRootEventSeq: null } },
+        { id: "h1", kind: "chat-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", text: "held for the key", threadRootEventSeq: null } },
         { id: "h2", kind: "chat-edit", state: "held", attempts: 1, createdMs: Date.now(), payload: { chatRoomId: "R1", eventSeq: 5, body: "<p>x</p>" } },
         { id: "w1", kind: "chat-send", state: "queued", attempts: 0, createdMs: Date.now() + 1, payload: { chatRoomId: "R1", text: "after it", threadRootEventSeq: null } },
         { id: "h3", kind: "mail-send", state: "held", attempts: 1, createdMs: Date.now(), payload: { clientRef: "h3", fields: { subject: "Held mail", fromValue: "acct1" } } });
@@ -1034,6 +1365,11 @@ test("a revoked key holds what waits, each saying to sign in again; a held item 
     assert.ok((await until(() => change("chat-edit", "held"), "the held edit")).textContent.includes("Edit: waiting, sign in again to send it"));
     const after = await until(() => document.querySelector(".m-chat-pending[data-client-ref='w1']"), "the next message");
     assert.equal(after.getAttribute("data-pending"), "waiting");
+    // after two tries a waiting message says why and offers Retry and Delete, never a silent "Waiting to send"
+    const stuck = await until(() => document.querySelector(".m-chat-pending[data-client-ref='s1'][data-pending='waiting']"), "the stuck message");
+    assert.ok(stuck.textContent.includes("Not sent yet: Server busy · trying again"), stuck.textContent);
+    assert.ok(stuck.textContent.includes("Retry") && stuck.textContent.includes("Delete"), stuck.textContent);
+    assert.ok(!after.textContent.includes("Retry"), after.textContent);
     await open("/qapps/BasicComms/Inbox", "mail");
     const mail = await until(() => Array.from(document.querySelectorAll(".m-inbox-outbox-item")).find((item) => item.textContent.includes("Held mail")), "the held mail");
     assert.ok(mail.textContent.includes("Waiting: sign in again to send it"));
@@ -1768,6 +2104,16 @@ test("the notification check shows the device's state, a fix for each item that 
         row("dialAccount").querySelector("button").click();
         row("contacts").querySelector("button").click();
         assert.deepEqual(fixes.slice(-2), ["callingAccounts", "contacts"]);
+        // turned off in Android's Calling accounts (disabled): said so, with the same fix; not registered (off): no row
+        state = Object.assign({}, state, { dialAccount: "disabled" });
+        await root.readPushCheck();
+        await until(() => !row("dialAccount").textContent.includes("If it is not on yet"), "the calling account turned off");
+        assert.ok(row("dialAccount").textContent.includes("Turn on MR Moqui under Calling accounts in the phone settings"));
+        row("dialAccount").querySelector("button").click();
+        assert.deepEqual(fixes.slice(-1), ["callingAccounts"]);
+        state = Object.assign({}, state, { dialAccount: "off" });
+        await root.readPushCheck();
+        await until(() => !row("dialAccount"), "not registered: no row");
         state = Object.assign({}, state, { dialAccount: "on", contacts: true });
         await root.readPushCheck();
         await until(() => !row("contacts").querySelector("button"), "the contacts allowed");
@@ -1789,10 +2135,94 @@ test("the notification check shows the device's state, a fix for each item that 
     }
 });
 
+// plans/archive/Comms-Messaging2.md §3: the phone APK's carrier call bar counts from the call's start as soon as it is told (a desktop
+// run found it at 0:00 until the clock's first tick, the clock left at the shell's start)
+test("the call bar shows a call's time from its start at once, and goes at its end", () => {
+    const shell = moqui.bundledComponent("Shell/Root");
+    const vm = { simCall: null, simCallNow: Date.now() - 3600000, simCallTimer: null };
+    try {
+        shell.methods.onSimTold.call(vm, { detail: { what: "simCall", json: { state: "active", startedMs: Date.now() - 65000, name: "Ann" } } });
+        assert.equal(shell.computed.simCallText.call(vm), "On a call · 1:05 · Ann");
+        shell.methods.onSimTold.call(vm, { detail: { what: "simCall", json: { state: "ended" } } });
+        assert.equal(vm.simCall, null);
+        assert.equal(vm.simCallTimer, null, "its clock stops");
+    } finally {
+        if (vm.simCallTimer) clearInterval(vm.simCallTimer);
+    }
+});
+
+// plans/archive/Comms-Messaging2.md §1: the palette's Recent and Saved finds in the shell are the server's screens it opened in app
+// windows, titled and with their saved finds from their menu data (as the web's), kept in the account's storage
+test("the palette's Recent and Saved finds: the screens opened in app windows, from their menu data, kept for the account", async () => {
+    await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
+    // as the server answers it: webroot's menuData transition under /apps, with /apps links (a desktop run found the shell
+    // asking /qapps/menuData, which answers the Applications page)
+    answers["/menuData/apps/Orders/FindOrder"] = () => [{ title: "Orders", pathWithParams: "/apps/Orders", savedFinds: [] },
+        { title: "Find Order", pathWithParams: "/apps/Orders/FindOrder", savedFinds: [{ title: "Open orders", pathWithParams: "/apps/Orders/FindOrder?formListFindId=F1" }] }];
+    try {
+        root.setUrl("/qapps/Orders/FindOrder?statusId=open");
+        await until(() => root.paletteSavedFinds.length, "the screen's saved finds");
+        assert.deepEqual(root.paletteRecent[0], { title: "Orders - Find Order", url: "/qapps/Orders/FindOrder?statusId=open" });
+        assert.deepEqual(root.paletteSavedFinds[0], { title: "Open orders", subtitle: "Find Order", icon: "sym_o_saved_search",
+            url: "/qapps/Orders/FindOrder?formListFindId=F1" });
+        assert.equal(root.view, "chat", "the shell's own screen stays; the comms screens are not Recent");
+        assert.ok(String(localStorage.getItem(moqui.scopedKey("moqui.shell.recent"))).includes("formListFindId=F1"), "kept for the account");
+    } finally {
+        delete answers["/menuData/apps/Orders/FindOrder"];
+        root.recentScreens = [];
+        localStorage.removeItem(moqui.scopedKey("moqui.shell.recent"));
+    }
+});
+
+// plans/archive/Comms-Messaging2.md §1: another person's request to verify while no encrypted room shows it: the shell asks in its own
+// dialog where no screen shows it (Accept takes it and opens My devices; Not now cancels it), and leaves it to Chat, which
+// shows it outside an encrypted room too; never in two dialogs
+test("another person's request to verify: the shell's dialog where nothing shows it, Chat's outside an encrypted room, never both", async () => {
+    const crypto = moqui.crypto;
+    const kept = { verification: crypto.verification, list: crypto.state.verifications };
+    const steps = [];
+    crypto.verification = (flowId, action) => { steps.push(flowId + ":" + action); return Promise.resolve(); };
+    answers["/apps/BasicComms/Settings/Devices/peerNames"] = () => ({ nameMap: { bob: "Bob" } });
+    answers["/apps/BasicComms/Settings/Devices/devices"] = () => ({ deviceList: [] });
+    answers["/apps/BasicComms/Settings/Devices/keySettings"] = () => ({ verifiedDevicesOnly: false });
+    const flow = (flowId, extra) => Object.assign({ flowId, otherUserId: "bob", otherDeviceId: "BOBDEV", weStarted: false, phase: "requested", ready: false,
+        done: false, cancelled: false }, extra || {});
+    const asking = () => document.querySelector(".m-shell-verify-ask");
+    try {
+        await open("/qapps/BasicComms/Inbox", "mail");
+        crypto.state.verifications = [flow("V1")];
+        await until(() => asking() && asking().textContent.includes("Bob asks to verify this device"), "the shell's dialog, with their name");
+        button(asking(), "Not now").click();
+        await until(() => !asking(), "Not now closes it");
+        assert.deepEqual(steps, ["V1:cancel"], "and cancels the request");
+        crypto.state.verifications = [flow("V1", { cancelled: true }), flow("V2")];
+        await until(() => asking(), "the next request");
+        // Chat shows it itself, in a room that is not encrypted: the shell's dialog closes unanswered
+        await open("/qapps/BasicComms/Chat?chatRoomId=R1", "chat");
+        await until(() => !asking(), "the shell leaves it to Chat");
+        await until(() => document.querySelector(".m-chat-other-request[data-flow='V2']"), "Chat's dialog");
+        assert.deepEqual(steps, ["V1:cancel"], "nothing answered by the shell");
+        // Chat gone, the request still open: asked here again; Accept takes it and opens My devices, where it goes on
+        await open("/qapps/BasicComms/Inbox", "mail");
+        await until(() => asking(), "asked again once Chat is gone");
+        button(asking(), "Accept").click();
+        await until(() => root.view === "devices", "My devices");
+        assert.deepEqual(steps, ["V1:cancel", "V2:accept"]);
+        await until(() => !asking(), "not asked again on My devices");
+    } finally {
+        crypto.state.verifications = kept.list || [];
+        crypto.verification = kept.verification;
+        ["peerNames", "devices", "keySettings"].forEach((name) => { delete answers["/apps/BasicComms/Settings/Devices/" + name]; });
+        root.goHome();
+    }
+});
+
 // plans/archive/Comms-Messaging.md §9.1: the phone's dialer and Contacts call through the mobile app; its Dialer fills the number
 // in and the user presses Call (nothing a link brings is called by itself); when several accounts can call and the
-// current one cannot, the user picks which; a leading *67 is Hide my number
-test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number", async () => {
+// current one cannot, the user picks which; a leading *67 is Hide my number. In the phone APK (plans/archive/Comms-Messaging2.md
+// §3, the host's sim_dial there) a long 1 with nothing typed calls the SIM's voicemail through the host; after digits it
+// is a press of 1 (9, 1, then 1 held is 911, never voicemail); a tap types 1; without the phone app the 1 has no voicemail
+test("a number the phone's dialer handed the app is filled in, never placed by itself; the user picks the account; *67 hides the number; the phone APK's long 1", async () => {
     answers["/apps/BasicComms/Calls/Dialer/dialerData"] = () => ({ phoneActive: true, callerIdList: [{ phoneNumber: "+15550100", description: "Desk" }],
         recentList: [], hideCallerId: false });
     answers["/apps/BasicComms/Calls/Dialer/dialSearch"] = () => ({ resultList: [], number: null });
@@ -1806,10 +2236,19 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     const placed = () => asked("/apps/BasicComms/Calls/Dialer/dialNumber", "POST");
     const field = () => document.querySelector(".m-shell-view .m-dialer input");
     const callButton = () => Array.from(document.querySelectorAll(".m-shell-view .m-dialer button")).find((el) => /Call$/.test(el.textContent.trim()));
+    const one = () => document.querySelector(".m-shell-view .m-dialer-key[aria-label='1, hold for voicemail']");
+    const hold = (key) => key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    // let go, and the click a touch may bring (detail 1)
+    const release = (key) => {
+        key.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        key.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    };
+    const voicemails = () => simHost.dialed.filter((args) => args.voicemail);
     try {
         await open("/qapps/BasicComms/Calls/Dialer?number=%2B15557777", "dialer");
         await until(() => field() && field().value === "+15557777", "the handed number filled in");
         await until(() => root.$refs.view.loaded, "the Dialer's data");
+        assert.ok(!document.querySelector(".m-shell-view .m-dialer-voicemail"), "no voicemail without the phone app");
         assert.equal(placed().length, 0, "not placed by itself");
         callButton().click();
         await until(() => placed().length === 1, "placed on the user's Call");
@@ -1832,7 +2271,38 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
         await answerDialog("Continue");
         assert.deepEqual(picked, ["a3"]);
         assert.equal(placed().length, 2, "a pick places nothing");
+        // the same Dialer as the phone APK's (the host's dialer built, asked again): the long 1 with digits typed is a
+        // press of 1, never voicemail
+        simHost.dialer = true;
+        root.$refs.view.detectPhone();
+        const key = await until(() => one(), "the 1 with voicemail");
+        assert.ok(key.querySelector(".m-dialer-voicemail"), "its voicemail mark");
+        hold(key);
+        await until(() => field().value === "+155599991", "a long 1 after digits types the 1");
+        release(key);
+        assert.equal(field().value, "+155599991", "typed once");
+        assert.equal(voicemails().length, 0, "no voicemail after digits");
+        // with nothing typed: the SIM's voicemail through the host, nothing typed; then a tap types 1
+        root.$refs.view.text = "";
+        await until(() => field().value === "", "the field emptied");
+        hold(key);
+        await until(() => voicemails().length === 1, "voicemail asked of the host");
+        assert.deepEqual(voicemails()[0], { voicemail: true, line: null });
+        // the finger slid off: nothing typed; a keyboard's click after it (no pointer, detail 0) types a 1
+        key.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+        assert.equal(field().value, "", "the long 1 types nothing");
+        key.click();
+        await until(() => field().value === "1", "a keyboard's click types 1");
+        // a touch let go before the hold (WebView gives no click past its own long press): the 1 typed on pointerup,
+        // the click that may follow swallowed
+        hold(key);
+        release(key);
+        await until(() => field().value === "11", "a tap types 1");
+        assert.equal(field().value, "11", "typed once");
+        assert.equal(voicemails().length, 1, "a tap calls nothing");
     } finally {
+        simHost.dialer = false;
+        simHost.dialed.length = 0;
         delete desktop.dialChoice;
         delete desktop.dialFrom;
         root.goHome();
@@ -2028,5 +2498,34 @@ test("a live location's card (plans/archive/Location-Sharing.md §3.5): its posi
     await until(() => !client.topicListeners["locationShare:LS1"], "the topic let go");
     assert.ok(vm.events.some((event) => Number(event.eventSeq) === 40));
     delete answers["/apps/BasicComms/Chat/liveLocation"];
+});
+test("a compose from the phone (sms: and smsto: links): to a thread's number it opens that thread with the compose's text; two in a row to numbers with no thread each put their own text in the composer", async () => {
+    await openRoom();
+    simHost.held = true;
+    try {
+        // the app's word that its threads changed: Chat reads them again
+        moqui.sim.told("threads", {});
+        const composer = () => document.querySelector(".q-page-container textarea");
+        const pane = () => document.querySelector(".m-chat-sim-thread");
+        const page = () => (pane() ? pane().textContent : "");
+        const compose = async (number, body) => {
+            root.setUrl("/qapps/BasicComms/Chat?" + moqui.objToSearch({ simTo: number, simText: body }));
+            return until(() => composer() && composer().value === body && composer(), "the composer with " + JSON.stringify(body)
+                + " (it has " + JSON.stringify(composer() ? composer().value : null) + ")");
+        };
+        await until(() => document.body.textContent.includes("+16505551212"), "the phone's thread listed");
+        await compose("+16505551212", "From a smsto link");
+        await until(() => pane() && pane().dataset.simThread === "sim:1" && page().includes("Hello from the network"), "the thread's pane with its message");
+        assert.ok(!page().includes("No messages yet"), "the thread, not a new one: " + page().slice(0, 300));
+        await compose("+16505559001", "The first link's text");
+        await until(() => pane() && pane().dataset.simThread === "sim:new" && page().includes("No messages yet"), "a new thread");
+        // the second kept the first's text before (sim:new both times; seen on the emulator)
+        await compose("+16505559002", "The second link's text");
+        await until(() => page().includes("6505559002"), "the new thread to the second number");
+    } finally {
+        simHost.held = false;
+        moqui.sim.told("threads", {});
+        root.setUrl("/qapps/BasicComms/Chat?chatRoomId=R1");
+    }
 });
 })();

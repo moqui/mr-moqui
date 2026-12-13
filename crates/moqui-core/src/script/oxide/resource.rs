@@ -342,8 +342,8 @@ fn evaluate(scope: &mut Scope<'_>, expression: &str) -> Result<Value, Conv> {
 }
 
 /// The strict source of `expression` and its hash, kept by the thread for the texts it evaluated, so a call of the
-/// same text formats and hashes no new source (plans/Profiling3.md W15). Up to [`STRICT_SOURCES`] texts; a full memo
-/// starts again.
+/// same text formats and hashes no new source (plans/archive/Profiling3.md W15). Up to [`STRICT_SOURCES`] texts; a full
+/// memo starts again.
 fn strict_source(expression: &str) -> (std::rc::Rc<str>, u64) {
     thread_local! {
         static SOURCES: std::cell::RefCell<StrictSources> = std::cell::RefCell::default();

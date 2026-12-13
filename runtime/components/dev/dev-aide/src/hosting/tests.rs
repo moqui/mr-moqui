@@ -458,6 +458,16 @@ fn a_signature_goes_under_both_lists() {
     let empty = "## Copyright Waiver\n\nText.\n\n## Grant of Patent License\n\nText.\n";
     let first = with_signature(empty, &line).unwrap();
     assert_eq!(first.matches(&line).count(), 2, "{first}");
+    // the mapping block after the lists (crates/moqui-release, the release audit) is not a list: the signature goes
+    // into the Grant of Patent License, before it
+    let mapped = format!("{text}\n## Git History Authors\n\nText.\n\n```text\nann@example.com ann\n```\n");
+    let signed = with_signature(&mapped, &line).unwrap();
+    assert_eq!(signed.matches(&line).count(), 2, "{signed}");
+    assert!(
+        signed.contains("- Written in 2026 by Ann A - ann\n- Written in 2026 by Bob B - bob\n\n## Git History Authors"),
+        "{signed}"
+    );
+    assert!(signed.ends_with("ann@example.com ann\n```\n"), "{signed}");
 }
 
 /// Re-run and Retry go through the framework's REST, or Smithy's operations for a repository it keeps.

@@ -296,10 +296,11 @@ fn walk(building: &mut Building<'_>, def: &Arc<ScreenDef>, place: Place, ancesto
     }
 }
 
+/// The first title that is set, without a `##` suffix (an index is kept for every user, so it is not localized).
 fn titled(menu_title: &str, default_title: &str, name: &str) -> String {
     [menu_title, default_title]
         .into_iter()
-        .map(str::trim)
+        .map(|title| crate::l10n::without_suffix(title.trim()).trim())
         .find(|title| !title.is_empty())
         .unwrap_or(name)
         .to_string()

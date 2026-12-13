@@ -375,6 +375,8 @@ pub(crate) struct GuardConf {
     pub(crate) queue_timeout: Option<Duration>,
     /// The `Retry-After` seconds of a 503.
     pub(crate) retry_after: u64,
+    /// Adaptive load shedding (`<load-shedding>`), per node and in memory.
+    pub(crate) load_shedding: crate::shed::ShedConfig,
     pub(super) rate_limits: Vec<RateLimit>,
     pub(super) bans: Vec<Ban>,
     pub(super) client_rules: Vec<ClientRule>,
@@ -465,6 +467,7 @@ impl GuardConf {
             DEFAULT_RETRY_AFTER,
             "overload retry-after",
         );
+        let load_shedding = load_shedding_conf(node);
         let mut conf = Self {
             enabled,
             ssh,
@@ -475,6 +478,7 @@ impl GuardConf {
             methods,
             queue_timeout,
             retry_after,
+            load_shedding,
             rate_limits: Vec::new(),
             bans: Vec::new(),
             client_rules: Vec::new(),
@@ -639,4 +643,46 @@ pub(super) fn ban(element: &MNode, attr: &impl Fn(&MNode, &str) -> String) -> Op
 
 pub(super) fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn load_shedding_conf(node: Option<&MNode>) -> crate::shed::ShedConfig {
+    let mut cfg = crate::shed::ShedConfig::edge_default();
+    let mode_text = setting(node, "load-shedding", "mode");
+    match crate::shed::ShedMode::parse(&mode_text) {
+        Some(mode) => cfg.mode = mode,
+        None => tracing::error!(
+            "web-protection load-shedding mode: '{mode_text}' is not off, shadow or enforce; using off"
+        ),
+    }
+    let float = |name: &str, default: f64| {
+        let text = setting(node, "load-shedding", name);
+        if text.is_empty() {
+            return default;
+        }
+        text.parse::<f64>().unwrap_or_else(|_| {
+            tracing::error!("web-protection load-shedding {name}: '{text}' is not a number; using {default}");
+            default
+        })
+    };
+    cfg.cpu_trip = float("cpu-trip", cfg.cpu_trip);
+    cfg.cpu_release = float("cpu-release", cfg.cpu_release);
+    cfg.cpu_alpha = float("cpu-alpha", cfg.cpu_alpha);
+    cfg.secondary_trip = float("queue-wait-trip-ms", cfg.secondary_trip);
+    cfg.secondary_release = float("queue-wait-release-ms", cfg.secondary_release);
+    cfg.step_seconds = number(
+        &setting(node, "load-shedding", "step-seconds"),
+        cfg.step_seconds,
+        "load-shedding step-seconds",
+    );
+    cfg.retry_after = number(
+        &setting(node, "load-shedding", "retry-after"),
+        cfg.retry_after,
+        "load-shedding retry-after",
+    );
+    cfg.max_tracked = number(
+        &setting(node, "load-shedding", "max-tracked"),
+        cfg.max_tracked,
+        "load-shedding max-tracked",
+    );
+    cfg.normalized()
 }

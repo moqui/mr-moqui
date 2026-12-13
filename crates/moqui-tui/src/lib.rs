@@ -44,7 +44,7 @@ pub use decode::{Decoded, Decoder};
 pub use edit::{row_col, Edited, Limits};
 pub use forms::{
     field_keys, parameter_keys, ComponentInfo, DynamicInfo, Extra, FieldInfo, FocusItem, FocusKind, FormInfo, Index,
-    LinkInfo, MenuInfo, RowInfo, Scope, TabInfo, TreeInfo, WizardInfo,
+    LinkInfo, MenuInfo, RowInfo, Scope, Shortcut, TabInfo, TreeInfo, WizardInfo,
 };
 pub use keys::{
     merge_keys, scheme_keys, Action, Key, KeyMap, KeyPress, KeyScheme, MergeSkip, Mouse, MouseKind, Target, ACTIONS,
@@ -56,9 +56,10 @@ pub use layout::{
     LaidOut, Piece, Plain, Shown, TreeMark, TreeRow, WidthClass, DRAWER_DOCK_AT, DRAWER_WIDTH, PAGE_ROWS,
 };
 pub use link::{
-    counts_of, gallery_link, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk, FakeLink, LinkCall,
-    LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable, ShellAction, ShellInfo,
-    Subscription, TransitionOutcome, GALLERY_DETAIL_JSON, GALLERY_DETAIL_PATH, GALLERY_LIST_JSON, GALLERY_LIST_PATH,
+    counts_of, gallery_link, indicators_of, row_link, row_link_target, AdminAccount, AdminSetup, CodeAsk, FakeLink,
+    Indicator, LinkCall, LinkError, MenuItem, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, Sendable,
+    ShellAction, ShellInfo, ShellKey, Subscription, TransitionOutcome, GALLERY_DETAIL_JSON, GALLERY_DETAIL_PATH,
+    GALLERY_LIST_JSON, GALLERY_LIST_PATH,
 };
 pub use markdown::blocks as markdown_blocks;
 pub use model::{
@@ -69,9 +70,9 @@ pub use model::{
 };
 pub use nav::{decode as decode_query, level_path, query_parameters, Location, Nav, LEVEL_FLOOR};
 pub use session::{
-    drawer_active, drawer_rows, drawer_rows_with_levels, ColumnEntry, Columns, DrawerRow, DropDown, Editor, Login,
-    Menu, MenuAct, MenuEntry, MenuLevel, Message, Overlay, Palette, PaletteRow, Picker, Prompt, PromptThen, Session,
-    Timer, TreeNode, TreeState,
+    drawer_active, drawer_rows, drawer_rows_with_levels, terminal_url, ColumnEntry, Columns, DrawerRow, DropDown,
+    Editor, Login, Menu, MenuAct, MenuEntry, MenuLevel, Message, Overlay, Palette, PaletteRow, Picker, Prompt,
+    PromptThen, Session, Timer, TreeNode, TreeState,
 };
 pub use state::{AssistApproval, Confirm, ConfirmKind, Edits, Finished, Lanes, Purpose, Request, Then};
 pub use theme::{Depth, Glyph, Role, Theme};

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Work from a pool, and web protection shared by its members (plans/Edge-Node2.md §4.4 "Work from the pool to the
+//! Work from a pool, and web protection shared by its members (plans/archive/Edge-Node2.md §4.4 "Work from the pool to the
 //! edge node", §4.3, E17 part C). The servers are in the test's own process, as in `edge_work.rs`; a second member of the local
 //! node's cluster is `common::start_member` on the same database. Two servers of one process share the notification
 //! bus, so a cluster message reaches the other member on it as well as by the cluster's own transport.
@@ -334,7 +334,7 @@ fn only_the_lock_holder_sends_replication_and_a_new_holder_sends_whole() {
     drop(member);
 }
 
-/// Two members of one database send one outbox at once, on Postgres's row locks (plans/Edge-Node2.md §4.4): each item
+/// Two members of one database send one outbox at once, on Postgres's row locks (plans/archive/Edge-Node2.md §4.4): each item
 /// is claimed by one, once, and the items of each key go in order.
 #[test]
 fn two_members_send_one_outbox_each_item_once_in_its_keys_order() {

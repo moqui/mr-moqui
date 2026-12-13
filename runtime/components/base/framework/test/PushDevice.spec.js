@@ -155,6 +155,10 @@ feature("an app signed in with its device key registers its FCM token, tied to t
         stored.visitId == null
         config.server.features.nativePush.providers.includes("fcm")
         config.server.features.nativePush.registered == true
+        // what the apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10): the
+        // conf's defaults, the gateway off and no browser speech API
+        config.server.features.speech.gateway == false
+        config.server.features.speech.browserDictation == false
         second.status == 200
         old == null
         now.loginKey == phone.hash
@@ -506,6 +510,38 @@ feature("a ring's end goes to the apps only; a message FCM refuses, or an FCM ou
     }
 })
 
+// plans/archive/Comms-Messaging2.md §4: a contact book's change wakes the phones that sync it, and no other device of the user's
+feature("a contacts change goes to the registrations of loginKeyList alone, quietly, and to none without the list", {
+    when() {
+        setConf("push/fcm@service-account", ACCOUNT)
+        setConf("push/fcm@base-url", FCM_BASE)
+        const phone = deviceKey("Push spec phone")
+        register(TOKEN_PREFIX + "contacts", phone.key)
+        register(TOKEN_PREFIX + "other", deviceKey("Push spec tablet").key)
+        http.enable()
+        http.add(tokenAnswer)
+        http.add(fcmAnswer(200, {name: "projects/demo-project/messages/3"}))
+        const out = sendPush({title: null, kind: "contactsChanged", loginKeyList: [phone.hash]})
+        const sent = http.requests().filter(request => request.url == SEND_URL).map(request => JSON.parse(request.body))
+        http.clear()
+        const none = sendPush({title: null, kind: "contactsChanged"})
+        return {out, sent, none, after: http.count()}
+    },
+    then({out, sent, none, after}) {
+        out.sentCount == 1
+        sent.length == 1
+        sent[0].message.token == TOKEN_PREFIX + "contacts"
+        sent[0].message.data.kind == "contactsChanged"
+        typeof sent[0].message.data.pushId == "string"
+        sent[0].message.data.title === undefined && sent[0].message.data.link === undefined
+        sent[0].message.android.priority == "NORMAL"
+        sent[0].message.android.ttl == "3600s"
+        sent[0].message.android.collapse_key == "contactsChanged"
+        none.sentCount == 0
+        after == 0
+    }
+})
+
 feature("a browser's subscription with no provider is still a Web Push subscription", {
     when() {
         const endpoint = "https://push.pushdevice-spec.invalid/send/legacy"
@@ -522,5 +558,69 @@ feature("a browser's subscription with no provider is still a Web Push subscript
     },
     then({status}) {
         status.subscriptionCount >= 1
+    }
+})
+
+// plans/archive/Machine-Learning.md §2.10: the apps' moqui.speech skips a server whose gateway would refuse the
+// device's key (require-client, on by default, takes only a key an LlmApiClient with the gateway scope names), so no
+// refused call is shown first
+feature("clientConfig offers the gateway's speech only where the gateway takes the device's key", {
+    when() {
+        const phone = deviceKey("Speech spec phone")
+        // signed in by the key, as the app's request is (ec.user.loginKeyId, the key's hash)
+        const speechOf = () => {
+            ec.user.logoutLocal()
+            ec.user.internalLoginUser("john.doe")
+            ec.user.loginUserKey(phone.key)
+            return post("clientConfig", {}, phone.key).json.server.features.speech
+        }
+        const group = "PUSHDEVICE_SPEC_GATEWAY"
+        const client = "PUSHDEVICE_SPEC_GATEWAY"
+        const make = (entity, fields) => {
+            const value = ec.entity.makeValue(entity)
+            value.setFields(fields, true, null, null)
+            value.create()
+            return value
+        }
+        const clear = () => sys(() => {
+            ec.entity.find("moqui.llm.LlmApiClient").condition("clientId", client).deleteAll()
+            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", group).deleteAll()
+            ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", group).deleteAll()
+            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", group).deleteAll()
+        })
+        clear()
+        try {
+            const off = speechOf()
+            return withConf("llm-facade/gateway@enabled", "true", () => {
+                const unpermitted = speechOf()
+                sys(() => {
+                    make("moqui.security.UserGroup", {userGroupId: group, description: "Push device spec gateway"})
+                    make("moqui.security.UserGroupMember", {userGroupId: group, userId: JOHN, fromDate: 0})
+                    make("moqui.security.UserGroupPermission", {userGroupId: group, userPermissionId: "LlmGatewayUse", fromDate: 0})
+                })
+                const unnamed = speechOf()
+                const open = withConf("llm-facade/gateway@require-client", "false", speechOf)
+                const row = sys(() => make("moqui.llm.LlmApiClient", {clientId: client, userId: JOHN, loginKey: phone.hash, scopes: "a2a, gateway"}))
+                const named = speechOf()
+                sys(() => {
+                    row.disabled = "Y"
+                    row.update()
+                })
+                const disabled = speechOf()
+                return {off, unpermitted, unnamed, open, named, disabled}
+            })
+        } finally {
+            clear()
+        }
+    },
+    then({off, unpermitted, unnamed, open, named, disabled}) {
+        off.gateway == false
+        unpermitted.gateway == false
+        unnamed.gateway == false
+        unnamed.requireClient == true
+        open.gateway == true
+        open.requireClient == false
+        named.gateway == true
+        disabled.gateway == false
     }
 })

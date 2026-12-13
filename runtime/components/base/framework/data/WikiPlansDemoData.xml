@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<entity-facade-xml type="demo">
+    <!-- mr-moqui's plans/ folder (beside runtime/ in a source tree) as a folder space for Knowledge: its README.md is the
+        home page and each folder a page (docs/data/Revision-Management.md, Folder spaces). Read by everyone, changed by
+        administrators, whose saves write the files in place. A development runtime only: a package has no plans/
+        (scripts/moq/desktop.sh). Each add-on's plan/ folder is a space in its own data. -->
+    <moqui.resource.wiki.WikiSpace wikiSpaceId="PLANS_MOQUI" description="Plans: MR Moqui" restrictView="N" restrictUpdate="Y"
+            rootPageLocation="runtime://../plans"/>
+</entity-facade-xml>

@@ -2,8 +2,15 @@
 
 package org.moqui.mobile
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 /**
@@ -19,7 +26,12 @@ object Native {
 
     @Volatile private var ready: Boolean? = null
 
-    @JvmStatic external fun init(context: Context): Boolean
+    /**
+     * The application context for Rust's JNI calls and its TLS verifier, and the phone APK's plugins given their context
+     * and their host on the client of [dataDir] (src/sim.rs), so a plugin's receiver that started the process (it calls
+     * [ensure] by reflection, never naming this class) has them before its first call.
+     */
+    @JvmStatic external fun init(context: Context, dataDir: String): Boolean
     @JvmStatic external fun pushToken(dataDir: String, token: String)
     @JvmStatic external fun decline(dataDir: String, callSessionId: String, account: String): String?
     @JvmStatic external fun ringAccount(dataDir: String, pushId: String): String?
@@ -48,6 +60,18 @@ object Native {
     @JvmStatic external fun chatRead(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun ackPush(dataDir: String, account: String, ackId: String)
     /**
+     * A push of a plugin's kind (`simSend`, plans/archive/Comms-Messaging2.md §2), opened with the keys of `account`: its JSON to
+     * the phone APK's plugin of that kind (src/sim.rs), dropped in a build without it. The app names no plugin class,
+     * so what passes to one goes through Rust. On the native code's thread, never the main one.
+     */
+    @JvmStatic external fun pluginPush(dataDir: String, account: String, kind: String, json: String)
+    /**
+     * One contacts sync of `account` ([ContactsSync.perform], plans/archive/Comms-Messaging2.md §4): the phone's state as JSON in,
+     * Rust's CardDAV requests made, and `{plan, period}` or `{error: unauthorized | failed | off, message, period}` out
+     * (src/contacts.rs). On the sync adapter's thread, never the main one.
+     */
+    @JvmStatic external fun contactsSync(dataDir: String, account: String, localJson: String): String?
+    /**
      * A fix of a live location share ([LocationShareService]; JSON, empty for none: a point that waited) to Rust, the
      * host command `report_location`, which keeps the newest point and sends it with the account's device key: what it
      * came to, as JSON (`{state: sent | waiting | dropped | idle | stopped, waitMs, reason}`). Not on the main thread.
@@ -69,6 +93,30 @@ object Native {
     /** A share no longer sent by the location service: Rust's reporter of it goes too. */
     @JvmStatic external fun forgetLocation(account: String, shareId: String)
     @JvmStatic external fun vaultLock()
+    /**
+     * What another app shared (src/share.rs): kept and told to the shell's Share to; `subject` "" for none, `files` the
+     * copies [SharedFiles] made, JSON `[{path, name, contentType}]` ("[]" for none).
+     */
+    @JvmStatic external fun shared(text: String, subject: String, files: String)
+    /**
+     * The autofill service's call (src/autofill.rs): `op` matches, values, unlock, others or addApp, with the request's
+     * JSON and an item; answers JSON, `{"error"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun autofill(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * The Credential Manager provider's call (src/passkey.rs): `op` allowlist, unlock, passwords, passkeys,
+     * createBegin, password, assert, register or saveRequest, with the caller's JSON and an item; answers JSON,
+     * `{"error", "domError"}` when refused. Never on the main thread: it may ask the server.
+     */
+    @JvmStatic external fun passkey(dataDir: String, op: String, request: String, vaultId: String, itemId: String): String?
+    /**
+     * A sign-in the OS asked to save, saved on the person's pick (src/autofill.rs `save`): to `itemId`'s password, or
+     * as a new one in `vaultId` when `itemId` is ""; the password apart from the JSON as UTF-8 bytes the caller clears.
+     * Answers `{"saved": true}` or `{"error"}`. Never on the main thread.
+     */
+    @JvmStatic external fun autofillSave(
+        dataDir: String, request: String, vaultId: String, itemId: String, name: String, username: String, password: ByteArray,
+    ): String?
     /**
      * Download `revision` of an account's offline map package ([PackageDownloadWorker], plans/archive/Maps-Offline.md §2.4), on
      * the worker's thread: [PackageDownloadRules.DONE] when it ended (installed, refused, cancelled, stale), or
@@ -107,14 +155,85 @@ object Native {
         ready?.let { return it }
         val done = try {
             System.loadLibrary("moqui_mobile")
-            init(context.applicationContext)
+            init(context.applicationContext, dataDir(context))
         } catch (err: Throwable) {
             Log.e(TAG, "The app's library did not load", err)
             false
         }
         ready = done
+        watchScreenOff(context.applicationContext)
         return done
     }
+
+    /**
+     * Every vault session locks with the OS's lock (the screen off), in any process of the app: the app's screen locks
+     * it at its onStop, but a process the OS started for the autofill or the Credential Manager provider has none, and
+     * a vault opened there stayed open past the phone's lock. Registered once, with the library.
+     */
+    private fun watchScreenOff(context: Context) {
+        if (screenOffWatched) return
+        screenOffWatched = true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> lockVault()
+                    // A screen-on locks too, then notes the wake. Android 14+ sends SCREEN_OFF and SCREEN_ON as one
+                    // delivery group (one matching key, most recent only) held back while the process is cached: a
+                    // process the OS started for the autofill or the provider, cached between requests, gets only the
+                    // SCREEN_ON, the SCREEN_OFF replaced by it, so the lock rides on the screen-on. It never locks a
+                    // session the person just opened: a screen-on comes before the lock screen is passed, and one
+                    // held back reaches the process as it becomes active, before any unlock there.
+                    Intent.ACTION_SCREEN_ON -> {
+                        lockVault()
+                        noteAwake()
+                    }
+                    // past the lock screen: the sleep before is counted no more (guardVault)
+                    Intent.ACTION_USER_PRESENT -> noteAwake()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        // a system broadcast reaches a receiver that is not exported
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    /**
+     * The device is awake now (the screen on, the person past the lock screen, a vault key opened by a biometric or
+     * the lock screen): a sleep before this is not counted by the next [guardVault], which would lock a session the
+     * person just opened. The screen-off before the sleep locked what was open then.
+     */
+    fun noteAwake() {
+        synchronized(this) { asleepBefore = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() }
+    }
+
+    private var screenOffWatched = false
+
+    /**
+     * Before the autofill or the Credential Manager provider answers from a vault session: one the OS's lock should
+     * have locked is locked now, not after a screen-off broadcast still queued (a process the OS unfroze for this
+     * request gets it late). The screen off, the device locked, or the device asleep since the last check
+     * (elapsedRealtime gains on uptime only in deep sleep, which comes with the screen off): every session locks.
+     */
+    fun guardVault(context: Context) {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val asleep = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
+        val slept = synchronized(this) {
+            val before = asleepBefore
+            asleepBefore = asleep
+            before >= 0 && asleep - before > SLEPT_MS
+        }
+        if (power?.isInteractive == false || keyguard?.isDeviceLocked == true || slept) lockVault()
+    }
+
+    /** The device's time asleep at the last [guardVault] or [noteAwake] (-1 before the first). */
+    private var asleepBefore = -1L
+
+    /** More sleep than this since the last check is a sleep (the clocks' rounding stays well below). */
+    private const val SLEPT_MS = 1_000L
 
     /** The app's data directory, whose `client` is the Rust client's (Tauri's app_data_dir). */
     fun dataDir(context: Context): String = context.applicationContext.dataDir.absolutePath
@@ -163,6 +282,43 @@ object Native {
             mediaAction(what, position)
         } catch (err: Throwable) {
             Log.w(TAG, "The page was not told of the media's $what", err)
+        }
+    }
+
+    /** What the mesh radio of connection `conn` read ([MeshRadio]): bytes from USB, or one Bluetooth notification. */
+    @JvmStatic external fun meshData(conn: Long, data: ByteArray)
+
+    /** The mesh radio of connection `conn` was lost: unplugged, out of range. */
+    @JvmStatic external fun meshClosed(conn: Long, reason: String)
+
+    /** The activity started or stopped: a mesh radio not kept in the background is open only while it is started. */
+    @JvmStatic external fun meshForeground(inFront: Boolean)
+
+    fun meshDataSafe(conn: Long, data: ByteArray) {
+        if (ready != true) return
+        try {
+            meshData(conn, data)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio's data was not passed on", err)
+        }
+    }
+
+    fun meshClosedSafe(conn: Long, reason: String) {
+        if (ready != true) return
+        try {
+            meshClosed(conn, reason)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio's loss was not passed on", err)
+        }
+    }
+
+    /** The activity started or stopped; nothing before the library is loaded (its setup opens the radios). */
+    fun meshForegroundSafe(inFront: Boolean) {
+        if (ready != true) return
+        try {
+            meshForeground(inFront)
+        } catch (err: Throwable) {
+            Log.w(MeshRadio.TAG, "The mesh radio was not told the app's ${if (inFront) "start" else "stop"}", err)
         }
     }
 

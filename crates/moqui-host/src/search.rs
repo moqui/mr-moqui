@@ -241,7 +241,7 @@ fn embedded_tx(runtime_dir: &Path, store: &mut SearchStore) -> Result<Transactio
     use crate::db::embedded::{shared_install_dir, ClusterRole, EmbeddedCluster, StartOptions};
 
     let dir = runtime_dir.join("db/search");
-    // its superuser's password in seal.json, as the entity cluster's (plans/Sealed-Secrets.md S4)
+    // its superuser's password in seal.json, as the entity cluster's (plans/archive/Sealed-Secrets.md S4)
     let password = crate::db::entity_db::sealed_cluster_password(
         moqui_core::seal::keeper_of(runtime_dir).as_deref(),
         &dir,

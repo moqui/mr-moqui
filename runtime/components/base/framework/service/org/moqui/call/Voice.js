@@ -36,7 +36,7 @@ const LIMIT_LOCK = 'moqui.call.CallLimitLock'
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
 /** The notices a phone leg hears as a prompt (moqui-host src/sip/prompt.rs). */
-const PHONE_NOTICES = ['recording', 'recordingAck', 'captions']
+const PHONE_NOTICES = ['recording', 'recordingAck', 'captions', 'transcript', 'transcriptAck', 'assist']
 /** The legs a SIP engine carries. */
 const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 /** A node with no heartbeat in this long is not up. */
@@ -46,6 +46,8 @@ const NODE_STALE_MS = 60000
  * its account's at the provider, which anyone could guess online, so its calls come only from its addresses.
  */
 const PBX_PROFILES = ['VppPlainLan']
+/** The profiles whose provider takes no emergency calls (JMP, plans/archive/JMP-Chat.md D-J1): their trunks are never emergency-capable. */
+const NO_EMERGENCY_PROFILES = ['VppJmp']
 /** The widest inbound ranges a trunk takes: an IPv4 /8, an IPv6 /32 (moqui-sip ua.rs inbound_range). */
 const MIN_V4_PREFIX = 8
 const MIN_V6_PREFIX = 32
@@ -275,7 +277,8 @@ const MISSING_TEXT = {
 
 /** What an emergency call of this user needs, and what is missing (§5.2, D-V2). */
 function readiness(userId) {
-  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && t.statusId !== 'VtsFailed')
+  const trunks = enabledTrunks().filter((t) => t.emergencyCapable === 'Y' && t.statusId !== 'VtsFailed'
+    && !NO_EMERGENCY_PROFILES.includes(t.providerProfileEnumId))
   const location = userId ? locationOf(userId) : null
   const missing = []
   if (!trunks.length) missing.push('noEmergencyTrunk')
@@ -415,9 +418,17 @@ function place(p, viaNode) {
     return refuse('premiumNotEnabled', 'Calls to premium numbers are not enabled for you')
   }
   const number = one(NUMBER, { phoneNumber: fromNumber })
-  const trunk = number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null
-  if (!trunk || trunk.disabled === 'Y') return refuse('noTrunk', 'Your number has no trunk to call out through')
-  const nodes = voiceNodes().filter((n) => !viaNode || n.instanceId === viaNode)
+  // J5: a number whose calls are by its JMP bridge calls out by Jingle through the bridge's gateway, with no trunk
+  const gateway = jingleGateway(number)
+  // JMP-Chat2 JC2: a JID on another server calls on its bridge's session, on the node that holds it
+  const sessionBridge = gateway ? jingleSessionBridge(number) : null
+  const xmppDomain = gateway && !sessionBridge ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''
+  if (gateway && !sessionBridge && !xmppDomain) return refuse('voiceUnavailable', 'Your number calls by its JMP bridge, and XMPP is off on this server')
+  const trunk = gateway ? null : (number?.voiceTrunkId ? one(TRUNK, { voiceTrunkId: number.voiceTrunkId }) : null)
+  if (!gateway && (!trunk || trunk.disabled === 'Y')) return refuse('noTrunk', 'Your number has no trunk to call out through')
+  const holder = sessionBridge ? sessionHolder(sessionBridge) : null
+  if (sessionBridge && !holder) return refuse('voiceUnavailable', 'Your JMP account is not signed in just now; try again in a minute')
+  const nodes = voiceNodes().filter((n) => (!viaNode || n.instanceId === viaNode) && (!holder || n.instanceId === holder))
   if (!nodes.length) return refuse('voiceUnavailable', 'Phone calls are not available: no SIP server is running')
   // C4-SMS: the call is in the pair's room, with its texts, when our number has messaging
   const pair = pairRoom(fromNumber, dest.number)
@@ -443,9 +454,15 @@ function place(p, viaNode) {
   }
   started.mediaNodeId = nodes[0].instanceId
   const privacy = hideCallerId(p, me)
-  dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
+  if (gateway) {
+    sipControl(started.mediaNodeId, { action: 'dial', jingle: true, callSessionId: started.callSessionId, callLegId: started.phoneLegId,
+      toNumber: dest.number, fromNumber, jingleTo: dest.number + '@' + gateway, jingleFrom: sessionBridge ? '' : fromNumber + '@' + xmppDomain,
+      jingleBridge: sessionBridge || null, destinationClass: dest.destinationClass, userId: me })
+  } else {
+    dial(started, trunk, dest, fromNumber, privacy ? null : userName(me), me, false, null, privacy)
+  }
   return { callSessionId: started.callSessionId, callLegId: started.callLegId, phoneLegId: started.phoneLegId, call: started.call,
-    voiceTrunkId: trunk.voiceTrunkId, fromNumber, destinationClass: dest.destinationClass }
+    voiceTrunkId: trunk ? trunk.voiceTrunkId : null, fromNumber, destinationClass: dest.destinationClass }
 }
 
 /** The pair room of our number and theirs (Sms.js), null when our number has no messaging or the room cannot be made. */
@@ -465,6 +482,8 @@ function receive(p) {
   const to = toE164(p.toNumber, pol.homeCountryCode)
   const number = to ? one(NUMBER, { phoneNumber: to }) : null
   if (!number || (p.voiceTrunkId && number.voiceTrunkId && number.voiceTrunkId !== p.voiceTrunkId)) return { reasonCode: 'notFound' }
+  // J5: a Jingle call only to a number whose calls are by its JMP bridge, and only from that bridge's gateway
+  if (yes(p.jingle) && jingleGateway(number) !== String(p.fromDomain || '').trim().toLowerCase()) return { reasonCode: 'notFound' }
   // the voicemail access number (V2): the caller gives a box number and its PIN
   const access = number.routeTypeEnumId === 'PnrVoicemail'
   const group = number.routeTypeEnumId === 'PnrRingGroup'
@@ -612,19 +631,51 @@ function noteLeg(p) {
 }
 
 /**
- * Keys a phone pressed. PHONE_ACK_KEY acknowledges the recording notice when the call's recording asks for that
- * (CallRecordingServices.ack#LegRecordingNotice); otherwise keys are the call's own and nothing is kept.
+ * The notices that wait for this phone leg's PHONE_ACK_KEY: the call's recording's and its kept transcript's, each only
+ * when it asks for acknowledgements and the leg heard it and has not answered (or withdrew), with when it heard it.
+ */
+function waitingNotices(callSessionId, callLegId) {
+  const waits = (consent) => !!consent && consent.ackRequired === 'Y' && (!consent.ackDate || !!consent.withdrawnDate)
+  const waiting = []
+  const recording = Array.from(find('moqui.call.CallRecording').condition('callSessionId', callSessionId)
+    .condition('statusId', 'in', ['CrsRecording', 'CrsPaused']).orderBy('-startedDate').limit(1).list())[0]
+  const recordingConsent = recording && recording.ackRequired === 'Y'
+    ? one('moqui.call.CallRecordingConsent', { callRecordingId: recording.callRecordingId, callLegId }) : null
+  if (waits(recordingConsent)) waiting.push({ kind: 'recording', noticeMs: ms(recordingConsent.noticeDate) || 0 })
+  const captions = one('moqui.call.CallCaptions', { callSessionId })
+  const transcriptConsent = captions && captions.transcriptOn === 'Y' && captions.transcriptAckRequired === 'Y'
+    ? Array.from(find('moqui.call.CallTranscriptConsent').condition({ callSessionId, callLegId,
+      transcriptStartedDate: captions.transcriptStartedDate }).limit(1).list())[0] : null
+  if (waits(transcriptConsent)) waiting.push({ kind: 'transcript', noticeMs: ms(transcriptConsent.noticeDate) || 0 })
+  return waiting
+}
+
+/**
+ * Keys a phone pressed. PHONE_ACK_KEY answers one notice: of those that wait for it (the recording's,
+ * CallRecordingServices.ack#LegRecordingNotice; a kept transcript's, CallCaptionServices ack#LegTranscriptNotice), the
+ * one whose prompt the phone heard last, the recording's when both came at once. When the other still waits, its prompt
+ * plays again, so the caller hears what the next 1 answers. Otherwise keys are the call's own and nothing is kept.
  */
 function phoneKeys(p) {
   if (!String(p.digits || '').includes(PHONE_ACK_KEY)) return {}
-  ec.service.sync().name('org.moqui.call.CallRecordingServices.ack#LegRecordingNotice')
-    .parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
+  const waiting = waitingNotices(p.callSessionId, p.callLegId)
+    .sort((a, b) => b.noticeMs - a.noticeMs || (a.kind === 'recording' ? -1 : 1))
+  if (!waiting.length) return {}
+  const answered = waiting[0]
+  const service = answered.kind === 'recording' ? 'org.moqui.call.CallRecordingServices.ack#LegRecordingNotice'
+    : 'org.moqui.call.CallCaptionServices.ack#LegTranscriptNotice'
+  ec.service.sync().name(service).parameters({ callSessionId: p.callSessionId, callLegId: p.callLegId }).disableAuthz().call()
+  for (const other of waiting.slice(1)) {
+    ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg')
+      .parameters({ callLegId: p.callLegId, notice: other.kind + 'Ack' }).disableAuthz().call()
+  }
   return {}
 }
 
 /**
  * A call's notice to a phone leg, as the SIP engine of its node plays it (docs/interfaces/SIP.md, "Notices"): recording
- * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY) or captions. One path for every notice a
+ * (the recording tone), recordingAck (the tone that asks for PHONE_ACK_KEY), captions, transcript, transcriptAck or
+ * assist (Assist listens, plans/archive/Machine-Learning.md §2.8). One path for every notice a
  * browser sees as an rtc frame; a leg that is not an answered phone leg here is skipped (notified false).
  */
 function notifyPhoneLeg(p) {
@@ -1086,6 +1137,75 @@ function inboundEntryProblem(entry) {
   return null
 }
 
+/** Whether a messaging bridge is a JMP number's (CbtSms, adapter sms-jmp or sms-jmp-client; plans/archive/JMP-Chat.md D-J7). */
+function isJmpBridge(bridge) {
+  return !!bridge && bridge.typeEnumId === 'CbtSms' && /^sms-jmp(-client)?$/.test(String(bridge.adapterName || ''))
+}
+
+/** J5: the gateway of a number whose calls are by its JMP bridge (callsByEnumId PcbBridge), lower case; null for another. */
+function jingleGateway(number) {
+  if (!number || number.callsByEnumId !== 'PcbBridge' || blank(number.messagingBridgeId)) return null
+  const bridge = one('moqui.chat.ChatBridge', { chatBridgeId: number.messagingBridgeId })
+  if (!isJmpBridge(bridge) || bridge.statusId === 'CbsDisabled') return null
+  let config = {}
+  try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
+  return String(config.gateway || 'cheogram.com').trim().toLowerCase()
+}
+
+/** JMP-Chat2 JC2: the bridge of a number whose JMP JID is on another server (sms-jmp-client), whose calls go on its session. */
+function jingleSessionBridge(number) {
+  const bridge = number && !blank(number.messagingBridgeId) ? one('moqui.chat.ChatBridge', { chatBridgeId: number.messagingBridgeId }) : null
+  return bridge && bridge.adapterName === 'sms-jmp-client' ? bridge.chatBridgeId : null
+}
+
+/** The instance that holds client bridge chatBridgeId's session (its lease, EdgeSenderLock jmp-client:<bridge>), or null. */
+function sessionHolder(chatBridgeId) {
+  const lock = one('moqui.edge.EdgeSenderLock', { lockName: 'jmp-client:' + chatBridgeId })
+  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() < nowMs()) return null
+  return String(lock.instanceId || '').split('#')[0] || null
+}
+
+/**
+ * The settings a provider profile starts a trunk with (J7): what docs/interfaces/SIP.md says of each; the host, the
+ * account and anything not named are the administrator's. JMP: UDP and plain RTP, registering, never emergency-capable,
+ * its account by the bot's `reset sip account` (port 5008 as JMP's hub shows it).
+ */
+const PROFILE_PRESETS = {
+  VppTelnyx: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppTwilio: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppSinch: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppJmp: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'Y', emergencyCapable: 'N', port: 5008 },
+  VppGeneric: { transportEnumId: 'VtrTls', mediaEncryptionEnumId: 'VmeSrtp', registerFlag: 'N', emergencyCapable: 'N' },
+  VppPlainLan: { transportEnumId: 'VtrUdp', mediaEncryptionEnumId: 'VmePlain', registerFlag: 'N', emergencyCapable: 'N' },
+}
+
+/** The provider profiles' presets (get#TrunkPresets). */
+function trunkPresets() {
+  return { presetList: Object.keys(PROFILE_PRESETS).map((providerProfileEnumId) => Object.assign({ providerProfileEnumId },
+    PROFILE_PRESETS[providerProfileEnumId], { port: PROFILE_PRESETS[providerProfileEnumId].port || null })) }
+}
+
+/**
+ * Internal (JmpServices.apply#SipAccount, J7; its caller checked the number is the user's own): the SIP account of the
+ * JMP number phoneNumber as its trunk: the JMP trunk the number has changed (or a new one), profile JMP with its
+ * preset, registering with username and password at host:port, and the number's trunk set to it.
+ */
+function storeJmpTrunk(p) {
+  const number = one(NUMBER, { phoneNumber: p.phoneNumber })
+  if (!number) return refuse('notFound', 'No such number')
+  const current = blank(number.voiceTrunkId) ? null : one(TRUNK, { voiceTrunkId: number.voiceTrunkId })
+  const keep = current && current.providerProfileEnumId === 'VppJmp' ? current.voiceTrunkId : null
+  const out = saveTrunk(Object.assign({}, PROFILE_PRESETS.VppJmp, { voiceTrunkId: keep, name: 'JMP ' + p.phoneNumber,
+    providerProfileEnumId: 'VppJmp', host: p.host, port: p.port || PROFILE_PRESETS.VppJmp.port, username: p.username,
+    password: p.password, disabled: 'N' }))
+  if (out.reasonCode) return out
+  if (number.voiceTrunkId !== out.voiceTrunkId) {
+    number.set('voiceTrunkId', out.voiceTrunkId)
+    number.update()
+  }
+  return { voiceTrunkId: out.voiceTrunkId }
+}
+
 function profileAllowsInsecure(enumId) {
   return one('moqui.basic.Enumeration', { enumId, enumTypeId: 'VoiceProviderProfile' })?.optionValue === 'Y'
 }
@@ -1121,6 +1241,11 @@ function findTrunks() {
 function storeTrunk(p) {
   const denied = notAdmin()
   if (denied) return denied
+  return saveTrunk(p)
+}
+
+/** A trunk made or changed with storeTrunk's checks, whoever asks (the caller decided they may). */
+function saveTrunk(p) {
   let trunk = blank(p.voiceTrunkId) ? null : find(TRUNK).condition('voiceTrunkId', p.voiceTrunkId).forUpdate(true).one()
   if (!blank(p.voiceTrunkId) && !trunk) return refuse('notFound', 'Trunk not found')
   const pick = (key, fallback) => (p[key] !== undefined && p[key] !== null ? p[key] : trunk ? trunk[key] : fallback)
@@ -1130,6 +1255,9 @@ function storeTrunk(p) {
   if (!TRANSPORT_CODES[transportEnumId] || !MEDIA_CODES[mediaEncryptionEnumId]) return refuse('badTrunk', 'Choose a transport and a media encryption')
   if ((transportEnumId !== 'VtrTls' || mediaEncryptionEnumId !== 'VmeSrtp') && !profileAllowsInsecure(providerProfileEnumId)) {
     return refuse('insecureNotAllowed', 'UDP or TCP signaling and plain RTP need a provider profile that allows them; TLS with SRTP is the default')
+  }
+  if (flag(pick('emergencyCapable', 'N')) === 'Y' && NO_EMERGENCY_PROFILES.includes(providerProfileEnumId)) {
+    return refuse('emergencyNotOffered', 'This provider takes no emergency calls; mark another trunk emergency-capable')
   }
   const host = String(pick('host', '') || '').trim()
   if (!host || /[\s/@]/.test(host)) return refuse('badTrunk', 'A trunk needs a host name or address')
@@ -1222,6 +1350,7 @@ function findNumbers() {
       emergencyLocationId: n.emergencyLocationId, locationName: locations.get(n.emergencyLocationId) || null, description: n.description,
       messagingBridgeId: n.messagingBridgeId || null, messagingName: bridges.get(n.messagingBridgeId) || null,
       roomTextsEnabled: n.roomTextsEnabled === 'Y' ? 'Y' : 'N',
+      callsByEnumId: n.callsByEnumId || 'PcbTrunk',
     })),
   }
 }
@@ -1261,25 +1390,51 @@ function storeNumber(p) {
   // C4-SMS: its texts' bridge, an SMS one or an RCS one (plans/archive/Comms-Messaging.md §16: its texts go RCS first)
   const bridge = blank(p.messagingBridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: p.messagingBridgeId })
   if (!blank(p.messagingBridgeId) && (!bridge || !['CbtSms', 'CbtRcs'].includes(bridge.typeEnumId))) return refuse('notFound', 'SMS or RCS bridge not found')
+  // a JMP number (plans/archive/JMP-Chat.md D-J6): a person's number, never automation: not the system's text sender, and no
+  // rooms' text members
+  if (isJmpBridge(bridge)) {
+    if (pol.smsSystemNumber === phoneNumber) {
+      return refuse('jmpNoAutomation', 'This number sends the system\'s own texts; a JMP number is a person\'s and sends none: choose another system number first')
+    }
+    const roomTexts = p.roomTextsEnabled !== undefined && p.roomTextsEnabled !== null ? flag(p.roomTextsEnabled) === 'Y'
+      : (one(NUMBER, { phoneNumber }) || {}).roomTextsEnabled === 'Y'
+    if (roomTexts) return refuse('jmpNoAutomation', 'A JMP number carries no rooms\' text members: JMP takes no automated texts')
+  }
   if (bridge && bridge.typeEnumId === 'CbtRcs') {
     // the system's own texts (sign-in codes) stay plain SMS: its number is never an RCS bridge's
     if (pol.smsSystemNumber === phoneNumber) {
       return refuse('systemNumber', 'This number sends the system\'s own texts (sign-in codes), which stay on an SMS bridge; choose another number for RCS, or another system number first')
     }
-    // phase 1: an RCS bridge has one number, its home number (several need routing and opt-out per person across them)
-    const others = find(NUMBER).condition('messagingBridgeId', bridge.chatBridgeId).condition('phoneNumber', 'not-equals', phoneNumber).count()
-    if (others > 0) return refuse('rcsOneNumber', 'An RCS bridge has one number, its home number, and this bridge has one already')
-    if (rcsHomeNumber(bridge) !== phoneNumber) {
-      return refuse('notHomeNumber', 'An RCS bridge\'s number is its home number: set the bridge\'s fallbackFrom (Twilio) or smsSender (Sinch) to this number first')
+    // several numbers (Comms-Messaging2 §1): each person's RCS messages come to the number of their latest conversation
+    // on the bridge (Sms.js agentNumberOf) and a STOP holds for all its numbers; a new person's come to the home number,
+    // so it is the bridge's first number
+    const home = rcsHomeNumber(bridge)
+    const homeRow = home && home !== phoneNumber ? one(NUMBER, { phoneNumber: home }) : null
+    if (home !== phoneNumber && (!homeRow || homeRow.messagingBridgeId !== bridge.chatBridgeId)) {
+      return refuse('notHomeNumber', 'An RCS bridge\'s first number is its home number: set the bridge\'s fallbackFrom (Twilio) or smsSender (Sinch) to this number, or give the bridge its home number first')
     }
   }
+  // the home number of an RCS bridge with other numbers stays on it: a new person's RCS messages come to it
+  const homeRefusal = homeStillNeeded(phoneNumber, p.messagingBridgeId === undefined ? undefined : (blank(p.messagingBridgeId) ? null : p.messagingBridgeId))
+  if (homeRefusal) return homeRefusal
   const fields = { voiceTrunkId: p.voiceTrunkId || null, routeTypeEnumId, routeId: p.routeId || null,
     emergencyLocationId: p.emergencyLocationId || null, description: p.description || null }
   // left as it is when not given (a caller from before C4-SMS)
   if (p.messagingBridgeId !== undefined) fields.messagingBridgeId = blank(p.messagingBridgeId) ? null : p.messagingBridgeId
   // rooms' text members (plans/archive/Comms-Messaging.md §18.3 phase 18): left as it is when not given
   if (p.roomTextsEnabled !== undefined && p.roomTextsEnabled !== null) fields.roomTextsEnabled = flag(p.roomTextsEnabled) === 'Y' ? 'Y' : null
+  // J5: its calls by its trunk or, for a JMP number, by its bridge (Jingle); left as it is when not given
+  if (p.callsByEnumId !== undefined && p.callsByEnumId !== null) {
+    const callsBy = blank(p.callsByEnumId) ? 'PcbTrunk' : String(p.callsByEnumId)
+    if (!['PcbTrunk', 'PcbBridge'].includes(callsBy)) return refuse('badCallsBy', 'A number\'s calls are by its trunk or by its JMP bridge')
+    fields.callsByEnumId = callsBy === 'PcbTrunk' ? null : callsBy
+  }
   const row = one(NUMBER, { phoneNumber })
+  const callsByBridge = (fields.callsByEnumId !== undefined ? fields.callsByEnumId : row?.callsByEnumId) === 'PcbBridge'
+  const bridgeId = fields.messagingBridgeId !== undefined ? fields.messagingBridgeId : row?.messagingBridgeId
+  if (callsByBridge && !isJmpBridge(blank(bridgeId) ? null : one('moqui.chat.ChatBridge', { chatBridgeId: bridgeId }))) {
+    return refuse('notJmp', 'Calls by the bridge need the number\'s texts through a JMP bridge')
+  }
   if (row) {
     row.setFields(fields, true, null, null)
     row.update()
@@ -1294,11 +1449,28 @@ function storeNumber(p) {
   return { phoneNumber }
 }
 
+/**
+ * The refusal (homeNumberInUse) of moving phoneNumber to bridge nextBridgeId (null: none; undefined: not changing) when it is
+ * the home number of the RCS bridge it is on and that bridge has other numbers; else null.
+ */
+function homeStillNeeded(phoneNumber, nextBridgeId) {
+  if (nextBridgeId === undefined) return null
+  const row = one(NUMBER, { phoneNumber })
+  if (!row || blank(row.messagingBridgeId) || row.messagingBridgeId === nextBridgeId) return null
+  const bridge = one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId })
+  if (!bridge || bridge.typeEnumId !== 'CbtRcs' || rcsHomeNumber(bridge) !== phoneNumber) return null
+  const others = find(NUMBER).condition('messagingBridgeId', bridge.chatBridgeId).condition('phoneNumber', 'not-equals', phoneNumber).count()
+  if (!others) return null
+  return refuse('homeNumberInUse', 'This is the home number of an RCS bridge with other numbers: a new person\'s RCS messages come to it. Move the others first, or make another of them the home number')
+}
+
 function deleteNumber(p) {
   const denied = notAdmin()
   if (denied) return denied
   const row = one(NUMBER, { phoneNumber: p.phoneNumber })
   if (!row) return refuse('notFound', 'Number not found')
+  const homeRefusal = homeStillNeeded(row.phoneNumber, null)
+  if (homeRefusal) return homeRefusal
   find(GRANT).condition('phoneNumber', row.phoneNumber).deleteAll()
   syncPairRooms(row.phoneNumber, true)
   row.delete()
@@ -1437,9 +1609,12 @@ function updatePolicy(p) {
       const row = number ? one(NUMBER, { phoneNumber: number }) : null
       if (!row || blank(row.messagingBridgeId)) return refuse('badPolicy', 'The system texts from one of our numbers that has messaging')
       // sign-in codes go as plain SMS, never from a brand's RCS agent
-      if ((one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId }) || {}).typeEnumId === 'CbtRcs') {
+      const messaging = one('moqui.chat.ChatBridge', { chatBridgeId: row.messagingBridgeId }) || {}
+      if (messaging.typeEnumId === 'CbtRcs') {
         return refuse('systemNumber', 'The system texts from a number on an SMS bridge; this number\'s texts go through RCS')
       }
+      // a JMP number is a person's: JMP takes no automated texts (plans/archive/JMP-Chat.md D-J6)
+      if (isJmpBridge(messaging)) return refuse('jmpNoAutomation', 'The system does not text from a JMP number, a person\'s number')
       fields[key] = number
     } else if (/^(max|auth|smsMax|smsRoom)/.test(key)) {
       const number = Number(p[key])
@@ -1557,6 +1732,8 @@ const operations = {
   deleteTrunk, findNumbers, storeNumber, deleteNumber, findGrants, grantCallerId, revokeCallerId, findLocations,
   storeLocation, deleteLocation, getPolicy, updatePolicy, findUserSettings, storeUserSetting, findAuthBlocks,
   clearAuthBlock,
+  // J7: the profiles' presets, and a JMP number's trunk from its bot's SIP account (JmpServices.apply#SipAccount)
+  trunkPresets, storeJmpTrunk,
 }
 
 function execute(op, parameters) {

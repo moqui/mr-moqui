@@ -22,7 +22,7 @@ fn row(key_id: &str, purpose: &str, generation: u64, state: &str, created: &str,
         "createdDate": created, "createdMillis": millis, "verifyUntilMillis": null, "writeCount": writes})
 }
 
-/// The Keys screen's line of each purpose (plans/Sealed-Secrets.md §3.11): an active version past the rotation policy
+/// The Keys screen's line of each purpose (plans/archive/Sealed-Secrets.md §3.11): an active version past the rotation policy
 /// is warned of, and so is an encryption version with a quarter of the nonce limit of values sealed under it; a
 /// signing purpose shows no write count; a purpose with no version yet says so.
 #[test]

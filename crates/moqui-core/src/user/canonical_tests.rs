@@ -1,4 +1,4 @@
-//! Canonical usernames (plans/Sealed-Secrets.md §3.6, §4 S7): the form, the lookup by it, the refusal of a name
+//! Canonical usernames (plans/archive/Sealed-Secrets.md §3.6, §4 S7): the form, the lookup by it, the refusal of a name
 //! another account has, and accounts loaded before the form was kept.
 
 use moqui_lib::object::{to_plain_string, Value};
@@ -159,4 +159,23 @@ fn a_form_given_alone_must_be_the_usernames() {
     assert!(assert_form_of("Ada", "").is_ok());
     let refused = assert_form_of("mallory", "admin").unwrap_err();
     assert!(refused.message().contains("canonicalUsername"), "{refused}");
+}
+
+/// A username beginning with + is a phone number's XMPP address (plans/archive/JMP-Chat.md D-J3): a new or changed one is
+/// refused, and an account loaded with one keeps its own name.
+#[test]
+fn a_username_beginning_with_plus_is_refused_but_an_existing_one_is_kept() {
+    let (_ctx, facade) = open();
+    let _entered = _ctx.enter();
+    let refused = claim(&facade, "", "+15550100001").unwrap_err();
+    assert!(refused.message().contains("begins with +"), "{}", refused.message());
+    assert!(claim(&facade, "U_EVE", " +eve").is_err(), "trimmed first");
+    assert_eq!(
+        claim(&facade, "", "eve+1").unwrap().as_deref(),
+        Some("eve+1"),
+        "a + elsewhere is a name's"
+    );
+    account(&facade, "U_PLUS", "+15550100002");
+    assert!(claim(&facade, "U_PLUS", "+15550100002").is_ok(), "its own name");
+    assert!(claim(&facade, "U_PLUS", "+15550100003").is_err(), "not another of them");
 }

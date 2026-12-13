@@ -1,12 +1,18 @@
 ---
 name: pre-production
-description: The validation of mr-moqui before a release or a production deploy: the lints of the whole tree, the whole regression suite, every acceptance test, the client apps, optional load tests, the release build and archive, and the upgrade's conf check. Use only when preparing a release or a deploy, or when the user asks.
+description: The validation of mr-moqui before a release or a production deploy: the release audit and release test reports (./moq release-audit, release-test), the lints of the whole tree, the whole regression suite, every acceptance test, the client apps, optional load tests, the release build and archive, and the upgrade's conf check. Use only when preparing a release or a deploy, or when the user asks.
 ---
 
 # Before a release or a production deploy
 
 The list and its detail are in [Build-Test, Before a release](../../../docs/Build-Test.md#before-a-release). Each step
 runs on the result of the one before; a failure stops the release until it is fixed.
+
+Two commands do most of it and write the reports the release is judged on, in the current directory:
+`./moq release-audit` (`release-audit-<version>.md`: advisories, AUTHORS signatures, versions, licenses, release
+notes) and `./moq release-test` (`release-test-<version>.md`: steps 2 to 5 and 7 to 8 below, with the security proofs
+first). release-test runs the acceptance suite: ask the user before each run. Steps 1, 6 and 9, and the soak tests of
+step 5, stay by hand.
 
 1. **The tree.** Clean working trees, every repository at the release's commits: `./moq git-status`, and
    `./moq component-get` for the components `addons.xml` names.
@@ -19,7 +25,11 @@ runs on the result of the one before; a failure stops the release until it is fi
    soak tests the plans name for a release.
 6. **Load (optional)**: the components' load scripts (`./moq test-load <component> --script <Name>`) against a release
    build with production-like data, compared with the last release's results ([Load-Runner](../../../docs/tools/Load-Runner.md)).
-7. **The build**: `./moq build --release`, `./moq archive`, `moqui embedded checksum`, as CI's `release` pipeline does.
+7. **The build**: `./moq build --release`, `./moq archive --ml-helper-downloads`, `moqui embedded checksum`, as CI's
+   `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` must
+   be installed (release-test refuses to start without one). The helpers' downloads (`moqui-ml-helper-<version>-<os>-
+   <arch>-<kind>` with their `.sha256`) are built on each system they are for, the CUDA ones with `--ml-helper cuda`
+   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)).
 8. **The source release**: produce the offline source archive from the clean release tag. Verify the unpacked artifact in the network-disabled release job with `./moq build --offline --release` and `./moq test-framework`.
 9. **The upgrade**: boot the target runtime's conf once (a retired `default-property`, a `${}` in an attribute or a
    renamed attribute refuses the start, naming each and its replacement), check its names with `moqui conf env`, and

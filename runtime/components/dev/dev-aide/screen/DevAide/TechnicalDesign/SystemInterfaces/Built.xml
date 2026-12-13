@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Built as dialog of a System Interface (plans/Dev-HEMP.md 7.4): what it became (a service or a REST path), each linked with its tag in
+    one change set, and taken out with it (template/HempTechnical.xml HempBuilt). -->
+<!-- hemp: dev-aide:outline/SystemInterfaces -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+    <parameter name="builtHash"/>
+    <parameter name="interface"/>
+
+    <transition-include name="builtChoices" location="component://dev-aide/template/HempTechnical.xml"/>
+    <transition-include name="linkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+    <transition-include name="unlinkBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+
+    <actions>
+        <set field="builtKinds" value="service,rest"/>
+        <set field="builtKindsText" value="A service or a REST path of a component you may write"/>
+        <set field="builtCarry" from="{interface: interface}"/>
+    </actions>
+    <widgets>
+        <section-include name="HempBuilt" location="component://dev-aide/template/HempTechnical.xml"/>
+    </widgets>
+</screen>

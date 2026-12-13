@@ -33,6 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="ChatPrefs">
         <description>The current user's chat preferences with their defaults: enterSends (CHAT_ENTER_SENDS, Y: Enter sends and
             Shift+Enter is a new line; N: Ctrl+Enter sends), sounds (CHAT_SOUNDS, Y), readReceipts (CHAT_READ_RECEIPTS, Y),
+            rcsReadReceipts (CHAT_RCS_READ_RECEIPTS, N: Y tells the person of a business RCS room that the user read their
+            message, where the provider takes it, ChatBridgeServices.send#BridgeRead; never while readReceipts is off),
             typing (CHAT_TYPING, Y: send and show typing), linkPreviews (CHAT_LINK_PREVIEWS, Y: the framework fetches the
             previews of the links the user sends; N: none), notifyDefault (CHAT_NOTIFY_DEFAULT: all, mentions or none for the
             rooms the user makes or joins, which the framework's ChatServices start a membership at; empty for the room's own
@@ -41,7 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
             10, which the framework's presence reads), dndFrom and dndTo (CHAT_DND_FROM and CHAT_DND_TO, HH:mm in the
             user's time zone, apply#DndHours), dndAllowed (CHAT_DND_ALLOWED: the people whose calls still ring on do not
             disturb, [{userId, name}], store#DndAllowed), screenSecurity (CHAT_SCREEN_SECURITY: off, encrypted or app) and
-            otpDelete (CHAT_OTP_DELETE, N; ChatPrivacyServices store#ChatPrivacyPrefs), and statusPresets (CHAT_STATUS_PRESETS, a JSON list of {emoji, text,
+            otpDelete (CHAT_OTP_DELETE, N; ChatPrivacyServices store#ChatPrivacyPrefs), xmppRemote (CHAT_XMPP_REMOTE: who on
+            other XMPP servers may write to the user, contacts, anyone or nobody; contacts by default; the framework's
+            XmppFederation.js), and statusPresets (CHAT_STATUS_PRESETS, a JSON list of {emoji, text,
             clearAfter}: minutes, today, week or 0 for never; five presets until the user changes them; the account menu's
             status dialog, WebrootChat.js, reads the same preference).</description>
         <out-parameters><parameter name="prefs" type="Map"/></out-parameters>
@@ -62,11 +66,13 @@ along with this software (see the LICENSE.md file). If not, see
                     .selectField('userId').selectField('userFullName').selectField('username').disableAuthz().list()) names[row.userId] = row.userFullName || row.username
             const dndAllowed = allowedIds.filter((id) => names[id]).map((id) => ({userId: id, name: names[id]}))
             prefs = {enterSends: flag('CHAT_ENTER_SENDS', true), sounds: flag('CHAT_SOUNDS', true), readReceipts: flag('CHAT_READ_RECEIPTS', true),
+                rcsReadReceipts: flag('CHAT_RCS_READ_RECEIPTS', false),
                 typing: flag('CHAT_TYPING', true), linkPreviews: flag('CHAT_LINK_PREVIEWS', true), notifyDefault: ['all', 'mentions', 'none'].includes(level) ? level : '', notifyPreview: flag('CHAT_NOTIFY_PREVIEW', true),
                 autoAwayMinutes: minutes > 0 ? minutes : 10, dndFrom: pref('CHAT_DND_FROM'), dndTo: pref('CHAT_DND_TO'), dndAllowed: dndAllowed,
                 // screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21; ChatPrivacyServices)
                 screenSecurity: ['encrypted', 'app'].includes(pref('CHAT_SCREEN_SECURITY')) ? pref('CHAT_SCREEN_SECURITY') : 'off',
                 otpDelete: flag('CHAT_OTP_DELETE', false),
+                xmppRemote: ['anyone', 'nobody'].includes(pref('CHAT_XMPP_REMOTE')) ? pref('CHAT_XMPP_REMOTE') : 'contacts',
                 statusPresets: presets.filter((item) => item && (item.text || item.emoji)).slice(0, 12).map((item) => ({emoji: String(item.emoji || ''),
                     text: String(item.text || ''), clearAfter: String(item.clearAfter ?? '0')}))}
         ]]></script></actions>
@@ -79,11 +85,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="enterSends"/>
             <parameter name="sounds"/>
             <parameter name="readReceipts"/>
+            <parameter name="rcsReadReceipts"/>
             <parameter name="typing"/>
             <parameter name="linkPreviews"/>
             <parameter name="notifyPreview"/>
             <parameter name="notifyDefault"/>
             <parameter name="autoAwayMinutes"/>
+            <parameter name="xmppRemote"/>
             <parameter name="dndFrom"/>
             <parameter name="dndTo"/>
             <parameter name="saveFlags" type="Boolean" default="false"><description>The form has the check boxes, so an
@@ -96,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.user.setPreference('CHAT_ENTER_SENDS', yn(enterSends))
                 ec.user.setPreference('CHAT_SOUNDS', yn(sounds))
                 ec.user.setPreference('CHAT_READ_RECEIPTS', yn(readReceipts))
+                ec.user.setPreference('CHAT_RCS_READ_RECEIPTS', yn(rcsReadReceipts))
                 ec.user.setPreference('CHAT_TYPING', yn(typing))
                 ec.user.setPreference('CHAT_LINK_PREVIEWS', yn(linkPreviews))
                 ec.user.setPreference('CHAT_NOTIFY_PREVIEW', yn(notifyPreview))
@@ -103,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (enterSends != null) ec.user.setPreference('CHAT_ENTER_SENDS', yn(enterSends))
                 if (sounds != null) ec.user.setPreference('CHAT_SOUNDS', yn(sounds))
                 if (readReceipts != null) ec.user.setPreference('CHAT_READ_RECEIPTS', yn(readReceipts))
+                if (rcsReadReceipts != null) ec.user.setPreference('CHAT_RCS_READ_RECEIPTS', yn(rcsReadReceipts))
                 if (typing != null) ec.user.setPreference('CHAT_TYPING', yn(typing))
                 if (linkPreviews != null) ec.user.setPreference('CHAT_LINK_PREVIEWS', yn(linkPreviews))
                 if (notifyPreview != null) ec.user.setPreference('CHAT_NOTIFY_PREVIEW', yn(notifyPreview))
@@ -110,6 +120,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (notifyDefault != null) {
                 if (!['', 'all', 'mentions', 'none'].includes(String(notifyDefault))) { ec.message.addError(ec.l10n.localize('Choose all, mentions or nothing')); return }
                 ec.user.setPreference('CHAT_NOTIFY_DEFAULT', String(notifyDefault))
+            }
+            if (xmppRemote != null && String(xmppRemote) !== '') {
+                if (!['contacts', 'anyone', 'nobody'].includes(String(xmppRemote))) { ec.message.addError(ec.l10n.localize('Choose contacts, anyone or nobody')); return }
+                ec.user.setPreference('CHAT_XMPP_REMOTE', String(xmppRemote))
             }
             if (autoAwayMinutes != null && String(autoAwayMinutes) !== '') {
                 const minutes = Number(autoAwayMinutes)
@@ -336,7 +350,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="get" noun="ChatData">
-        <description>What the Chat screen and the tray's Chat tab start with: me {userId, username, name, partyId, bridgeAdmin (ChatBridgeAdmin: the room settings map the room to bridges)}, the
+        <description>What the Chat screen and the tray's Chat tab start with: me {userId, username, name, partyId, bridgeAdmin (ChatBridgeAdmin: the room settings map the room to bridges),
+            xmppFederation (XMPP federates here: an owner may open a room to other servers), nodeCommands (CHAT_COMMAND or
+            SSH_SHELL: the user's room with the node, docs/tools/Chat-Commands.md)}, the
             preferences (get#ChatPrefs, with recordLink: an app files messages on its records), the user's rooms (org.moqui.chat.ChatServices.find#Rooms, pinned first, then by the
             last event, decorate#Rooms) up to limit, and the unread and mention totals.</description>
         <in-parameters><parameter name="limit" type="Integer" default="200"/></in-parameters>
@@ -351,7 +367,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const account = ec.user.userAccount || {}
             me = {userId: ec.user.userId, username: ec.user.username, name: account.userFullName || ec.user.username, partyId: account.partyId || null,
-                bridgeAdmin: ec.user.hasPermission('ChatBridgeAdmin')}
+                bridgeAdmin: ec.user.hasPermission('ChatBridgeAdmin'),
+                xmppFederation: ec.factory.getConfValue('xmpp-server@enabled') === 'true' && ec.factory.getConfValue('xmpp-server@s2s-enabled') === 'true',
+                // Server commands: the user's room with the node (docs/tools/Chat-Commands.md)
+                nodeCommands: ec.user.hasPermission('CHAT_COMMAND') || ec.user.hasPermission('SSH_SHELL')}
             prefs = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#ChatPrefs').call().prefs
             // File on a record is offered only with an app that files messages on its records (a record-link provider)
             const linkers = ec.service.sync().name('org.moqui.ui.ShellServices.get#Providers').parameter('hook', 'record-link').call()
@@ -460,11 +479,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (ids.size) for (const account of ec.entity.find('moqui.security.UserAccount').condition('userId', 'in', Array.from(ids))
                     .selectField('userId').selectField('userFullName').selectField('username').disableAuthz().list())
                 userNames[account.userId] = account.userFullName || account.username || account.userId
-            // the external actors of a bridged room (a reaction's, a membership's): their names on their networks
+            // the external actors of a bridged room (a reaction's, a membership's): their names on their networks, a text
+            // member's as this room named them
             const actorIds = Array.from(ids).filter((id) => !userNames[id])
             for (const event of events) if (event.content && event.content.chatActorId) actorIds.push(String(event.content.chatActorId))
             if (actorIds.length) {
-                const actors = ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames').parameter('chatActorIdList', actorIds).call()?.actorMap || {}
+                const actors = ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames').parameters({chatActorIdList: actorIds,
+                    chatRoomId: chatRoomId}).call()?.actorMap || {}
                 for (const [id, actor] of Object.entries(actors)) userNames[id] = actor.name
             }
             page = {room: out.room, access: out.access, eventList: events, hasMoreBefore: !!out.hasMoreBefore, hasMoreAfter: !!out.hasMoreAfter,
@@ -698,6 +719,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (send#Message)</description></parameter>
+            <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge (send#Message):
+                true RCS only, false RCS then SMS, empty the room's</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -714,7 +737,8 @@ along with this software (see the LICENSE.md file). If not, see
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null, chatAttachmentIdList: ids,
                 recordList: records, roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId), clientRef: clientRef || null,
                 forwardOfChatRoomId: forwardOfChatRoomId || null, forwardOfEventSeq: forwardOfEventSeq ?? null,
-                encrypted: encrypted || null, mentionUserIdList: mentionUserIdList || null, viewOnce: !!viewOnce}).call()
+                encrypted: encrypted || null, mentionUserIdList: mentionUserIdList || null, viewOnce: !!viewOnce,
+                rcsOnly: rcsOnly === true || rcsOnly === false ? rcsOnly : null}).call()
             reasonCode = out?.reasonCode || null
             if (ec.message.hasError()) return
             eventSeq = out.eventSeq; event = out.event; clientRef = out.clientRef; duplicate = !!out.duplicate
@@ -725,11 +749,14 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Store files for a message about to be sent in a room (org.moqui.chat.ChatServices.upload#Attachment, each in
             its own transaction): uploadList [{chatAttachmentId, fileName, contentType, fileSize}] and failedList [{fileName,
             error}]. One file that fails is logged and the others are kept; when none is stored the first error stays.
-            uploadId in place of file is a file the client sent in chunks (ClientSyncServices.upload#Chunk).</description>
+            uploadId in place of file is a file the client sent in chunks (ClientSyncServices.upload#Chunk). voiceNote: a voice
+            note recorded in the room, kept as Ogg Opus, its row in uploadList with its durationMs and peaks
+            (ChatServices make#AttachmentMedia).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="file" type="Object"/>
             <parameter name="uploadId"/>
+            <parameter name="voiceNote" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="uploadList" type="List"/>
@@ -745,16 +772,19 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.pushErrors()
                 try {
                     const out = ec.service.sync().name('org.moqui.chat.ChatServices.upload#Attachment').parameters(item.uploadId
-                        ? {chatRoomId: chatRoomId, uploadId: item.uploadId} : {chatRoomId: chatRoomId, file: item})
+                        ? {chatRoomId: chatRoomId, uploadId: item.uploadId, voiceNote: !!voiceNote} : {chatRoomId: chatRoomId, file: item, voiceNote: !!voiceNote})
                             .requireNewTransaction(true).call()
-                    if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString})
-                    else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize})
+                    if (ec.message.hasError()) failedList.push({fileName: name, error: ec.message.errorsString, errorClass: ec.message.errorClass()})
+                    else uploadList.push({chatAttachmentId: out.chatAttachmentId, fileName: out.fileName, contentType: out.contentType, fileSize: out.fileSize,
+                        ...(out.durationMs != null ? {durationMs: out.durationMs} : {}), ...(out.peaks ? {peaks: out.peaks} : {})})
                 } catch (err) {
-                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err)})
+                    // a throw (the store failed) is a fault unless it carries a refusal's kind or mark (MD5-5)
+                    failedList.push({fileName: name, error: err && err.message ? err.message : String(err), errorClass: ec.message.errorClass(err)})
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
             }
             for (const failed of failedList) ec.logger.warn(`Chat: file ${failed.fileName} not stored in room ${chatRoomId}: ${failed.error}`)
-            if (!uploadList.length && failedList.length) ec.message.addError(failedList[0].error)
+            // none stored: the first failure's error, of its class, so the client retries a fault and holds a sign-in (MD5-5)
+            if (!uploadList.length && failedList.length) ec.message.addError(failedList[0].error, failedList[0].errorClass)
         ]]></script></actions>
     </service>
 
@@ -883,7 +913,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="ChatThreads">
         <description>The threads the current user is in across rooms (Comms-Messaging §3, the Threads view): each thread whose
-            root the user sent or in which the user replied, with at least one reply, in a room the user can still read
+            root the user sent or in which the user replied, with at least one reply (Reply in thread only opens the thread
+            panel and stores nothing, so a message no one replied to is like any other: nothing marks it as a thread root,
+            and a thread whose replies were all deleted is none either), in a room the user can still read
             (get#RoomAccess, once a room), the one with the latest reply first. Items [{chatRoomId, roomName, roomTypeEnumId,
             threadRootEventSeq, startedByMe, rootSenderName, rootSnippet, replyCount, lastDate, lastEventSeq, lastUserId,
             lastUserName, lastSnippet, replierCount (the other people who replied, not the user), encrypted, and for an
@@ -1015,8 +1047,9 @@ along with this software (see the LICENSE.md file). If not, see
             linked: a message from that address, or with it in its To or Cc as a whole address. Drafts, Spam and Trash are
             left out. mailList: [{userId (empty for an outside person), personKey, chatRoomId, subject, date, threadKey
             (email:rootEmailMessageId), url (the thread in the Inbox under comms@app-root)}], one thread per person with
-            mail. Read-only, in one query of the mail for all of them: the last 180 days, the latest 300 matching messages
-            (a person whose mail is older than those has no line).</description>
+            mail. Read-only, in one query a person (of their own addresses, the newest few messages of the last 180 days),
+            so a busy mailbox hides no one's mail; the 40 people with the latest chat messages are asked, each query in a
+            transaction of its own, so one that fails leaves only that person out, with an error logged.</description>
         <out-parameters><parameter name="mailList" type="List"><parameter name="mail" type="Map"/></parameter></out-parameters>
         <actions><script><![CDATA[
             mailList = []
@@ -1081,35 +1114,49 @@ along with this software (see the LICENSE.md file). If not, see
                 return [cf.makeCondition(field, 'equals', address).ignoreCase()].concat(['%<' + one + '>%', one + ',%', '%,' + one, '%, ' + one,
                     '%,' + one + ',%', '%, ' + one + ',%'].map((pattern) => cf.makeCondition(field, 'like', pattern).ignoreCase()))
             }
-            const matches = []
-            for (const address of addresses) {
-                matches.push(cf.makeCondition('fromAddress', 'equals', address).ignoreCase())
-                matches.push(...listMatches('toAddresses', address), ...listMatches('ccAddresses', address))
-            }
             const leftOut = Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', 'in', accountIds)
                     .condition('folderKindEnumId', 'in', ['EfkTrash', 'EfkJunk']).selectField('emailFolderId').disableAuthz().list()).map((row) => row.emailFolderId)
             const since = String(Date.now() - 180 * 86400000)
-            let find = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
-                    .condition('messageDate', 'greater-equals', since).condition('statusId', 'not-equals', 'ES_DRAFT', true)
-                    .condition(cf.makeCondition(matches, 'or'))
-            if (leftOut.length) find = find.condition(cf.makeCondition([cf.makeCondition('emailFolderId', 'not-in', leftOut), cf.makeCondition('emailFolderId', 'equals', null)], 'or'))
-            const found = Array.from(find.selectField('emailMessageId').selectField('rootEmailMessageId').selectField('subject').selectField('messageDate')
-                    .selectField('sentDate').selectField('fromAddress').selectField('toAddresses').selectField('ccAddresses')
-                    .orderBy('-messageDate').limit(300).disableAuthz().list())
             const inbox = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox'
-            const done = new Set()
-            for (const message of found) {
-                const involved = [lower(message.fromAddress)].concat(addressesOf(message.toAddresses), addressesOf(message.ccAddresses))
-                for (const address of involved) {
-                    const personKey = addressOwner[address]
-                    if (!personKey || done.has(personKey)) continue
-                    done.add(personKey)
+            // one query a person, of the addresses that are theirs, the newest few: a person's mail is found however much
+            // other mail there is; the people with the latest messages first, at most MAX_PEOPLE of them (about the rows
+            // a Chat list shows). Each query runs in a transaction of its own (runRequireNew), so one that fails (a
+            // statement the database refused aborts its transaction) leaves that person out, logged, and not the rest;
+            // its errors are kept from the caller's (pushErrors)
+            const MAX_PEOPLE = 40
+            const PER_PERSON = 5
+            const addressesBy = {}
+            for (const address of addresses) (addressesBy[addressOwner[address]] = addressesBy[addressOwner[address]] || []).push(address)
+            for (const personKey of people.filter((key) => addressesBy[key]).slice(0, MAX_PEOPLE)) {
+                ec.message.pushErrors()
+                try {
+                    const own = new Set(addressesBy[personKey])
+                    const matches = []
+                    for (const address of own) {
+                        matches.push(cf.makeCondition('fromAddress', 'equals', address).ignoreCase())
+                        matches.push(...listMatches('toAddresses', address), ...listMatches('ccAddresses', address))
+                    }
+                    let find = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
+                            .condition('messageDate', 'greater-equals', since).condition('statusId', 'not-equals', 'ES_DRAFT', true)
+                            .condition(cf.makeCondition(matches, 'or'))
+                    if (leftOut.length) find = find.condition(cf.makeCondition([cf.makeCondition('emailFolderId', 'not-in', leftOut), cf.makeCondition('emailFolderId', 'equals', null)], 'or'))
+                    const found = ec.transaction.runRequireNew(null, 'Error reading the mail line of a chat person', () =>
+                        Array.from(find.selectField('emailMessageId').selectField('rootEmailMessageId').selectField('subject').selectField('messageDate')
+                            .selectField('sentDate').selectField('fromAddress').selectField('toAddresses').selectField('ccAddresses')
+                            .orderBy('-messageDate').limit(PER_PERSON).disableAuthz().list()))
+                    // each match checked again as whole addresses (a quoted name may hold a comma)
+                    const message = found.find((one) => [lower(one.fromAddress)].concat(addressesOf(one.toAddresses), addressesOf(one.ccAddresses)).some((address) => own.has(address)))
+                    if (!message) continue
                     const threadKey = 'email:' + (message.rootEmailMessageId || message.emailMessageId)
                     for (const chatRoomId of roomsOf[personKey]) mailList.push({userId: userOf[personKey], personKey: personKey, chatRoomId: chatRoomId, subject: message.subject ?? null,
                         date: toMillis(message.messageDate) ?? toMillis(message.sentDate), threadKey: threadKey,
                         url: inbox + '?view=all&thread=' + encodeURIComponent(threadKey)})
+                } catch (err) {
+                    ec.logger.error(`The mail line of chat person ${personKey} was not read, it is left out: ${err && err.message ? err.message : err}`)
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
                 }
-                if (done.size === people.length) break
             }
         ]]></script></actions>
     </service>

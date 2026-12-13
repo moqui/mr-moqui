@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     rooms the user makes or joins start with (CHAT_NOTIFY_DEFAULT, which the framework's ChatServices read: all, mentions or
     nothing; Apply to my rooms sets it on every room but the direct ones), whether a mention's notification shows the message
     (CHAT_NOTIFY_PREVIEW), sounds, whether Enter sends, read receipts (CHAT_READ_RECEIPTS: off, the framework neither pushes
-    nor shows the user's read marker), typing, and the link previews of the user's messages (CHAT_LINK_PREVIEWS: off, the
+    nor shows the user's read marker) and those to people texting through business RCS (CHAT_RCS_READ_RECEIPTS, off by
+    default: ChatBridgeServices.send#BridgeRead), typing, and the link previews of the user's messages (CHAT_LINK_PREVIEWS: off, the
     framework fetches none); when the user shows as away
     (CHAT_AUTO_AWAY_MINUTES, which the framework's presence reads); the do not disturb hours (apply#DndHours puts an online user
     on do not disturb in them) and the people whose calls still ring then (CHAT_DND_ALLOWED, store#DndAllowed, read by the
@@ -26,15 +27,32 @@ along with this software (see the LICENSE.md file). If not, see
     status dialog offer (Use sets one now). The Chat screens read these when they open. GroupMe: the user's own GroupMe
     account as a bridge (org.moqui.chat.GroupMeServices get#MyGroupMe, connect#MyGroupMe, disconnect#MyGroupMe;
     docs/interfaces/GroupMe.md): its status, the token (write-only) and Disconnect, unless the property
-    chat@groupme-self-service is false. -->
+    chat@groupme-self-service is false. iMessage: the user's own Mac's iMessage through BlueBubbles Server as a bridge
+    (org.moqui.chat.IMessageServices get#MyIMessage, connect#MyIMessage, disconnect#MyIMessage; docs/interfaces/iMessage.md):
+    its status, the Mac's health, the address and password (write-only) and Disconnect, when the build has the adapter and
+    chat@imessage-self-service is not false, or the user has a bridge. JMP, when the user has a number routed to them (org.moqui.chat.JmpServices
+    get#MyJmp, connect#MyJmp, disconnect#MyJmp; docs/interfaces/SMS.md#jmp): each number, whether its texts come through
+    JMP, the address to give JMP, Connect and Disconnect, unless chat@jmp-self-service is false, and Account (JmpCommands:
+    JMP's account commands, J7); and "My JID is on another server" (connect#MyJmpElsewhere, plans/JMP-Chat2.md JC1): the
+    account's JID and password, which this server signs in to, the password never shown again. Mesh, when the server has a mesh radio or the user an address
+    (org.moqui.chat.MeshServices get#MyMesh, create#LinkCode, unlink#Address, store#AddressPeer (radio to radio from the people of direct rooms, CM9), end#MyFollow; docs/interfaces/Chat-Mesh.md):
+    a one-time code (shown once, when made) to send from the user's own radio to the server's, the user's radios (name, fingerprint, linked,
+    last heard) with Unlink, and the rooms they follow on the mesh (tag, room, quiet, what goes) with Stop, and for each of
+    them what goes to the radio: everything, mentions, tagged messages or a digest only, and how often a digest comes
+    (org.moqui.chat.ChatBridgeServices store#RoomBridgePolicy on the follow's own mapping; CM4); for a holder of
+    MESH_ADMIN, admin commands from each radio (org.moqui.chat.MeshAdminServices get#MyMeshAdmin, enable#AddressAdmin
+    with a strong sign-in in the last hour, disable#AddressAdmin, lock#AllAddresses; plans/archive/Chat-Mesh.md §4.6): Turn on (a
+    dialog with the radio's key, what it opens and an end date), Turn off, Lock all, and the trusted mark when an
+    administrator set one. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Chat" default-menu-index="6" server-static="qvt" menu-image="sym_o_chat" menu-image-type="icon">
 
     <!-- screen security and one-time codes (plans/archive/Comms-Messaging.md §18.3 phase 21) -->
     <transition-include name="savePrivacy" location="component://basic-comms/template/ChatPrivacyTransitions.xml"/>
     <transition name="savePreferences">
-        <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, typing:typing,
-                linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes, saveFlags:true}"/>
+        <service-call name="org.moqui.comms.ChatScreenServices.store#ChatPrefs" in-map="{enterSends:enterSends, sounds:sounds, readReceipts:readReceipts, rcsReadReceipts:rcsReadReceipts, typing:typing,
+                linkPreviews:linkPreviews, notifyPreview:notifyPreview, notifyDefault:(notifyDefault ?? ''), autoAwayMinutes:autoAwayMinutes,
+                xmppRemote:xmppRemote, saveFlags:true}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Chat preferences saved</message></if></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -94,6 +112,100 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="connectIMessage">
+        <service-call name="org.moqui.chat.IMessageServices.connect#MyIMessage" in-map="{serverUrl:serverUrl, password:password}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">iMessage is connecting: your chats appear in Chat as they sync</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disconnectIMessage">
+        <service-call name="org.moqui.chat.IMessageServices.disconnect#MyIMessage"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">iMessage disconnected: its rooms keep their history</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="connectJmp">
+        <service-call name="org.moqui.chat.JmpServices.connect#MyJmp" in-map="{phoneNumber:phoneNumber}" out-map="jmpOut"/>
+        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
+            ec.message.addMessage(ec.resource.expand('Connected. Now text JMP\'s bot "change jabber id" and give it ${jid}', '', {jid: jmpOut.jid}), 'success')
+        ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="connectJmpElsewhere">
+        <service-call name="org.moqui.chat.JmpServices.connect#MyJmpElsewhere" in-map="{phoneNumber:phoneNumber, jid:jid, password:password, host:host}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Signing in to your XMPP account: your JMP texts come here once it is connected</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disconnectJmp">
+        <service-call name="org.moqui.chat.JmpServices.disconnect#MyJmp" in-map="{phoneNumber:phoneNumber}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">JMP disconnected: the number's rooms keep their history</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="newMeshCode">
+        <service-call name="org.moqui.chat.MeshServices.create#LinkCode" out-map="codeOut"/>
+        <!-- the code is shown this once: the server keeps only its hash -->
+        <actions><if condition="!ec.message.hasError()"><script><![CDATA[
+            ec.message.addMessage(ec.resource.expand('Your code is ${code}. Send it from your radio, as a direct message, to the server\'s radio within 15 minutes. It is shown only now.', '',
+                {code: codeOut.linkCode}), 'success')
+        ]]></script></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="unlinkMeshAddress">
+        <service-call name="org.moqui.chat.MeshServices.unlink#Address" in-map="{chatAddressId:chatAddressId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Radio unlinked</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- whether a place the user posts goes out on the mesh with its coordinates (CM8; off by default) -->
+    <transition name="storeMeshPosition">
+        <service-call name="org.moqui.chat.MeshRadioServices.store#AddressPosition" in-map="{chatAddressId:chatAddressId, sendPosition:(sendPosition == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: places you post go on the mesh as it says from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- whether the people of the user's direct rooms may write to a radio radio to radio when the server cannot be
+        reached (plans/archive/Chat-Mesh.md §4.7, CM9; off by default): the client config gives them its key -->
+    <transition name="storeMeshPeer">
+        <service-call name="org.moqui.chat.MeshServices.store#AddressPeer" in-map="{chatAddressId:chatAddressId, allowPeer:(allowPeer == 'true')}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: who may write to this radio radio to radio</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- admin over the mesh (plans/archive/Chat-Mesh.md §4.6, org.moqui.chat.MeshAdminServices): set only here, over IP -->
+    <transition name="enableMeshAdmin">
+        <service-call name="org.moqui.chat.MeshAdminServices.enable#AddressAdmin" in-map="{chatAddressId:chatAddressId, thruDate:thruDate}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are on for this radio</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="disableMeshAdmin">
+        <service-call name="org.moqui.chat.MeshAdminServices.disable#AddressAdmin" in-map="{chatAddressId:chatAddressId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Admin commands are off for this radio</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="lockAllMesh">
+        <service-call name="org.moqui.chat.MeshAdminServices.lock#AllAddresses"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Locked: admin commands are off for all your radios</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="storeMeshFollowPolicy">
+        <service-call name="org.moqui.chat.ChatBridgeServices.store#RoomBridgePolicy" in-map="{chatRoomBridgeId:chatRoomBridgeId,
+                filterEnumId:filterEnumId || 'CrfAll', digestMinutes:digestMinutes || 0}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">Saved: what goes to your radio changes from now</message></if></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="endMeshFollow">
+        <service-call name="org.moqui.chat.MeshServices.end#MyFollow" in-map="{meshFollowId:meshFollowId}"/>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="addPreset">
         <service-call name="org.moqui.comms.ChatScreenServices.store#StatusPreset" in-map="{action:'add', emoji:emoji, text:text, clearAfter:clearAfter}"/>
         <default-response url="."/>
@@ -115,12 +227,19 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.comms.ChatScreenServices.get#ChatPrefs" out-map="prefsOut"/>
         <service-call name="org.moqui.chat.ChatBlockServices.find#BlockedUsers" out-map="blockedOut"/>
         <service-call name="org.moqui.chat.GroupMeServices.get#MyGroupMe" out-map="groupMe"/>
+        <service-call name="org.moqui.chat.IMessageServices.get#MyIMessage" out-map="iMessage"/>
+        <service-call name="org.moqui.chat.MeshServices.get#MyMesh" out-map="mesh"/>
+        <service-call name="org.moqui.chat.MeshAdminServices.get#MyMeshAdmin" out-map="meshAdmin"/>
+        <service-call name="org.moqui.chat.JmpServices.get#MyJmp" out-map="jmp"/>
+
         <script><![CDATA[
             const L = (text) => ec.l10n.localize(text)
             const prefs = prefsOut.prefs
             const yn = (flag) => (flag ? 'Y' : 'N')
             chatPrefs = {notifyDefault: prefs.notifyDefault || '', notifyPreview: yn(prefs.notifyPreview), sounds: yn(prefs.sounds), enterSends: yn(prefs.enterSends), readReceipts: yn(prefs.readReceipts),
-                typing: yn(prefs.typing), linkPreviews: yn(prefs.linkPreviews), autoAwayMinutes: String(prefs.autoAwayMinutes)}
+                rcsReadReceipts: yn(prefs.rcsReadReceipts),
+                typing: yn(prefs.typing), linkPreviews: yn(prefs.linkPreviews), autoAwayMinutes: String(prefs.autoAwayMinutes),
+                xmppRemote: prefs.xmppRemote || 'contacts'}
             dndPrefs = {dndFrom: prefs.dndFrom || '', dndTo: prefs.dndTo || ''}
             privacyPrefs = {screenSecurity: prefs.screenSecurity || 'off', otpDelete: yn(prefs.otpDelete)}
             hasDnd = !!(prefs.dndFrom && prefs.dndTo)
@@ -146,6 +265,80 @@ along with this software (see the LICENSE.md file). If not, see
             groupMeError = groupMe.hasBridge ? (groupMe.errorText || '') : ''
             groupMeForm = {accessToken: ''}
             groupMeButton = groupMe.hasBridge ? L('Connect again') : L('Connect')
+            // iMessage: the user's own bridge's status and the Mac's health, never its password (docs/interfaces/iMessage.md)
+            showIMessage = !!((iMessage.available && iMessage.enabled) || iMessage.hasBridge)
+            iMessageConnect = !!(iMessage.available && iMessage.enabled)
+            iMessageConnected = !!(iMessage.hasBridge && iMessage.statusId !== 'CbsDisabled')
+            iMessageText = !iMessage.available && iMessage.hasBridge ? L('This server\'s build has no iMessage adapter: the bridge is kept and does not sync.')
+                : !iMessage.hasBridge ? L('Not connected. Enter your Mac\'s BlueBubbles Server address and password to bring your iMessage chats here.')
+                : iMessage.statusId === 'CbsDisabled' ? L('Disconnected. Your iMessage rooms keep their history and no longer sync.')
+                : iMessage.connected ? iMessage.statusText
+                : L('Not connected yet.')
+            iMessageError = iMessage.hasBridge ? (iMessage.errorText || '') : ''
+            iMessageHealth = iMessage.healthText || ''
+            iMessageForm = {serverUrl: iMessage.serverUrl || '', password: ''}
+            iMessageButton = iMessage.hasBridge ? L('Connect again') : L('Connect')
+            // JMP: the numbers routed to the user, and which text through JMP (docs/interfaces/SMS.md#jmp)
+            jmpNumberList = Array.from(jmp.numberList || []).filter((row) => row.jmp || (jmp.enabled && row.available)).map((row) => Object.assign({}, row,
+                {stateText: !row.jmp ? L('Not connected') : row.elsewhere ? (row.statusId === 'CbsConnected' ? L('Signed in') : row.lastErrorText || L('Signing in'))
+                    : row.statusId === 'CbsConnected' ? L('Connected') : L('Connected, waiting for the first message'),
+                    jidText: row.elsewhere ? ec.resource.expand('Signs in as ${jid}', '', {jid: row.accountJid || ''}) : row.jid || '',
+                    canConnect: !row.jmp && !!row.available && !!jmp.enabled && !!row.jid && !!jmp.federation}))
+            showJmp = jmpNumberList.length > 0
+            // a JID on another server (J6): the numbers that may be connected, or already are that way
+            jmpElsewhereNumbers = jmpNumberList.filter((row) => jmp.enabled && ((!row.jmp && row.available) || row.elsewhere))
+            jmpElsewhereForm = {phoneNumber: jmpElsewhereNumbers.length ? jmpElsewhereNumbers[0].phoneNumber : '',
+                jid: (jmpElsewhereNumbers.find((row) => row.elsewhere) || {}).accountJid || '', password: '', host: ''}
+            jmpText = jmp.federation ? L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls. Connect a number, then text JMP\'s bot "change jabber id" with its address here; or, if JMP knows your JID on another XMPP server, sign in to it below.')
+                : L('Your JMP number\'s texts in Chat, in the number\'s rooms beside its calls: sign in below to the XMPP account JMP knows, your JID on another server.')
+            // Mesh: the user's own radios and what they follow (docs/interfaces/Chat-Mesh.md)
+            const meshWhen = (millis) => (millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : L('Not yet'))
+            showMesh = !!mesh.enabled
+            const radios = Array.from(mesh.radioList || []).map((radio) => radio.name + (radio.fingerprint ? ' (' + radio.fingerprint + ')' : ''))
+            meshCodeText = mesh.codeExpireDate ? ec.resource.expand('A code is in force until ${time}: send it from your radio, as a direct message, to ${radios}. Get a new one if you do not have it.', '',
+                {radios: radios.join(L(' or ')) || L("the server's radio"), time: ec.l10n.format(new Date(Number(mesh.codeExpireDate)), 'h:mm a')})
+                : L("Link your own radio: get a code here and send it from the radio to the server's radio. Its messages then post as you.")
+            meshAddressList = Array.from(mesh.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+                linkedText: meshWhen(row.linkedDate), heardText: meshWhen(row.lastHeardDate)}))
+            // whether the places the user posts go with their coordinates (CM8), read from the user's own addresses
+            const sending = new Set(!meshAddressList.length ? [] : Array.from(ec.entity.find('moqui.chat.ChatAddress')
+                .condition('chatAddressId', 'in', meshAddressList.map((row) => row.chatAddressId)).condition('userId', ec.user.userId)
+                .condition('sendPosition', 'Y').selectField('chatAddressId').disableAuthz().list()).map((row) => row.chatAddressId))
+            for (const row of meshAddressList) Object.assign(row, {
+                positionText: sending.has(row.chatAddressId) ? L('Places you post go with their coordinates') : L('Places you post go by name only'),
+                positionFlag: sending.has(row.chatAddressId) ? 'false' : 'true',
+                positionToggle: sending.has(row.chatAddressId) ? L('Send names only') : L('Send coordinates'),
+                // radio to radio from the people of the user's direct rooms (CM9), from getMine's allowPeer
+                peerText: row.allowPeer ? L('People of your direct rooms may write to it radio to radio') : L('Only through the server radio'),
+                peerFlag: row.allowPeer ? 'false' : 'true',
+                peerToggle: row.allowPeer ? L('Stop radio to radio') : L('Allow radio to radio')})
+            meshFollowList = Array.from(mesh.followList || []).map((row) => Object.assign({}, row, {tagText: String(row.tagNum),
+                roomText: Number(row.tagNum) === 0 ? L('Commands (the node)') : row.roomName,
+                quietText: row.quietUntil && Number(row.quietUntil) > Number(ec.user.nowTimestamp) ? ec.resource.expand('Quiet until ${time}', '',
+                    {time: ec.l10n.format(new Date(Number(row.quietUntil)), 'MMM d, h:mm a')}) : '',
+                // what goes to the radio (CM4): its follow's filter, and a digest of the rest
+                policyText: Number(row.tagNum) === 0 ? '' : [({CrfMentions: L('Mentions'), CrfTagged: L('Tagged (@mesh)'), CrfNone: L('A digest only')})[row.filterEnumId] || L('Everything'),
+                    row.digestMinutes > 0 ? ec.resource.expand('a digest every ${minutes} min', '', {minutes: row.digestMinutes}) : ''].filter((part) => part).join(', ')}))
+            // each follow's policy, as it is now (the node's room always gets its answers)
+            meshPolicyList = meshFollowList.filter((row) => Number(row.tagNum) !== 0 && row.chatRoomBridgeId)
+                .map((row) => ({chatRoomBridgeId: row.chatRoomBridgeId, roomText: row.tagText + ' ' + row.roomText,
+                    filterEnumId: row.filterEnumId || 'CrfAll', digestMinutes: String(row.digestMinutes || 0)}))
+            // admin over the mesh (plans/archive/Chat-Mesh.md §4.6): a holder of MESH_ADMIN turns it on for a radio here, over IP
+            showMeshAdmin = !!(meshAdmin.mayAdmin && Array.from(meshAdmin.addressList || []).length)
+            meshAdminLevelText = meshAdmin.level === 'admin' ? ''
+                : L('This server does not take admin commands over the mesh now (chat/mesh@admin-commands is not admin): what you turn on here waits for it.')
+            meshTrustText = meshAdmin.trust ? ec.resource.expand('${by} marked you trusted: your radios unlock with unlock alone, without a code${until}. Reason: ${reason}', '',
+                {by: meshAdmin.trust.grantedByName, reason: meshAdmin.trust.reason || '',
+                 until: meshAdmin.trust.thruDate ? ec.resource.expand(', until ${time}', '', {time: meshWhen(meshAdmin.trust.thruDate)}) : ''}) : ''
+            meshAdminList = Array.from(meshAdmin.addressList || []).map((row) => Object.assign({}, row, {nameText: row.addressName || L('A radio'),
+                stateText: !row.adminOn ? L('Off')
+                    : row.sessionOpen ? ec.resource.expand('On, unlocked until ${time}', '', {time: meshWhen(row.sessionExpireDate)})
+                    : row.adminThruDate ? ec.resource.expand('On until ${time}', '', {time: meshWhen(row.adminThruDate)}) : L('On'),
+                keyText: row.hasCommandKey ? L('App key') : ''}))
+            meshAdminOptions = meshAdminList.filter((row) => !row.adminOn).map((row) => ({key: row.chatAddressId, text: row.nameText + ' (' + row.fingerprint + ')'}))
+            meshAdminForm = {chatAddressId: meshAdminOptions.length ? meshAdminOptions[0].key : '', thruDate: ''}
+            meshOpensText = ec.resource.expand('From the radio with the key you choose (compare it with the one the radio shows): unlock with your authenticator code or a single-use code, then the server command line (service, entity, js, cache clear) and assist, as you, for ${minutes} minutes a session; each change asks for its number. lock ends a session; lock all turns this off for all your radios.', '',
+                {minutes: meshAdmin.sessionMinutes || 10})
         ]]></script>
     </actions>
 
@@ -163,12 +356,16 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="enterSends"><default-field title="Enter key">
                             <radio><option key="Y" text="Enter sends, Shift+Enter is a new line"/><option key="N" text="Enter is a new line, Ctrl+Enter sends"/></radio></default-field></field>
                         <field name="readReceipts"><default-field title="Read receipts"><check><option key="Y" text="Show who has read a message, and let others see what I have read"/></check></default-field></field>
+                        <field name="rcsReadReceipts"><default-field title="Read receipts to RCS"><check><option key="Y" text="Let people who text a business RCS number see that I have read their message, where the provider allows it"/></check></default-field></field>
                         <field name="typing"><default-field title="Typing"><check><option key="Y" text="Show when others are typing, and tell them when I am"/></check></default-field></field>
                         <field name="linkPreviews"><default-field title="Link previews"><check><option key="Y" text="Show a preview of the links I send: the page's title and summary, no pictures"/></check></default-field></field>
                         <field name="autoAwayMinutes"><default-field title="Show me as away after">
                             <drop-down><option key="5" text="5 minutes without input"/><option key="10" text="10 minutes without input"/>
                                 <option key="15" text="15 minutes without input"/><option key="30" text="30 minutes without input"/>
                                 <option key="60" text="An hour without input"/></drop-down></default-field></field>
+                        <field name="xmppRemote"><default-field title="Messages from other XMPP servers" tooltip="When this server federates: who on another server may start a conversation with you">
+                            <drop-down><option key="contacts" text="My contacts, and people I have written to"/><option key="anyone" text="Anyone"/>
+                                <option key="nobody" text="Nobody"/></drop-down></default-field></field>
                         <field name="saveButton"><default-field title="Save"><submit/></default-field></field>
                     </form-single>
                     <container style="row items-center q-gutter-x-sm q-mt-sm">
@@ -208,6 +405,158 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets></section>
                         <label type="p" text="Get your token at dev.groupme.com: sign in, then Access Token. GroupMe has no end-to-end encryption, and this server reads the messages it passes on."
                                 style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="IMessageSection" condition="showIMessage"><widgets>
+                    <container-box><box-header title="iMessage"/><box-body>
+                        <label type="p" text="${iMessageText}" style="text-body2"/>
+                        <section name="IMessageHealth" condition="iMessageHealth"><widgets>
+                            <label type="p" text="${iMessageHealth}" style="text-caption"/>
+                        </widgets></section>
+                        <section name="IMessageError" condition="iMessageError"><widgets>
+                            <label type="p" text="${iMessageError}" style="text-caption m-muted"/>
+                        </widgets></section>
+                        <section name="IMessageConnect" condition="iMessageConnect"><widgets>
+                            <form-single name="IMessageServer" transition="connectIMessage" map="iMessageForm">
+                                <field name="serverUrl"><default-field title="Server address" tooltip="BlueBubbles Server's https address, as it shows it"><text-line size="40" maxlength="255"/></default-field></field>
+                                <field name="password"><default-field title="Password" tooltip="Empty keeps the password kept"><password size="24" maxlength="200"/></default-field></field>
+                                <field name="submitButton"><default-field title="${iMessageButton}"><submit/></default-field></field>
+                                <field-layout><field-row><field-ref name="serverUrl"/><field-ref name="password"/><field-ref name="submitButton"/></field-row></field-layout>
+                            </form-single>
+                        </widgets></section>
+                        <section name="IMessageDisconnect" condition="iMessageConnected"><widgets>
+                            <link url="disconnectIMessage" link-type="hidden-form-link" text="Disconnect" icon="sym_o_link_off"
+                                    confirmation="Disconnect iMessage? Its rooms keep their history and stop syncing, and the password is forgotten."/>
+                        </widgets></section>
+                        <label type="p" text="Needs a Mac that stays on and signed in to your Apple ID, running BlueBubbles Server 1.9.10 or later at an https address this server reaches. The Mac and this server read every message. Apple may block an Apple ID that sends unusually many."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="JmpSection" condition="showJmp"><widgets>
+                    <container-box><box-header title="JMP"/><box-body>
+                        <label type="p" text="${jmpText}" style="text-body2"/>
+                        <form-list name="JmpNumberList" list="jmpNumberList" skip-form="true" paginate="false">
+                            <field name="phoneNumber"><default-field title="Number"><display style="text-weight-medium"/></default-field></field>
+                            <field name="stateText"><default-field title="Texts"><display style="text-caption"/></default-field></field>
+                            <field name="jidText"><default-field title="Address for JMP"><display style="text-caption"/></default-field></field>
+                            <field name="actionLink"><conditional-field condition="canConnect" title="">
+                                    <link url="connectJmp" link-type="hidden-form-link" icon="sym_o_link" text="Connect" style="m-btn-flat"
+                                            parameter-map="{phoneNumber:phoneNumber}"/></conditional-field>
+                                <conditional-field condition="jmp" title="">
+                                    <link url="../JmpCommands" text="Account" icon="sym_o_manage_accounts" style="m-btn-flat"
+                                            parameter-map="{chatBridgeId:chatBridgeId}"/>
+                                    <link url="disconnectJmp" link-type="hidden-form-link" icon="sym_o_link_off" text="Disconnect" style="m-btn-flat"
+                                            parameter-map="{phoneNumber:phoneNumber}" confirmation="Disconnect JMP for ${phoneNumber}? Its rooms keep their history, and its texts stop coming here."/></conditional-field>
+                                <default-field title=""><display text=""/></default-field></field>
+                            <columns type="mobile">
+                                <column><field-ref name="phoneNumber"/><field-ref name="stateText"/></column>
+                                <column><field-ref name="jidText"/><field-ref name="actionLink"/></column>
+                            </columns>
+                        </form-list>
+                        <section name="JmpElsewhere" condition="jmpElsewhereNumbers.length"><widgets>
+                            <label type="h6" text="My JID is on another server" style="q-mt-md q-mb-none"/>
+                            <form-single name="JmpElsewhereForm" transition="connectJmpElsewhere" map="jmpElsewhereForm">
+                                <field name="phoneNumber"><default-field title="Number">
+                                    <drop-down allow-empty="false"><list-options list="jmpElsewhereNumbers" key="${phoneNumber}" text="${phoneNumber}"/></drop-down></default-field></field>
+                                <field name="jid"><default-field title="JID" tooltip="The XMPP address JMP sends your texts to, as your XMPP app shows it"><text-line size="30" maxlength="320"/></default-field></field>
+                                <field name="password"><default-field title="Password" tooltip="The account's password, or an app password where the server has them. Empty keeps the one kept"><password size="30" maxlength="1024"/></default-field></field>
+                                <field name="host"><default-field title="Server (optional)" tooltip="Empty finds the server from the JID"><text-line size="30" maxlength="253"/></default-field></field>
+                                <field name="submitButton"><default-field title="Sign in"><submit/></default-field></field>
+                            </form-single>
+                            <label type="p" text="This server signs in to that account as your XMPP apps do and keeps the password encrypted; it is never shown again. Your apps keep working beside it."
+                                    style="text-caption m-muted q-mb-none"/>
+                        </widgets></section>
+                        <label type="p" text="JMP's texts pass through JMP and this server unencrypted end to end. The number stays yours alone: it cannot be the system's text sender or a room's text member."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="MeshSection" condition="showMesh"><widgets>
+                    <container-box><box-header title="Mesh"/><box-body>
+                        <label type="p" text="${meshCodeText}" style="text-body2"/>
+                        <link url="newMeshCode" link-type="hidden-form-link" text="Get a code" icon="sym_o_key"/>
+                        <section name="MeshAddresses" condition="meshAddressList.length"><widgets>
+                            <label type="h6" text="Your radios" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshAddressList" list="meshAddressList" skip-form="true" paginate="false">
+                                <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
+                                <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                                <field name="linkedText"><default-field title="Linked"><display style="text-caption"/></default-field></field>
+                                <field name="heardText"><default-field title="Last heard"><display style="text-caption"/></default-field></field>
+                                <field name="positionText"><default-field title="Your position on the mesh"><display style="text-caption"/>
+                                    <link url="storeMeshPosition" link-type="hidden-form-link" text="${positionToggle}" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId, sendPosition:positionFlag}"
+                                            confirmation="On a mesh a place's coordinates reach everyone who has the room's channel, and every radio between. Change it?"/></default-field></field>
+                                <field name="peerText"><default-field title="With no server"><display style="text-caption"/>
+                                    <link url="storeMeshPeer" link-type="hidden-form-link" text="${peerToggle}" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId, allowPeer:peerFlag}"
+                                            confirmation="Allowed, the people you have direct rooms with get this radio's key, so their apps can write to it when the server cannot be reached. Change it?"/></default-field></field>
+                                <field name="unlinkLink"><default-field title="">
+                                    <link url="unlinkMeshAddress" link-type="hidden-form-link" icon="sym_o_link_off" text="Unlink" style="m-btn-flat"
+                                            parameter-map="{chatAddressId:chatAddressId}" confirmation="Unlink ${nameText}? Its messages stop posting as you at once."/></default-field></field>
+                                <columns type="mobile">
+                                    <column><field-ref name="nameText"/><field-ref name="fingerprint"/><field-ref name="positionText"/><field-ref name="peerText"/></column>
+                                    <column><field-ref name="heardText"/><field-ref name="unlinkLink"/></column>
+                                </columns>
+                            </form-list>
+                        </widgets></section>
+                        <section name="MeshFollows" condition="meshFollowList.length"><widgets>
+                            <label type="h6" text="Rooms on your radio" style="q-mt-md q-mb-none"/>
+                            <form-list name="MeshFollowList" list="meshFollowList" skip-form="true" paginate="false">
+                                <field name="tagText"><default-field title="Tag"><display style="text-weight-medium"/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="quietText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                                <field name="policyText"><default-field title="Goes"><display style="text-caption"/></default-field></field>
+                                <field name="stopLink"><default-field title="">
+                                    <link url="endMeshFollow" link-type="hidden-form-link" icon="sym_o_close" text="Stop" style="m-btn-flat"
+                                            parameter-map="{meshFollowId:meshFollowId}"/></default-field></field>
+                            </form-list>
+                            <section name="MeshFollowPolicies" condition="meshPolicyList.length"><widgets>
+                            <form-list name="MeshFollowPolicyList" list="meshPolicyList" transition="storeMeshFollowPolicy" paginate="false">
+                                <field name="chatRoomBridgeId"><default-field><hidden/></default-field></field>
+                                <field name="roomText"><default-field title="Room"><display/></default-field></field>
+                                <field name="filterEnumId"><default-field title="Send" tooltip="Tagged: messages that start with @mesh. A direct message and a command's answer always go.">
+                                    <drop-down><option key="CrfAll" text="Everything"/><option key="CrfMentions" text="Mentions of me"/>
+                                        <option key="CrfTagged" text="Tagged (@mesh)"/><option key="CrfNone" text="A digest only"/></drop-down></default-field></field>
+                                <field name="digestMinutes"><default-field title="Digest of the rest" tooltip="What is held back comes as one line: 3 new in Ops">
+                                    <drop-down><option key="0" text="None"/><option key="15" text="Every 15 min"/><option key="60" text="Hourly"/>
+                                        <option key="240" text="Every 4 h"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                            </form-list>
+                            </widgets></section>
+                        </widgets></section>
+                        <label type="p" text="From your radio, send the server's radio: rooms (the rooms you follow, numbered), follow ROOM, 1 text (to room 1), a line alone (to the room you used last), to NAME text, quiet 2h, more, help, and !status for server commands. Mesh messages are short: a long one comes in parts, and files come as a note."
+                                style="text-caption m-muted q-mb-none q-mt-sm"/>
+                    </box-body></container-box>
+                </widgets></section>
+                <section name="MeshAdminSection" condition="showMeshAdmin"><widgets>
+                    <container-box><box-header title="Admin commands from your radios"/><box-body>
+                        <label type="p" text="For an emergency with no network but the mesh. Turning it on needs a sign-in with your second factor in the last hour; it is only ever turned on here."
+                                style="text-caption m-muted"/>
+                        <label type="p" text="${meshAdminLevelText}" style="text-caption text-warning" condition="meshAdminLevelText"/>
+                        <label type="p" text="${meshTrustText}" style="text-body2" condition="meshTrustText"/>
+                        <form-list name="MeshAdminList" list="meshAdminList" skip-form="true" paginate="false">
+                            <field name="nameText"><default-field title="Radio"><display style="text-weight-medium"/></default-field></field>
+                            <field name="fingerprint"><default-field title="Key"><display style="text-caption"/></default-field></field>
+                            <field name="stateText"><default-field title="Admin"><display/></default-field></field>
+                            <field name="keyText"><default-field title=""><display style="text-caption m-muted"/></default-field></field>
+                            <field name="offLink" align="right"><default-field title="">
+                                <link url="disableMeshAdmin" link-type="hidden-form-link" icon="sym_o_block" text="Turn off" style="m-btn-flat"
+                                        parameter-map="{chatAddressId:chatAddressId}" condition="adminOn"/></default-field></field>
+                        </form-list>
+                        <container style="row items-center q-gutter-x-sm q-mt-sm">
+                            <container-dialog id="MeshAdminDialog" button-text="Turn on for a radio" icon="sym_o_admin_panel_settings" width="560" title="Admin commands from a radio">
+                                <label type="p" text="${meshOpensText}" style="text-body2"/>
+                                <label type="p" text="Only a radio you hold should have this: anyone with the radio and your code could run commands as you. Turn it off, or send lock all from any of your radios, when it is not needed."
+                                        style="text-caption m-muted"/>
+                                <form-single name="EnableMeshAdmin" transition="enableMeshAdmin" map="meshAdminForm">
+                                    <field name="chatAddressId"><default-field title="Radio">
+                                        <drop-down><list-options list="meshAdminOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                                    <field name="thruDate"><default-field title="Until" tooltip="Empty: until you turn it off"><date-time type="timestamp"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Turn on"><submit/></default-field></field>
+                                </form-single>
+                            </container-dialog>
+                            <link url="lockAllMesh" link-type="hidden-form-link" text="Lock all" icon="sym_o_lock"
+                                    confirmation="End every admin session and turn admin commands off for all your radios?"/>
+                        </container>
                     </box-body></container-box>
                 </widgets></section>
                 <container-box><box-header title="Do not disturb hours"/><box-body>
@@ -250,7 +599,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </box-body></container-box>
                 <container-box><box-header title="Blocked people"/><box-body>
-                    <label type="p" text="Their messages are hidden from you in shared rooms and do not notify you, their calls do not ring you, and they cannot start a chat with you or add you to a room. They are not told."
+                    <label type="p" text="Their messages are hidden from you in shared rooms and do not notify you, their calls do not ring you, and they cannot start a chat with you or add you to a private room. They are not told."
                             style="text-caption m-muted q-mt-none"/>
                     <section name="NoBlocked" condition="!blockedList.length"><widgets>
                         <label type="p" text="Nobody blocked" style="text-body2"/>

@@ -42,7 +42,8 @@ Each request carries the key in the `login_key` header; the pages hold no creden
 
 **Commands.** The main window has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
 app window has the sockets, the outbox and the drafts of its own account, and `open_in_shell`. Tauri counts the app's
-scheme pages as local, so the capabilities name the windows. Each window's navigation stays on its origin: the web
+scheme pages as local, so the capabilities name the windows' own webviews (by webview label, so a child webview of a
+window, a web tab, has none of its commands). Each window's navigation stays on its origin: the web
 opens in the system browser, a server page from the shell in an app window.
 
 **Sockets.** A page's `/notws`, `/callws` or the terminal's `/termws` (`moquiDesktop.socket`, which `moqui.openSocket`
@@ -79,6 +80,12 @@ Chromium's. An event stream is answered 503.
 - **Key store:** the macOS Keychain or the Secret Service (`keyring`), else a file in `client/keys/` that only the user
   can read, which the shell's account menu says. A development run uses the file unless `MOQUI_DESKTOP_KEY_STORE=os`
   (each build is a new unsigned binary the Keychain would ask about).
+- **The vault's device memory:** the vault page's remember and restore (`moquiDesktop.vault.memory`, `vault_memory`)
+  go on only once the person confirms in the app's own dialog (`client/vault_confirm.rs`, `rfd`; zenity on Linux,
+  without which the answer is Cancel): "Remember your vault key on this computer?" with the time, or "Open your vault
+  with the key this computer remembers?", naming the account; not again for 30 seconds after Cancel. Its words are the
+  app's; the page sends only the action and the minutes, as
+  a server page's script can call the IPC itself ([Vaults](../security/Vaults.md#the-desktop-and-mobile-apps)).
 
 ## Device modes and client-conf
 
@@ -119,7 +126,8 @@ Chat link the shell shows (a notification's room too) keeps the mode.
   the build's mode.
 - **Shared:** sign-out or a revocation deletes the account's store, its offline map packages, its chat store keys and
   its entry in `accounts.json`, and the pages clear its scoped browser storage and IndexedDB (the shell as it loads, the next app
-  window once). Before a shared sign-out the shell lists what is unsent and asks. The next sign-in creates the account
+  window once); the shell window's HTTP cache and cookies are cleared, and the account's app windows' profile is
+  deleted at the next start. Before a shared sign-out the shell lists what is unsent and asks. The next sign-in creates the account
   again with whatever mode is chosen then.
 - **Personal:** sign-out and revocation keep everything; removing the account deletes it.
 - **Removing an account** always deletes its data, going on past a failed save (`moqui_client::modes`).
@@ -128,7 +136,9 @@ Chat link the shell shows (a notification's room too) keeps the mode.
 
 Each account's data is in its store (`moqui_client::store`, `client/data/<account>.db`, one SQLite file, owner-only,
 WAL, migrated by `user_version`), opened only while the account is listed (`moqui_client::stores`), with the cap of
-`store-max-mb` (the cached reads go least recently read first, and always keep a quarter of the cap). The answers MD3 kept in `client/cache/` move into it once. It is plain SQLite: the OS's disk encryption
+`store-max-mb` (the cached reads go least recently read first, and always keep a quarter of the cap; the sizes are
+running totals, the rows' kept by the connection's own triggers and the files' in memory, measured once at open).
+The answers MD3 kept in `client/cache/` move into it once. It is plain SQLite: the OS's disk encryption
 protects it at rest, and the keys are in the key store, not in it.
 
 - **Kept:** the shell's `/qapps/clientConfig`, `/shellData` and `/shellCounts`, and the comms app's Chat (`chatData`,
@@ -188,9 +198,15 @@ while the window is hidden.
 | `internal-send` | an internal message's send, once by its `clientRef`, where the server's `server.features.internalSendRef` says so (a `mail-send` of one becomes it); no files |
 | `map-place` | a place saved on the offline Maps screen (`{clientRef, label, longitude, latitude}`), sent to Maps' `savePlace` once by its `clientRef`, all in one order, where the server's `server.features.placeRef` says so; a refusal keeps no ref, so its retry may be saved, and a 403 with the server's reason fails rather than waiting for a sign-in (plans/archive/Maps-Offline.md §2.5) |
 
-- **WebrootChat's rules:** no answer, 408, 429 and 5xx are tried again after 2, 5, 15 and 60 seconds; 401 and 403 hold
-  until a sign-in or a renewed key, and an operation held three times in a row fails; another 4xx fails with the
-  server's message. Operations of one target go in order. A discarded or deleted operation is not sent.
+- **WebrootChat's rules:** no answer, 408, 429 and 5xx are tried again after 2, 5, 15 and 60 seconds; 401, and a 403 with
+  no reason (a proxy's refusal, not the application's), hold until a sign-in or a renewed key (a key the server no
+  longer takes, revoked or expired, is a 401), and an operation held three times
+  in a row fails; a 403 with the application's reason (no permission, which a sign-in does not change) fails as "Not
+  sent: not allowed", and another 4xx fails with the server's message. A shared device refused for now (its address,
+  its display account) is a 503 with `Retry-After`, tried again; one unknown, revoked or ended a 403 with its reason. A mail state change's threads that failed on the
+  server (`fault: true`) are sent again under a new request ref, five sends in all; then they are failed, their rows
+  put back, and any that conflict are shown. The server answers a refusal (a service's error, such as a room the user was taken out of) 400 and
+  a fault 500 ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). Operations of one target go in order. A discarded or deleted operation is not sent.
 - **Limits:** 50 waiting, 64 KB each; a chat message with files fails after 20 hours. The drafts are capped at 500 and
   16 MB of text, their files and the sends' at a quarter of `store-max-mb`. Files no operation or draft refers to are
   collected.
@@ -260,6 +276,80 @@ Maps screen.
   places and addresses, and saves a place as a `map-place` outbox item. What it reads of a package's files is kept in
   memory for the account and revision only: the URL carries no account, so after a switch the same URL is another
   account's.
+
+## Speech on this computer
+
+Dictation and reading aloud with no server ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.10, M9): the
+built-in engine (`moqui_client::speech`, on moqui-ml with its script engine) runs the framework's speech models in the
+app's process, with no node started. The desktop app's default build has it (its `speech` feature,
+moqui-client-tauri's); the node modes run the same engine in the ML helper the node starts, `moqui-ml-helper` beside
+the app's executable and the sidecar ([Built-In-Models, The helper process](../ai/Built-In-Models.md#the-helper-process)):
+`./moq desktop build` puts the CPU helper in the bundle, and `./moq desktop dev` builds it beside the dev app
+(`target/debug`, or `target/release` with `--release`) unless `MOQ_ML_HELPER=0`.
+
+- **Scripts** are the framework's model scripts and their catalog (`runtime/components/base/framework/ml`), staged with
+  the shell's files as `shell-assets/ml/` (`./moq desktop build`), so they are the app's version; a development run reads
+  the repository's. Only the catalog's speech models (`stt`, `tts`) whose script is the framework's are offered:
+  Qwen3-ASR and Qwen3-TTS, which run at `q8_0` on candle's CPU as the catalog sets them (on macOS Accelerate and Metal,
+  which `auto` picks).
+- **Models** are kept in the node's own store, so a model downloaded in either mode serves the other: `models/` (the
+  default `ml@models-location`) in the runtime a node's mode runs on, which for the bundled runtime is
+  `runtime/models/` in the app's data directory (under `~/.local/share/org.moqui.desktop` on Linux,
+  `~/Library/Application Support/org.moqui.desktop` on macOS, `%APPDATA%\org.moqui.desktop` on Windows), for
+  `MOQUI_RUNTIME` that runtime's `models/`, and in a development run the repository's `runtime/models/`. A node whose
+  conf moves `ml@models-location` elsewhere keeps its own models there, which the client mode does not read. Both modes
+  fetch through the same store, whose lock on a model's directory keeps two downloads of one model from writing the same
+  files, in `hf download`'s layout. A model is downloaded only when the person asks, in the account menu's **Speech on
+  this computer**, after a dialog with its size, its licence and whom it credits (and its publisher's notice); the
+  download is resumed, each file checked by size and SHA-256 against the catalog, https only, over the client's TLS, and
+  a server that sends nothing for a minute ends it (a later Download resumes). Never a script. Remove deletes it, but
+  not while a dictation or reading by it runs; its directory is moved aside first, so a file Windows will not delete
+  yet (one still mapped) is deleted at the app's next start rather than leaving a half model.
+- **The engine** starts at the first call, two session threads (one model of each kind), a model kept loaded for 10
+  minutes after its last use; the app's quit stops a download (kept for a resume) and shuts the engine down.
+- **Commands** (the shell's alone, with its nonce, `moquiDesktop.speech`; `moqui_client_tauri::speech`):
+  `speech_models` (`list`, `download`, `cancel`, `remove`: `{built, models}`, each model's id, mode, name, size,
+  state, licence, attribution and voices, never a path), `speech_transcribe` (16-bit 16 kHz mono samples in base64, at
+  most 5 minutes, and a language: `{text, language, model, audioMs, millis}`), `speech_speak` (a text of at most 2,000
+  characters and a voice of the model's: a 24 kHz WAV in base64) and `speech_speak_stream` (the same, each piece of
+  audio, 16-bit 24 kHz samples in base64, sent on a Tauri channel as the model makes it, so the first words play in
+  about 0.2 s; `moquiDesktop.speech.speakStream`, stopped by `speech_speak_stop` with the page's id). A build without
+  the feature answers `built: false`. A model the catalog says keeps up only on some devices (`keeps_up_on`: Qwen3-TTS
+  on the CPU on a Mac, at `q8_0`) runs on the CPU where `auto` would pick a GPU it does not keep up on, as a family
+  binding on a server does.
+- **`moqui.speech`** (`js/WebrootSpeech.js`, loaded by the shell) picks for each call, in order: this computer's model
+  when one of the kind is downloaded; the server's speech, through its gateway's `/llm/v1/audio/transcriptions` and
+  `/llm/v1/audio/speech` with the aliases `transcribe` and `speak`, when the client config says the gateway is on
+  and takes the account's key (`server.features.speech.gateway`: the user has `LlmGatewayUse`, and with the gateway's
+  `require-client`, on by default, an `LlmApiClient` with the gateway scope names the key; [Gateway](../ai/Gateway.md))
+  and it has not refused this session (the host adds the account's key as the
+  bearer for those two paths only, `moqui_client::proxy::GATEWAY_SPEECH`); and the browser's speech API only where the
+  server's `llm-facade/assist@browser-dictation` allows it (`server.features.speech.browserDictation`, off by default:
+  the audio may go to the vendor). A recording is decoded and resampled in the page to 16 kHz (a WAV for the server); one
+  with no sound (every sample 0: a microphone not allowed or muted) or nothing over -40 dBFS is not sent, and says so,
+  since a model given silence makes words up. A
+  dictation stops at `moqui.speech.maxDictationMs` (just under the device's 5 minutes; a voice note keeps its 10); a
+  long text is read a sentence or so at a time, the next made while one plays.
+- **Where it is used:** Chat's composer has Dictate (its text goes into the composer, never sent by itself) and a
+  message's menu Read aloud, where the page has `moqui.speech`; the Assist drawer's dictation takes this device's model
+  first where the page has one (asked again as the drawer opens and at each Dictate, so a model downloaded meanwhile
+  serves it), and each of Assist's answers has Read aloud (its Markdown read as sentences, without code). In a
+  browser, with none of these, Assist's answers are read through the drawer's `speak` call, streamed
+  ([Assist](../ai/Assist.md), `POST speak`): `moqui.speech`'s `assist` way, after the gateway and before the browser's
+  own.
+- **Assist in the shell:** the main window has the Assist drawer as the web's shell has it (its button, Mod+J, its
+  canvas over the page), its calls through the account's proxy; the app scheme carries no event stream, so a run's
+  events come by its catch-up, each second. There it dictates and reads aloud with this computer's models, and
+  **listens for its name**: the composer's ear (shown where this computer transcribes) listens on the microphone, its
+  turns cut by level as a call's (`moqui.speech.hear`: -50 dB, a second's pause, at least 300 ms of speech, 300 ms
+  before it, 15 s at most), each transcribed here and dropped unless it begins with the user's name for Assist
+  (`moqui.speech.addressed`, the server's `name::addressed` rules). The request after the name is sent as a turn and
+  its answer read aloud; the name alone opens the drawer for the next words; after a reading a follow-up needs no name
+  for 8 s. The name shows as heard before the turn ends: the turn so far is transcribed at 1 s and 2 s (once it has
+  300 ms of speech), and one that begins with the name says "Heard “Pip”: go on"; the request is still taken from the
+  whole turn. Nothing is heard while something is read aloud and for 0.4 s after (with the browser's echo cancellation),
+  and while it listens the composer says so and the header's button has an ear. Off by default, and off again at a
+  reload. Not in a browser: there every turn would go to the server to be heard.
 
 ## The server's sync contracts
 
@@ -404,10 +494,13 @@ files the library's `parts.json` lists for the part) are in `libs.txt`; a golden
   client config). Its Back closes what a screen opened first (a dialog, a sheet, a pane or thread, a room opened in the
   home's list, the drawer over a narrow window: `moqui.back`, [Qvt-Client](Qvt-Client.md)), then goes back in that
   history; a link followed as a layer closes by Back (a thread's) is a step back, not a new entry. A link to them from the
-  OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`).
+  OS or a notification (`mailto:`, `tel:`, `sip:`, a chat or ring notification) is kept by the host until the shell takes it, across a sign-in or a load (`client/windows.rs` `open_page`);
+  a sign-in keeps it only when the account that was current when it came signs in again, and another account's drops
+  it.
 - **The palette:** the header's Search and Mod+K (Ctrl+K, ⌘K on a Mac) open the web's palette (`m-shell-palette`,
   [Qvt-Client](Qvt-Client.md#the-shell-in-the-client)) over the server's `shellSearch`, with the apps' screens and actions
-  (which open in app windows) and no Recent or Saved finds. The comms app is the current one here, so its Chat rooms come
+  (which open in app windows), and Recent and Saved finds: the server's screens opened in app windows, newest first (at
+  most 25, kept per account), titled and with their saved finds from their menu data (`/qapps/menuData`). The comms app is the current one here, so its Chat rooms come
   first with no `#` (Comms-Messaging §3): two letters and Enter open a room, and a person with no direct chat gets a
   message, the chat made when it is sent. Ctrl+Enter opens the row in an app window (the root's `openNewTab`); offline,
   the palette says once that searching needs the server and still finds screens and actions.
@@ -442,6 +535,63 @@ My devices (BasicComms `Settings/Devices`) is bundled in the shell and opened th
 (encryption)") and from a link to it (`SHELL_SCREENS` in `client/windows.rs`, Root's route): the shell's device backs up,
 verifies and is set up there.
 
+## Web tabs
+
+A link from the app to another site opens in a tab of the app's window, beside the app's own first tab (a setting in
+the tabs' menu, ⋯, sends links to the system browser instead). The strip over the tabs is the app's own: the tabs, ＋
+for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
+beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
+its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
+the history with its search and Clear, the page's Open in the system browser, Print and zoom, the settings, and the
+Chromium version. A site asks for nothing it gets: the camera, microphone, location and notifications are refused and
+the strip says what was asked; a certificate that does not validate stops the page. Downloads ask where to save. What
+you browse stays on this computer (`browser/` in the app's config folder, the tabs' own Chromium profile `web-<id>`).
+
+A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
+scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
+node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
+`src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
+no tabs and links open in the system browser.
+
+### Filling a sign-in
+
+🔑 in the strip, or `Ctrl+Alt+Shift+F` (`⌘⌥⇧F`), fills a sign-in into the page: the strip opens over the window
+with the sign-ins of your vault for the page's site (the frame that holds the form, never a frame of another site),
+and one fills the username and password. An http site is marked not secure. When nothing is for the site, the list
+offers your sign-ins to add the site to: a change you see in the vault, then it fills; there is no fill for a site an
+item does not name. A locked vault opens in Quick access. After a sign-in with a code, 🔢 Code fills the one-time code.
+In a vault you share, a fill or a copy is in the vault's events; in one only you hold, it is not sent.
+
+On a form of your details or a card the same 🔑 offers your identities and private contacts, or your cards: each field
+the form names (name, email, phone, the address's parts, the card's name, number, expiry and code) takes the item's
+value, a country or month in a list chosen. A card fills only an https page. "From a contact…" fills the same form
+from your own details or a contact the server's apps let you see (in IronStone, Commons' contacts), with the vault
+locked too: the app asks the server (`/rest/s1/moqui/fill/sources`, the `fill-source` hook), lists each by its name and a
+line of its email, phone and city, and reads the one you pick again before it fills; its country goes to a `country`
+field as its code and to a `country-name` field as its name. On a form with a password, Save this
+sign-in keeps it as a new sign-in in a vault you choose, or updates the password of the sign-in that matches the site;
+on a sign-up, Generate a password types a new 20-character one into its password fields first.
+
+### Keeping a page
+
+⋯, Keep this page, keeps the selection, the page's article or its link in today's note (a page named by the date in
+your notes space) or a page you name as `SPACE/path`: as markdown the app makes from the page (`moqui_lib::html_md`, no
+HTML of the page, links absolute, the article without the site's navigation), under a heading with the page's title,
+its address and the time (`capture#WikiPage`). A page open in the editor gets it in its next save. Make from this page
+opens quick create in the app with the page: a task or event named by its title, its address and the text you selected
+in its notes. In the app's own node, the first keep asks you to sign in once in Quick access.
+
+## Quick access
+
+The tray's **Quick access…**, or `Ctrl+Alt+Shift+V` (`⌘⌥⇧V` on a Mac) with any application in front, opens a small
+window over the others for a sign-in in another browser or app: unlock your vault (its key's passphrase, this
+computer's memory of it, or a vault's own password), search by name, site or username, and copy the username, the
+password or the one-time code. A copied value leaves the clipboard after 30 seconds; a password shows only while you
+hold Show; the window is left out of screen shares and closes after a minute with no input. With the app's own node,
+the first use asks you to sign in to the node once, which adds the app to your devices. Websites in Commons › Vault say
+how they match a site: its site with any subdomain (the default), this host only, this exact address and port, pages
+that start with it, or never.
+
 ## Calls
 
 The shell owns the account's calls, so each call has one owner of its media.
@@ -462,6 +612,16 @@ The shell owns the account's calls, so each call has one owner of its media.
   small LiveCall window, and Move to this device takes a
   call from the phone or a browser into the shell, and back from there (plans/archive/Comms-Messaging.md §8.3 items 2, 4 and 6;
   [WebRTC, The call's flow](../interfaces/WebRTC.md#the-calls-flow)).
+
+### Call controls
+
+While you are in a call and the app's window is not in front, a small window stays on top of the other applications
+with the call's name, its time, who is speaking, the microphone (Mute or Unmute, or Hold to talk with push-to-talk)
+and Leave; clicking the name brings the call's window back. It goes when the app's window is in front again; closed,
+it stays away until you have been back in the app. `Ctrl+Alt+Shift+M` (`⌘⌥⇧M` on a Mac), with any application in
+front, mutes and unmutes the call, or with push-to-talk talks while you hold it. The call reports its state to the
+app (`call_state`, `call_status`); the window and the key only ask the call's page to do what its own buttons do
+(`src/tools/call.rs`, [Autofill-Tools §3.9](../../plans/archive/Autofill-Tools.md#39-calls-the-mini-controls-and-push-to-talk)).
 
 ### Screen share
 
@@ -505,6 +665,142 @@ style takes it. Whether a position comes is Chromium's location providers' and i
 network provider wants a Google API key CEF builds lack, and macOS wants a location entitlement and purpose text the app
 does not declare ([proofs](../security/proofs/clients/README.md), MASVS-PRIVACY-1); with none, Browse says the browser
 gave no location and the share goes stale.
+
+## Reaching the server on the LAN
+
+The commonest outage is the provider down with the local network up (plans/archive/Chat-Mesh.md §4.8). The app then
+reaches its server on a local address, with everything working as online; the browser and the PWA have no part, as a
+page cannot pin a key.
+
+- **What the account learns.** The client config (`/qapps/clientConfig`, `server.features.lan`, given only to a
+  request signed in by a device key) gives the pin of the key the server presents on a local address (SHA-256 of the
+  SubjectPublicKeyInfo of its `edge@link-key`) and its local addresses (`client-lan@addresses`, then its interfaces'
+  own when that is set or DNS-SD is on). The app takes them at sign-in and at each answer of the client config over the
+  public name, which WebPKI checks; an account added before this was built learns them at its next online sync. Over a
+  local address only the addresses are taken, never a new pin. An account keeps up to eight pins, the last learned
+  first, as the nodes behind a load balancer may each answer with their own key; a new pin leaves the remembered
+  addresses alone. An account with no pin never uses a local
+  address. Each account in `accounts.json` keeps `pins`, `localAddresses` (entered by the user, for a routed network
+  with no multicast; `Client::set_local_addresses`), `serverLocal` (announced) and `rememberedLocal` (those that
+  answered with a pinned key, the last first), all absent in a file of an earlier app. A client config with no `lan`
+  at all changes nothing; the server answers an app `lan: {}` when its path is off, and the pins are dropped. Giving the
+  addresses to device keys alone keeps them out of the browsers' and other clients' answers, but it is not access
+  control: anyone with a password can sign in an app and get a device key, and the pin is a public key's digest.
+- **The order.** A request and a socket go to the configured address first. On a failure to connect (no answer, a
+  name that does not resolve, a TLS failure; not an HTTP error) the app scans the local addresses: the remembered ones,
+  then those entered, then those announced, probed a quarter second apart (the earlier win when several answer), and
+  last the first eight that a 1.5-second DNS-SD browse for `_moqui._tcp` finds with a pinned fingerprint. A probe is a
+  TLS handshake by IP with the ALPN `moqui-lan/1` beside `http/1.1`, 3 seconds to connect, the key checked against the
+  pins; one scan runs for a server at a time, and the requests that fail meanwhile wait for its result. The request
+  then goes to the address found, keeping the server's configured name in its `Host` header. A key that does not match
+  is refused as an unreachable address and never remembered. After a scan found nothing the local addresses wait 15
+  seconds from that scan, whatever requests come meanwhile, before they are scanned again.
+- **Staying and going back.** The address that answered is used from then on and remembered. While on it the app
+  checks the configured address every minute on a thread of its own (a TLS handshake the OS trust store takes, within
+  3 seconds, so a captive portal does not count), and the next request goes back to it once it answers.
+- **On the server.** The same HTTPS listener presents the link key for `moqui-lan/1` and its own certificate to
+  everyone else; the connection is a direct one, so its guard, sign-in throttle and rate limits are the server's own,
+  with no edge node in front. `client-lan@enabled` turns the path off, and `client-lan@discovery` the DNS-SD
+  responder, which is off by default in production ([Run-Deploy](../Run-Deploy.md#settings-and-the-environment)).
+- **Shown.** An answer over the LAN carries `X-Moqui-Path: lan` from the host; `moqui.connection.lan` follows it, and
+  the shell shows "On the local network" beside where it shows offline.
+- **Entered by the user.** The account menu's Local network addresses (`moquiDesktop.lan`, the command `client_lan`)
+  shows the addresses entered for the current account, one a line (`host:port` or `host`), beside those its server
+  announced and those that answered before, and warns that none is used until the account has a pin. Saving them keeps
+  them in `accounts.json` and ends the wait after a scan that found nothing, so the next request tries them. They are
+  for a routed network that DNS-SD does not cross: another building, a site link, a community network.
+- **Told by the mesh** (CM15). An account whose radio is linked is sent the server's local addresses over the mesh
+  when they change (`Here: <host:port>, ...`, [Chat-Mesh](../interfaces/Chat-Mesh.md#an-apps-radio)); the app keeps
+  them as the announced addresses of the accounts of that server with a pin (`Routes::heard_by_mesh`), and the next
+  request scans them at once, without the 15 seconds' wait. The pin is checked on use as always.
+- **Not covered.** Sign-in, the key's renewal and the vault's server calls go over the configured address only.
+
+## The mesh radio
+
+An account may have a mesh radio of its own, a path to its server when neither the internet nor the local network
+reaches it (plans/archive/Chat-Mesh.md §4.7, CM9; the server's side is
+[Chat-Mesh, An app's radio](../interfaces/Chat-Mesh.md#an-apps-radio)). The code is `moqui_client::mesh` (feature `mesh`
+of moqui-client, in the desktop's default build; without it `mesh_off.rs` answers that there is no radio) and the
+shell's account menu, Mesh radio.
+
+- **The radio.** A MeshCore companion on a USB port (its serial path) or on the local network (a Wi-Fi companion's host
+  and port, 5000), kept with the account in `accounts.json` (`radio: {kind, path, host, port, poll, pollSeconds}`). The
+  app opens it while it runs, on a thread of its own, and opens it again after a loss (moqui-mesh's connection). It
+  does not fetch the radio's waiting messages by itself: the thread does when the radio says some wait, and every 30
+  seconds while "Check the radio for messages while the app runs" is on (the default, plan §4.7's polling); off, a
+  message whose "waiting" push was lost waits until the next one. A Wi-Fi radio has no password: its host must be a
+  loopback or private address or a local name (`.local`, `.lan`, `.home.arpa`, `.internal`, one with no dot), checked
+  when it is saved and, resolved, at each connect (only its local addresses are tried), and the dialog says anyone on
+  that network can use it. A radio is open only while its account is signed in here: signing out closes it and forgets
+  the command key, and tells the user to unlink the radio in Settings › Chat › Mesh if they no longer use it.
+- **Linking** (Link this radio, while the server can be reached over IP): the client config's `server.features.mesh`
+  (the server's radios, the user's addresses and follows, the direct rooms' people with radios; a device key's request
+  only) is read; unless the radio's key is the user's already, a link code (`/qapps/meshLinkCode`) goes from the radio to
+  the server's radio as `link <code>`, after an advert so the server's radio has ours as a contact. The code goes over
+  the mesh, not IP, on purpose: a radio's public key is in every advert it sends, so a key given over IP proves
+  nothing, and linking that way would let anyone claim another person's radio (its messages posted as them, its owner
+  locked out of linking it). Linking so needs the server's radio in range once. Then a command key
+  (`/qapps/meshCommandKey`, `create#CommandKey`), kept in the key store (`<account>.mesh-command`) with its counter set
+  back; it needs a sign-in with a second factor in the last hour, so without one the radio is linked with no key and
+  the dialog says server commands from it need one. Last, the server's radio and the direct rooms' people are kept as
+  favourite contacts of the radio (a direct message from a key that is not a contact cannot be read).
+- **Sending.** A chat send the outbox could not send over IP (no answer from the configured address or the LAN) goes
+  by the radio when the account's radio is connected and linked: text only, to the server's radio as the app's line
+  `<room>~<ref> <text>` (the room's tag among the radio's follows, else `#<chatRoomId>`, which the server then follows;
+  `<ref>` the first 10 hex digits of the SHA-256 of the operation's `clientRef`). The operation stays in the outbox,
+  with how it went in its payload's `mesh` (`sent` once the server's radio acknowledged it, `acked` with the event's
+  sequence once the server answered `~<ref> <eventSeq> <tag>`, `refused` with the server's reason); when IP returns it
+  is sent as always and the server answers it as the message the line posted (`send#Message` finds the `mesh.<ref>`
+  form of its `clientRef`), so it is one message. One that went by mesh holds up none of its room's later sends, which
+  go by mesh too. A try that was not acknowledged is noted on the operation (`meshTry`: its tries, the first try's
+  timestamp, which every later try sends again so the server and another app take it as one message, and when the next
+  may go) and waits 30 seconds, then 2, 10 and 30 minutes, whatever the IP retries do; a background run leaves the
+  mesh to the next run when less than 20 seconds of it are left. If the server's answer comes when the radio's
+  acknowledgement did not, the operation is noted `acked` all the same. Not by mesh, with the reason as the operation's
+  error: a message with files, a reply in a thread or to a message, mentions or formatting (only plain text goes), an
+  end-to-end encrypted room's (not carried on the mesh), and a text past the line's limit.
+- **Commands.** A send to the node's room (the follow tagged 0) is a command to the server: with a command key it ends
+  with ` ~<counter>.<mac>` (plan §4.6), the counter kept in the account's store and rising.
+- **Two apps and no server** (decided 2026-12-01). With no acknowledgement from the server's radio, a direct room's
+  message goes to the other person's radio (their keys come in the client config's `peers`, only for a person who
+  allowed radio-to-radio messages in Settings › Chat › Mesh), as `~<ref> <text>`: its
+  operation is `peer` ("Sent by mesh to Bob, filed when the server can be reached"), and the other app keeps it as a
+  message of the room "by mesh, not filed yet". When IP returns each files it (`/qapps/meshFile`,
+  `file#DirectMessages`): the sender's operation is done once filed, the receiver's copy goes once filed; the server
+  keeps one message, by its sender's key and the reference (or the sender timestamp and text). The sender's filing
+  is posted as the sender, verified; the receiver's is posted as the receiver, "Bob reports Ann's mesh message: …",
+  so no record says Ann wrote it on Bob's word, and is withdrawn when Ann's own filing comes. The room shows the mark
+  (`content.mesh`): "By mesh, sent <time> by its sender's clock", and for a report that it is not confirmed.
+- **Receiving.** What the server's radio sends the radio (a followed room's `<tag> <sender>: <text>`, the node's `0
+  <answer>`) is kept in the store as a message of its room (`mesh_message`, source `server`), shown after the room's
+  messages "By mesh" with its time (`moquiDesktop.outbox.mesh()`, WebrootChat `meshIn`), and replaced by its event at
+  the next sync: an event written whose text holds the line's, or a read of the room's latest page from the server.
+- **The composer** shows the mesh's limit while it is the path (offline, the radio connected and linked): the bytes of
+  the message's text against 160 less its room and reference (147 to a tagged room; 24 less again in the node's
+  room, for the command MAC), and in an encrypted room that it is not carried on the mesh.
+- **Status.** The shell's header shows "By mesh" beside Offline while the radio is linked and connected, its tooltip
+  the radio's battery and when the server's radio was last heard; "On the local network" stays the LAN's. The Mesh
+  radio dialog shows the same, the radio's name and key, and whether it is linked and has a command key.
+- **Which path is down** (plan §4.8, CM15; `mesh::path_down`, the status's `down`). While neither the configured
+  address nor a local one answers and the radio is linked and connected: the network, when the server's radio was
+  heard in the last 10 minutes (the server is up and the network to it is down), else the server (no network reaches
+  it and its radio has not been heard lately). The Offline chip's tooltip, the By mesh tooltip and the Mesh radio
+  dialog say which.
+- **Its position** (plan §4.11, CM16): Send my position as this radio's advert (off by default; the dialog says everyone
+  on the mesh who hears the radio sees it) with a latitude and longitude entered, kept in the setting (`positionOut`,
+  `latitudeE6`, `longitudeE6`, millionths of a degree). The radio's thread sets it on the radio with a flood advert once
+  connected, and again only after a move of about 110 m and five minutes (`mesh::position`); while it is off, only a
+  position this app set is cleared: the app keeps the position it last set (in the account's store, across a restart),
+  and while the radio's advert still carries it the position is cleared and a flood advert says so, tried again each
+  minute; a position another app set is left alone, and clearing cannot erase the copies other radios already keep of an
+  earlier advert.
+- **The radio's key** (plan §4.12): Keep its key on this computer exports the radio's private key into the key store
+  (`<account>.mesh-radio`), offered and not forced, with what it means; Give this radio the kept key puts it into a
+  replacement radio, so it keeps the address, once the user confirms it by the radio's name. A key goes only over USB
+  or to a radio on this computer (TCP to a loopback address), as the server keeps its own radios' keys (CM8): anyone on
+  a Wi-Fi radio's network could read it. Removing the account forgets both keys.
+- **Not covered.** Bluetooth (the desktop has none, plan §7); a radio's own settings (region, name); the stock app's
+  lines beside the app's (a person may still type lines to the server's radio from another app).
 
 ## Offline in the screens
 
@@ -576,18 +872,17 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 
 - Device-dependent features refuse with `elsewhere` in app windows (My devices' actions, the key backup, verification);
   the shell's bundled My devices has them.
-- A shared sign-out does not clear the webview's HTTP cache. The pages' queue of scoped storage to clear is in memory,
-  so a page that closes before it runs leaves it to the next one.
-- A kept link that arrives while signed out stays for the next sign-in, which may be another account's.
+- The pages' queue of scoped storage to clear is in memory, so a page that closes before it runs leaves it to the next
+  one.
 - Send later (Send's arrow or a right click; plans/archive/Comms-Messaging.md phase 15) needs a connection: a scheduled message
   is not an outbox operation. An encrypted room's scheduled message, which the device holds, goes only while a Chat
   window of the account is open, and when one next opens if none was (sent late).
 - Invite links, join requests and text members (plans/archive/Comms-Messaging.md phases 17 and 18; `js/WebrootChatJoin.js`,
   loaded by the shell's `index.html`) need a connection: their dialogs read the server, and nothing of them is kept.
-- The store's cap keeps no running total of its size: each check measures the rows and files again, a cost that
-  grows with the store.
-- A reply or forward built offline quotes with English labels and this computer's time zone, not the user's locale and
-  zone as the server does.
+- A reply or forward built offline quotes with English labels and English day and month names, not in the user's
+  language as the server does (its date is in the user's time zone, the kept client config's). The kept client config
+  has the user's `locale` and `labels` but not the quote's labels nor the date's names: the server would publish them
+  (webroot's `QvtConfig.js` or `get#ComposeData`) for `offline.rs` `quote_of` to use.
 - MD5: a queued message change is not shown in the stored rows until its push or the feed brings it (the screen
   shows it as waiting). Compose's saves while online send no `baseStamp`, so a draft edited online in two places is
   the last save's; only a queued send carries it. A chat message's files are uploaded by the page before it is queued,
@@ -598,6 +893,12 @@ leaves them alone (`pushDelivers`) and only tells the host which room shows (`ro
 All of these are framework tests in the regression suite, run while working on the client and before a commit
 ([the two suites](../Build-Test.md#the-two-suites)).
 
+- `cargo test -p moqui-client --lib mesh`: the mesh radio on fake radios (moqui-mesh's fake mesh, the server's radio
+  played by the test): a send with no IP by mesh and one event once IP returns, what is not carried and the limit, a
+  followed room's lines kept and replaced at the sync, two apps with no server filed once, polling, the command MAC and
+  its counter, linking by a code from the radio with and without a command key, the radio's key kept and given back.
+  The acceptance test `cargo test -p moqui-host --test it mesh_outbox -- --ignored` (in `cargo test-slow`) runs the outbox over a fake radio
+  against a real server.
 - `cargo test -p moqui-client`: accounts, keys, sign-in, proxy, sockets, the store, the conf and the map packages
   (`packages::tests`: ranges, resume, checksums, the manifest's bounds, the wipe, the caps, a 409; `packages::addresses`:
   a package's addresses matched as the server matches them), a saved place's outbox item (`sync::flush`), a library
@@ -605,6 +906,14 @@ All of these are framework tests in the regression suite, run while working on t
   `scripts/check-android.sh` for the Android build.
 - `cd crates/moqui-desktop && cargo test`: the schemes, offline answers, pushes, the
   mirror, modes, the outbox and flusher, windows.
+- `cargo test -p moqui-client --lib speech` (its tests turn the `speech` feature on, so `./moq test-clients client` runs
+  them): speech on the device with fake model scripts on the real engine (the catalog's speech models offered,
+  dictation, reading aloud in a voice, a download checked, cancelled and removed, not while in use, the shutdown), the
+  download's redirects and idle timeout against a local TLS server, and the gateway's bearer (`proxy::tests`); with
+  `-- --ignored --nocapture` and the real models in `runtime/models`, one dictation and one read-aloud timed. `./moq test-clients tauri` runs the commands'
+  tests with and without the feature. `moqui test-client webroot --spec WebrootSpeech`: `moqui.speech`'s order of
+  choice, a server refusal passed by, the recording sent to the device and to the gateway, and a long text read in
+  pieces, and a silent recording kept from the model.
 - `moqui test-client webroot --offline`: MoquiLib's drafts and connection, WebrootChat's host outbox and import, its
   notification rules and missed rooms; m-map's package mode (`WebrootMap`) and the offline Maps screen with the shell's
   Maps entry (`ShellMapsOffline`).

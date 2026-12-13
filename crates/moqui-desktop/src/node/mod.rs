@@ -16,12 +16,14 @@
 //! the app's own process ([`in_process`], the default), or the `moqui` binary as a supervised child ([`sidecar`]).
 //! Both tell the app the same [`Event`]s, and stop the node and its Postgres when the app quits. The sidecar listens on
 //! a loopback port; the node in process has no port unless the user opens them (the tray's ports item, [`PORTS_FILE`]),
-//! and the window reaches it through the app scheme ([`scheme`]) with the host keeping its cookies ([`cookies`]).
+//! and the window reaches it through the app scheme ([`scheme`]) with the host keeping its cookies ([`cookies`]). In
+//! both the app opens the node's seal ([`unlock`]).
 
 mod cookies;
 mod in_process;
 pub(crate) mod scheme;
 mod sidecar;
+pub(crate) mod unlock;
 
 pub(crate) use cookies::Jar;
 
@@ -120,11 +122,14 @@ pub(crate) fn set_dev_tools(config_dir: &Path, on: bool) -> std::io::Result<()> 
     }
 }
 
+/// `instance@purpose` by its environment name: the node's, and its backups' `moqui` (`crate::backup`).
+pub(crate) const PURPOSE_PROPERTY: &str = "moqui_conf__instance__purpose";
+
 /// The node's purpose when the dev tools are on: `instance@purpose` dev by its environment name, over the conf's, so
 /// the Dev AIDE and the other `purpose="dev"` components load. Off, nothing: the conf's own purpose.
 pub(crate) fn purpose_properties(dev: bool) -> Vec<(&'static str, String)> {
     if dev {
-        vec![("moqui_conf__instance__purpose", "dev".to_string())]
+        vec![(PURPOSE_PROPERTY, "dev".to_string())]
     } else {
         Vec::new()
     }
@@ -271,17 +276,21 @@ pub(crate) fn save_mode(path: &Path, mode: Mode) -> std::io::Result<()> {
     std::fs::write(path, format!("{}\n", mode.as_str()))
 }
 
-/// The node, in either mode. [`Node::stop`] stops it and waits for it.
-pub(crate) enum Node {
+/// The node, in either mode, and its start's seal prompts. [`Node::stop`] stops it and waits for it.
+pub(crate) struct Node {
+    run: Run,
+    prompts: std::sync::Arc<unlock::Prompts>,
+}
+
+enum Run {
     InProcess(in_process::Node),
     Sidecar(sidecar::Node),
 }
 
 impl Node {
     /// Start the node on `runtime` in `mode`, listening on 127.0.0.1 at `port` (in process only with `ports`), with
-    /// `properties` beside the
-    /// [`listen_properties`] (the backup's, `crate::backup::node_properties`). `events` hears when it starts, fails
-    /// or stops by itself, on a thread of the node's.
+    /// `properties` beside the [`listen_properties`] (the backup's, `crate::backup::node_properties`), its seal opened
+    /// by `answers`. `events` hears when it starts, fails or stops by itself, on a thread of the node's.
     ///
     /// # Errors
     ///
@@ -292,20 +301,27 @@ impl Node {
         port: u16,
         ports: bool,
         properties: Vec<(&'static str, String)>,
+        answers: unlock::Answers,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        match mode {
-            Mode::InProcess => in_process::Node::start(runtime, port, ports, properties, events).map(Self::InProcess),
-            Mode::Sidecar => sidecar::Node::start(&runtime, port, &properties, events).map(Self::Sidecar),
+        let prompts = answers.prompts();
+        let run = match mode {
+            Mode::InProcess => {
+                in_process::Node::start(runtime, port, ports, properties, answers, events).map(Run::InProcess)
+            }
+            Mode::Sidecar => sidecar::Node::start(&runtime, port, &properties, answers, events).map(Run::Sidecar),
             Mode::Client => Err(std::io::Error::other("a client of a server runs no node")),
-        }
+        }?;
+        Ok(Self { run, prompts })
     }
 
-    /// Stop the node and wait until it and Postgres have stopped.
+    /// Stop the node and wait until it and Postgres have stopped. A start that waits on the person for its seal is
+    /// canceled first, so its boot ends.
     pub(crate) fn stop(self) {
-        match self {
-            Self::InProcess(node) => node.stop(),
-            Self::Sidecar(node) => node.stop(),
+        self.prompts.cancel();
+        match self.run {
+            Run::InProcess(node) => node.stop(),
+            Run::Sidecar(node) => node.stop(),
         }
     }
 }

@@ -1,4 +1,4 @@
-// The service writer's terminal twin (screen/DevAide/Services/EditTui.xml, plans/archive/design-dev-aide.md D14): an edit is
+// The service writer's terminal twin (screen/DevAide/Implementation/Services/EditTui.xml, plans/archive/design-dev-aide.md D14): an edit is
 // staged in the user's edit buffer and nothing is written until Save; Discard drops it; Save writes the staged files of
 // a throw-away root (test/GuidedFixture.js), and a file changed on disk since is a conflict with "Save mine over it"
 // and "Take the disk's"; Try in sim through the twin; and the twin's one tui render (its own tui texts: the tabs, the
@@ -64,12 +64,12 @@ feature("an edit is staged in the buffer and not written, and Discard drops it",
         const before = ec.resource.getLocationText(exampleFile, false)
         const twin = dev()
         const added = twin.render(
-            "Services/EditTui/addParameter",
+            "Implementation/Services/EditTui/addParameter",
             {artifact: GREET, which: "in-parameters", parameterName: "specNote", parameterType: "String", description: "A note"},
             "post"
         )
         const settings = twin.render(
-            "Services/EditTui/updateSettings",
+            "Implementation/Services/EditTui/updateSettings",
             {artifact: GREET, authenticate: "anonymous-view", allowRemote: "", transactionType: "", transactionTimeout: ""},
             "post"
         )
@@ -81,7 +81,7 @@ feature("an edit is staged in the buffer and not written, and Discard drops it",
         const file = {rootId: view.artifact.rootId, path: view.artifact.relativePath}
         const staged = fixture().staged(GREET, [file])
         const between = ec.resource.getLocationText(exampleFile, false)
-        twin.render("Services/EditTui/discardBuffer", {artifact: GREET}, "post")
+        twin.render("Implementation/Services/EditTui/discardBuffer", {artifact: GREET}, "post")
         const after = fixture().staged(GREET, [file])
         return {before, added, settings, staged, between, after, now: ec.resource.getLocationText(exampleFile, false)}
     },
@@ -103,7 +103,11 @@ feature("nested parameters: Add child in a Map or a List, Edit and Remove by the
     when() {
         const twin = dev()
         const post = (name, parameters) =>
-            twin.render("Services/EditTui/" + name, Object.assign({artifact: GREET, which: "in-parameters"}, parameters), "post")
+            twin.render(
+                "Implementation/Services/EditTui/" + name,
+                Object.assign({artifact: GREET, which: "in-parameters"}, parameters),
+                "post"
+            )
         const order = post("addParameter", {parameterName: "specOrder", parameterType: "Map"})
         const items = post("addParameter", {parentPath: "specOrder", parameterName: "specItems", parameterType: "List"})
         const sku = post("addParameter", {parentPath: "specOrder.specItems", parameterName: "specSku"})
@@ -157,7 +161,11 @@ feature("nested parameters: Add child in a Map or a List, Edit and Remove by the
 feature("Add SECA's service to call is searched in the index by name, and a name the index has not seen is offered too", {
     when() {
         const choices = term =>
-            JSON.parse(String(dev().render("Services/EditTui/serviceChoices", {artifact: GREET, term}, null).output || "[]"))
+            JSON.parse(
+                String(
+                    dev().render("Implementation/Services/EditTui/serviceChoices", {artifact: GREET, term}, null).output || "[]"
+                )
+            )
         return {found: choices("greet#WithTool"), typed: choices("spec.Things.make#Thing")}
     },
     then({found, typed}) {
@@ -177,7 +185,7 @@ feature("Save writes the staged files, and a file changed on disk since is a con
         f.stage(CREATE, ROOT, things, disk.text.replace('noun="Thing"/>', 'noun="Thing"><actions/></service>'), disk.baseHash)
         f.stage(CREATE, ROOT, "entity/FixtureEntities.xml", "<entities/>\n", "")
         f.guard(CREATE, ROOT)
-        const saved = twin.render("Services/EditTui/saveBuffer", {artifact: CREATE}, "post")
+        const saved = twin.render("Implementation/Services/EditTui/saveBuffer", {artifact: CREATE}, "post")
         const written = {
             things: f.read(ROOT, things),
             entities: f.read(ROOT, "entity/FixtureEntities.xml"),
@@ -188,16 +196,16 @@ feature("Save writes the staged files, and a file changed on disk since is a con
         f.stage(CREATE, ROOT, things, "<services><mine/></services>\n", base)
         f.write(ROOT, things, "<services><theirs/></services>\n")
         f.guard(CREATE, ROOT)
-        twin.render("Services/EditTui/saveBuffer", {artifact: CREATE}, "post")
+        twin.render("Implementation/Services/EditTui/saveBuffer", {artifact: CREATE}, "post")
         const left = JSON.parse(ec.web.sessionAttributes["DevAideGuided." + CREATE] || "{}")
         const unchanged = f.read(ROOT, things)
         f.guard(CREATE, ROOT)
-        twin.render("Services/EditTui/saveMine", {artifact: CREATE, rootId: ROOT, path: things}, "post")
+        twin.render("Implementation/Services/EditTui/saveMine", {artifact: CREATE, rootId: ROOT, path: things}, "post")
         const mine = f.read(ROOT, things)
         // and taking the disk's: staged again, then the disk's kept
         const again = f.staged(CREATE, [{rootId: ROOT, path: things}]).files[0]
         f.stage(CREATE, ROOT, things, "<services><other/></services>\n", again.baseHash)
-        twin.render("Services/EditTui/takeDisk", {artifact: CREATE, rootId: ROOT, path: things}, "post")
+        twin.render("Implementation/Services/EditTui/takeDisk", {artifact: CREATE, rootId: ROOT, path: things}, "post")
         return {saved, written, left, unchanged, mine, taken: f.staged(CREATE).pending.count, disk: f.read(ROOT, things)}
     },
     then({saved, written, left, unchanged, mine, taken, disk}) {
@@ -219,7 +227,7 @@ feature("the twin in the terminal: its header with the pending line, its tabs, T
     when() {
         const twin = dev()
         const tried = twin.render(
-            "Services/EditTui/runTry",
+            "Implementation/Services/EditTui/runTry",
             {artifact: CREATE, exampleName: "Tried in the terminal", exampleTypeEnumId: "EXT_MADE_UP", runSim: "runSim"},
             "post"
         )
@@ -230,7 +238,7 @@ feature("the twin in the terminal: its header with the pending line, its tabs, T
             "<services><staged/></services>\n",
             fixture().staged(CREATE, [{rootId: ROOT, path: "service/fixture/Things.xml"}]).files[0].baseHash
         )
-        const r = twin.renderMode("tui").render("Services/EditTui", {artifact: CREATE}, null)
+        const r = twin.renderMode("tui").render("Implementation/Services/EditTui", {artifact: CREATE}, null)
         const kept = ec.entity
             .find("moqui.example.Example")
             .condition("exampleName", "Tried in the terminal")

@@ -631,6 +631,8 @@ fn send_mms(local: &Gate, telnyx: &str, bridge_id: &str, key: &str, attachment: 
             html: None,
             sender_name: None,
             sender_user_id: None,
+            origin_network: None,
+            relay_mark: None,
             attachments: vec![DeliveryAttachment {
                 chat_attachment_id: attachment.to_string(),
                 file_name: Some("photo.png".to_string()),
@@ -638,10 +640,13 @@ fn send_mms(local: &Gate, telnyx: &str, bridge_id: &str, key: &str, attachment: 
                 file_size: Some(1500),
             }],
             target_remote_id: None,
+            reply_to_remote_id: None,
             reaction_key: None,
             rich: None,
             location: None,
             text_form: None,
+            poll: None,
+            rcs_only: None,
             attempt: 1,
         };
         moqui_channels::sms::SmsAdapter::new(moqui_channels::providers::telnyx::Telnyx).deliver(&info, &request)

@@ -28,13 +28,18 @@ pub mod call;
 mod call_media;
 mod chat;
 pub mod chat_bridge;
+pub mod chat_command;
 pub mod chat_expiry;
 mod chat_keys;
 mod chat_link;
 pub mod chat_push;
+mod chat_rendition;
+pub use chat_rendition::{daily_bytes_left as chat_daily_bytes_left, wants_media as chat_wants_media};
 pub mod chat_schedule;
 #[cfg(test)]
 mod chat_tests;
+pub mod client_lan;
+pub mod clock_sync;
 mod contacts;
 mod content;
 pub mod coverage;
@@ -62,8 +67,10 @@ pub mod info;
 mod inline_tests;
 mod job_lease;
 mod jobs;
+pub mod keys;
 mod listeners;
 pub mod mail_capture;
+pub mod mesh_admin;
 mod outbox;
 pub mod overlay;
 pub mod pool;
@@ -78,12 +85,13 @@ mod schedule;
 #[cfg(test)]
 mod script_ports_tests;
 mod seca;
+pub mod secret_access;
 mod security_checks;
 pub(crate) mod semaphore;
 pub mod shell;
 mod sign_in_policy;
 mod sip_credential;
-mod speech;
+pub mod speech;
 #[cfg(feature = "xlsx")]
 pub mod spreadsheet;
 #[cfg(not(feature = "xlsx"))]
@@ -92,8 +100,6 @@ pub mod spreadsheet;
 mod sso;
 mod sso_app;
 mod system_sync;
-pub mod keys;
-pub mod secret_access;
 mod tools;
 mod user_keys;
 pub mod util;
@@ -120,7 +126,7 @@ pub use email_eca::{email_rule_count, run_email_rule, run_email_rules};
 pub use jobs::job_time_zone;
 #[cfg(test)]
 pub(crate) use jobs::send_job_error_notification;
-pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, PassReport};
+pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
 pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;

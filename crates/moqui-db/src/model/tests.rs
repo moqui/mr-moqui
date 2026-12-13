@@ -348,7 +348,7 @@ fn a_pq_expression_alias_is_kept_apart_and_default_display_is_kept() {
 }
 
 /// An encrypted alias of a view knows the aliases that hold its member's primary key, here the field the member is
-/// joined on, as the alias-all of the other member takes the member's own name (plans/Sealed-Secrets.md §3.2).
+/// joined on, as the alias-all of the other member takes the member's own name (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn an_encrypted_view_alias_finds_its_member_key_through_the_join() {
     let model = framework_model();
@@ -363,7 +363,7 @@ fn an_encrypted_view_alias_finds_its_member_key_through_the_join() {
 
 /// A field found by value (`index="blind"`) has a column of its own for its blind index, `<field>Bidx`, and an index on
 /// the field is on that column; a view's alias of the field is given an alias of the column; `index="blind"` on a field
-/// that is not encrypted is refused (plans/Sealed-Secrets.md §3.2).
+/// that is not encrypted is refused (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
 fn a_field_found_by_value_has_a_blind_index_column_and_alias() {
     let document = MNode::parse_text(

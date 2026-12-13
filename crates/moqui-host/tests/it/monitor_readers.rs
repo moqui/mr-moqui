@@ -113,7 +113,7 @@ fn verify_readers(opensearch_url: Option<&str>) {
         .split("</tr>")
         .find(|row| row.contains("Reader request A") && row.contains("<td"))
         .expect("request row");
-    let local_start = request_start.to_zoned(jiff::tz::TimeZone::get("America/Chicago").unwrap());
+    let local_start = request_start.to_zoned_datetime(jiff::tz::TimeZone::get("America/Chicago").unwrap());
     let expected_start = format!(
         "{}.123 {}",
         local_start.strftime("%Y-%m-%d %H:%M:%S"),
@@ -196,7 +196,7 @@ fn verify_readers(opensearch_url: Option<&str>) {
     // keeps); the fixture's ISO text is UTC and john.doe's zone America/Chicago
     let local_same = jiff::Timestamp::from_millisecond(now - 3000)
         .unwrap()
-        .to_zoned(jiff::tz::TimeZone::get("America/Chicago").unwrap())
+        .to_zoned_datetime(jiff::tz::TimeZone::get("America/Chicago").unwrap())
         .strftime("%Y-%m-%d %H:%M:%S%.3f")
         .to_string();
     let context_row = context

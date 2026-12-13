@@ -1,0 +1,13 @@
+The speech recordings of moqui-ml's opt-in tests and references (testdata/gen/recordings.py makes the WAVs again):
+
+fogg16k.wav   A sentence of LibriVox's reading of Jules Verne's "Around the World in Eighty Days" in George Makepeace
+              Towle's translation (1873, in the public domain), version 0908, section 01 (chapters 1 to 3, read by Alex
+              Foster; 80days_01_verne_64kb.mp3), 25.30 s to 35.00 s, resampled to 16 kHz mono 16-bit:
+              https://archive.org/details/around_the_world_in_eighty_days_0908_librivox
+              LibriVox recordings are in the public domain in the USA (https://librivox.org/pages/public-domain/);
+              archive.org marks the item with Creative Commons' public domain mark.
+
+fogg16k.opus  fogg16k.wav as Ogg Opus at 16 kbit/s, written by moqui-ml's test write_the_ogg_opus_fixture.
+
+tts_ryan.wav  Spoken by Qwen3-TTS-12Hz-0.6B-CustomVoice (Apache-2.0) in its voice "ryan", 24 kHz mono 16-bit: the model's
+              output, made for these tests, CC0 1.0 Universal as the rest of this directory.

@@ -1,5 +1,25 @@
 # MR Moqui — UI review: Dev AIDE workspace and collaboration
 
+## December 5 follow-up
+
+**DEVW-UI-004 · Verified in both editors.** At 1440 × 900 on `bc6d3275f`, the demo administrator used the saved Vim keymap and opened a three-line file in a disposable writable Git root. After a fresh Workspace load, Escape then `j` moved from “First line” to “Second line”. The text before and after the keypress matched.
+
+With an unsaved buffer edit on line two and a separate change on disk, Save opened the comparison. On its editable side, Escape then `j` moved from line one to the edited line two and left the buffer intact. **Take the disk’s** retained all three disk lines. This closes the browser recheck for `1e44652d8`. The phone Workspace layout is covered in the accompanying report. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| DEVW-03/04 · Diff editor keys | `cf7cc58a8` | In a writable disposable workspace, change the editor keymap. Open a file and trigger an editable disk-conflict comparison. On its working side and in the standalone editor, use the same navigation command and confirm the cursor moves consistently without changing the file. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| DEVW-03/04 | Failed · DEVW-UI-004 · P2 | Vim persisted in Settings. At 1440 px the standalone editor and the editable disk-conflict comparison both rendered. After a fresh page load, Escape then j inserted a literal j at the end of line one in both. The cursor stayed on line one. The console reported that Vim loaded before CodeMirror. Taking the disk version discarded the comparison edit. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **Active pass · November 26.** [DEVW-B03](#devw-b03--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
 
 **Review update — 2026-11-25.** DEVW-B02 records the latest live evidence. The activity ledger identifies the branches still open.
@@ -12,6 +32,12 @@ Contents: [scope](#1-purpose-scope-and-sources) · [method](#2-review-method-and
 [inventory](#3-screen-and-surface-inventory) · [activities](#4-end-to-end-activities) ·
 [verification](#5-existing-checks-and-future-verification) · [record](#6-coverage-findings-and-running-record) ·
 [decisions](#7-decisions).
+
+## December 6 companion check · HEMP delivery
+
+At `ac88b896c`, the HEMP reviewer created a disposable site from Repositories, checked Settings, opened its story and generated acceptance spec in Workspace, sampled the Tasks filters and switched to a worktree. Workspace Publish pushed to a local remote. Its one selected activity and DLV-17 task trailer matched the commit and the story history. HEMP-B04 records identities, commit IDs and screenshots. HEMP-B05 records the Git Pull notification and its Show action. Hosted merge requests, pipelines and the rest of the Workspace regression matrix were outside this light sample. [HEMP workflow review](ui-review-dev-aide-hemp.md#hemp-b04--review-delivery-and-site-setup)
+
+**DEVW-UI-005 · P2 · Repository ownership label.** As the extender, Repositories displayed `trace-bootstrap (site)` on the upstream root with no tracking branch, and displayed `review-hub` on the configured site tracking `origin/master`. Opening that second root in Workspace correctly displayed `review-hub (site)`. The repository row uses `upstream` for both the ownership flag and the Git tracking branch. Keep the values separate and use the ownership flag for the site label. Evidence is in `mr-moqui-info/ui-review/2026-12-06-dev-aide-hemp-workflows/overview/root-labels.txt`. **Fixed in `3d12a638a`:** the row's tracking branch is `tracking` and `upstream` is only the ownership, as `get#Roots` answers it; WorkspaceTui checks the spec's upstream git root with no tracking branch is not marked "(site)". Live recheck pending.
 
 ## 1. Purpose, scope and sources
 
@@ -98,8 +124,8 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev/Home` | [Home.xml](../runtime/components/dev/dev-aide/screen/DevAide/Home.xml) | Inspect the route and its visible controls through the activity. | DEVW-01, DEVW-07 |
-| `/qapps/dev/Repositories` | [Repositories.xml](../runtime/components/dev/dev-aide/screen/DevAide/Repositories.xml) | Context: `loadName`. | DEVW-01, DEVW-07 |
+| `/qapps/dev/Overview` | [Overview.xml](../runtime/components/dev/dev-aide/screen/DevAide/Overview.xml) | The HEMP artifacts by group; Publish of each root's site changes, the restart banner with Rebuild and Restart (once Home's). | DEVW-01, DEVW-07 |
+| `/qapps/dev/Repositories` | [Repositories.xml](../runtime/components/dev/dev-aide/screen/DevAide/Repositories.xml) | Context: `loadName`, `addHosted`. Create site component and Create component (once Home's). | DEVW-01, DEVW-07 |
 | `/qapps/dev/Settings` | [Settings.xml](../runtime/components/dev/dev-aide/screen/DevAide/Settings.xml) | Context: `serverId`. | DEVW-01, DEVW-09, DEVW-13 |
 | `/qapps/dev/Tasks` | [Tasks.xml](../runtime/components/dev/dev-aide/screen/DevAide/Tasks.xml) | Inspect the route and its visible controls through the activity. | DEVW-08 |
 | `/qapps/dev/Workspace` | [Workspace.xml](../runtime/components/dev/dev-aide/screen/DevAide/Workspace.xml) | Companions: [Workspace.qvue](../runtime/components/dev/dev-aide/screen/DevAide/Workspace.qvue). Authored text: `qvue`, `tui`. Endpoint host also serves guided authoring: DEVA-04–13. Tabs/dialogs are inventoried separately. Context: `rootId`, `path`, `line`, `view`, `tab`, `query`, `regex`, `changePath`, `staged`, `commitId`, `commitPath`, `pageIndex`, `diff`. Declared modes: `qvue,tui`. | DEVW-02, DEVW-03, DEVW-04, DEVW-05, DEVW-06, DEVW-07, DEVW-10, DEVW-11, DEVW-12, DEVW-13 |
@@ -109,7 +135,7 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 
 | Route / surface | XML source | Default / variants / boundary | Activities |
 | --- | --- | --- | --- |
-| `/qapps/dev` | [DevAide.xml](../runtime/components/dev/dev-aide/screen/DevAide.xml) | Default: `Home`. | DEVW-01, DEVW-13 |
+| `/qapps/dev` | [DevAide.xml](../runtime/components/dev/dev-aide/screen/DevAide.xml) | Default: `Overview`. | DEVW-01, DEVW-13 |
 | `/devstatic (supporting assets)` | [devstatic.xml](../runtime/components/dev/dev-aide/screen/devstatic.xml) | Static support route; no independent user workflow. Editors consume its modules. | DEVW-13 |
 
 ### Embedded surfaces, dialogs, outputs and reconciliation
@@ -130,9 +156,9 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | Workspace guided endpoints and `devstatic` authoring modules | Owned source here; interactions inventoried in [authoring](ui-review-dev-aide-authoring.md), not duplicated |
 | Browser tab/local-draft persistence and `.qvue` Design entry | DEVW-02/03 own tab recovery and disk conflicts; DEVA-12 owns QVue element editing/preview; DEVA-13 owns multi-file guided save and terminal buffer expiry |
 
-Home's restart/new component and Repositories' get/clone/load controls are part of the review. Older statements that
-group-server support is merely proposed do not override current Settings/Workspace controls. The archive's eight
-scratch-repository journeys are historical coverage only.
+The Overview's restart and Publish, and Repositories' create, get, clone and load controls, are part of the review.
+Older statements that group-server support is merely proposed do not override current Settings/Workspace controls. The
+archive's eight scratch-repository journeys are historical coverage only.
 
 ## 4. End-to-end activities
 
@@ -371,6 +397,7 @@ presentation; P3 is a localized refinement. Label evidence as observed behavior,
 | DEVW-UI-001 · P2 | ADMIN, DEVW-01, Material Home | Create site component with Extends = example. Home reports that the site will load after restart and Settings makes it the default. Discovery then omits the site because a component enabled on every instance cannot depend on a dev-only component. Validate the choice before saving or generate a compatible component purpose. | Observed Home/reload log and startup error in DEVW-B01. Dev AIDE site creation. | **Fixed and checked 2026-11-25.** create#SiteComponent applies startup's dependency rule before writing anything. It refuses an Extends component that this instance doesn't load, or that loads only on some purposes, and says why. Home shows "Created" only for a component that was created, and the Extends field's tooltip names the rule. Live: Extends = example was refused with "example loads only on dev instances…". Extends = tools created my-site, which loaded after the restart. workspace.rs unit test. |
 | DEVW-UI-002 · P2 | ADMIN, DEVW-13, Standard Home | Choose Open workspace on /apps/dev/Home. The link opens /apps/dev/Workspace and returns Page Not Found (404) with the internal XML path. Root-specific links have the same unsupported target. Offer a working handoff to Material or the terminal. | Observed, standard-link-404.jpg. Home links and Workspace mode handoff. | **Fixed and checked 2026-11-25.** In the framework, a qvue-only screen asked for in html under `/apps` now redirects to the same path and query under `/qapps`, rather than a 404 naming the screen file. This fixes Home's links, the Standard menu item, bookmarks, and the other qvue-only Dev AIDE screens. The tui keeps its transition. Live: `/apps/dev/Workspace?rootId=mr-moqui-base` opened Material's Workspace at that root. Core screen test. |
 | DEVW-UI-003 · P2 | review.dev.viewer, DEVW-13, Material Workspace, 1280×720 | Open the devw-git site root as the prepared viewer. Root and branch load, write actions are disabled, and the tree body shows the literal “[object Object]”. Explain the read failure with a usable message. The underlying viewer access decision still needs diagnosis. | Observed, viewer.jpg. Workspace tree error presentation. | **Fixed and checked 2026-11-25.** There were two causes. First, the View-tier reads whose verb is not view, find, get or search (list#Directory, check#File and nine others) were checked for every action, so a VIEW grant refused them. They now declare `authz-action="view"`; plan#EntityDdl, at the Full tier, is unchanged. Second, the shared m-file-tree printed the rejection object; it now shows the answer's errors or HTTP status. WorkspaceReader checks that a View-tier reader lists a root and that a user without the tier is refused. WebrootCode checks the message. A viewer walk on the hosted UI was not repeated. |
+| DEVW-UI-004 · P2 | Demo administrator, DEVW-03/04, Workspace at 1440 × 900 | Save Vim under Settings → Editor, reload Workspace with a writable file open, click line one and press Escape then j. The character appears in the buffer. An editable disk-conflict comparison behaves the same on its working side. A navigation command can therefore change the next saved file. | December 4 browser receipt. On two page loads the console reported “load /libs/codemirror/codemirror.min.js first” from vim.min.js. The DOM listed the Vim script ahead of CodeMirror. | **Fixed 2026-12-04.** The editor's mount asked for the saved keymap before it loaded CodeMirror, and `loadKeymap` loaded vim.min.js at once. The Vim bundle reads the global CodeMirror as it loads, so it threw and never defined CodeMirrorVim. The editor then had no Vim keys, and the failed load stayed cached. `loadKeymap` now loads a keymap's library after CodeMirror, as `loadCollab` loads Yjs. WebrootCode checks, with CodeMirror unset, that its bundle is requested before the keymap's. The [December 5 live recheck](#december-5-follow-up) verified cursor movement and unchanged text in both editors. |
 
 ### Bounded batch record
 

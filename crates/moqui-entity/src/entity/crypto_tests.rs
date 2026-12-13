@@ -191,7 +191,7 @@ fn v2_parts(stored: &str) -> (Vec<u8>, Vec<u8>) {
 
 /// A value is written with a random nonce: equal plaintexts in one row and field give different stored values, so a
 /// reader of the database does not see which secrets are equal (was `known_gap_equal_plaintexts_give_equal_ciphertext`;
-/// plans/Sealed-Secrets.md S1).
+/// plans/archive/Sealed-Secrets.md S1).
 #[test]
 fn equal_plaintexts_give_different_stored_values() {
     let keys = field_keys();
@@ -271,7 +271,7 @@ fn a_changed_cut_or_moved_value_does_not_open() {
     assert!(err.message().contains("which this server does not hold"), "{err}");
 }
 
-/// The field key is 256 bits, from HKDF-SHA256 (of the crypt pass where there is no keyring, plans/Sealed-Secrets.md
+/// The field key is 256 bits, from HKDF-SHA256 (of the crypt pass where there is no keyring, plans/archive/Sealed-Secrets.md
 /// §3.1), and each field has its own key from it by the label `field:<entity>.<field>`; the value is AES-256-GCM (was
 /// `known_gap_the_key_is_aes_128_from_10_pbkdf2_iterations_and_a_fixed_salt`).
 #[test]
@@ -334,7 +334,7 @@ fn known_gap_des_ciphertext_still_decrypts_through_the_alternates() {
 }
 
 /// Only a whole `v2` envelope counts as sealed: a caller's text that only starts with `v2:` is a value like any other
-/// (plans/Sealed-Secrets.md §3.10).
+/// (plans/archive/Sealed-Secrets.md §3.10).
 #[test]
 fn only_a_whole_envelope_looks_sealed() {
     let keys = field_keys();

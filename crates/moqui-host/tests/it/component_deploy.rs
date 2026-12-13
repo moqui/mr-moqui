@@ -244,6 +244,30 @@ fn a_component_placed_on_a_running_server_loads_without_a_restart() {
         None,
         "demo data is not of the default types"
     );
+    // a start tells a purpose component's seed by the first record of its first seed file: there, then not
+    let hot = factory
+        .components()
+        .iter()
+        .find(|component| component.name == "hotdeploy")
+        .cloned()
+        .unwrap();
+    assert_eq!(load::seed_present(&factory, &hot), Some(true));
+    in_context(&factory, || {
+        let facade = factory.entity().unwrap();
+        let mut one = facade.make_value("hot.deploy.HotThing").unwrap();
+        one.set("thingId", Value::string("ONE"));
+        one.delete(&facade).unwrap();
+    });
+    assert_eq!(load::seed_present(&factory, &hot), Some(false));
+    let framework = factory
+        .components()
+        .iter()
+        .find(|c| c.name == "webroot")
+        .cloned()
+        .unwrap();
+    assert_ne!(load::seed_present(&factory, &framework), Some(false));
+    in_context(&factory, || load::load_component_data(&factory, "hotdeploy", &[])).unwrap();
+    assert_eq!(load::seed_present(&factory, &hot), Some(true));
     assert!(in_context(&factory, || load::load_component_data(&factory, "hotnowhere", &[])).is_err());
 
     // loaded once only; a component with Rust code waits for a build

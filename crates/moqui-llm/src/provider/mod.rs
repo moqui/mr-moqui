@@ -13,7 +13,8 @@
  */
 
 //! The model providers (plan 4.2): a provider-neutral [`ModelRequest`], the [`Protocol`] trait with one implementation
-//! per wire protocol ([`chat_completions`], [`responses`], [`anthropic`] and the scripted [`fake`]), the normalized
+//! per wire protocol ([`chat_completions`], [`responses`], [`anthropic`], the scripted [`fake`] and the built-in engine's
+//! [`local`]), the normalized
 //! [`ProviderEvent`]s every protocol decodes to, and [`call`], which sends a request and assembles the [`Reply`].
 //!
 //! A call goes through [`moqui_core::outbound::open`] (so a test's installed `HttpSender` answers it), and its body is read
@@ -34,6 +35,7 @@ pub mod anthropic;
 pub mod chat_completions;
 pub mod classify;
 pub mod fake;
+pub mod local;
 pub mod pump;
 pub mod reported;
 pub mod responses;
@@ -41,6 +43,9 @@ pub mod sse;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod remote_helper_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -333,14 +338,34 @@ impl ModelRequest {
 /// A normalized event of a model's stream. Tool events carry the call's index within the reply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProviderEvent {
-    Started { model: Option<String>, id: Option<String> },
-    Text { index: u32, delta: String },
-    Reasoning { delta: String },
+    Started {
+        model: Option<String>,
+        id: Option<String>,
+    },
+    Text {
+        index: u32,
+        delta: String,
+    },
+    Reasoning {
+        delta: String,
+    },
     Replay(ReplayItem),
-    ToolStart { index: u32, call_id: String, name: String },
-    ToolArgs { index: u32, delta: String },
-    ToolEnd { index: u32 },
+    ToolStart {
+        index: u32,
+        call_id: String,
+        name: String,
+    },
+    ToolArgs {
+        index: u32,
+        delta: String,
+    },
+    ToolEnd {
+        index: u32,
+    },
     Usage(Usage),
+    /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
+    /// answer).
+    UsageEstimated,
     Finish(Finish),
 }
 
@@ -365,6 +390,7 @@ impl ProviderEvent {
                 "output": usage.output,
                 "reasoning": usage.reasoning,
             }),
+            ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -390,7 +416,7 @@ pub struct HttpCall {
 
 /// A wire protocol.
 pub trait Protocol: Send + Sync {
-    /// `chat-completions`, `responses`, `anthropic-messages` or `fake`.
+    /// `chat-completions`, `responses`, `anthropic-messages`, `fake` or `local`.
     fn id(&self) -> &'static str;
 
     /// The request for `target`.
@@ -408,13 +434,21 @@ pub trait Protocol: Send + Sync {
         classify::classify_http(status, headers, body)
     }
 
-    /// Send the call and return once the response headers are in. The fake answers itself.
+    /// Send the call and return once the response headers are in. Once `abort` is set the request's connection is
+    /// closed, before the headers or in the body, so the server stops working on it. The fake and the built-in engine
+    /// answer in this process.
     ///
     /// # Errors
     ///
-    /// Returns an error when the request fails before the response headers.
-    fn open(&self, call: &HttpCall, _target: &Target, timeout: Duration) -> Result<OpenResponse, Error> {
-        open_http(call, timeout)
+    /// Returns an error when the request fails before the response headers, or `abort` was set first.
+    fn open(
+        &self,
+        call: &HttpCall,
+        _target: &Target,
+        timeout: Duration,
+        abort: &pump::Abort,
+    ) -> Result<OpenResponse, Error> {
+        open_http(call, timeout, abort)
     }
 }
 
@@ -436,6 +470,7 @@ pub fn protocol(id: ProtocolId) -> &'static dyn Protocol {
         ProtocolId::Responses => &responses::Responses,
         ProtocolId::AnthropicMessages => &anthropic::AnthropicMessages,
         ProtocolId::Fake => &fake::Fake,
+        ProtocolId::Local => &local::Local,
     }
 }
 
@@ -455,18 +490,36 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
     headers
 }
 
-fn open_http(call: &HttpCall, timeout: Duration) -> Result<OpenResponse, Error> {
+fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
-    moqui_core::outbound::open(moqui_core::outbound::OpenRequest {
+    open_post(
+        call.url.clone(),
+        call.headers.clone(),
+        bytes::Bytes::from(body),
+        timeout,
+        abort,
+    )
+}
+
+/// A POST of `body` to a model endpoint's `url`, abortable.
+fn open_post(
+    url: String,
+    headers: Vec<(String, String)>,
+    body: bytes::Bytes,
+    timeout: Duration,
+    abort: &pump::Abort,
+) -> Result<OpenResponse, Error> {
+    let request = moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
-        url: call.url.clone(),
-        headers: call.headers.clone(),
-        body: Some(bytes::Bytes::from(body)),
+        url,
+        headers,
+        body: Some(body),
         timeout: Some(timeout),
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
-    })
+    };
+    moqui_core::outbound::open_with_abort(request, Some(abort))
 }
 
 /// The keys of a body a patch cannot change.
@@ -664,6 +717,8 @@ pub struct Reply {
     pub replay: Option<ReplayBag>,
     /// All attempts together.
     pub usage: Usage,
+    /// The last attempt's usage was an estimate ([`ProviderEvent::UsageEstimated`]).
+    pub usage_estimated: bool,
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
@@ -679,7 +734,8 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn empty() -> Self {
+    /// A reply of nothing yet, that ended as it began: for a call's start, and the tests.
+    pub(crate) fn empty() -> Self {
         Self {
             model: None,
             response_id: None,
@@ -690,6 +746,7 @@ impl Reply {
             cut_tool_calls: 0,
             replay: None,
             usage: Usage::default(),
+            usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
             attempts: 0,
@@ -721,6 +778,7 @@ pub struct Assembler {
     tools: BTreeMap<u32, (String, String, String)>,
     replay: Vec<ReplayItem>,
     usage: Usage,
+    usage_estimated: bool,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -758,6 +816,7 @@ impl Assembler {
             ProviderEvent::ToolArgs { index, delta } => self.tools.entry(*index).or_default().2.push_str(delta),
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
+            ProviderEvent::UsageEstimated => self.usage_estimated = true,
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -813,6 +872,7 @@ impl Assembler {
         reply.text = self.text;
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
+        reply.usage_estimated = self.usage_estimated;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {
@@ -1136,7 +1196,7 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                 length_retried = true;
                 let more = request
                     .max_output(target)
-                    .unwrap_or(4096)
+                    .unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT)
                     .saturating_mul(2)
                     .min(131_072);
                 request.to_mut().max_output = Some(more);
@@ -1264,13 +1324,14 @@ fn exchange(
             .idle
             .unwrap_or_else(|| Duration::from_secs(target.endpoint.idle_timeout.max(1)));
         let limits = pump::Limits::new(idle, options.deadline);
-        // the request goes out on the reader thread, which keeps the endpoint's slot until it ends
+        // the request goes out on the reader thread, which keeps the endpoint's slot until it ends: once the call is
+        // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
             let call = call.clone();
             let target = target.clone();
-            Box::new(move || {
+            Box::new(move |abort| {
                 protocol
-                    .open(&call, &target, limit)
+                    .open(&call, &target, limit, &abort)
                     .map(|opened| (opened.status, opened.headers, opened.reader))
                     .map_err(|error| error.to_string())
             })
@@ -1497,6 +1558,7 @@ fn exchange(
         record.error_text = Some(error.to_string());
     }
     record.usage = reply.usage;
+    record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
     if log_content && record.response_json.is_none() {
         record.response_json = Some(events_log.into_json());
     }
@@ -1579,7 +1641,7 @@ fn admit_attempt(
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
-    let output = u64::from(request.max_output(target).unwrap_or(4096));
+    let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
     let most = Usage {
         input,
         output,
@@ -1620,7 +1682,8 @@ pub(crate) type OpenedJson = (u16, Vec<(String, String)>, pump::Stream);
 
 /// Open a POST of `body` to `url` on `target`'s endpoint for a caller that reads the response itself (the gateway, the
 /// embedder): the endpoint's auth and headers with `accept`, its address check and its slot, sent on a reader thread that
-/// keeps the slot until it ends, with the response headers waited for as [`exchange`] waits for them. `None` when
+/// keeps the slot until it ends, with the response headers waited for as [`exchange`] waits for them. Once `cancel` is
+/// set, or the caller drops the stream, the request's connection is closed and the slot given back. `None` when
 /// `cancel` was set first.
 ///
 /// # Errors
@@ -1634,13 +1697,41 @@ pub(crate) fn open_json(
     limits: &pump::Limits,
     cancel: &CancelToken,
 ) -> Result<Option<OpenedJson>, ProviderError> {
-    if target.endpoint.protocol == ProtocolId::Fake {
+    let body = serde_json::to_vec(body)
+        .map_err(|error| ProviderError::new(ErrorClass::BadRequest, format!("the request body: {error}")))?;
+    open_body(
+        target,
+        url,
+        bytes::Bytes::from(body),
+        "application/json",
+        accept,
+        limits,
+        cancel,
+    )
+}
+
+/// [`open_json`] with a body of `content_type` (the gateway's multipart form for `/v1/audio/transcriptions`).
+///
+/// # Errors
+///
+/// As [`open_json`].
+pub(crate) fn open_body(
+    target: &Target,
+    url: &str,
+    body: bytes::Bytes,
+    content_type: &str,
+    accept: &str,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+) -> Result<Option<OpenedJson>, ProviderError> {
+    if target.endpoint.protocol.in_process() {
+        let what = match target.endpoint.protocol {
+            ProtocolId::Local => "the built-in engine",
+            _ => "the scripted fake",
+        };
         return Err(ProviderError::new(
             ErrorClass::BadRequest,
-            format!(
-                "endpoint {} is the scripted fake, which has no HTTP API",
-                target.endpoint.id
-            ),
+            format!("endpoint {} is {what}, which has no HTTP API", target.endpoint.id),
         ));
     }
     check_address(target).map_err(|message| ProviderError::new(ErrorClass::BadRequest, message))?;
@@ -1648,18 +1739,15 @@ pub(crate) fn open_json(
         return Ok(None);
     };
     let mut headers = http_headers(target);
-    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("accept"));
+    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("accept") && !name.eq_ignore_ascii_case("content-type"));
     headers.push(("Accept".to_string(), accept.to_string()));
-    let call = HttpCall {
-        url: url.to_string(),
-        headers,
-        body: body.clone(),
-    };
+    headers.push(("Content-Type".to_string(), content_type.to_string()));
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
-    let opener: pump::Opener = Box::new(move || {
-        open_http(&call, limit)
+    let url = url.to_string();
+    let opener: pump::Opener = Box::new(move |abort| {
+        open_post(url, headers, body, limit, &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });
@@ -1685,6 +1773,52 @@ pub(crate) fn open_json(
         pump::Opened::Ended(end) => Err(ProviderError::new(
             ErrorClass::Timeout,
             format!("no response headers from the model server ({end:?})"),
+        )),
+    }
+}
+
+/// Open `call` on `target`'s in-process protocol (the built-in engine, `local`) for a caller that reads the response
+/// itself (the gateway's chat): the endpoint's slot, the protocol's own [`Protocol::open`] on a reader thread that keeps
+/// the slot until it ends, and the response headers waited for as [`open_json`] waits for them. Once `cancel` is set, or
+/// the caller drops the stream, the engine's call is stopped and the slot given back. `None` when `cancel` was set first.
+///
+/// # Errors
+///
+/// Returns the error of a call that could not be opened or got no response headers.
+pub(crate) fn open_in_process(
+    target: &Target,
+    call: &HttpCall,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+) -> Result<Option<OpenedJson>, ProviderError> {
+    let Some(slot) = Slot::acquire(target, cancel, limits.deadline)? else {
+        return Ok(None);
+    };
+    let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
+        deadline.saturating_duration_since(Instant::now())
+    });
+    let protocol = protocol(target.endpoint.protocol);
+    let opener: pump::Opener = {
+        let call = call.clone();
+        let target = target.clone();
+        Box::new(move |abort| {
+            protocol
+                .open(&call, &target, limit, &abort)
+                .map(|opened| (opened.status, opened.headers, opened.reader))
+                .map_err(|error| error.to_string())
+        })
+    };
+    match pump::open(opener, slot, limits, cancel) {
+        pump::Opened::Head {
+            status,
+            headers,
+            stream,
+        } => Ok(Some((status, headers, stream))),
+        pump::Opened::Failed(message) => Err(ProviderError::new(ErrorClass::Server, message)),
+        pump::Opened::Ended(pump::End::Canceled) => Ok(None),
+        pump::Opened::Ended(end) => Err(ProviderError::new(
+            ErrorClass::Timeout,
+            format!("the built-in engine did not start its answer ({end:?})"),
         )),
     }
 }
@@ -1740,7 +1874,7 @@ pub(crate) fn read_capped(
 /// left to the call, which fails. The lookup is the call's own resolver's to repeat: the URL is admin configuration.
 pub(crate) fn check_address(target: &Target) -> Result<(), String> {
     let endpoint = &target.endpoint;
-    if endpoint.protocol == ProtocolId::Fake || endpoint.allow_private_network || endpoint.local {
+    if endpoint.protocol.in_process() || endpoint.allow_private_network || endpoint.local {
         return Ok(());
     }
     let addresses = match moqui_lib::http::host_address(&endpoint.url) {

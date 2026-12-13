@@ -42,6 +42,8 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, set_model_capability)?;
     rust_service!(map, rollup_usage)?;
     rust_service!(map, clean_call_content)?;
+    rust_service!(map, clean_agent_data)?;
+    rust_service!(map, record_user_feedback)?;
     rust_service!(map, check_quota)?;
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
@@ -58,12 +60,16 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, store_tool_exposure)?;
     super::agent_admin::register(map)?;
     super::chat::register(map)?;
+    super::chat_command::register(map)?;
     super::trigger::register(map)?;
     super::gateway::register(map)?;
     super::ai_task::register(map)?;
     super::remote::register(map)?;
+    super::remote_member::register(map)?;
     super::constitution::services::register(map)?;
     super::approval::steps::register(map)?;
+    super::local::readiness::register(map)?;
+    super::local::admin::register(map)?;
     super::skills::services::register(map)
 }
 
@@ -204,7 +210,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                     "usable",
                     Value::string(match registry.usable(&conf.id, false) {
                         Ok(_) => "yes".to_string(),
-                        Err(reason) => reason,
+                        Err(unusable) => unusable.reason,
                     }),
                 ),
             ])
@@ -300,7 +306,7 @@ fn target_of(parameters: &Parameters, facade: &EntityFacade) -> Option<registry:
     match registry.resolve_model(&model_id, ReasoningLevel::None) {
         Ok(target) => Some(target),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             None
         }
     }
@@ -720,7 +726,12 @@ fn probe_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     );
     let mut result = out([("capabilityList", Value::List(list))]);
     // the context the server runs the model with (plan AS6): a configured window larger than it overflows there
-    if let Some(reported) = super::provider::reported::read(&target.endpoint, &target.model.name) {
+    let reported = if target.endpoint.protocol == super::conf::ProtocolId::Local {
+        super::provider::reported::read_local(&target.model)
+    } else {
+        super::provider::reported::read(&target.endpoint, &target.model.name)
+    };
+    if let Some(reported) = reported {
         let configured = target.model.context_window.map(u64::from);
         let larger = configured.is_some_and(|window| window > reported.tokens);
         let what = if reported.running {
@@ -856,6 +867,78 @@ fn clean_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let cleared = usage::clean_call_content(facade, days, now_millis())?;
     Ok(out([("clearedCount", Value::I64(cleared))]))
+}
+
+/// `clean#AgentData`: delete the conversations and runs past `llm-facade/retention` (`runDays` and `conversationDays`
+/// for one call), within `maxSeconds` (default 600; [`super::retention`]). Out: `deletedConversations`, `deletedRuns`,
+/// `failedCount`, `stoppedEarly`.
+/// `record#UserFeedback` (plans/archive/LLM-A2A-Assist2.md AS29): a 👍 or 👎 reaction key (`key`) the current user `added` or
+/// took back on an agent's chat reply of run `runId`, as their score of that run ([`super::feedback`]); any other key
+/// does nothing. Called by `react#Message` with authorization disabled, never from outside.
+fn record_user_feedback(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !internal_or_admin() {
+        return Ok(BTreeMap::new());
+    }
+    let (Some(run_id), Some(key)) = (text(parameters, "runId"), text(parameters, "key")) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(rating) = super::feedback::rating_of_key(&key) else {
+        return Ok(BTreeMap::new());
+    };
+    let user_id = moqui_core::user::current_user_id()?.unwrap_or_default();
+    let added = text(parameters, "added").as_deref() == Some("true");
+    let recorded = if added {
+        super::feedback::record(facade, &run_id, &user_id, Some(rating), None, None)
+    } else {
+        super::feedback::record(facade, &run_id, &user_id, None, Some(rating), None)
+    };
+    if let Err(error) = recorded {
+        tracing::warn!("the reaction of {user_id} on run {run_id} was not kept as a score: {error}");
+    }
+    Ok(BTreeMap::new())
+}
+
+fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !internal_or_admin() {
+        return Ok(BTreeMap::new());
+    }
+    let days = |key: &str, conf: u32| {
+        text(parameters, key)
+            .and_then(|days| days.parse::<u32>().ok())
+            .unwrap_or(conf)
+    };
+    let conf = super::retention::Retention::from_conf();
+    let retention = super::retention::Retention {
+        run_days: days("runDays", conf.run_days),
+        conversation_days: days("conversationDays", conf.conversation_days),
+    };
+    let seconds = text(parameters, "maxSeconds")
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .unwrap_or(600);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let cleaned = ExecutionContext::with_current(|ec| {
+        super::retention::clean(facade, Some(ec.factory().resource()), retention, now_millis(), deadline)
+    })
+    .unwrap_or_else(|| super::retention::clean(facade, None, retention, now_millis(), deadline))?;
+    if cleaned.conversations + cleaned.runs + cleaned.failed > 0 {
+        tracing::info!(
+            "removed {} old agent conversations and {} runs; {} failed{}",
+            cleaned.conversations,
+            cleaned.runs,
+            cleaned.failed,
+            if cleaned.stopped_early {
+                "; the rest waits for the next run"
+            } else {
+                ""
+            }
+        );
+    }
+    Ok(out([
+        ("deletedConversations", count(cleaned.conversations)),
+        ("deletedRuns", count(cleaned.runs)),
+        ("failedCount", count(cleaned.failed)),
+        ("stoppedEarly", Value::Bool(cleaned.stopped_early)),
+    ]))
 }
 
 /// `check#LlmQuota`: whether a user (default the current one) may make more calls in a scope (default all). Another
@@ -1080,6 +1163,11 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
             .or_else(|| fact("username"))
             .unwrap_or_else(|| "the user".to_string()),
         language_name: prompt::language_name(fact("locale").as_deref()),
+        agent_name: if user_id.is_empty() {
+            crate::name::DEFAULT_NAME.to_string()
+        } else {
+            crate::name::assistant_name(&agent_id, &user_id, surface)
+        },
         ..PromptVars::default()
     };
     // another user's memory is their content: it is shown only for the viewer's own user
@@ -1162,9 +1250,12 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .as_ref()
         .map(|target| Estimator::for_model(&target.model))
         .unwrap_or_default();
+    let assumed = super::int_of(&agent, "minContextWindow")
+        .filter(|tokens| *tokens > 0)
+        .and_then(|tokens| u64::try_from(tokens).ok());
     let window = match &target {
-        Some(target) => Window::for_model(&target.model, None, target.reasoning != ReasoningLevel::None),
-        None => Window::for_model(&super::conf::ModelConf::new("default", "", ""), None, false),
+        Some(target) => Window::for_agent(&target.model, None, target.reasoning != ReasoningLevel::None, assumed),
+        None => Window::for_agent(&super::conf::ModelConf::new("default", "", ""), None, false, assumed),
     };
     let preview = prompt::preview(&prefix, &tail, &estimator, &window);
     let size = |part: &prompt::PartSize| {
@@ -1318,7 +1409,7 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             ("queued", Value::Bool(started.queued)),
         ])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1333,7 +1424,7 @@ fn cancel_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match super::run::cancel_run(&factory, &run_id, Some(&user_id)) {
         Ok(state) => Ok(out([("statusId", Value::string(state.status_id()))])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1419,7 +1510,7 @@ fn record_agent_run_usage(parameters: &Parameters, facade: &EntityFacade) -> Out
             ),
         ])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1440,7 +1531,7 @@ fn submit_agent_input(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match super::run::submit_input(&factory, &run_id, &user_id, &kind, &message, data.as_ref()) {
         Ok(state) => Ok(out([("statusId", Value::string(state.status_id()))])),
         Err(error) => {
-            add_error(error.to_string());
+            moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
     }
@@ -1481,7 +1572,7 @@ fn approval_error(error: &super::approval::DecideError, approval_id: &str) {
     match error {
         // another user's approval is not named
         super::approval::DecideError::NotFound => add_error(format!("there is no approval {approval_id}")),
-        other => add_error(other.to_string()),
+        other => other.record(),
     }
 }
 
@@ -1591,7 +1682,7 @@ fn abandon_agent_handoff(parameters: &Parameters, _facade: &EntityFacade) -> Out
             Ok(BTreeMap::new())
         }
         Err(error) => {
-            add_error(error.to_string());
+            error.record();
             Ok(BTreeMap::new())
         }
     }
@@ -1705,6 +1796,37 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
+    // the row as it will be saved: a given field over the stored one (an empty one clears it)
+    let saved = |field: &str| {
+        if given(field) {
+            text(parameters, field)
+        } else {
+            existing.as_ref().and_then(|row| super::text_of(row, field))
+        }
+    };
+    // checked when the save names the panel, the class or the service, so a stale panel blocks no other edit (the list
+    // leaves one that no longer fits out)
+    let panel_checked = given("uiResourceUri") || given("classificationEnumId") || given("serviceName");
+    if let Some(uri) = saved("uiResourceUri").filter(|_| panel_checked) {
+        if !crate::mcp::apps::known(&uri) {
+            add_error(format!(
+                "{uri} is not a panel of this server ({}); clear its MCP App Panel to save",
+                crate::mcp::apps::uris().join(", ")
+            ));
+            return Ok(BTreeMap::new());
+        }
+        // a panel goes with a read, its class as the catalog takes it (the row's, else the service's): its Refresh
+        // calls the tool again
+        let class = saved("classificationEnumId")
+            .and_then(|class| Classification::parse(&class))
+            .unwrap_or_else(|| catalog::service_classification(&service));
+        if !class.is_read() {
+            add_error(format!(
+                "{uri} goes only on a tool that reads; {tool_name} is not one (clear its MCP App Panel to change it)"
+            ));
+            return Ok(BTreeMap::new());
+        }
+    }
     let version = stored_version.map_or(1, |stored| stored + 1);
     let mut row = match existing {
         Some(row) => row,
@@ -1724,6 +1846,7 @@ fn store_tool_exposure(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "exposeMcp",
         "previewMode",
         "disabled",
+        "uiResourceUri",
     ] {
         if given(field) {
             row.set(field, text(parameters, field).map_or(Value::Null, Value::string));

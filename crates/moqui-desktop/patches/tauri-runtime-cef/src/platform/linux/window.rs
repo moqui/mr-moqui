@@ -44,6 +44,8 @@ pub(crate) struct CefX11Host {
   background_color_provider: RefCell<Option<gtk::CssProvider>>,
   /// Whether the host is mapped; created mapped, unmapped while it only hosts offscreen webviews.
   mapped: Cell<bool>,
+  /// MR Moqui patch: whether the window manager has placed the toplevel (its first move).
+  placed: Cell<bool>,
 }
 
 /// Geometry of the X11 host, shared with the GTK `layout` handler that keeps it up to date.
@@ -84,6 +86,8 @@ impl CefX11Host {
       let layout_webview_area = webview_area.clone();
       let layout_geometry = geometry.clone();
       surface.connect_layout(move |surface, _, _| {
+        // GDK's whole scale, not the runtime's (`super::scale`): this converts GTK's widget
+        // geometry to X11 pixels, and a GTK unit is GDK's scale in X11 pixels.
         let size = set_cef_container_bounds(
           xid,
           &gtk_window,
@@ -106,6 +110,7 @@ impl CefX11Host {
       geometry,
       background_color_provider: RefCell::new(None),
       mapped: Cell::new(true),
+      placed: Cell::new(false),
     })
   }
 
@@ -137,6 +142,12 @@ impl CefX11Host {
   }
 
   /// Whether the host was resized by GTK since the last time the CEF children were laid out.
+  /// MR Moqui patch: true once, at the toplevel's first move, which a reparenting window
+  /// manager sends once it has framed and placed the window.
+  pub(crate) fn take_first_move(&self) -> bool {
+    !self.placed.replace(true)
+  }
+
   pub(crate) fn take_needs_relayout(&self) -> bool {
     self.geometry.needs_relayout.replace(false)
   }
@@ -173,6 +184,54 @@ impl AppWindow {
 
   pub(crate) fn xid(&self) -> c_ulong {
     window_xid(self.window.as_ref())
+  }
+
+  /// MR Moqui patch (patches/README.md): on X11 GTK can leave the keyboard on
+  /// its one-pixel focus proxy after the window manager activates the window.
+  /// The window's one mapped browser takes it from that proxy, or from the
+  /// toplevel; another window, a GTK control or one view of several keep it.
+  pub(crate) fn focus_browser_from_proxy(&self) {
+    let [child] = self.children.as_slice() else { return };
+    if child.offscreen.is_some() {
+      return;
+    }
+    let top = self.xid();
+    use cef::ImplBrowserHost;
+    let browser = child.host.window_handle() as c_ulong;
+    // SAFETY: Xlib calls on CEF's open display; the child list XQueryTree gives
+    // is freed once, and an attribute struct is read only after
+    // XGetWindowAttributes filled it.
+    super::utils::with_cef_display((), |xlib, display| unsafe {
+      let (mut focus, mut revert) = (0, 0);
+      (xlib.XGetInputFocus)(display, &mut focus, &mut revert);
+      if focus <= 1 || focus == browser || browser == 0 {
+        return;
+      }
+      if focus != top {
+        let (mut root, mut parent, mut count) = (0, 0, 0);
+        let mut children = std::ptr::null_mut();
+        let ok = (xlib.XQueryTree)(display, focus, &mut root, &mut parent, &mut children, &mut count);
+        if !children.is_null() {
+          (xlib.XFree)(children.cast());
+        }
+        if ok == 0 || parent != top {
+          return;
+        }
+        let mut attr = std::mem::MaybeUninit::uninit();
+        if (xlib.XGetWindowAttributes)(display, focus, attr.as_mut_ptr()) == 0 {
+          return;
+        }
+        let attr = attr.assume_init();
+        if attr.width != 1 || attr.height != 1 {
+          return;
+        }
+      }
+      let mut attr = std::mem::MaybeUninit::uninit();
+      if (xlib.XGetWindowAttributes)(display, browser, attr.as_mut_ptr()) != 0
+        && attr.assume_init().map_state == x11_dl::xlib::IsViewable {
+        (xlib.XSetInputFocus)(display, browser, x11_dl::xlib::RevertToParent, x11_dl::xlib::CurrentTime);
+      }
+    });
   }
 
   pub(crate) fn raise_native(&self) {

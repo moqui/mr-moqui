@@ -27,10 +27,17 @@
 pub use moqui_core::devtools::calls;
 pub mod extract;
 mod family;
+pub mod hemp;
 pub mod parameter;
+mod query;
 pub mod resolve;
 pub mod rows;
 mod sources;
+
+pub use self::query::{
+    children_of_ids, exact, exact_ids, has_id_prefix, location_file, lookup, of_file, type_filter_problem,
+    type_matches, with_short_name, Lookup,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,7 +51,8 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 pub use self::extract::{ArtifactRow, BindingRow, FileIndex, FileInfo, RefRow, ToKind};
-use self::resolve::Resolver;
+pub use self::hemp::{still_broken, take_broken_links};
+use self::resolve::{Resolver, ScreenRoots};
 use self::sources::{expand_source, refresh, refresh_locked, screen_rows_moved, source_change, stored_hash};
 use super::ArtifactKind;
 use moqui_core::context::{framework_thread, ExecutionContextFactory};
@@ -128,20 +136,39 @@ impl extract::RecordModel for FactoryModel<'_> {
     }
 }
 
-/// Where `path` is: its component and kind, when it is in a loaded component and of a kind the index reads.
+/// Where `path` is: its component and kind, when it is in a loaded component and of a kind the index reads for its
+/// artifacts. A file the index reads only for its HEMP tags is not ([`locate_indexed`]), so the editors' answers for
+/// Rust, `.qvue` and client JavaScript stay as they were.
 #[must_use]
 pub fn locate(factory: &ExecutionContextFactory, path: &Path) -> Option<Located> {
+    locate_with(factory, path, false)
+}
+
+/// [`locate`], and a file the index reads only for its HEMP tags (file kind `code`, [`hemp::is_tag_scanned`]): every
+/// file the index reads.
+#[must_use]
+pub fn locate_indexed(factory: &ExecutionContextFactory, path: &Path) -> Option<Located> {
+    locate_with(factory, path, true)
+}
+
+fn locate_with(factory: &ExecutionContextFactory, path: &Path, code: bool) -> Option<Located> {
     let path = canonical(path);
     factory
         .components()
         .iter()
         .find(|component| path.starts_with(canonical(&component.location)))
-        .and_then(|component| locate_in(&component.name, &canonical(&component.location), &path))
+        .and_then(|component| locate_in_with(&component.name, &canonical(&component.location), &path, code))
 }
 
-/// `path` as a file of the component `name` at `root`, when it is of a kind the index reads.
+/// `path` as a file of the component `name` at `root`, when it is of a kind the index reads for its artifacts (not one
+/// it reads only for its tags, as [`locate`]).
 #[must_use]
 pub fn locate_in(name: &str, root: &Path, path: &Path) -> Option<Located> {
+    locate_in_with(name, root, path, false)
+}
+
+/// [`locate_in`], with `code` a file the index reads only for its HEMP tags too.
+fn locate_in_with(name: &str, root: &Path, path: &Path, code: bool) -> Option<Located> {
     let relative = path.strip_prefix(root).ok()?;
     if relative
         .components()
@@ -150,16 +177,24 @@ pub fn locate_in(name: &str, root: &Path, path: &Path) -> Option<Located> {
         return None;
     }
     let kind = super::reload::kind_of(name, relative);
-    extract::file_kind(kind)?;
-    // a data directory's other files (images, documents) are no data files; of a template directory only the XML files
-    // (widget templates) are read
-    if matches!(kind, ArtifactKind::Data | ArtifactKind::ScreenText) && path.extension().is_none_or(|ext| ext != "xml")
-    {
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    let location = format!("component://{name}/{relative}");
+    // a file read only for its HEMP tags (Rust, a `.qvue`, client JavaScript), else a data directory's other files
+    // (images, documents) are no data files, and of a template directory only the XML files (widget templates) are read
+    let scanned = hemp::is_tag_scanned(kind, &location);
+    if scanned && !code {
         return None;
     }
-    let relative = relative.to_string_lossy().replace('\\', "/");
+    if !scanned {
+        extract::file_kind(kind)?;
+        if matches!(kind, ArtifactKind::Data | ArtifactKind::ScreenText)
+            && path.extension().is_none_or(|ext| ext != "xml")
+        {
+            return None;
+        }
+    }
     Some(Located {
-        location: format!("component://{name}/{relative}"),
+        location,
         component: name.to_string(),
         kind,
         path: path.to_path_buf(),
@@ -182,7 +217,10 @@ pub fn directory_files(name: &str, dir: &Path) -> Vec<Located> {
     let root = canonical(dir);
     let mut paths = Vec::new();
     walk(&root, &mut paths);
-    paths.iter().filter_map(|path| locate_in(name, &root, path)).collect()
+    paths
+        .iter()
+        .filter_map(|path| locate_in_with(name, &root, path, true))
+        .collect()
 }
 
 fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
@@ -218,8 +256,11 @@ fn canonical(path: &Path) -> PathBuf {
 /// implements, auto-fields, extends, a transition's calls and field-maps), and the references of auto-parameters and
 /// extends. 8 a screen's allow-extra-path mark, and a form's bindings by the path it posts to, its own screen's
 /// transition too. 9 a view entity's members, alias-alls and aliases, the parameters written before an auto-parameters,
-/// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column.
-pub const EXTRACT_VERSION: u32 = 11;
+/// and a REST method's service. 10 a view's member-relationships. 11 a script reference's column. 12 HEMP
+/// (plans/Dev-HEMP.md §3.5): a component's `hemp/` files and boards with their items and links, the exact reference
+/// targets (`id`, `hemp`), tags in the XML files and by a line scan in Rust, `.qvue` and client JavaScript, and an
+/// activity's summary cut to the column.
+pub const EXTRACT_VERSION: u32 = 12;
 
 /// A short hash of a file's text: whether it changed since it was read.
 #[must_use]
@@ -347,6 +388,9 @@ fn location_exists(factory: &ExecutionContextFactory, location: &str) -> bool {
 pub struct RefEntry {
     pub path: String,
     pub line: u32,
+    /// The reference's column, 0 when not known (an observed call); not in the JSON answers, which never had it.
+    #[serde(skip)]
+    pub column: u32,
     pub ref_type: String,
     pub from: String,
     pub to_kind: String,
@@ -437,13 +481,18 @@ pub struct MemoryIndex {
     hashes: BTreeMap<String, (String, String)>,
     /// When the files were last read, in epoch milliseconds.
     changed_millis: i64,
+    /// The conf's root screens, which an absolute screen path is walked from ([`Resolver::set_roots`]).
+    roots: ScreenRoots,
 }
 
 impl MemoryIndex {
     /// Read every component file of `factory`.
     #[must_use]
     pub fn build(factory: &ExecutionContextFactory) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            roots: ScreenRoots::of(factory),
+            ..Self::default()
+        };
         // the conf's screen mounts, so a path through `/apps/...` walks them
         let mounts = rows::conf_mounts(&moqui_core::screen::ScreenFacade::of(factory).conf().screens);
         index.take(mounts.path.clone(), mounts.path, mounts.hash, mounts.index);
@@ -457,7 +506,10 @@ impl MemoryIndex {
     /// those of the components' own `MoquiConf.xml`s ([`rows::directory_mounts`]).
     #[must_use]
     pub fn of_files(factory: &ExecutionContextFactory, files: &[Located]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            roots: ScreenRoots::of(factory),
+            ..Self::default()
+        };
         let roots = component_roots(files);
         let loaded = factory.components();
         let all_loaded = !roots.is_empty()
@@ -515,7 +567,7 @@ impl MemoryIndex {
     }
 
     /// Keep the rows of the file `path`, its hash left as it was (text not yet saved).
-    fn take_rows(&mut self, path: String, read: FileIndex) {
+    pub(crate) fn take_rows(&mut self, path: String, read: FileIndex) {
         self.artifacts.extend(read.artifacts);
         self.refs.extend(read.refs.into_iter().map(|row| (path.clone(), row)));
         self.bindings
@@ -530,6 +582,7 @@ impl MemoryIndex {
         self.bindings
             .retain(|(_, binding)| !extract::is_expanded(&binding.origin));
         let mut resolver = Resolver::default();
+        resolver.set_roots(self.roots.clone());
         for artifact in &self.artifacts {
             resolver.add(artifact);
         }
@@ -660,7 +713,14 @@ impl MemoryIndex {
     /// [`Self::refs`], keeping those whose other side is of `kinds` when not empty, as the database index's [`refs`].
     #[must_use]
     pub fn refs_of_kinds(&self, id: &str, direction: Direction, kinds: &[String]) -> Vec<RefEntry> {
-        let mut entries = self.refs(id, direction);
+        self.refs_filtered(id, direction, kinds, "")
+    }
+
+    /// [`Self::refs_of_kinds`] of the reference types `ref_type` ([`type_matches`]), as the database index's
+    /// [`refs_typed`].
+    #[must_use]
+    pub fn refs_filtered(&self, id: &str, direction: Direction, kinds: &[String], ref_type: &str) -> Vec<RefEntry> {
+        let mut entries = self.refs_of_type(id, direction, ref_type);
         if !kinds.is_empty() {
             entries.retain(|item| item.other.as_ref().is_some_and(|other| kinds.contains(&other.kind)));
         }
@@ -704,6 +764,12 @@ impl MemoryIndex {
     /// What uses `id`, or what it uses; for a screen or entity, its transitions, forms and fields too.
     #[must_use]
     pub fn refs(&self, id: &str, direction: Direction) -> Vec<RefEntry> {
+        self.refs_of_type(id, direction, "")
+    }
+
+    /// [`Self::refs`] of the reference types `ref_type` ([`type_matches`]).
+    #[must_use]
+    pub fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Vec<RefEntry> {
         let parameters = with_parameters(id, &[]);
         let mut ids: HashSet<&str> = HashSet::from([id]);
         ids.extend(
@@ -715,6 +781,7 @@ impl MemoryIndex {
         );
         self.refs
             .iter()
+            .filter(|(_, row)| type_matches(ref_type, &row.ref_type))
             .filter(|(_, row)| match direction {
                 Direction::In => row.to_id.as_deref().is_some_and(|to| ids.contains(to)),
                 Direction::Out => ids.contains(row.from.as_str()) && (parameters || !to_parameter(row)),
@@ -849,6 +916,12 @@ impl RefTable<'_> {
     /// What uses `id`, or what it uses, as [`MemoryIndex::refs`].
     #[must_use]
     pub fn refs(&self, id: &str, direction: Direction) -> Vec<RefEntry> {
+        self.refs_of_type(id, direction, "")
+    }
+
+    /// [`Self::refs`] of the reference types `ref_type` ([`type_matches`]), as [`MemoryIndex::refs_of_type`].
+    #[must_use]
+    pub fn refs_of_type(&self, id: &str, direction: Direction, ref_type: &str) -> Vec<RefEntry> {
         let parameters = with_parameters(id, &[]);
         let mut ids: Vec<&str> = vec![id];
         if let Some(list) = self.children.get(id) {
@@ -868,6 +941,7 @@ impl RefTable<'_> {
             .filter_map(|id| by.get(id))
             .flatten()
             .copied()
+            .filter(|at| type_matches(ref_type, &self.index.refs[*at].1.ref_type))
             .filter(|at| direction == Direction::In || parameters || !to_parameter(&self.index.refs[*at].1))
             .collect();
         found.sort_unstable();
@@ -890,6 +964,7 @@ fn entry(path: &str, row: &RefRow, other: Option<ArtifactRow>) -> RefEntry {
     RefEntry {
         path: path.to_string(),
         line: row.line,
+        column: row.column,
         ref_type: row.ref_type.clone(),
         from: row.from.clone(),
         to_kind: row.to_kind.as_str().to_string(),
@@ -1002,6 +1077,9 @@ struct IndexState {
     loaded: Mutex<Option<(u64, HashMap<String, String>)>>,
     /// How many times a build read the resolver's ids from the rows.
     loads: AtomicU64,
+    /// The HEMP links updates broke, by the file whose change broke each, until the save or pull that changed it takes
+    /// them ([`hemp::take_broken_links`]).
+    broken: Mutex<hemp::BrokenLinks>,
 }
 
 impl IndexState {
@@ -1056,6 +1134,12 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     }
 }
 
+/// Keep the rows current with each reload from now, as [`start`] and [`rebuild`] do: for rows built of chosen files
+/// ([`build_files`]), such as a test's.
+pub fn follow_reloads(factory: &Arc<ExecutionContextFactory>) {
+    listen(factory);
+}
+
 /// Keep the index current with each reload, once per factory: the files a reload read, and the conf's screen mounts
 /// after each conf reload that changed the screens (every way the conf is reloaded: the watcher, `reload#Conf`,
 /// System › Conf, a pull, a component load, SIGHUP).
@@ -1084,6 +1168,13 @@ fn listen(factory: &Arc<ExecutionContextFactory>) {
             tracing::error!("Artifact index: the update after a reload failed: {err}");
         }
     });
+}
+
+/// Whether the index's rows are kept here and were built, so a query answers from them at once rather than building
+/// them first (a save's checks ask only then).
+#[must_use]
+pub fn is_built(factory: &ExecutionContextFactory) -> bool {
+    enabled(factory) && state(factory).built.load(Ordering::SeqCst)
 }
 
 /// Build the index now unless it was built, as a query's first use does.
@@ -1176,6 +1267,9 @@ pub struct BuildReport {
     /// Writing the rows.
     pub write_millis: u128,
     pub millis: u128,
+    /// The HEMP links and tags elsewhere whose target this update removed or renamed (plans/Dev-HEMP.md §3.5, H32).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub broken: Vec<hemp::BrokenLink>,
 }
 
 /// Read every component file whose hash changed since the rows were written, and remove the rows of files gone.
@@ -1247,6 +1341,8 @@ pub fn build_files(
         *lock(&state.resolver) = resolver;
         *lock(&state.loaded) = Some((generation, hashes.clone()));
     }
+    // read each build: a conf reload may have changed them
+    lock(&state.resolver).set_roots(ScreenRoots::of(factory));
     let mut report = BuildReport {
         files: files.len(),
         ..BuildReport::default()
@@ -1352,7 +1448,7 @@ pub fn update_files(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -
     let mut changes = Vec::new();
     for path in paths {
         if path.is_file() {
-            let Some(file) = locate(factory, path) else {
+            let Some(file) = locate_indexed(factory, path) else {
                 continue;
             };
             changes.extend(read_change(factory, &file));
@@ -1365,6 +1461,7 @@ pub fn update_files(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -
         ..BuildReport::default()
     };
     apply(factory, &facade, &state, changes, &mut report)?;
+    lock(&state.broken).keep(&report.broken);
     refresh_locked(factory, &facade, &state);
     report.millis = started.elapsed().as_millis();
     Ok(report)
@@ -1390,6 +1487,7 @@ pub fn update_located(factory: &Arc<ExecutionContextFactory>, files: &[Located])
         ..BuildReport::default()
     };
     apply(factory, &facade, &state, changes, &mut report)?;
+    lock(&state.broken).keep(&report.broken);
     refresh_locked(factory, &facade, &state);
     report.millis = started.elapsed().as_millis();
     Ok(report)
@@ -1484,6 +1582,8 @@ fn apply(
     let mut patterns_moved = false;
     // ids whose old row is another changed file's: written after that file's rows go, their row deleted first
     let mut moved: HashSet<String> = HashSet::new();
+    // each old row's file, kind and short name, by id: what a HEMP link to it that this change breaks says (H32)
+    let mut gone_from: HashMap<String, hemp::OldRow> = HashMap::new();
     {
         let paths: Vec<Value> = changes
             .iter()
@@ -1539,6 +1639,16 @@ fn apply(
                             changed_entities.extend(old.parent.clone());
                         }
                         old_in.insert(old.id.clone(), at);
+                        let removed = hemp::is_removed(&old);
+                        gone_from.insert(
+                            old.id.clone(),
+                            hemp::OldRow {
+                                path: path.clone(),
+                                kind: old.kind,
+                                short_name: old.short_name,
+                                removed,
+                            },
+                        );
                         gone.insert(old.id);
                     }
                 }
@@ -1720,8 +1830,33 @@ fn apply(
             );
         }
     }
-    unresolve(facade, &tx, &gone, &changed_paths)?;
+    // a file read only for its tags that is gone: the HEMP links to it, resolved to none while it had no tag, too
+    let files_gone: Vec<(String, String)> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Removed(path) => locate_indexed(factory, Path::new(path)).map(|file| (path, file)),
+            _ => None,
+        })
+        .filter(|(_, file)| hemp::is_tag_scanned(file.kind, &file.location))
+        .map(|(path, file)| (format!("{}:{}", hemp::FILE_KIND, file.location), path.clone()))
+        .collect();
+    let file_ids: Vec<String> = files_gone.iter().map(|(id, _)| id.clone()).collect();
+    let exists = |location: &str| location_exists(factory, location);
+    let unresolved = unresolve(facade, &tx, &gone, &file_ids, &changed_paths, &exists)?;
     resolve_added(factory, facade, state, &tx, &added, &changed_paths)?;
+    report.broken.extend(hemp::broken_links(
+        &lock(&state.resolver),
+        unresolved,
+        &gone_from,
+        &files_gone,
+        &added,
+        &exists,
+    ));
+    // the items this update made tombstones: the HEMP links elsewhere that name them now name an item removed
+    match hemp::tombstoned_links(facade, &gone_from, &added, &changed_paths) {
+        Ok(links) => report.broken.extend(links),
+        Err(err) => tracing::error!("Artifact index: the HEMP links to the items removed were not read: {err}"),
+    }
     // nothing to walk again when every file with rows was read now (a full build): each path was walked as it was read
     let read_now = changes
         .iter()
@@ -2550,7 +2685,10 @@ fn file_row(
     row.set("filePath", Value::string(&path));
     row.set("location", Value::string(&file.location));
     row.set("component", Value::string(&file.component));
-    row.set("fileKind", Value::string(extract::file_kind(file.kind).unwrap_or("")));
+    row.set(
+        "fileKind",
+        Value::string(extract::file_kind_at(file.kind, &file.location).unwrap_or("")),
+    );
     row.set("fileHash", Value::string(hash));
     row.set("indexedDate", moqui_core::user::now_value());
     row.set("stale", Value::string(if stale { "Y" } else { "N" }));
@@ -2560,33 +2698,64 @@ fn file_row(
     Ok(row)
 }
 
-/// The references elsewhere to artifacts no file defines any more: unresolved now.
+/// The references elsewhere to artifacts no file defines any more: unresolved now. A HEMP link to a file whose last tag
+/// went (`file:<location>`, [`ToKind::Id`]) stays resolved, to none, while the file is there, as the resolver has it;
+/// one to a file gone (`files_gone`, the `file:` ids of the files read only for their tags that were removed) that had
+/// no tag is unresolved too. Answers the HEMP links and tags among them (H32), each with its file and as it was before.
 fn unresolve(
     facade: &EntityFacade,
     tx: &moqui_core::transaction::TransactionManager,
     gone: &BTreeSet<String>,
+    files_gone: &[String],
     changed: &HashSet<String>,
-) -> Result<(), Error> {
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, RefRow)>, Error> {
+    let mut hemp_refs = Vec::new();
     let ids: Vec<&String> = gone.iter().collect();
+    let mut lists = Vec::new();
     for chunk in ids.chunks(500) {
         let values: Vec<Value> = chunk.iter().map(|id| Value::string(id.as_str())).collect();
-        let rows = facade
-            .find(REF)?
-            .condition(Condition::is_in("toArtifactId", values))
-            .list()?
-            .into_values();
+        lists.push(
+            facade
+                .find(REF)?
+                .condition(Condition::is_in("toArtifactId", values))
+                .list()?
+                .into_values(),
+        );
+    }
+    for chunk in files_gone.chunks(500) {
+        let values: Vec<Value> = chunk.iter().map(|id| Value::string(id.as_str())).collect();
+        lists.push(
+            facade
+                .find(REF)?
+                .eq("toKind", Value::string(ToKind::Id.as_str()))
+                .eq("resolved", Value::string("Y"))
+                .condition(Condition::is_in("toName", values))
+                .list()?
+                .into_values(),
+        );
+    }
+    for rows in lists {
         let rows: Vec<EntityValue> = rows
             .into_iter()
             .filter(|row| !changed.contains(&text(row, "filePath")))
             .map(|mut row| {
+                let file_there = text(&row, "toKind") == ToKind::Id.as_str()
+                    && text(&row, "toName")
+                        .strip_prefix(hemp::FILE_KIND)
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .is_some_and(exists);
+                if !file_there && text(&row, "refType").starts_with(crate::hemp::REF_TYPE_PREFIX) {
+                    hemp_refs.push((text(&row, "filePath"), ref_of(&row)));
+                }
                 row.set("toArtifactId", Value::Null);
-                row.set("resolved", Value::string("N"));
+                row.set("resolved", Value::string(if file_there { "Y" } else { "N" }));
                 row
             })
             .collect();
         update_rows(facade, tx, rows, "reference");
     }
-    Ok(())
+    Ok(hemp_refs)
 }
 
 /// The unresolved references elsewhere that an added artifact may answer: resolved again.
@@ -2603,7 +2772,7 @@ fn resolve_added(
     }
     let names = Resolver::names_of(added);
     // many names (a build): every unresolved reference in one read
-    let lists: Vec<Vec<EntityValue>> = if names.len() > 2000 {
+    let mut lists: Vec<Vec<EntityValue>> = if names.len() > 2000 {
         vec![facade
             .find(REF)?
             .eq("resolved", Value::string("N"))
@@ -2624,6 +2793,26 @@ fn resolve_added(
         }
         lists
     };
+    // a HEMP link to a file that had no tag, resolved to none: the file's artifact now that it has one
+    let files: Vec<Value> = names
+        .iter()
+        .filter(|name| name.starts_with(&format!("{}:", hemp::FILE_KIND)))
+        .map(|name| Value::string(name.as_str()))
+        .collect();
+    for chunk in files.chunks(500) {
+        let rows = facade
+            .find(REF)?
+            .eq("toKind", Value::string(ToKind::Id.as_str()))
+            .eq("resolved", Value::string("Y"))
+            .condition(Condition::is_in("toName", chunk.to_vec()))
+            .list()?
+            .into_values();
+        lists.push(
+            rows.into_iter()
+                .filter(|row| text(row, "toArtifactId").is_empty())
+                .collect(),
+        );
+    }
     let exists = |location: &str| location_exists(factory, location);
     let mut now_resolved = Vec::new();
     {
@@ -2634,7 +2823,8 @@ fn resolve_added(
             }
             let mut reference = ref_of(&row);
             resolver.resolve(&mut reference, &exists);
-            if reference.resolved {
+            // one resolved to none already (a file with no tag) is written again only when it has a target now
+            if reference.resolved && (text(&row, "resolved") != "Y" || reference.to_id.is_some()) {
                 now_resolved.push((row, reference));
             }
         }
@@ -3154,7 +3344,22 @@ pub fn refs(
     direction: Direction,
     kinds: &[String],
 ) -> Result<Vec<RefEntry>, Error> {
-    refs_of_ids(factory, &[id], direction, kinds)
+    refs_of_ids_typed(factory, &[id], direction, kinds, "")
+}
+
+/// [`refs`] of the reference types `ref_type` ([`type_matches`]), filtered in the query.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn refs_typed(
+    factory: &Arc<ExecutionContextFactory>,
+    id: &str,
+    direction: Direction,
+    kinds: &[String],
+    ref_type: &str,
+) -> Result<Vec<RefEntry>, Error> {
+    refs_of_ids_typed(factory, &[id], direction, kinds, ref_type)
 }
 
 /// The ids in an `IN` list of one query at most.
@@ -3171,6 +3376,22 @@ pub fn refs_of_ids(
     ids: &[&str],
     direction: Direction,
     kinds: &[String],
+) -> Result<Vec<RefEntry>, Error> {
+    refs_of_ids_typed(factory, ids, direction, kinds, "")
+}
+
+/// [`refs_of_ids`] of the reference types `ref_type` ([`type_matches`]): the rows filtered in the query, the calls
+/// observed (type `observed`) only when the filter takes them.
+///
+/// # Errors
+///
+/// Returns an error when the index is not kept here or cannot be read.
+pub fn refs_of_ids_typed(
+    factory: &Arc<ExecutionContextFactory>,
+    ids: &[&str],
+    direction: Direction,
+    kinds: &[String],
+    ref_type: &str,
 ) -> Result<Vec<RefEntry>, Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -3206,15 +3427,15 @@ pub fn refs_of_ids(
     };
     let mut rows: Vec<EntityValue> = Vec::new();
     for chunk in near_list.chunks(IN_CHUNK) {
+        let mut find = facade.find(REF)?.disable_authz().condition(Condition::is_in(
+            near,
+            chunk.iter().map(|id| Value::string(id.as_str())).collect(),
+        ));
+        if let Some(of_type) = query::type_condition(ref_type) {
+            find = find.condition(of_type);
+        }
         rows.extend(
-            facade
-                .find(REF)?
-                .disable_authz()
-                .condition(Condition::is_in(
-                    near,
-                    chunk.iter().map(|id| Value::string(id.as_str())).collect(),
-                ))
-                .order_by("filePath", false)
+            find.order_by("filePath", false)
                 .order_by("lineNumber", false)
                 .list()?
                 .values()
@@ -3234,7 +3455,11 @@ pub fn refs_of_ids(
     for indexed in near_list {
         near_ids.entry(observed_form(&indexed)).or_insert(indexed);
     }
-    let observed_ids: Vec<&String> = near_ids.keys().collect();
+    let observed_ids: Vec<&String> = if type_matches(ref_type, "observed") {
+        near_ids.keys().collect()
+    } else {
+        Vec::new()
+    };
     let mut calls: Vec<EntityValue> = Vec::new();
     for chunk in observed_ids.chunks(IN_CHUNK) {
         calls.extend(
@@ -3302,6 +3527,7 @@ pub fn refs_of_ids(
         entries.push(RefEntry {
             path: other.as_ref().map(|artifact| artifact.path.clone()).unwrap_or_default(),
             line: other.as_ref().map_or(0, |artifact| artifact.line),
+            column: 0,
             ref_type: "observed".into(),
             to_kind: to.split(':').next().unwrap_or("").to_string(),
             to_name: to.split_once(':').map(|(_, name)| name.to_string()).unwrap_or_default(),

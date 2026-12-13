@@ -64,18 +64,19 @@ along with this software (see the LICENSE.md file). If not, see
 
             stages: the statuses in order (stageStatusIds when given, else the StatusItem rows of the type in sequenceNum
             order, without those that wait or end badly, such as On Hold and Cancelled, which show only when current, and on
-            a flow other than Default only its StatusFlowItem statuses when it has any), each with its label (the
-            description), color and state: done (before the current one), current or todo. A current status that is not a
-            stage shows after the last stage whose sequence is not past its own (On Hold after In Progress), the stages before
-            it done; one that ended badly (negative, such as Cancelled) shows last with nothing done.
+            a flow other than Default only its StatusFlowItem statuses when it has any), each with its label (its title in
+            statusLabels, else the description), color and state: done (before the current one), current or todo. A current
+            status that is not a stage shows after the last stage whose sequence is not past its own (On Hold after In
+            Progress), the stages before it done; one that ended badly (negative, such as Cancelled) shows last with nothing
+            done.
 
             transitions: the StatusFlowTransition rows of the flow (statusFlowId, Default when not given) from the current
             status, in transitionSequence order, that the user may take: a transition with a userPermissionId needs that
             permission, and with allowedToStatusIds only those statuses (an empty list allows none). Each has toStatusId,
-            label (the transition name, localized, else the status description), color, isNext and isDanger (its color is
-            negative). next is the primary action: the transition to the nearest stage after the current one, or with a
-            current status off the stages the transition to the earliest stage (Resume, Re-open); it is first in
-            transitions, the ones that end badly last.
+            label (the transition name, localized, else the status's title in statusLabels, else its description), named
+            (whether the label is the transition name), color, isNext and isDanger (its color is negative). next is the
+            primary action: the transition to the nearest stage after the current one, or with a current status off the stages
+            the transition to the earliest stage (Resume, Re-open); it is first in transitions, the ones that end badly last.
 
             The statusTypeId is that of the current status when not given. current is null without a statusId.</description>
         <in-parameters>
@@ -84,12 +85,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="statusFlowId"/>
             <parameter name="stageStatusIds" type="List"/>
             <parameter name="allowedToStatusIds" type="List"/>
+            <parameter name="statusLabels" type="Map"><description>The app's titles of statuses by statusId (the
+                status-bar's labels), over their descriptions: a stage's, the current status's and a transition's without a
+                name. Read as own properties, so a status such as constructor is not a member of the map.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="statusTypeId"/>
             <parameter name="current" type="Map"><description>statusId, label, color</description></parameter>
             <parameter name="stages" type="List"><parameter name="stage" type="Map"><description>statusId, label, color, state</description></parameter></parameter>
-            <parameter name="transitions" type="List"><parameter name="transition" type="Map"><description>toStatusId, label, color, isNext, isDanger</description></parameter></parameter>
+            <parameter name="transitions" type="List"><parameter name="transition" type="Map"><description>toStatusId, label, named, color, isNext, isDanger</description></parameter></parameter>
             <parameter name="next" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
@@ -107,7 +111,18 @@ along with this software (see the LICENSE.md file). If not, see
                     .concat(flowRows.map((row) => String(row.toStatusId))).concat(Array.from(stageStatusIds || []).map(String))
             const colors = ec.service.sync().name('org.moqui.ui.StatusServices.get#StatusColors').parameter('statusIdList', allIds).call()?.colors || {}
             const colorOf = (id) => colors[id] || 'grey-7'
-            const labelOf = (id) => { const item = itemOf(id); return item ? (text(item.description) || id) : (id || '') }
+            const titleOf = (id) => {
+                if (statusLabels == null || !id) return ''
+                const title = statusLabels instanceof Map ? statusLabels.get(id)
+                        : (Object.prototype.hasOwnProperty.call(statusLabels, id) ? statusLabels[id] : null)
+                return typeof title === 'string' || typeof title === 'number' ? text(title) : ''
+            }
+            const labelOf = (id) => {
+                const title = titleOf(id)
+                if (title) return title
+                const item = itemOf(id)
+                return item ? (text(item.description) || id) : (id || '')
+            }
             const sequenceOf = (id) => { const item = itemOf(id); return item && item.sequenceNum != null ? Number(item.sequenceNum) : 0 }
             const offPath = (id) => ['warning', 'negative'].includes(colorOf(id))
 
@@ -153,7 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (seen.has(to) || (allowed != null && !allowed.includes(to))) continue
                 if (row.userPermissionId && !ec.user.hasPermission(String(row.userPermissionId))) continue
                 seen.add(to)
-                transitions.push({toStatusId: to, label: row.transitionName ? ec.l10n.localize(String(row.transitionName)) : labelOf(to), color: colorOf(to),
+                transitions.push({toStatusId: to, label: row.transitionName ? ec.l10n.localize(String(row.transitionName)) : labelOf(to), named: !!row.transitionName, color: colorOf(to),
                     isNext: false, isDanger: colorOf(to) === 'negative', stageIndex: stageIds.indexOf(to)})
             }
             let pick = null

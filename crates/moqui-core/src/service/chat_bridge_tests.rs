@@ -27,7 +27,7 @@ use serde_json::json;
 
 use super::{
     register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest,
-    Encryption,
+    Encryption, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -59,6 +59,14 @@ struct Sent {
     target: Option<String>,
     thread: Option<String>,
     rich: Option<serde_json::Value>,
+    /// A poll's question and option count (CM16).
+    poll: Option<super::PollSummary>,
+    /// The sender as the request names them (`Ana (XMPP)`).
+    label: Option<String>,
+    /// The origin mark it carried.
+    mark: Option<String>,
+    /// The network's id of the message it replies to.
+    reply: Option<String>,
 }
 
 #[derive(Default)]
@@ -69,6 +77,8 @@ struct Network {
     script: VecDeque<Inject>,
     /// The rooms (external ids) a typing indicator was asked for.
     typed: Vec<String>,
+    /// The read receipts asked for: (external room, the network's message id).
+    reads: Vec<(String, String)>,
 }
 
 /// An in-memory network: it dedupes by idempotency key when `idempotent`.
@@ -78,6 +88,8 @@ struct TestAdapter {
     network: Mutex<Network>,
     /// Its start fails: settings it refuses.
     start_fails: std::sync::atomic::AtomicBool,
+    /// Its own retry schedule, else the default.
+    schedule: Mutex<Option<RetrySchedule>>,
 }
 
 impl TestAdapter {
@@ -93,9 +105,27 @@ impl TestAdapter {
                 encryption: Encryption::BridgeDecrypted,
                 group_max: 0,
                 media_max_bytes: 0,
+                sender_verified: false,
+                text_max: 0,
+                relay_marks: false,
             },
             network: Mutex::new(Network::default()),
             start_fails: std::sync::atomic::AtomicBool::new(false),
+            schedule: Mutex::new(None),
+        })
+    }
+
+    /// One that carries relay origin marks (a mesh channel's adapter), for the relay tests.
+    fn marking(name: &str) -> Arc<Self> {
+        let plain = Self::new(name, true, true);
+        let mut caps = plain.caps.clone();
+        caps.relay_marks = true;
+        Arc::new(Self {
+            name: name.to_string(),
+            caps,
+            network: Mutex::new(Network::default()),
+            start_fails: std::sync::atomic::AtomicBool::new(false),
+            schedule: Mutex::new(None),
         })
     }
 
@@ -109,6 +139,10 @@ impl TestAdapter {
 
     fn typed(&self) -> Vec<String> {
         self.network.lock().unwrap().typed.clone()
+    }
+
+    fn reads(&self) -> Vec<(String, String)> {
+        self.network.lock().unwrap().reads.clone()
     }
 }
 
@@ -127,6 +161,10 @@ impl ChatBridgeAdapter for TestAdapter {
 
     fn capabilities(&self, _bridge: &BridgeInfo) -> Capabilities {
         self.caps.clone()
+    }
+
+    fn retry_schedule(&self) -> RetrySchedule {
+        self.schedule.lock().unwrap().unwrap_or_default()
     }
 
     fn deliver(&self, _bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
@@ -165,6 +203,10 @@ impl ChatBridgeAdapter for TestAdapter {
                     target: request.target_remote_id.clone(),
                     thread: request.external_thread_id.clone(),
                     rich: request.rich.clone(),
+                    poll: request.poll.clone(),
+                    label: request.sender_label(0),
+                    mark: request.relay_mark.clone(),
+                    reply: request.reply_to_remote_id.clone(),
                 });
                 id
             }
@@ -176,6 +218,15 @@ impl ChatBridgeAdapter for TestAdapter {
         DeliveryOutcome::Accepted {
             remote_event_id: remote_id,
         }
+    }
+
+    fn read(&self, _bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        self.network
+            .lock()
+            .unwrap()
+            .reads
+            .push((external_room_id.to_string(), remote_event_id.to_string()));
+        Ok(())
     }
 
     /// The network that edits (the bed's `a`) has a typing indicator that fails; the other's works.
@@ -471,6 +522,9 @@ fn quiet_panics() {
 
 // ---- the tests ----
 
+#[path = "chat_bridge_relay_tests.rs"]
+mod relay;
+
 #[test]
 fn local_actors_are_their_users() {
     let ctx = ExecutionContextFactory::test_context();
@@ -735,6 +789,64 @@ fn one_failing_destination_does_not_block_another() {
     );
     bed.round(3 * MINUTE);
     assert_eq!(bed.delivery(three, "MA").0, "CdsAccepted");
+}
+
+/// An adapter's own retry schedule decides when a delivery is tried again and when it fails; an adapter with none keeps
+/// the default (5 s, 30 s, 2 min, 10 min, 30 min, then hourly, 8 attempts).
+#[test]
+fn an_adapters_retry_schedule_decides_its_waits_and_attempts() {
+    assert_eq!(
+        RetrySchedule::DEFAULT,
+        RetrySchedule {
+            backoff: &BACKOFF,
+            max_attempts: MAX_ATTEMPTS
+        }
+    );
+    let waits: Vec<i64> = (1..=8)
+        .map(|attempt| RetrySchedule::DEFAULT.wait_after(attempt))
+        .collect();
+    assert_eq!(
+        waits,
+        vec![5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000, 3_600_000, 3_600_000]
+    );
+    let bed = bed("schedule", true);
+    assert_eq!(
+        bed.b.retry_schedule(),
+        RetrySchedule::DEFAULT,
+        "an adapter with none keeps the default"
+    );
+    *bed.a.schedule.lock().unwrap() = Some(RetrySchedule {
+        backoff: &[MINUTE, 2 * MINUTE],
+        max_attempts: 3,
+    });
+    let _entered = bed.ctx.enter();
+    login("alice");
+    bed.a.inject(&[Inject::Retry, Inject::Retry, Inject::Retry]);
+    let one = bed.send("<p>one</p>");
+    bed.round(0);
+    assert_eq!(bed.delivery(one, "MA").2, 1);
+    bed.round(30_000);
+    assert_eq!(
+        bed.delivery(one, "MA").2,
+        1,
+        "its own first wait, a minute, not the default's 5 s"
+    );
+    bed.round(61_000);
+    assert_eq!(bed.delivery(one, "MA").2, 2);
+    bed.round(61_000 + MINUTE);
+    assert_eq!(bed.delivery(one, "MA").2, 2, "then its second, 2 minutes");
+    bed.round(61_000 + 2 * MINUTE + 1_000);
+    let (state, reason, attempts, _) = bed.delivery(one, "MA");
+    assert_eq!(
+        (state.as_str(), reason.as_str(), attempts),
+        ("CdsFailed", "attempts", 3),
+        "failed after its own 3 attempts, not the default's 8"
+    );
+    assert_eq!(
+        bed.delivery(one, "MB").0,
+        "CdsAccepted",
+        "the other network on the default delivers"
+    );
 }
 
 /// A batch sent again does nothing; an event seen before is a duplicate; the network's echo of what this server sent
@@ -1251,6 +1363,91 @@ fn a_local_message_names_no_source_bridge() {
     assert_eq!(bed.deliveries_of(seq), 2);
 }
 
+/// A reply names the network's id of what it replies to (plans/archive/Comms-Messaging2.md §5): a message this server sent there
+/// (its accepted delivery's id) or one that came from there (its external mapping); a reply to a message the network
+/// never had names none, and goes as a plain message.
+#[test]
+fn a_reply_names_its_targets_id_on_the_network_when_it_has_one() {
+    let bed = bed("reply", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let first = bed.send("<p>first</p>");
+    bed.round(0);
+    let ingested = bed.ingest(
+        "BB",
+        "token-b",
+        "reply-1",
+        json!([{"itemId": "m1", "type": "message", "externalRoomId": "+1555000B", "externalEventId": "ext-1",
+            "externalUserId": "+15550001", "text": "from outside"}]),
+    );
+    assert_eq!(outcomes(&ingested)[0].1, "accepted", "{ingested:?}");
+    let outside = bed
+        .timeline()
+        .iter()
+        .map(|event| field(event, "eventSeq"))
+        .filter_map(|seq| seq.parse::<i64>().ok())
+        .max()
+        .unwrap();
+    let reply = |to: i64, body: &str| {
+        login("alice");
+        ok(
+            &format!("{CHAT}.send#Message"),
+            &[
+                ("chatRoomId", text(&bed.room)),
+                ("body", text(body)),
+                ("replyToEventSeq", Value::I64(to)),
+            ],
+        );
+        bed.round(0);
+        bed.b.sent().last().unwrap().clone()
+    };
+    let mine = bed.delivery(first, "MB").3;
+    assert_eq!(reply(first, "<p>to mine</p>").reply.as_deref(), Some(mine.as_str()));
+    assert_eq!(reply(outside, "<p>to theirs</p>").reply.as_deref(), Some("ext-1"));
+    // a message that never reached network a (its delivery failed): the reply goes there plain
+    {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find("moqui.chat.ChatBridgeDelivery")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(first))
+            .eq("chatRoomBridgeId", text("MA"))
+            .update_all(vec![("statusEnumId".to_string(), text("CdsFailed"))])
+            .unwrap();
+        bed.facade
+            .find("moqui.chat.ChatEventExternal")
+            .unwrap()
+            .eq("chatRoomId", text(&bed.room))
+            .eq("eventSeq", Value::I64(first))
+            .eq("chatBridgeId", text("BA"))
+            .delete_all()
+            .unwrap();
+    }
+    reply(first, "<p>again</p>");
+    let plain = bed.a.sent().last().unwrap().clone();
+    assert_eq!((plain.text.as_deref(), plain.reply), (Some("again"), None));
+}
+
+/// `get#BridgeCapabilities` answers whether this build has each adapter asked for by name (Settings › Chat's iMessage).
+#[test]
+fn bridge_capabilities_say_which_adapters_this_build_has() {
+    let bed = bed("built", true);
+    let _entered = bed.ctx.enter();
+    let out = ok(
+        &format!("{CHAT}.get#BridgeCapabilities"),
+        &[(
+            "adapterNameList",
+            Value::List(vec![text("built-a"), text("bluebubbles-not-here")]),
+        )],
+    );
+    let Some(Value::Map(adapters)) = out.get("adapterMap") else {
+        panic!("no adapterMap: {out:?}");
+    };
+    assert_eq!(adapters.get("built-a"), Some(&Value::Bool(true)));
+    assert_eq!(adapters.get("bluebubbles-not-here"), Some(&Value::Bool(false)));
+}
+
 #[test]
 fn a_webhooks_replay_window_is_at_most_half_the_time_its_signature_is_held() {
     // a timestamp up to the window ahead of now is taken until the window past it, so the replay cache must hold a
@@ -1301,6 +1498,36 @@ fn a_rich_message_goes_to_the_adapter_with_its_fallback_as_its_text() {
 }
 
 #[test]
+fn a_poll_goes_to_the_adapter_with_its_question_and_the_count_of_its_options() {
+    let bed = bed("poll", true);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let options = Value::List(["Pizza", "Sushi", "Salad"].iter().map(|option| text(option)).collect());
+    ok(
+        "org.moqui.chat.ChatServices.create#Poll",
+        &[
+            ("chatRoomId", text(&bed.room)),
+            ("question", text("Lunch?")),
+            ("optionList", options),
+        ],
+    );
+    bed.round(0);
+    let sent = bed.b.sent();
+    let last = sent.last().expect("sent to the bridge");
+    assert_eq!(
+        last.poll,
+        Some(super::PollSummary {
+            question: "Lunch?".to_string(),
+            options: 3
+        })
+    );
+    // a plain message is no poll
+    bed.send("<p>plain</p>");
+    bed.round(0);
+    assert!(bed.b.sent().last().unwrap().poll.is_none());
+}
+
+#[test]
 fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing_skips_none() {
     let bed = bed("typing", true);
     let _entered = bed.ctx.enter();
@@ -1321,6 +1548,73 @@ fn a_rooms_typing_goes_to_each_bridge_at_most_once_in_15_seconds_and_one_failing
     assert_eq!(bed.b.typed().len(), 1);
     typing(start + super::TYPING_EVERY_MILLIS + 1);
     assert_eq!(bed.b.typed().len(), 2, "past the window it goes again");
+}
+
+/// Our read receipts (plans/archive/Comms-Messaging2.md §1): only for a reader who chose them, of each bridge's latest message
+/// the marker reached (none while a newer one is unread), once for each message.
+#[test]
+fn a_read_receipt_goes_for_each_bridges_latest_message_once_and_only_when_the_reader_chose_it() {
+    let bed = bed("reads", false);
+    let _entered = bed.ctx.enter();
+    login("alice");
+    let message = |bridge: &str, token: &str, room: &str, id: &str| {
+        let out = bed.ingest(
+            bridge,
+            token,
+            id,
+            json!([{"itemId": id, "type": "message", "externalRoomId": room, "externalEventId": id,
+                "externalUserId": "+15559990", "text": "from outside"}]),
+        );
+        assert_eq!(outcomes(&out)[0].1, "accepted");
+    };
+    message("BA", "token-a", "+1555000A", "a-1");
+    message("BA", "token-a", "+1555000A", "a-2");
+    message("BB", "token-b", "+1555000B", "b-1");
+    let mine = bed.send("<p>ours</p>");
+    let read = |seq: i64| {
+        let _authz = bed.ctx.disable_authz();
+        ok(
+            &format!("{BRIDGES}.send#BridgeRead"),
+            &[
+                ("chatRoomId", text(&bed.room)),
+                ("eventSeq", Value::I64(seq)),
+                ("userId", text("alice")),
+            ],
+        )
+    };
+    let off = read(mine);
+    assert_eq!(
+        (out_number(&off, "sent"), out_text(&off, "off")),
+        (0, "true".to_string())
+    );
+    row(
+        &bed.facade,
+        "moqui.security.UserPreference",
+        &[
+            ("userId", text("alice")),
+            ("preferenceKey", text(super::RCS_READ_PREFERENCE)),
+            ("preferenceValue", text("Y")),
+        ],
+    );
+    assert_eq!(out_number(&read(mine), "sent"), 2);
+    assert_eq!(bed.a.reads(), vec![("+1555000A".to_string(), "a-2".to_string())]);
+    assert_eq!(bed.b.reads(), vec![("+1555000B".to_string(), "b-1".to_string())]);
+    assert_eq!(out_number(&read(mine), "sent"), 0, "once for a message");
+    message("BA", "token-a", "+1555000A", "a-3");
+    assert_eq!(
+        out_number(&read(mine + 1), "sent"),
+        1,
+        "only the bridge with a new message"
+    );
+    assert_eq!(bed.a.reads().last().unwrap().1, "a-3");
+    // a newer message of theirs unread: none (a network's receipt may mark all of theirs read), until the marker
+    // reaches it
+    message("BA", "token-a", "+1555000A", "a-4");
+    message("BA", "token-a", "+1555000A", "a-5");
+    assert_eq!(out_number(&read(mine + 2), "sent"), 0, "a-5 is not read yet");
+    assert_eq!(bed.a.reads().len(), 2);
+    assert_eq!(out_number(&read(mine + 3), "sent"), 1);
+    assert_eq!(bed.a.reads().last().unwrap().1, "a-5");
 }
 
 /// The spam filter's number lookup (plans/archive/Comms-Messaging.md §18.3 phase 11): a bridge whose adapter has none, and a
@@ -1354,6 +1648,8 @@ fn a_refused_file_goes_as_the_messages_words() {
         html: None,
         sender_name: None,
         sender_user_id: Some("alice".to_string()),
+        origin_network: None,
+        relay_mark: None,
         attachments: vec![super::DeliveryAttachment {
             chat_attachment_id: "A1".to_string(),
             file_name: Some("sticker.webp".to_string()),
@@ -1361,10 +1657,13 @@ fn a_refused_file_goes_as_the_messages_words() {
             file_size: Some(900_000),
         }],
         target_remote_id: None,
+        reply_to_remote_id: None,
         reaction_key: None,
         rich: None,
         location: None,
         text_form: Some("Sticker 👍".to_string()),
+        poll: None,
+        rcs_only: None,
         attempt: 1,
     };
     let refused = |reason: &str| super::DeliveryOutcome::Failed {
@@ -1382,6 +1681,7 @@ fn a_refused_file_goes_as_the_messages_words() {
     );
     let silent = super::DeliveryRequest {
         text_form: None,
+        poll: None,
         ..request.clone()
     };
     assert!(

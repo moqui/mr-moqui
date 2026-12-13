@@ -276,6 +276,10 @@ pub struct FileReport {
     pub tui_unsafe: Vec<u32>,
     /// Elements of a screen's widgets that no macro names, often a typo: a render logs each and writes a placeholder.
     pub unknown_elements: Vec<(u32, String)>,
+    /// Fields of a form named for an element property the Vue runtime reads (`tagName`, `style`, `parentNode`): a form's
+    /// named control replaces the property on the form element, and the form does not render ([`scan_form_field_names`],
+    /// BOSS PR-UI-041). A failure.
+    pub shadowing_fields: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -286,6 +290,20 @@ pub struct FileReport {
     /// `client-context` names that the actions element they are on never sets or mentions ([`scan_client_context`]):
     /// a typo, or a name that is set elsewhere and sent anyway if the context has it. A warning.
     pub client_context_gaps: Vec<(u32, String)>,
+    /// `plain-screen-link`: a `link` or `image` with `url-type="plain"` whose `url` is a screen path, a literal
+    /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
+    /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
+    pub plain_screen_links: Vec<(u32, String)>,
+    /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
+    /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
+    pub shortcut_findings: Vec<(u32, String)>,
+    /// The keys of the screen's own scope that act, and its `subscreens-item` locations: read across the files
+    /// ([`crate::shortcut_lint::across`]) for a key a screen above it on the same page has.
+    pub(crate) screen_keys: Vec<(char, u32)>,
+    pub(crate) subscreen_locations: Vec<String>,
+    /// It draws its subscreens in itself (`subscreens-active`, `subscreens-panel`), and it is drawn alone (`standalone`).
+    pub(crate) draws_subscreens: bool,
+    pub(crate) standalone: bool,
     /// Lines of comments that hold `--` (a nested `<!--` among them), which this reader takes and other XML parsers
     /// refuse the whole file for ([`moqui_lib::node::malformed_comments`]).
     pub malformed_comments: Vec<u32>,
@@ -373,6 +391,13 @@ impl ScreenLintReport {
             for (line, name) in &file.unknown_elements {
                 out.push(format!(
                     "{}:{line} {name}: no screen macro names this element, so it renders as a placeholder",
+                    file.path.display()
+                ));
+            }
+            for (line, name) in &file.shadowing_fields {
+                out.push(format!(
+                    "{}:{line} form field {name}: a form's control of this name replaces the form element's {name}, \
+                     which the browser client reads, so the form does not render; rename the field",
                     file.path.display()
                 ));
             }
@@ -562,6 +587,24 @@ impl ScreenLintReport {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
                 }
             }
+            let plain: usize = self.files.iter().map(|file| file.plain_screen_links.len()).sum();
+            let _ = writeln!(
+                out,
+                "\nplain-screen-link: {plain} plain url(s) that are screen paths, which the browser reads as a host \
+                 (warning)"
+            );
+            for file in &self.files {
+                for (line, detail) in &file.plain_screen_links {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
+            }
+            let keys: usize = self.files.iter().map(|file| file.shortcut_findings.len()).sum();
+            let _ = writeln!(out, "\nScreen action keys (shortcut) that never act: {keys} (warning)");
+            for file in &self.files {
+                for (line, detail) in &file.shortcut_findings {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
+            }
         }
         let _ = writeln!(out, "\nKnown exclusions (not scanned)");
         for (path, reason) in &self.excluded {
@@ -655,7 +698,29 @@ fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
             report.files.push(file);
         }
     }
+    across_files(&mut report.files);
     Ok(report)
+}
+
+/// The checks that read more than one file: a screen key a screen above on the same page has ([`crate::shortcut_lint::across`]).
+pub(crate) fn across_files(files: &mut [FileReport]) {
+    let found = {
+        let keys: Vec<crate::shortcut_lint::ScreenKeys<'_>> = files
+            .iter()
+            .map(|file| crate::shortcut_lint::ScreenKeys {
+                path: &file.path,
+                keys: &file.screen_keys,
+                subscreens: &file.subscreen_locations,
+                draws_subscreens: file.draws_subscreens,
+                standalone: file.standalone,
+            })
+            .collect();
+        crate::shortcut_lint::across(&keys)
+    };
+    for (at, line, detail) in found {
+        files[at].shortcut_findings.push((line, detail));
+        files[at].shortcut_findings.sort_by_key(|(line, _)| *line);
+    }
 }
 
 /// The screen lint of one file's text (an editor's unsaved buffer, or a file on disk): `None` when its root is not a
@@ -684,6 +749,13 @@ fn scan_screen_text(
         malformed_comments: moqui_lib::node::malformed_comments(text),
         ..FileReport::default()
     };
+    // an app home's widgets are read as the sections they stand for, as the screen's load writes them; an attribute
+    // not of its form is the load's error
+    if moqui_core::screen::home_widgets::has_home_widgets(&root) {
+        if let Err(err) = moqui_core::screen::home_widgets::expand(&root, &file.path.display().to_string()) {
+            file.generated_errors.push((root.line(), err.to_string()));
+        }
+    }
     scan_node(&root, false, &mut file);
     scan_widgets(&root, names, opaque, &mut file);
     let xsd_dir = moqui_core::context::framework_dir().join("xsd");
@@ -699,12 +771,92 @@ fn scan_screen_text(
     }
     crate::lint_hazards::refine(&root, &mut file);
     scan_client_context(&root, &mut file);
-    // a template's sections are included into screens: its own anchors and terminal parts are its includers'
-    if root.has_name("screen") && !is_template(&file.path) {
+    scan_plain_screen_links(&root, &mut file);
+    scan_form_field_names(&root, &mut file);
+    scan_list_priorities(&root, &mut file);
+    crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
+    if root.has_name("screen") {
+        file.screen_keys = crate::shortcut_lint::screen_keys(&root);
+        file.subscreen_locations = crate::shortcut_lint::subscreen_locations(&root);
+        file.draws_subscreens = crate::shortcut_lint::draws_subscreens(&root);
+        file.standalone = root.attribute_is("standalone", "true");
+    }
+    // a template's sections are included into screens, which render its browser-only parts in place: they go on the TUI
+    // worklist as its own (no includer's file holds them); its anchors are its includers'
+    if root.has_name("screen") {
         scan_tui(&root, &mut file);
-        scan_anchors(&root, &mut file);
+        if !is_template(&file.path) {
+            scan_anchors(&root, &mut file);
+        }
     }
     Ok(Some(file))
+}
+
+/// Element properties the Vue runtime reads or calls on any element it patches. On a `<form>` a control of the same
+/// name takes the property's place (the form's named properties override its own), so Vue breaks on the form.
+const ELEMENT_PROPERTIES: &[&str] = &[
+    "tagName",
+    "nodeName",
+    "nodeType",
+    "namespaceURI",
+    "ownerDocument",
+    "parentNode",
+    "childNodes",
+    "firstChild",
+    "nextSibling",
+    "className",
+    "classList",
+    "style",
+    "textContent",
+    "getAttribute",
+    "setAttribute",
+    "removeAttribute",
+    "addEventListener",
+];
+
+/// Each field of a form element (a `form-single`, or a `form-list` that is not `skip-form`) named for an
+/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked.
+fn scan_form_field_names(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        let is_form = child.has_name("form-single")
+            || (child.has_name("form-list") && child.attribute("skip-form").as_deref() != Some("true"));
+        if is_form {
+            for field in child.child_iter().filter(|field| field.has_name("field")) {
+                if let Some(name) = field.attribute("name") {
+                    if ELEMENT_PROPERTIES.contains(&name.as_str()) {
+                        file.shadowing_fields.push((field.line(), name.to_string()));
+                    }
+                }
+            }
+        }
+        scan_form_field_names(&child, file);
+    }
+}
+
+/// A field's `priority` (columns chosen by width, docs/ui/Qvt-Client.md "Lists by width") is a form-list field's only, and a
+/// positive integer; elsewhere, or as other text, the browser ignores it. Listed with the attributes the XSD does not define (a
+/// warning), as the XSD's `field` type is one element name for both forms.
+fn scan_list_priorities(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        if child.has_name("field") {
+            if let Some(priority) = child.attribute("priority") {
+                let in_list = node.has_name("form-list");
+                let valid = priority.trim().parse::<u32>().is_ok_and(|value| value > 0);
+                if !in_list {
+                    file.unknown_attributes.push((
+                        child.line(),
+                        format!("<field> priority is a form-list field's only, not a {}'s", node.name()),
+                    ));
+                } else if !valid {
+                    file.unknown_attributes.push((
+                        child.line(),
+                        format!("<field> priority {priority} is not a positive integer"),
+                    ));
+                }
+            }
+        }
+        scan_list_priorities(&child, file);
+    }
 }
 
 /// The elements whose `client-context` names what their actions send to a server-static screen's client (SEC-RTE-02).
@@ -741,6 +893,56 @@ fn scan_client_context(node: &MNode, file: &mut FileReport) {
             }
         }
         scan_client_context(&child, file);
+    }
+}
+
+/// The maps of screen paths the apps build their links from: a value is a path such as `//People/Person`, which only a
+/// `screen` (or the default `transition`) url resolves.
+const SCREEN_LINK_MAPS: &[&str] = &["sharedLinks", "appLinks", "linkBase"];
+
+/// The elements whose `url` takes a `url-type`: the widgets and a transition's responses.
+const URL_TYPED: &[&str] = &[
+    "link",
+    "image",
+    "default-response",
+    "conditional-response",
+    "error-response",
+];
+
+/// `plain-screen-link` (BOSS PPL-UI-001): each `link`, `image` and transition response with `url-type="plain"` whose
+/// `url` is decidably a screen path: a literal `//Name` (the first name holds no `.` or `:` and is not `localhost`, so not
+/// a protocol-relative host), or a `${}` expression that reads one of [`SCREEN_LINK_MAPS`]. A plain url is written as it
+/// is, and the browser takes `//People/Person` for the host `People` (a response redirects there).
+fn scan_plain_screen_links(node: &MNode, file: &mut FileReport) {
+    for child in node.child_iter() {
+        let name = child.name();
+        if URL_TYPED.contains(&name.as_str()) && child.attribute("url-type").as_deref() == Some("plain") {
+            let url = child.attribute("url").unwrap_or_default();
+            let literal = url.strip_prefix("//").and_then(|rest| {
+                let first = rest.split(['/', '?', '#']).next().unwrap_or("");
+                let screen = !first.is_empty()
+                    && !first.contains(['.', ':', '$'])
+                    && !first.eq_ignore_ascii_case("localhost")
+                    && first.starts_with(|ch: char| ch.is_ascii_alphabetic());
+                screen.then(|| format!("<{name}> url {url} is a screen path"))
+            });
+            let mapped = || {
+                url.contains("${")
+                    .then(|| SCREEN_LINK_MAPS.iter().find(|map| has_word(&url, map)))
+                    .flatten()
+                    .map(|map| format!("<{name}> url {url} reads {map}, whose values are screen paths"))
+            };
+            if let Some(detail) = literal.or_else(mapped) {
+                file.plain_screen_links.push((
+                    child.line(),
+                    format!(
+                        "{detail}: with url-type=\"plain\" the browser reads //Name as a host; use url-type=\"screen\" \
+                         (or none)"
+                    ),
+                ));
+            }
+        }
+        scan_plain_screen_links(&child, file);
     }
 }
 
@@ -1465,29 +1667,90 @@ pub(crate) fn mask_strings(text: &str) -> String {
     out
 }
 
+/// Words after which a `/` starts a regular expression, as an operand comes next (`return /x/.test(a)`).
+const OPERAND_KEYWORDS: [&str; 13] = [
+    "return",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "case",
+    "do",
+    "else",
+    "yield",
+];
+
+/// Whether the script has a double-quoted string with a `${` or a `$name` in it (a Groovy GString). `//` and `/* */`
+/// comments and regular expression literals are skipped, so an apostrophe in a comment or a quote in a pattern opens no
+/// string. A `/` starts a regular expression where an operand may come (at the start, after an operator, an opening
+/// bracket or a keyword such as `return`) and divides after a name, a number, a string or a closing bracket.
 fn has_gstring(text: &str) -> bool {
     let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut index = 0;
-    while index < bytes.len() {
-        let quote = bytes[index];
-        if quote == b'"' || quote == b'\'' || quote == b'`' {
+    let mut operand_next = true;
+    while index < len {
+        let byte = bytes[index];
+        let next = bytes.get(index + 1).copied();
+        if byte == b'/' && next == Some(b'/') {
+            while index < len && bytes[index] != b'\n' {
+                index += 1;
+            }
+        } else if byte == b'/' && next == Some(b'*') {
+            index = text[index + 2..].find("*/").map_or(len, |at| index + 2 + at + 2);
+        } else if byte == b'/' && operand_next {
+            // a regular expression literal: to its closing `/` outside a character class, then its flags
+            index += 1;
+            let mut class = false;
+            while index < len && bytes[index] != b'\n' {
+                match bytes[index] {
+                    b'\\' => index += 1,
+                    b'[' => class = true,
+                    b']' => class = false,
+                    b'/' if !class => break,
+                    _ => {}
+                }
+                index += 1;
+            }
+            index += 1;
+            while index < len && is_ident(bytes[index]) {
+                index += 1;
+            }
+            operand_next = false;
+        } else if byte == b'"' || byte == b'\'' || byte == b'`' {
             let mut end = index + 1;
-            while end < bytes.len() && bytes[end] != quote {
+            while end < len && bytes[end] != byte {
                 if bytes[end] == b'\\' {
                     end += 1;
                 }
                 end += 1;
             }
-            let end = end.min(bytes.len());
-            if quote == b'"' {
+            let end = end.min(len);
+            if byte == b'"' {
                 let inner = &text[index + 1..end];
                 if inner.contains("${") || dollar_name(inner).is_some() {
                     return true;
                 }
             }
-            index = end;
+            index = end + 1;
+            operand_next = false;
+        } else if is_ident(byte) {
+            let start = index;
+            while index < len && is_ident(bytes[index]) {
+                index += 1;
+            }
+            let property = text[..start].trim_end().ends_with('.');
+            operand_next = !property && OPERAND_KEYWORDS.contains(&&text[start..index]);
+        } else if byte.is_ascii_whitespace() {
+            index += 1;
+        } else {
+            operand_next = !matches!(byte, b')' | b']' | b'}');
+            index += 1;
         }
-        index += 1;
     }
     false
 }

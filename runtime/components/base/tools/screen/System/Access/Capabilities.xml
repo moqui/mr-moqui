@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </container>
                             </widgets>
                             <fail-widgets>
-                                <label type="p" style="q-pa-md text-warning" text="${matrix.canManage ? 'A change above is refused or changes nothing: withdraw it to apply the rest.' : 'ADMIN_ACCESS_MANAGE is required to apply changes.'}"/>
+                                <label type="p" style="q-pa-md text-warning" text="${matrix.canManage ? 'A change above is refused or changes nothing: withdraw it to apply the rest.' : 'Applying changes needs access management, which an administrator can grant.'}"/>
                             </fail-widgets>
                         </section>
                     </box-body-nopad>

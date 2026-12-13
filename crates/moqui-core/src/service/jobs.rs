@@ -30,8 +30,8 @@
 //! run of this process holding it), is taken over before `expireLockTime`, and a worker checks that
 //! its run still holds the lock before it runs the service (`plans/archive/High-Level-Review.md` HL-026).
 //!
-//! A cron expression is read in the machine's time zone ([`job_time_zone`]), the zone the operating
-//! system reports. That is not the server zone `instance@default-time-zone` names (UTC in MoquiDefaultConf).
+//! A cron expression is read in the server zone `instance@default-time-zone` names ([`job_time_zone`], UTC in
+//! MoquiDefaultConf), as Java's, whose start makes that zone the JVM default. The machine's zone is not used.
 //! The pass still skips a job only when the previous occurrence is strictly before the last run, so
 //! a last run at that occurrence still runs, as Java's `!lastSchedule.isBefore(lastRunDt)`.
 //!
@@ -122,10 +122,10 @@ pub fn current_job_name() -> Option<String> {
     CURRENT_JOB_RUN.with(|slot| slot.borrow().as_ref().map(|(_, job_name)| job_name.clone()))
 }
 
-/// The time zone a ServiceJob cron expression is read in: the machine's zone, the one the operating
-/// system reports. It is not the server zone `instance@default-time-zone` names.
+/// The time zone a ServiceJob cron expression is read in: the server zone `instance@default-time-zone` names
+/// ([`crate::l10n::server_time_zone`]), as Java's start makes it the JVM default its cron reads. Not the machine's.
 pub fn job_time_zone() -> jiff::tz::TimeZone {
-    jiff::tz::TimeZone::system()
+    crate::l10n::server_time_zone()
 }
 
 /// A job handed to a worker.
@@ -306,6 +306,19 @@ fn pass(shared: &Shared, factory: &Arc<ExecutionContextFactory>) -> Result<PassR
     // Then the lock rows of all of them in one read, so a job that is not due, or whose lock is held, costs no query of
     // its own; the run history and the repeat count are read only for a job that is due.
     let locks = read_locks(&facade, candidates.iter().map(|candidate| candidate.job_name.as_str()))?;
+    // Within a priority, the job that ran least recently goes first (one never run first of all), then by name: with
+    // fewer slots than due jobs, the first jobs by name would otherwise take every pass's slots, and a job later in the
+    // name order that is due as often (every minute) would never run.
+    candidates.sort_by_key(|candidate| {
+        (
+            number(candidate.job, "priority").map_or((1, 0), |priority| (0, priority)),
+            locks
+                .get(&candidate.job_name)
+                .and_then(|lock| lock.get("lastRunTime"))
+                .and_then(millis_of)
+                .unwrap_or(i64::MIN),
+        )
+    });
     for candidate in &candidates {
         if slots <= 0 {
             report.jobs_not_checked += 1;
@@ -386,7 +399,7 @@ struct Candidate<'a> {
 fn last_occurrence(cron_text: &str, now: jiff::Timestamp) -> Result<Option<i64>, Error> {
     let cron = super::schedule::cached_cron(cron_text)?;
     Ok(cron
-        .last_at_or_before(&now.to_zoned(job_time_zone()))
+        .last_at_or_before(&now.to_zoned_datetime(job_time_zone()))
         .map(|at| at.timestamp().as_millisecond()))
 }
 
@@ -436,9 +449,15 @@ pub(crate) fn discover(facade: &EntityFacade, slots: i64) -> Result<Vec<EntityVa
         } else {
             Condition::is_null("priority")
         };
+        // A paused queued call does not take a slot: it would hold its place at the head of the queue on every pass
+        // and the calls after it would never run.
         let queued = facade
             .find(SERVICE_JOB)?
             .condition(Condition::like("jobName", pattern.clone()))
+            .condition(Condition::or(vec![
+                Condition::is_null("paused"),
+                Condition::equals("paused", Value::string("N")),
+            ]))
             .condition(priority)
             .order_by(field, false)
             .order_by("jobName", false)
@@ -514,24 +533,13 @@ fn readiness(
             Expect::Run(run_id)
         };
         if let Expect::Run(run_id) = &expect {
-            // `expireLockTime` stays the upper bound; a lock whose lease lapsed, or whose instance is gone, is taken over
-            // sooner (HL-026). A run id with no time has nothing to say the lock is old, so only a gone instance frees
-            // it; a lock with no lease (one `hold#BackupLock` took) only a gone instance or its expiry.
-            let expire = number(job, "expireLockTime").unwrap_or(DEFAULT_EXPIRE_MINUTES);
-            let expired = last_run_ms
-                .is_some_and(|last| last < now.as_millisecond().saturating_sub(expire.saturating_mul(60_000)));
-            let lease = lock.get("leaseExpireDate").and_then(millis_of);
-            if expired {
-                tracing::warn!(job = job_name, run = %run_id, "lock expired, ignoring it");
-            } else if lease.is_some_and(|lease| lease < clock.now(facade)) {
-                tracing::warn!(job = job_name, run = %run_id, instance = %field_text(lock, "instanceId"), "lock lease lapsed, taking the lock over");
-                reclaimed = Some(run_id.clone());
-            } else if let Some(owner) = gone_owner(factory, facade, lock, run_id) {
-                tracing::warn!(job = job_name, run = %run_id, instance = %owner, "lock holder is gone, taking the lock over");
-                reclaimed = Some(run_id.clone());
-            } else {
-                tracing::info!(job = job_name, run = %run_id, "lock held, not running");
-                return Ok(Due::NotNow);
+            match takeover(factory, facade, clock, job, lock, run_id, now) {
+                Some(Takeover::Expired) => {}
+                Some(Takeover::Reclaim) => reclaimed = Some(run_id.clone()),
+                None => {
+                    tracing::info!(job = job_name, run = %run_id, "lock held, not running");
+                    return Ok(Due::NotNow);
+                }
             }
         }
     }
@@ -569,6 +577,66 @@ fn readiness(
     }))
 }
 
+/// Why a held lock may be taken over now.
+enum Takeover {
+    /// It is older than the job's `expireLockTime`: it is ignored.
+    Expired,
+    /// Its lease lapsed or its instance is gone: its run is ended as taken over.
+    Reclaim,
+}
+
+/// Whether the lock row `lock` of `job`, held by `run_id`, may be taken over now. None while its holder may still be
+/// running it.
+fn takeover(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    clock: &DbClock,
+    job: &EntityValue,
+    lock: &EntityValue,
+    run_id: &str,
+    now: jiff::Timestamp,
+) -> Option<Takeover> {
+    let job_name = field_text(job, "jobName");
+    let last_run_ms = lock.get("lastRunTime").and_then(millis_of);
+    // `expireLockTime` stays the upper bound; a lock whose lease lapsed, or whose instance is gone, is taken over
+    // sooner (HL-026). A run id with no time has nothing to say the lock is old, so only a gone instance frees it; a
+    // lock with no lease only a gone instance or its expiry.
+    let expire = number(job, "expireLockTime").unwrap_or(DEFAULT_EXPIRE_MINUTES);
+    let expired =
+        last_run_ms.is_some_and(|last| last < now.as_millisecond().saturating_sub(expire.saturating_mul(60_000)));
+    let lease = lock.get("leaseExpireDate").and_then(millis_of);
+    if expired {
+        tracing::warn!(job = %job_name, run = %run_id, "lock expired, ignoring it");
+        Some(Takeover::Expired)
+    } else if lease.is_some_and(|lease| lease < clock.now(facade)) {
+        tracing::warn!(job = %job_name, run = %run_id, instance = %field_text(lock, "instanceId"), "lock lease lapsed, taking the lock over");
+        Some(Takeover::Reclaim)
+    } else if let Some(owner) = gone_owner(factory, facade, lock, run_id) {
+        tracing::warn!(job = %job_name, run = %run_id, instance = %owner, "lock holder is gone, taking the lock over");
+        Some(Takeover::Reclaim)
+    } else {
+        None
+    }
+}
+
+/// End the run whose lock was taken over because its instance stopped, or stopped renewing its lease.
+fn end_taken_over(facade: &EntityFacade, run_id: &str, now_stamp: &Value) {
+    record(
+        facade,
+        run_id,
+        &[
+            ("endTime", now_stamp.clone()),
+            ("hasError", Value::string("Y")),
+            (
+                "errors",
+                Value::string(
+                    "Its server instance stopped, or stopped renewing its lease, before it ended; the job's lock was taken over",
+                ),
+            ),
+        ],
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dispatch(
     shared: &Shared,
@@ -604,20 +672,7 @@ fn dispatch(
     }
     super::job_lease::start_keeper(factory);
     if let Some(old) = &ready.reclaimed {
-        record(
-            facade,
-            old,
-            &[
-                ("endTime", now_stamp.clone()),
-                ("hasError", Value::string("Y")),
-                (
-                    "errors",
-                    Value::string(
-                        "Its server instance stopped, or stopped renewing its lease, before it ended; the job's lock was taken over",
-                    ),
-                ),
-            ],
-        );
+        end_taken_over(facade, old, now_stamp);
     }
     // Before the worker is queued, so the count includes this row. A submit that fails keeps the row as a failed
     // start, which counts too. A claim that lost the race returned above and does not count.
@@ -752,9 +807,13 @@ fn call_json(
         root.insert("userName".into(), user_name.into());
     }
     if let Some(origin) = origin {
-        // an origin that carries only a narrowing keeps no agent
-        if !origin.is_narrowing_only() {
+        // an origin that carries only a narrowing, or only a mesh mark, keeps no agent
+        if !origin.agent_id.is_empty() {
             root.insert("agentId".into(), origin.agent_id.clone().into());
+        }
+        // a command over a mesh: its stored work runs marked too (plans/archive/Chat-Mesh.md §4.6)
+        if let Some(mesh) = &origin.mesh_session {
+            root.insert("meshSession".into(), mesh.clone().into());
         }
         if let Some(run_id) = &origin.run_id {
             root.insert("agentRunId".into(), run_id.clone().into());
@@ -849,17 +908,20 @@ impl QueuedCall {
         let floor_scope = field("agentFloorScope");
         let origin = match (field("agentId"), withheld) {
             (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
+                mesh_session: None,
                 agent_id,
                 run_id: field("agentRunId"),
                 withheld,
                 floor_scope,
             }),
             (None, Some(withheld)) => Some(crate::context::AgentOrigin {
+                mesh_session: None,
                 floor_scope,
                 ..crate::context::AgentOrigin::narrowing_only(withheld)
             }),
             (None, None) => None,
         };
+        let origin = with_mesh(origin, field("meshSession"));
         Ok(Self {
             service: String::new(),
             parameters: map_json(json.get("parameters")).unwrap_or_default(),
@@ -876,7 +938,7 @@ impl QueuedCall {
 
 /// The last words of a parameter name that holds a secret, as a call names it (`newPassword`, `clientSecret`,
 /// `privateKey`, `apiKey`, `passphrase`): a queued or scheduled call's parameters are stored in the database, in clear,
-/// so such a one is refused (plans/Sealed-Secrets.md §3.10).
+/// so such a one is refused (plans/archive/Sealed-Secrets.md §3.10).
 const SECRET_PARAMETER_ENDINGS: &[&str] = &["password", "secret", "privatekey", "apikey", "passphrase", "cryptpass"];
 
 /// Whether `name` is the name of a parameter that holds a secret ([`SECRET_PARAMETER_ENDINGS`]).
@@ -898,7 +960,7 @@ fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Resu
         if !empty && secret_parameter_name(name) {
             return Err(Error::new(format!(
                 "{what}: the parameter {name} holds a secret, which is never stored in a queued or scheduled call \
-                 (plans/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
+                 (plans/archive/Sealed-Secrets.md §3.10); pass a reference to where the secret is kept instead"
             )));
         }
     }
@@ -908,6 +970,8 @@ fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Resu
 /// Store a call the pool queue had no room for, or did not run before it stopped, as a queued job with its caller.
 /// The pass will submit it.
 pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &QueuedCall) -> Result<(), Error> {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let what = format!("queued call of {}", call.service);
     crate::vault_hooks::refuse_leased(&what, &call.parameters).map_err(Error::from)?;
     refuse_secret_named(&what, &call.parameters)?;
@@ -955,6 +1019,22 @@ pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &Queu
 /// Returns an error when there is no such job, the pool is full (at once; at a commit, a full pool removes the run row
 /// and logs it), or a row cannot be written.
 pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<String, Error> {
+    start_now(job_name, extra, false)
+}
+
+/// [`run_job_now`], with the job's `ServiceJobRunLock` taken as a scheduled run takes it, so neither the schedule nor
+/// another locked run starts the job beside this one. The lock is claimed in the transaction that writes the run row,
+/// and the run releases it when it ends, as a scheduled run does. A lock that expired, whose lease lapsed, whose
+/// instance is gone, or that names a run that ended is taken over.
+///
+/// # Errors
+///
+/// As [`run_job_now`], and when another run holds the job's lock: nothing is started then.
+pub fn run_job_now_locked(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<String, Error> {
+    start_now(job_name, extra, true)
+}
+
+fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> Result<String, Error> {
     let factory = super::pool::capture_factory()?;
     let facade = factory
         .entity()
@@ -970,12 +1050,17 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
     crate::vault_hooks::refuse_leased(&format!("job {job_name}"), &parameters).map_err(Error::from)?;
     refuse_secret_named(&format!("job {job_name}"), &parameters)?;
     let history_on_error = error_history_only(&job);
-    let run_id = create_run(
-        &facade,
-        job_name,
-        crate::user::current_user_id().ok().flatten(),
-        &parameters,
-    )?;
+    let user_id = crate::user::current_user_id().ok().flatten();
+    // before a lock is claimed, so no failure past the claim leaves it held
+    let tx = facade.transactions_for(JOB_RUN)?;
+    let (run_id, claim, last_run_time) = if locked {
+        let taken = take_lock_now(&factory, &facade, &job, user_id, &parameters)?;
+        (taken.run_id, Some(taken.claim), taken.last_run_time)
+    } else {
+        (create_run(&facade, job_name, user_id, &parameters)?, None, Value::Null)
+    };
+    // the lock's run time from before this run, given back when the run does not start
+    let held = claim.as_ref().map(|_| last_run_time.clone());
     // Before the run is queued. An inline run can finish, and remove a success row, at the next drain. A submit
     // that fails deletes the row, so this count is one high on that path.
     if history_on_error {
@@ -992,7 +1077,7 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
         timeout: job_timeout(&job),
         script_limit: script_limit(&job),
         job_run_id: run_id.clone(),
-        last_run_time: Value::Null,
+        last_run_time,
         delete_when_done: false,
         user_name: crate::user::current_username().ok().flatten(),
         origin: super::pool::current_origin(),
@@ -1001,7 +1086,7 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
         error_history_only: history_on_error,
         retries: !field_text(&job, "cronExpression").is_empty(),
         rules: None,
-        claim: None,
+        claim,
         factory: Arc::clone(&factory),
     };
     // The inline executor runs it at the next drain point.
@@ -1010,10 +1095,9 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
         Err(run) => *run,
     };
     let Some(shared) = shared else {
-        delete_run(&facade, &run_id);
+        not_started(&facade, job_name, &run_id, held.as_ref());
         return Err(Error::new("service worker pool is not running"));
     };
-    let tx = facade.transactions_for(JOB_RUN)?;
     let run = if tx.in_transaction() {
         // queued at the commit of the transaction that holds the run row ([`run_job_now`]'s note)
         let pending = Arc::new(std::sync::Mutex::new(Some(run)));
@@ -1021,6 +1105,7 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
         let (hook_run_id, hook_job) = (run_id.clone(), job_name.to_string());
         let hook_factory = Arc::clone(&factory);
         let hook_shared = Arc::clone(&shared);
+        let hook_held = held.clone();
         let hooked = tx.on_commit(move || {
             let Some(run) = lock(&at_commit).take() else {
                 return;
@@ -1030,11 +1115,20 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
             }
             tracing::error!(job = %hook_job, run = %hook_run_id, "the service job did not start: the service worker queue is full");
             if let Some(facade) = hook_factory.entity() {
-                delete_run(&facade, &hook_run_id);
+                not_started(&facade, &hook_job, &hook_run_id, hook_held.as_ref());
             }
         });
         match hooked {
             Ok(()) => return Ok(run_id),
+            Err(err) if held.is_some() => {
+                // Its claim is not committed yet: a worker would find the lock not this run's and drop the run, and the
+                // lock would stay held. It is given back, with the run row, and the run refused.
+                drop(lock(&pending).take());
+                not_started(&facade, job_name, &run_id, held.as_ref());
+                return Err(Error::new(format!(
+                    "could not wait for the commit to start the locked service job {job_name}: {err}"
+                )));
+            }
             Err(err) => {
                 tracing::warn!(job = %job_name, error = %err, "could not wait for the commit to start a service job; it starts now");
                 lock(&pending)
@@ -1046,10 +1140,188 @@ pub fn run_job_now(job_name: &str, extra: &BTreeMap<String, Value>) -> Result<St
         run
     };
     if !shared.submit_job(run) {
-        delete_run(&facade, &run_id);
+        not_started(&facade, job_name, &run_id, held.as_ref());
         return Err(Error::new("service worker queue is full"));
     }
     Ok(run_id)
+}
+
+/// A locked run's claim, from [`take_lock_now`].
+struct Taken {
+    run_id: String,
+    claim: LocalClaim,
+    /// The lock's `lastRunTime` before the claim.
+    last_run_time: Value,
+}
+
+/// Write a run row of `job` and claim the job's lock for it, both in one transaction (the caller's when there is one).
+/// Refused when another run holds the lock.
+fn take_lock_now(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    job: &EntityValue,
+    user_id: Option<String>,
+    parameters: &BTreeMap<String, Value>,
+) -> Result<Taken, Error> {
+    let job_name = field_text(job, "jobName");
+    let plan = LockPlan::new(facade)?;
+    let clock = DbClock::default();
+    let now = jiff::Timestamp::now();
+    let now_stamp = timestamp_value(now.as_millisecond());
+    let held_by = |run_id: &str| {
+        Error::new(format!(
+            "The job {job_name} is running (run {run_id}): a run that takes its lock is not started beside it"
+        ))
+    };
+    let lock_row = facade.find(JOB_LOCK)?.eq("jobName", Value::string(&job_name)).one()?;
+    let mut last_run_time = lock_row
+        .as_ref()
+        .and_then(|row| row.get("lastRunTime").cloned())
+        .unwrap_or(Value::Null);
+    let mut reclaimed = None;
+    let expect = match &lock_row {
+        None => {
+            // A lock row first, on its own: the claim below is then an update, which in the caller's transaction waits
+            // for another claim of the row rather than failing on a duplicate key. A row another call inserted first
+            // is as good.
+            plan.insert_free(&job_name)?;
+            Expect::Free
+        }
+        Some(row) => {
+            let holder = field_text(row, "jobRunId");
+            if holder.is_empty() {
+                Expect::Free
+            } else if run_ended(facade, &holder)? {
+                // its release did not land: nobody's
+                Expect::Run(holder)
+            } else {
+                match takeover(factory, facade, &clock, job, row, &holder, now) {
+                    Some(Takeover::Expired) => Expect::Run(holder),
+                    Some(Takeover::Reclaim) => {
+                        reclaimed = Some(holder.clone());
+                        Expect::Run(holder)
+                    }
+                    None => return Err(held_by(&holder)),
+                }
+            }
+        }
+    };
+    let tx = facade.transactions_for(JOB_RUN)?;
+    let claimed = tx.run(TransactionAttribute::UseOrBegin, None, || {
+        let run_id = create_run(facade, &job_name, user_id.clone(), parameters)?;
+        // Counted as this process's before the claim, so a pass never takes it for one an earlier process left.
+        let claim = LocalClaim::new(factory, &run_id);
+        let lease = super::job_lease::stamp(
+            clock
+                .now(facade)
+                .saturating_add(super::job_lease::lease_millis(factory)),
+        );
+        match claim_or_free(
+            &plan,
+            facade,
+            &job_name,
+            &run_id,
+            &now_stamp,
+            &lease,
+            &expect,
+            &own_instance(factory),
+            &mut last_run_time,
+        )? {
+            NowClaim::Held => {
+                delete_run(facade, &run_id);
+                Ok(None)
+            }
+            how => Ok(Some((run_id, claim, how))),
+        }
+    })?;
+    let Some((run_id, claim, how)) = claimed else {
+        let holder = facade
+            .find(JOB_LOCK)?
+            .eq("jobName", Value::string(&job_name))
+            .one()?
+            .map(|row| field_text(&row, "jobRunId"))
+            .filter(|holder| !holder.is_empty());
+        return Err(match holder {
+            Some(holder) => held_by(&holder),
+            None => Error::new(format!(
+                "Another run of the job {job_name} took its lock first: a run that takes its lock is not started beside it"
+            )),
+        });
+    };
+    super::job_lease::start_keeper(factory);
+    // a holder that let the lock go itself ended as it does; only one taken over is ended here
+    if let (Some(old), NowClaim::AsRead) = (&reclaimed, how) {
+        end_taken_over(facade, old, &now_stamp);
+    }
+    Ok(Taken {
+        run_id,
+        claim,
+        last_run_time,
+    })
+}
+
+/// How [`claim_or_free`] went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NowClaim {
+    /// Taken as the lock was read.
+    AsRead,
+    /// The holder read let the lock go before the claim (its run ended): taken as a free lock.
+    Freed,
+    /// Another run holds it.
+    Held,
+}
+
+/// [`LockPlan::claim_in_transaction`] for a run started now. A claim over a holder (`expect` [`Expect::Run`]) that
+/// updates nothing is tried once more as a free lock: the holder may have ended and released it since it was read.
+/// Then `last_run_time` becomes the run time that holder's release set, read before the claim replaces it, so a run
+/// that does not start gives that one back rather than the older one read first.
+#[allow(clippy::too_many_arguments)]
+fn claim_or_free(
+    plan: &LockPlan,
+    facade: &EntityFacade,
+    job: &str,
+    run_id: &str,
+    now: &Value,
+    lease: &Value,
+    expect: &Expect,
+    instance: &str,
+    last_run_time: &mut Value,
+) -> Result<NowClaim, Error> {
+    if plan.claim_in_transaction(job, run_id, now, lease, expect, instance)? {
+        return Ok(NowClaim::AsRead);
+    }
+    if !matches!(expect, Expect::Run(_)) {
+        return Ok(NowClaim::Held);
+    }
+    let released = facade
+        .find(JOB_LOCK)?
+        .eq("jobName", Value::string(job))
+        .one()?
+        .and_then(|row| row.get("lastRunTime").cloned())
+        .unwrap_or(Value::Null);
+    if plan.claim_in_transaction(job, run_id, now, lease, &Expect::Free, instance)? {
+        *last_run_time = released;
+        return Ok(NowClaim::Freed);
+    }
+    Ok(NowClaim::Held)
+}
+
+/// Whether the run `run_id` has ended or its row is gone.
+fn run_ended(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
+    let run = facade.find(JOB_RUN)?.eq("jobRunId", Value::string(run_id)).one()?;
+    Ok(run.is_none_or(|run| run.get("endTime").is_some_and(|end| !end.is_null())))
+}
+
+/// A run that was not handed to a worker: its lock, when it took one (`held`, the run time from before), goes back and
+/// its row is removed.
+fn not_started(facade: &EntityFacade, job_name: &str, run_id: &str, held: Option<&Value>) {
+    if let Some(last_run) = held {
+        let released = LockPlan::new(facade).and_then(|plan| plan.release_in_transaction(job_name, run_id, last_run));
+        if let Err(err) = released {
+            tracing::warn!(job = %job_name, run = %run_id, error = %err, "could not clear the job lock");
+        }
+    }
+    delete_run(facade, run_id);
 }
 
 /// Send the ServiceJobError notification. A failure is logged and does not change the job row.
@@ -1167,6 +1439,9 @@ pub(crate) fn run_job(job: JobRun) {
     // earlier of the two.
     let _deadline = crate::script::DeadlineGuard::new(job.script_limit);
     let _job_run = JobRunScope::enter(&job.job_run_id, &job.job_name);
+    // the run's own heap peak, whatever the worker thread ran before
+    let heap_peak = crate::script::HeapPeak::begin();
+    let started = std::time::Instant::now();
     let called = match &job.rules {
         _ if refused_user.is_some() => Err(Error::new(refused_user.clone().unwrap_or_default())),
         Some(rules) => {
@@ -1182,11 +1457,13 @@ pub(crate) fn run_job(job: JobRun) {
         }
         None => super::call::sync_with(&job.service_name, &parameters, &options),
     };
+    let heap_peak = heap_peak.finish();
+    let elapsed = started.elapsed();
     let results = match called {
         Ok(results) => results,
         Err(err) => {
             tracing::error!(job = %job.job_name, error = %err, "error in service job call");
-            context.message().add_error(err.to_string());
+            context.message().add_caught(&err);
             BTreeMap::new()
         }
     };
@@ -1209,7 +1486,9 @@ pub(crate) fn run_job(job: JobRun) {
         messages,
         errors,
     });
-    count_job_run(&telemetry, if has_error { "error" } else { "success" });
+    let outcome = if has_error { "error" } else { "success" };
+    count_job_run(&telemetry, outcome);
+    record_heap_peak(&telemetry, &mut span, &job, outcome, elapsed, heap_peak);
     // The job's first error, so its error group is the failure's, not one group for every failed job.
     if let Some(error) = first_error {
         span.set_error(&error);
@@ -1222,6 +1501,84 @@ fn count_job_run(telemetry: &crate::telemetry::Telemetry, outcome: &str) {
     let mut attributes = crate::entity::document::Document::default();
     attributes.insert("outcome".into(), Value::string(outcome));
     telemetry.add_counter("moqui.job.runs", 1, attributes);
+}
+
+/// The setting naming a file that gets a JSON line per job run with its script heap peak ([`record_heap_peak`]).
+const SCRIPT_STATS_FILE: &str = "MOQUI_SCRIPT_STATS_FILE";
+
+/// A job run's script heap peak (`peak`, the reserved bytes of the thread's script runtime from the call's start to its
+/// end; None when no script ran): `moqui.script.heap_peak_bytes` on its span, `moqui.script.heap_peak` by job name
+/// (a queued call as its prefix, so each call is not a series), and a JSON line in `MOQUI_SCRIPT_STATS_FILE` when set.
+fn record_heap_peak(
+    telemetry: &crate::telemetry::Telemetry,
+    span: &mut crate::telemetry::Span,
+    job: &JobRun,
+    outcome: &str,
+    elapsed: std::time::Duration,
+    peak: Option<usize>,
+) {
+    let bytes = peak.map(|bytes| u64::try_from(bytes).unwrap_or(u64::MAX));
+    if let Some(bytes) = bytes {
+        span.set_attribute(
+            "moqui.script.heap_peak_bytes",
+            Value::I64(i64::try_from(bytes).unwrap_or(i64::MAX)),
+        );
+        let mut attributes = crate::entity::document::Document::default();
+        attributes.insert(
+            "moqui.job.name".into(),
+            Value::string(heap_peak_job_label(&job.job_name)),
+        );
+        telemetry.record_bytes("moqui.script.heap_peak", bytes, attributes);
+    }
+    let path = moqui_lib::env::get_prop_or_env(SCRIPT_STATS_FILE);
+    if !path.is_empty() {
+        let line = heap_peak_line(&job.job_name, &job.job_run_id, outcome, elapsed, bytes);
+        append_stats_line(std::path::Path::new(&path), &line);
+    }
+}
+
+/// The `moqui.job.name` of a job's heap peak: its name, or [`QUEUE_PREFIX`] alone for a queued call.
+fn heap_peak_job_label(job_name: &str) -> &str {
+    if job_name.starts_with(QUEUE_PREFIX) {
+        QUEUE_PREFIX.trim_end_matches('_')
+    } else {
+        job_name
+    }
+}
+
+/// A job run's line in `MOQUI_SCRIPT_STATS_FILE`: `{"job","runId","outcome","ms","heapPeak"}`, the peak null when no
+/// script ran.
+fn heap_peak_line(
+    job_name: &str,
+    run_id: &str,
+    outcome: &str,
+    elapsed: std::time::Duration,
+    heap_peak: Option<u64>,
+) -> String {
+    serde_json::json!({
+        "job": job_name,
+        "runId": run_id,
+        "outcome": outcome,
+        "ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        "heapPeak": heap_peak,
+    })
+    .to_string()
+}
+
+/// Append `line` and a newline to `path` in one write, so the lines of runs on other workers do not mix; a failure is
+/// logged and the run goes on.
+fn append_stats_line(path: &std::path::Path, line: &str) {
+    use std::io::Write as _;
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = moqui_lib::sync::lock(&WRITE);
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    if let Err(err) = written {
+        tracing::warn!(file = %path.display(), error = %err, "could not append a job run's script stats");
+    }
 }
 
 /// What a job run produced, for [`finish_run`].
@@ -1304,19 +1661,13 @@ fn finish_run(facade: &EntityFacade, job: &JobRun, outcome: &RunOutcome) {
     // F2). Each is history or cleanup on its own: when the batch fails they are done one at a time, each failure logged.
     if let Err(err) = finish_records(facade, job, forget_run, &end_fields) {
         tracing::debug!(job = %job.job_name, run = %job.job_run_id, error = %err, "job run end batch failed; writing each");
-        if forget_run {
+        if job.delete_when_done {
+            delete_queued(facade, &job.job_name);
+        } else if forget_run {
             delete_run(facade, &job.job_run_id);
         } else {
             record(facade, &job.job_run_id, &end_fields);
         }
-        if job.delete_when_done {
-            delete_queued(facade, &job.job_name);
-        }
-    }
-    // A lock given to this run between the release and the end above (`hold#BackupLock` for a run started by hand, which
-    // takes the lock while the run has no end) would name an ended run until it expires: it is released again.
-    if !job.delete_when_done && holds_lock(facade, job) {
-        release_lock(facade, job, &restored);
     }
     if outcome.has_error {
         tracing::warn!(job = %job.job_name, run = %job.job_run_id, errors = %outcome.errors, "service job ended with errors");
@@ -1455,19 +1806,22 @@ fn finish_records(
     forget_run: bool,
     end_fields: &[(&str, Value)],
 ) -> Result<(), Error> {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let tx = facade.transactions_for(JOB_RUN)?;
     tx.run(TransactionAttribute::ForceCache, None, || {
-        let mut run = facade.make_value(JOB_RUN)?;
-        run.set("jobRunId", Value::string(&job.job_run_id));
-        if forget_run {
-            run.delete(facade)?;
-        } else {
-            for (name, value) in end_fields {
-                run.set(*name, value.clone());
-            }
-            run.update(facade)?;
-        }
         if job.delete_when_done {
+            // The lock row refers to this run and to the job: it goes first, or the foreign keys refuse the deletes.
+            facade
+                .find(JOB_LOCK)?
+                .eq("jobName", Value::string(&job.job_name))
+                .delete_all()?;
+            // A queued call is one call: its runs go with it, this one too (as `delete_queued`). A run row left behind
+            // refers to the job and, where the foreign key holds, keeps it from being removed.
+            facade
+                .find(JOB_RUN)?
+                .eq("jobName", Value::string(&job.job_name))
+                .delete_all()?;
             facade
                 .find(JOB_PARAMETER)?
                 .eq("jobName", Value::string(&job.job_name))
@@ -1475,6 +1829,17 @@ fn finish_records(
             let mut queued = facade.make_value(SERVICE_JOB)?;
             queued.set("jobName", Value::string(&job.job_name));
             queued.delete(facade)?;
+        } else {
+            let mut run = facade.make_value(JOB_RUN)?;
+            run.set("jobRunId", Value::string(&job.job_run_id));
+            if forget_run {
+                run.delete(facade)?;
+            } else {
+                for (name, value) in end_fields {
+                    run.set(*name, value.clone());
+                }
+                run.update(facade)?;
+            }
         }
         Ok(())
     })?;
@@ -1484,6 +1849,8 @@ fn finish_records(
 /// Pause a queued job whose stored call does not read, as a job past its repeat count is paused: kept to look at, and
 /// not submitted again.
 fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outcome = (|| -> Result<(), Error> {
         let mut paused = facade.make_value(SERVICE_JOB)?;
         paused.set("jobName", Value::string(job_name));
@@ -1497,7 +1864,9 @@ fn pause_unreadable(facade: &EntityFacade, job_name: &str) {
     }
 }
 
-fn delete_queued(facade: &EntityFacade, job_name: &str) {
+pub(crate) fn delete_queued(facade: &EntityFacade, job_name: &str) {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outcome = (|| -> Result<(), Error> {
         let tx = facade.transactions_for(SERVICE_JOB)?;
         tx.run(TransactionAttribute::UseOrBegin, None, || {
@@ -1506,6 +1875,19 @@ fn delete_queued(facade: &EntityFacade, job_name: &str) {
                 .eq("jobName", Value::string(job_name))
                 .list()?;
             for row in params.values() {
+                row.delete(facade)?;
+            }
+            // The lock row refers to a run and to the job: with it neither can be removed (the foreign keys refuse
+            // the delete), so the call ran again on every pass. It goes first.
+            facade
+                .find(JOB_LOCK)?
+                .eq("jobName", Value::string(job_name))
+                .delete_all()?;
+            // A run row kept from an earlier run (its error history) refers to the job: with it the job cannot be
+            // removed, so the call ran again on every pass and held a slot ahead of every call queued after it. A
+            // queued call is one call: its runs go with it.
+            let runs = facade.find(JOB_RUN)?.eq("jobName", Value::string(job_name)).list()?;
+            for row in runs.values() {
                 row.delete(facade)?;
             }
             if let Some(job) = facade.find(SERVICE_JOB)?.eq("jobName", Value::string(job_name)).one()? {
@@ -1608,12 +1990,33 @@ fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Opt
     let agent_id = take(QUEUED_AGENT_ID);
     let run_id = take(QUEUED_RUN_ID);
     let origin = agent_id.map(|agent_id| crate::context::AgentOrigin {
+        mesh_session: None,
         agent_id,
         run_id,
         withheld: None,
         floor_scope: None,
     });
     (user_name, origin)
+}
+
+/// `origin` with the mark of a command over a mesh it was stored under, kept so the stored work runs marked.
+fn with_mesh(origin: Option<crate::context::AgentOrigin>, mesh: Option<String>) -> Option<crate::context::AgentOrigin> {
+    let Some(mesh) = mesh.filter(|mesh| !mesh.is_empty()) else {
+        return origin;
+    };
+    Some(match origin {
+        Some(origin) => crate::context::AgentOrigin {
+            mesh_session: Some(mesh),
+            ..origin
+        },
+        None => crate::context::AgentOrigin {
+            agent_id: String::new(),
+            run_id: None,
+            withheld: None,
+            floor_scope: None,
+            mesh_session: Some(mesh),
+        },
+    })
 }
 
 /// True only when `errorHistoryOnly` is Y. Empty or N keeps every run.
@@ -1727,6 +2130,8 @@ struct LockPlan {
     count_step_sql: String,
     /// `INSERT (jobName, runCount)`.
     count_insert_sql: String,
+    /// `INSERT (jobName)`: a lock nobody holds.
+    free_insert_sql: String,
 }
 
 impl LockPlan {
@@ -1753,6 +2158,7 @@ impl LockPlan {
                     count_seed_sql: update(entity, dialect, &["runCount"], Some(&seed))?.sql,
                     count_step_sql: update(entity, dialect, &["runCount"], Some(&step))?.sql,
                     count_insert_sql: insert(entity, dialect, &["jobName", "runCount"])?,
+                    free_insert_sql: insert(entity, dialect, &["jobName"])?,
                 })
             })
             .map_err(Error::from)
@@ -1793,6 +2199,64 @@ impl LockPlan {
                 Ok(conn.execute(&self.claim_run_sql, &params)? > 0)
             }
         })
+    }
+
+    /// [`Self::claim`] of a lock row that exists (`expect` is [`Expect::Free`] or [`Expect::Run`]), in the transaction
+    /// in place when there is one: a rollback of it gives the lock back. True when this call took it.
+    fn claim_in_transaction(
+        &self,
+        job: &str,
+        run_id: &str,
+        now: &Value,
+        lease: &Value,
+        expect: &Expect,
+        instance: &str,
+    ) -> Result<bool, Error> {
+        let (sql, mut params) = match expect {
+            Expect::Absent => return Err(Error::new(format!("the job {job} has no lock row to claim"))),
+            Expect::Free => (&self.claim_free_sql, Vec::new()),
+            Expect::Run(old) => (&self.claim_run_sql, vec![Value::string(old)]),
+        };
+        let set = [
+            Value::string(run_id),
+            now.clone(),
+            Value::string(instance),
+            lease.clone(),
+            Value::string(job),
+        ];
+        params.splice(0..0, set);
+        let updated = self
+            .tx
+            .with_connection(|conn| conn.execute(sql, &params))
+            .map_err(Error::from)?;
+        Ok(updated > 0)
+    }
+
+    /// Insert a lock row nobody holds, when there is none. A row another call inserted first is left as it is.
+    fn insert_free(&self, job: &str) -> Result<(), Error> {
+        reserve(&self.tx, |conn| {
+            if let Err(err) = conn.execute(&self.free_insert_sql, &[Value::string(job)]) {
+                tracing::debug!(job, error = %err, "could not insert a free job lock; another call did");
+            }
+            Ok(())
+        })
+    }
+
+    /// [`Self::release`] in the transaction in place when there is one, where this run's claim may not be committed
+    /// yet.
+    fn release_in_transaction(&self, job: &str, run_id: &str, last_run: &Value) -> Result<(), Error> {
+        let params = [
+            Value::Null,
+            last_run.clone(),
+            Value::Null,
+            Value::Null,
+            Value::string(job),
+            Value::string(run_id),
+        ];
+        self.tx
+            .with_connection(|conn| conn.execute(&self.release_sql, &params))
+            .map_err(Error::from)?;
+        Ok(())
     }
 
     /// Clear `run_id`'s hold and its lease and set the run time. Does nothing if another run holds the lock now.

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Edge Clients › Ports (plans/Edge-Node2.md §4.1 "SSH", §4.10 Ports): the TCP ports whose connections go down one
+<!-- Edge Clients › Ports (plans/archive/Edge-Node2.md §4.1 "SSH", §4.10 Ports): the TCP ports whose connections go down one
     pairing's link each, as a byte tunnel to its SSH server (ssh) or its XMPP server (xmpp with STARTTLS, xmpps with
     direct TLS), and on a front node to its SMTP listener (smtp, with a PROXY header naming the client, §4.7), from the moqui.edge.EdgePort rows (org.moqui.edge.EdgeServices.get#EdgePorts, add#EdgePort,
     remove#EdgePort). This node listens on a port within seconds of adding it and stops when it is removed; the list

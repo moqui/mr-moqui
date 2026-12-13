@@ -1,8 +1,8 @@
 // The access and grant review as one list for the screen, its print and its CSV (System › Access › AccessReview;
 // plans/archive/Admin-Screens-Down.md, first IronStone Admin's): view(found) makes the rows of
 // org.moqui.admin.AccessServices.get#GrantReview's answer, for each group reviewed its permission grants, its app gates
-// with their row rules and its members, and a row for each group with what the review leaves out of it (sealed grants,
-// counted). Every member is named, unless the caller names only some: memberIds is the users an app that scopes members
+// with their row rules and its members (a sealed grant listed and marked Sealed in its kind), and a row for each group
+// with its notes (privileged, its sealed grants counted, the members not named). Every member is named, unless the caller names only some: memberIds is the users an app that scopes members
 // may name (those of the organizations a user administers), the others counted per group (outsideCount) and never named,
 // with outsideNote what a group's note says of them after their count.
 const dateText = value => (value == null || Number(value) <= 0 ? "" : ec.l10n.format(Number(value), "yyyy-MM-dd HH:mm"))

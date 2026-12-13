@@ -77,7 +77,7 @@ type CoreError = moqui_core::context::Error;
 
 struct Material {
     cert: Vec<u8>,
-    /// The private key's DER, cleared when the material is dropped (plans/Sealed-Secrets.md §3.1, Secret handles).
+    /// The private key's DER, cleared when the material is dropped (plans/archive/Sealed-Secrets.md §3.1, Secret handles).
     key: zeroize::Zeroizing<Vec<u8>>,
     digest: [u8; 32],
 }

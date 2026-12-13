@@ -17,12 +17,19 @@
 //!
 //! The app manifest names the page bridge's commands (src/bridge.rs). With it every app command is checked against
 //! the ACL, also from the app's own pages, and gets an `allow-<command>` permission (`_` as `-`); only the capability
-//! the bridge adds at run time grants them. `restart_node` is the splash page's: `capabilities/splash.json` grants it
-//! to the app's own pages, never to the node's origin. The `client_` and `socket_` commands are the client's
+//! the bridge adds at run time grants them. `restart_node` and the `node_unlock_` commands (the node's seal prompt,
+//! src/node/unlock.rs) are the splash page's: `capabilities/splash.json` grants them to the app's own pages, never to
+//! the node's origin. The `client_` and `socket_` commands are the client's
 //! (src/client/): its capabilities grant the shell's origin both and an app window's origin the sockets only. The
 //! `outbox_`, `draft_` and `file_save` commands are the client's outbox and drafts, granted to both, each for the
 //! calling window's account. The `vault_` commands are the vault module the app runs natively for the app windows' pages
-//! (plans/archive/Vault-Instances.md V5), granted to the app windows only.
+//! (plans/archive/Vault-Instances.md V5), granted to the app windows only. The `viewer_` commands are the quick viewer's
+//! (src/tools/viewer.rs, plans/archive/Autofill-Tools.md §3.7), granted to its own webview alone. `call_state` and
+//! `call_status` are the main window's page's report of its call (src/tools/call.rs), granted with the bridge's; the
+//! `call_mini_` commands are the call's mini window's, granted to its own webview alone. The `browser_` commands are
+//! the web tabs' chrome's (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1), granted to its own webview alone.
+//! The `speech_` commands are speech on the device (moqui-client-tauri's speech, plans/archive/Machine-Learning.md
+//! §2.10), granted to the client's shell alone, as the `packages_` commands are.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -44,6 +51,9 @@ fn main() {
         "capture_ink",
         "capture_overlay_close",
         "restart_node",
+        "node_unlock_shown",
+        "node_unlock_answer",
+        "node_unlock_save",
         "client_state",
         "client_sign_in",
         "client_send_code",
@@ -66,6 +76,9 @@ fn main() {
         "outbox_retry",
         "outbox_discard",
         "outbox_unsent",
+        "outbox_mesh",
+        "client_mesh",
+        "client_lan",
         "draft_get",
         "draft_list",
         "draft_put",
@@ -79,6 +92,67 @@ fn main() {
         "packages_delete",
         "packages_status",
         "packages_addresses",
+        "speech_transcribe",
+        "speech_speak",
+        "speech_speak_stream",
+        "speech_speak_stop",
+        "speech_models",
+        "viewer_state",
+        "viewer_sign_in",
+        "viewer_unlock",
+        "viewer_unlock_vault",
+        "viewer_restore",
+        "viewer_list",
+        "viewer_copy",
+        "viewer_reveal",
+        "viewer_code",
+        "viewer_open_vault",
+        "viewer_lock",
+        "viewer_close",
+        "call_state",
+        "call_status",
+        "call_mini_state",
+        "call_mini_act",
+        "browser_state",
+        "browser_open",
+        "browser_close",
+        "browser_select",
+        "browser_navigate",
+        "browser_go",
+        "browser_panel",
+        "browser_expand",
+        "browser_bookmark",
+        "browser_bookmarks",
+        "browser_history",
+        "browser_clear_history",
+        "browser_settings",
+        "browser_call",
+        "browser_fill_scan",
+        "browser_fill",
+        "browser_fill_code",
+        "browser_fill_text_code",
+        "browser_find",
+        "browser_find_stop",
+        "browser_permission",
+        "browser_permissions",
+        "browser_permission_forget",
+        "browser_auth_matches",
+        "browser_auth_fill",
+        "browser_auth_answer",
+        "browser_keep_places",
+        "browser_keep_file",
+        "browser_share",
+        "browser_assist",
+        "browser_passkey",
+        "browser_fill_add_site",
+        "browser_fill_unlock",
+        "browser_fill_profile",
+        "browser_fill_save",
+        "browser_fill_generate",
+        "browser_fill_contacts",
+        "browser_fill_contact",
+        "browser_keep",
+        "browser_quick_create",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build steps failed");
@@ -121,6 +195,10 @@ fn place_cef_runtime() {
         if BUILD_ONLY_FILES.iter().any(|build_only| name == *build_only) {
             continue;
         }
+        if name == SANDBOX_HELPER {
+            remove_unusable_helper(&profile_dir.join(&name));
+            continue;
+        }
         let from = cef_dir.join(&name);
         println!("cargo::rerun-if-changed={}", from.display());
         copy_if_changed(&from, &profile_dir.join(&name));
@@ -160,6 +238,32 @@ fn layout_build_dir(out_dir: &Path) -> Option<&Path> {
 /// The loose files of a CEF distribution, among those cef-dll-sys copies, that only build its C++ wrapper (and record
 /// the archive): not copied beside the executable.
 const BUILD_ONLY_FILES: [&str; 2] = ["CMakeLists.txt", "archive.json"];
+
+/// Chromium's setuid sandbox helper, not copied beside the executable. Chromium takes the one beside it first, and uses
+/// it only where it has no user namespaces (AppArmor restricts them on Ubuntu 23.10 and later): there a copy a build
+/// made, the developer's own and not setuid root, makes it abort at start ("The SUID sandbox helper binary was found,
+/// but is not configured correctly") before it would read `CHROME_DEVEL_SANDBOX`. With none beside the executable a dev
+/// run takes `CHROME_DEVEL_SANDBOX`, which `./moq desktop dev` points at an installed browser's helper
+/// (scripts/moq/desktop.sh, desktop_dev_sandbox). The .deb and the .rpm install the distribution's own copy setuid
+/// root; an AppImage cannot use one.
+const SANDBOX_HELPER: &str = "chrome-sandbox";
+
+/// Removes a sandbox helper beside the executable that Chromium would refuse (an earlier build's copy), and keeps one
+/// a developer made setuid root.
+fn remove_unusable_helper(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let usable = meta.uid() == 0 && meta.mode() & 0o4000 != 0 && meta.mode() & 0o001 != 0;
+            if !usable {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
 
 /// The names of the files directly in a directory, none when it cannot be read.
 fn file_names(dir: &Path) -> Vec<OsString> {

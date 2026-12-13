@@ -28,8 +28,12 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `db.query.text`. Statements outside any trace (scheduler polls, data loads) get no span.
 - **Job spans.** A root span per ServiceJobRun; the run keeps its trace id, so the job run screen links to the trace.
 - **Metrics.** `http.server.request.duration`, `moqui.artifact.duration` (by type, name and action),
-  `db.client.operation.duration`, `moqui.job.runs` (by outcome) and process gauges, written once a minute as one
-  document per active series, then rolled up to hours and days.
+  `db.client.operation.duration`, `moqui.job.runs` (by outcome), `moqui.script.heap_peak` (bytes, a histogram from 1
+  MiB to 1 GiB by `moqui.job.name`, a queued call as `ASYNC_QUEUE`: the script heap each ServiceJob run reached, against
+  the cap of [Engine limits](../dev/JS-Service-Scripts.md#engine-limits)) and process gauges, written once a minute as
+  one document per active series, then rolled up to hours and days. An alert rule on the `max` of
+  `moqui.script.heap_peak` near the cap (64 MiB unless `resource-facade@script-heap-cap-mib` sets another) finds a job before it fails
+  with `out of memory`.
 - **Resource gauges.** Each minute, from the resource readings ([Run-Deploy](../Run-Deploy.md#resource-watch)):
   `system.cpu.load_average.1m` and `.5m`, `moqui.system.cpu.load.utilization` (the 5-minute load over the processors),
   `process.cpu.utilization`, `process.memory.usage`, `moqui.process.memory.utilization` (of the memory limit in
@@ -38,6 +42,24 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `system.filesystem.mountpoint`), `moqui.service.pool.active` and `.queued`, and `moqui.request.pool.busy` beside
   `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
+- **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), a series for each radio a node holds
+  (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as one
+  series `(other)`, summed, or their lowest or highest as the gauge reads): `moqui.mesh.radio.connected` (1, or 0 when
+  down), `moqui.mesh.radio.battery_volts` (while connected), `moqui.mesh.radio.last_frame_seconds`,
+  `moqui.mesh.radio.airtime_used_ratio` (the share of its airtime budget spent in its window, from 0 to 1),
+  `moqui.mesh.radio.queue_depth` and `moqui.mesh.radio.queue_oldest_seconds` (the deliveries waiting on it and the
+  oldest of them, as the last minute's refresh found them), `moqui.mesh.radio.unacknowledged` (direct sends waiting for
+  their acknowledgement, at most 8) and `moqui.mesh.radio.heard` (the radios it heard in the last hour, from its
+  contacts read every 10 minutes; which ones are on the Mesh radios section). Each radio's own figures are also its
+  readiness check in System › Operations › Health (provider `chat.meshRadios`, group Transport, for
+  `ADMIN_CONNECTION_VIEW`: `MeshRadioServices check#RadioReadiness`, read from the radios' rows, so a node that stopped
+  shows too) and the Mesh radios section of System › Chat Bridges. A radio's check fails `RADIO_DOWN` once it has not
+  been connected for 2 minutes (unplugged, not answering, no node holding it; counted from when it first lost its link,
+  `downSinceDate`, so a radio that keeps dropping is not connecting again each time) and `RADIO_SILENT` when its row has
+  not moved for 3 (its node may have stopped); it warns `RADIO_CONNECTING` in the first 2 minutes, `LOW_BATTERY` under
+  3.4 V, `QUEUE_FULL` at its queue cap, `QUEUE_BEHIND` with a delivery waiting an hour and `AIRTIME_SHORT` when its
+  budget held a message back in the last 10 minutes, `RADIO_UNSTABLE` connected but losing its link again and again for
+  5; it is ready again once its node writes it connected and, after a drop, it has stayed so for 2 minutes.
 - **Business operations.** A service call that owns its transaction (the outermost, or a `force-new` one) is an
   operation, named by the service, by its `operation` attribute, or by a `telemetry/operations` rule. Each run counts
   as `moqui.operation.runs`, and its time as `moqui.operation.duration`, by `moqui.operation.name` and `outcome`, taken
@@ -127,9 +149,12 @@ with an `artifact` override and the receiver limits written out:
   telemetry mapping is refused, so history is never dropped.
 - **Capacity:** `queue-records` (8192), `queue-bytes` (33554432), `tail-traces` (1024) and `tail-trace-spans` (512)
   on `<telemetry>`. A sixteenth of the queue is kept for request and job roots. `tail-trace-spans` is the spans one
-  trace holds while its root decides, on the thread under an open root and in the export's buffer; past it a span is
-  dropped and counted, and in both a failed or slow span takes the place of the latest ordinary one, so a long trace
-  that ends in a failure keeps it. A kept root records the spans of its trace dropped there, and the children the
+  trace holds while its root decides, on the thread under an open root and in the export's buffer. Spans end children
+  first, so a full buffer holds leaves when a long run's parents (its service frame, its transactions) end. Full, a
+  span that is the parent of a held span, or one that failed or was slow, takes the place of a held leaf (a span no
+  held span names as its parent), ordinary leaves before failed or slow ones, oldest first; any other span is dropped
+  and counted. So a long trace keeps its frames' parents, with no orphan spans, and one that ends in a failure keeps
+  it. A kept root records the spans of its trace dropped there, and the children the
   full export queue refused with it, as `moqui.trace.dropped_spans`, and Trace Detail then shows "At least N spans of
   this trace were dropped when it was recorded". The count is a lower bound: a span of a new trace past
   `tail-traces`, a buffer expired after 120 seconds, a span that ended after its root was decided and a span the queue
@@ -168,8 +193,15 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
   can be revoked. They cannot sign in.
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
-  Redaction runs before indexing, with one rule for sensitive names (`context/identity.rs`) for parameters, URL
-  queries and attributes.
+  Optional per-key adaptive load shedding (`shed-mode="off|shadow|enforce"`, `shed-cpu-trip`, `shed-cpu-release`,
+  `shed-queue-trip`, `shed-queue-release`, `shed-step-seconds`, `shed-retry-after`) protects CPU and the telemetry
+  queue by turning away surging keys with 503 (`UNAVAILABLE` on gRPC), `Retry-After`, and `X-Moqui-Overload: load-shed`
+  before reading bodies or holding concurrency permits (`plans/proposals/Load-Shedding.md`). Receiver refusal and shed
+  counters (`receiver_shed`, `receiver_shed_shadow`, `receiver_shed_bytes`, `receiver_shed_active_actors`,
+  `receiver_refused_busy`, `receiver_refused_rate`, `receiver_refused_queue_full`) appear on `/metrics`.
+  A server with no store for telemetry (search is not installed, or did not start) answers 503 with the reason, and
+  logs a warning once, rather than taking records it would never write. Redaction runs before indexing, with one rule
+  for sensitive names (`context/identity.rs`) for parameters, URL queries and attributes.
 - Cumulative metrics (Prometheus style) become deltas through a bounded cache of the last point per series; a lower
   value or a new start time is a reset. Exponential histograms become deltas the same way, and are merged (scaled down
   to common buckets) for the hour and day rollups.
@@ -192,7 +224,17 @@ After them come the metrics received over OTLP and from scrape targets: sums and
 (a monotonic sum is a `_total` counter), gauges at their last value, each labelled by its attributes and
 `service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept; a series past that, or a
 family named like one of this server's own (so scraping this server's own `/metrics` adds nothing), is left out and
-counted in `moqui_telemetry_received_series_dropped_total`. Exponential histograms are not on it. It has the same
+counted in `moqui_telemetry_received_series_dropped_total`. A received exponential histogram is merged at scale 0 and
+written as a classic histogram, since the text format has no native ones: an `le` at the top of each populated bucket,
+a power of two (`2^(i+1)` for positive bucket `i`, `-2^i` for negative bucket `i`, the zero threshold, `0`, for the
+zeros), so the set only grows while the producer's scale is 0 or finer; past 160 populated buckets the series is
+downscaled until it has at most 160 bounds. Each count is cumulative and counts only buckets wholly at or below its
+bound, so the negative buckets and the zero count are in every bound above them and no bound counts a larger value; an
+observation of exactly `-2^i`, which shares its bucket with values above it, is counted from the next bound up. A bound
+below 1e-4 or from 1e21 is written with an exponent (`5e-324`, `1e+300`). `+Inf` equals `_count`. `_sum` is written
+while every point of the series carried a sum (OTLP's sum is optional): once one did not, the total is unknown and
+`_sum` is left out rather than written short. A point that does not parse, overflows, or changes a series between
+classic and exponential is counted in the same dropped total. It has the same
 address gate as `/health`, and a public site never takes either path.
 
 **Pull.** Monitor › Checks holds two kinds of pulled telemetry, run by ServiceJobs each minute; each target or check
@@ -284,6 +326,7 @@ the shipped one.
 | Browser | Page loads and p75 largest contentful paint over time; slowest pages with p75 load, LCP, INP and CLS; in-app navigations; the browser's requests (p95 by path); JavaScript errors by page and type |
 | Releases | With `MONITOR_INCIDENT`: each service's versions from its release markers, newest first, with the instances reporting each now, its open regressions and a link to Compare with the version before; ReleaseDetail lists the regressions (baseline and candidate values, change, confidence, severity, data quality, where) and the error groups first seen since the release |
 | Incidents | With `MONITOR_INCIDENT`: open incidents (or all, or of a status or service), New incident; IncidentDetail shows severity, status, onset and the cause's status, the ranked causes with what supports and contradicts each (Confirm, Reject), one timeline (releases and changes, regressions, new errors, failing traces, missing telemetry, alerts, decisions, actions, verifications and notes, with links to traces and error groups), the recovery panel (the next safe action, its blast radius, why automation stopped, Approve and Refuse; actions with Mark done, Mark failed, Cancel and Revert) and the regressions |
+| Media | The media helpers ([Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), from `MediaServices.get#MediaStatus`: whether one answers (or why not: not installed, one without the `media` subcommand, `media@enabled` off, a build without media), the helper's and FFmpeg's versions, its decoders, encoders, presets and hardware video, the workers ready, the jobs running and waiting, done and failed, the last failures (when, why, the rule broken; never a path), the helper's log tail, and the `media` settings. Read only; the readiness check `media.helper` links here |
 | Recovery | The emergency stop, the recovery policies and adapters (changed with `MONITOR_RECOVER_ADMIN`), and the newest actions |
 | Settings | Logging and telemetry settings with their on-disk values, changed for a while with `MONITOR_SETTINGS` ([below](#changing-settings-for-a-while)) |
 | Replays | With `MONITOR_REPLAY`: session replays by user and visit, newest first; ReplayDetail plays one (rrweb's Replayer, with play, pause and seek; the terminal client lists its page and traces) and links the traces its page touched. The Visit screen links a visit's replays |
@@ -513,9 +556,13 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   Contact points, silences and mute timings are set in the rule or shared as their own definitions (Dashboards ›
   Alerts), which rules name in `contactPointRefs`, `silenceRefs` and `muteTimingRefs`. A shared silence with matchers
   also mutes every rule whose owner may read it (the owner's own, or one shared with their group) and whose series
-  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is recorded as
-  sent just before it goes out, so a retry after a failed state write does not send the same state again (a failed
-  send is put back for retry). A rule's query and deliveries
+  labels match, referenced or not; one with no matchers mutes only rules that reference it. A delivery is sent at
+  least once: the group's send is claimed (`sendingSince`, on the wall clock whatever the effective time) before it
+  goes out and recorded as sent after, each committed on its own, so a retry after a failed state write does not send
+  the same state again. A failed send gives its claim back for retry. A claim younger than five minutes is another
+  evaluator sending: the group is not sent beside it, and the rule's state write leaves its row to that sender; an
+  older one was left by an evaluator that stopped mid-send, and the group is sent
+  again, so a stop at the wrong moment can send one twice but never loses one. A rule's query and deliveries
   run outside its lock, with rules evaluated on `alert-workers` threads (`<report>`, default 4). Relative ranges use
   the evaluator's effective time. State changes are written as annotations. mr-mantle ships a "Daily sales below
   floor" rule template.
@@ -986,10 +1033,14 @@ owner mode, to one address line.
   message to their one address, or records why not. Each recipient has a `moqui.report.ReportRecipientDelivery` row: `sent`
   with its message id, `skipped` with a safe reason (`scope-differs`, `inactive`, `no-address`, `over-cap`,
   `owner-unauthorized`, `delivery-blocked`, `schedule-changed`, `removed-audience`), `failed` (`transport-failure`,
-  `source-failure`) or `uncertain` (the transport does not know whether the message was accepted). One recipient's failure
-  does not stop the others. An occurrence that runs again (a run that ended before its schedule's last run time was
-  kept) sends to nobody whose delivery is `sent` or `uncertain`. One render serves every recipient of a locale (`renderCount`): they share the definition's
-  version and the fingerprint. A data export's message carries its files; a PDF's or a picture's also the dashboard inline.
+  `source-failure`, or `not-sent`: the message was refused before it reached any transport, such as no From address, no
+  mail server or host, a body or attachment that could not be made, or no recipient in the server's allowed domains,
+  which send#EmailTemplate answers as deliveryOutcome `not-sent`) or `uncertain` (the transport does not know whether
+  the message was accepted, or the mail call failed with no answer: errors it added alone never make a delivery failed).
+  One recipient's failure does not stop the others. An occurrence that runs again (a run that ended before its
+  schedule's last run time was kept) sends to nobody whose delivery is `sent` or `uncertain`. One render serves every
+  recipient of a locale (`renderCount`): they share the definition's version and the fingerprint. A data export's
+  message carries its files; a PDF's or a picture's also the dashboard inline.
 - **No row keeps a report.** An occurrence and its deliveries are evidence: who, when, which revision and version, what state
   and which reason code. `find#ReportOccurrences` lists the viewer's own schedules' occurrences as status and counters; with
   `received` the deliveries to the viewer; with `administrative`, for a holder of `ADMIN_TRANSFER_VIEW`, every owner's, without

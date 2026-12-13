@@ -70,6 +70,9 @@ pub struct MailOffer {
     pub dkim_selector: String,
     /// The TXT record of the edge node's DKIM key; empty when Postfix and Rspamd sign.
     pub dkim_record: String,
+    /// The addresses the local node's mail leaves from, which its SPF record names: each live edge member's
+    /// `edge@public-addresses`, or the edge node's own with no cluster (plans/archive/Edge-Node2.md E19).
+    pub sender_addresses: Vec<String>,
 }
 
 /// The edge node's chat webhooks (E6).
@@ -102,6 +105,9 @@ pub struct XmppOffer {
     /// The ports of every domain cannot find this node's clients: its last Configure named no XMPP domain and it is
     /// not the one node linked (E16).
     pub needs_node: bool,
+    /// Its XMPP federation port of this node's domain (`edge@xmpp-s2s-port`, plans/archive/JMP-Chat.md J4), for
+    /// `_xmpp-server._tcp`; 0 while off.
+    pub s2s_port: u16,
 }
 
 /// The edge node as media node of the local node's calls, with its TURN (E7): what its media node advertises

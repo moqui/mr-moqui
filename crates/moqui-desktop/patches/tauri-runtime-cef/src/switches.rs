@@ -145,9 +145,11 @@ pub(crate) fn append_merged_switch(
 }
 
 /// Strips the `-`/`--` prefix Chromium tolerates on a switch name, so a switch spelled
-/// either way is recognised.
+/// either way is recognised, and (MR Moqui patch) a `=value` written with it, which the
+/// runtime appends as the switch's value (`runtime::command_line_entry`).
 fn switch_key(argument: &str) -> &str {
-  argument.trim_start_matches('-')
+  let key = argument.trim_start_matches('-');
+  key.split_once('=').map_or(key, |(name, _)| name)
 }
 
 /// Warns about application switches that replace a value the runtime or CEF depends on.
@@ -232,6 +234,16 @@ mod tests {
     assert_eq!(switch_key("--disable-features"), "disable-features");
     assert_eq!(switch_key("-disable-features"), "disable-features");
     assert_eq!(switch_key("disable-features"), "disable-features");
+  }
+
+  #[test]
+  fn a_switch_written_with_its_value_is_recognised() {
+    // `--name=value` reaches Chromium as `name` (`runtime::command_line_entry`), so the
+    // warnings must see the same name.
+    assert_eq!(switch_key("--disable-features=Foo"), "disable-features");
+    assert_eq!(switch_key("--no-sandbox="), "no-sandbox");
+    assert_eq!(switch_key("--js-flags=--expose-gc=1"), "js-flags");
+    assert!(DANGEROUS_SWITCHES.contains(&switch_key("--disable-web-security=1")));
   }
 
   #[test]

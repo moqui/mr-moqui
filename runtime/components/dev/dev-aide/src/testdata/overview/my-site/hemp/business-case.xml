@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<business-case xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <objective id="o1aaa" priority="high"><text>Orders ship the day they are placed.</text>
+        <link type="objective" ref="story/Summary#a1aaa"/>
+        <objective id="o2aaa"><text>Packing takes minutes.</text>
+            <link type="objective" ref="upstream-co:story/Pack#p1aaa"/>
+        </objective>
+    </objective>
+</business-case>

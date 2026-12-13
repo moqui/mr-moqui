@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The TCP ports an edge node pipes to one pairing (plans/Edge-Node2.md §4.1 "SSH", §4.10 "Ports", E16): the
+//! The TCP ports an edge node pipes to one pairing (plans/archive/Edge-Node2.md §4.1 "SSH", §4.10 "Ports", E16): the
 //! `moqui.edge.EdgePort` rows the System app sets, each a port, the pairing its connections go to, and the tunnel's
 //! kind (SSH, XMPP with STARTTLS or direct TLS, and on a front node SMTP: §4.7, E19). They change while the node runs: [`add`] and [`remove`] write a row
 //! and say so ([`changed`]), and the host's edge link opens or closes the port's listener within seconds, telling how
@@ -39,7 +39,7 @@ const CLIENT: &str = "moqui.edge.EdgeClient";
 /// SMTP listener (the edge link's tunnel kinds).
 pub const KINDS: [&str; 4] = ["ssh", "xmpp", "xmpps", SMTP];
 
-/// The kind of a front node's mail port (plans/Edge-Node2.md §4.7, E19): port 25 passed to an edge cluster's mail edge,
+/// The kind of a front node's mail port (plans/archive/Edge-Node2.md §4.7, E19): port 25 passed to an edge cluster's mail edge,
 /// a member of the pairing's pool by the client's address, behind a PROXY v2 header naming the client. Only on a front
 /// node (`moqui_conf__instance__node_role=front`): a node with the edge set takes mail itself.
 pub const SMTP: &str = "smtp";
@@ -63,7 +63,7 @@ const FRONT_NEVER: [&str; 10] = [
 /// no row may take, each with its port when it is unset (0 for none): the port set, else that usual one. A usual port
 /// set elsewhere is free for a row (SSH on 2222 leaves 22 to a paired Git host, docs/interfaces/Git-Hosting.md). The
 /// web listeners' ports are written in the conf (plans/archive/Runtime-Config.md §3.2), so theirs are the ports set.
-const OWN_PORTS: [(&str, u16); 20] = [
+const OWN_PORTS: [(&str, u16); 21] = [
     ("webapp-list/webapp[webroot]@http-port", 80),
     ("webapp-list/webapp[webroot]@http-listen-port", 80),
     ("webapp-list/webapp[webroot]@https-port", 443),
@@ -84,6 +84,7 @@ const OWN_PORTS: [(&str, u16); 20] = [
     ("edge@ssh-tunnel-port", 0),
     ("edge@xmpp-port", 0),
     ("edge@xmpp-tls-port", 0),
+    ("edge@xmpp-s2s-port", 0),
 ];
 
 /// Other ports a mail server's clients and peers use (submission, SMTPS, XMPP federation), which no row may take.
@@ -253,7 +254,7 @@ pub fn add(
     let front = super::settings(factory).role == super::NodeRole::Front;
     if kind == SMTP && !front {
         return Err(Error::new(
-            "an smtp port is a front node's (instance@node-role front, plans/Edge-Node2.md §4.7): a node with the edge set takes \
+            "an smtp port is a front node's (instance@node-role front, plans/archive/Edge-Node2.md §4.7): a node with the edge set takes \
              mail on its own SMTP listener",
         ));
     }

@@ -1316,7 +1316,8 @@ fn the_split_stacks_and_the_wizard_steps_in_chromium() {
         WAIT,
     );
     let answer = fetched(&mut browser, "the step post", "/saveCustomer");
-    assert_eq!(answer["status"], 500, "{answer}");
+    // a refusal (validation errors) is a 400, not a fault (SEC-RTE-90, MD5-5)
+    assert_eq!(answer["status"], 400, "{answer}");
     assert_eq!(
         browser.eval("/\\/gallery\\/Wizard(\\/Customer)?$/.test(location.pathname)"),
         true,
@@ -1324,8 +1325,8 @@ fn the_split_stacks_and_the_wizard_steps_in_chromium() {
     );
     let problems = browser.take_problems();
     assert!(
-        problems.iter().all(|problem| format!("{problem:?}").contains("500")),
-        "only the 500 of the answer: {problems:#?}"
+        problems.iter().all(|problem| format!("{problem:?}").contains("400")),
+        "only the 400 of the answer: {problems:#?}"
     );
     // a name: Next goes to Options, the step in the URL
     browser.click(
@@ -1894,11 +1895,11 @@ fn qapps_widgets(browser: &mut Browser, base: &str) {
 }
 
 /// A background submit whose transition leaves a validation error for `code`: the error shows by the field (`shown` finds it) and is
-/// not also a toast (`toast` finds one). The 500 of the answer is the only problem on the console.
+/// not also a toast (`toast` finds one). The 400 of the answer (a refusal, MD5-5) is the only problem on the console.
 fn field_error_by_its_field(browser: &mut Browser, submit: &str, shown: &str, toast: &str) {
     browser.click("the check button", submit);
     let answer = fetched(browser, "the check post", "/checkCode");
-    assert_eq!(answer["status"], 500, "{answer}");
+    assert_eq!(answer["status"], 400, "{answer}");
     let body: serde_json::Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
     assert_eq!(body["validationErrors"][0]["field"], "code", "{answer}");
     assert_eq!(body["validationErrors"][0]["fieldPretty"], "Code", "{answer}");
@@ -1911,8 +1912,8 @@ fn field_error_by_its_field(browser: &mut Browser, submit: &str, shown: &str, to
     );
     let problems = browser.take_problems();
     assert!(
-        problems.iter().all(|problem| format!("{problem:?}").contains("500")),
-        "only the 500 of the answer: {problems:#?}"
+        problems.iter().all(|problem| format!("{problem:?}").contains("400")),
+        "only the 400 of the answer: {problems:#?}"
     );
 }
 
@@ -2902,7 +2903,7 @@ fn the_form_list_board_and_calendar_move_cards_and_events_in_chromium() {
     assert!(
         problems.iter().all(|problem| {
             let text = format!("{problem:?}");
-            text.contains("500") || text.contains("request failed")
+            text.contains("400") || text.contains("request failed")
         }),
         "only the refusal's answer: {problems:#?}"
     );
@@ -3528,14 +3529,14 @@ mod assist {
             true,
             "the ring goes with the hand-off"
         );
-        // the refused save is answered 500 with its validation errors, as every refused transition is
+        // the refused save is answered 400 with its validation errors, as every refused transition is (MD5-5)
         let problems = browser.take_problems();
         assert!(
             problems.iter().all(
-                |problem| problem.text.contains("500") && problem.text.contains("saveContact")
-                    || problem.text == "request failed, status 500 Internal Server Error"
+                |problem| problem.text.contains("400") && problem.text.contains("saveContact")
+                    || problem.text == "request failed, status 400 Bad Request"
             ),
-            "only the 500 of the refused save: {problems:#?}"
+            "only the 400 of the refused save: {problems:#?}"
         );
     }
 
@@ -4144,6 +4145,16 @@ module.exports = {
             "assist",
             "canvasDialects",
             "openui,vue-sfc",
+        );
+        // the seed Assist agent is a chat member, which reads content other people wrote and so may not write Vue SFC
+        // canvases (AS27): this agent is not one
+        set_field(
+            &gate,
+            "moqui.agent.AgentDefinition",
+            "agentId",
+            "assist",
+            "chatUserId",
+            "",
         );
         let base = format!("http://{}", gate.server.address());
         let mut browser = Browser::launch();
@@ -5280,9 +5291,11 @@ fn the_entity_modeler_extends_an_upstream_entity_in_chromium() {
     sign_in(&mut browser, &base);
 
     // Entities lists it; its view says where the edits go
-    browser.navigate(&format!("{base}/qapps/dev/Entities?filter=Widget"));
+    browser.navigate(&format!("{base}/qapps/dev/TechnicalDesign/DataModel?filter=Widget"));
     browser.wait_for("the entity list", "document.body.innerText.indexOf('upapp') >= 0", WAIT);
-    browser.navigate(&format!("{base}/qapps/dev/Entities/Edit?artifact=entity:upapp.Widget"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/TechnicalDesign/DataModel/Edit?artifact=entity:upapp.Widget"
+    ));
     browser.wait_for(
         "the entity view",
         "!!document.querySelector('#DevEntityView [data-field=widgetName]') \
@@ -5539,7 +5552,9 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
     let frame = "document.getElementById('DevCanvasFrame').contentDocument";
 
     // the app page in the builder: the canvas stamped with the sources
-    browser.navigate(&format!("{base}/qapps/dev/Screens/Design?page=%2Fqapps%2Fupapp"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Screens/Design?page=%2Fqapps%2Fupapp"
+    ));
     browser.wait_for(
         "the stamped canvas",
         &format!("!!document.getElementById('DevCanvasFrame') && !!{frame} && {frame}.body.innerText.indexOf('First widget') >= 0 \
@@ -5730,7 +5745,9 @@ fn the_screen_builder_extends_an_upstream_list_in_chromium() {
         "localStorage.setItem('moqui.devAide.draft:component://my-site/screen-extend/upstream-app/screen/UpApp.xml', \
          JSON.stringify({ text: '<screen-extend><widgets-extend name=\"Notes\" where=\"after\"><label text=\"From the proposal\"/></widgets-extend></screen-extend>' })); true",
     );
-    browser.navigate(&format!("{base}/qapps/dev/Screens/Design?page=%2Fqapps%2Fupapp"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Screens/Design?page=%2Fqapps%2Fupapp"
+    ));
     browser.wait_for(
         "the proposal on the canvas",
         &format!("!!document.getElementById('DevCanvasFrame') && !!{frame} && {frame}.body.innerText.indexOf('From the proposal') >= 0"),
@@ -5837,7 +5854,7 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
     let mut browser = Browser::launch();
     sign_in(&mut browser, &base);
     browser.navigate(&format!(
-        "{base}/qapps/dev/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
+        "{base}/qapps/dev/Implementation/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
     ));
     browser.wait_for(
         "the composer's blocks",
@@ -5996,7 +6013,9 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
         "(document.getElementById('DevConditionResult') || {innerText: ''}).innerText.indexOf('It holds') >= 0",
         WAIT,
     );
-    browser.navigate(&format!("{base}/qapps/dev/Eca?kind=seca&target=make%23Thing"));
+    browser.navigate(&format!(
+        "{base}/qapps/dev/Implementation/Rules?kind=seca&target=make%23Thing"
+    ));
     browser.wait_for("the ECA list", "document.body.innerText.indexOf('mysite.Things.make#Thing') >= 0 && document.body.innerText.indexOf('my-site · site') >= 0", WAIT);
     assert_clean(&mut browser, "the service writer");
     if let Some(dir) = std::env::var_os("MOQUI_DEV_SHOTS") {
@@ -6013,7 +6032,7 @@ fn the_service_writer_composes_tries_and_saves_a_spec_in_chromium() {
         };
         save(&mut browser, "eca-list-light");
         browser.navigate(&format!(
-            "{base}/qapps/dev/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
+            "{base}/qapps/dev/Implementation/Services/Edit?artifact=service%3Amysite.Things.make%23Thing"
         ));
         browser.wait_for(
             "the composer",
@@ -6133,7 +6152,7 @@ fn a_dev_agent_change_set_is_previewed_reviewed_and_saved_in_chromium() {
     browser.wait_for(
         "Customize this screen",
         // with the screen builder's beside it: the header is right aligned, so the second moves the first
-        "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Screens/Design\"]')",
+        "!!document.querySelector('[data-assist-page-action=dev]') && !!document.querySelector('[data-assist-page-action=\"dev/Implementation/Screens/Design\"]')",
         WAIT,
     );
     // the element's own click: the header settles as its buttons come, so a click by position may land beside it

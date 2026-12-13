@@ -7,8 +7,8 @@ and can listen by phone with a PIN. The design is [plans/archive/Comms-Framework
 [SIP](SIP.md); the user guide is [Comms](../tools/Comms.md#voicemail).
 
 - **Engine:** `crates/moqui-host/src/sip/voicemail.rs` (the call's state and its prompts, `Machine`, with no I/O) and
-  `audio.rs` (Ogg Opus read and written with moqui-rtc's `record/ogg.rs` writer and the M0 Opus codec;
-  `convert#GreetingAudio`); the leg's thread plays and records (`leg.rs`).
+  `audio.rs` (`convert#GreetingAudio`; Ogg Opus and WAV are read and written by `crates/moqui-audio`, its `ogg.rs`
+  writer and reader, `wav.rs`, `decode.rs` and the M0 Opus codec); the leg's thread plays and records (`leg.rs`).
 - **Services:** `org.moqui.call.VoicemailServices` and `Voicemail.js` (framework), with `VoicemailBox`, `Voicemail` and
   `VoicemailPinFailure` in the V2 block of `framework/entity/VoiceEntities.xml` and the transcript a `CallTranscript`
   (`voicemailId`). `store#VoicemailFile` is Rust (moqui-core `service/call_media.rs`).
@@ -118,7 +118,9 @@ counts commit:
 Moqui ships no recorded speech. Each prompt is a tone pattern, then the deployment's recording when
 `voicemail@prompt-location` names a folder (any resource location, such as `dbresource://voicemail/prompts`,
 uploaded through the Resources screen, or `component://my-component/prompts`). The files are 16-bit PCM WAV, mono or
-stereo, 8 to 48 kHz, at most a minute. A file that is missing plays the tones only.
+stereo, 8 to 48 kHz, at most a minute (Ogg Opus plays too: the engine decodes both). A file that is missing plays the
+tones only. These files are the deployment's, put there as they are: no upload converts them, so a recording in another
+format is made WAV first (with the media helper, as an IVR prompt upload does, [SIP, IVR](SIP.md#ivr)).
 
 | File | Played | Tones |
 | --- | --- | --- |
@@ -131,6 +133,20 @@ stereo, 8 to 48 kHz, at most a minute. A file that is missing plays the tones on
 | `no-messages.wav` | No new messages, or no more | 600 Hz |
 | `goodbye.wav` | Before the engine hangs up | 880, 660, 440 Hz |
 
+### Prompts from text
+
+A greeting may be text instead of a recording (plans/archive/Machine-Learning.md §2.6): the box's own (`greetingText`,
+at most 900 characters, about the greeting's minute when spoken; set under Settings, Phone, beside Record, when the box
+has no recorded greeting, and spoken ahead then, counted against the box's user) and the deployment's default
+(`voicemail@greeting-text`, when there is no `greeting.wav`). The greeting played is the first of: the box's recording,
+the box's text, `greeting.wav`, `voicemail@greeting-text`. A text is spoken by the model bound to the `speak` feature
+(an endpoint's `/v1/audio/speech` or a built-in model, [Built-In-Models](../ai/Built-In-Models.md)) in the voice
+`calls@prompt-voice` (empty: the model's default), into the 48 kHz WAV the engine plays, and kept under
+`runtime/tmp/speech-prompts/` by its text, voice and the model's version (endpoint, name, `api-config`, revision), so it
+is spoken once and again only when the model or voice changes; one no call played for 30 days is removed. With nothing
+bound to `speak`, or a model that cannot answer, the warning is logged and the greeting plays as it would without the
+text. A call waits at most `calls@prompt-speak-seconds` for it ([SIP, Prompts from text](SIP.md#prompts-from-text)). The other prompts (`enter-box.wav` and the rest) have no text form.
+
 ## Greetings
 
 Recorded in the browser (Settings, Phone, Record: MediaRecorder, then the page decodes what it recorded and sends a
@@ -139,6 +155,17 @@ kept). `store#VoicemailGreeting` checks the file's kind by its first bytes, then
 feature) decodes it and keeps it as Ogg Opus under `dbresource://moqui/call/voicemail/greeting/<box>/`, which the
 browser plays and the engine decodes for callers. A build without phone calls keeps the upload as it is. Use the
 default greeting removes it.
+
+With the media helper ([Media-Helper](Media-Helper.md); plans/archive/Media.md §2.5 "Phone audio") an upload may be any audio
+file (MP3, M4A, FLAC, AMR, ...; still at most 10 MB): `convert#GreetingAudio` gives what it does not read itself to the
+helper (`transcode#Media`, preset `voice-ogg` with its loudness made even, EBU R128, the first minute kept), reads the
+Ogg Opus back as the engine will, and keeps it; a file that is not sound is `badAudio`, a job that did not run (busy,
+its time limit) `mediaFailed`. WAV (16-bit PCM) and Ogg Opus keep the in-process path and need no helper; a WAV this
+reader refuses (mu-law, A-law, 24-bit, float, over 48 kHz or two channels) goes to the helper too. Without a helper the
+rule stays WAV or Ogg Opus (`notAvailable` from the conversion; such a WAV `badAudio` with the reader's reason, refused
+as before). `get#AudioUploadRule` (`anyAudio`) says
+which rule holds, and the upload screens' help says it: Settings › Phone, and System › Voice's ring groups, IVR menus and
+queues; IVR prompts and a queue's hold music and position prompt are converted the same way (Ivr.js `storePromptFile`).
 
 ## Access
 
@@ -189,12 +216,14 @@ the default.
 | `voicemail@transcribe` | `false` | Send each message to the speech provider for a transcript |
 | `voicemail@transcribe-language` | empty | An ISO 639-1 code; empty lets the model tell |
 | `voicemail@pin-min-digits` | `6` | The fewest digits a new PIN has, 4 to 12 |
+| `voicemail@greeting-text` | empty | The default greeting as text ([Prompts from text](#prompts-from-text)) |
+| `calls@prompt-voice` | empty | The voice of every prompt given as text; empty is the `speak` model's default |
 | `calls@ring-seconds` | `45` | How long a call rings before voicemail when the box has no `rings` |
 
 ## Not yet
 
-- **Speech from text.** The default prompts are tones and the deployment's recordings; no text-to-speech endpoint is
-  called (moqui-llm has none yet).
+- **Speech from text** covers the greetings only; the phone access prompts are tones and the deployment's recordings.
+  An edge node's fallback greeting is the recording only.
 - **The `external` room.** A voicemail is not yet an event in the number pair's `external` room: those rooms come with
   C1.
 - **Ring groups.** A group's box has no PIN and no phone access.

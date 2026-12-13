@@ -260,6 +260,7 @@ fn the_drawer_calls_over_http_on_postgres() {
         .unwrap();
     assert_eq!(assist["tiers"], json!(["fast", "thorough"]), "{boot}");
     assert_eq!(assist["tierFixed"], false);
+    assert_eq!(assist["name"], "Pip", "john's own name for Assist (demo data): {boot}");
     assert!(boot["secretFields"]["contains"]
         .as_array()
         .unwrap()
@@ -377,6 +378,61 @@ fn the_drawer_calls_over_http_on_postgres() {
         &json!({"conversationId": conversation_id, "archived": false}),
     );
     assert_eq!((status, back["statusId"].as_str()), (200, Some("AgcActive")), "{back}");
+
+    // History's rename, attach and export (AS24): the owner's conversation only
+    let (status, renamed) = john.post(
+        "renameConversation",
+        &json!({"conversationId": conversation_id, "title": "Pricing\nquestions"}),
+    );
+    assert_eq!(
+        (status, renamed["title"].as_str()),
+        (200, Some("Pricing questions")),
+        "{renamed}"
+    );
+    let (_, list) = john.get("conversations", "search=Pricing");
+    assert_eq!(list["conversations"][0]["title"], "Pricing questions", "{list}");
+    let (status, _) = ann.post(
+        "renameConversation",
+        &json!({"conversationId": conversation_id, "title": "Mine now"}),
+    );
+    assert_eq!(status, 404);
+    let record = json!({"conversationId": conversation_id, "recordEntityName": "moqui.security.UserAccount",
+        "recordId": "EX_JOHN_DOE"});
+    let (status, attached) = john.post("attachConversation", &record);
+    assert_eq!(status, 200, "{attached}");
+    let (_, list) = john.get(
+        "conversations",
+        "filter=record&recordEntityName=moqui.security.UserAccount&recordId=EX_JOHN_DOE",
+    );
+    assert_eq!(
+        list["conversations"][0]["conversationId"],
+        conversation_id.as_str(),
+        "{list}"
+    );
+    let (status, _) = ann.post("attachConversation", &record);
+    assert_eq!(status, 404);
+    let (status, _) = john.post(
+        "attachConversation",
+        &json!({"conversationId": conversation_id, "recordEntityName": "not.an.Entity", "recordId": "1"}),
+    );
+    assert_eq!(status, 400);
+    let (status, exported) = john.post("exportConversation", &json!({"conversationId": conversation_id}));
+    assert_eq!(status, 200, "{exported}");
+    let markdown = exported["markdown"].as_str().unwrap_or_default();
+    assert!(markdown.starts_with("# Pricing questions\n"), "{markdown}");
+    // john's own name for Assist (his demo preference ASSIST_NAME) names the agent's turns
+    assert!(
+        markdown.contains("**You**") && markdown.contains("**Pip**"),
+        "{markdown}"
+    );
+    assert_eq!(exported["fileName"], "Pricing-questions.md");
+    let (status, _) = ann.post("exportConversation", &json!({"conversationId": conversation_id}));
+    assert_eq!(status, 404);
+    let (status, detached) = john.post(
+        "attachConversation",
+        &json!({"conversationId": conversation_id, "attach": false}),
+    );
+    assert_eq!((status, detached["recordId"].is_null()), (200, true), "{detached}");
 
     // feedback on the assistant's message; not on another user's
     let (status, kept) = john.post(
@@ -713,6 +769,52 @@ fn the_drawer_calls_over_http_on_postgres() {
     );
     assert_eq!(status, 403, "{text}");
     assert!(text.contains("decided only by its user"), "{text}");
+    // over `moqui tui --server` (a login key): refused for want of a decider ticket until the user confirms who they are
+    // with their password; the ticket then counts only with that key and that user (AS18)
+    let key_of = |username: &str| {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::user::internal_login_user(username).unwrap();
+        moqui_core::user::get_login_key(None).unwrap()
+    };
+    let (john_key, other_key, ann_key) = (key_of("john.doe"), key_of("john.doe"), key_of("ann.assist"));
+    let keyed = |key: &str, call: &str, body: &Json| {
+        exchange(
+            address,
+            &http_request(
+                "POST",
+                &format!("/assist/{call}"),
+                &[
+                    ("login_key", key),
+                    ("Accept", "application/json"),
+                    ("Content-Type", "application/json"),
+                ],
+                &body.to_string(),
+            ),
+        )
+    };
+    let (status, _, text) = keyed(&john_key, "decide", &decision);
+    assert_eq!(status, 403, "{text}");
+    assert!(text.contains("decider_ticket"), "{text}");
+    let (status, _, text) = keyed(&john_key, "deciderTicket", &json!({"password": "wrong"}));
+    assert_eq!(status, 403, "a wrong password: {text}");
+    let (status, _, text) = keyed(&john_key, "deciderTicket", &json!({"password": "moqui"}));
+    assert_eq!(status, 200, "{text}");
+    let confirmed: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
+    let ticket = confirmed["ticket"].as_str().unwrap_or_default().to_string();
+    assert!(!ticket.is_empty(), "{text}");
+    // the ticket with another key of the same user, or with another user's key, is refused
+    let elsewhere = json!({"approvalId": "AST_NO_SUCH", "decision": "approve", "deciderTicket": ticket});
+    let (status, _, text) = keyed(&other_key, "decide", &elsewhere);
+    assert_eq!(status, 403, "another key: {text}");
+    let (status, _, text) = keyed(&ann_key, "decide", &elsewhere);
+    assert_eq!(status, 403, "another user: {text}");
+    // with its own key the decider is taken (the approval named is not found, so nothing is decided here)
+    let (status, _, text) = keyed(&john_key, "decide", &elsewhere);
+    assert_eq!(status, 404, "the ticket's own key decides: {text}");
+    // a browser session needs no ticket
+    let (status, _) = john.post("deciderTicket", &json!({"password": "moqui"}));
+    assert_eq!(status, 400);
     let (status, _) = ann.post("decide", &decision);
     assert_eq!(status, 404);
     let (status, _, text) = john.post_raw("decide", &decision, false);
@@ -841,6 +943,23 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_eq!((status, signal["status"].as_str()), (200, Some("watching")), "{signal}");
     let (status, _) = ann.post("submitted", &json!({"handoffId": "AST_WATCH", "ok": true}));
     assert_eq!(status, 404);
+    // "Let Assist save it" (AS17): another user's watch is not found, and a header login may not return one
+    let (status, _) = ann.post("returnHandoff", &json!({"handoffId": "AST_WATCH"}));
+    assert_eq!(status, 404);
+    let (status, _, text) = exchange(
+        address,
+        &http_request(
+            "POST",
+            "/assist/returnHandoff",
+            &[
+                ("Authorization", &basic("john.doe", "moqui")),
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+            ],
+            &json!({"handoffId": "AST_WATCH"}).to_string(),
+        ),
+    );
+    assert_eq!(status, 403, "{text}");
 
     // suggested prompts for the page, the @ pickers, and the calls of later phases
     let (status, prompts) = john.get("prompts", "path=/qapps/system/Llm");
@@ -869,10 +988,11 @@ fn the_drawer_calls_over_http_on_postgres() {
     let (status, _) = bob.get("mentions", "kind=records&q=john");
     assert_eq!(status, 403);
     // the calls of 13.14 (the_drawer_extras_over_http_on_postgres): a file and an action are required, and dictation
-    // waits for a model bound to transcribe
+    // waits for a model bound to transcribe, and reading aloud for one bound to speak
     for (call, code) in [
         ("attachments", (400, "invalid")),
         ("transcribe", (501, "not_available")),
+        ("speak", (501, "not_available")),
         ("textAction", (400, "invalid")),
     ] {
         let (status, answer) = john.post(call, &json!({}));
@@ -1841,6 +1961,64 @@ fn the_drawer_extras_over_http_on_postgres() {
     }
     let (_, boot) = john.get("bootstrap", "");
     assert_eq!(boot["features"]["transcribe"], true, "{boot}");
+    assert_eq!(boot["features"]["speak"], false, "{boot}");
+    // reading aloud: the model bound to speak (the built-in engine's fake voice) answers a WAV, sent as the response
+    {
+        let facade = factory.entity().unwrap();
+        let _authz = context.disable_authz();
+        for (entity, fields) in [
+            (
+                "moqui.llm.LlmModel",
+                vec![
+                    ("modelId", "assist-voice".to_string()),
+                    ("endpointId", "local".to_string()),
+                    ("providerModel", "fake:tts".to_string()),
+                    ("tier", "fast".to_string()),
+                ],
+            ),
+            (
+                "moqui.llm.LlmFeatureBinding",
+                vec![
+                    ("featureId", "speak".to_string()),
+                    ("modelId", "assist-voice".to_string()),
+                    ("reasoningLevel", "none".to_string()),
+                ],
+            ),
+        ] {
+            let mut row = facade.make_value(entity).unwrap();
+            for (name, value) in fields {
+                row.set(name, Value::string(value));
+            }
+            row.create(&facade).unwrap();
+        }
+    }
+    let (_, boot) = john.get("bootstrap", "");
+    assert_eq!(boot["features"]["speak"], true, "{boot}");
+    let (status, headers, audio) = john.post_raw("speak", &json!({"text": "Hello there."}), true);
+    let media_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    assert_eq!(
+        (status, media_type.as_deref(), audio.starts_with("RIFF")),
+        (200, Some("audio/wav"), true),
+        "{audio:.200}"
+    );
+    assert_eq!(rows(&factory, "moqui.llm.LlmCall", "modelId", "assist-voice").len(), 1);
+    // streamed: raw 16-bit PCM at 24 kHz as the model makes it (stream#Speech), its call kept as well
+    let (status, headers, streamed) = john.post_raw("speak", &json!({"text": "Hello there.", "stream": "true"}), true);
+    let media_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    assert_eq!(
+        (status, media_type.as_deref(), streamed.is_empty()),
+        (200, Some("audio/pcm;rate=24000"), false),
+        "{streamed:.200}"
+    );
+    assert_eq!(rows(&factory, "moqui.llm.LlmCall", "modelId", "assist-voice").len(), 2);
+    let (status, empty) = john.post("speak", &json!({"text": " "}));
+    assert_eq!((status, empty["code"].as_str()), (400, Some("invalid")), "{empty}");
     let (status, heard_text) = john.post_file(
         "transcribe",
         "audio",
@@ -2182,6 +2360,64 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(withheld_rows(&factory, "AST_ANN").len(), 2);
     let (status, _) = ann.get("settings", "agentId=no_such_agent");
     assert_eq!(status, 404);
+
+    // her own name for Assist (docs/ai/Assist.md "The assistant's name"): none at first, set, refused, cleared
+    let assist_name = |client: &Client| {
+        let (status, boot) = client.get("bootstrap", "");
+        assert_eq!(status, 200, "{boot}");
+        find(&boot["agents"], "agentId", "assist")["name"].clone()
+    };
+    assert_eq!(
+        settings["general"]["name"],
+        json!({"value": null, "default": "Assist"}),
+        "{settings}"
+    );
+    assert_eq!(assist_name(&ann), "Assist");
+    let (status, named) = ann.post("settings", &json!({"kind": "name", "value": "  Pip "}));
+    assert_eq!(status, 200, "{named}");
+    assert_eq!(named["general"]["name"]["value"], "Pip", "{named}");
+    assert_eq!(assist_name(&ann), "Pip");
+    for bad in ["Pipeline!!", "Pip the very helpful one", "hey"] {
+        let (status, refused) = ann.post_form("settings", &[("kind", "name"), ("value", bad)]);
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{bad}: {refused}"
+        );
+    }
+    assert_eq!(assist_name(&ann), "Pip", "a refused name leaves hers");
+    let (status, cleared) = ann.post("settings", &json!({"kind": "name", "value": ""}));
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["general"]["name"]["value"], Json::Null, "{cleared}");
+    assert_eq!(assist_name(&ann), "Assist");
+
+    // her Turns allowed (docs/ai/Assist.md "Settings"): the agent's at first, set (the bootstrap's maxSteps follows),
+    // refused past the ceiling or when not a number, back to the default
+    let max_steps = |client: &Client| {
+        let (status, boot) = client.get("bootstrap", "");
+        assert_eq!(status, 200, "{boot}");
+        boot["limits"]["maxSteps"].clone()
+    };
+    assert_eq!(settings["general"]["turns"]["value"], Json::Null, "{settings}");
+    assert_eq!(settings["general"]["turns"]["default"], 100, "{settings}");
+    assert_eq!(settings["general"]["turns"]["ceiling"], 400, "{settings}");
+    assert_eq!(max_steps(&ann), 100);
+    let (status, turned) = ann.post("settings", &json!({"kind": "turns", "value": "200"}));
+    assert_eq!(status, 200, "{turned}");
+    assert_eq!(turned["general"]["turns"]["value"], 200, "{turned}");
+    assert_eq!(max_steps(&ann), 200);
+    for bad in ["401", "0", "lots"] {
+        let (status, refused) = ann.post_form("settings", &[("kind", "turns"), ("value", bad)]);
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (400, Some("invalid")),
+            "{bad}: {refused}"
+        );
+    }
+    let (status, cleared) = ann.post("settings", &json!({"kind": "turns", "value": ""}));
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["general"]["turns"]["value"], Json::Null, "{cleared}");
+    assert_eq!(max_steps(&ann), 100);
 
     // summarize answers over its transition
     let (status, summarize) = ann.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));

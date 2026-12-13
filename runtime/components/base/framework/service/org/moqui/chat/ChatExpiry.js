@@ -17,8 +17,8 @@
 //   MAX_DOWNLOADS downloads; its sender never gets the file. Once every recipient opened it, the message is due at the
 //   end of that window: its file goes then and the message stands, as Opened, to its viewOnceUntil.
 // - Bridges: a bridged, phone or federated room gets no timer and no view-once (a bridge cannot delete there), and a
-//   room with a timer is not bridged (checkBridge, with the room row locked as setRoomTimer locks it). No service sets
-//   ChatRoom.federationEnabled (it is data only): one that does must refuse a room with a timer, as checkBridge does.
+//   room with a timer is not bridged (checkBridge, with the room row locked as setRoomTimer locks it). ChatServices
+//   update#Room sets ChatRoom.federationEnabled under the same row lock and refuses a room with a timer.
 // - A failing room is skipped for FAILED_SKIP_MILLIS on this node and the worker waits before it tries again, so one
 //   room never spins the worker or holds the others back.
 // - Scheduled send (phase 15): a scheduled message gets its time when it is sent (append#Event), by the room's timer
@@ -142,7 +142,8 @@ function checkViewOnce(p) {
   const files = Array.from(p.attachmentRows || [])
   if (!p.emptyBody || (p.recordCount || 0) > 0 || p.forward) return refuse('viewOnceFiles', 'A view-once photo or video has no text')
   if (files.length !== 1) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
-  if (!p.encrypted && !VIEW_ONCE_TYPE.test(String(files[0].contentType || ''))) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
+  // a HEIC is one photo when it has its JPEG rendition (make#AttachmentRendition), which is what is shown
+  if (!p.encrypted && !VIEW_ONCE_TYPE.test(String(files[0].contentType || '')) && !files[0].renditionLocation) return refuse('viewOnceFiles', 'A view-once message is one photo or one video')
   return {}
 }
 
@@ -278,6 +279,8 @@ function viewOnceFile(p) {
   if (!ec.service.sync().name(CHAT + '.get#RoomAccess').parameter('chatRoomId', file.chatRoomId).call()?.isMember) return missing()
   open.set('downloadCount', Number(open.downloadCount || 0) + 1)
   open.update()
+  // a HEIC is shown as its JPEG rendition (plans/archive/Media.md §2.1): a view-once file is only ever shown
+  if (file.renditionLocation) return { location: file.renditionLocation, fileName: file.fileName + '.jpg', contentType: 'image/jpeg' }
   return { location: file.location, fileName: file.fileName, contentType: file.contentType }
 }
 
@@ -478,7 +481,10 @@ function expireRoom(p) {
   if (room.lastMessageSeq != null && doomed.has(Number(room.lastMessageSeq))) {
     const row = find(EVENT).condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage').condition('threadRootEventSeq', null)
       .condition('redactedDate', null).orderBy('-eventSeq').limit(1).list()[0] || null
-    const text = row && row.encrypted !== 'Y' ? String(row.bodyText || '').replace(/\s+/g, ' ').trim() : ''
+    // a chat command's answer (privateText) shows a fixed text, never what it read
+    let privateText = false
+    try { privateText = !!row && JSON.parse(row.contentJson || '{}').privateText === true } catch (err) { privateText = false }
+    const text = row && row.encrypted !== 'Y' ? (privateText ? ec.l10n.localize('Command answer') : String(row.bodyText || '').replace(/\s+/g, ' ').trim()) : ''
     room.setFields({ lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId ?? null : null,
       lastMessageActorId: row ? row.senderActorId ?? null : null, lastMessageDate: row ? row.sentDate : null,
       lastMessageSnippet: row && text ? (text.length > 140 ? text.slice(0, 139) + '…' : text) : null }, true, null, null)

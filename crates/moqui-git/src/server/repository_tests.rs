@@ -422,7 +422,7 @@ fn a_delete_removes_only_a_directory_that_is_its_own_and_a_rollback_keeps_everyt
     std::fs::create_dir_all(at("x")).unwrap();
     assert_eq!(delete("own").get("directoryRemoved"), Some(&Value::Bool(true)));
     assert!(!at("own.git").exists());
-    // a localPath with `..` in it is refused (plans/Sealed-Secrets.md §3.7): its row goes, its directory stays
+    // a localPath with `..` in it is refused (plans/archive/Sealed-Secrets.md §3.7): its row goes, its directory stays
     bare_at(&at("own2.git"));
     define_at(&fixture, "own2", &under("x/../own2.git"));
     assert!(kept(&delete("own2")).is_some_and(|path| path.contains("..")));

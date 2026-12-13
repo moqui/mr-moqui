@@ -39,7 +39,7 @@ pub(crate) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The permissions of the node's origin: the app commands of `build.rs` (`allow-` and the command with `-` for `_`),
 /// and the notification plugin's permission check, which its `window.Notification` stand-in asks on every page.
-const PERMISSIONS: [&str; 13] = [
+const PERMISSIONS: [&str; 15] = [
     "allow-notify",
     "allow-notify-clear",
     "allow-set-counts",
@@ -52,6 +52,8 @@ const PERMISSIONS: [&str; 13] = [
     "allow-capture-overlay",
     "allow-capture-ink",
     "allow-capture-overlay-close",
+    "allow-call-state",
+    "allow-call-status",
     "notification:allow-is-permission-granted",
 ];
 
@@ -80,13 +82,23 @@ struct TrayState {
 }
 
 /// The bridge on the app: its state, the notification plugin and the commands. The one invoke handler of the app, so
-/// it also has the splash page's [`crate::splash::restart_node`], which only the app's own pages may call
-/// (`capabilities/splash.json`).
+/// it also has the splash page's [`crate::splash::restart_node`] and its seal prompt's `node_unlock_` commands, which
+/// only the app's own pages may call (`capabilities/splash.json`).
 pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
     builder
         .manage(Bridge::default())
+        // the node's seal prompts (src/node/unlock.rs), answered from the splash page
+        .manage(crate::node::unlock::Unlock::default())
         .manage(crate::capture::Capture::default())
+        .manage(crate::tools::call::Calls::default())
+        .manage(crate::browser::Browser::default())
+        .manage(crate::browser::chrome::Counts::default())
+        .manage(crate::browser::fill::Fills::default())
+        .manage(crate::browser::site::SiteState::default())
+        .manage(crate::browser::passkey::Passkeys::default())
         .plugin(tauri_plugin_notification::init())
+        // the quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs)
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             notify,
             notify_clear,
@@ -103,6 +115,9 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::capture::capture_ink,
             crate::capture::capture_overlay_close,
             crate::splash::restart_node,
+            crate::splash::node_unlock_shown,
+            crate::splash::node_unlock_answer,
+            crate::splash::node_unlock_save,
             moqui_client_tauri::client_state,
             moqui_client_tauri::client_sign_in,
             moqui_client_tauri::client_send_code,
@@ -125,6 +140,9 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::outbox_retry,
             moqui_client_tauri::outbox_discard,
             moqui_client_tauri::outbox_unsent,
+            moqui_client_tauri::outbox_mesh,
+            moqui_client_tauri::client_mesh,
+            moqui_client_tauri::client_lan,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,
@@ -137,7 +155,68 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::packages_cancel,
             moqui_client_tauri::packages_delete,
             moqui_client_tauri::packages_status,
-            moqui_client_tauri::packages_addresses
+            moqui_client_tauri::packages_addresses,
+            moqui_client_tauri::speech_transcribe,
+            moqui_client_tauri::speech_speak,
+            moqui_client_tauri::speech_speak_stream,
+            moqui_client_tauri::speech_speak_stop,
+            moqui_client_tauri::speech_models,
+            crate::tools::viewer::viewer_state,
+            crate::tools::viewer::viewer_sign_in,
+            crate::tools::viewer::viewer_unlock,
+            crate::tools::viewer::viewer_unlock_vault,
+            crate::tools::viewer::viewer_restore,
+            crate::tools::viewer::viewer_list,
+            crate::tools::viewer::viewer_copy,
+            crate::tools::viewer::viewer_reveal,
+            crate::tools::viewer::viewer_code,
+            crate::tools::viewer::viewer_open_vault,
+            crate::tools::viewer::viewer_lock,
+            crate::tools::viewer::viewer_close,
+            crate::tools::call::call_state,
+            crate::tools::call::call_status,
+            crate::tools::call::call_mini_state,
+            crate::tools::call::call_mini_act,
+            crate::browser::chrome::browser_state,
+            crate::browser::chrome::browser_open,
+            crate::browser::chrome::browser_close,
+            crate::browser::chrome::browser_select,
+            crate::browser::chrome::browser_navigate,
+            crate::browser::chrome::browser_go,
+            crate::browser::chrome::browser_panel,
+            crate::browser::chrome::browser_expand,
+            crate::browser::chrome::browser_bookmark,
+            crate::browser::chrome::browser_bookmarks,
+            crate::browser::chrome::browser_history,
+            crate::browser::chrome::browser_clear_history,
+            crate::browser::chrome::browser_settings,
+            crate::browser::chrome::browser_call,
+            crate::browser::chrome::browser_fill_scan,
+            crate::browser::chrome::browser_fill,
+            crate::browser::chrome::browser_fill_code,
+            crate::browser::chrome::browser_fill_text_code,
+            crate::browser::chrome::browser_find,
+            crate::browser::chrome::browser_find_stop,
+            crate::browser::chrome::browser_permission,
+            crate::browser::chrome::browser_permissions,
+            crate::browser::chrome::browser_permission_forget,
+            crate::browser::chrome::browser_auth_matches,
+            crate::browser::chrome::browser_auth_fill,
+            crate::browser::chrome::browser_auth_answer,
+            crate::browser::chrome::browser_keep_places,
+            crate::browser::chrome::browser_keep_file,
+            crate::browser::chrome::browser_share,
+            crate::browser::chrome::browser_assist,
+            crate::browser::chrome::browser_passkey,
+            crate::browser::chrome::browser_fill_add_site,
+            crate::browser::chrome::browser_fill_unlock,
+            crate::browser::chrome::browser_fill_profile,
+            crate::browser::chrome::browser_fill_save,
+            crate::browser::chrome::browser_fill_generate,
+            crate::browser::chrome::browser_fill_contacts,
+            crate::browser::chrome::browser_fill_contact,
+            crate::browser::chrome::browser_keep,
+            crate::browser::chrome::browser_quick_create
         ])
 }
 
@@ -183,12 +262,15 @@ fn on_notification_click(app: &AppHandle) {
 }
 
 /// The capability of the node's pages: the bridge's permissions for `origin` (`http://127.0.0.1:<port>`, any path) on
-/// the main window, and not for the app's own pages. The node in process is on the app scheme
-/// (`node::scheme::NODE_ORIGIN`), whose pages Tauri counts as local: its capability names the main window, whose
+/// the main window's own webview, and not for the app's own pages. The node in process is on the app scheme
+/// (`node::scheme::NODE_ORIGIN`), whose pages Tauri counts as local: its capability names the main webview, whose
 /// navigation stays on the node's origin and the app's own pages, and has the sockets too, which the host holds.
+///
+/// It names the webview, not the window: Tauri grants a command when either label matches, so a capability on the
+/// window would cover any child webview put in it, a web tab included (plans/archive/Autofill-Tools.md §3.2 rule 2).
 fn capability(origin: &str) -> CapabilityBuilder {
     if origin == crate::node::scheme::NODE_ORIGIN {
-        let capability = CapabilityBuilder::new("node-bridge").local(true).window("main");
+        let capability = CapabilityBuilder::new("node-bridge").local(true).webview("main");
         return PERMISSIONS
             .iter()
             .chain(SOCKET_PERMISSIONS.iter())
@@ -197,7 +279,7 @@ fn capability(origin: &str) -> CapabilityBuilder {
     let capability = CapabilityBuilder::new("node-bridge")
         .remote(origin.to_string())
         .local(false)
-        .window("main");
+        .webview("main");
     PERMISSIONS
         .iter()
         .fold(capability, |capability, permission| capability.permission(*permission))
@@ -220,7 +302,7 @@ pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
 
 /// Follow `link` in the main window, through the shell's `moqui.openLink` so the page stays loaded. Only a link on the
 /// node's origin; a client's, on its server, in the shell when it bundles the screen, else in an app window.
-fn open_in_page(app: &AppHandle, link: &str) {
+pub(crate) fn open_in_page(app: &AppHandle, link: &str) {
     let Some(url) = node_link(link, app.state::<Bridge>().node.get()) else {
         return;
     };
@@ -291,9 +373,12 @@ pub(crate) fn notify(
 }
 
 /// Remove the notification of `tag` of the current account (a room read: its notification goes, §7.2 rule 3), where
-/// the platform can.
+/// the platform can. `up_to`, the message the room was read up to, is the phone's (it keeps a newer message's
+/// notification from a push); the desktop's notifications are the page's own, shown from its socket, and the page
+/// clears them as it reads (a mark unread clears nothing).
 #[tauri::command]
-pub(crate) fn notify_clear(app: AppHandle, tag: String) -> Result<(), String> {
+pub(crate) fn notify_clear(app: AppHandle, tag: String, up_to: Option<i64>) -> Result<(), String> {
+    let _ = up_to;
     match tag_id(notify_account(&app).as_deref(), Some(&tag)) {
         Some(id) => app
             .notification()
@@ -328,6 +413,8 @@ pub(crate) fn push_test(app: AppHandle, title: String, body: Option<String>) -> 
 /// The shell's counts (`shellCounts`, each a number): their total on the tray and the dock or launcher badge.
 #[tauri::command]
 pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
+    // the web tabs' chrome shows them as badges (plans/archive/Autofill-Tools.md §3.3)
+    crate::browser::chrome::counts(&app, &counts);
     let total = count_total(&counts);
     let state = {
         let bridge = app.state::<Bridge>();
@@ -478,31 +565,37 @@ pub(crate) fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
 ///
 /// Capturing the screen (`getDisplayMedia`, and on macOS the app's own picker's request) is for the same pages only:
 /// [`crate::capture::answer`].
+///
+/// The page is told by the request's own origin, which the runtime holds while this runs
+/// ([`tauri_runtime_cef::requesting_origin`]), never by `Webview::url`: CEF asks on the UI thread from its message pump,
+/// where that blocking getter waits for the loop the same thread runs, and the app froze at a call's first
+/// `getUserMedia` (macOS, plans/Mobile-Desktop-Exit-Checks.md MD3-9). No origin is no page of the app's.
 pub(crate) fn on_permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
-    if matches!(kind, PermissionKind::DisplayCapture) {
-        let app = webview.app_handle();
-        let shell = crate::client::active(app).then(crate::client::shell_origin);
-        let allowed = webview
-            .url()
-            .is_ok_and(|url| media_allowed(&url, app.state::<Bridge>().node.get(), shell.as_ref()));
+    let media = matches!(kind, PermissionKind::Camera | PermissionKind::Microphone);
+    let capture = matches!(kind, PermissionKind::DisplayCapture);
+    if !media && !capture {
+        return PermissionResponse::Default;
+    }
+    let app = webview.app_handle();
+    let shell = crate::client::active(app).then(crate::client::shell_origin);
+    let origin = tauri_runtime_cef::requesting_origin().and_then(|origin| Url::parse(&origin).ok());
+    let allowed = origin
+        .as_ref()
+        .is_some_and(|url| media_allowed(url, app.state::<Bridge>().node.get(), shell.as_ref()));
+    if capture {
         if !allowed {
             tracing::warn!("Screen capture refused to a page off the app's origins");
         }
         return crate::capture::answer(app, &webview, allowed);
     }
-    if !matches!(kind, PermissionKind::Camera | PermissionKind::Microphone) {
-        return PermissionResponse::Default;
+    if allowed {
+        return PermissionResponse::Allow;
     }
-    let app = webview.app_handle();
-    let shell = crate::client::active(app).then(crate::client::shell_origin);
-    match webview.url() {
-        Ok(url) if media_allowed(&url, app.state::<Bridge>().node.get(), shell.as_ref()) => PermissionResponse::Allow,
-        Ok(url) => {
-            tracing::warn!("Camera and microphone refused to {}", clip(url.as_str(), 200));
-            PermissionResponse::Deny
-        }
-        Err(_) => PermissionResponse::Deny,
+    match origin {
+        Some(url) => tracing::warn!("Camera and microphone refused to {}", clip(url.as_str(), 200)),
+        None => tracing::warn!("Camera and microphone refused to a request with no origin"),
     }
+    PermissionResponse::Deny
 }
 
 /// Whether a page at `url` may have the camera and microphone: on the node's origin, or a client's shell's.

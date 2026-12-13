@@ -4,7 +4,7 @@
 > Admin's screen and acceptance walk (Nov 7), and the Constitution revised on Nov 28 (§7.10). One live model has been
 > run on the evaluation suite since the notes below were written: Claude Haiku 5.5 on Nov 12, recorded in
 > [Testing-Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway). This is the design and as-built record;
-> the open work, checked against the code on Nov 28, is in [LLM-A2A-Assist2](../LLM-A2A-Assist2.md). The dated status
+> the open work, checked against the code on Nov 28, is in [LLM-A2A-Assist2](LLM-A2A-Assist2.md). The dated status
 > paragraphs below are kept as they were written.
 
 Nov 7, 2026: 13.15 is built except BOSS: the framework document services, instance customization, the `constitution-provider` contract, run snapshots (`AgentConstitutionSnapshot`, the run's locale) with the prompt section and its rebuild between runs, `get#ConstitutionReferences` as a READ agent tool, the trusted-reference dialog and instance origin policy, the Assist Constitution / Rules pane, System › Constitution as the base administration screen, and Mantle's organization override; [docs/ai/Constitution.md](../../docs/ai/Constitution.md). Deviations: an organization's document is in the resource `PartyContent.contentLocation` names (a document is larger than `description` holds); the global document and origins need the sealed `ADMIN_CONSTITUTION_GLOBAL`, an organization's Mantle's `ORG_CONSTITUTION_EDIT` (BOSS adds its own checks); no `frame-src` is added, the allowlist being enforced by `resolve#ConstitutionReference`. Left: the IronStone Admin screen, acceptance walks, and the opt-in live-model evaluation.

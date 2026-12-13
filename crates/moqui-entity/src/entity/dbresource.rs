@@ -730,9 +730,9 @@ impl EntityFacade {
     }
 
     /// [`Self::find_nodes`] through the entity cache, as Java's `findDirectoryId` reads a path: a location read again
-    /// is no query a segment (plans/Profiling3.md R57: 22 waited reads of a get#PaymentFinanceDetail, 50 of the same
-    /// row in a data feed run). A write of the entity clears the cache; a node made after this transaction's snapshot
-    /// is found by `lately_made`, as before.
+    /// is no query a segment (plans/archive/Profiling2.md R57: 22 waited reads of a get#PaymentFinanceDetail, 50 of the
+    /// same row in a data feed run). A write of the entity clears the cache; a node made after this transaction's
+    /// snapshot is found by `lately_made`, as before.
     fn find_nodes_cached(&self, parent: Option<&str>, filename: &str) -> Result<Vec<Node>, Error> {
         self.find_nodes_with(parent, filename, true)
     }

@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The dated history of the authorization rows that have no dates of their own (moqui.security.AuthzHistory,
-    plans/Sealed-Secrets.md §3.10, S13): each write of an artifact group's members, an artifact rule or app gate, its row
+    plans/archive/Sealed-Secrets.md §3.10, S13): each write of an artifact group's members, an artifact rule or app gate, its row
     rules and the filter sets, recorded after it with the row before and after, so the access review and the secret
     access map show them as of a past date, and the deletes of memberships and grants, whose own dates show the rest. A
     record that cannot be written is logged and the write goes on. They run under a load's switch that turns entity ECA

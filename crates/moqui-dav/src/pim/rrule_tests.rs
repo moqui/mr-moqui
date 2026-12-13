@@ -41,7 +41,7 @@ fn run(rule: &str, start: &str, zone: &str, range: Option<(&str, &str)>) -> Vec<
     .into_iter()
     .map(|instant| {
         instant
-            .to_zoned(zone.clone())
+            .to_zoned_datetime(zone.clone())
             .strftime("%Y-%m-%d %H:%M %:z %a")
             .to_string()
     })
@@ -348,7 +348,7 @@ fn sets_add_rdates_and_remove_exdates() {
     .unwrap();
     let text: Vec<String> = out
         .iter()
-        .map(|at| at.to_zoned(zone.clone()).strftime("%m-%d %H:%M").to_string())
+        .map(|at| at.to_zoned_datetime(zone.clone()).strftime("%m-%d %H:%M").to_string())
         .collect();
     assert_eq!(
         text,
@@ -455,7 +455,7 @@ fn one_period_holds_at_most_its_limit() {
     let quarters = Rule::parse(&quarters).unwrap();
     assert_eq!(Plan::new(&quarters, start).period(0).unwrap().len(), 365 * 96);
     let utc = TimeZone::UTC;
-    let dtstart = start.to_zoned(utc.clone()).unwrap().timestamp();
+    let dtstart = start.to_zoned_datetime(utc.clone()).unwrap().timestamp();
     let instances = expand(&rule, dtstart, &utc, None, None, MAX_INSTANCES);
     assert!(instances.len() <= MAX_INSTANCES, "{}", instances.len());
     assert_eq!(instances[1], dtstart.checked_add(1.second()).unwrap());

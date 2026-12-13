@@ -10,10 +10,11 @@
 // its schedule goes to its closed target. A call goes through at most MAX_MENUS menus, so a loop of menus ends.
 //
 // Menus, options and their prompts are kept by voice admins (VoiceAdmin). A prompt is audio the admin uploads (WAV or
-// Ogg Opus, made Ogg Opus by convert#GreetingAudio as a voicemail greeting is); without one the engine plays a tone
-// pattern. Moqui ships no recorded speech and calls no text to speech.
+// Ogg Opus, or with a media helper any audio file; made Ogg Opus by convert#GreetingAudio as a voicemail greeting is);
+// without one the engine plays a tone pattern. Moqui ships no recorded speech and calls no text to speech.
 
 const CALLS = 'component://framework/service/org/moqui/call/Calls.js'
+const VOICEMAIL = 'component://framework/service/org/moqui/call/Voicemail.js'
 const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling.js'
 const QUEUES = 'component://framework/service/org/moqui/call/CallQueues.js'
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
@@ -34,6 +35,8 @@ const MAX_MENUS = 20
 /** Where uploaded prompts and hold music are kept (moqui-host src/sip/audio.rs PROMPT_ROOT). */
 const PROMPT_ROOT = 'dbresource://moqui/call/prompt'
 const MAX_PROMPT_BYTES = 10 * 1024 * 1024
+/** The longest prompt text: what speak#Text speaks in one call (moqui-llm speak.rs MAX_TEXT_CHARS). */
+const MAX_PROMPT_TEXT = 4000
 const DIGITS = /^[0-9*#]{1,10}$/
 
 const ms = (value) => {
@@ -57,6 +60,9 @@ function handling(op, parameters) {
 }
 function queues(op, parameters) {
   return ec.resource.script(QUEUES).execute(op, parameters) || {}
+}
+function voicemail(op, parameters) {
+  return ec.resource.script(VOICEMAIL).execute(op, parameters) || {}
 }
 function voice(op, parameters) {
   return ec.resource.script(VOICE).execute(op, parameters) || {}
@@ -204,7 +210,7 @@ function menuAnswer(ivrMenuId, ctx) {
   }
   const options = rows(OPTION, { ivrMenuId: menu.ivrMenuId }).filter((o) => o.targetTypeEnumId)
   return {
-    mode: 'menu', ivrMenuId: menu.ivrMenuId, promptLocation: menu.promptLocation || null,
+    mode: 'menu', ivrMenuId: menu.ivrMenuId, promptLocation: menu.promptLocation || null, promptText: menu.promptText || null,
     timeoutSeconds: clamp(intOr(menu.timeoutSeconds, 5), 1, 60), maxRetries: clamp(intOr(menu.maxRetries, 2), 0, 5),
     maxDigits: clamp(intOr(menu.maxDigits, 1), 1, 10), optionList: options.map((o) => ({ digits: o.digits })),
     hasInvalid: !blank(menu.invalidTypeEnumId),
@@ -255,6 +261,7 @@ function route(p) {
       note(state, `${label}: ${option.digits}`)
       const out = routeTarget(option.targetTypeEnumId, option.targetId, ctx)
       if (option.promptLocation && out.mode !== 'end') out.sayLocation = option.promptLocation
+      else if (option.promptText && out.mode !== 'end') out.sayText = option.promptText
       return out
     }
   }
@@ -272,7 +279,7 @@ function menuView(menu) {
   const options = rows(OPTION, { ivrMenuId: menu.ivrMenuId }).sort((a, b) => String(a.digits).localeCompare(String(b.digits)))
   return {
     ivrMenuId: menu.ivrMenuId, name: menu.name || menu.ivrMenuId, description: menu.description || null,
-    promptLocation: menu.promptLocation || null, hasPrompt: !blank(menu.promptLocation),
+    promptLocation: menu.promptLocation || null, hasPrompt: !blank(menu.promptLocation), promptText: menu.promptText || null,
     timeoutSeconds: intOr(menu.timeoutSeconds, 5), maxRetries: intOr(menu.maxRetries, 2), maxDigits: intOr(menu.maxDigits, 1),
     invalidTypeEnumId: menu.invalidTypeEnumId || null, invalidId: menu.invalidId || null,
     invalidName: menu.invalidTypeEnumId ? targetName(menu.invalidTypeEnumId, menu.invalidId) : null,
@@ -284,7 +291,7 @@ function menuView(menu) {
     closedName: menu.closedTypeEnumId ? targetName(menu.closedTypeEnumId, menu.closedId) : null,
     optionList: options.map((o) => ({ ivrMenuId: o.ivrMenuId, digits: o.digits, targetTypeEnumId: o.targetTypeEnumId,
       targetId: o.targetId || null, targetName: targetName(o.targetTypeEnumId, o.targetId), description: o.description || null,
-      hasPrompt: !blank(o.promptLocation) })),
+      hasPrompt: !blank(o.promptLocation), promptText: o.promptText || null })),
     numberList: rows(NUMBER, { routeTypeEnumId: 'PnrIvr', routeId: menu.ivrMenuId }).map((n) => n.phoneNumber),
   }
 }
@@ -314,12 +321,14 @@ function storeMenu(p) {
   }
   const fields = { timeoutSeconds: timeout, maxRetries: retries, maxDigits: digits }
   for (const key of ['name', 'description', 'invalidTypeEnumId', 'invalidId', 'timeoutTypeEnumId', 'timeoutId', 'commsScheduleId',
-    'closedTypeEnumId', 'closedId']) {
+    'closedTypeEnumId', 'closedId', 'promptText']) {
     if (p[key] !== undefined && p[key] !== null) fields[key] = blank(p[key]) ? null : String(p[key]).trim()
   }
   for (const [type, id] of [['invalidTypeEnumId', 'invalidId'], ['timeoutTypeEnumId', 'timeoutId'], ['closedTypeEnumId', 'closedId']]) {
     if (fields[type] && ['CtgRepeat', 'CtgEnd'].includes(fields[type])) fields[id] = null
   }
+  if (fields.promptText && fields.promptText.length > MAX_PROMPT_TEXT) return refuse('badText', 'A prompt is at most ' + MAX_PROMPT_TEXT + ' characters')
+  if (fields.promptText) warmPrompt(fields.promptText)
   if (!menu) {
     menu = ec.entity.makeValue(MENU)
     menu.setSequencedIdPrimary()
@@ -364,6 +373,9 @@ function storeOption(p) {
   if (bad) return bad
   const fields = { targetTypeEnumId: p.targetTypeEnumId, targetId: ['CtgRepeat', 'CtgEnd'].includes(p.targetTypeEnumId) ? null : String(p.targetId).trim(),
     description: blank(p.description) ? null : String(p.description).trim() }
+  if (p.promptText !== undefined && p.promptText !== null) fields.promptText = blank(p.promptText) ? null : String(p.promptText).trim()
+  if (fields.promptText && fields.promptText.length > MAX_PROMPT_TEXT) return refuse('badText', 'A prompt is at most ' + MAX_PROMPT_TEXT + ' characters')
+  if (fields.promptText) warmPrompt(fields.promptText)
   const row = one(OPTION, { ivrMenuId: menu.ivrMenuId, digits })
   if (row) {
     row.setFields(fields, true, null, null)
@@ -406,42 +418,58 @@ function deleteLocation(location) {
 
 /**
  * Internal (the admin's prompt and hold music uploads, here and in CallQueues.js): an uploaded WAV (16-bit PCM) or Ogg
- * Opus file stored under PROMPT_ROOT/folder as Ogg Opus (convert#GreetingAudio, in a build with phone calls; else kept as
- * uploaded). Answers location, or a refusal (badAudio).
+ * Opus file, or with a media helper any audio file (Voicemail.js anyAudio), stored under PROMPT_ROOT/folder as Ogg Opus
+ * (convert#GreetingAudio, in a build with phone calls, any other audio through the helper with its loudness made even;
+ * else a WAV or Ogg Opus kept as uploaded). Answers location, or a refusal (badAudio, mediaFailed).
  */
 function storePromptFile(p) {
   const file = p.file
   if (!file) return refuse('noFile', 'No file uploaded')
   const size = Number(file.getSize() || 0)
-  if (!size || size > MAX_PROMPT_BYTES) return refuse('badAudio', 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
-  const kind = audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96))
-  if (!kind) return refuse('badAudio', 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
+  const kind = size && size <= MAX_PROMPT_BYTES ? audioKind(String(file.getString('ISO-8859-1') || '').slice(0, 96)) : null
+  const any = !kind && !!voicemail('audioUploads', {}).anyAudio
+  if (!size || size > MAX_PROMPT_BYTES || (!kind && !any)) {
+    return refuse('badAudio', any ? 'A prompt is an audio file of at most 10 MB' : 'A prompt is a WAV or Ogg Opus file of at most 10 MB')
+  }
   const folder = String(p.folder || 'misc').replace(/[^A-Za-z0-9_/-]/g, '_')
   const stamp = String(nowMs())
-  const upload = `${PROMPT_ROOT}/${folder}/upload-${stamp}.${kind}`
+  const own = /\.([A-Za-z0-9]{1,8})$/.exec(String(file.getName() || ''))
+  const upload = `${PROMPT_ROOT}/${folder}/upload-${stamp}.${kind || (own ? own[1].toLowerCase() : 'audio')}`
   file.write(upload)
   const target = `${PROMPT_ROOT}/${folder}/prompt-${stamp}.ogg`
-  let converted = null
-  ec.message.pushErrors()
-  try {
-    const out = ec.service.sync().name('org.moqui.call.VoicemailServices.convert#GreetingAudio')
-      .parameters({ sourceLocation: upload, targetLocation: target }).requireNewTransaction(true).disableAuthz().call() || {}
-    if (!ec.message.hasError()) converted = out
-  } catch (err) {
-    ec.logger.info(`Prompt ${upload} kept as uploaded: ${err && err.message ? err.message : err}`)
-  } finally {
-    ec.message.clearErrors()
-    ec.message.popErrors()
-  }
-  if (converted && converted.reasonCode) {
+  // in this transaction, which holds the upload (Voicemail.js convertUpload)
+  const conversion = voicemail('convertUpload', { source: upload, target })
+  if (conversion.failed) return { reasonCode: 'badAudio' }
+  const converted = conversion.converted || null
+  const refused = voicemail('conversionRefusal', { converted, kind, anyAudio: any, what: 'A prompt' })
+  if (refused.reasonCode) {
     deleteLocation(upload)
-    return refuse('badAudio', 'That audio could not be read: ' + (converted.errorText || converted.reasonCode))
+    return refused
   }
   if (converted) deleteLocation(upload)
   return { location: converted ? target : upload, durationMs: converted ? converted.durationMs || null : null }
 }
 
-/** A menu's prompt (digits empty) or an option's: uploaded, or removed (file empty and remove true). */
+/**
+ * Speaks a prompt text just saved in the background (SpeechServices get#TextPrompt), so calls find it in the prompt cache
+ * rather than waiting for it; counted against the admin who saved it. One that fails is logged there, and calls play the
+ * recording or tones. Also for CallQueues.js.
+ */
+function warmPrompt(text) {
+  if (blank(text)) return {}
+  try {
+    ec.service.async().name('org.moqui.call.SpeechServices.get#TextPrompt')
+      .parameters({ text: String(text), purpose: 'prompt:ivr', userId: ec.user.userId || null, maxSeconds: 120 }).call()
+  } catch (err) {
+    ec.logger.warn(`The prompt text was not spoken ahead: ${err && err.message ? err.message : err}`)
+  }
+  return {}
+}
+
+/**
+ * A menu's prompt (digits empty) or an option's: uploaded, or removed (file empty and remove true), or its text (promptText
+ * with no file: spoken by the model bound to speak when there is no recording; empty clears it).
+ */
 function storePrompt(p) {
   const denied = notAdmin()
   if (denied) return denied
@@ -449,6 +477,14 @@ function storePrompt(p) {
   if (!menu) return refuse('notFound', 'Menu not found')
   const row = blank(p.digits) ? menu : one(OPTION, { ivrMenuId: menu.ivrMenuId, digits: String(p.digits) })
   if (!row) return refuse('notFound', 'Option not found')
+  if (!p.file && p.remove !== true && p.remove !== 'true' && p.promptText !== undefined && p.promptText !== null) {
+    const text = String(p.promptText).trim()
+    if (text.length > MAX_PROMPT_TEXT) return refuse('badText', 'A prompt is at most ' + MAX_PROMPT_TEXT + ' characters')
+    row.set('promptText', text || null)
+    row.update()
+    if (text) warmPrompt(text)
+    return {}
+  }
   if (p.remove === true || p.remove === 'true') {
     deleteLocation(row.promptLocation)
     row.set('promptLocation', null)
@@ -493,6 +529,7 @@ const operations = {
   // for CallQueues.js and CallTransfers.js
   routeTarget: (p) => routeTarget(p.targetTypeEnumId, p.targetId, p), storePromptFile, deleteLocation: (p) => { deleteLocation(p.location); return {} },
   checkTarget: (p) => checkTarget(p.targetTypeEnumId, p.targetId) || {}, targetName: (p) => ({ name: targetName(p.targetTypeEnumId, p.targetId) }),
+  warmPrompt: (p) => warmPrompt(p.text),
 }
 
 function execute(op, parameters) {

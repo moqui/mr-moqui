@@ -247,7 +247,7 @@ fn a_records_claim_is_its_address_bridge_or_number() {
     assert_eq!(ClaimKind::from_id("Other"), None);
 }
 
-/// E16 (plans/Edge-Node2.md §4.1): a dedicated edge node with two pairings keeps a later pairing's record that claims a
+/// E16 (plans/archive/Edge-Node2.md §4.1): a dedicated edge node with two pairings keeps a later pairing's record that claims a
 /// mail address or a number the first already holds as a conflict, naming the first; a chat bridge id both have is
 /// applied for both. Once the first pairing is revoked the conflict is applied on a recheck.
 #[test]

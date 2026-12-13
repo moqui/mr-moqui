@@ -71,6 +71,37 @@ pub(crate) fn password_hash_type() -> String {
     conf_text("password", "encrypt-hash-type", "SHA-256")
 }
 
+/// What a new argon2id password hash costs: memory in KiB and passes, one lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Argon2Cost {
+    pub(crate) memory_kib: u32,
+    pub(crate) passes: u32,
+}
+
+impl Argon2Cost {
+    /// The argon2 crate's defaults (OWASP's minimum), which this build wrote before the cost was a setting: the least
+    /// the conf can ask for.
+    pub(crate) const MINIMUM: Self = Self {
+        memory_kib: 19_456,
+        passes: 2,
+    };
+}
+
+/// `password/@argon2-memory-kib` and `password/@argon2-passes`: 64 MiB and 3 passes, RFC 9106's second recommended
+/// cost and the vaults' floor (`moqui_vault::kdf`). A value under [`Argon2Cost::MINIMUM`] is raised to it. A stored
+/// hash under this cost is made again at the account's next sign-in (`password::under_cost`).
+pub(crate) fn argon2_cost() -> Argon2Cost {
+    let at_least = |name: &str, fallback: u32, minimum: u32| {
+        u32::try_from(conf_number("password", name, i64::from(fallback)))
+            .unwrap_or(fallback)
+            .max(minimum)
+    };
+    Argon2Cost {
+        memory_kib: at_least("argon2-memory-kib", 65_536, Argon2Cost::MINIMUM.memory_kib),
+        passes: at_least("argon2-passes", 3, Argon2Cost::MINIMUM.passes),
+    }
+}
+
 pub(crate) fn login_key_hash_type() -> String {
     conf_text("login-key", "encrypt-hash-type", "SHA-256")
 }
@@ -176,6 +207,12 @@ mod tests {
             ("password", "history-limit", super::history_limit()),
             ("password", "change-weeks", super::change_weeks()),
             ("password", "email-expire-hours", super::email_expire_hours()),
+            (
+                "password",
+                "argon2-memory-kib",
+                i64::from(super::argon2_cost().memory_kib),
+            ),
+            ("password", "argon2-passes", i64::from(super::argon2_cost().passes)),
             ("login", "max-failures", super::max_failures()),
             ("login", "disable-minutes", super::disable_minutes()),
             (

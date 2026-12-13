@@ -86,8 +86,8 @@
             found = count
         ]]></script></actions>
     </service>
-    <!-- A body the size of a service at the 90th percentile (about 5 KB, plans/Profiling3.md M3): three sets run, the
-         rest is a branch not taken. -->
+    <!-- A body the size of a service at the 90th percentile (about 5 KB, plans/archive/Profiling3.md M3): three sets
+         run, the rest is a branch not taken. -->
     <service verb="body" noun="Large">
         <in-parameters><parameter name="textIn1"/></in-parameters>
         <out-parameters><parameter name="textOut1"/><parameter name="textOut2"/></out-parameters>
@@ -170,7 +170,7 @@
         </actions>
     </service>
     <!-- A caller holding what a real one does (30 names and a 50-map list), calling with the context as the in-map
-         (plans/Profiling3.md M3, W2 and S5d). -->
+         (plans/archive/Profiling3.md M3, W2 and S5d). -->
     <service verb="call" noun="Context">
         <in-parameters><parameter name="textIn1"/></in-parameters>
         <out-parameters><parameter name="textOut1"/></out-parameters>
@@ -216,7 +216,7 @@
             </iterate>
         </actions>
     </service>
-    <!-- A service call in a loop: 20 calls with an explicit in-map (plans/Profiling3.md M3). -->
+    <!-- A service call in a loop: 20 calls with an explicit in-map (plans/archive/Profiling3.md M3). -->
     <service verb="loop" noun="Calls">
         <in-parameters><parameter name="textIn1"/></in-parameters>
         <out-parameters><parameter name="count" type="Integer"/></out-parameters>

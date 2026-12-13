@@ -746,7 +746,8 @@ impl MobileHost {
         current
     }
 
-    /// The shell's load of `url` finished: its document gets the load's nonce.
+    /// The shell's load of `url` finished: its document gets the load's nonce, then the shares still fresh (a share that
+    /// came before the shell was ready, src/share.rs), which only a shell with its nonce is told.
     pub(crate) fn shell_loaded(&self, url: &Url) {
         #[cfg(target_os = "android")]
         {
@@ -760,6 +761,7 @@ impl MobileHost {
         }
         if let Some(nonce) = self.page.shell_loaded(url) {
             self.eval(&nonce_script(&nonce));
+            crate::share::shell_loaded();
         }
     }
 
@@ -800,6 +802,10 @@ impl MobileHost {
         let nonce = self.page.shell_loaded(&url);
         if let Some(nonce) = nonce {
             self.eval(&nonce_script(&nonce));
+            drop(storage);
+            // the shares that came before (the shell's first load waits for this cleanup, so a share that started the
+            // app was told to a shell with no nonce yet, and dropped)
+            crate::share::shell_loaded();
         }
     }
 
@@ -938,8 +944,33 @@ impl ShellHost for MobileHost {
             .ok()
     }
 
+    /// `VaultConfirm.confirm`, the app's own dialog with the app's words (it dismisses itself when it times out, so
+    /// none is left open); no off Android, where nothing can ask.
+    fn confirm_vault_memory(
+        &self,
+        ask: moqui_client_tauri::vault::MemoryAsk,
+        account: &str,
+    ) -> moqui_client_tauri::vault::MemoryAnswer {
+        #[cfg(target_os = "android")]
+        return crate::android::vault_confirm(ask.action(), ask.minutes(), account)
+            .inspect_err(|err| log::error!("The vault's device memory dialog did not show: {err}"))
+            .unwrap_or(false)
+            .into();
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = account;
+            log::info!("No dialog for the vault's device memory here: {} refused", ask.action());
+            moqui_client_tauri::vault::MemoryAnswer::No
+        }
+    }
+
     fn account_signed_in(&self, account: &str) {
         crate::native::account_back(account);
+        // the notifications' and the microphone's question after the first sign-in, not at the app's next resume
+        #[cfg(target_os = "android")]
+        if let Err(err) = crate::android::ask_for_calls() {
+            log::warn!("What calls need was not asked after the sign-in: {err}");
+        }
         let (Some(core), true) = (self.core(), self.network_ready()) else {
             return;
         };
@@ -999,10 +1030,13 @@ impl ShellHost for MobileHost {
     /// shown (`ChatNotifications.forgetAccount`, SEC-CLI-100); its number for the phone's dialer; its push registration,
     /// keys and UnifiedPush instance here (taken back from the distributor by `registerAll`); and with no account left
     /// signed in, the FCM token and the Firebase installation (SEC-CLI-121). The server's take-back of the push
-    /// registration is [`Self::account_signing_out`]'s, when the app can reach it.
+    /// registration is [`Self::account_signing_out`]'s, when the app can reach it. Its contacts sync's password here and
+    /// its Android account, with the contacts it synced, go too (the server ends the password with the key;
+    /// plans/archive/Comms-Messaging2.md §4).
     fn account_signed_out(&self, account: &str) {
         forget_chats(account);
         forget_location(account);
+        forget_contacts(&self.dir, self.core().as_deref(), account);
         if let Err(err) = self.set_dial_account(account, false) {
             log::warn!("The calling account was not changed for the sign-out: {err}");
         }
@@ -1082,6 +1116,16 @@ fn forget_chats(account: &str) {
     }
     #[cfg(not(target_os = "android"))]
     log::info!("The chat notifications of {account} go");
+}
+
+/// The contacts sync of `account`, signed out: its password in the key store and its Android account, which takes the
+/// contacts it synced, go with no request, and its next sign-in is offered the sync again.
+fn forget_contacts(dir: &std::path::Path, core: Option<&Client>, account: &str) {
+    match core {
+        Some(core) => crate::contacts::forget(core.keys(), account, &crate::contacts::AndroidPhone),
+        None => crate::contacts::Phone::remove_account(&crate::contacts::AndroidPhone, account),
+    }
+    crate::contacts::forget_offer(dir, account);
 }
 
 /// The live location shares of `account`, signed out or removed, are no longer sent from this phone: its reporters go

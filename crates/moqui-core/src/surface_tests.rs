@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The role report's own parts (plans/Sealed-Secrets.md §3.9 item 6).
+//! The role report's own parts (plans/archive/Sealed-Secrets.md §3.9 item 6).
 
 use super::{env_secrets, key_files, KeyFile};
 

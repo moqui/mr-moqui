@@ -505,7 +505,7 @@ fn a_listener_port_is_own_while_a_bind_of_it_is_noted() {
     assert!(!is_own_listener(port));
 }
 
-/// A rolled key carries its selector (plans/Sealed-Secrets.md §3.11): its text's first line names it, the key and its
+/// A rolled key carries its selector (plans/archive/Sealed-Secrets.md §3.11): its text's first line names it, the key and its
 /// record are those of the key alone, and a key with no such line signs under the conf's selector.
 #[test]
 fn a_rolled_key_carries_its_selector() {

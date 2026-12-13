@@ -367,7 +367,7 @@ impl rcgen::PublicKeyData for RequestKey {
 fn issue(state: &State, host: &str, csr: &[u8]) -> Option<String> {
     let at = csr.windows(4).position(|window| window == [0x03, 0x42, 0x00, 0x04])?;
     let point = csr.get(at + 3..at + 3 + 65)?.to_vec();
-    let today = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let tomorrow = today.tomorrow().ok()?;
     let yesterday = today.yesterday().ok()?;
     let mut params = rcgen::CertificateParams::new(vec![host.to_string()]).ok()?;

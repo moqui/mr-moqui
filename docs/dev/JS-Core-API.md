@@ -135,10 +135,11 @@ the user services call.
 | `userId`, `username` | The signed-in user's id and username; null with nobody signed in |
 | `loginKeyKind` | The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`), read from its `UserLoginKey`: `device` (a device's key, `deviceName`), `token` (an access token, `description`, or a key made for git alone, which only git over HTTP and the REST resources that declare `key-scope` `git` take: `scope` `git`), `session` (a `getLoginKey` key) or `scoped` (a key for one service, `scope`, which only that service's login and the REST resources that declare its `key-scope` take; such a key, and a token, sign in their request alone, never the web session); null for a password, cookie or any other login. For this request only: the session's next request by cookie has none |
 | `loginKeyId` | The id of that `UserLoginKey`, with `loginKeyKind`: its stored hash, as `get#UserDeviceKeys` names a device (`loginKey`), never the key itself; null for any other login, and for this request only. A location share records the device it is sent from by it ([Maps, Live location](../tools/Maps.md#live-location)) |
+| `agentId` | The agent this execution context works for: the `AgentDefinition` of the run (an MCP or A2A call, a drawer, chat or job run) whose tool called the service or rendered the screen, and the run's async work; null for a person's own request. Chat leaves an agent's reads out of encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`) |
 | `userAccount` | The signed-in `UserAccount` as a map, without its credential and lockout columns; null with nobody |
-| `locale`, `setLocale(locale)` | The session's locale (`en_US`); setting saves it on the signed-in user's account. Null or empty clears it |
-| `timeZone`, `setTimeZone(zone)` | The session's time zone (an IANA name), the user's own, else the server's; setting saves it on the account. An unknown zone is an error |
-| `machineTimeZone` | The machine's time zone, the zone a ServiceJob cron is read in |
+| `locale`, `setLocale(locale)` | The locale the user chose (the session's, from the account), else the request's `Accept-Language`, else the system's (`defaultLocale`, also for a job or any work with no browser); setting saves it on the signed-in user's account. Null or empty clears it |
+| `timeZone`, `setTimeZone(zone)` | The session's time zone (an IANA name), the user's own, else the system's (`defaultTimeZone`); setting saves it on the account. An unknown zone is an error |
+| `defaultLocale`, `defaultTimeZone` | The system's defaults, `instance@default-locale` and `instance@default-time-zone` as read at start: the locale of a person who has chosen none and whose browser names none, the zone of a person who has chosen none, and both of work with no person (a job, its cron, a feed). The machine's own zone is never used |
 | `currencyUomId`, `setCurrencyUomId(uomId)` | The currency of the signed-in user's account; the set does nothing with nobody signed in |
 | `nowTimestamp` | The effective time when one is set, else the clock |
 | `getNowCalendar()` | The effective time as a `Date` |
@@ -174,7 +175,7 @@ the user services call.
 | `countFailedLogin(userId)` | Count a failed login of the account as a wrong password is counted (`increment#UserAccountFailedLogins`): committed at once, failures counted at once each counted, and past `loginRules.maxFailures` the account locks for `disableMinutes` |
 | `accountMaySignIn(username)` | Whether the account may sign in now, read as the sign-in core reads it for a credential that is not the password: not disabled for good, not past its `terminateDate`, not a display account, no password change owed; a lock window of the password does not stop it (Sealed-Secrets §3.6). It changes nothing. For a protocol that checks its own credential (XMPP), so the disable and the end date are read one way on every path |
 | `accountOpen(username)` | Whether the account is open now: not disabled for good, not past its `terminateDate`; a lock window of the password does not stop it. It changes nothing. For a device with a credential of its own (a SIP phone), which a password change the account owes, an expired account password or a display account does not stop |
-| `canonicalUsername(username)` | The username's canonical form: Unicode NFKC, trimmed, case folded. Every sign-in finds the account by it (`UserAccount.canonicalUsername`), and no two accounts have one form ([Sealed-Secrets §3.6](../../plans/Sealed-Secrets.md)). Changes nothing |
+| `canonicalUsername(username)` | The username's canonical form: Unicode NFKC, trimmed, case folded. Every sign-in finds the account by it (`UserAccount.canonicalUsername`), and no two accounts have one form ([Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)). Changes nothing |
 | `initialAdminLocal` | Whether this request comes from this machine (a loopback peer straight to the listener, no proxy's forwarding header), so the first administrator's form needs no setup secret |
 | `initialAdminAllowed(setupSecret)` | Whether this request may create the first administrator: `initialAdminLocal`, or `setupSecret` is the one-time secret the server wrote to its startup log while no account exists (dashes, spaces and case aside) |
 | `singleUseCodeHash(code)` | The stored form of a single-use code |
@@ -187,8 +188,9 @@ the user services call.
 | `totpCodeStep(secret, code, afterStep)` | The step (period number) the code is the authenticator code of the secret for now, one period either side, when it is after `afterStep` (the last step a code of the factor was taken for; null for none); else null. A factor keeps the step it took (`UserAuthcFactor.lastTotpStep`), so a code works once |
 | `totpUri(label, issuer, secret)` | The `otpauth://totp/` URI an authenticator app scans; null when the secret or label is not valid |
 | `getPeriodRange(period, poffset, pdate)` | `[from, thru]` of a period (`day`, `week`, `month`, `quarter`, `year`, `7d`, `30d`, ...) offset by `poffset` from `pdate` or today |
-| `getPeriodRange(baseName, inputs)` | The range of `{baseName}_period`, `_poffset` and `_pdate` of the inputs map, else its `{baseName}_from` and `_thru` |
-| `getPeriodDescription(period, poffset, pdate)` | Such as `This Month (2026-11-01 to 2026-11-30)`, the end date inclusive |
+| `getPeriodRange(baseName, inputs)` | The range of `{baseName}_period`, `_poffset` and `_pdate` of the inputs map, else its `{baseName}_from` and `_thru`: `[from, thru)` as Timestamps either way, a missing end null. A `_thru` day (`yyyy-MM-dd`) takes in that day (the range ends at the start of the next); a `_thru` with a time of day ends there; a text that does not read is null |
+| `getPeriodLabel(period, poffset)` | The range a period choice gives, in words: `Last 90 Days` for `30d` at -3, `This Month`, `2 Quarters Ago`, `±30 Days`; localized |
+| `getPeriodDescription(period, poffset, pdate)` | The label, the date it counts from and the dates it covers: `Last 90 Days from 2026-10-17 (2026-07-19 to 2026-10-17)`, the end date inclusive |
 
 ## `ec.message`
 
@@ -199,9 +201,15 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 |---|---|
 | `addMessage(message, type)` | A message for the user; the type is `info` (the default), `success`, `warning` or `danger` |
 | `addPublic(message, type)` | A message that a public site or portal may also show; it is in `messages` and `publicMessages` |
-| `addError(message)` | An error |
+| `addError(message, errorClass)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)); with an `errorClass` (as `errorClass(err)` gives it) one of that class: `fault` (500), `authenticationRequired` (401), `unauthorized` (403) |
 | `addValidationError(form, field, serviceName, message)` | An error for one field of a form or service; its message is also in `errors` |
+| `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
+| `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
+| `errorClass(error)` | The class of a caught error: `refusal`, `fault`, `authenticationRequired` or `unauthorized`, by its `moquiErrorKind` (a fault kind winning over the refusal mark), else `refusal` for `moquiRefusal: true`, else `fault`. With no argument, the class that decides the errors now held (a fault, then a sign-in, then an authorization refusal, then a refusal), null with none |
+| `errorMark(errorClass)` | The marks for an error a script throws of that class, or of the errors now held: `{moquiRefusal: true}` for a refusal of any class, with `moquiErrorKind` too for a sign-in or an authorization refusal (`AuthenticationRequired`, `Unauthorized`), so it is still a 401 or a 403 (only the framework's own authorization failure, marked `moquiDenied`, rolls back the caller's transaction and passes a caller's `ignore-error`), `{}` for a fault. A helper that clears the errors before it throws keeps them a refusal with `throw Object.assign(new Error(errors), ec.message.errorMark())`, taken before the clear |
+| `errorStatus()` | The status a web answer with the errors now held gets: 500 with a fault, else 401, 403, then 400; 200 with none |
+| `isFault(error)` | Whether a caught error is a fault: true unless it carries a refusal's kind (`moquiErrorKind` of `NotFound`, `Conflict`, `Unprocessable`, `Validation`, `BadRequest`, `MethodNotAllowed`, or a sign-in or authorization refusal) or the refusal mark `moquiRefusal: true`. For `catch (err) { ec.message.isFault(err) ? ec.message.addFault(...) : ec.message.addError(...) }` |
 | `errors` | The error texts, a validation error's message among them |
 | `errorsString`, `getErrorsString()` | The errors as one text, each on a line |
 | `validationErrors` | Each as `{form, field, serviceName, message, formPretty, fieldPretty, serviceNamePretty, stringPretty}` |
@@ -239,7 +247,7 @@ Localized text, and formatting and parsing in the session's locale and time zone
 | Member | |
 |---|---|
 | `localize(text, locale)` | The text in the locale given, else the session's; the text itself when there is no `LocalizedMessage` |
-| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored |
+| `format(value, pattern, locale, timeZone)` | A number, date, time or timestamp as text; a timestamp in the zone named (an IANA name), else the session's. `ec.entity.databaseTimeZone` as the zone is ignored. A `zh` locale prints `1月` and `周一` and counts weeks from Monday |
 | `formatNumber(value, pattern)`, `formatValue(value, pattern)` | `format` |
 | `formatCurrency(amount, uomId, fractionDigits, locale, hideSymbol)` | An amount with the currency's symbol and digits |
 | `formatCurrencyNoSymbol(amount, uomId, fractionDigits)` | The same without the symbol |
@@ -308,7 +316,7 @@ and `size` and `lastModified`, read when asked for) with Java's `ResourceReferen
 | `getDirectoryEntries()`, `directoryEntries` | The references of a directory's entries |
 | `getChild(name)` | The reference of a name under the matching directory |
 | `getChildren()` | The files of the matching directory; null when there is none |
-| `findMatchingDirectory()` | The directory named as this file without its extensions, or this directory |
+| `findMatchingDirectory()` | The directory named as this file without its extensions (only the file name's), or this directory; for a reference with `matchingDirectoryLocation` set (a wiki folder page's `README.md`), that directory |
 | `findChildFile(relativePath)`, `findChildDirectory(relativePath)` | A file or directory under this one, by path, else searched for by name; a reference that does not exist when nothing is found |
 | `getActualChildPath()` | The path of a file `findChildFile` found, under the directory it was found in |
 | `walkChildTree(flatList, treeList)` | Adds `{path, name, location}` of every file under this one to the flat list, and as a tree with `childResourceList` to the other; either may be null |
@@ -534,13 +542,17 @@ A find builder. Each chain method changes the builder and returns it. A run (`on
 the find as it was, so it can run again. Every condition is ANDed with the others as written, so a field equal to two
 values finds nothing; only `condition(field, value)` called again for a field replaces its earlier value (or a map's),
 as Java's does. A security condition is best a condition object or `condition(field, operator, value)`, which no later
-call replaces.
+call replaces. `one()` with the whole primary key applies the equalities set on their own beside the key
+(`condition(field, value)`, an `entity-find-one`'s `field-map`): a scope check written so (an owner, a parent) refuses
+the row. The entries of a map (`condition({...})`, the context of an `entity-find-one` with no field-map) on fields other
+than the key are left out, as Java's simple map: code passes a key map with more in it. Write a scope check beside a
+full key as `condition(field, value)`, never in the key's map.
 
 | Member | |
 |---|---|
 | `condition(field, value)` | The field equals the value; a null value is `IS NULL`. Replaces an earlier `condition(field, value)` or map entry for the field |
 | `condition(field, operator, value)` | A comparison; the operators are [below](#conditions). An unknown one is an error |
-| `condition(map)` | Each entry as an equals condition |
+| `condition(map)` | Each entry as an equals condition (a later `condition(field, value)` replaces it); beside the whole primary key, `one()` leaves out the entries on other fields |
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
@@ -841,7 +853,7 @@ These serve the Tools screens and generic services.
 | `getDatasourceGroupNames()` | The entity group names |
 | `clearEntityDefinitionFromCache(entityName)` | The definitions built from rows (data views) are read again on their next use |
 | `createAllAutoReverseManyRelationships()` | Nothing: the reverse relationships load with the definitions |
-| `checkTables(entityNames, groups)` | Checks, and creates or extends, the tables of the entities (of the groups, when given): `{ddl, errors, failed: [{entityName, error}]}` |
+| `checkTables(entityNames, groups)` | Checks, and creates or extends, the tables of the entities (of the groups, when given): `{ddl, errors, failed: [{entityName, error}]}`. It runs DDL, so it runs only where `runSqlStatement` does, with `DATABASE_ADMIN` for the permission |
 | `getEecaRuleCount()`, `eecaRulesByEntityName.get(entityName)` | How many entity ECA rules there are; the rules of an entity |
 | `getQueryStatsList(orderByField, entityFilter, sqlFilter)` | The statement statistics of this server, when `entity-facade@query-stats` is on |
 | `clearQueryStats()` | Clears them |
@@ -939,7 +951,8 @@ A future:
 |---|---|
 | `parameters(map)`, `parameter(name, value)` | Parameters over the job's own |
 | `localOnly(flag)` | Accepted; a job runs on this server |
-| `run()` | Starts the job; its job run id. A job that cannot start is an error message and null |
+| `withLock(flag)` | The run takes the job's lock (`ServiceJobRunLock`) as a scheduled run does, so neither the schedule nor another locked run starts the job beside it. It is refused while another run holds the lock. Without it a run outside the schedule takes no lock |
+| `run()` | Starts the job; its job run id. A job that cannot start, a locked run whose lock is held too, is an error message and null |
 
 ### RestClient
 
@@ -1015,7 +1028,7 @@ const page = ec.service.rest().uri().protocol("https").host("example.com").port(
 
 | Member | |
 |---|---|
-| `nextCronExecution(cron, after)` | Epoch millis of the next time a Quartz cron expression (seconds first) is due after the moment (now for null); null when never |
+| `nextCronExecution(cron, after, timeZone)` | Epoch millis of the next time a Quartz cron expression (seconds first) is due after the moment (now for null); null when never. The expression is read in `timeZone` (an IANA name: a person's or an event's schedule), else the server's, `instance@default-time-zone`, as a job's cron is; an unknown zone is an error |
 | `getCronDescription(cron)` | The expression in English words |
 | `isLastRunBeforeLastSchedule(cron, lastRun, description, now)` | Whether there is no last run, or it is before the latest time the expression came due |
 | `restApi.resolveService(path, method)` | The service of a Service REST API path (without `/rest/s1`): `{serviceName, path, method, pathParameters}`; not an authorization check |
@@ -1027,7 +1040,7 @@ const page = ec.service.rest().uri().protocol("https").host("example.com").port(
 | `getJobRunner()` | The scheduled job runner's counts: `getLastExecuteTime()`, `getExecuteCount()`, `getTotalJobsRun()`, `getLastJobsActive()`, `getLastJobsPaused()` |
 | `jobWorkerPool` | The service worker pool: `getActiveCount()`, `getPoolSize()`, `getMaximumPoolSize()`, `getCorePoolSize()`, `queue.size()`, `queue.remainingCapacity()` |
 | `ssoAvailable` | Whether this build has single sign-on |
-| `passAuthority(endpoint)` | A PASS frontend's client of its authority over gRPC: `call(call)`, `upload(call, file)`, `download(call)`. Throws in a build without gRPC |
+| `passAuthority(endpoint)` | A PASS frontend's client of its authority over gRPC: `call(call)`, `upload(call, file)`, `download(call)`, and `names(siteId)`, whether the endpoint is `edge:` and an active pairing's setup names the site (mr-pass on an all-in-one node runs a site no pairing names in its local mode). Throws in a build without gRPC |
 | `callXml(...)` | A generated `<service-call>` in one call; generated code only |
 
 ## `ec.screen`
@@ -1036,7 +1049,9 @@ Screen renders from a script: a report as text or bytes, an email body, a test o
 
 | Member | |
 |---|---|
-| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters}` in this execution context: `{status, contentType, text, bytes}` |
+| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters, fenced, screensOnly}` in this execution context: `{status, contentType, text, bytes}`. `fenced`: under the read fence with every writing transition held, as an agent's render (nothing it runs writes or reaches outside); `screensOnly`: a path whose target is a transition answers 404 and runs nothing |
+| `pathTarget(rootScreen, path)` | What a path of screen names reaches under the root screen (the webroot's when empty): `"screen"`, `"transition"`, `"file"`, or null when it does not resolve; reads definitions only |
+| `pathLocation(rootScreen, path)` | The location of the screen a path of screen names names under the root screen (the webroot's when empty; its last name's, not a default subscreen under it, through a `no-sub-path` wrapper), or null when it does not resolve (logged) or ends in a transition, a file or an extra path (an apps root's subscreen by name: the app's root); resolves the path as a request would, which may evaluate a `conditional-default`, and runs no actions |
 | `makeRender()` | A builder over `render` (below) |
 | `makeTest()` | Java's `ScreenTest` (below) |
 | `isRenderModeValid(mode)` | Whether the render mode is configured |
@@ -1123,9 +1138,9 @@ empty, and a send needs a request.
 | `getHostName(withPort)` | The host the request was for; with `true`, with its port |
 | `getWebappRootUrl(requireFullUrl, useEncryption)` | Empty when a path-only link will do, else the scheme and host of the conf webapp. The request's `Host` only when a `root-screen` pattern other than `.*` names it (a site of its own, [Run-Deploy](../Run-Deploy.md#several-sites-by-host-name)), with the conf's scheme and port; never another `Host` header |
 | `getWebappRootUrl(webappName, servletContextPath, requireFullUrl, useEncryption)` | The same for a named webapp |
-| `getResourceDistinctValue()` | A value that changes when the server starts, for the `?v=` of asset links |
+| `getResourceDistinctValue()` | A value that changes when the server starts; an asset link's `?v=` is its content's, `sri.assetVersion(path)` (a URL with this `v` has the day's cache, not the year's) |
 | `reservedPaths` | The first path segments the framework reserves on every host, an array of text as written (`Login`): the host's own routes (`git`, `ci`, `dav`, `mcp`, `assist`, `.well-known`...), the framework's screens and its sign-in, token and asset paths, whether or not this binary's features serve them now, and after them the first segment of each servlet the conf's `webroot` webapp declares, enabled or not (the default conf's `search` and `dashboard`, a component's web script such as PASS's `trk` and `trk-o`), since a servlet answers on every host. `ci` and `.well-known` are in it though the host uses only some of their sub-paths (`reservedSubPaths`): an app keeps the names that own everything under them (a repository group, a mount, a handle) off every one of these, since `/ci/runner` would shadow a group `ci`'s `runner`, comparing without case where its names are. There with no request too ([Attack-Surface](../security/Attack-Surface-Routes.md#host-routes-and-servlets)) |
-| `reservedSubPaths` | The sub-paths the host uses of `ci` and `.well-known`, `segment/sub-path` (`ci/runner`, `.well-known/caldav`, `.well-known/carddav`, `.well-known/agent-card.json`, `.well-known/mcp.json`, `.well-known/ai-catalog.json`). A site page's route or redirect stays off these and the wholly reserved segments (`reservedPaths` without `ci` and `.well-known`), and may take the rest: `/.well-known/security.txt`, `/ci` |
+| `reservedSubPaths` | The sub-paths the host uses of `ci` and `.well-known`, `segment/sub-path` (`ci/runner`, `.well-known/caldav`, `.well-known/carddav`, `.well-known/agent-card.json`, `.well-known/mcp.json`, `.well-known/ai-catalog.json`, `.well-known/oauth-protected-resource`, `.well-known/oauth-authorization-server`). A site page's route or redirect stays off these and the wholly reserved segments (`reservedPaths` without `ci` and `.well-known`), and may take the rest: `/.well-known/security.txt`, `/ci` |
 | `servesFrameworkScreens` | Whether this request's host serves the framework's screens (`/qapps`, `/Login`, the apps) beside its root's own: false on a site of its own whose `root-screen` refuses them or leaves `framework-routes` unset ([Run-Deploy](../Run-Deploy.md#several-sites-by-host-name)), where a link to an app goes to the webapp's own host (`getWebappRootUrl(true)`); true with no request |
 | `rotateSession()` | Gives the browser a new session id after authentication, keeping the session's state |
 | `declineSession()` | Sends this response no session: no session or visitor cookie and no session token ([Attack-Surface](../security/Attack-Surface-Web.md#pages-without-a-session)) |
@@ -1136,10 +1151,10 @@ empty, and a send needs a request.
 | `getFieldValidationErrors(fieldName)` | The validation errors of one field, of the submit that led here and of this request |
 | `saveScreenLastInfo(path)` | Remembers the current screen path, or the one given, so a login can go back to it |
 | `getScreenHistory()` | The pages the user got in `html`, newest first: `[{name, url, urlNoParams}]` |
-| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists. With errors in the message facade they are added as `errors` and the status is 500, or 400 when every one is a validation error |
+| `sendJsonResponse(value)` | The value as the JSON response; entity values and lists as plain maps and lists. With errors in the message facade they are added as `errors`, and the status is 400 when the request was refused (errors added with `addError` or `addValidationError`) and 500 when anything failed (a service body that threw, a database error, a timeout) ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `sendJsonError(status, message)` | A JSON error response |
 | `sendError(errorCode, message, throwable)` | An error response as HTML, JSON or plain text, by the request's `Accept` |
-| `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment |
+| `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment. With errors in the message facade the errors go instead, with the status `sendJsonResponse` gives them |
 | `sendResourceResponse(location, inline, filename)` | The bytes at a resource location (`location#versionName` for a version), inline or (the default) as an attachment; 404 when nothing is there |
 | `sendPinnedResourceResponse(location, checksum, size, inline, filename)` | One revision of a file, for a reader that asks for it by range many times (a map archive, a media file): `location#versionName` (a location without one on storage that keeps versions is refused), read by range where the storage can, sent only while it is still the content recorded for it, `checksum` and `size` being the `tag` and `size` of `ec.resource.getContentAddress` (a file on disk, which has none, is checked by size only); else 409. `checksum` is the `ETag`, `Cache-Control: private, max-age=<resource-facade@pinned-max-age>, immutable` (a day) in place of `no-store`, a GET's one `Range`, `If-None-Match` and a strong `If-Range` answered, 405 for a method other than GET and HEAD; it writes nothing, so check access first. The URL must name the revision. True when the content was answered |
 | `sendBytesResponse(bytes, contentType, inline, filename)` | Bytes as the response. With no content type PDF, PNG, GIF and JPEG are told from the first bytes. Null bytes are a 404 |
@@ -1375,7 +1390,7 @@ Members Moqui Java does not have.
 |---|---|
 | `ec` | `search`, `llm` |
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
-| `ec.user` | `machineTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
+| `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format` |
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsUser`, `isPermitted`, `isPermittedOwn` |

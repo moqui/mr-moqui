@@ -210,7 +210,7 @@ impl EntityDataWriter {
     }
 
     /// Every entity and every field: a full backup, for a caller that holds the sealed `ADMIN_BACKUP_DOWNLOAD`, each
-    /// encrypted field as its stored ciphertext, which only this keyring opens (plans/Sealed-Secrets.md §3.10). Without
+    /// encrypted field as its stored ciphertext, which only this keyring opens (plans/archive/Sealed-Secrets.md §3.10). Without
     /// it the entities generic access does not read (identity-admin, secret-config, audit, a view over one) are not
     /// written, and neither are the password and encrypted fields of the others (plans/archive/Security-Review-Medium.md
     /// SEC-TLS-05). No encrypted field is decrypted to write either.
@@ -254,7 +254,7 @@ impl EntityDataWriter {
             ));
         }
         // a full backup carries the keyring's rows first, so a restore holds the keys before the values written under them
-        // (plans/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
+        // (plans/archive/Sealed-Secrets.md §3.10): a clean database under the same seal otherwise makes a key of its own first
         if self.full {
             if let Some(at) = names.iter().position(|name| name == KEYRING_ENTITY) {
                 let keyring = names.remove(at);
@@ -678,7 +678,7 @@ fn write_new<T>(
 
 /// Deflated, stamped now, and zip64 when an entry or the archive passes 4 GiB, as `ZipOutputStream` writes them.
 fn entry_options() -> SimpleFileOptions {
-    let now = jiff::Zoned::now().datetime();
+    let now = jiff::ZonedDateTime::now().datetime();
     let stamp = (|| {
         DateTime::from_date_and_time(
             u16::try_from(now.year()).ok()?,
@@ -701,10 +701,12 @@ fn zip_error(zip_filename: &str, err: ZipError) -> Error {
     Error::new(format!("could not write zip {zip_filename}")).with_source(err)
 }
 
-/// As Java's `EntityDataWriterImpl`, a write that fails is logged and a message error, and nothing is counted for it.
+/// As Java's `EntityDataWriterImpl`, a write that fails is logged and a message error, and nothing is counted for it:
+/// recorded by its kind, a fault (a file or a query that failed) unless its kind is a refusal's (MD5-5).
 fn write_failed(target: &str, err: &Error) -> u64 {
     tracing::warn!(error = %err, "Error writing data to {target}");
-    add_error(format!("Error writing data to {target}: {}", err.message()));
+    let kind = crate::error::ErrorKind::of(err);
+    (crate::hooks::get().add_failure)(format!("Error writing data to {target}: {}", err.message()), kind);
     0
 }
 

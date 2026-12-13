@@ -210,7 +210,7 @@ pub fn has_permission(user_permission_id: &str) -> Result<bool, Error> {
         return Ok(false);
     };
     // a request signed in by an app password, an access token or a key made for one service holds no sealed permission
-    // (plans/Sealed-Secrets.md §3.6 "Credential scope"): a stolen one acts only within its scope
+    // (plans/archive/Sealed-Secrets.md §3.6 "Credential scope"): a stolen one acts only within its scope
     if !super::signin_core::sealed_permission_allowed(user_permission_id)
         && crate::service::sealed_permissions().contains(user_permission_id)
     {

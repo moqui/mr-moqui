@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Group Manager reviews group tasks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The business process story of the HEMP book's appendix, a sentence an activity and a paragraph between
+        breaks (dev-aide/book/Examples.md#business-process-story). The Group Tasks by Milestone Screen designs the third
+        paragraph.</description>
+    <activity id="amn0l" actors="GroupManager"><action>reviews tasks assigned to a group they manage including information
+        such as task name, task type, description, priority, estimated work time, actual work time (work time so far),
+        status, and due date</action></activity>
+    <activity id="ax09q" actors="GroupManager"><action>assigns tasks to a member of their group, or delegates the task to
+        another group</action></activity>
+    <break/>
+    <activity id="a286g" actors="GroupManager"><action>reviews tasks assigned to all members of their group</action></activity>
+    <activity id="avesn" actors="GroupManager"><action>may assign a task assigned to a Contributor in their group to another
+        Contributor in their group, or delegate it to another group</action></activity>
+    <break/>
+    <activity id="a3wcn" actors="GroupManager Contributor"><action>review outstanding tasks not associated with a milestone
+        and the tasks associated with the next two milestones along with a total estimated time for all open tasks
+        (deferred, omitted from design) and the working time available for the group in each milestone work period
+        (deferred, omitted from design)</action></activity>
+    <activity id="agxzp" actors="GroupManager"><action>moves tasks between milestones and the unassociated set to plan work
+        for the next milestone</action></activity>
+    <break/>
+    <activity id="afw62" actors="GroupManager Contributor"><action>review a task plan chart that shows for each Contributor
+        the recent tasks worked on and projects future tasks for the next milestone (sorted by priority/dependency, then
+        by estimated time shortest first for equal priorities), with task working time determined by available calendar
+        configured for each Contributor</action></activity>
+    <activity id="ag6qc" actors="GroupManager"><action>reassigns tasks to Contributors as needed to balance the work load
+        for the coming milestone</action></activity>
+    <break/>
+    <activity id="ao6g9" actors="Contributor">
+        <condition>When Contributor has no tasks assigned to them needing attention or when wondering about other work to be
+            done</condition>
+        <action>reviews tasks assigned to a group they are a member of</action>
+    </activity>
+    <activity id="amwzl" actors="Contributor"><action>accepts task assigned to a group they are in, making the task assigned
+        to them</action></activity>
+</process-story>

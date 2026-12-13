@@ -49,10 +49,26 @@ fn the_permissions_name_the_commands_of_the_app_manifest() {
         "capture_overlay",
         "capture_ink",
         "capture_overlay_close",
+        "call_state",
+        "call_status",
     ] {
         let permission = format!("allow-{}", command.replace('_', "-"));
         assert!(PERMISSIONS.contains(&permission.as_str()), "{permission}");
     }
+}
+
+/// The vault's device memory takes no consent from the page: the bridge sends the action and minutes only (no
+/// `gesture`, which a page's script could forge by calling the IPC itself); the app's own dialog asks the person.
+#[test]
+fn the_vault_memory_call_carries_no_consent_from_the_page() {
+    let memory = SCRIPT
+        .split("ask(\"vault_memory\"")
+        .nth(1)
+        .and_then(|rest| rest.split("})").next())
+        .unwrap();
+    assert!(memory.contains("action:") && memory.contains("minutes:"), "{memory}");
+    assert!(!SCRIPT.contains("gesture"));
+    assert!(!SCRIPT.contains("userActivation"));
 }
 
 #[test]
@@ -189,6 +205,8 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
     assert_eq!(
         commands,
         [
+            "call_state",
+            "call_status",
             "capture_choose",
             "capture_ink",
             "capture_overlay",
@@ -205,6 +223,65 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
         ]
     );
     assert!(resolved.denied_commands.is_empty());
+}
+
+/// The app's capabilities name webviews, not windows: Tauri grants a command when either label matches, so a child
+/// webview in the main window or an app window (a web tab, `web-<n>`) gets none of their commands
+/// (plans/archive/Autofill-Tools.md §3.2 rule 2).
+#[test]
+fn a_child_webview_of_an_app_window_resolves_to_no_command() {
+    use std::collections::BTreeMap;
+    use tauri::ipc::RuntimeCapability;
+    use tauri::utils::acl::capability::{Capability, CapabilityFile};
+    use tauri::utils::acl::manifest::Manifest;
+    use tauri::utils::acl::resolved::Resolved;
+    use tauri::utils::platform::Target;
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/gen/schemas/acl-manifests.json");
+    let acl: BTreeMap<String, Manifest> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let one = |file: CapabilityFile| -> Capability {
+        let CapabilityFile::Capability(capability) = file else {
+            panic!("one capability");
+        };
+        capability
+    };
+    let splash = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities/splash.json");
+    let splash = one(std::fs::read_to_string(splash).unwrap().parse().unwrap());
+    let mut capabilities = vec![
+        ("main", one(capability("http://127.0.0.1:18080").build())),
+        ("main", one(capability(crate::node::scheme::NODE_ORIGIN).build())),
+        ("main", splash),
+    ];
+    for (_, builder) in crate::client::windows::capabilities() {
+        let capability = one(builder.build());
+        let label = if capability.identifier == "client-shell" {
+            "main"
+        } else {
+            "remote-3"
+        };
+        capabilities.push((label, capability));
+    }
+    for (label, capability) in capabilities {
+        let identifier = capability.identifier.clone();
+        assert!(capability.windows.is_empty(), "{identifier} names a window");
+        let resolved = Resolved::resolve(&acl, [(identifier.clone(), capability)].into(), Target::current()).unwrap();
+        assert!(!resolved.allowed_commands.is_empty(), "{identifier}");
+        for (command, grants) in &resolved.allowed_commands {
+            for grant in grants {
+                assert!(grant.windows.is_empty(), "{identifier} {command} names a window");
+                assert!(
+                    grant.webviews.iter().any(|w| w.matches(label)),
+                    "{identifier} {command} {label}"
+                );
+                for web in ["web-1", "web-main", "main-web-1"] {
+                    assert!(
+                        !grant.webviews.iter().any(|w| w.matches(web)),
+                        "{identifier} {command} {web}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -294,7 +371,8 @@ fn a_tag_is_one_notification_id_per_account() {
     assert_eq!(tag_id(None, None), None);
     // a node's pages (configurations 1 and 2) may clear their notifications too
     assert!(PERMISSIONS.contains(&"allow-notify-clear"));
-    assert!(SCRIPT.contains("notifyClear: (tag) => invoke(\"notify_clear\""));
+    // with the message a room was read up to (the phone keeps a newer message's; the desktop takes it too)
+    assert!(SCRIPT.contains("notifyClear: (tag, upTo) => invoke(\"notify_clear\", { tag: String(tag || \"\"), upTo:"));
 }
 
 /// SEC-CLI-117: a window's screen protection is held while any reason holds it, and let go when the last one goes.

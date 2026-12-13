@@ -273,7 +273,7 @@ fn test_ring(label: &str) -> (Arc<crate::seal::Keeper>, EntityFacade, std::path:
     (Arc::new(keeper), crate::testing::open(), dir)
 }
 
-/// A rotation of the session key (plans/Sealed-Secrets.md S2) keeps every session: a cookie names the generation of
+/// A rotation of the session key (plans/archive/Sealed-Secrets.md S2) keeps every session: a cookie names the generation of
 /// the key that signed it, one signed by the previous version is accepted until that version's lifetime ends, also
 /// after two rotations in a row, and an emergency rotation refuses it at once. Before S2 a new cookie key ended every
 /// session (the gap this test pinned).
@@ -953,7 +953,7 @@ fn guarantee_flush_survives_clearing_the_factory_map() {
 }
 
 /// On a node behind an edge node, eventual mode writes a session new in a request before its response, and a new id
-/// after sign-in, so another member of the pool that the new cookie hashes to finds it (plans/Edge-Node2.md §4.4); a
+/// after sign-in, so another member of the pool that the new cookie hashes to finds it (plans/archive/Edge-Node2.md §4.4); a
 /// later change of a written session waits for the flush as before. Elsewhere a new session waits too.
 #[test]
 fn a_new_session_is_written_before_its_response_behind_an_edge_node() {
@@ -1000,7 +1000,7 @@ fn a_new_session_is_written_before_its_response_behind_an_edge_node() {
 }
 
 /// On a member of a pool, a live copy that sat unused more than a few seconds is read again from its row when a request
-/// brings it back (another member may have served it, plans/Edge-Node2.md §4.4); one used just now, or on a node that
+/// brings it back (another member may have served it, plans/archive/Edge-Node2.md §4.4); one used just now, or on a node that
 /// is not pooled, is taken as it is.
 #[test]
 fn a_session_coming_back_to_a_pool_member_is_read_again() {
@@ -1073,6 +1073,66 @@ fn login_key_header_logs_in_and_an_expired_key_does_not() {
     assert!(login::apply_header_keys(Some("temp-key"), None, None).unwrap());
     assert_eq!(current_username().unwrap().as_deref(), Some("ada"));
     assert_eq!(guard.session_id(), rotated);
+}
+
+/// A presenter's sign-in key (plans/archive/Assist-Presenter.md §2.3): no key login takes it, the presenter's sign-in
+/// takes it once and marks the session, and the attribute setters app code reaches leave the mark alone.
+#[test]
+fn a_presenter_key_signs_in_once_and_marks_the_session_for_good() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "presenter.view", "Secret1!");
+    let key = login::make_presenter_key("presenter.view", "content:P1").unwrap();
+    let _request = RequestSessionScope::begin();
+    let _guard = bind(&factory, None, None, false).unwrap();
+    assert!(
+        login::apply_header_keys(Some(&key), None, None).is_err(),
+        "a key login refuses its scope"
+    );
+    assert!(login::apply_header_keys(Some(&key), None, Some(login::PRESENTER_KEY_SCOPE)).is_err());
+    assert!(current_username().unwrap().is_none());
+    assert_eq!(login::sign_in_presenter_key(&key).unwrap(), "content:P1");
+    assert_eq!(current_username().unwrap().as_deref(), Some("presenter.view"));
+    assert_eq!(presenter_mark().as_deref(), Some("content:P1"));
+    set_session_attribute(PRESENTER_MARK, None);
+    set_session_attribute_json(PRESENTER_MARK, Some(serde_json::json!("call:P1")));
+    update_session_attribute(PRESENTER_MARK, |_| None);
+    assert_eq!(
+        presenter_mark().as_deref(),
+        Some("content:P1"),
+        "app code cannot lift the mark"
+    );
+    login::logout().unwrap();
+    assert!(login::sign_in_presenter_key(&key).is_err(), "taken once");
+    assert!(login::sign_in_presenter_key("not-a-key").is_err());
+    let late = login::make_presenter_key("presenter.view", "content:P2").unwrap();
+    facade
+        .find("moqui.security.UserLoginKey")
+        .unwrap()
+        .eq("loginKey", Value::string(hash_login_key(&late).unwrap()))
+        .update_all([("thruDate".to_string(), stamp(1))])
+        .unwrap();
+    assert!(login::sign_in_presenter_key(&late).is_err(), "past its minute");
+}
+
+/// The sockets that check a session cookie outside the screen requests find a presenter's mark by the session's id once
+/// its request ended (live on this node), and refuse a content tab (notws `user_of`).
+#[test]
+fn a_presenter_sessions_mark_is_found_by_its_id() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let factory = Arc::clone(ctx.factory());
+    create_user(&facade, "presenter.socket", "Secret1!");
+    let key = login::make_presenter_key("presenter.socket", "content:P3").unwrap();
+    let id = {
+        let _request = RequestSessionScope::begin();
+        let guard = bind(&factory, None, None, false).unwrap();
+        login::sign_in_presenter_key(&key).unwrap();
+        guard.session_id()
+    };
+    assert_eq!(presenter_mark_of(&factory, &id).as_deref(), Some("content:P3"));
+    assert_eq!(presenter_mark_of(&factory, "no-such-session"), None);
 }
 
 #[test]

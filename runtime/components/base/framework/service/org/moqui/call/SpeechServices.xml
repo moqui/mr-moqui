@@ -12,19 +12,27 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- Text to speech for server code (plans/archive/Machine-Learning.md §2.6): speak#Text, stream#Speech (a screen
+    transition's streamed response) and get#TextPrompt (a phone prompt from text, cached under
+    runtime/tmp/speech-prompts) speak through the model bound to the speak feature, on an OpenAI-compatible endpoint
+    (/v1/audio/speech) or the built-in engine, with the user's api quota checked and the call kept as an LlmCall;
+    refused to an external user. -->
 <!-- Speech to text for server code (plans/archive/Comms-Framework.md §6.4, §10.1): one audio file to text by the model bound to the
-    transcribe feature on an OpenAI-compatible endpoint (moqui-llm; docs/ai/Models.md), with the user's api quota checked and
-    the call kept as an LlmCall. Call captions, voicemail (V2) and recording transcripts (W5) use it. In a binary without the
-    agent runtime (the llm feature) the answer is reasonCode notBuiltIn. Both services are internal: the caller checks who
-    may send that audio out (the consent policy) before calling. -->
+    transcribe feature (or transcribe-live for captions, which falls back to transcribe when unbound), on an
+    OpenAI-compatible endpoint or the built-in engine's local endpoint (moqui-llm; plans/archive/Machine-Learning.md
+    §2.2), with the user's api quota checked and the call kept as an LlmCall. Call captions, voicemail (V2) and
+    recording transcripts (W5) use it. In a binary without the agent runtime (the llm feature) the answer is reasonCode
+    notBuiltIn. Both services are internal: the caller checks who may send that audio out (the consent policy) before
+    calling. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="transcribe" noun="Audio" type="rust" location="moqui_core::service::speech::transcribe_audio"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal: the audio at audioLocation (a resource location), or in audio (bytes, or base64 text), as
-            text. A transcription that does not work is an answer, not a failed service: reasonCode (notBuiltIn,
-            notConfigured, invalid, quota, timeout, failed) and errorText, so the caller keeps the audio and records the
-            state. The quota and the LlmCall are userId's (the current user by default); purpose is kept as the call's
+            text. A transcription that does not work is an answer, not a failed service: reasonCode (notBuiltIn: no agent
+            runtime, or a model on the built-in engine with no engine in this binary; notConfigured, invalid, quota,
+            timeout, failed; canceled: stopped by its progressService) and errorText, so the caller keeps the audio and
+            records the state. The quota and the LlmCall are userId's (the current user by default); purpose is kept as the call's
             client (captions:&lt;callSessionId&gt;, voicemail:&lt;voicemailId&gt;).</description>
         <in-parameters>
             <parameter name="audioLocation"/>
@@ -34,10 +42,51 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="prompt"><description>Words to expect (names, terms)</description></parameter>
             <parameter name="userId"/>
             <parameter name="purpose"/>
+            <parameter name="feature" default-value="transcribe"><description>The binding: transcribe, or transcribe-live
+                (live speech, falling back to transcribe when unbound)</description></parameter>
             <parameter name="timeoutSeconds" type="Integer"/>
+            <parameter name="maxSeconds" type="Integer"><description>The longest the audio may be, for a model on the
+                built-in engine, which decodes it in this process (voicemail@max-seconds for voicemail); empty is 600. With
+                turns, the longest recording taken (two hours when empty, four at most)</description></parameter>
+            <parameter name="turns" type="Boolean" default="false"><description>A whole recording (a call recording's
+                track, a file; plans/archive/Machine-Learning.md §2.9), WAV or Ogg Opus only: decoded on its own
+                timeline (a recorder's gaps as silence), cut into stretches of speech by level, and each stretch
+                transcribed on its own with its time: turnList, failedCount (stretches the provider failed on, each
+                logged) and durationMs; text is the turns joined</description></parameter>
+            <parameter name="progressService"><description>With turns: an internal service told the fraction done now and
+                then, as {progressId, fraction}, with authorization disabled; it answers cancel true to stop the
+                transcription, which then ends canceled (a file's transcript job discarded meanwhile)</description></parameter>
+            <parameter name="progressId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="text"/>
+            <parameter name="turnList" type="List"><description>With turns: {startMs, endMs, text} in order, from the
+                start of the audio</description></parameter>
+            <parameter name="failedCount" type="Integer"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="prepare" noun="SpeechAudio" type="rust" location="moqui_host::speech_audio::prepare_speech_audio"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal (a file's transcript, plans/archive/Machine-Learning.md §2.9): the audio at location (from a caller with
+            authorization disabled, which checked who may read it) as transcribe#Audio reads a whole recording: a WAV or
+            an Ogg Opus file in place (audioLocation is location); any other audio or video through the media helper
+            (MediaServices transcode, phone-wav at 16 kHz, its loudness made even) to a WAV under runtime://tmp/speech-audio
+            that the caller removes (temporary). With no helper (none installed, media@enabled false, a build without the
+            media feature) reasonCode notAvailable: only WAV and Ogg Opus are taken. A file the helper cannot read is
+            badAudio; another failure of its job is the job's reason code (busy, timeout). fileName is the file's name, whose
+            extension says which to try first.</description>
+        <in-parameters>
+            <parameter name="location" required="true"/>
+            <parameter name="fileName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="audioLocation"/>
+            <parameter name="mediaType"/>
+            <parameter name="temporary" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="errorText"/>
         </out-parameters>
@@ -45,13 +94,104 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="SpeechProvider" type="rust" location="moqui_core::service::speech::get_speech_provider"
             authenticate="false" allow-remote="false" transaction="ignore">
-        <description>Internal: whether speech to text works now (a model is bound to transcribe), and what a consent notice
-            names: providerLabel (the endpoint and model) and local (the endpoint is on this deployment's own network).
-            Else reasonCode and errorText as transcribe#Audio.</description>
+        <description>Internal: whether speech to text works now for feature (a model is bound to it; transcribe-live
+            falls back to transcribe), and what a consent notice names: providerLabel (the endpoint and model) and local
+            (the endpoint is on this deployment's own network, or the built-in engine). Else reasonCode and errorText as
+            transcribe#Audio.</description>
+        <in-parameters>
+            <parameter name="feature" default-value="transcribe"><description>transcribe, transcribe-live (captions) or
+                speak (text to speech)</description></parameter>
+        </in-parameters>
         <out-parameters>
             <parameter name="available" type="Boolean"/>
             <parameter name="providerLabel"/>
             <parameter name="local" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="speak" noun="Text" type="rust" location="moqui_core::service::speech::speak_text_service"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: text spoken by the model bound to feature (speak), as audio (bytes) in format: ogg-opus (Ogg
+            Opus at 48 kHz, the default), wav or pcm (mono 16-bit at rate, 24000 by default). At most 4000 characters, in
+            timeoutSeconds (120 by default, 600 at most). With a transaction open the call is refused unless
+            allowInTransaction (then made with it suspended). A call that does not work is an answer, not a failed
+            service: reasonCode (notBuiltIn, notConfigured: nothing bound or the built-in model not downloaded, invalid,
+            refused: an external user or a transaction open, quota, timeout, failed) and errorText. The quota and the
+            LlmCall are userId's (the current user by default); purpose is kept as the call's client.</description>
+        <in-parameters>
+            <parameter name="text" required="true"/>
+            <parameter name="voice"><description>One of the model's voices; empty is its default (its api-config voice)</description></parameter>
+            <parameter name="language"><description>An ISO 639-1 code, for a model that takes one</description></parameter>
+            <parameter name="format" default-value="ogg-opus"><description>ogg-opus, wav or pcm</description></parameter>
+            <parameter name="rate" type="Integer"><description>The rate of wav and pcm, 8000 to 48000; empty is 24000</description></parameter>
+            <parameter name="speed" type="BigDecimal"><description>0.25 to 4; empty is the model's own</description></parameter>
+            <parameter name="feature" default-value="speak"/>
+            <parameter name="userId"/>
+            <parameter name="purpose"/>
+            <parameter name="timeoutSeconds" type="Integer"/>
+            <parameter name="allowInTransaction" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="audio" type="byte[]"/>
+            <parameter name="mediaType"><description>audio/ogg, audio/wav, or audio/pcm;rate=N</description></parameter>
+            <parameter name="rate" type="Integer"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="providerLabel"/>
+            <parameter name="local" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="stream" noun="Speech" type="rust" location="moqui_core::service::speech::stream_speech"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal, for a screen transition (default-response type="none", begin-transaction="false"): text
+            spoken as the response, streamed as the model makes it, with the parameters of speak#Text (ogg-opus by default;
+            a wav stream's header names no length). A refusal before the first audio is a JSON error with its status
+            (400 invalid, 403 refused, 429 quota, 503 notConfigured or notBuiltIn, 504 timeout, else 502) and reasonCode
+            and errorText; one after it ends the body abnormally. The transition checks who may ask.</description>
+        <in-parameters>
+            <parameter name="text" required="true"/>
+            <parameter name="voice"/>
+            <parameter name="language"/>
+            <parameter name="format" default-value="ogg-opus"/>
+            <parameter name="rate" type="Integer"/>
+            <parameter name="speed" type="BigDecimal"/>
+            <parameter name="feature" default-value="speak"/>
+            <parameter name="userId"/>
+            <parameter name="purpose"/>
+            <parameter name="timeoutSeconds" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="reasonCode"/>
+            <parameter name="errorText"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="TextPrompt" type="rust" location="moqui_core::service::speech::get_text_prompt"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: text as a phone prompt, the 48 kHz WAV the SIP engine plays (it calls the same code for a
+            menu's, an option's, a queue's, a greeting's and a notice's text): promptLocation (under
+            runtime://tmp/speech-prompts/), kept by text, voice, language and the speak model's version, so it is spoken
+            again only when one changes; made is true when it was spoken now. It waits for another caller speaking the
+            same text and speaks after a recent failure: the services call it async when a prompt text is saved, so calls
+            find it ready (a call itself never waits: the engine's own path answers busy or the remembered failure at once).
+            Else reasonCode and errorText as speak#Text.</description>
+        <in-parameters>
+            <parameter name="text" required="true"/>
+            <parameter name="voice"><description>Empty is calls@prompt-voice, else the model's default</description></parameter>
+            <parameter name="language"/>
+            <parameter name="userId"><description>Whom the speaking counts against (quota, external-user refusal, LlmCall): the
+                user who saved the text; empty is the framework's own</description></parameter>
+            <parameter name="purpose"/>
+            <parameter name="timeoutSeconds" type="Integer"><description>Empty is 120</description></parameter>
+            <parameter name="maxSeconds" type="Integer"><description>The longest the prompt is; empty is 120</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="promptLocation"/>
+            <parameter name="made" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="errorText"/>
         </out-parameters>

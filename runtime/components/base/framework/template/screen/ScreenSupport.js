@@ -44,7 +44,7 @@
     ];
     const formElements = [
         "form-single", "form-list", "row-actions", "field", "header-field", "first-row-field", "second-row-field",
-        "last-row-field", "default-field", "conditional-field", "check", "date-find", "date-period", "date-time",
+        "last-row-field", "default-field", "conditional-field", "check", "date-find", "date-period", "time-range", "date-time",
         "display", "display-entity", "drop-down", "dynamic-options", "editable", "file", "hidden", "ignored",
         "lookup", "password", "radio", "range-find", "reset", "submit", "text-area", "text-find", "text-line", "scan-input",
         "entity-options", "list-options", "option", "depends-on", "field-layout", "field-group", "field-accordion",
@@ -71,12 +71,15 @@
     const markdownTextExpr = (node) => `((t) => (t && t !== "null" ? String(t).trim() : ""))(ec.resource.expandNoL10n(${jsString(attr(node, "text") || "")}))`;
     const htmlViewTextExpr = (node) => `${htmlViewTextFn}(ec.resource.expandNoL10n(${jsString(attr(node, "text") || "")}), ec.resource.expandNoL10n(${jsString(attr(node, "html") || "")}))`;
 
-    // The description of the current status of a status-bar for the text and print modes, as an expression: the StatusItem's
-    // description, else the id; empty without a status.
-    const statusTextExpr = (node) => `((id) => { const v = String(id === null || id === undefined ? "" : id).trim(); if (!v || v === "null") return ""; ` +
+    // The description of the current status of a status-bar for the text and print modes, as an expression: its title in the
+    // labels (labelsFn, the code of a function giving the status-bar's labels object, else one of statusLabelsCode(node), called
+    // only when there is a status), else the StatusItem's description, else the id; empty without a status.
+    const statusTextExpr = (node, labelsFn) => `((id, $lf) => { const v = String(id === null || id === undefined ? "" : id).trim(); if (!v || v === "null") return ""; ` +
+        `const $lb = $lf ? $lf() : null; ` +
+        `if ($lb && Object.prototype.hasOwnProperty.call($lb, v)) return String($lb[v]); ` +
         `const find = ec.entity.find("moqui.basic.StatusItem").condition("statusId", v).useCache(true); ` +
         `const item = (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one(); ` +
-        `return item && item.description ? String(item.description) : v; })(ec.resource.expandNoL10n(${jsString(attr(node, "status-id") || "")}))`;
+        `return item && item.description ? String(item.description) : v; })(ec.resource.expandNoL10n(${jsString(attr(node, "status-id") || "")}), ${labelsFn || (attr(node, "labels") ? `() => (${statusLabelsCode(node)})` : "null")})`;
 
     // A map-view's attributes, checked, for every mode (plans/archive/Maps.md §3.2): `config`, what m-map takes (WGS84, longitude first:
     // center [lon, lat], extent [west, south, east, north], points [{id, lon, lat, label, precisionEnumId, precision, source}],
@@ -767,12 +770,77 @@
         return childrenNamed(form, "field").filter((field) => !listFieldHiddenWidget(field)).map((field) => [field]);
     };
 
+    // Whether a field's row widgets (default-field, conditional-field; or the sub-node named) take input: a form-list's focus-field
+    // goes to the first row that draws it so (plans/archive/MR-Upgrade-Framework.md, Round 2).
+    const INPUT_WIDGETS = ["text-line", "lookup", "scan-input", "text-area", "drop-down", "check", "radio", "date-time", "date-find", "date-period",
+        "time-range", "range-find", "text-find", "password", "file"];
+    const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
+        .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
+
     // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
+
+    // Whether a list field's header-field is one the user fills in to find (a text-find, a drop-down, a date range...): not a
+    // hidden, ignored or submit one, and with a widget other than a label, link, image or display. A Find Options dialog
+    // with such a field and no header-field submit gets a Find submit of its own (plans/Parity-Diffs.md).
+    const NOT_FIND_WIDGETS = new Set(["set", "hidden", "ignored", "submit", "reset", "label", "link", "image", "display", "display-entity"]);
+    const headerFindField = (field) => {
+        const sub = child(field, "header-field");
+        return !!sub && !child(sub, "hidden") && !child(sub, "ignored") && !child(sub, "submit") &&
+            sub.children.some((widget) => !NOT_FIND_WIDGETS.has(widget.name));
+    };
 
     // The code of a condition that turns a part of a form-list off for a render (row-selection condition, a view's move-condition):
     // true when it holds. A condition that fails to evaluate is logged naming the part and does not hold, so the part is left out.
     const heldCode = (expr, what) => `(() => {\ntry {\nreturn !!(${raw(expr)});\n} catch ($err) {\nec.logger.error(${jsString(`Leaving the ${what} out, its condition failed: `)} + $err);\nreturn false;\n}\n})()`;
+
+    // The code of a board's column-labels (view-board): an object from a column's value to its title, each an own property (so
+    // a value such as constructor is looked up with hasOwnProperty). The text is a comma list of value:title pairs (a value up to
+    // its first colon, each title localized; ${} in it expanded, as column-order's list is), or one ${} expression of a map, a
+    // Map, a list of value:title texts or [value, title] pairs, or a value:title text, evaluated as column-order's is
+    // (ec.resource.expression, its text a string, not code of the unit). A value whose title is empty is left out, so its
+    // column keeps its description; an expression that fails is logged as an error naming the screen and the board and gives
+    // no titles. attrName and parts name the attribute and what keeps its descriptions in that message (a status-bar's labels,
+    // its stages).
+    const columnLabelsCode = (text, what, attrName = "column-labels", parts = "columns") => {
+        const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text || "");
+        const failed = (call) => `(() => {
+try {
+return ${call};
+} catch ($err) {
+const $where = (() => { try { const $s = sri.getActiveScreenDef(); return String(($s && $s.location) || ""); } catch ($e) { return ""; } })();
+ec.logger.error(${jsString(`The ${attrName} of the ${what} in screen `)} + $where + ${jsString(` failed, its ${parts} keep their descriptions: `)} + $err);
+return null;
+}
+})()`;
+        const value = whole ? failed(`ec.resource.expression(${jsString(whole[1])}, "")`) :
+            String(text || "").includes("${") ? failed(`ec.resource.expandNoL10n(${jsString(text)})`) : jsString(text || "");
+        return `(($l, $loc) => {
+const $out = {};
+const $put = ($k, $v) => {
+const $key = $k == null ? "" : String($k).trim();
+const $title = $v == null ? "" : String($v).trim();
+if ($key && $title) Object.defineProperty($out, $key, {value: $loc ? ec.l10n.localize($title) : $title, enumerable: true, writable: true, configurable: true});
+};
+const $pair = ($p) => {
+if (Array.isArray($p)) { $put($p[0], $p[1]); return; }
+const $t = $p == null ? "" : String($p);
+const $c = $t.indexOf(":");
+if ($c > 0) $put($t.slice(0, $c), $t.slice($c + 1));
+};
+if ($l == null) return $out;
+if (typeof $l === "string") $l.split(",").forEach($pair);
+else if (Array.isArray($l)) $l.forEach($pair);
+else if ($l instanceof Map) { for (const [$k, $v] of $l) $put($k, $v); }
+else if (typeof $l === "object") { for (const $k of Object.keys($l)) $put($k, $l[$k]); }
+return $out;
+})(${value}, ${whole ? "false" : "true"})`;
+    };
+
+    // The code of a status-bar's labels, its stages' titles by status id as columnLabelsCode gives a board's (the same text and
+    // values), or null without labels.
+    const statusLabelsCode = (node) => (attr(node, "labels") ?
+        columnLabelsCode(attr(node, "labels"), `status-bar ${attr(node, "id") || ""}`.trim(), "labels", "stages") : "null");
 
     // One entry of an orderByField list as OrderBy::parse (moqui-db sql/condition.rs) reads it: signs and the case prefix,
     // an optional direction and null placement, then UPPER/LOWER. The html and qvt runtimes mark the active sort with it,
@@ -800,9 +868,29 @@
 
     const noops = (names) => T.noops(names);
 
+    // The key of a screen action (shortcut on a link, a container-dialog, a dynamic-dialog or a submit; docs/ui/TUI.md,
+    // Keys): one character that is not a space, as moqui_lib::shortcut::parse reads it, else "". The text is fixed: a key
+    // that changed with the data could not be learned.
+    const shortcutOf = (node) => {
+        const chars = Array.from(String(attr(node, "shortcut") || "").trim());
+        return chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0]) ? chars[0] : "";
+    };
+    // The keys of a status-bar's buttons (its shortcuts attribute, "OrderApproved:a, OrderCompleted:F"): {statusId: key}, each
+    // key read as shortcutOf reads one, the text fixed as there; moqui_lib::shortcut::pairs reads it for the lint.
+    const statusShortcutsOf = (node) => {
+        const out = {};
+        String(attr(node, "shortcuts") || "").split(",").forEach((pair) => {
+            const at = pair.indexOf(":");
+            if (at <= 0) return;
+            const chars = Array.from(pair.slice(at + 1).trim());
+            if (chars.length === 1 && !/[\s\x00-\x1f\x7f-\x9f]/.test(chars[0])) out[pair.slice(0, at).trim()] = chars[0];
+        });
+        return out;
+    };
+
     return {
         beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, bufferedListRows, cellNeedsContext, formListColumns, headerSub, heldCode, parseOrder, exprEnd, noops
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

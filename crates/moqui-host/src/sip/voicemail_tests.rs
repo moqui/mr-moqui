@@ -72,9 +72,9 @@ fn no_answer_plays_the_greeting_and_beep_then_records_an_ogg_until_the_hash_key(
     assert_eq!(recorded.error, None);
     assert_eq!(recorded.duration_ms, 1500);
     let bytes = std::fs::read(&recorded.plan.path).unwrap();
-    let packets = audio::ogg_packets(&bytes).unwrap();
+    let packets = moqui_audio::ogg::packets(&bytes).unwrap();
     assert!(packets[0].starts_with(b"OpusHead") && packets[1].starts_with(b"OpusTags"));
-    let pcm = audio::decode_ogg_opus(&bytes, 60).unwrap();
+    let pcm = moqui_audio::ogg::decode_opus(&bytes, 60).unwrap();
     assert!(
         (71_000..=76_000).contains(&pcm.len()),
         "1.5 s of audio: {} samples",
@@ -281,39 +281,6 @@ fn prompts_are_tones_then_the_deployment_s_audio() {
         matches!(say, Say::Greeting).then(|| vec![100; 9600])
     });
     assert_eq!(own.len(), 9600 + 200 * 48 + 700 * 48, "the greeting, a gap, the beep");
-}
-
-/// A WAV greeting becomes Ogg Opus that decodes back to about as long.
-#[test]
-fn a_wav_greeting_converts_to_ogg_opus() {
-    let pcm: Vec<i16> = (0..50).flat_map(tone_frame).collect();
-    let mut wav = Vec::new();
-    let data_len = (pcm.len() * 2) as u32;
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&48_000u32.to_le_bytes());
-    wav.extend_from_slice(&96_000u32.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for sample in &pcm {
-        wav.extend_from_slice(&sample.to_le_bytes());
-    }
-    let decoded = audio::decode_audio(&wav, 60).unwrap();
-    assert_eq!(decoded.len(), pcm.len());
-    let ogg = audio::encode_ogg_opus(&decoded, 7).unwrap();
-    let back = audio::decode_audio(&ogg, 60).unwrap();
-    assert!(
-        back.len() >= pcm.len() && back.len() <= pcm.len() + 2 * FRAME,
-        "{}",
-        back.len()
-    );
-    assert!(audio::decode_audio(b"not audio at all", 60).is_err());
 }
 
 #[test]

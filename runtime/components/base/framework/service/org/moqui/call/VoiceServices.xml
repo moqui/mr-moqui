@@ -232,6 +232,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fromName"/>
             <parameter name="instanceId" required="true"/>
             <parameter name="sipCallId"/>
+            <parameter name="jingle" type="Boolean"><description>J5: a Jingle call through a JMP number's gateway: taken only for
+                a number whose calls are by its bridge (callsByEnumId PcbBridge) from that bridge's gateway (fromDomain, the
+                domain the federation stream authenticated); no trunk</description></parameter>
+            <parameter name="fromDomain"/>
             <parameter name="atMs" type="Long"><description>The time the call handling rules are read at (a spec's); now when empty</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -249,8 +253,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="note" noun="PhoneLeg" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): what a phone leg did: answered, failed or busy (it
             never answered: the call ends), ended or canceled (the far end hung up), held or resumed (the far end's hold), ringing
-            (nothing to record), or dtmf: a 1 acknowledges the recording notice when the call's recording asks for that
-            (CallRecordingServices.ack#LegRecordingNotice), other keys are the call's own. A repeat answers as it is.</description>
+            (nothing to record), or dtmf: a 1 acknowledges one notice that waits for it, the call's recording's
+            (CallRecordingServices.ack#LegRecordingNotice) or its kept transcript's (CallCaptionServices.ack#LegTranscriptNotice):
+            the one the phone heard last, and the other's prompt plays again while it still waits; other keys are the
+            call's own. A repeat answers as it is.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId" required="true"/>
@@ -270,8 +276,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (CallRecordingServices.notify#LegRecording, CallCaptionServices and Calls.js for a phone
             that joins later): a call's notice to an answered phone leg, played by the SIP engine of the call's node
             (send#SipControl, action prompt): notice recording (the recording tone), recordingAck (the recording tone twice:
-            press 1 to acknowledge) or captions (two rising tones), each followed by the deployment's prompt audio when
-            calls/recording@prompt-audio or calls/captions@prompt-audio names one. Any other leg is skipped (notified false).</description>
+            press 1 to acknowledge), captions (two rising tones), transcript (a kept transcript's tone), transcriptAck (it
+            twice: press 1) or assist (Assist listens: three rising tones), each followed by the deployment's prompt audio
+            when calls/recording@prompt-audio, calls/captions@prompt-audio, calls/transcript@prompt-audio or
+            calls/assist@prompt-audio names one, else its prompt-text spoken. Any other leg is skipped (notified false).</description>
         <in-parameters>
             <parameter name="callLegId" required="true"/>
             <parameter name="notice" required="true"/>
@@ -330,11 +338,12 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="VoiceTrunk">
         <description>Make a trunk, or change one (voiceTrunkId). TLS with SRTP is the default; UDP
             or TCP signaling, or plain RTP, needs a provider profile that allows them (insecureNotAllowed otherwise). An empty
-            password keeps the old one, unless the host, port, transport, username, authUsername or realm changes: then the
+            password keeps the old one, unless the host, port, transport, provider profile, username, authUsername or realm changes: then the
             stored password is cleared (passwordCleared true) unless it is given again, so it is never sent to an endpoint it
             was not entered for. algorithms: the digest algorithms the credentials answer (SHA-256, SHA-512-256, MD5),
             comma separated. inboundAddresses: addresses or ranges no wider than a /8 (IPv4) or a /32 (IPv6), so not 0.0.0.0/0
-            or ::/0 (badInboundAddress otherwise). The SIP engines reload. The VoiceAdmin permission.</description>
+            or ::/0 (badInboundAddress otherwise). A trunk of a profile whose provider takes no emergency calls (JMP) is
+            never emergencyCapable (emergencyNotOffered). The SIP engines reload. The VoiceAdmin permission.</description>
         <in-parameters>
             <parameter name="voiceTrunkId"/>
             <parameter name="name"/>
@@ -382,6 +391,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('findNumbers', context))</script></actions>
     </service>
 
+    <service verb="get" noun="TrunkPresets">
+        <description>The settings each provider profile starts a trunk with (plans/archive/JMP-Chat.md J7): presetList
+            [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, registerFlag, emergencyCapable, port}], as
+            docs/interfaces/SIP.md says of each provider. The add dialog of System, Voice, Trunks fills from these.</description>
+        <out-parameters><parameter name="presetList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('trunkPresets', context))</script></actions>
+    </service>
+
     <service verb="store" noun="PhoneNumber">
         <description>Add or change a number (E.164 from what is given): its trunk, the user it rings, its emergency location,
             and its messaging bridge (C4-SMS: an SMS ChatBridge its texts go through, or an RCS one, whose texts go RCS first;
@@ -397,6 +414,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="description"/>
             <parameter name="roomTextsEnabled"><description>Y: the number may carry rooms' text members (plans/archive/Comms-Messaging.md
                 §18.3 phase 18); left as it is when not given</description></parameter>
+            <parameter name="callsByEnumId"><description>J5: PcbTrunk (its trunk's SIP) or PcbBridge (Jingle through its JMP
+                bridge, which messagingBridgeId must be: reasonCode notJmp); left as it is when not given</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="phoneNumber"/>

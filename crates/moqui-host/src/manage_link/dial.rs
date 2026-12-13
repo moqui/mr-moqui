@@ -453,7 +453,7 @@ impl Dialer {
     /// up to `wait` for the link. From a thread that is not the link's runtime's.
     pub fn transit_key(&self, wait: Duration) -> Result<(String, Vec<u8>), String> {
         let now = self.link_now(wait)?;
-        if now.transit_public.len() != 32 {
+        if now.transit_public.len() != moqui_vault::hpke::PUBLIC_LEN {
             return Err("the manager gave no transit key for this instance".to_string());
         }
         Ok((self.state().app_instance_id, now.transit_public))

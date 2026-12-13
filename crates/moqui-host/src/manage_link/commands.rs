@@ -47,7 +47,7 @@ pub trait Managed: Send + Sync + 'static {
     fn deploy_component(&self, deploy: &super::proto::DeployComponentCommand) -> Result<String, String>;
     /// The seal's recovery bundle (`moqui operator export-seal`): wrapped values only.
     fn export_seal(&self) -> Result<String, String>;
-    /// The role report (`moqui operator surface`, plans/Sealed-Secrets.md §3.9 item 6) as JSON.
+    /// The role report (`moqui operator surface`, plans/archive/Sealed-Secrets.md §3.9 item 6) as JSON.
     fn surface_report(&self) -> Result<String, String>;
     /// Keep the bootstrap bundle's secrets in the seal's store.
     fn store_bundle(&self, values: &Values) -> Result<(), String>;

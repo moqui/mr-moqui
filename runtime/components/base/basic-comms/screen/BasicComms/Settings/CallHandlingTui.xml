@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <transition name="saveSpamFilter">
-        <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.update#CallHandlingSetting').parameter('spamFilter', spamFilter === 'Y').requireNewTransaction(true).disableAuthz().call()</script></actions>
+        <actions><script>ec.service.sync().name('org.moqui.call.CallHandlingServices.update#CallHandlingSetting').parameters({spamFilter: spamFilter === 'Y', silenceUnknown: ec.web.parameters.silenceUnknown == null ? null : ec.web.parameters.silenceUnknown === 'Y'}).requireNewTransaction(true).disableAuthz().call()</script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
@@ -120,7 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
             entryList.push({callerListId: l.callerListId, listName: l.name, phoneNumber: e.phoneNumber})
         newRule = {kindEnumId: 'ChrNoAnswer', targetTypeEnumId: 'ChtVoicemail', scheduleWhen: 'open'}
         blockedList = Array.from(out.blockedList || []).map((e) => ({phoneNumber: e.phoneNumber}))
-        spamSettings = {spamFilter: yn(s.spamFilter !== false)}
+        spamSettings = {spamFilter: yn(s.spamFilter !== false), silenceUnknown: yn(s.silenceUnknown === true)}
     ]]></script></actions>
 
     <widgets>
@@ -152,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <form-single name="SpamFilter" transition="saveSpamFilter" map="spamSettings">
                 <field name="spamFilter"><default-field title="Filter spam texts"><radio><option key="Y" text="Yes"/><option key="N" text="No"/></radio></default-field></field>
+                <field name="silenceUnknown"><default-field title="On the phone app: calls from numbers not in your contacts ring silently"><radio><option key="N" text="No"/><option key="Y" text="Yes"/></radio></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>

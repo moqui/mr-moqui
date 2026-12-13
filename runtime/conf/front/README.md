@@ -44,7 +44,9 @@ member's link and is served in process, so a member opens no inbound port for it
 
 The front's own name, and each of the cluster's host names, with an A (and AAAA) record at the front's addresses. With
 port 25 on the front for the cluster's mail: an MX record at the front's name, SPF for wherever the cluster's mail
-out leaves from, and the MX name's certificate on every member, where STARTTLS ends. With XMPP through the front: the
+out leaves from, and the MX name's certificate on every member, where STARTTLS ends. Before an edge cluster (the
+[full stack](../full-stack/README.md)) the wizard checks these: the edge members' `edge@mx-host` names the front, and
+their `edge@mail-addresses` are the addresses SPF lists. With XMPP through the front: the
 XMPP SRV records (`_xmpp-client._tcp`, `_xmpps-client._tcp`) at the front's name and ports. Calls and phones need records at the
 members' own addresses (TURN, SIP SRV), not the front's.
 

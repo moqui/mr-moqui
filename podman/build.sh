@@ -50,6 +50,7 @@ else
     exit 1
 fi
 binary=$root/target/release/moqui
+# --no-gpl-helper: the images carry moqui alone, never the GPL helper (docs/Build-Test.md, The GPL helper)
 if [ "$in_build_image" -eq 1 ]; then
     # ./moq build --release in the build image, on this tree, with a target directory of its own (the host's target/
     # stays the host's), the host's cargo registry and Postgres archive cache shared; as the container's root, which
@@ -61,10 +62,10 @@ if [ "$in_build_image" -eq 1 ]; then
     mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.theseus"
     "$engine" run --rm -u 0 -v "$root:/src" -v "$root/target/build-image:/src/target" \
         -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.theseus:/workspace/home/.theseus" \
-        -w /src localhost/moqui-build:latest ./moq build --release
+        -w /src localhost/moqui-build:latest ./moq build --release --no-gpl-helper
     binary=$root/target/build-image/release/moqui
 elif [ "$nobuild" -eq 0 ]; then
-    (cd "$root" && ./moq build --release)
+    (cd "$root" && ./moq build --release --no-gpl-helper)
 fi
 # The vault's browser module, which both images carry under components/base and git does not keep: ./moq build made it;
 # with --nobuild it is built here when it is missing or stale.
@@ -78,6 +79,13 @@ if [ ! -x "$binary" ]; then
     echo "No release binary at $binary. Run ./moq build --release, or drop --nobuild." >&2
     exit 1
 fi
+# The built-in engine's CPU helper, which ./moq build puts beside the binary (plans/archive/ML-Helper.md H-5): both
+# images carry it beside moqui, where the server looks for it. The GPU helpers are not in the images.
+ml_helper=$(dirname "$binary")/moqui-ml-helper
+if [ ! -x "$ml_helper" ]; then
+    echo "No ML helper at $ml_helper. Run ./moq build --release (without --no-ml-helper), or drop --nobuild." >&2
+    exit 1
+fi
 # The binary must start on the images' base: one built on a host with a newer glibc than it fails there with "version
 # `GLIBC_2.xx' not found", and the images would be made anyway. Asked of the base itself, which also finds a library it
 # lacks.
@@ -88,11 +96,18 @@ if ! started=$("$engine" run --rm -v "$binary:/moqui:ro" "$base" /moqui version 
     echo "Build it there: podman/build.sh --in-build-image (it needs localhost/moqui-build)." >&2
     exit 1
 fi
+if ! started=$("$engine" run --rm -v "$ml_helper:/moqui-ml-helper:ro" "$base" /moqui-ml-helper --version 2>&1); then
+    echo "$ml_helper does not run on the images' base $base:" >&2
+    printf '%s\n' "$started" | sed 's/^/    /' | head -5 >&2
+    echo "Build it there: podman/build.sh --in-build-image (it needs localhost/moqui-build)." >&2
+    exit 1
+fi
 
 copy_tree() {
     local src=$1 dest=$2
     mkdir -p "$dest"
-    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules -cf - . | tar -C "$dest" -xf -
+    tar -C "$src" --exclude=.git --exclude=target --exclude=node_modules --exclude=moqui-gpl-helper \
+        --exclude=moqui-gpl-helper.exe -cf - . | tar -C "$dest" -xf -
 }
 
 stage=$(mktemp -d)
@@ -103,6 +118,8 @@ if [ "$server_image" -eq 1 ]; then
     mkdir -p "$server"
     cp -a "$binary" "$server/moqui"
     chmod 755 "$server/moqui"
+    cp -a "$ml_helper" "$server/moqui-ml-helper"
+    chmod 755 "$server/moqui-ml-helper"
     cp -a "$root/podman/entrypoint.sh" "$server/entrypoint.sh"
     chmod 755 "$server/entrypoint.sh"
     cp -a "$root/LICENSE.md" "$server/LICENSE.md"
@@ -124,6 +141,8 @@ if [ "$build_image" -eq 1 ]; then
     mkdir -p "$build/tree"
     cp -a "$binary" "$build/moqui"
     chmod 755 "$build/moqui"
+    cp -a "$ml_helper" "$build/moqui-ml-helper"
+    chmod 755 "$build/moqui-ml-helper"
     # The tree the built-in pipeline of a component tests in: what is tracked, with no add-on components (a job gets
     # the ones its component depends on), no databases, logs or build output.
     (cd "$root" && git archive --format=tar HEAD) | tar -C "$build/tree" -xf -

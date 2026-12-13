@@ -389,6 +389,9 @@ function findTransfers(p) {
         pageSize,
         unansweredTargetList: unanswered,
         stateList: Object.entries(stateTexts).map(([value, label]) => ({state: value, text: label})),
+        // the range read, after the defaults and the cut to rangeDays
+        fromDate: new Date(since).toISOString(),
+        thruDate: new Date(until).toISOString(),
         defaultDays,
         rangeDays,
         timeZone: zone()

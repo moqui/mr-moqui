@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The upstream story the site's summary reaches; its last activity's detail goes back to the summary (a loop the walk
+    stops at). -->
+<process-story title="Pack" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="p1aaa" actors="Packer"><action>picks the items</action></activity>
+    <alternate after="p1aaa">
+        <activity id="p2aaa" actors="Packer" detail="my-site:story/Summary">
+            <condition>If an item is damaged</condition><action>records the damage</action>
+        </activity>
+    </alternate>
+    <activity id="p3aaa" actors="Weigher"><action>weighs the box</action></activity>
+</process-story>

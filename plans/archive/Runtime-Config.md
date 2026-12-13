@@ -56,7 +56,7 @@ Sections: [1 Rules](#1-rules) · [2 What is there now](#2-what-is-there-now) · 
 | Ways in without a listener | The operator socket (seal commands only today; served by the seal gate, which the binary always runs) and SIGHUP (`systemctl reload`; its handler is registered inside `http::listen` and skipped when stdin is a terminal) | `crates/moqui-host/src/operator/`, `systemd/moqui.service` |
 | Boot failures | A failed bind of SSH, the cluster port, HTTP or HTTPS stops the boot; gRPC, SMTP, call media, TURN, SIP and XMPP record a state and the boot goes on | `lib.rs`, `http.rs` (`fail`) |
 | Closing | One `watch` stops every web loop. A listener's connections get `web-protection/connections@shutdown-timeout` (30 s) to finish. `/notws`, `/termws`, the call and XMPP websockets, SSE, A2A, MCP, the gateway and the edge and manage links close only on that process-wide signal | `http.rs` (`serve`), `notws.rs`, `termws.rs`, `llm/*` |
-| Related plans | [Sealed-Secrets](../Sealed-Secrets.md) §3.9 "Less attack surface" and phase S12 (`moqui operator surface`, a test that every optional listener is off by default), §3.8 (refuse a public bind with no TLS), §3.12 and S15 (incident runbook) | not built |
+| Related plans | [Sealed-Secrets](Sealed-Secrets.md) §3.9 "Less attack surface" and phase S12 (`moqui operator surface`, a test that every optional listener is off by default), §3.8 (refuse a public bind with no TLS), §3.12 and S15 (incident runbook) | not built |
 
 ## 3 Design
 
@@ -198,7 +198,7 @@ switched off, failed, a certificate there that does not load, or none.
 Turning HTTP on with a public bind and no proxy believed asks for a confirmation that names the risk (the dialog,
 the terminal and the operator socket), then starts, and stays under Needs attention while it is so. Set in the conf
 or the environment it starts with the same warning. Whether a boot refuses it is
-[Sealed-Secrets](../Sealed-Secrets.md) §3.8's to decide.
+[Sealed-Secrets](Sealed-Secrets.md) §3.8's to decide.
 
 ### 3.4 SSH
 
@@ -307,7 +307,7 @@ no other is, is refused unless `confirmLockout` is sent, and the message names t
 confirmed the same way, with `confirmPublicHttp`, §3.3):
 
 - `moqui operator listeners` and `moqui operator listener <name> on|off [--now]` over the operator socket, which
-  needs no network listener. `listeners` is the `moqui operator surface` of [Sealed-Secrets](../Sealed-Secrets.md) S12.
+  needs no network listener. `listeners` is the `moqui operator surface` of [Sealed-Secrets](Sealed-Secrets.md) S12.
 - Edit the conf or `runtime/.env` and reload (`systemctl reload`, SIGHUP), or restart.
 
 As built (RC4): a way in counts only where clients reach it (SSH not on loopback; HTTP and HTTPS not on loopback, or on
@@ -1171,7 +1171,7 @@ Listeners do not exist under `moqui test`, so their behavior is checked by Rust 
   keys, `instance@purpose`, worker pools).
 - Background loops with no port (mail polling, the scheduler, telemetry export); Monitor › Settings and the recovery
   ladder cover the ones that can change today.
-- The incident runbook itself ([Sealed-Secrets](../Sealed-Secrets.md) §3.12, S15), which will name these switches.
+- The incident runbook itself ([Sealed-Secrets](Sealed-Secrets.md) §3.12, S15), which will name these switches.
 
 ## 8 Implementation design
 

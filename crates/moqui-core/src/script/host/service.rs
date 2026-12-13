@@ -17,12 +17,12 @@
 //! effect: a call runs on this server.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use moqui_lib::object::{HostObject, Value};
 
 use super::{lock_state, method, with_ec, Arg, Call, HostClass, HostError, Ret};
-use crate::context::ErrorKind;
 use crate::service::call::CallOptions;
 
 pub(super) static SERVICE_FACADE: HostClass = HostClass {
@@ -31,7 +31,7 @@ pub(super) static SERVICE_FACADE: HostClass = HostClass {
         method!("ec.service", "sync", [], sync),
         method!("ec.service", "async", [], async_call),
         method!("ec.service", "job", [Text], job),
-        // a generated <service-call>, one crossing for the builder chain (plans/Profiling3.md S3a)
+        // a generated <service-call>, one crossing for the builder chain (plans/archive/Profiling3.md S3a)
         method!(
             "ec.service",
             "callXml",
@@ -96,6 +96,7 @@ pub(super) static SERVICE_JOB: HostClass = HostClass {
         method!("ec.service.job()", "parameters", [Value], job_parameters),
         method!("ec.service.job()", "parameter", [Text, Value], job_parameter),
         method!("ec.service.job()", "localOnly", [OptValue], local_only),
+        method!("ec.service.job()", "withLock", [OptValue], with_lock),
         method!("ec.service.job()", "run", [], Release, run_job),
     ],
     getters: &[],
@@ -358,8 +359,8 @@ fn call_future(call: &mut Call<'_>) -> Result<Ret, HostError> {
     match crate::service::call::start_future(&state.name, &state.parameters) {
         Ok(future) => Ok(Ret::Object(HostObject::new(Mutex::new(future)), &SERVICE_FUTURE)),
         Err(err) => {
-            let message = err.message().to_string();
-            with_ec(|ec| ec.message().add_error(message))?;
+            let (message, kind) = (err.message().to_string(), err.kind());
+            with_ec(|ec| ec.message().add_failure(message, kind))?;
             Ok(Ret::Value(Value::Null))
         }
     }
@@ -382,8 +383,8 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let state = running(&builder)?;
     if state.is_async {
         if let Err(err) = crate::service::call::async_call(&state.name, &state.parameters) {
-            let message = err.message().to_string();
-            with_ec(|ec| ec.message().add_error(message))?;
+            let (message, kind) = (err.message().to_string(), err.kind());
+            with_ec(|ec| ec.message().add_failure(message, kind))?;
         }
         return Ok(Ret::Value(Value::Null));
     }
@@ -396,14 +397,13 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     match called {
         Ok(results) => Ok(Ret::Value(Value::Map(results.into_iter().collect()))),
-        Err(err) if state.options.throw_on_error || err.kind() == ErrorKind::Unauthorized => {
-            Err(HostError::Context(err))
-        }
+        // the framework's authorization failure passes an ignore-error, as Java's `ArtifactAuthorizationException`
+        Err(err) if state.options.throw_on_error || err.denied().is_some() => Err(HostError::Context(err)),
         Err(err) => {
             // the client sees the message; the server log has where it came from
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {} failed: {}", state.name, err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| ec.message().add_error(message))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }
@@ -419,9 +419,9 @@ const XML_CACHE: i32 = 32;
 
 /// `ec.service.callXml(name, flags, timeout, inMap, fields)`: a generated `<service-call>` in one crossing, where the
 /// builder chain (`sync().name(..)`, an option each, `.parameters(..)`, a `.parameter(..)` each, `.call()`) was five or
-/// more (plans/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds or null,
-/// `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields` the
-/// field-maps as an object or null, over the in-map. The result is `call()`'s.
+/// more (plans/archive/Profiling3.md S3a). `flags` are the options' bits, `timeout` the transaction timeout in seconds
+/// or null, `inMap` the in-map (`ec.context` is the whole context, read as `parameters` reads it) or null, and `fields`
+/// the field-maps as an object or null, over the in-map. The result is `call()`'s.
 fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
     let flags = call.int(1).unwrap_or(0);
@@ -483,20 +483,21 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     match called {
         Ok(results) => Ok(Ret::Value(Value::Map(results.into_iter().collect()))),
-        Err(err) if err.kind() == ErrorKind::Unauthorized => Err(HostError::Context(err)),
+        Err(err) if err.denied().is_some() => Err(HostError::Context(err)),
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service {name} failed: {}", err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| ec.message().add_error(message))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }
 }
 
-/// A job run builder's state: the job and the parameters over its own.
+/// A job run builder's state: the job, the parameters over its own, and whether the run takes the job's lock.
 struct JobRun {
     job_name: String,
     parameters: Mutex<BTreeMap<String, Value>>,
+    locked: AtomicBool,
 }
 
 /// `ec.service.job(jobName)`: a builder for running a `ServiceJob` now, outside its schedule, as Java's `ServiceCallJob`.
@@ -504,6 +505,7 @@ fn job(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let run = JobRun {
         job_name: call.text(0).unwrap_or_default().to_string(),
         parameters: Mutex::new(BTreeMap::new()),
+        locked: AtomicBool::new(false),
     };
     Ok(Ret::Object(HostObject::new(run), &SERVICE_JOB))
 }
@@ -528,17 +530,31 @@ fn local_only(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::This)
 }
 
+/// `withLock()`, `withLock(true)`: the run takes the job's lock as a scheduled run does, and is refused while another
+/// run holds it ([`crate::service::run_job_now_locked`]).
+fn with_lock(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let on = flag(call, 0).unwrap_or(true);
+    call.this::<JobRun>()?.locked.store(on, Ordering::Relaxed);
+    Ok(Ret::This)
+}
+
 /// Start the job with the job's own parameters and these over them; its run id. A job that cannot start (no such job,
-/// a full pool) is an error in the message facade and the result is null, as a failed service call is.
+/// a full pool, its lock held for a locked run) is an error in the message facade and the result is null, as a failed
+/// service call is.
 fn run_job(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let run = call.this::<JobRun>()?;
     let parameters = lock_state(&run.parameters, "service job")?.clone();
-    match crate::service::run_job_now(&run.job_name, &parameters) {
+    let started = if run.locked.load(Ordering::Relaxed) {
+        crate::service::run_job_now_locked(&run.job_name, &parameters)
+    } else {
+        crate::service::run_job_now(&run.job_name, &parameters)
+    };
+    match started {
         Ok(run_id) => Ok(run_id.into()),
         Err(err) => {
             tracing::error!(target: "moqui_core::script::runtime::services", "Service job {} did not start: {}", run.job_name, err.diagnostic());
             let message = crate::context::client_text(&err.to_string());
-            with_ec(|ec| ec.message().add_error(message))?;
+            with_ec(|ec| ec.message().add_failure(message, err.kind()))?;
             Ok(Ret::Value(Value::Null))
         }
     }

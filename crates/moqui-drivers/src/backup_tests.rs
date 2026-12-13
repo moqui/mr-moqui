@@ -24,12 +24,16 @@ impl Drop for DirGuard {
     }
 }
 
+/// A scratch directory of its own: the process, the time and a count, since the clock's nanoseconds are microseconds on
+/// macOS and two tests starting in one of them took the same directory (its pgpass "File exists").
 fn temp_dir() -> PathBuf {
+    static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let name = format!("moqui-backup-{}-{nanos}", std::process::id());
+    let count = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("moqui-backup-{}-{nanos}-{count}", std::process::id());
     if Path::new("/tmp").is_dir() {
         PathBuf::from("/tmp").join(name)
     } else {
@@ -74,6 +78,39 @@ fn a_backup_directory_inside_the_data_directory_is_refused() {
     let text = err.to_string();
     assert!(text.contains("outside"), "{text}");
     assert!(!data.join("backup").exists());
+}
+
+/// A backup whose directory another backup holds fails before its sweep, so the other's unfinished archive stays.
+#[test]
+fn a_backup_while_another_holds_the_directory_fails_and_leaves_its_partial() {
+    let base = temp_dir();
+    let _guard = DirGuard(base.clone());
+    let data = base.join("data");
+    let backup = base.join("backup");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&backup).unwrap();
+    let partial = backup.join("moqui-20261101T020000Z-d.dump.partial");
+    std::fs::write(&partial, b"another run's archive").unwrap();
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(backup.join(".backup.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let target = ToolTarget {
+        prefix: "moqui".to_string(),
+        bin_dir: base.join("bin"),
+        username: "postgres".to_string(),
+        password: "secret".to_string(),
+        port: 5432,
+        host: data.display().to_string(),
+        database: "moqui".to_string(),
+        data_dir: data.clone(),
+    };
+    let err = run(&[target], &base, &request(BackupMode::Dump, backup.clone(), 7)).unwrap_err();
+    assert!(err.to_string().contains("another backup is running"), "{err}");
+    assert!(partial.exists(), "the other run's partial was removed");
 }
 
 #[cfg(unix)]
@@ -248,7 +285,10 @@ fn another_database_of_the_cluster_is_archived_under_its_own_prefix() {
 
 #[cfg(unix)]
 fn week_key(stamp: Timestamp) -> (i16, i8) {
-    let week = stamp.to_zoned(TimeZone::system()).date().iso_week_date();
+    let week = stamp
+        .to_zoned_datetime(moqui_core::l10n::server_time_zone())
+        .date()
+        .iso_week_date();
     (week.year(), week.week())
 }
 

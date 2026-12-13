@@ -75,6 +75,8 @@ pub(crate) fn write(
     user_name: Option<&str>,
     origin: Option<&crate::context::AgentOrigin>,
 ) -> Result<Option<String>, Error> {
+    // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
+    let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outbox_tx = facade.transactions_for(OUTBOX)?;
     if !outbox_tx.shares_stack(tx) || !outbox_tx.shares_stack(&facade.default_transactions()?) {
         tracing::debug!(service = %rules.service, "the call's transaction is not the outbox's; its tx-commit rules are not kept in the outbox");

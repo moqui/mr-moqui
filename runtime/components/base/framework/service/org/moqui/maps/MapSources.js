@@ -45,8 +45,9 @@ const COG = "MLF_COG"
 const ARCHIVE_FORMATS = PMTILES.concat([COG])
 // the bytes a provider's COG is first read in: its header and directories (a COG's are at its start)
 const COG_HEAD = 65536
-// a provider's COG URL: https, a host with no credentials, a path
-const COG_URL_PATTERN = /^https:\/\/[^\/?#@\s]+\//i
+// a provider's COG URL: https, a host with no credentials and no backslash (a browser reads one as a slash, which
+// MapConfig.js originOf refuses), a path
+const COG_URL_PATTERN = /^https:\/\/[^\/?#@\s\\]+\//i
 // the band settings a COG layer starts with when nobody chose any, from its header (P4c; MapConfig.js reads them)
 const COLORMAPS = ["grey", "viridis", "terrain", "magma"]
 // storage that reads a range of a file without reading the rest (plans/archive/Maps.md §5, the backend table)
@@ -1030,15 +1031,21 @@ function rasterCspCheck(layers) {
 // read; backup: {embedded: whether the content blobs are in the embedded database, holds: the watched directory the local
 // backups are written under ("database", "runtime", ...), or null when none is written or where cannot be told}. The check
 // row, or null when no archive is registered.
+// A layer's registered archive as archiveSpace counts it: {location, where: "disk" or "database", size}, or null for a layer
+// with no registered revision or an archive this server does not hold (a provider's URL)
+function archiveOf(layer) {
+    const location = text(layer?.resourceLocation)
+    if (!location || !text(layer.sourceRevision)) return null
+    const scheme = schemeOf(location)
+    const where =
+        scheme === "runtime" || scheme === "file" ? "disk" : scheme === "dbresource" || scheme === "git" ? "database" : ""
+    return where ? {location, where, size: num(layer.sourceSize) || 0} : null
+}
 function archiveSpace(layers, filesystems, backup) {
     const archives = new Map()
     for (const layer of Array.from(layers || [])) {
-        const location = text(layer.resourceLocation)
-        if (!location || !text(layer.sourceRevision) || archives.has(location)) continue
-        const scheme = schemeOf(location)
-        const where =
-            scheme === "runtime" || scheme === "file" ? "disk" : scheme === "dbresource" || scheme === "git" ? "database" : ""
-        if (where) archives.set(location, {where, size: num(layer.sourceSize) || 0})
+        const archive = archiveOf(layer)
+        if (archive && !archives.has(archive.location)) archives.set(archive.location, archive)
     }
     if (!archives.size) return null
     if (filesystems == null) return spaceUnread()
@@ -1139,14 +1146,6 @@ const spaceUnread = () => ({
         "The free space of the filesystems map archives are on could not be read, so the room to replace one is not measured"
     )
 })
-// What archiveSpace reads of this server: the filesystems and the database's kind from the status map (only those), and
-// where the local backups go. The content blobs (drives' files, Git LFS objects) are the content group's
-// (ResourceEntities.xml), whose datasource with no database-conf-name of its own is in the transactional one's database: so
-// they are in the embedded database when the transactional datasource is embedded and the content one is not on another
-// server (a read clone or another group does not count). The backup job's directory and schedule are Backups.js's
-// (scheduledDirectory: a cron expression, not paused); a directory inside the runtime is placed by its watched directory;
-// one outside it (or relative) is left out, since no host API names the filesystem of a path and a mount point's prefix
-// would put a separately mounted backup disk on "/".
 // Whether the content blobs are in the embedded database, from the status map's DataSources rows ({group, embedded}): the
 // transactional datasource embedded and the content one absent or embedded; a read clone or another group does not count
 function embeddedOf(sources) {
@@ -1163,11 +1162,17 @@ function spaceCheck(layers, setup) {
         return archiveSpace(layers, read.filesystems, read.backup)
     } catch (error) {
         ec.logger.error("Map readiness maps.archive.space could not be checked: " + String(error?.message ?? error))
-        return Array.from(layers || []).some(layer => text(layer.resourceLocation) && text(layer.sourceRevision))
-            ? spaceUnread()
-            : null
+        return Array.from(layers || []).some(archiveOf) ? spaceUnread() : null
     }
 }
+// What archiveSpace reads of this server: the filesystems and the database's kind from the status map (only those), and
+// where the local backups go. The content blobs (drives' files, Git LFS objects) are the content group's
+// (ResourceEntities.xml), whose datasource with no database-conf-name of its own is in the transactional one's database: so
+// they are in the embedded database when the transactional datasource is embedded and the content one is not on another
+// server (a read clone or another group does not count). The backup job's directory and schedule are Backups.js's
+// (scheduledDirectory: a cron expression, not paused, within its dates); a directory inside the runtime is placed by its watched directory;
+// one outside it (or relative) is left out, since no host API names the filesystem of a path and a mount point's prefix
+// would put a separately mounted backup disk on "/".
 function spaceSetup() {
     let status
     try {

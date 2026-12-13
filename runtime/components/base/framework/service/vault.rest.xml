@@ -81,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
             <method type="delete"><service name="org.moqui.security.VaultServices.delete#VaultItem"/></method>
             <resource name="history"><method type="get"><service name="org.moqui.security.VaultServices.list#VaultItemHistory"/></method></resource>
             <resource name="reveal"><method type="post"><service name="org.moqui.security.VaultServices.reveal#VaultItem"/></method></resource>
+            <resource name="use"><method type="post"><service name="org.moqui.security.VaultServices.record#VaultItemUse"/></method></resource>
         </id>
     </resource>
     <resource name="deliveries">

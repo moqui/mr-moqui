@@ -381,6 +381,21 @@ fn build_template(
             found.computed.join(", ")
         );
     }
+    // A form-list's list the template reads beside the form goes in the actions package whole, beside the form's own
+    // request of its rows (screen_package): a flag the actions set sends less.
+    let read_lists: Vec<String> = list_forms(state, def)
+        .into_iter()
+        .map(|(_, instance)| instance.list_name.clone())
+        .filter(|list| found.names.contains(list))
+        .collect();
+    if !read_lists.is_empty() {
+        tracing::warn!(
+            "{}: the static template reads the list of a form-list outside it ({}); the actions package sends such a \
+             list whole beside the form's own rows, where a flag the actions set (hasRows) would send less",
+            def.location,
+            read_lists.join(", ")
+        );
+    }
     Ok(Arc::new(StaticTemplate {
         html,
         script,
@@ -580,6 +595,8 @@ fn lit_down(node: &MNode) -> NodeLit {
 fn sorted_attrs(node: &NodeLit) -> std::collections::BTreeMap<&str, &str> {
     node.attrs
         .iter()
+        // The generator marks assembled forms only while compiling the cached template.
+        .filter(|(key, _)| key.as_str() != "mq-assembled")
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect()
 }
@@ -884,6 +901,9 @@ fn screen_package(
     path_context: &BTreeSet<String>,
 ) -> Result<(), Error> {
     let mut allowed = prepare_screen(state, def)?;
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     allowed.extend(path_context.iter().cloned());
     allowed.extend(CLIENT_READS.iter().map(|name| (*name).to_string()));
     allowed.extend(reads.iter().cloned());
@@ -911,9 +931,13 @@ fn screen_package(
             Err(err) => tracing::warn!("form {name} of {} has no extras: {err}", def.location),
         }
     }
-    // A form-list is a request of its own, so its list and its page keys are not in this package.
+    // A form-list is a request of its own, so its list and its page keys are not in this package; but a list the
+    // template reads beside the form (a section's condition on its length) is sent whole, as any name it reads, or that
+    // condition reads undefined in the browser ([`build_template`] warns of it).
     for (_, instance) in list_forms(state, def) {
-        package.remove(&instance.list_name);
+        if !reads.contains(&instance.list_name) {
+            package.remove(&instance.list_name);
+        }
         for suffix in PAGE_SUFFIXES {
             package.remove(&format!("{}{suffix}", instance.list_name));
         }
@@ -1096,6 +1120,11 @@ fn kept_row(row: serde_json::Value, keep: &BTreeSet<String>) -> serde_json::Valu
 fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeSet<String>) -> Result<(), Error> {
     let Some(definition) = def.forms.get(name) else {
         if let Some(tree) = def.trees.get(name) {
+            // the screen's actions run first, as for a form-list's rows, so their guard refuses the nodes too
+            prepare::run_screen_actions(def)?;
+            if super::render::send_refusal_if_errors() {
+                return Ok(());
+            }
             let nodes = super::tree::sub_node_json(state, tree, &def.location)?;
             web::send_json_response(nodes);
         } else {
@@ -1113,10 +1142,20 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         );
         return Ok(());
     }
+    // The screen's actions run first, as for the render, whose guard (a record-scope check that leaves an error)
+    // refuses the rows, before the form is made: a form with a find of its own reads no list of the actions, but its
+    // rows are refused all the same.
+    prepare::run_screen_actions(def)?;
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let instance = form::assemble(&state.facade, &state.factory, def, name)?;
     // A form without a find of its own shows a list the screen's actions prepare.
     if instance.entity_find.is_none() {
-        prepare_screen(state, def)?;
+        prepare::prepare_widgets(state, def)?;
+        if super::render::send_refusal_if_errors() {
+            return Ok(());
+        }
     }
     let node = instance.shared_node()?;
     let (handle, _) = sri::open_form_list(state, name, false)?;
@@ -1496,6 +1535,24 @@ fn row_widget_extras(
         }
         return Ok(());
     }
+    // A row's dialog (an edit form for the row) and the form-single in it: the form's availability is the row's, as a
+    // link's in a cell is, or its template reads no key and keeps it disabled (BOSS CS-UI-007). A dialog its condition
+    // leaves out is not shown, so nothing in it is read.
+    if widget.has_name("container-dialog") {
+        if let Some(expression) = widget.attribute("condition").filter(|value| !value.is_empty()) {
+            if !script::eval_condition(&expression)? {
+                return Ok(());
+            }
+        }
+        for child in widget.child_iter() {
+            row_widget_extras(state, &child, form_name, field_name, extras, depth + 1)?;
+        }
+        return Ok(());
+    }
+    if widget.has_name("form-single") {
+        extras.insert(disable_key(&lit_of(widget, true)), Value::Bool(disabled(state, widget)));
+        return Ok(());
+    }
     if widget.has_name("section") {
         if widget.first_named("actions").is_some() {
             // Once per row, so not a warning: the section's controls stay unavailable, as designed.
@@ -1560,6 +1617,10 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
     let info = &state.url_info;
     let defs = &info.path_defs;
     let last = defs.len().saturating_sub(1);
+    // an error of the always-actions (which ran with the transition's path) refuses the request before anything is read
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
+    }
     let static_screen = sends_package(state);
     let template = if static_screen {
         package_template(state, path)?
@@ -1584,6 +1645,9 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
                 actions.run()?;
             }
         }
+    }
+    if super::render::send_refusal_if_errors() {
+        return Ok(());
     }
     state.screen_path_index.set(last);
     let target = Arc::clone(&info.target_screen);

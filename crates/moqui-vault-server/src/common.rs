@@ -112,8 +112,10 @@ pub(crate) fn flag(params: &Params, name: &str) -> Option<bool> {
     }
 }
 
-/// The longest wrapped key (an item key, a member's wrap, a recovery code's wrap), in hex characters.
-pub(crate) const MAX_WRAP_HEX: usize = 1024;
+/// The longest wrapped key (an item key, a member's wrap, a recovery code's wrap), in hex characters: an HPKE wrap's
+/// encapsulated key (`moqui_vault::hpke`, 1120 bytes of the hybrid suite) with room for what is wrapped and its tag.
+/// Within what text-long holds.
+pub(crate) const MAX_WRAP_HEX: usize = 2 * (moqui_vault::hpke::ENC_LEN + 512);
 /// The longest small sealed or JSON value (a vault's header, a password wrap), in characters: what text-long holds.
 pub(crate) const MAX_SMALL_TEXT: usize = 4000;
 

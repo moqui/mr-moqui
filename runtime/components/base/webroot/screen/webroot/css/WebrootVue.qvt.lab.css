@@ -1,0 +1,34 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/* The Lab theme (LAB_QUASAR, WebrootQuasarThemesData.xml; docs/ui/Qvt-Client.md, Themes), loaded after WebrootVue.qvt.css in that
+   theme only: the Moqui Labs look. Near-black surfaces with hot pink and cyan neon, a dark header with a pink-to-cyan underline and a
+   glow, a neon wash at the top of the page, glowing primary buttons, the pink's tint on what is selected and a cyan focus ring, with
+   Orbitron headings and Barlow text (the Lab scheme's fonts). The gradients are drawn from the brand colors, so another scheme gives
+   them its own. No glow under reduced motion or more contrast. */
+body.m-theme-lab {
+    --m-header-border:2px solid var(--q-primary);
+    --m-header-shadow:0 2px 18px color-mix(in srgb, var(--q-primary) 25%, transparent);
+    --m-btn-primary-bg:linear-gradient(135deg, var(--q-primary), var(--q-accent));
+    --m-drawer-current-bg:color-mix(in srgb, var(--q-primary) 14%, var(--m-drawer-bg));
+    --m-drawer-current-fg:var(--m-text);
+    --m-drawer-path-bg:color-mix(in srgb, var(--q-secondary) 8%, transparent);
+    --m-selection-bg:color-mix(in srgb, var(--q-primary) 14%, transparent);
+    --m-card-border:1px solid var(--m-border);
+    --m-page-bg-image:radial-gradient(900px 300px at 15% -80px, color-mix(in srgb, var(--q-primary) 12%, transparent), transparent),
+        radial-gradient(900px 300px at 85% -80px, color-mix(in srgb, var(--q-secondary) 10%, transparent), transparent); }
+
+/* the header's underline (its one border, header-border) drawn in the brand gradient */
+body.m-theme-lab .q-header { border-image:linear-gradient(90deg, var(--q-primary), var(--q-accent) 50%, var(--q-secondary)) 1; }
+body.m-theme-lab .q-header .q-btn { border:0; }
+body.m-theme-lab .q-btn.bg-primary { box-shadow:0 0 12px color-mix(in srgb, var(--q-primary) 45%, transparent); }
+body.m-theme-lab .m-drawer > .q-item.m-drawer-current { box-shadow:inset 3px 0 0 var(--q-primary); }
+body.m-theme-lab :is(.q-page-container, .q-dialog, .q-menu) .q-item:is(.q-item--active, .q-router-link--active),
+body.m-theme-lab .q-tree__node--selected > .q-tree__node-header { background:var(--m-selection-bg); }
+body.m-theme-lab :focus-visible { outline:2px solid var(--q-secondary); outline-offset:1px; }
+body.m-theme-lab :is(h1, .text-h1, .text-h2, .text-h3) { letter-spacing:.04em; }
+body.m-theme-lab.body--dark :is(h1, .text-h1) { text-shadow:0 0 14px color-mix(in srgb, var(--q-primary) 40%, transparent); }
+body.m-theme-lab.m-motion-reduce :is(h1, .text-h1), body.m-theme-lab.m-motion-reduce .q-btn.bg-primary { text-shadow:none; box-shadow:none; }
+@media (prefers-contrast: more) {
+    body.m-theme-lab :is(h1, .text-h1) { text-shadow:none; }
+    body.m-theme-lab .q-btn.bg-primary, body.m-theme-lab .q-header { box-shadow:none; }
+}

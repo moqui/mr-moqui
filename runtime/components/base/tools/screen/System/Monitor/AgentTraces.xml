@@ -78,8 +78,7 @@
             <field name="model"><default-field title="Model"><drop-down allow-empty="true"><list-options list="modelOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
             <field name="agent"><default-field title="Agent or frame contains"><text-line size="20"/></default-field></field>
             <field name="errorsOnly"><default-field title="Only traces with errors"><check><option key="Y" text=" "/></check></default-field></field>
-            <field name="from"><default-field title="From"><text-line default-value="now-24h"/></default-field></field>
-            <field name="thru"><default-field title="Through"><text-line default-value="now"/></default-field></field>
+            <field name="timeRange"><default-field title="Time"><time-range default-from="now-24h"/></default-field></field>
             <field name="find"><default-field><submit text="Search"/></default-field></field>
         </form-single>
         <label text="${totals.traces} traces, ${totals.calls} LLM calls, ${totals.inputTokens} input and ${totals.outputTokens} output tokens, ${totals.errors} failed calls" type="p"/>

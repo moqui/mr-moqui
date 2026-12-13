@@ -28,7 +28,11 @@
 //! the agent shows as typing every 3 seconds, with what it does as the status ("Using search…"); an approval or a
 //! question is a card message (`content.assist`, `send#AssistCard`), changed in place as it is decided
 //! (`update#AssistCard`, pushed as an update); the answer goes into the thread of the triggering message (in a direct
-//! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room.
+//! room, the timeline) as the agent, with the run named so a client shows "View run". Steps stay out of the room. An
+//! MCP client's press on a presenter it directs (the `present` tool) has its approval card in the call's room as well,
+//! posted by the presenter's chat user; nothing else of that run is, and only its requester decides it. A remote member's
+//! write in its turn ([`crate::remote_member`]) has its card in the turn's room, posted by the member, and is decided
+//! as a chat run's card; the member never decides it.
 //!
 //! Who decides a room's approval card (answered question 12): any human user who may post in the room, through the
 //! card's button ([`decide_chat_card`], `chatAssistCard` in webroot.xml), with the decision rules of
@@ -58,6 +62,7 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
+use moqui_core::service::chat_command::NODE_USER_ID;
 
 const CHAT: &str = "org.moqui.chat.ChatServices";
 const EVENT: &str = "moqui.chat.ChatEvent";
@@ -67,6 +72,9 @@ const AGENT: &str = "moqui.agent.AgentDefinition";
 
 /// The agent's typing status is sent this often while it works.
 const TYPING_EVERY: Duration = Duration::from_secs(3);
+/// A run of `assist` in a user's room with the node says it is working after this long (plans/archive/Chat-Mesh.md
+/// §4.5).
+const WORKING_AFTER: Duration = Duration::from_secs(15);
 /// The earlier messages of a thread the first message of a conversation takes, and their characters in all.
 const THREAD_MESSAGES: usize = 10;
 const THREAD_CHARS: usize = 2000;
@@ -88,6 +96,7 @@ pub(crate) fn test_caps(agent_id: &str) -> Vec<String> {
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, handle_chat_message)?;
     rust_service!(map, decide_chat_card)?;
+    rust_service!(map, decide_mesh_approval)?;
     Ok(())
 }
 
@@ -120,7 +129,7 @@ fn out(entries: impl IntoIterator<Item = (&'static str, Value)>) -> BTreeMap<Str
 }
 
 /// Call a chat service with `parameters`; its error messages are taken back out and returned as the error.
-fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Value>, Error> {
+pub(crate) fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Value>, Error> {
     let name = format!("{CHAT}.{verb_noun}");
     let parameters: BTreeMap<String, Value> = match moqui_lib::json::from_json(parameters) {
         Value::Map(map) => map.into_iter().collect(),
@@ -140,16 +149,16 @@ fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Valu
 
 /// A room message as stored.
 #[derive(Clone, Debug)]
-struct RoomMessage {
-    sender: String,
-    body_text: String,
-    content: Json,
-    thread_root: Option<i64>,
+pub(crate) struct RoomMessage {
+    pub(crate) sender: String,
+    pub(crate) body_text: String,
+    pub(crate) content: Json,
+    pub(crate) thread_root: Option<i64>,
     /// When it was sent, epoch milliseconds.
-    sent: Option<i64>,
+    pub(crate) sent: Option<i64>,
 }
 
-fn room_message(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<Option<RoomMessage>, Error> {
+pub(crate) fn room_message(facade: &EntityFacade, room_id: &str, seq: i64) -> Result<Option<RoomMessage>, Error> {
     let Some(row) = facade
         .find(EVENT)?
         .eq("chatRoomId", Value::string(room_id))
@@ -180,7 +189,7 @@ const STALE_MILLIS: i64 = 5 * 60_000;
 /// conversation it would go on began, not one at or before the last message that conversation answered, and, when
 /// older than a few minutes, only the sender's newest message of the room. So handing the agent an old message (its
 /// entry point takes any) starts no fresh run on it.
-fn answerable(
+pub(crate) fn answerable(
     facade: &EntityFacade,
     room_id: &str,
     seq: i64,
@@ -264,7 +273,7 @@ pub(crate) fn may_answer(
 }
 
 /// The role of a user's current membership of a room (`None` when not a member, or left a room that is not direct).
-fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Option<String>, Error> {
     Ok(facade
         .find(MEMBER)?
         .eq("chatRoomId", Value::string(room_id))
@@ -277,7 +286,7 @@ fn member_role(facade: &EntityFacade, room_id: &str, user_id: &str) -> Result<Op
 
 /// Whether a current member of the room is external: an outside user ([`moqui_core::user::is_external_user`]) or an
 /// external actor of a chat bridge (a member with no userId), whom the agent's replies would reach on their network.
-fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
+pub(crate) fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
     let members = facade
         .find(MEMBER)?
         .eq("chatRoomId", Value::string(room_id))
@@ -293,9 +302,24 @@ fn external_members(facade: &EntityFacade, room_id: &str) -> Result<bool, Error>
     Ok(external)
 }
 
+/// Whether `user_id` is the chat user of an agent (a member of rooms, a remote member's MCP caller too): it never
+/// decides an approval, not even of a run that is its own (a remote member's write).
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub(crate) fn is_chat_user(facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
+    Ok(facade
+        .find(AGENT)?
+        .eq("chatUserId", Value::string(user_id))
+        .disable_authz()
+        .count()?
+        > 0)
+}
+
 /// Whether `user_id` is an agent: the chat or run-as user of an agent. A room's `CmrAgent` membership alone proves
 /// nothing (only an agent's chat user may hold it, `add#Member` checks, but a row may predate that check).
-fn is_agent_user(facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
+pub(crate) fn is_agent_user(facade: &EntityFacade, user_id: &str) -> Result<bool, Error> {
     for field in ["chatUserId", "runAsUserId"] {
         if facade
             .find(AGENT)?
@@ -323,7 +347,7 @@ fn agent_of_chat_user(facade: &EntityFacade, agent_user_id: &str) -> Result<Opti
         .find_map(|row| text_of(row, "agentId")))
 }
 
-fn display_name(facade: &EntityFacade, user_id: &str) -> String {
+pub(crate) fn display_name(facade: &EntityFacade, user_id: &str) -> String {
     facade
         .find("moqui.security.UserAccount")
         .and_then(|find| find.eq("userId", Value::string(user_id)).disable_authz().one())
@@ -428,7 +452,7 @@ fn external_actor_name(facade: &EntityFacade, actor_id: &str) -> Option<String> 
 }
 
 /// The conversation of `(room, thread root, sender)` with the agent, if there is one.
-fn conversation_of(
+pub(crate) fn conversation_of(
     facade: &EntityFacade,
     room_id: &str,
     thread_root: Option<i64>,
@@ -471,6 +495,11 @@ pub(crate) fn html_of(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("")
+}
+
+/// [`post_reply`] with no card, for the presenter's narration.
+pub(crate) fn post_line(room_id: &str, agent_user_id: &str, thread_root: Option<i64>, text: &str) {
+    post_reply(room_id, agent_user_id, thread_root, text, None);
 }
 
 /// Post a plain reply of the agent in a thread (failure tolerant: logged).
@@ -528,6 +557,25 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         );
         return Ok(BTreeMap::new());
     }
+    // a mention of a presenter's chat user in its call's room is a request to the presenter
+    // (plans/archive/Assist-Presenter.md §2.6): queued as its sender's, or answered with why not; its run holds only
+    // the request and the session's state, never the room's history, so the external-member rule below is not its
+    let room_request = crate::presenter::RoomRequest {
+        room_id: room_id.clone(),
+        agent_user_id: agent_user_id.clone(),
+        sender: prepared.sender.clone(),
+        text: prepared.text.clone(),
+        event_seq: seq,
+        thread_root: prepared.thread_root,
+    };
+    match crate::presenter::route(&factory, &room_request) {
+        crate::presenter::Routed::NotPresenter => {}
+        crate::presenter::Routed::Queued => return Ok(BTreeMap::new()),
+        crate::presenter::Routed::Reply(line) => {
+            post_reply(&room_id, &agent_user_id, prepared.thread_root, &line, None);
+            return Ok(BTreeMap::new());
+        }
+    }
     // nor does an agent act in a room an external user (EXTERNAL_USER: a client contact) is in: its replies, cards and
     // the data its tools read with the sender's authority would reach them
     let outsiders = match quietly(|| external_members(facade, &room_id)) {
@@ -583,43 +631,49 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
     };
     if prepared.conversation_id.is_none() && !started.existing && !started.queued {
-        let attached = quietly(|| {
-            run::in_tx(facade, || {
-                let Some(mut row) = facade
-                    .find(run::CONVERSATION)?
-                    .eq("conversationId", Value::string(&started.conversation_id))
-                    .for_update(true)
-                    .disable_authz()
-                    .one()?
-                else {
-                    return Ok(());
-                };
-                row.set("chatRoomId", Value::string(&room_id));
-                row.set(
-                    "threadRootEventSeq",
-                    prepared.thread_root.map_or(Value::Null, Value::I64),
-                );
-                if text_of(&row, "title").is_none() {
-                    row.set(
-                        "title",
-                        Value::string(crate::tools::format::cut(&prepared.body_text, 80)),
-                    );
-                }
-                row.update(facade)
-            })
-        });
-        if let Err(error) = attached {
-            tracing::error!(
-                "the conversation {} could not be tied to chat room {room_id}: {error}",
-                started.conversation_id
-            );
-        }
+        tie_conversation(facade, &started, &room_id, prepared.thread_root, &prepared.body_text);
     }
     run::submit_started(&factory, &started)?;
     Ok(out([
         ("runId", Value::string(&started.run_id)),
         ("conversationId", Value::string(&started.conversation_id)),
     ]))
+}
+
+/// Tie a new run's conversation to the room and thread its answer goes to, titled by the message (logged when it
+/// cannot be).
+pub(crate) fn tie_conversation(
+    facade: &EntityFacade,
+    started: &run::Started,
+    room_id: &str,
+    thread_root: Option<i64>,
+    text: &str,
+) {
+    let attached = quietly(|| {
+        run::in_tx(facade, || {
+            let Some(mut row) = facade
+                .find(run::CONVERSATION)?
+                .eq("conversationId", Value::string(&started.conversation_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+            else {
+                return Ok(());
+            };
+            row.set("chatRoomId", Value::string(room_id));
+            row.set("threadRootEventSeq", thread_root.map_or(Value::Null, Value::I64));
+            if text_of(&row, "title").is_none() {
+                row.set("title", Value::string(crate::tools::format::cut(text, 80)));
+            }
+            row.update(facade)
+        })
+    });
+    if let Err(error) = attached {
+        tracing::error!(
+            "the conversation {} could not be tied to chat room {room_id}: {error}",
+            started.conversation_id
+        );
+    }
 }
 
 struct Prepared {
@@ -729,11 +783,22 @@ fn prepare(facade: &EntityFacade, room_id: &str, seq: i64, agent_user_id: &str) 
 struct Room {
     room_id: String,
     thread_root: Option<i64>,
+    /// Who posts the run's output: the agent's chat user, or the node in a user's room with it.
     agent_user_id: String,
+    /// A user's room with the node (chat commands' `assist`): a run that takes long says it is working.
+    node: bool,
+    /// An MCP call of a remote member in its turn ([`crate::remote_member`]): its card is decided as a chat run's.
+    turn: bool,
+}
+
+/// Whether `room_id` is a user's room with the node (plans/archive/Chat-Mesh.md §4.5), where a run of `assist` answers
+/// as the node: core's one check of it (a direct room of exactly the user and the node).
+pub(crate) fn is_node_room(facade: &EntityFacade, room_id: &str) -> Result<bool, Error> {
+    moqui_core::service::chat_command::is_node_room(facade, room_id)
 }
 
 fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
-    if run.surface != Surface::Chat {
+    if !matches!(run.surface, Surface::Chat | Surface::Presenter | Surface::Mcp) {
         return Ok(None);
     }
     let Some(conversation) = facade
@@ -747,6 +812,38 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
     let Some(room_id) = text_of(&conversation, "chatRoomId") else {
         return Ok(None);
     };
+    if run.surface == Surface::Mcp {
+        // a remote member's write in its turn: its card is posted by the member, the call's own user, in the turn's room
+        if text_of(&conversation, "remoteTurnId").is_some() {
+            return Ok(Some(Room {
+                room_id,
+                thread_root: int_of(&conversation, "threadRootEventSeq"),
+                agent_user_id: run.user_id.clone(),
+                node: false,
+                turn: true,
+            }));
+        }
+        // an MCP client's press on a presenter it directs (the present tool): its card is posted by the presenter's
+        // chat user, in the call's room, beside the client's link
+        return Ok(
+            crate::presenter::card_sender(facade, &room_id).map(|agent_user_id| Room {
+                room_id,
+                thread_root: int_of(&conversation, "threadRootEventSeq"),
+                agent_user_id,
+                node: false,
+                turn: false,
+            }),
+        );
+    }
+    if is_node_room(facade, &room_id)? {
+        return Ok(Some(Room {
+            room_id,
+            thread_root: None,
+            agent_user_id: NODE_USER_ID.to_string(),
+            node: true,
+            turn: false,
+        }));
+    }
     let agent_user_id = facade
         .find(AGENT)?
         .eq("agentId", Value::string(&run.agent_id))
@@ -760,6 +857,8 @@ fn room_of(facade: &EntityFacade, run: &RunRow) -> Result<Option<Room>, Error> {
         room_id,
         thread_root: int_of(&conversation, "threadRootEventSeq"),
         agent_user_id,
+        node: false,
+        turn: false,
     }))
 }
 
@@ -793,6 +892,8 @@ struct TypingRun {
     agent_user_id: String,
     status: String,
     sent: Option<Instant>,
+    /// In a user's room with the node: when it began, and whether it said it is working.
+    node: Option<(Instant, bool)>,
 }
 
 fn typing(factory: &ExecutionContextFactory) -> Arc<Typing> {
@@ -817,6 +918,7 @@ fn start_typing(factory: &ExecutionContextFactory, run_id: &str, room: &Room, st
         agent_user_id: room.agent_user_id.clone(),
         status: String::new(),
         sent: None,
+        node: room.node.then(|| (Instant::now(), false)),
     });
     if !status.is_empty() && entry.status != status {
         entry.status = status.to_string();
@@ -834,24 +936,51 @@ fn stop_typing(factory: &ExecutionContextFactory, run_id: &str) {
     }
 }
 
-/// The typing statuses due at the observer worker's tick: each working run's that has not been sent for 3 seconds, as
-/// `(room, agent user, status)`, marked sent.
-pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Vec<(String, String, String)> {
-    let typing = typing(factory);
-    let mut runs = moqui_lib::sync::lock(&typing.runs);
-    runs.values_mut()
-        .filter(|run| run.sent.is_none_or(|sent| sent.elapsed() >= TYPING_EVERY))
-        .map(|run| {
-            run.sent = Some(Instant::now());
-            (run.room_id.clone(), run.agent_user_id.clone(), run.status.clone())
-        })
-        .collect()
+/// What is due at the observer worker's tick.
+#[derive(Default)]
+pub(crate) struct Due {
+    /// Each working run's typing status that has not been sent for 3 seconds: `(room, agent user, status)`.
+    typing: Vec<(String, String, String)>,
+    /// The runs of `assist` in a user's room with the node working for [`WORKING_AFTER`] that have not said so:
+    /// `(room, node)`.
+    working: Vec<(String, String)>,
 }
 
-/// Send the typing statuses [`typing_due`] gave, in the execution context in place.
-pub(crate) fn send_typing(due: &[(String, String, String)]) {
-    for (room_id, agent_user_id, status) in due {
+impl Due {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.typing.is_empty() && self.working.is_empty()
+    }
+}
+
+/// What is due at the observer worker's tick ([`Due`]), marked sent.
+pub(crate) fn typing_due(factory: &ExecutionContextFactory) -> Due {
+    let typing = typing(factory);
+    let mut runs = moqui_lib::sync::lock(&typing.runs);
+    let mut due = Due::default();
+    for run in runs.values_mut() {
+        if run.sent.is_none_or(|sent| sent.elapsed() >= TYPING_EVERY) {
+            run.sent = Some(Instant::now());
+            due.typing
+                .push((run.room_id.clone(), run.agent_user_id.clone(), run.status.clone()));
+        }
+        if let Some((began, said)) = &mut run.node {
+            if !*said && began.elapsed() >= WORKING_AFTER {
+                *said = true;
+                due.working.push((run.room_id.clone(), run.agent_user_id.clone()));
+            }
+        }
+    }
+    due
+}
+
+/// Send what [`typing_due`] gave, in the execution context in place: the typing statuses, and a node's one line that
+/// it is working (a network with no typing indicator, a mesh, shows nothing else).
+pub(crate) fn send_typing(due: &Due) {
+    for (room_id, agent_user_id, status) in &due.typing {
         signal_typing(room_id, agent_user_id, true, status);
+    }
+    for (room_id, node_user_id) in &due.working {
+        post_reply(room_id, node_user_id, None, "Working on it; the answer follows.", None);
     }
 }
 
@@ -860,6 +989,7 @@ fn status_of(tool: &str) -> String {
     match tool {
         "search" => "Searching…".to_string(),
         "screen" => "Looking at a screen…".to_string(),
+        "browser" => "Working the browser…".to_string(),
         "data" => "Reading data…".to_string(),
         "skill" => "Reading a guide…".to_string(),
         "" => "Working…".to_string(),
@@ -873,7 +1003,7 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         return;
     };
     let run = match run::load_run(&facade, &batch.run_id) {
-        Ok(Some(run)) if run.surface == Surface::Chat => run,
+        Ok(Some(run)) if matches!(run.surface, Surface::Chat | Surface::Presenter | Surface::Mcp) => run,
         Ok(_) => return,
         Err(error) => {
             tracing::error!("chat: agent run {} could not be read: {error}", batch.run_id);
@@ -889,6 +1019,16 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         }
     };
     for (_, event_type, payload) in &batch.events {
+        // an MCP call's run in a room has only its approval cards there: no typing, questions or answer
+        let mcp = run.surface == Surface::Mcp;
+        if mcp
+            && !matches!(
+                event_type.as_str(),
+                "approval.requested" | "approval.decided" | "run.done"
+            )
+        {
+            continue;
+        }
         let handled = match event_type.as_str() {
             "run.state" => {
                 match payload
@@ -917,7 +1057,9 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
             "run.done" => {
                 stop_typing(factory, &run.run_id);
                 settle_cards(&facade, &run, &room);
-                post_answer(&facade, &run, &room, payload);
+                if !mcp {
+                    post_answer(&facade, &run, &room, payload);
+                }
                 Ok(())
             }
             _ => Ok(()),
@@ -947,14 +1089,18 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
         "classification": card.get("classification"), "risk": card.get("risk"),
-        "expiresAt": card.get("expiresAt"), "state": "pending"});
+        "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn});
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",
         &json!({"chatRoomId": room.room_id, "senderUserId": room.agent_user_id, "body": html_of(&text), "bodyText": text,
             "threadRootEventSeq": room.thread_root, "assist": assist}),
     )
-    .map(|_| ())
+    .map(|_| ())?;
+    // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
+    // decide (plans/archive/Chat-Mesh.md §4.5); silence leaves the card for the web
+    moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
+    Ok(())
 }
 
 fn update_approval(facade: &EntityFacade, room: &Room, payload: &Json) -> Result<(), Error> {
@@ -1013,7 +1159,7 @@ pub(crate) struct Answer {
 
 /// The answer of `decider` (the person who asked only) to the question card `room_id::seq`: a form's values are
 /// checked against its fields as the drawer's are (ask's check_answer), the run resumes, and the card is marked
-/// answered with the choice or text, never a form's values, which are the asker's (plans/LLM-A2A-Assist2.md AS11).
+/// answered with the choice or text, never a form's values, which are the asker's (plans/archive/LLM-A2A-Assist2.md AS11).
 /// Out the run's state as A2A names it.
 ///
 /// # Errors
@@ -1163,9 +1309,11 @@ fn post_answer(facade: &EntityFacade, run: &RunRow, room: &Room, payload: &Json)
 // ---- decisions from the room ----
 
 /// The approval `approval_id` when `user_id` may decide it from its chat room (answered question 12): the approval's
-/// run is a chat run, the user may post in its room, and the user is no agent (no agent member of the room, nor the
-/// chat or run-as user of any agent) and not external (`EXTERNAL_USER`). `None` otherwise, so the caller answers as for
-/// none.
+/// run is a chat run, or a remote member's MCP call in its turn (any other MCP run's card in a room is its requester's
+/// alone), the user may post in its room, and the user is no agent (no agent member of the room, nor the chat or
+/// run-as user of any agent, so never the remote member itself) and not external (`EXTERNAL_USER`). A remote member's
+/// write, an outside agent's, is decided by a moderator or owner of the room only. `None` otherwise, so the caller
+/// answers as for none.
 ///
 /// # Errors
 ///
@@ -1184,6 +1332,12 @@ pub(crate) fn room_approval(
     let Some(room) = room_of(facade, &run)? else {
         return Ok(None);
     };
+    // an MCP client's write (a press on a presenter it directs) is its requester's to decide: the card tells the call,
+    // and the requester may decide it there, which load_for_owner answers before this; a remote member's write in its
+    // turn is the room's to decide, as its chat agent's would be
+    if run.surface == Surface::Mcp && !room.turn && run.user_id != user_id {
+        return Ok(None);
+    }
     if is_agent_user(facade, user_id)? || member_role(facade, &room.room_id, user_id)?.as_deref() == Some("CmrAgent") {
         return Ok(None);
     }
@@ -1195,8 +1349,13 @@ pub(crate) fn room_approval(
         "get#RoomAccess",
         &json!({"chatRoomId": room.room_id, "userId": user_id}),
     )?;
-    let can_post = access.get("canPost").map(to_plain_string).as_deref() == Some("true");
-    Ok(can_post.then_some(view))
+    let flag = |key: &str| access.get(key).map(to_plain_string).as_deref() == Some("true");
+    // an outside agent's write is a moderator's or owner's to decide (a direct room has none: a member is woken only in a
+    // room where it holds the agent role, which a direct room does not give)
+    if room.turn {
+        return Ok(flag("canModerate").then_some(view));
+    }
+    Ok(flag("canPost").then_some(view))
 }
 
 /// `decide#ChatCard`: the current user's press of a button on an agent's card in a room (`content.assist`): approve or
@@ -1261,7 +1420,7 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
             match approval::decide(&factory, &item_id, &decider, &decision) {
                 Ok(decided) => Ok(out([("status", Value::string(decided.status.as_str()))])),
                 Err(error) => {
-                    add_error(error.to_string());
+                    error.record();
                     Ok(BTreeMap::new())
                 }
             }
@@ -1282,6 +1441,64 @@ fn decide_chat_card(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         _ => {
             add_error("this card takes no decision");
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `decide#MeshApproval`: approval `approvalId` decided by its confirmation number from a registered mesh address
+/// (plans/archive/Chat-Mesh.md §4.5, §4.6): `decision` approve or reject, by the holder of the unlocked admin session
+/// `meshAdminSessionId` ([`Decider::mesh`], which lapses with the session), on their own approval. The node's handler
+/// calls it with authorization off; not remote and granted to nobody. Out: `status`.
+fn decide_mesh_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let (Some(approval_id), Some(session_id), Some(factory)) = (
+        param(parameters, "approvalId"),
+        param(parameters, "meshAdminSessionId"),
+        factory(),
+    ) else {
+        add_error("decide#MeshApproval needs approvalId and meshAdminSessionId");
+        return Ok(BTreeMap::new());
+    };
+    // the node's handler alone: never a request (Tools' Service Run by an administrator), never a command over a mesh
+    if moqui_core::web::current_request().is_some() {
+        add_error("an approval is decided over a mesh only by its confirmation number");
+        return Ok(BTreeMap::new());
+    }
+    let decider = match Decider::mesh(facade, &session_id) {
+        Ok(decider) => decider,
+        Err(why) => {
+            add_error(why);
+            return Ok(BTreeMap::new());
+        }
+    };
+    // only an approval of a run that a line of the session's own address started
+    let now = jiff::Timestamp::now().as_millisecond();
+    let address = quietly(|| moqui_core::service::mesh_admin::session_holder(facade, &session_id, now))?
+        .map(|(_, address)| address)
+        .unwrap_or_default();
+    let run_id = quietly(|| approval::load(facade, &approval_id))?
+        .map(|view| view.run_id)
+        .unwrap_or_default();
+    let noted =
+        !run_id.is_empty() && quietly(|| moqui_core::service::mesh_admin::run_noted(facade, &run_id, &address))?;
+    if !noted {
+        add_error("there is no such approval");
+        return Ok(BTreeMap::new());
+    }
+    let decision = match param(parameters, "decision").as_deref() {
+        Some("approve") => Decision::Approve { arguments: None },
+        Some("reject") => Decision::Reject {
+            feedback: "Not approved from the mesh.".to_string(),
+        },
+        _ => {
+            add_error("decide#MeshApproval takes approve or reject");
+            return Ok(BTreeMap::new());
+        }
+    };
+    match approval::decide(&factory, &approval_id, &decider, &decision) {
+        Ok(decided) => Ok(out([("status", Value::string(decided.status.as_str()))])),
+        Err(error) => {
+            error.record();
             Ok(BTreeMap::new())
         }
     }

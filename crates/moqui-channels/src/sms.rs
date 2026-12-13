@@ -42,11 +42,16 @@
 //!   ([`SmsProvider::can_verify`] says when it cannot). The edge node's answers are the provider's shape
 //!   ([`SmsProvider::respond`]).
 //!
+//! The steps that do not depend on a provider's HTTP request and webhook are their own, for an adapter that sends none
+//! (`sms-jmp`, its texts XMPP stanzas): `preflight::deliver_checked` around a send, and `events::work` for an event.
+//!
 //! The settings every provider reads from the bridge's `configJson` ([`Settings`]): `apiBaseUrl`, `maxTextLength`,
 //! `maxMediaCount`, `maxMediaBytes`, `maxInboundMediaBytes`, `webhookToleranceSeconds`, `sendsPerMinute` (the bridge's
 //! own `sendsPerMinute` wins), `allowInternalAddresses`; and `webhookUrl`, the URL the provider posts to, read only by
 //! [`moqui_core::service::chat_bridge::webhook_public_url`] (a signature over the URL) and [`callback_url`].
 
+pub(crate) mod events;
+pub(crate) mod preflight;
 pub mod rich;
 
 use std::collections::BTreeMap;
@@ -55,13 +60,18 @@ use std::time::Duration;
 
 use moqui_core::service::chat_bridge::{
     media_urls, replay_finish, replay_take, webhook_public_url, BridgeInfo, Capabilities, ChatBridgeAdapter,
-    DeliveryKind, DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, MediaUrls, NumberLookup, Replay,
-    WebhookEventKey, WebhookRequest, WebhookResponse, WebhookVerification, MEDIA_RETRY_MILLIS, WEBHOOK_MARK,
+    DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, MediaUrls, NumberLookup, Replay, WebhookEventKey,
+    WebhookRequest, WebhookResponse, WebhookVerification, MEDIA_RETRY_MILLIS, WEBHOOK_MARK,
 };
 use moqui_lib::http::{Method, RestClient, RestResponse};
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
+pub(crate) use events::with_mark;
+pub use events::REFUSALS;
+use events::{note_path, work, Handover};
+use preflight::deliver_checked;
+pub use preflight::member_request;
 pub use rich::Rich;
 
 /// The most pictures a rich message (a carousel's cards) carries.
@@ -191,8 +201,9 @@ pub struct Outgoing<'a> {
     pub text: Option<&'a str>,
     /// The files' addresses, one per attachment in order, for the provider to fetch.
     pub media_urls: &'a [String],
-    /// An RCS send ([`Channel::Rcs`]) may go as SMS or MMS from our number when the phone takes no RCS: the bridge's
-    /// `smsFallback` (true when not set). Always true for an SMS provider, where it means nothing.
+    /// An RCS send ([`Channel::Rcs`]) may go as SMS or MMS from our number when the phone takes no RCS
+    /// ([`may_fall_back`]: the message's or its room's RCS only, else the bridge's `smsFallback`, true when not set).
+    /// Always true for an SMS provider, where it means nothing.
     pub fallback: bool,
     /// An RCS send's cards and suggestions ([`rich`]), its `text` the fallback; none for an SMS provider, which sends
     /// the fallback and the first picture.
@@ -344,9 +355,17 @@ pub struct Inbound {
     pub location: Option<Location>,
     /// The payload of a suggestion the person tapped (RCS; R2's chips answer to it).
     pub postback: Option<String>,
+    /// An RCS message to the business agent, which names no number of ours: [`Self::our_number`] is the bridge's home
+    /// number, and `receive#Sms` takes the person's own number of the bridge (the one of their latest conversation
+    /// on it), so a bridge of several numbers answers each person from the number they know.
+    pub to_agent: bool,
     /// The provider account the payload names (Twilio's `AccountSid`, Sinch's `project_id/app_id`): an RCS bridge hands
     /// a text to a number of an SMS bridge only of this same account ([`SmsProvider::account_of`]).
     pub account: Option<String>,
+    /// A text the number's owner sent from another app of theirs (a JMP account's `sent` carbon, JMP-Chat2 JC1): stored
+    /// in its room as the bridge owner's message, never judged, keyword-checked or delivered back (`ingest#Event`'s
+    /// `ownerEcho`, honoured only on a bridge with an owner).
+    pub owner_echo: bool,
 }
 
 /// A file a text that came in names, for the core to fetch ([`SmsProvider::media_auth`]).
@@ -595,6 +614,24 @@ pub trait SmsProvider: Send + Sync + Sized + 'static {
         let _ = (client, config, settings, ours, theirs);
         Ok(())
     }
+    /// Tell `theirs` that a user of ours read their message `remote_event_id` (an RCS provider's read receipt from the
+    /// business: Sinch's `read_message_event`), through `client`; nothing when the provider has none (Twilio documents
+    /// none for RCS). Nothing by default.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it was not sent.
+    fn send_read(
+        &self,
+        client: &RestClient,
+        config: &Self::Config,
+        settings: &Settings,
+        theirs: &str,
+        remote_event_id: &str,
+    ) -> Result<(), String> {
+        let _ = (client, config, settings, theirs, remote_event_id);
+        Ok(())
+    }
     /// The contents this provider made for sends before `before_millis` (ours by their name: Twilio's `moqui-...`
     /// Contents), for the sweep of those no delivery keeps. None by default.
     ///
@@ -726,80 +763,11 @@ pub fn member_of(external_room_id: &str) -> Option<(String, String, String)> {
     Some((ours, theirs, room.to_string()))
 }
 
-/// What a text member gets of a room's message: `<sender>: <text>` (the sender's name cut to 30 characters, the whole cut
-/// to `max_text` characters, ending `…`), the photos, videos and sounds the bridge's MMS limits take, and a line for each
-/// other file, which a text member could not open from a link. No rich cards: their text is the fallback.
-pub fn member_request(request: &DeliveryRequest, max_text: usize, max_count: usize, max_bytes: i64) -> DeliveryRequest {
-    let name: String = request
-        .sender_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("?")
-        .chars()
-        .take(30)
-        .collect();
-    let mut lines: Vec<String> = Vec::new();
-    let mut kept = Vec::new();
-    let mut bytes = 0_i64;
-    for file in &request.attachments {
-        let media = file
-            .content_type
-            .as_deref()
-            .is_some_and(|kind| kind.starts_with("image/") || kind.starts_with("video/") || kind.starts_with("audio/"));
-        let size = file.file_size.unwrap_or(0);
-        if media && kept.len() < max_count && bytes + size <= max_bytes {
-            bytes += size;
-            kept.push(file.clone());
-        } else {
-            lines.push(format!(
-                "[{}: a file, not sent by text]",
-                file.file_name.as_deref().unwrap_or("a file")
-            ));
-        }
-    }
-    let body = request.text.as_deref().map(str::trim).unwrap_or_default();
-    let mut text = if body.is_empty() && !kept.is_empty() && lines.is_empty() {
-        format!("{name}:")
-    } else {
-        let words = [body.to_string()]
-            .into_iter()
-            .chain(lines)
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("{name}: {words}")
-    };
-    if text.chars().count() > max_text.max(2) {
-        text = text.chars().take(max_text.max(2) - 1).collect::<String>() + "…";
-    }
-    DeliveryRequest {
-        text: Some(text),
-        html: None,
-        rich: None,
-        attachments: kept,
-        ..request.clone()
-    }
-}
-
 /// Our number and theirs, from a mapping's external room id (`ours/theirs`); none for a group's.
 pub fn pair_of(external_room_id: &str) -> Option<(String, String)> {
     match numbers_of(external_room_id)? {
         (ours, theirs) if theirs.len() == 1 => Some((ours, theirs.into_iter().next()?)),
         _ => None,
-    }
-}
-
-/// A text that did not reach the provider: its places in the day's count (check#SmsSend reserve, one a recipient) go
-/// back.
-fn release(bridge: &BridgeInfo, reserved: Vec<BTreeMap<String, Value>>) {
-    for parameters in reserved {
-        if let Err(error) = crate::call("org.moqui.call.SmsServices.release#SmsSend", parameters) {
-            tracing::warn!(
-                "a text of bridge {} was not taken off the day's count: {error}",
-                bridge.chat_bridge_id
-            );
-        }
     }
 }
 
@@ -817,16 +785,22 @@ pub fn sms_fallback(config: &Json) -> bool {
         .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
 }
 
-/// Whether an HTTP error is one the provider never got: the connection could not be made.
-pub fn never_sent(error: &moqui_lib::error::Error) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
-    while let Some(cause) = source {
-        if let Some(http) = cause.downcast_ref::<reqwest::Error>() {
-            return http.is_connect() || http.is_builder();
-        }
-        source = cause.source();
+/// The delivery note of an RCS only send (`ChatBridgeDelivery.deliveryNote`).
+pub const RCS_ONLY_NOTE: &str = "rcsOnly";
+
+/// Whether an RCS send of `request` may fall back to SMS or MMS (plans/archive/Comms-Messaging2.md §1): the message's own
+/// choice, else its room's ([`DeliveryRequest::rcs_only`]), else the bridge's [`sms_fallback`].
+pub fn may_fall_back(request: &DeliveryRequest, config: &Json) -> bool {
+    match request.rcs_only {
+        Some(only) => !only,
+        None => sms_fallback(config),
     }
-    false
+}
+
+/// Whether an HTTP error is one the provider never got: the connection could not be made
+/// ([`moqui_lib::http::never_sent`]).
+pub fn never_sent(error: &moqui_lib::error::Error) -> bool {
+    moqui_lib::http::never_sent(error)
 }
 
 /// `pairs` form-encoded (`application/x-www-form-urlencoded`, a space as `+`).
@@ -1025,6 +999,11 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
             group_max: u32::try_from(self.provider.group_max()).unwrap_or(u32::MAX),
             // the MMS limit of the bridge's text, which the composer fits a photo under (phase 21)
             media_max_bytes: self.settings(bridge).max_media_bytes,
+            // a text's sender is a phone number, which can be forged: no chat commands from it (plans/archive/Chat-Mesh.md §4.5)
+            sender_verified: false,
+            text_max: 0,
+            // a text to a person or a group of people, never a room another server relays: no marks (§4.13)
+            relay_marks: false,
         }
     }
 
@@ -1041,137 +1020,14 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
     }
 
     fn deliver(&self, bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
-        if request.kind != DeliveryKind::Message {
-            return failed("bridgeUnsupported", "A text cannot be changed once sent");
-        }
-        let Some((ours, theirs)) = numbers_of(&request.external_room_id) else {
-            return failed("badMapping", "The room's mapping is not a pair of numbers");
-        };
-        if theirs.len() > 1 {
-            let max = self.provider.group_max();
-            if max == 0 {
-                return failed(
-                    "groupTextsNotSupported",
-                    format!(
-                        "{} does not carry group texts: this group's texts are not sent from this number",
-                        self.provider.name()
-                    ),
-                );
-            }
-            if theirs.len() > max {
-                return failed(
-                    "tooManyNumbers",
-                    format!("A group text has at most {max} other numbers"),
-                );
-            }
-        }
-        // a direct send (send#BridgeDirect) has no room: its caller checked it and holds its place in the day's count
-        let in_room = !request.chat_room_id.is_empty();
-        // the day's counts this send holds (check#SmsSend reserve, one a recipient), let go when it does not reach the
-        // provider
-        let mut reserved: Vec<BTreeMap<String, Value>> = Vec::new();
-        // a room's text member (plans/archive/Comms-Messaging.md §18.3 phase 18): the room sends, whoever wrote, checked in room
-        // mode (the number carries room texts, the pair, the room's and all users' day), and the text names its sender
-        let member = in_room && member_of(&request.external_room_id).is_some();
-        let shaped;
-        let request = if member {
-            if request.kind != DeliveryKind::Message {
-                return failed("bridgeUnsupported", "A text member gets messages only");
-            }
-            let parameters = BTreeMap::from([
-                ("fromNumber".to_string(), Value::string(&ours)),
-                ("toNumber".to_string(), Value::string(&theirs[0])),
-                ("chatRoomId".to_string(), Value::string(&request.chat_room_id)),
-                ("reserve".to_string(), Value::Bool(true)),
-            ]);
-            match crate::call("org.moqui.call.SmsServices.check#SmsSend", parameters) {
-                Ok(out) if out.get("allowed") == Some(&Value::Bool(true)) => reserved.push(BTreeMap::from([
-                    ("chatRoomId".to_string(), Value::string(&request.chat_room_id)),
-                    ("fromNumber".to_string(), Value::string(&ours)),
-                    // the adder's day it counted on too
-                    (
-                        "userId".to_string(),
-                        out.get("counterUserId").cloned().unwrap_or(Value::Null),
-                    ),
-                    (
-                        "counterDay".to_string(),
-                        out.get("counterDay").cloned().unwrap_or(Value::Null),
-                    ),
-                ])),
-                Ok(out) => {
-                    let text = |key: &str| out.get(key).map(to_plain_string).unwrap_or_default();
-                    return failed(&text("reasonCode"), text("message"));
-                }
-                Err(error) => {
-                    return DeliveryOutcome::Retry {
-                        error: format!("The send could not be checked: {error}"),
-                        not_connected: false,
-                    }
-                }
-            }
-            let settings = self.settings(bridge);
-            shaped = member_request(
-                request,
-                settings.max_text_length,
-                settings.max_media_count,
-                settings.max_media_bytes,
-            );
-            &shaped
-        } else {
-            request
-        };
-        if in_room && !member {
-            // a text in a room goes from a user granted our number, never as the system
-            let Some(user) = request.sender_user_id.as_deref().filter(|user| !user.is_empty()) else {
-                return failed("numberNotGranted", "A text goes from a user granted the number");
-            };
-            // each number a group text goes to is checked as a text to it would be, and counts as one: the carrier
-            // bills a group MMS for each recipient, so the day's limits count each
-            for to in &theirs {
-                let parameters = BTreeMap::from([
-                    ("fromNumber".to_string(), Value::string(&ours)),
-                    ("toNumber".to_string(), Value::string(to)),
-                    ("userId".to_string(), Value::string(user)),
-                    ("reserve".to_string(), Value::Bool(true)),
-                    // a pair room's text: refused while the number is a text member of a room on ours
-                    // (inRoomByText); a group text with them goes as ever, since its replies come to the group
-                    ("inRoom".to_string(), Value::Bool(theirs.len() == 1)),
-                ]);
-                let refusal = match crate::call("org.moqui.call.SmsServices.check#SmsSend", parameters) {
-                    Ok(out) if out.get("allowed") == Some(&Value::Bool(true)) => {
-                        reserved.push(BTreeMap::from([
-                            ("userId".to_string(), Value::string(user)),
-                            (
-                                "counterDay".to_string(),
-                                out.get("counterDay").cloned().unwrap_or(Value::Null),
-                            ),
-                        ]));
-                        None
-                    }
-                    Ok(out) => {
-                        let text = |key: &str| out.get(key).map(to_plain_string).unwrap_or_default();
-                        Some(failed(&text("reasonCode"), text("message")))
-                    }
-                    Err(error) => Some(DeliveryOutcome::Retry {
-                        error: format!("The send could not be checked: {error}"),
-                        not_connected: false,
-                    }),
-                };
-                if let Some(refusal) = refusal {
-                    release(bridge, std::mem::take(&mut reserved));
-                    return refusal;
-                }
-            }
-        }
-        let outcome = self.send(bridge, request, &ours, &theirs);
-        // not sent (refused here or by the provider, or to be tried again): its place in the day's count goes back
-        if matches!(
-            outcome,
-            DeliveryOutcome::Failed { .. } | DeliveryOutcome::Retry { .. } | DeliveryOutcome::Wait { .. }
-        ) {
-            release(bridge, reserved);
-        }
-        outcome
+        deliver_checked(
+            bridge,
+            request,
+            self.provider.name(),
+            self.provider.group_max(),
+            &self.settings(bridge),
+            |request, ours, theirs| self.send(bridge, request, ours, theirs),
+        )
     }
 
     fn webhook(&self, bridge: &BridgeInfo, request: &WebhookRequest) -> WebhookResponse {
@@ -1225,13 +1081,39 @@ impl<P: SmsProvider> ChatBridgeAdapter for SmsAdapter<P> {
             return Ok(());
         };
         // a STOP ends every contact, a typing indicator too; and none to a person we never sent a message
-        if opted_out(&ours, &theirs)? || !messaged(&bridge.chat_bridge_id, external_room_id)? {
+        if opted_out(&bridge.chat_bridge_id, &ours, &theirs)? || !messaged(&bridge.chat_bridge_id, external_room_id)? {
             return Ok(());
         }
         let settings = self.settings(bridge);
         let config = self.provider.config(&bridge.config);
         self.provider
             .send_typing(self.client(settings.allow_internal), &config, &settings, &ours, &theirs)
+    }
+
+    fn read(&self, bridge: &BridgeInfo, external_room_id: &str, remote_event_id: &str) -> Result<(), String> {
+        if self.provider.channel() != Channel::Rcs || !read_on(&bridge.config) {
+            return Ok(());
+        }
+        // a pair only (RBM has no groups), and never a room's text member
+        if member_of(external_room_id).is_some() {
+            return Ok(());
+        }
+        let Some((ours, theirs)) = pair_of(external_room_id) else {
+            return Ok(());
+        };
+        // a STOP ends every contact, a read receipt too
+        if opted_out(&bridge.chat_bridge_id, &ours, &theirs)? {
+            return Ok(());
+        }
+        let settings = self.settings(bridge);
+        let config = self.provider.config(&bridge.config);
+        self.provider.send_read(
+            self.client(settings.allow_internal),
+            &config,
+            &settings,
+            &theirs,
+            remote_event_id,
+        )
     }
 
     fn delete_content(&self, bridge: &BridgeInfo, content_id: &str) -> Result<(), String> {
@@ -1414,10 +1296,19 @@ impl<P: SmsProvider> SmsAdapter<P> {
             theirs,
             text: words,
             media_urls: &media_urls,
-            fallback: !rcs || sms_fallback(&bridge.config),
+            fallback: !rcs || may_fall_back(request, &bridge.config),
             rich: rich.as_ref(),
             fallback_image,
         };
+        // an RCS only send says so in its Info, and a failed report of it says why (note#DeliveryReceipt); noted first,
+        // so a note the send makes (richRefused) is the one kept
+        if rcs && !out.fallback {
+            note_delivery(bridge, &request.chat_bridge_delivery_id, RCS_ONLY_NOTE, "");
+        } else if rcs && request.attempt > 1 {
+            // an earlier try was RCS only and this one may fall back (the room or the message changed): its note goes,
+            // so a failed report is not called RCS only
+            clear_delivery_note(bridge, &request.chat_bridge_delivery_id, RCS_ONLY_NOTE);
+        }
         let config = self.provider.config(&bridge.config);
         let outcome = self
             .provider
@@ -1472,7 +1363,13 @@ impl<P: SmsProvider> SmsAdapter<P> {
             let config = self.provider.config(&bridge.config);
             let client = self.client(settings.allow_internal);
             match self.provider.parse_on(client, bridge, &config, &settings, request) {
-                Ok(event) => self.work(bridge, event),
+                Ok(event) => work(
+                    bridge,
+                    &settings,
+                    event,
+                    |text| self.handover(bridge, text),
+                    |remote_event_id, content| self.drop_content(bridge, remote_event_id, content),
+                ),
                 Err(answer) => answer,
             }
         }));
@@ -1480,42 +1377,13 @@ impl<P: SmsProvider> SmsAdapter<P> {
         self.provider.respond(response)
     }
 
-    fn work(&self, bridge: &BridgeInfo, event: SmsEvent) -> WebhookResponse {
-        match event {
-            SmsEvent::Inbound(text) => match self.handover(bridge, &text) {
-                Handover::Here => received(bridge, &self.settings(bridge), &text),
-                // the RCS bridge's verified webhook speaks for the number's own bridge, for this one text
-                Handover::To(target) => with_mark(&target.chat_bridge_id, || {
-                    received(&target, &self.settings(bridge), &text)
-                }),
-                Handover::Left(reason) => {
-                    WebhookResponse::json(200, &json!({"outcome": "ignored", "reasonCode": reason, "message": ""}))
-                }
-                Handover::Unreadable => WebhookResponse::text(503, "the text was not taken; try again later"),
-            },
-            SmsEvent::Receipt(receipt) => {
-                let (answer, content) = noted(bridge, &receipt);
-                // the message is done: the content made for its send goes (best effort; the daily sweep has the rest)
-                if let Some(content) = content {
-                    self.drop_content(bridge, &receipt.remote_event_id, &content);
-                }
-                answer
-            }
-            SmsEvent::OptSignal(signal) => opted(bridge, &signal),
-            SmsEvent::Path { remote_event_id, path } => {
-                let found = note_path(bridge, &[("remoteEventId", &remote_event_id)], path);
-                WebhookResponse::json(200, &json!({"found": found, "path": path.as_str()}))
-            }
-            SmsEvent::Ignored(what) => WebhookResponse::json(200, &json!({"ignored": what})),
-        }
-    }
-
     /// Where a text an RCS bridge took goes (plans/archive/Comms-Messaging.md §16 step 11): here, unless its number of ours is
     /// on another bridge. Then to that bridge only when it is an enabled SMS bridge of the same provider and account
     /// (the payload's, the RCS bridge's and the SMS bridge's account the same), and only inside this bridge's verified
     /// webhook (its mark); else it is left, before anything is kept, and logged.
     fn handover(&self, bridge: &BridgeInfo, text: &Inbound) -> Handover {
-        if self.provider.channel() != Channel::Rcs {
+        // a message to the agent names no number of ours: it is this bridge's, whose number receive#Sms picks
+        if self.provider.channel() != Channel::Rcs || text.to_agent {
             return Handover::Here;
         }
         let read = || -> Result<Option<(BridgeInfo, bool)>, moqui_lib::error::Error> {
@@ -1661,214 +1529,7 @@ impl<P: SmsProvider> SmsAdapter<P> {
     }
 }
 
-// ---- the events ----
-
-/// Where a text an RCS bridge took goes ([`SmsAdapter::handover`]).
-#[derive(Debug)]
-enum Handover {
-    Here,
-    /// To the room of its number on this bridge, an SMS bridge of the same provider and account.
-    To(BridgeInfo),
-    /// Left, with the reason code.
-    Left(&'static str),
-    /// The number's bridge could not be read now: tried again.
-    Unreadable,
-}
-
-/// Run `work` with the context's webhook mark (`chat_bridge::WEBHOOK_MARK`, what `ingest#Event` takes a
-/// transport-verified item by) set to `bridge_id`, and put back as it was after, also when `work` fails or panics.
-pub(crate) fn with_mark<T>(bridge_id: &str, work: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Value>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            let _ = moqui_core::context::ExecutionContext::with_current(|ec| match previous {
-                Some(value) => {
-                    ec.shared_map().insert(WEBHOOK_MARK.to_string(), value);
-                }
-                None => {
-                    ec.shared_map().shift_remove(WEBHOOK_MARK);
-                }
-            });
-        }
-    }
-    let previous = moqui_core::context::ExecutionContext::with_current(|ec| {
-        ec.shared_map()
-            .insert(WEBHOOK_MARK.to_string(), Value::string(bridge_id))
-    })
-    .flatten();
-    let _restore = Restore(previous);
-    work()
-}
-
-/// The reason codes of `ingest#Event` that refuse a text for what it is; any other failure is the server's own.
-pub const REFUSALS: &[&str] = &[
-    "unknownBridge",
-    "badToken",
-    "badTransaction",
-    "batchTooLarge",
-    "localIdentity",
-];
-
-/// A text that came in, to `SmsServices.receive#Sms` (the pair or group room, then `ingest#Event`, stored before this
-/// answers).
-fn received(bridge: &BridgeInfo, settings: &Settings, text: &Inbound) -> WebhookResponse {
-    let message_id = &text.message_id;
-    let media: Vec<Value> = text
-        .media
-        .iter()
-        .map(|file| {
-            moqui_lib::json::from_json(&json!({
-                "url": file.url,
-                "contentType": file.content_type,
-                "maxBytes": settings.max_inbound_media_bytes,
-            }))
-        })
-        .collect();
-    let mut parameters = BTreeMap::from([
-        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
-        ("eventId".to_string(), Value::string(&text.event_id)),
-        ("messageId".to_string(), Value::string(message_id)),
-        ("ourNumber".to_string(), Value::string(&text.our_number)),
-        ("theirNumber".to_string(), Value::string(&text.their_number)),
-        ("mediaList".to_string(), Value::List(media)),
-    ]);
-    // a group text went to several numbers: every one of them, our number among them
-    if text.recipients.len() > 1 {
-        parameters.insert(
-            "recipientList".to_string(),
-            Value::List(text.recipients.iter().map(Value::string).collect()),
-        );
-    }
-    if let Some(words) = &text.text {
-        parameters.insert("text".to_string(), Value::string(words));
-    }
-    if let Some(thread) = text.thread_id.as_deref().filter(|thread| !thread.is_empty()) {
-        parameters.insert("externalThreadId".to_string(), Value::string(thread));
-    }
-    if let Some(at) = text.origin_millis {
-        parameters.insert("originMillis".to_string(), Value::I64(at));
-    }
-    // RCS: a place and a tapped suggestion, kept on the message (Sms.js makes a place with no words its text)
-    let mut metadata = serde_json::Map::new();
-    if let Some(place) = &text.location {
-        metadata.insert(
-            "location".to_string(),
-            // the coordinates as text: a JSON number is a decimal in the service scripts
-            json!({"latitude": place.latitude.to_string(), "longitude": place.longitude.to_string(), "label": place.label,
-                "address": place.address}),
-        );
-    }
-    if let Some(postback) = &text.postback {
-        metadata.insert("postback".to_string(), Json::String(postback.clone()));
-    }
-    if !metadata.is_empty() {
-        parameters.insert(
-            "metadata".to_string(),
-            moqui_lib::json::from_json(&Json::Object(metadata)),
-        );
-    }
-    match crate::call("org.moqui.call.SmsServices.receive#Sms", parameters) {
-        Ok(out) => {
-            let field = |key: &str| out.get(key).map(to_plain_string).unwrap_or_default();
-            let outcome = field("outcome");
-            if outcome == "failed" {
-                let reason = field("reasonCode");
-                tracing::error!(
-                    "SMS bridge {}: text {message_id} was not taken: {reason}",
-                    bridge.chat_bridge_id
-                );
-                // refused for what it is: another try changes nothing; anything else is the server's own
-                return if REFUSALS.contains(&reason.as_str()) {
-                    WebhookResponse::text(422, &format!("the text was refused: {reason}"))
-                } else {
-                    WebhookResponse::text(503, "the text was not taken; try again later")
-                };
-            }
-            if outcome == "ignored" {
-                tracing::warn!(
-                    "SMS bridge {}: a text to {} was left: {}",
-                    bridge.chat_bridge_id,
-                    text.our_number,
-                    field("reasonCode")
-                );
-            }
-            WebhookResponse::json(
-                200,
-                &json!({"outcome": outcome, "reasonCode": field("reasonCode"), "message": field("message")}),
-            )
-        }
-        Err(error) => {
-            tracing::error!(
-                "SMS bridge {}: text {message_id} was not taken: {error}",
-                bridge.chat_bridge_id
-            );
-            WebhookResponse::text(503, "the text was not taken; try again later")
-        }
-    }
-}
-
-/// A delivery receipt, to `ChatBridgeServices.note#DeliveryReceipt`: the message's state at its recipient. A group
-/// text's names the group's message (the delivery's remote id) and its one recipient. With the answer, the content made
-/// for the send ([`keep_content`]) when the receipt is final: its message is done with it.
-fn noted(bridge: &BridgeInfo, receipt: &Receipt) -> (WebhookResponse, Option<String>) {
-    let status = receipt.status.as_str();
-    let mut parameters = BTreeMap::from([
-        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
-        ("remoteEventId".to_string(), Value::string(&receipt.remote_event_id)),
-        ("status".to_string(), Value::string(status)),
-    ]);
-    if let Some(error) = &receipt.error {
-        parameters.insert("error".to_string(), Value::string(error));
-    }
-    if let Some(number) = &receipt.recipient_number {
-        parameters.insert("recipientNumber".to_string(), Value::string(number));
-    }
-    if let Some(own) = &receipt.other_remote_event_id {
-        parameters.insert("otherRemoteEventId".to_string(), Value::string(own));
-    }
-    if let Some(stamp) = receipt
-        .receipt_millis
-        .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
-    {
-        parameters.insert("receiptDate".to_string(), Value::Timestamp(stamp));
-    }
-    match crate::call("org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt", parameters) {
-        Ok(out) => {
-            if let Some(path) = receipt.path {
-                note_path(bridge, &[("remoteEventId", &receipt.remote_event_id)], path);
-            }
-            if let Some(signal) = &receipt.opt_signal {
-                let answer = opted(bridge, signal);
-                if !(200..300).contains(&answer.status) {
-                    return (answer, None);
-                }
-            }
-            let content = out
-                .get("providerContentId")
-                .map(to_plain_string)
-                .filter(|content| !content.is_empty());
-            (
-                WebhookResponse::json(
-                    200,
-                    &json!({"found": out.get("found") == Some(&Value::Bool(true)), "status": status}),
-                ),
-                content,
-            )
-        }
-        Err(error) => {
-            tracing::error!(
-                "SMS bridge {}: the receipt of {} was not kept: {error}",
-                bridge.chat_bridge_id,
-                receipt.remote_event_id
-            );
-            (
-                WebhookResponse::text(503, "the receipt was not kept; try again later"),
-                None,
-            )
-        }
-    }
-}
+// ---- a delivery's provider content, and typing ----
 
 /// Keep `content`, a content the provider made for the send of delivery `delivery_id` (a Twilio Content resource of a
 /// rich message), on the delivery (`ChatBridgeServices.note#DeliveryContent`, in a transaction of its own): its final
@@ -1958,6 +1619,21 @@ pub fn note_delivery(bridge: &BridgeInfo, delivery_id: &str, code: &str, text: &
     }
 }
 
+/// Clears the note `code` of delivery `delivery_id` when an earlier try left it (note#DeliveryContent clearNoteCode).
+fn clear_delivery_note(bridge: &BridgeInfo, delivery_id: &str, code: &str) {
+    if delivery_id.is_empty() {
+        return;
+    }
+    let parameters = BTreeMap::from([
+        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
+        ("chatBridgeDeliveryId".to_string(), Value::string(delivery_id)),
+        ("clearNoteCode".to_string(), Value::string(code)),
+    ]);
+    if let Err(error) = crate::call("org.moqui.chat.ChatBridgeServices.note#DeliveryContent", parameters) {
+        tracing::warn!("delivery {delivery_id}: its note {code} was not cleared: {error}");
+    }
+}
+
 /// Whether a message of ours ever reached the network for the mapping `external_room_id` of bridge `bridge_id` (an
 /// accepted delivery): a typing indicator goes only to a person we wrote to.
 fn messaged(bridge_id: &str, external_room_id: &str) -> Result<bool, String> {
@@ -2007,79 +1683,49 @@ pub fn typing_on(config: &Json) -> bool {
         .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
 }
 
-/// Whether the person at `theirs` opted out of texts from `ours` (`SmsOptOut`).
-fn opted_out(ours: &str, theirs: &str) -> Result<bool, String> {
+/// An RCS bridge's `readReceipts`: true unless it is false (or the text `false`); a user still sends none until they
+/// choose to (Settings › Chat).
+pub fn read_on(config: &Json) -> bool {
+    !config
+        .get("readReceipts")
+        .is_some_and(|value| value.as_bool() == Some(false) || value.as_str() == Some("false"))
+}
+
+/// Whether the person at `theirs` opted out of texts from `ours` or from any other number of RCS bridge `bridge_id`
+/// (`SmsOptOut`): they write to one agent for all of the bridge's numbers, so a STOP to one holds for all (Sms.js
+/// `optOutNumbers`).
+fn opted_out(bridge_id: &str, ours: &str, theirs: &str) -> Result<bool, String> {
     let Some(facade) = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten() else {
         return Err("no entity facade to check the opt-out".to_string());
     };
-    let row = facade
-        .find("moqui.call.SmsOptOut")
-        .and_then(|find| {
-            find.eq("phoneNumber", Value::string(ours))
+    let read = || -> Result<bool, moqui_lib::error::Error> {
+        let mut numbers = vec![ours.to_string()];
+        for row in facade
+            .find("moqui.call.PhoneNumber")?
+            .eq("messagingBridgeId", Value::string(bridge_id))
+            .disable_authz()
+            .list()?
+            .values()
+        {
+            if let Some(number) = row.get("phoneNumber").map(to_plain_string) {
+                if !numbers.contains(&number) {
+                    numbers.push(number);
+                }
+            }
+        }
+        for number in &numbers {
+            let stopped = facade
+                .find("moqui.call.SmsOptOut")?
+                .eq("phoneNumber", Value::string(number))
                 .eq("otherNumber", Value::string(theirs))
+                .eq("optedOut", Value::string("Y"))
                 .disable_authz()
-                .one()
-        })
-        .map_err(|error| format!("the opt-out was not read: {error}"))?;
-    Ok(row.is_some_and(|row| row.get("optedOut").map(to_plain_string).as_deref() == Some("Y")))
-}
-
-/// The way a sent message went, to `ChatBridgeServices.note#DeliveryPath` by `key` (its delivery's id, or its remote
-/// id): whether a delivery was found. One not kept is logged and changes nothing else: the path is what the room shows,
-/// never what the send or its receipt depends on.
-fn note_path(bridge: &BridgeInfo, key: &[(&str, &str)], path: Path) -> bool {
-    if key.is_empty() || key.iter().any(|(_, value)| value.is_empty()) {
-        return false;
-    }
-    let mut parameters = BTreeMap::from([
-        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
-        ("path".to_string(), Value::string(path.as_str())),
-    ]);
-    for (name, value) in key {
-        parameters.insert((*name).to_string(), Value::string(*value));
-    }
-    match crate::call("org.moqui.chat.ChatBridgeServices.note#DeliveryPath", parameters) {
-        Ok(out) => out.get("found") == Some(&Value::Bool(true)),
-        Err(error) => {
-            tracing::warn!(
-                "RCS bridge {}: the path {} of a message was not kept: {error}",
-                bridge.chat_bridge_id,
-                path.as_str()
-            );
-            false
+                .count()?;
+            if stopped > 0 {
+                return Ok(true);
+            }
         }
-    }
-}
-
-/// An opt-out or opt-in the provider tells of, to `SmsServices.note#SmsOptSignal`: for a number of ours on this bridge
-/// only, and once for its event.
-fn opted(bridge: &BridgeInfo, signal: &OptSignal) -> WebhookResponse {
-    let keyword = match signal.keyword {
-        Keyword::Stop => "STOP",
-        Keyword::Start => "START",
+        Ok(false)
     };
-    let parameters = BTreeMap::from([
-        ("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id)),
-        ("eventId".to_string(), Value::string(&signal.event_id)),
-        ("ourNumber".to_string(), Value::string(&signal.our_number)),
-        ("theirNumber".to_string(), Value::string(&signal.their_number)),
-        ("keyword".to_string(), Value::string(keyword)),
-    ]);
-    match crate::call("org.moqui.call.SmsServices.note#SmsOptSignal", parameters) {
-        Ok(out) => {
-            let field = |key: &str| out.get(key).map(to_plain_string).unwrap_or_default();
-            WebhookResponse::json(
-                200,
-                &json!({"outcome": field("outcome"), "reasonCode": field("reasonCode"), "keyword": keyword}),
-            )
-        }
-        Err(error) => {
-            tracing::error!(
-                "SMS bridge {}: a {keyword} of {} was not kept: {error}",
-                bridge.chat_bridge_id,
-                signal.their_number
-            );
-            WebhookResponse::text(503, "the opt-out was not kept; try again later")
-        }
-    }
+    read().map_err(|error| format!("the opt-out was not read: {error}"))
 }

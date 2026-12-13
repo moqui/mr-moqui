@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
-<!-- A local node with a standby (conf/local-failover/README.md; plans/Edge-Node2.md §4.5): the first machine and the
+<!-- A local node with a standby (conf/local-failover/README.md; plans/archive/Edge-Node2.md §4.5): the first machine and the
     standby both run this conf, with the same runtime and the same .env, and only one runs at a time. The first machine
     is a local node paired with an edge node (conf/edge/MoquiLocalConf.xml). When it dies, a person, or automation the
     operator adds, starts the standby, which links with the pairing's key; with none of the pairing's members linked the
@@ -28,7 +28,7 @@
         standby already has do nothing. -->
     <database-backup scheduled="true"/>
 
-    <!-- The edge node's part (plans/Edge-Node2.md §4.5): while no machine is linked it holds the queue for its retention
+    <!-- The edge node's part (plans/archive/Edge-Node2.md §4.5): while no machine is linked it holds the queue for its retention
         period, mail for the replicated recipients, the voicemail fallback and the offline page. The standby is admitted
         as a takeover: noted on the pairing (Edge Clients › Clients, Takeovers) and a notification to the edge node's
         administrators. Set New nodes to Held for approval there to have it wait for an administrator instead. The
@@ -36,7 +36,7 @@
         Takeovers: by then it should be wiped and made the new standby, or a member of the same cluster. -->
 
     <!-- SSH on this machine only (the default conf binds every address, plans/archive/Runtime-Config.md §3.9): the edge node's
-        SSH tunnel is served in process, so this node opens no inbound port (plans/Sealed-Secrets.md §3.9). Set
+        SSH tunnel is served in process, so this node opens no inbound port (plans/archive/Sealed-Secrets.md §3.9). Set
         ssh-server@host in .env to reach it straight from your network. -->
     <ssh-server host="127.0.0.1"/>
 

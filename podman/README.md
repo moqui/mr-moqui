@@ -6,7 +6,7 @@ There is no nginx-proxy container. Nothing here publishes port 80 or 443. The se
 
 ## Image
 
-The image is the Maximal package: embedded Postgres and the MySQL driver, no dev tools. Debian 13 supplies glibc (the binary needs 2.38 or newer, and no newer than Debian's 2.41: on a newer host, Ubuntu 26.04 for one, `podman/build.sh --in-build-image` builds it in the build image, and `build.sh` refuses a binary the base cannot start) and the libraries embedded Postgres loads, including `libxml2.so.2`. Chromium is not in the image. PDF stays unavailable until `screen-facade/pdf@chromium-path` points at one.
+The image is the Maximal package: embedded Postgres and the MySQL driver, no dev tools. Debian 13 supplies glibc (the binary needs 2.38 or newer, and no newer than Debian's 2.41: on a newer host, Ubuntu 26.04 for one, `podman/build.sh --in-build-image` builds it in the build image, and `build.sh` refuses a binary the base cannot start) and the libraries embedded Postgres loads, including `libxml2.so.2`. Chromium is not in the image. PDF stays unavailable until `screen-facade/pdf@chromium-path` points at one. The built-in engine's CPU helper, `moqui-ml-helper`, is beside the binary (both images), checked to start on the base as the binary is; the GPU helpers are not in the image ([Built-in models, The helper process](../docs/ai/Built-In-Models.md#the-helper-process)).
 
 ```sh
 podman/build.sh            # ./moq build --release, then the image localhost/moqui:latest
@@ -105,6 +105,8 @@ sudo systemctl enable --now moqui
 For a database on the same machine, the examples in `systemd/drop-in/` add `After=` and `Wants=`. Copy one to `/etc/systemd/system/moqui.service.d/`. A remote database needs neither.
 
 ## Quadlet
+
+`podman/quadlet/moqui-browser-worker.container` runs the Assist presenter's browser worker on its own, with Chromium's sandbox (all capabilities dropped but `SYS_CHROOT`, no new privileges, `chromium-seccomp.json`) and nothing of the server's; the node dials it with `calls/presenter@worker-urls` ([Assist, Presenter](../docs/ai/Assist.md#presenter-in-a-call)). The image needs a Chromium (`build.sh --chromium`).
 
 `podman/quadlet/moqui.container` is the single-container stack as a systemd service. `Notify=true` uses the same `READY=1` message, and `Pull=never` keeps it on the local image. The external stacks stay compose files, so the environment is written down once.
 

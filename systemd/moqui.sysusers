@@ -4,3 +4,5 @@ u moqui - "MR Moqui" /opt/moqui /usr/sbin/nologin
 # The operator group, which moqui-operator.socket gives the operator socket: its members, and root, run
 # `moqui operator`. Add operators with `usermod -aG moqui-operator <user>`; never the moqui user.
 g moqui-operator -
+# The Assist presenter's browser worker (systemd/moqui-browser-worker.service): a user with nothing of the server's.
+u moqui-browser - "MR Moqui browser worker" /nonexistent /usr/sbin/nologin

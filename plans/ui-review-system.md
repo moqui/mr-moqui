@@ -1,5 +1,29 @@
 # MR Moqui — UI review: System administration
 
+## December 5 follow-up
+
+**SYS-UI-005 · Verified.** On `bc6d3275f`, the demo administrator opened System → Access → Secret access on the fresh database. The initial report rendered at both widths with its filters, “Who could read” rows and identity descriptions. At desktop width, entering `2026-12-03 12:00` and choosing **Show** updated both the field and the report caption to that time. This verifies the entry and dated-query fix in `e4d5fb643`.
+
+**System home.** The Standard HTML page rendered six number cards. Two had a populated decorative SVG sparkline. This checks the rendering added in `ec1dcf3c4` on live data. The December 4 results below remain the evidence for the separate Groups, Keys and theme checks. [Desktop and phone layout review and build details](ui-review-high-level.md)
+
+## December 4 browser review
+
+| Activity | Change | Browser action and evidence |
+| --- | --- | --- |
+| SYS-05 · Theme administration | `feda816d8`, `21cf1f201` | Open Settings → Themes. Select a disposable theme override, compare its light and dark contrast rows, save a color and reopen the theme. Compare the shell in another window, then remove the test override. |
+| SYS-03/04/15 · Groups, keys and access reports | `4144a1520`, `b428893f5`, `b46c2cf37` | Find the same group by name and ID. Open Security → Keys and Access → Secret access and Access review. Inspect lifecycle status, date controls and an ordinary scoped report, save the selected date and compare a historical membership with its current state. Keep key material out of receipts. |
+| SYS-10/11 · Notification audience | `02767b61a`, `017b33c3e` | Open Topics and inspect the detail of a private topic and WebServletError. Compare the audience description and actual fixture subscriptions. On a disposable manual job, inspect the recorded run and its completion before requesting another. |
+
+### December 4 results
+
+| Activity | Outcome | Browser observation and remaining work |
+| --- | --- | --- |
+| SYS-05 | Passed color persistence and restoration | Lab’s contrast table rendered. Its first color changed from #7b2ff7 to #632abc, survived reload, and returned to #7b2ff7 after restoring and reloading. A second-window check of the affected visual token remains open. |
+| SYS-03/04/15 | Failed · SYS-UI-005 · P2 | With the demo administrator, System → Access → Secret access failed on entry with `Error: cannot convert this value` at `dateText`. Reproduced on two release binaries. Adjacent Access review retained December 3 at noon after Show. The Groups search returned MAPS_USERS for both “Maps users” and its ID. Keys displayed the 365-day policy. The broken report prevents inspecting who could read a secret. |
+| SYS-10/11 | Partial | Web Servlet Error was listed as Private · Updates. Its detail described addressed recipients, the topic audience and the direct-only exception. The due-drafts job explained that it has no registered recovery. Running its service against the two fixture messages returned 2 sent, 0 failed and 0 stopped. This did not exercise the scheduler's job lock or a subscriber delivery. |
+
+[Browser evidence and build details](https://github.com/moqui/mr-moqui-info/blob/ec1ef2196abf88e836fca3075b087d3fc241c9f9/ui-review/2026-12-04-framework-browser/review.json)
+
 **November 29.** [Services and ports live walk and SYS-UI-004 recheck](#sys-b08--services-and-ports).
 
 **Active pass · November 26.** [SYS-B04](#sys-b04--november-26-change-led-review) records the selected branches and their outcomes. Earlier batches retain their dated evidence.
@@ -303,7 +327,7 @@ activities. Dialogs, templates and non-XML surfaces follow the route tables.
 | Git export/import/LFS/mirror; printer job download/hold/release/cancel; terminal End dialog; ACME confirmation | SYS-16–19; actual files/results, local prerequisites and confirmation identity |
 
 Older standalone user/job/reference routes and Monitor launcher entries are not restored. New registered
-administration areas are current scope. [Vault/Instances](archive/Vault-Instances.md) and [Sealed Secrets](Sealed-Secrets.md)
+administration areas are current scope. [Vault/Instances](archive/Vault-Instances.md) and [Sealed Secrets](archive/Sealed-Secrets.md)
 remain separate proposals; their absent controls are not review failures or implementation requests.
 
 ## 4. End-to-end activities
@@ -645,6 +669,7 @@ presentation; P3 is a localized refinement. Label evidence as observed behavior,
 | SYS-UI-001 / P2 / observed | `john.doe`, SYS-01, Home → Operations/Health → Monitor/Sources, Material light; initial Home 1280×720, Health/Sources 1920×1080 | Health says “Telemetry is off or not searchable, so health is unknown,” including after recheck more than five minutes after startup. Its Fix destination shows recent local telemetry, 14,686 exported / zero failed or dropped; Logs searches and trace navigation work. Sources also lists an older startup/loading instance with no telemetry in five minutes. The aggregate explanation does not distinguish a stale publisher from an unavailable pipeline and directs the operator toward the wrong diagnosis. | System evidence 01–04, 10, 12; Monitor batch 01 evidence 03–10. Primary owner: readiness wording/aggregation in `framework/service/org/moqui/admin/Readiness.js` (`admin.telemetry`); Monitor owns source diagnosis. Static support: any `unknown` source, or an empty source list, maps to the same message. Exact triggering source remains unproven. | Fixed and retested. Readiness previously treated the local exporter’s explicit “health unknown” suffix as export failure. It now reads the local and configured remote states from get#SourceStatus. AdminReadiness checks disabled, unavailable search, waiting, loss, success, mixed exporters and the restricted reader’s summary. On the local runtime, Sources showed recent and stale publishers together. Health returned Ready after Check again, Support showed “Local telemetry has been exported”, and Home listed no telemetry warning. A second runtime recorded 136 dropped records with only active publishers and 308 with fresh and stale publishers. Home, Health after recheck, and Support all reported local exporter loss in both cases. **2026-11-25:** Passed the SYS-B02 browser recheck below. |
 | SYS-UI-002 / P3 / observed accessibility | `john.doe`, SYS-06, `Conf/View`, Material light 1920×1080 | The visually identifiable “Search settings” field is exposed in the accessibility tree as a generated `f_…` identifier when empty and “Clear” after entering a query. Its purpose is not represented by a stable accessible name, making this configuration filter hard to identify through assistive navigation. Filtering itself succeeds. | Batch 01 evidence 10; live empty/full AX inspection. `tools/screen/System/Conf/View.qvue:33` supplies placeholder text without an explicit label/aria-label. This is accessibility-tree evidence, not a completed screen-reader or keyboard walk. | Fixed and retested. Conf/View supplies an explicit accessible name on the native input. Chrome found the Search settings textbox empty and populated. A nonmatching query hid the settings. The independently named Clear button restored the empty textbox and all 51 previously visible entries. **2026-11-25:** Passed the SYS-B02 browser recheck below. |
 | SYS-UI-003 / P3 / observed | John Doe, SYS-12, Standard Import Detail | Open a completed one-row translation import. Its summary reads “1 rows · 1 applied · 0 need attention”. The stored result is correct. | SYS-B05, `recovery.json`. System Import Detail count label. | **Fixed 2026-11-26.** The count texts added a plural noun to any number. One row now reads "1 row" in Import Detail's summary and retry messages, in the Imports list (`find#ImportRuns`) and in a batch's "1 row needs attention". The Exports list's rows, fields and recipients follow the same rule. AdminDataTransfer checks the one-row import's count in `find#ImportRuns`. Verified live in SYS-B06. |
+| SYS-UI-005 / P2 / observed | Demo administrator, SYS-03/04/15, System → Access → Secret access | Open the report in a fresh demo runtime. Rendering fails before its filters and rows appear, preventing the administrator from reviewing secret access. Adjacent Access review renders and accepts a date. | December 4 browser receipt, System/Access/SecretAccess.xml. The screen reports `cannot convert this value` at `dateText`. | **Fixed 2026-12-04 and verified 2026-12-05.** The actions set an arrow function, `dateText`, into the context. The context holds only values, so the set failed before any widget rendered. The helper is now a `const` in a `<script>`, which the later elements see. A function set where a value is held now fails with "a function cannot be kept as a value" in place of "cannot convert this value", and JS-XML-Actions names the rule. AdminOverview renders the report once as of 2026-12-03 12:00 and checks the as-of caption and the decrypt log; it fails with status 500 on the old screen. The [browser recheck](#december-5-follow-up) passed initial load and a dated query. |
 
 ### Bounded batch record
 

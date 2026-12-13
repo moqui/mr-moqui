@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                                                          its linkPreviews, its poll (push#Update; the same for everyone)
     A user's room list changes go on chatUser:<userId>, each with changeSeq, its number in the user's changes feed:
       {kind: 'room', action: 'joined' | 'left' | 'changed' | 'role' | 'settings', chatRoomId, changeSeq}
-      {kind: 'read', chatRoomId, lastReadEventSeq, changeSeq} and {kind: 'read', all: true, changeSeq}   read in another tab or device
+      {kind: 'read', chatRoomId, lastReadEventSeq, changeSeq (markUnread true when marked unread)} and {kind: 'read', all: true, changeSeq}   read in another tab or device
     Presence goes on userStatus to the user's room co-members (and the user's own tabs, with self true):
       {userId, presence (online, away, dnd, offline), statusText, emoji, clearAtDate, inCall}
     The users whose unread counts change get their shell counts (ShellServices.publish#ShellCounts); an app's counts
@@ -150,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
     The agent entry point (for the Assist port, mr-moqui Phase 13): a room member with roleEnumId CmrAgent is a service
     user (an AgentDefinition's chatUserId: add#Member and set#MemberRole refuse the role for anyone else) whose agentRef names a service; each message from another member is handed to it by deliver#AgentMessage, run
     asynchronously with the message in its parameters. The agent answers by calling send#Message with senderUserId (as
-    internal work). The framework's agents (org.moqui.agent.AgentServices.handle#ChatMessage, crates/moqui-core/src/llm/chat.rs)
+    internal work). The framework's agents (org.moqui.agent.AgentServices.handle#ChatMessage, crates/moqui-llm/src/chat.rs)
     post their approvals, questions and replies as cards (send#AssistCard, content.assist, changed in place with
     update#AssistCard) and type with a status text (signal#Typing statusText).
 
@@ -257,7 +257,9 @@ along with this software (see the LICENSE.md file). If not, see
                 lastEventSeq: Number(row.lastEventSeq || 0), lastEventDate: toMillis(row.lastEventDate), lastChangeSeq: Number(row.lastChangeSeq || 0),
                 lastMessageSeq: row.lastMessageSeq != null ? Number(row.lastMessageSeq) : null, lastMessageUserId: row.lastMessageUserId ?? null,
                 lastMessageDate: toMillis(row.lastMessageDate), lastMessageSnippet: row.lastMessageSnippet ?? null,
-                callE2eeRequired: row.callE2eeRequired === 'Y', encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y'}
+                callE2eeRequired: row.callE2eeRequired === 'Y', keepCallTranscript: row.keepCallTranscript === 'Y',
+                encrypted: row.encrypted === 'Y', verifiedDevicesOnly: row.verifiedDevicesOnly === 'Y',
+                federationEnabled: row.federationEnabled === 'Y', rcsOnly: row.rcsOnly === 'Y' ? true : row.rcsOnly === 'N' ? false : null}
             if (memberRow) member = {chatRoomId: memberRow.chatRoomId, userId: memberRow.userId, chatActorId: memberRow.chatActorId ?? null,
                 roleEnumId: memberRow.roleEnumId ?? null,
                 agentRef: memberRow.agentRef ?? null, joinedDate: toMillis(memberRow.joinedDate), leftDate: toMillis(memberRow.leftDate),
@@ -300,6 +302,90 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalUserIdList" type="List"/>
             <parameter name="anyExternal" type="Boolean"/>
         </out-parameters>
+    </service>
+
+    <service verb="find" noun="AgentHiddenRooms" allow-remote="false">
+        <description>Internal: of chatRoomIdList, the rooms an agent's read leaves out when this context works for an
+            agent (ec.user.agentId: an MCP, A2A, chat or job run; docs/ai/Connect-Claude.md): an encrypted room, whose text
+            the server does not have, and a room with a current member from outside the organization (EXTERNAL_USER, or a
+            member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
+            rule the chat agent follows (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
+            member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
+            (RemoteAgentServices.get#TurnRooms). None when the context works for no agent.</description>
+        <in-parameters>
+            <parameter name="chatRoomIdList" type="List"/>
+            <parameter name="forRead" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="hiddenRoomIdList" type="List"/>
+            <parameter name="reasonByRoom" type="Map"><description>encryptedRoom, externalMembers or outsideTurn, by chatRoomId</description></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            hiddenRoomIdList = []; reasonByRoom = {}
+            if (!ec.user.agentId || !chatRoomIdList || !chatRoomIdList.length) return
+            const ids = Array.from(new Set(Array.from(chatRoomIdList).map(String)))
+            for (const row of ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids).condition('encrypted', 'Y')
+                    .selectField('chatRoomId').disableAuthz().list()) reasonByRoom[row.chatRoomId] = 'encryptedRoom'
+            const open = ids.filter((id) => !reasonByRoom[id])
+            const members = open.length ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', open)
+                    .selectField('chatRoomId').selectField('userId').selectField('leftDate').disableAuthz().list()).filter((row) => !row.leftDate) : []
+            const userIds = Array.from(new Set(members.map((row) => row.userId).filter((id) => id)))
+            const out = userIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers')
+                    .parameter('userIdList', userIds).disableAuthz().call() : null
+            // the check failed: every member counts as outside
+            const external = out && out.externalUserIdList ? new Set(out.externalUserIdList) : new Set(userIds)
+            for (const row of members) if (!row.userId || external.has(row.userId)) reasonByRoom[row.chatRoomId] = 'externalMembers'
+            // a remote member reads only the rooms of its open turns
+            if (forRead !== false) {
+                const turns = ec.service.sync().name('org.moqui.agent.RemoteAgentServices.get#TurnRooms').disableAuthz().call()
+                if (turns?.remoteMember) {
+                    const allowed = new Set(Array.from(turns.chatRoomIdList || []).map(String))
+                    for (const id of ids) if (!reasonByRoom[id] && !allowed.has(id)) reasonByRoom[id] = 'outsideTurn'
+                }
+            }
+            hiddenRoomIdList = ids.filter((id) => reasonByRoom[id])
+        ]]></script></actions>
+    </service>
+
+    <service verb="send" noun="TextMessage">
+        <description>A plain-text message from the current user, for an agent's tool (chat_post over MCP,
+            docs/ai/Connect-Claude.md; each post waits for the user's approval there): text is escaped, its blank-line
+            paragraphs and its lines kept, as the chat agent's replies are; threadRootEventSeq puts it in a thread and
+            replyToEventSeq quotes a message. send#Message does the rest, as the current user, a member of the room. Refused:
+            an encrypted room, whose messages the server cannot write, and for an agent a room with members from outside the
+            organization (find#AgentHiddenRooms).</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <!-- any: the script escapes every character of it, so "a < b" is text, not refused -->
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="threadRootEventSeq" type="Integer"/>
+            <parameter name="replyToEventSeq" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="eventSeq" type="Integer"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).selectField('encrypted').one()
+            if (room && room.encrypted === 'Y') {
+                reasonCode = 'encryptedRoom'
+                ec.message.addError(ec.l10n.localize('An encrypted room takes messages from its members\' apps only'))
+                return
+            }
+            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameters({chatRoomIdList: [chatRoomId], forRead: false}).call().hiddenRoomIdList?.length) {
+                reasonCode = 'externalMembers'
+                ec.message.addError(ec.l10n.localize('An agent does not post in a room with members from outside the organization'))
+                return
+            }
+            const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+            const body = String(text).trim().split(/\n\s*\n/).filter((paragraph) => paragraph.trim())
+                    .map((paragraph) => '<p>' + paragraph.trim().split('\n').map(escape).join('<br>') + '</p>').join('')
+            if (!body) { ec.message.addError(ec.l10n.localize('A message needs some text')); return }
+            const out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
+                body: body, threadRootEventSeq: threadRootEventSeq, replyToEventSeq: replyToEventSeq}).call()
+            if (out) { eventSeq = out.eventSeq; reasonCode = out.reasonCode }
+        ]]></script></actions>
     </service>
 
     <service verb="get" noun="RefusedUsers" allow-remote="false">
@@ -422,6 +508,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="noUserChanges" type="Boolean" default="false"><description>A membership event whose caller
                 records the users' changes itself (add#Member, one call for all it adds)</description></parameter>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once message (phase 16)</description></parameter>
+            <parameter name="privateText" type="Boolean" default="false"><description>A message whose text is shown in
+                the room only (send#Message privateText): the room's last message snippet is a fixed text</description></parameter>
+            <parameter name="sentDate" type="Long"><description>When the event was sent, epoch milliseconds, where not now (a
+                bridge's message kept at its network's time, send#Message sentDate); never later than now. A message older
+                than the room's last message does not become it, and it dates the room (lastEventDate) only up to itself,
+                never back past a newer event; the room's lastChangeDate is now, so the clients' heads see it</description></parameter>
+            <parameter name="noDevicePush" type="Boolean" default="false"><description>No push to the members' devices (a
+                bridge's backfilled message, send#Message backfill): the socket's push and the feeds as usual</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -445,6 +539,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!room) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             const now = ec.user.nowTimestamp
             eventSeq = Number(room.lastEventSeq || 0) + 1
+            // a bridge's message at its network's time (send#Message sentDate), never later than now
+            const sentAt = sentDate != null && !Number.isNaN(Number(sentDate)) && Number(sentDate) > 0 && Number(sentDate) < Number(now)
+                    ? new Date(Number(sentDate)) : now
             // disappearing messages and view-once (phase 16): its time, from the room's timer or the message's
             const expiry = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('expiryOf', {chatRoomId: chatRoomId, eventTypeEnumId: eventTypeEnumId,
                 messageTimerSeconds: room.messageTimerSeconds, viewOnce: viewOnce, editsEventSeq: editsEventSeq, relatesToEventSeq: relatesToEventSeq,
@@ -455,18 +552,26 @@ along with this software (see the LICENSE.md file). If not, see
                 senderActorId: senderActorId || null,
                 contentJson: content ? JSON.stringify(content) : null, bodyText: encrypted ? null : bodyText || null, encrypted: encrypted ? 'Y' : null,
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
-                editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null, sentDate: now,
+                editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null, sentDate: sentAt,
                 expireDate: expiry.expireDate ?? null, viewOnce: expiry.viewOnce ?? null, megolmSessionId: expiry.megolmSessionId ?? null}, true, null, null)
             row.create()
             if (expiry.expireDate != null) ec.service.sync().name('org.moqui.chat.ChatExpiryServices.wake#ChatExpiry').parameter('dueMillis', String(expiry.expireDate)).disableAuthz().call()
             room.set('lastEventSeq', eventSeq)
-            room.set('lastEventDate', now)
-            if (eventTypeEnumId === 'CetMessage' && threadRootEventSeq == null) {
+            // a bridge's old message (backfill) dates the room by itself, never past a newer event, so an import does not put its
+            // rooms above the others; the room's change date tells the clients' heads (get#UserChanges headsSince) of it now
+            if (sentAt !== now) {
+                if (room.lastEventDate == null || Number(room.lastEventDate) < Number(sentAt)) room.set('lastEventDate', sentAt)
+                room.set('lastChangeDate', now)
+            } else room.set('lastEventDate', now)
+            // a message older than the room's last one (a bridge's backfill reaching a room after a newer message) is not its last
+            const older = sentAt !== now && room.lastMessageDate != null && Number(sentAt) < Number(room.lastMessageDate)
+            if (eventTypeEnumId === 'CetMessage' && threadRootEventSeq == null && !older) {
                 room.set('lastMessageSeq', eventSeq)
                 room.set('lastMessageUserId', senderUserId || null)
                 room.set('lastMessageActorId', senderActorId || null)
-                room.set('lastMessageDate', now)
-                room.set('lastMessageSnippet', encrypted ? null : snippetOf(bodyText, content ? content.attachments : null) || null)
+                room.set('lastMessageDate', sentAt)
+                room.set('lastMessageSnippet', encrypted ? null : privateText ? ec.l10n.localize('Command answer')
+                        : snippetOf(bodyText, content ? content.attachments : null) || null)
             }
             room.update()
 
@@ -483,16 +588,19 @@ along with this software (see the LICENSE.md file). If not, see
             const body = content && content.body != null ? content.body : null
             event = {chatRoomId: chatRoomId, eventSeq: eventSeq, eventTypeEnumId: eventTypeEnumId, type: CODES[eventTypeEnumId] || null,
                 senderUserId: senderUserId || null, senderActorId: senderActorId || null, senderName: senderName, senderExternal: senderExternal,
-                sentDate: Number(now), content: content || {},
+                sentDate: Number(sentAt), content: content || {},
                 body: encrypted ? null : body, bodyText: encrypted ? null : bodyText || null,
                 encrypted: encrypted && content ? content.encrypted || null : null, mentions: (content && content.mentions) || [],
                 attachments: (content && content.attachments) || [], records: (content && content.records) || [],
                 forwardOf: (content && content.forwardOf) || null, poll: null, calEvent: null,
                 sticker: (content && content.sticker) || null, location: (content && content.location) || null, assist: (content && content.assist) || null, linkPreviews: [],
                 rich: (content && content.rich) || null, postback: (content && content.postback) || null,
+                mesh: (content && content.mesh) || null,
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null,
                 editsEventSeq: editsEventSeq ?? null, relatesToEventSeq: relatesToEventSeq ?? null, clientRef: clientRef || null,
                 expireDate: expiry.expireDate ?? null, viewOnce: null}
+            // a bridge's old message (send#Message backfill): the clients neither chime for it nor take it as the room's newest
+            if (noDevicePush && sentAt !== now) event.backfill = true
             // a view-once message's file is had only through open#ViewOnce
             if (expiry.viewOnce) { const type = String(((event.attachments || [])[0] || {}).contentType || ''); event.attachments = []
                 event.viewOnce = {kind: /^video\//i.test(type) ? 'video' : /^image\//i.test(type) ? 'photo' : null, openedByMe: false, gone: false} }
@@ -593,7 +701,7 @@ along with this software (see the LICENSE.md file). If not, see
             // missed call (the users it names) or a voicemail (§7.2 rule 6)
             const callPush = eventTypeEnumId === 'CetCall' && (about.action === 'voicemail'
                     || (about.action === 'ended' && Array.isArray(about.missedUserIdList) && about.missedUserIdList.length > 0))
-            if (!noPush && (eventTypeEnumId === 'CetMessage' || eventTypeEnumId === 'CetEdit' || callPush)) {
+            if (!noPush && !noDevicePush && (eventTypeEnumId === 'CetMessage' || eventTypeEnumId === 'CetEdit' || callPush)) {
                 const job = ec.entity.makeValue('moqui.chat.ChatPushJob')
                 job.setSequencedIdPrimary()
                 job.setFields({chatRoomId: chatRoomId, eventSeq: eventSeq, createdDate: now, attemptCount: 0}, true, null, null)
@@ -1119,7 +1227,8 @@ along with this software (see the LICENSE.md file). If not, see
                 for (const row of ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
                         .condition('memberChatActorId', 'in', ids).disableAuthz().list()) {
                     const actor = actorMap[row.memberChatActorId]
-                    if (!actor) continue
+                    // a radio following the room on the mesh (MeshFollow, follow:...) is no text member
+                    if (!actor || String(row.externalRoomId || '').startsWith('follow:')) continue
                     actor.phoneNumber = (externals[actors.find((a) => a.chatActorId === row.memberChatActorId)?.chatExternalUserId] || {}).externalUserId || null
                     actor.textMember = true
                     if (row.memberName) actor.name = row.memberName
@@ -1134,7 +1243,21 @@ along with this software (see the LICENSE.md file). If not, see
             outbound, encryption}], the active mappings (encryption: its adapter's, None, Transport, BridgeDecrypted or
             EndToEnd, for the room's label: plans/archive/Comms-Messaging.md §6.2); and capabilityMap chatRoomId to {edit, delete, reaction}: what every outbound
             bridge of the room carries (all true for a room with none). A room's text members (plans/archive/Comms-Messaging.md §18.3
-            phase 18) are in neither: they get messages only; textMemberMap counts them. The caller has checked access.</description>
+            phase 18) are in neither: they get messages only; textMemberMap counts them. Radios that follow the room on a
+            mesh (MeshFollow: mappings follow:...) are one entry of bridgeMap for each mesh bridge, with followerCount and
+            no chatRoomBridgeId of its own (meshFollow true: not changed or ended here), so the room shows it is carried
+            there and its encryption; they get messages only, so they narrow no capability. A mapping carries its policy
+            (filterEnumId, digestMinutes, priorityEnumId: CM4), and an entry of a mesh bridge how its radio keeps up:
+            meshLimited (its airtime budget held a message back within the last 10 minutes) and waitingCount (the room's
+            messages waiting for it), and (CM8) radioWaiting (its radio is down: not connected, or nothing from the node
+            holding it for 3 minutes, so the room's messages wait for it) and newestInboundDate (when the room's newest
+            message from the mesh came, epoch milliseconds; null for none). A mapping to a mesh channel (ch:...) says which
+            kind (CM16), meshChannel public (ch:Public: everyone on the mesh), hashtag (ch:#name: its name is its secret) or
+            private (its secret in the bridge's configuration): shared with everyone who has the channel's secret; null
+            for any other mapping. A SIM bridge's entry (adapter sim, plans/archive/Comms-Messaging2.md §2) has phone {lastSeenDate
+            (its phone's last post, epoch milliseconds), signedOut (not connected because its device key is gone),
+            pushService (false: the phone has no push service and checks every 15 minutes)}, for the room's line; null for
+            any other. The caller has checked access.</description>
         <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="bridgeMap" type="Map"/>
@@ -1145,14 +1268,22 @@ along with this software (see the LICENSE.md file). If not, see
             bridgeMap = {}; capabilityMap = {}; textMemberMap = {}
             const ids = Array.from(new Set(Array.from(chatRoomIdList || []).map((id) => String(id || '').trim()).filter((id) => id)))
             if (!ids.length) return
+            // a mesh radio's follow of the room (Mesh.js): counted for each room and bridge, shown as one entry below
+            const followers = {}
             const mappings = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', 'in', ids).condition('thruDate', null)
                     .disableAuthz().list()).filter((row) => {
                 if (!row.memberChatActorId) return true
+                if (String(row.externalRoomId || '').startsWith('follow:')) {
+                    const key = row.chatRoomId + '\n' + row.chatBridgeId
+                    followers[key] = (followers[key] || 0) + 1
+                    return false
+                }
                 textMemberMap[row.chatRoomId] = (textMemberMap[row.chatRoomId] || 0) + 1
                 return false
             })
-            if (!mappings.length) return
-            const bridgeIds = Array.from(new Set(mappings.map((row) => row.chatBridgeId)))
+            const followed = Object.keys(followers).map((key) => ({chatRoomId: key.split('\n')[0], chatBridgeId: key.split('\n')[1], followerCount: followers[key]}))
+            if (!mappings.length && !followed.length) return
+            const bridgeIds = Array.from(new Set(mappings.map((row) => row.chatBridgeId).concat(followed.map((row) => row.chatBridgeId))))
             const bridges = {}
             for (const row of ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) bridges[row.chatBridgeId] = row
             const types = {}
@@ -1160,21 +1291,77 @@ along with this software (see the LICENSE.md file). If not, see
             if (typeIds.length) for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumId', 'in', typeIds).disableAuthz().list()) types[row.enumId] = row
             const caps = ec.service.sync().name('org.moqui.chat.ChatServices.get#BridgeCapabilities').parameter('chatBridgeIdList', bridgeIds)
                     .disableAuthz().call()?.capabilityMap || {}
+            // a mesh radio's state for the room (CM4): its budget held something back lately, and what of the room waits for it
+            const radios = {}
+            for (const row of ec.entity.find('moqui.chat.MeshRadio').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
+            const meshState = (roomId, bridgeId) => {
+                const radio = radios[bridgeId]
+                if (!radio) return {}
+                const toMillis = (value) => {
+                    if (value == null || value === '') return null
+                    const number = Number(value)
+                    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
+                }
+                const limitedAt = toMillis(radio.limitedDate)
+                const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
+                const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusEnumId: 'CdsPending'})
+                        .disableAuthz().count()
+                // the radio down (not connected, or nothing from its node for 3 minutes): the room's messages wait for it;
+                // and how old the room's newest message from the mesh is (CM8)
+                const now = toMillis(ec.user.nowTimestamp)
+                const frameAt = Math.max(toMillis(radio.lastFrameDate) || 0, toMillis(radio.airtimeDate) || 0)
+                const radioWaiting = radio.statusId !== 'MrsConnected' || !frameAt || now - frameAt >= 180000
+                const newest = Array.from(ec.entity.find('moqui.chat.ChatEventExternal').condition({chatRoomId: roomId, chatBridgeId: bridgeId,
+                        originEnumId: 'CeoInbound'}).selectField('createdDate,eventSeq').orderBy('-eventSeq').limit(1).disableAuthz().list())[0]
+                return {meshLimited: limited, waitingCount: Number(waiting), radioWaiting, newestInboundDate: newest ? toMillis(newest.createdDate) : null}
+            }
+            // a mesh channel is shared with everyone who has its secret, whoever is in the room (CM16)
+            const meshChannel = (row) => {
+                const room = String(row.externalRoomId || '')
+                if (!radios[row.chatBridgeId] || !room.startsWith('ch:')) return null
+                return room === 'ch:Public' ? 'public' : room.startsWith('ch:#') ? 'hashtag' : 'private'
+            }
+            // a SIM bridge's phone (Sim.js, moqui-channels sim.rs): when it last posted, whether the adapter found its
+            // device key gone (its fixed status text), and whether it has a push service (its check-in's, kept in the
+            // bridge's configJson; none said is taken as one); never another bridge's error text (SEC-COM-98)
+            const phoneOf = (bridge) => {
+                if (bridge.adapterName !== 'sim') return null
+                const seen = bridge.lastStatusDate == null || bridge.lastStatusDate === '' ? null : Number.isNaN(Number(bridge.lastStatusDate))
+                    ? new Date(String(bridge.lastStatusDate)).getTime() : Number(bridge.lastStatusDate)
+                let config = {}
+                try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
+                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account',
+                    pushService: config.pushService !== false}
+            }
             for (const row of mappings) {
                 const bridge = bridges[row.chatBridgeId] || {}
                 const outbound = row.directionEnumId !== 'CrbIn'
                 const cap = caps[row.chatBridgeId] || {}
-                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push({chatRoomBridgeId: row.chatRoomBridgeId,
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: row.chatRoomBridgeId,
                     chatBridgeId: row.chatBridgeId, name: bridge.name ?? null, network: types[bridge.typeEnumId]?.enumCode || null,
                     networkName: types[bridge.typeEnumId]?.description || null, statusId: bridge.statusId ?? null,
                     connected: bridge.statusId === 'CbsConnected', externalRoomName: row.externalRoomName ?? null,
                     externalRoomUrl: row.externalRoomUrl ?? null, directionEnumId: row.directionEnumId ?? null, outbound: outbound,
-                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null})
+                    encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null, filterEnumId: row.filterEnumId ?? null,
+                    digestMinutes: row.digestMinutes ?? null, priorityEnumId: row.priorityEnumId ?? null, meshChannel: meshChannel(row),
+                    phone: phoneOf(bridge)},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
                 const room = capabilityMap[row.chatRoomId] = capabilityMap[row.chatRoomId] || {edit: true, delete: true, reaction: true}
                 if (outbound) { room.edit = room.edit && cap.edit === true; room.delete = room.delete && cap.delete === true
                     room.reaction = room.reaction && cap.reaction === true }
                 // the smallest file limit of the room's networks, which the composer fits a photo under (phase 21)
                 if (outbound && Number(cap.mediaMaxBytes) > 0) room.mediaMaxBytes = room.mediaMaxBytes ? Math.min(room.mediaMaxBytes, Number(cap.mediaMaxBytes)) : Number(cap.mediaMaxBytes)
+            }
+            for (const row of followed) {
+                const bridge = bridges[row.chatBridgeId] || {}
+                const cap = caps[row.chatBridgeId] || {}
+                ;(bridgeMap[row.chatRoomId] = bridgeMap[row.chatRoomId] || []).push(Object.assign({chatRoomBridgeId: null, meshFollow: true,
+                    followerCount: row.followerCount, chatBridgeId: row.chatBridgeId, name: bridge.name ?? null,
+                    network: types[bridge.typeEnumId]?.enumCode || null, networkName: types[bridge.typeEnumId]?.description || null,
+                    statusId: bridge.statusId ?? null, connected: bridge.statusId === 'CbsConnected',
+                    externalRoomName: ec.resource.expand(row.followerCount === 1 ? '1 radio follows it' : '${count} radios follow it', '', {count: row.followerCount}),
+                    externalRoomUrl: null, directionEnumId: 'CrbBoth', outbound: true, encryption: cap.encryption || 'None', adapterName: bridge.adapterName ?? null},
+                    meshState(row.chatRoomId, row.chatBridgeId)))
             }
         ]]></script></actions>
     </service>
@@ -1224,9 +1411,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: what the adapter of each bridge of chatBridgeIdList carries: capabilityMap chatBridgeId to {edit,
             delete, reaction, idempotent, encryption, groupTexts, groupMax, adapter} (adapter false: this build has no adapter for
             it, and it carries nothing; groupMax the most outside numbers of a group text, 0 and groupTexts false when the
-            network carries none).</description>
-        <in-parameters><parameter name="chatBridgeIdList" type="List" required="true"/></in-parameters>
-        <out-parameters><parameter name="capabilityMap" type="Map"/></out-parameters>
+            network carries none); and adapterMap, each adapter name of adapterNameList to whether this build has it (an
+            adapter behind a build feature, such as bluebubbles under imessage).</description>
+        <in-parameters>
+            <parameter name="chatBridgeIdList" type="List"/>
+            <parameter name="adapterNameList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="capabilityMap" type="Map"/>
+            <parameter name="adapterMap" type="Map"/>
+        </out-parameters>
     </service>
 
     <service verb="wake" noun="BridgeDelivery" type="rust" location="moqui_core::service::chat_bridge::wake_bridge_delivery"
@@ -1251,7 +1445,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="index" noun="ChatEvent">
         <description>Internal: put a message in the search index (the MoquiChatEvent document), or take it out (remove,
-            or a message that is redacted). Nothing without search, and nothing of an encrypted event (C7: it has no text). Failure tolerant: an error is logged.</description>
+            or a message that is redacted). Nothing without search, and nothing of an encrypted event (C7: it has no text) or of
+            a private text (a chat command's answer, send#Message privateText). Failure tolerant: an error is logged.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -1262,6 +1457,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!ec.search.isAvailable()) return
                 if (!remove && ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
                         .condition('encrypted', 'Y').disableAuthz().count()) return
+                // a chat command's answer (privateText) is never in the index, however it is asked for
+                if (!remove) {
+                    const indexed = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
+                            .selectField('contentJson').disableAuthz().one()
+                    let privateText = false
+                    try { privateText = !!indexed && JSON.parse(indexed.contentJson || '{}').privateText === true } catch (err) { privateText = false }
+                    if (privateText) return
+                }
                 // a disappearing message is never in the index (phase 16)
                 if (!remove && ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq)
                         .condition('expireDate', 'not-equals', null).disableAuthz().count()) return
@@ -1286,7 +1489,9 @@ along with this software (see the LICENSE.md file). If not, see
             filter: unread (unread messages or mentions), mentions, direct, rooms (private and public), records; searchText
             matches the name and topic. includeJoinable adds the public rooms the user has not joined (isMember false).
             unreadTotal and mentionTotal add up the listed rooms. An external user (EXTERNAL_USER) gets no record room and no
-            joinable room.</description>
+            joinable room. For an agent's read (ec.user.agentId) a room find#AgentHiddenRooms hides (encrypted, with
+            outside members, or for a remote member outside its open turns) is listed by name with no last message
+            text (lastMessage.snippet null, agentHidden true).</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="filter"/>
@@ -1431,6 +1636,15 @@ along with this software (see the LICENSE.md file). If not, see
                 return byDate !== 0 ? byDate : String(left.chatRoomId).localeCompare(String(right.chatRoomId))
             })
             if (limit != null && roomList.length > limit) roomList = roomList.slice(0, limit)
+            // an agent's read: the listed rooms its reads leave out keep their names but show no message text
+            if (ec.user.agentId && roomList.length) {
+                const agentHidden = new Set(ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', roomList.map((item) => item.chatRoomId)).call()?.hiddenRoomIdList || [])
+                for (const item of roomList) if (agentHidden.has(item.chatRoomId)) {
+                    item.agentHidden = true
+                    if (item.lastMessage) item.lastMessage.snippet = null
+                }
+            }
             if (presenceUsers.size) {
                 const statuses = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses')
                         .parameter('userIdList', Array.from(presenceUsers)).call()
@@ -1450,7 +1664,8 @@ along with this software (see the LICENSE.md file). If not, see
             bridge it sends to carries. By
             chatRoomId, or by recordEntityName and recordId for the room bound to that record (room null, and no error,
             when there is none or the user may not read it: a record's Chatter asks so). A member whose preference
-            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others.</description>
+            CHAT_READ_RECEIPTS is N has no lastReadEventSeq (null) for others. For an agent's read of a room
+            find#AgentHiddenRooms hides, room has no lastMessageSnippet (agentHidden true).</description>
         <in-parameters>
             <parameter name="chatRoomId"/>
             <parameter name="recordEntityName"/>
@@ -1481,6 +1696,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) return
             if (!out.canRead) { if (!byRecord) ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             room = out.room
+            // an agent's read of a room its reads leave out (find#AgentHiddenRooms): no message text
+            if (ec.user.agentId && room && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
+                room = Object.assign({}, room, {lastMessageSnippet: null, agentHidden: true})
+            }
             member = out.member
             access = {level: out.level, isMember: out.isMember, canRead: out.canRead, canJoin: out.canJoin, canPost: out.canPost,
                 canModerate: out.canModerate, isOwner: out.isOwner, isArchived: out.isArchived}
@@ -1767,7 +1987,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="update" noun="Room">
         <description>Change a room (not a direct room): its name, topic and avatar (a moderator or owner), its visibility
-            (CrvMembers or CrvUsers, CrvRecord for a record room), retention and archive (the owner). A change of name,
+            (CrvMembers or CrvUsers, CrvRecord for a record room), retention, archive and federationEnabled (the owner: users
+            of other XMPP servers may join it, XEP-0045 over federation; refused for an encrypted room, a room with a message
+            timer, a direct or an external room, as a room of another network keeps no timer). A change of name,
             topic or archive is a system event; the members' room lists hear of it on chatUser:userId.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -1777,6 +1999,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="visibilityEnumId"/>
             <parameter name="retentionDays" type="Integer"/>
             <parameter name="archived" type="Boolean"/>
+            <parameter name="federationEnabled" type="Boolean"/>
         </in-parameters>
         <actions><script><![CDATA[
             const VISIBILITIES = {members: 'CrvMembers', users: 'CrvUsers', record: 'CrvRecord'}
@@ -1796,6 +2019,18 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (given(topic) && (topic || null) !== (room.topic || null)) { room.set('topic', topic || null); changes.push({action: 'topic', topic: topic || null}) }
                 if (given(avatarLocation)) room.set('avatarLocation', avatarLocation || null)
+            }
+            if (given(federationEnabled) && federationEnabled !== (room.federationEnabled === 'Y')) {
+                if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may open the room to other servers')); return }
+                if (federationEnabled) {
+                    if (room.roomTypeEnumId === 'CrtExternal') { ec.message.addError(ec.l10n.localize('A room of another network is not opened to other servers')); return }
+                    if (room.encrypted === 'Y') { ec.message.addError(ec.l10n.localize('An encrypted room is for its members only')); return }
+                    // as a bridge: a room with a timer is not federated, and a federated one gets no timer (ChatExpiry.js)
+                    if (Number(room.messageTimerSeconds) > 0) { ec.message.addError(ec.l10n.localize('A room with disappearing messages is not opened to other servers')); return }
+                }
+                room.set('federationEnabled', federationEnabled ? 'Y' : 'N')
+                // closed: its remote occupants are out
+                if (!federationEnabled) ec.entity.find('moqui.xmpp.XmppRemoteOccupant').condition('chatRoomId', chatRoomId).disableAuthz().deleteAll()
             }
             if (given(visibilityEnumId) || given(retentionDays) || given(archived)) {
                 if (!access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may change who may join, the retention or the archive')); return }
@@ -1850,7 +2085,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="addedUserIdList" type="List"/></out-parameters>
         <actions><script><![CDATA[
             const ROLES = {owner: 'CmrOwner', moderator: 'CmrModerator', member: 'CmrMember', agent: 'CmrAgent'}
-            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             addedUserIdList = []
             const me = ec.user.userId
@@ -2062,7 +2297,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (role === 'CmrAgent' && !ec.entity.find('moqui.agent.AgentDefinition').condition('chatUserId', userId).disableAuthz().count()) {
                 ec.message.addError(`User ${userId} is no agent's chat user`); return }
             // an agent member's messages go only to an agent entry service, never to a service a moderator names (SEC-COM-07)
-            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage')
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
                     .split(',').map((name) => name.trim()).filter((name) => name)
             if (agentRef && !AGENT_REFS.includes(String(agentRef))) { ec.message.addError(`${agentRef} is not an agent's entry service`); return }
             if (row.roleEnumId === 'CmrOwner' && role !== 'CmrOwner') {
@@ -2198,6 +2433,17 @@ along with this software (see the LICENSE.md file). If not, see
             const roomOut = ec.service.sync().name('org.moqui.chat.ChatServices.get#Room').parameters({chatRoomId: chatRoomId,
                 recordEntityName: recordEntityName, recordId: recordId}).call()
             if (ec.message.hasError() || !roomOut.room) return
+            // an agent's read (MCP, A2A, a chat or job run) gets no encrypted room and no room with outside members
+            if (ec.user.agentId) {
+                const why = ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', [roomOut.room.chatRoomId]).call().reasonByRoom?.[roomOut.room.chatRoomId]
+                if (why) {
+                    ec.message.addError(why === 'encryptedRoom' ? ec.l10n.localize('An agent does not read an encrypted room')
+                            : why === 'outsideTurn' ? ec.l10n.localize('A remote member reads only the rooms of its open turns, and has none in this room')
+                            : ec.l10n.localize('An agent does not read a room with members from outside the organization'))
+                    return
+                }
+            }
             room = roomOut.room; access = roomOut.access; memberList = roomOut.memberList
             chatRoomId = room.chatRoomId
             lastReadEventSeq = roomOut.member ? roomOut.member.lastReadEventSeq : null
@@ -2340,6 +2586,7 @@ along with this software (see the LICENSE.md file). If not, see
                     calEvent: redacted ? null : calEvents[seq] || null, calChange: redacted || !isMessage ? null : content.calChange || null,
                     sticker: redacted || !isMessage ? null : content.sticker || null, location: redacted || !isMessage ? null : content.location || null,
                     otp: redacted || !isMessage ? null : content.otp || null,
+                    mesh: redacted || !isMessage ? null : content.mesh || null,
                     assist: redacted || !isMessage ? null : content.assist || null,
                     rich: redacted || !isMessage ? null : content.rich || null, postback: redacted || !isMessage ? null : content.postback || null,
                     linkPreviews: redacted || !isMessage ? [] : previewsOf(row),
@@ -2387,7 +2634,8 @@ along with this software (see the LICENSE.md file). If not, see
             threadLastEventSeq, threadLastUserId, threadLastUserName, lastSnippet}. mine keeps the threads the user started or
             replied in. Paged by nextBeforeDate and nextBeforeEventSeq (the threadLastDate and root eventSeq of the last one
             listed) passed back as beforeDate and beforeEventSeq, so threads with the same date at a page end are not skipped
-            (Comms-Messaging §5.2); beforeDate alone takes the threads before that date. hasMore says whether there are more.</description>
+            (Comms-Messaging §5.2); beforeDate alone takes the threads before that date. hasMore says whether there are more.
+            For an agent's read of a room find#AgentHiddenRooms hides, the threads have no snippet or lastSnippet.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="limit" type="Integer" default="20"/>
@@ -2458,6 +2706,11 @@ along with this software (see the LICENSE.md file). If not, see
                     threadLastUserName: row.threadLastUserId ? names[row.threadLastUserId] || row.threadLastUserId : null,
                     lastSnippet: last && !last.redactedDate ? snippet(last.bodyText) : null})
             }
+            // an agent's read of a room its reads leave out (find#AgentHiddenRooms): the threads with no message text
+            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
+                for (const thread of threadList) Object.assign(thread, {snippet: null, lastSnippet: null, agentHidden: true})
+            }
             { const hidden = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedBy', {userId: ec.user.userId}).userIdList || []); if (hidden.size) threadList = threadList.filter((thread) => !hidden.has(thread.senderUserId)).map((thread) => hidden.has(thread.threadLastUserId) ? Object.assign(thread, {threadLastUserId: null, threadLastUserName: null, lastSnippet: null, lastHidden: true}) : thread) }
         ]]></script></actions>
     </service>
@@ -2477,7 +2730,11 @@ along with this software (see the LICENSE.md file). If not, see
 
             clientRef (^[A-Za-z0-9_.:-]{1,64}$) is the sender's own reference of the message, kept on it and in its push, so
             a client matches its pending copy; a send with a clientRef the sender already used in the room is answered with
-            that message and duplicate true, and sends nothing (a retry after a lost answer). An @room mention (data-mention-id
+            that message and duplicate true, and sends nothing (a retry after a lost answer). A local sender's message an
+            app's mesh radio posted first carries the clientRef mesh.(the first 10 hex digits of SHA-256 of the app's
+            clientRef) (MeshServices.post#Line, plans/archive/Chat-Mesh.md §4.7): a send with the full clientRef is its duplicate
+            too, and that message takes the full clientRef; and a mesh.(ref) send is the duplicate of the sender's message
+            sent over IP first whose clientRef has that short form (found among their 200 latest here). An @room mention (data-mention-id
             "@room") mentions every current member, from a moderator or owner, or from anyone in a room of 20 members or
             fewer; else it is plain text.
 
@@ -2493,7 +2750,10 @@ along with this software (see the LICENSE.md file). If not, see
             senderActorId (authorization disabled only) sends as an actor: an external actor of a bridge
             (ChatBridgeServices.ingest#Event) posts as a current member of a room that is not archived, with no forward,
             clientRef or mentions and only the files its bridge stored (no uploader), and no link previews; its message reaches the room's agents only when the room's
-            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to.
+            agentsReadExternal is Y. sourceChatBridgeId is the bridge it came from, which it does not go back to. With ownerEcho
+            (authorization disabled only, ChatBridgeServices.process#InboundItem) a local user's actor's message came in on
+            sourceChatBridgeId: the bridge owner's own, sent from another app of theirs (a JMP account's sent carbon); it keeps
+            that source, so it does not go back, and its files are those the bridge stored (no uploader).
 
             In an encrypted room (C7) the browser sends encrypted, the Megolm ciphertext of the message (the m.room.encrypted
             content: algorithm m.megolm.v1.aes-sha2, ciphertext, session_id, sender_key, device_id), with no body, and
@@ -2516,10 +2776,29 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="forwardOfEventSeq" type="Integer"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
             <parameter name="viewOnce" type="Boolean" default="false"><description>A view-once photo or video (phase 16): one
                 file, no text, not in a bridged room (reasonCode viewOnceFiles, bridged)</description></parameter>
+            <parameter name="privateText" type="Boolean" default="false"><description>Authorization disabled only: a message
+                whose text is shown in the room only (the node's chat command answers, docs/tools/Chat-Commands.md): no
+                snippet in the room list or a device push (a fixed text instead, content.privateText), no search document, no
+                link preview and no links list</description></parameter>
+            <parameter name="meshOrigin" type="Map"><description>Authorization disabled only: a message two apps carried by
+                mesh with no server, filed later (MeshServices.file#DirectMessages, plans/archive/Chat-Mesh.md §4.7), kept as
+                content.mesh {senderKey, sentDate (its original time, ms), verified, reportedFrom, reportedFromName} and given by
+                get#Timeline as mesh</description></parameter>
+            <parameter name="sentDate" type="Long"><description>Authorization disabled, with sourceChatBridgeId only (an
+                external actor's or the owner's echo): when the network says it was sent, epoch milliseconds, kept as the
+                event's sentDate (never later than now; a SIM text keeps its phone's time, plans/archive/Comms-Messaging2.md §2)</description></parameter>
+            <parameter name="backfill" type="Boolean" default="false"><description>Authorization disabled, with
+                sourceChatBridgeId only: an old message a bridge brings in (a SIM import, a text the phone held): it
+                notifies nobody (no device push, no mention notification), and a member who had read every message before
+                it has read it too</description></parameter>
+            <parameter name="rcsOnly" type="Boolean"><description>This message's own way on an RCS bridge, over the room's
+                (ChatRoom.rcsOnly) and the bridge's (smsFallback): true RCS only (a phone without RCS gets nothing), false
+                RCS and then SMS; empty leaves it to them. Kept as content.rcsOnly; ignored in an encrypted room.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -2562,8 +2841,15 @@ along with this software (see the LICENSE.md file). If not, see
                 else externalActor = actorRow
             }
             if (!sender && !externalActor) { ec.message.addError(ec.l10n.localize('No user to send the message')); return }
-            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            if (privateText && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('A private text is sent by the server')); return }
+            // the bridge a message came from is an external actor's only: a local user's message goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!senderActorId && !!sourceChatBridgeId
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
+            // a bridge's own time and backfill (ChatBridgeServices.process#InboundItem): only for what came in on a bridge
+            const fromBridge = !!sourceChatBridgeId && ec.artifactExecution.authzDisabled()
+            const bridgeSentDate = fromBridge && sentDate != null && !Number.isNaN(Number(sentDate)) ? Number(sentDate) : null
+            const quiet = fromBridge && backfill === true
             let access
             if (externalActor) {
                 sender = null
@@ -2607,8 +2893,26 @@ along with this software (see the LICENSE.md file). If not, see
                 clientRef = String(clientRef)
                 if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(clientRef)) { ec.message.addError(ec.l10n.localize('A clientRef is up to 64 letters, digits and _ . : -')); return }
                 ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).forUpdate(true).one()
-                const sent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
-                        .condition('clientRef', clientRef).condition('eventTypeEnumId', 'CetMessage').limit(1).list()
+                const sentOf = (ref) => ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
+                        .condition('clientRef', ref).condition('eventTypeEnumId', 'CetMessage').limit(1).list()
+                let sent = sentOf(clientRef)
+                if (!sent.length && !clientRef.startsWith('mesh.')) {
+                    // the same message posted by an app's radio (plans/archive/Chat-Mesh.md §4.7): it carried mesh.<the first 10 hex
+                    // digits of SHA-256 of this clientRef>; that event takes the full one, so the app's pending copy matches
+                    sent = sentOf('mesh.' + String(ec.resource.digestText(clientRef, 'sha256')).slice(0, 10))
+                    if (sent.length) {
+                        ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', sent[0].eventSeq)
+                                .disableAuthz().updateAll({clientRef: clientRef})
+                    }
+                } else if (!sent.length && /^mesh\.[0-9a-f]{10}$/.test(clientRef)) {
+                    // an app's radio line for a message the app sent over IP first (its answer cut off): the sender's recent
+                    // messages here with a clientRef whose short form is this one (at most 200, newest first)
+                    const short = clientRef.slice(5)
+                    const recent = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('senderUserId', sender)
+                            .condition('eventTypeEnumId', 'CetMessage').condition('clientRef', 'is-not-null', null).orderBy('-eventSeq').limit(200).list()
+                    sent = Array.from(recent).filter((row) => !String(row.clientRef).startsWith('mesh.')
+                            && String(ec.resource.digestText(String(row.clientRef), 'sha256')).slice(0, 10) === short).slice(0, 1)
+                }
                 if (sent.length) {
                     eventSeq = Number(sent[0].eventSeq)
                     const found = ec.service.sync().name('org.moqui.chat.ChatServices.get#Timeline').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).call()
@@ -2683,7 +2987,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rows = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', 'in', attachmentIds).list())
                 for (const id of attachmentIds) {
                     const row = rows.find((candidate) => candidate.chatAttachmentId === id)
-                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (sender ?? null) || row.eventSeq != null) {
+                    if (!row || row.chatRoomId !== chatRoomId || (row.uploadedByUserId ?? null) !== (ownEcho ? null : sender ?? null) || row.eventSeq != null) {
                         ec.message.addError(`Attachment ${id} not found`); return }
                     attachmentRows.push(row)
                 }
@@ -2699,9 +3003,22 @@ along with this software (see the LICENSE.md file). If not, see
                         copy.setSequencedIdPrimary()
                         const location = `${chatRoot}/${chatRoomId}/${copy.chatAttachmentId}/${file.fileName || 'file'}`
                         try { ec.resource.getLocationReference(location).putStream(stream) } finally { stream.close() }
+                        // a sound's length and waveform go with the copy; a video's poster or a variant is made again beside it
+                        // after the commit (make#AttachmentMedia, plans/archive/Media.md §2.5)
+                        const remake = !!(file.posterLocation || file.variantLocation)
                         copy.setFields({chatRoomId: chatRoomId, location: location, fileName: file.fileName ?? null, contentType: file.contentType ?? null,
-                            fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp}, true, null, null)
+                            fileSize: file.fileSize ?? null, uploadedByUserId: sender, uploadedDate: ec.user.nowTimestamp,
+                            durationMs: remake ? null : file.durationMs ?? null, peaks: remake ? null : file.peaks ?? null}, true, null, null)
                         copy.create()
+                        if (remake && ec.factory.hasFeature('chat-media')) {
+                            const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                            try { ec.service.special().name('org.moqui.chat.ChatServices.make#AttachmentMedia').parameter('chatAttachmentId', copy.chatAttachmentId).registerOnCommit() }
+                            catch (err) { ec.logger.warn(`The forwarded chat file ${copy.chatAttachmentId} gets no poster: ${err && err.message ? err.message : err}`) }
+                            finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+                        }
+                        // a HEIC's JPEG rendition for the copy (make#AttachmentRendition, which passes over any other file)
+                        copy.renditionLocation = ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition')
+                                .parameter('chatAttachmentId', copy.chatAttachmentId).call()?.renditionLocation ?? null
                         attachmentRows.push(copy)
                     } catch (err) {
                         ec.logger.error(`Could not copy chat file ${file.chatAttachmentId} (${file.location}) for a forward to room ${chatRoomId}: ${err && err.message ? err.message : err}`)
@@ -2757,13 +3074,23 @@ along with this software (see the LICENSE.md file). If not, see
                     emptyBody: emptyBody, attachmentRows: attachmentRows, recordCount: (recordList || []).length, forward: !!forwardOf, encrypted: !!ciphertext}).reasonCode || null)) return
             if (mentionIds.length && sender) { const blockers = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOf', {senderUserId: sender, userIdList: mentionIds}).userIdList || []); mentionIds = mentionIds.filter((id) => !blockers.has(id)) }
 
-            // an encrypted room's files are opaque: their names and types are in the ciphertext
+            // an encrypted room's files are opaque: their names and types are in the ciphertext. A sound's or video's media
+            // made by now (make#AttachmentMedia, plans/archive/Media.md §2.5) go with the message: its length, waveform, poster
+            const mediaOf = (row) => Object.assign({}, row.durationMs != null ? {durationMs: Number(row.durationMs)} : {},
+                row.peaks ? {peaks: row.peaks} : {}, row.posterLocation ? {poster: true} : {}, row.variantLocation ? {variant: true} : {},
+                row.mediaWidth != null && row.mediaHeight != null ? {width: Number(row.mediaWidth), height: Number(row.mediaHeight)} : {})
             const attachments = attachmentRows.map((row, index) => ({chatAttachmentId: row.chatAttachmentId, attachmentSeq: index + 1,
                 fileName: ciphertext ? null : row.fileName ?? null, contentType: ciphertext ? null : row.contentType ?? null,
-                fileSize: row.fileSize != null ? Number(row.fileSize) : null}))
+                fileSize: row.fileSize != null ? Number(row.fileSize) : null, ...(!ciphertext && row.renditionLocation ? {rendition: true} : {}),
+                ...(!ciphertext ? mediaOf(row) : {})}))
             const content = ciphertext ? {encrypted: ciphertext, mentions: mentionIds, attachments: attachments, records: []}
                     : {body: html || null, mentions: mentionIds, attachments: attachments, records: records}
             if (forwardOf) content.forwardOf = forwardOf
+            if (privateText) content.privateText = true
+            // its own way on an RCS bridge, over the room's and the bridge's (plans/archive/Comms-Messaging2.md §1)
+            if (!ciphertext && (rcsOnly === true || rcsOnly === false)) content.rcsOnly = rcsOnly
+            // a message two apps carried by mesh with no server, filed later (MeshServices.file#DirectMessages)
+            if (meshOrigin && ec.artifactExecution.authzDisabled()) content.mesh = meshOrigin
             // a forward is found and shown by its text too
             const storedText = [bodyText, forwardOf ? forwardOf.bodyText : null].filter((part) => part).join('\n') || bodyText
             // The socket and the push worker agree on replies: a reply to my message or in a thread I started or wrote in.
@@ -2779,7 +3106,8 @@ along with this software (see the LICENSE.md file). If not, see
             const appended = ec.service.sync().name('org.moqui.chat.ChatServices.append#Event').parameters({chatRoomId: chatRoomId,
                 eventTypeEnumId: 'CetMessage', senderUserId: sender, senderActorId: senderActor, content: content, bodyText: ciphertext ? null : storedText,
                 replyToEventSeq: replyTo, threadRootEventSeq: threadRoot, clientRef: clientRef, sourceChatBridgeId: sourceChatBridgeId || null,
-                replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce}).call()
+                replyUserIdList: replyActivity.map((item) => item.userId), encrypted: !!ciphertext, viewOnce: !!viewOnce,
+                privateText: !!privateText, sentDate: bridgeSentDate, noDevicePush: quiet}).call()
             if (ec.message.hasError()) return
             eventSeq = appended.eventSeq
             event = appended.event
@@ -2797,6 +3125,16 @@ along with this software (see the LICENSE.md file). If not, see
             // the sender has read it; in a direct room the members who left are back
             const senderRow = memberRows.find((row) => row.chatActorId === senderActor)
             if (senderRow) { senderRow.set('lastReadEventSeq', eventSeq); senderRow.set('lastReadDate', now); senderRow.update() }
+            // an old message a bridge brings in (backfill) is read by each member who had read every message before it: an
+            // import adds no unread texts
+            if (quiet) for (const row of memberRows) {
+                if (!row.userId || row.leftDate || row === senderRow) continue
+                const lastRead = Number(row.lastReadEventSeq || 0)
+                if (lastRead >= eventSeq || ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetMessage')
+                        .condition('eventSeq', 'greater', lastRead).condition('eventSeq', 'less', eventSeq).count() > 0) continue
+                row.set('lastReadEventSeq', eventSeq)
+                row.update()
+            }
             const backIn = []
             if (isDirect) for (const row of memberRows) {
                 if (!row.leftDate) continue
@@ -2817,7 +3155,7 @@ along with this software (see the LICENSE.md file). If not, see
                     mention.create()
                 }
                 const notify = mentionIds.filter((id) => !memberOf[id] || (memberOf[id].notificationLevelEnumId || 'CnlAll') !== 'CnlNone')
-                if (notify.length) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
+                if (notify.length && !quiet) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
                     chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: sender,
                     authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
             }
@@ -2828,27 +3166,28 @@ along with this software (see the LICENSE.md file). If not, see
                 eventSeq: eventSeq, actorUserId: sender, chatActorId: senderActor || null, activityList: activity}).call()
             // indexed once the transaction commits: the document is read through a view of rows this one may hold to
             // its commit (plans/archive/TX-Cache.md D5), and a message that rolls back is not indexed
-            if (!ciphertext && !expiring) ec.service.special().name('org.moqui.chat.ChatServices.index#ChatEvent').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
-            if (html && !externalActor && !ciphertext) ec.service.sync().name('org.moqui.chat.ChatServices.queue#LinkPreviews').parameters({chatRoomId: chatRoomId,
+            if (!ciphertext && !expiring && !privateText) ec.service.special().name('org.moqui.chat.ChatServices.index#ChatEvent').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
+            if (html && !externalActor && !ciphertext && !privateText) ec.service.sync().name('org.moqui.chat.ChatServices.queue#LinkPreviews').parameters({chatRoomId: chatRoomId,
                 eventSeq: eventSeq, senderUserId: sender, body: html}).call()
             // its links, and a forward's, for the room's Links list (ChatEventLink); none in an encrypted room
-            if (!ciphertext && (html || (forwardOf && forwardOf.body))) ec.service.sync().name('org.moqui.chat.ChatServices.set#EventLinks')
+            if (!ciphertext && !privateText && (html || (forwardOf && forwardOf.body))) ec.service.sync().name('org.moqui.chat.ChatServices.set#EventLinks')
                     .parameters({chatRoomId: chatRoomId, eventSeq: eventSeq, body: [html, forwardOf ? forwardOf.body : null].filter((part) => part).join(' ')}).call()
             // the counts of the members whose count it changes
             const counted = new Set([sender].concat(mentionIds).filter((id) => id))
             for (const row of memberRows) if (row.userId && current(row) && row.userId !== sender && LEVEL_ALL(row)) counted.add(row.userId)
             ec.service.sync().name('org.moqui.chat.ChatServices.publish#ChatCounts').parameter('userIdList', Array.from(counted)).call()
             // the agent members: each gets the message to answer (the Assist port's entry point); an external actor's only
-            // under the room's policy (agentsReadExternal)
+            // under the room's policy (agentsReadExternal). Handed on once this transaction commits: a worker that ran
+            // at once could read the room before the message is in it, and answer nothing
             for (const row of memberRows) {
                 if (row.roleEnumId !== 'CmrAgent' || !row.agentRef || row.leftDate || !row.userId || row.userId === sender) continue
                 if (externalActor && room.agentsReadExternal !== 'Y') continue
                 if (ciphertext || expiring) continue
                 try {
                     ec.message.pushErrors()
-                    ec.service.async().name('org.moqui.chat.ChatServices.deliver#AgentMessage').parameters({chatRoomId: chatRoomId,
+                    ec.service.special().name('org.moqui.chat.ChatServices.deliver#AgentMessage').parameters({chatRoomId: chatRoomId,
                         eventSeq: eventSeq, agentUserId: row.userId, agentRef: row.agentRef, senderUserId: sender, senderActorId: senderActor,
-                        senderName: event.senderName || null, body: html, bodyText: bodyText, threadRootEventSeq: threadRoot}).call()
+                        senderName: event.senderName || null, body: html, bodyText: bodyText, threadRootEventSeq: threadRoot}).registerOnCommit()
                     if (ec.message.hasError()) ec.logger.warn(`Could not hand chat message ${chatRoomId}::${eventSeq} to agent ${row.userId}: ${ec.message.errorsString}`)
                 } catch (err) {
                     ec.logger.warn(`Could not hand chat message ${chatRoomId}::${eventSeq} to agent ${row.userId}: ${err && err.message ? err.message : err}`)
@@ -2868,9 +3207,12 @@ along with this software (see the LICENSE.md file). If not, see
             fetched again unless the sender removed them. A poll is not edited. A message that went to a bridge whose adapter
             cannot carry edits is not edited (reasonCode bridgeUnsupported). senderActorId (authorization disabled only) is an
             external actor editing its own message from its network (no edit window, no mentions), sourceChatBridgeId the
-            bridge it came from. In an encrypted room (C7) the edit is encrypted, the Megolm ciphertext of the new content, with
-            mentionUserIdList in the clear, as send#Message has them (a plaintext body: reasonCode encryptedRoom; encrypted in
-            a plain room: notEncrypted); nothing is indexed and no link preview is fetched.</description>
+            bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the bridge owner's local actor
+            editing their own message from another app of theirs (an iMessage edit on their iPhone, no edit window), which
+            came in on sourceChatBridgeId and does not go back to it. In an encrypted room (C7) the edit is encrypted, the
+            Megolm ciphertext of the new content, with mentionUserIdList in the clear, as send#Message has them (a plaintext
+            body: reasonCode encryptedRoom; encrypted in a plain room: notEncrypted); nothing is indexed and no link preview is
+            fetched.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -2878,6 +3220,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="roomUrl"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="mentionUserIdList" type="List"/>
         </in-parameters>
@@ -2901,16 +3244,22 @@ along with this software (see the LICENSE.md file). If not, see
                     sender_key: typeof value.sender_key === 'string' ? value.sender_key : null, device_id: typeof value.device_id === 'string' ? value.device_id : null}
                 return JSON.stringify(kept).length > 131072 ? null : kept
             }
-            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only
+            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only; or
+            // the bridge owner's own actor (ownerEcho), their edit from another app of theirs
             let externalActor = null
+            let ownerUserId = null
             if (senderActorId) {
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
-                externalActor = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
-                if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
+                const actorRow = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
+                if (ownerEcho === true && actorRow && actorRow.userId && sourceChatBridgeId) ownerUserId = actorRow.userId
+                else externalActor = actorRow
+                if (!ownerUserId && (!externalActor || externalActor.userId)) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
-            const me = externalActor ? null : ec.user.userId
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            const me = externalActor ? null : (ownerUserId || ec.user.userId)
+            const ownEcho = !!ownerUserId
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -2923,7 +3272,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
@@ -2937,10 +3286,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (original.viewOnce === 'Y') { ec.message.addError(ec.l10n.localize('A view-once photo is not edited')); return }
             if (parse(original.contentJson).rich) { ec.message.addError(ec.l10n.localize('A card is not edited: delete it and send another')); return }
             const windowMinutes = Number(ec.factory.getConfValue('chat@edit-window-minutes') || 1440)
-            if (!externalActor && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
+            if (!externalActor && !ownEcho && windowMinutes > 0 && Number(ec.user.nowTimestamp) - Number(original.sentDate) > windowMinutes * 60000) {
                 ec.message.addError(ec.l10n.localize('This message is too old to edit')); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'edit'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
@@ -3057,13 +3406,19 @@ along with this software (see the LICENSE.md file). If not, see
             reason}). A thread reply leaves its thread's count, and its thread's last reply is the last one that stands. A
             message that went to a bridge whose adapter cannot carry deletes is not deleted (reasonCode bridgeUnsupported).
             senderActorId (authorization disabled only) is an external actor deleting its own message from its network,
-            sourceChatBridgeId the bridge it came from.</description>
+            sourceChatBridgeId the bridge it came from; with ownerEcho (authorization disabled only), senderActorId is the
+            bridge owner's local actor deleting their own message from another app of theirs (an iMessage unsend on their
+            iPhone), which came in on sourceChatBridgeId and does not go back to it. senderUserId (authorization disabled only)
+            deletes as that local user, their own message (a mesh report its sender's filing replaces,
+            MeshServices.file#DirectMessages).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
             <parameter name="reason"/>
             <parameter name="senderActorId"/>
+            <parameter name="senderUserId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="redactionEventSeq" type="Integer"/>
@@ -3078,16 +3433,23 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
             redactionEventSeq = null; reasonCode = null
-            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only
+            // an external actor of a bridge (C1, ChatBridgeServices.ingest#Event): a current member, its own messages only; or
+            // the bridge owner's own actor (ownerEcho), their delete from another app of theirs
             let externalActor = null
+            let ownerUserId = null
             if (senderActorId) {
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
-                externalActor = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
-                if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
+                const actorRow = ec.entity.find('moqui.chat.ChatActor').condition('chatActorId', senderActorId).disableAuthz().one()
+                if (ownerEcho === true && actorRow && actorRow.userId && sourceChatBridgeId) ownerUserId = actorRow.userId
+                else externalActor = actorRow
+                if (!ownerUserId && (!externalActor || externalActor.userId)) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
-            const me = externalActor ? null : ec.user.userId
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            if (senderUserId && senderUserId !== ec.user.userId && !ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('Only you change your messages')); return }
+            const me = externalActor ? null : (ownerUserId || senderUserId || ec.user.userId)
+            const ownEcho = !!ownerUserId
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -3100,7 +3462,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call()
+                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
@@ -3109,9 +3471,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (!original || original.eventTypeEnumId !== 'CetMessage') { ec.message.addError(`Message ${eventSeq} not found in the room`); return }
             if (original.redactedDate) return
             const own = externalActor ? original.senderActorId === externalActor.chatActorId : original.senderUserId === me
-            if (!own && !access.canModerate) { ec.message.addError(ec.l10n.localize('You may delete only your own messages')); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            if (!own && (ownEcho || !access.canModerate)) { ec.message.addError(ec.l10n.localize('You may delete only your own messages')); return }
+            // a bridge that cannot carry the change refuses it before it is made (not one made on that bridge's network)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'delete'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
@@ -3155,7 +3517,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const row = last.length ? last[0] : null
                 roomRow.setFields({lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId : null,
                     lastMessageActorId: row ? row.senderActorId ?? null : null,
-                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row && row.encrypted !== 'Y' ? (snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
+                    // a chat command's answer (privateText) shows a fixed text, never what it read
+                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row && row.encrypted !== 'Y' ? (parse(row.contentJson).privateText === true
+                        ? ec.l10n.localize('Command answer') : snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
                 roomRow.update()
             }
             const counted = new Set(mentioned)
@@ -3210,7 +3574,9 @@ along with this software (see the LICENSE.md file). If not, see
             'reaction', messageSeq, key}). A member of a room that is not archived. A message that went to a bridge whose
             adapter cannot carry reactions takes none (reasonCode bridgeUnsupported). senderActorId (authorization disabled
             only) is an external actor reacting from its network, with mode add or remove (not toggle), sourceChatBridgeId the
-            bridge it came from. In an encrypted room (C7) the key is encrypted: encrypted, the Megolm ciphertext of {key}, adds a
+            bridge it came from; with ownerEcho (authorization disabled only), the current user is the bridge owner reacting
+            from another app of theirs (an iMessage tapback from their iPhone), which came in on sourceChatBridgeId and does
+            not go back to it. In an encrypted room (C7) the key is encrypted: encrypted, the Megolm ciphertext of {key}, adds a
             reaction (the server cannot tell two keys apart, so the browser toggles), and reactionEventSeq takes back one of the
             user's own reactions to the message (a redaction event, content {target: 'reaction', messageSeq}); a plain key
             there is refused (reasonCode encryptedRoom), and encrypted in a plain room (notEncrypted).</description>
@@ -3221,6 +3587,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mode" default-value="toggle"><description>toggle, add or remove</description></parameter>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
+            <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="encrypted" type="Map"/>
             <parameter name="reactionEventSeq" type="Integer"/>
         </in-parameters>
@@ -3251,8 +3618,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!externalActor || externalActor.userId) { ec.message.addError(`Chat actor ${senderActorId} is not an external actor`); return }
             }
             const me = externalActor ? null : ec.user.userId
-            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge
-            if (!externalActor) sourceChatBridgeId = null
+            // the bridge an event came from is an external actor's only: a local user's change goes to every bridge, but the
+            // bridge owner's own from another app of theirs, which came in on that bridge (ownerEcho)
+            const ownEcho = ownerEcho === true && ec.artifactExecution.authzDisabled() && !externalActor && !!me && !!sourceChatBridgeId
+            if (!externalActor && !ownEcho) sourceChatBridgeId = null
             let access
             if (externalActor) {
                 const roomRow = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
@@ -3278,8 +3647,8 @@ along with this software (see the LICENSE.md file). If not, see
             else if (!reactionKey || Array.from(reactionKey).length > 32 || /[<>]/.test(reactionKey)) { ec.message.addError(ec.l10n.localize('A reaction is an emoji or a short word')); return }
             const target = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).one()
             if (!target || target.eventTypeEnumId !== 'CetMessage' || target.redactedDate) { ec.message.addError(`Message ${eventSeq} not found in the room`); return }
-            // a bridge that cannot carry the change refuses it before it is made
-            if (!externalActor) {
+            // a bridge that cannot carry the change refuses it before it is made (not one that came from it)
+            if (!externalActor && !ownEcho) {
                 const support = ec.service.sync().name('org.moqui.chat.ChatServices.check#BridgeSupport').parameters({chatRoomId: chatRoomId,
                     eventSeq: eventSeq, operation: 'reaction'}).call()
                 if (support && support.supported === false) { reasonCode = support.reasonCode
@@ -3321,6 +3690,10 @@ along with this software (see the LICENSE.md file). If not, see
             const mine = Array.from(ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventTypeEnumId', 'CetReaction')
                     .condition('relatesToEventSeq', eventSeq).condition(externalActor ? 'senderActorId' : 'senderUserId', externalActor ? actorId : me)
                     .condition('redactedDate', null).list()).filter((row) => parse(row.contentJson).key === reactionKey)
+            // a 👍 or 👎 on an agent's reply is the reactor's score of its run (record#UserFeedback, plans/archive/LLM-A2A-Assist2.md AS29)
+            const replyRun = !externalActor && target.contentJson ? (parse(target.contentJson).assist || {}).runId : null
+            const feedback = (wasAdded) => { if (replyRun) ec.service.sync().name('org.moqui.agent.AgentEvalServices.record#UserFeedback')
+                .parameters({runId: replyRun, key: reactionKey, added: wasAdded}).disableAuthz().call() }
             if (mine.length) {
                 if (mode === 'add') return
                 for (const row of mine) { row.set('redactedDate', ec.user.nowTimestamp); row.set('redactedByUserId', me); row.update() }
@@ -3330,6 +3703,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
                 unreacted(mine.map((row) => Number(row.eventSeq)))
                 reactionEventSeq = appended.eventSeq
+                feedback(false)
                 return
             }
             if (mode === 'remove') return
@@ -3340,6 +3714,7 @@ along with this software (see the LICENSE.md file). If not, see
             added = true
             reactionEventSeq = appended.eventSeq
             reacted(appended.eventSeq)
+            feedback(true)
         ]]></script></actions>
     </service>
 
@@ -3374,7 +3749,8 @@ along with this software (see the LICENSE.md file). If not, see
             tabs hear of it on chatUser:userId and the room's members on chatRoom:id (read receipts, unless the user's
             preference CHAT_READ_RECEIPTS is N); the user's counts are published. A marker moved forward drops the room's
             pushes not yet sent to the user's devices and sends the devices that showed one a clear push
-            (ChatPushServices.queue#ReadClear).</description>
+            (ChatPushServices.queue#ReadClear). In a business RCS room it tells the person their message was read, when the
+            user chose that (CHAT_RCS_READ_RECEIPTS Y: ChatBridgeServices.send#BridgeRead).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer"/>
@@ -3403,7 +3779,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.update()
             lastReadEventSeq = next
             ec.service.sync().name('org.moqui.chat.ChatServices.record#UserChange').parameters({userIdList: [me], changeKind: 'read', chatRoomId: chatRoomId,
-                change: {lastReadEventSeq: next}, pushMessage: {kind: 'read', chatRoomId: chatRoomId, lastReadEventSeq: next}}).call()
+                change: {lastReadEventSeq: next}, pushMessage: Object.assign({kind: 'read', chatRoomId: chatRoomId, lastReadEventSeq: next}, markUnread ? {markUnread: true} : {})}).call()
             // the user's other devices remove the room's notification; a push not yet sent is not sent (§7.2 rule 3). In a
             // transaction of its own and logged: a failure there never fails the read
             if (!markUnread) {
@@ -3427,6 +3803,14 @@ along with this software (see the LICENSE.md file). If not, see
             const receiptsOff = ec.service.sync().name('org.moqui.chat.ChatServices.get#ReceiptsOffUsers').parameter('userIdList', [me]).call().offUserIdList || []
             if (others.length && !receiptsOff.length) ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({topic: 'chatRoom:' + chatRoomId,
                 userIdList: others, message: {kind: 'read', chatRoomId: chatRoomId, userId: me, lastReadEventSeq: next}}).call()
+            // the person of a business RCS room sees it read, when the user chose that (CHAT_RCS_READ_RECEIPTS Y,
+            // plans/archive/Comms-Messaging2.md §1), never holding this read up
+            if (!markUnread && !receiptsOff.length && ec.user.getPreference('CHAT_RCS_READ_RECEIPTS') === 'Y') {
+                const bridgeIds = Array.from(ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomId', chatRoomId).condition('thruDate', null)
+                        .selectField('chatBridgeId').disableAuthz().list()).map((row) => row.chatBridgeId)
+                if (bridgeIds.length && ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', 'in', bridgeIds).condition('typeEnumId', 'CbtRcs').disableAuthz().count())
+                    ec.service.async().name('org.moqui.chat.ChatBridgeServices.send#BridgeRead').parameters({chatRoomId: chatRoomId, eventSeq: next, userId: me}).call()
+            }
             ec.service.sync().name('org.moqui.chat.ChatServices.publish#ChatCounts').parameter('userIdList', [me]).call()
         ]]></script></actions>
     </service>
@@ -3602,11 +3986,15 @@ along with this software (see the LICENSE.md file). If not, see
             was uploaded (its name and type travel in the encrypted message). uploadId in place of file is a file the user sent
             in chunks (ClientSyncServices.upload#Chunk), complete. A file is at most chat@attachment-max-bytes (25 MB by
             default, as a chunked upload), and a user uploads at most chat@attachment-daily-bytes (1 GB by default) to chat in
-            a day (SEC-COM-03).</description>
+            a day (SEC-COM-03). A HEIC or HEIF photo of a room that is not encrypted gets a JPEG rendition
+            (make#AttachmentRendition). A sound or a video of a room that is not encrypted gets its media
+            (make#AttachmentMedia: a length, a waveform, a poster) after the upload commits; a voice note (voiceNote) at
+            once, kept as Ogg Opus, so the answer (its file name, type and size, durationMs and peaks) is what is sent.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="file" type="FileItem"/>
             <parameter name="uploadId"/>
+            <parameter name="voiceNote" type="Boolean" default="false"><description>A voice note recorded in the room</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="chatAttachmentId"/>
@@ -3614,6 +4002,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileName"/>
             <parameter name="contentType"/>
             <parameter name="fileSize" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="peaks"/>
         </out-parameters>
         <actions><script><![CDATA[
             const me = ec.user.userId
@@ -3643,16 +4033,118 @@ along with this software (see the LICENSE.md file). If not, see
             if (fileSize > most) { chatAttachmentId = null; location = null; ec.message.addError(`The file is larger than ${Math.floor(most / 1048576) || most + ' bytes'}${most >= 1048576 ? ' MB' : ''}`); return }
             const daily = Number(ec.factory.getConfValue('chat@attachment-daily-bytes') || 1073741824)
             const dayAgo = new Date(Number(ec.user.nowTimestamp) - 86400000)
+            // a HEIC's JPEG rendition (make#AttachmentRendition), a video's poster and a variant (make#AttachmentMedia) count too
             const today = Array.from(ec.entity.find('moqui.chat.ChatAttachment').condition('uploadedByUserId', me)
-                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').disableAuthz().list())
-                    .reduce((sum, one) => sum + Number(one.fileSize || 0), 0)
+                    .condition('uploadedDate', '>=', dayAgo).selectField('fileSize').selectField('renditionSize').selectField('mediaSize').disableAuthz().list())
+                    .reduce((sum, one) => sum + Number(one.fileSize || 0) + Number(one.renditionSize || 0) + Number(one.mediaSize || 0), 0)
             if (today + fileSize > daily) { chatAttachmentId = null; location = null; ec.message.addError(ec.l10n.localize('Too many files today; try again later')); return }
             if (sent) ec.resource.getLocationReference(location).copyFrom(sent.location)
             else file.write(location)
             row.setFields({chatRoomId: chatRoomId, location: location, fileName: fileName, contentType: contentType, fileSize: fileSize,
                 uploadedByUserId: me, uploadedDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
+            // a HEIC photo gets a JPEG rendition the room shows (plans/archive/Media.md §2.1); it never fails the upload
+            if (!sealed && (/^image\/hei[cf]/i.test(contentType) || /\.hei[cf]$/i.test(name)))
+                ec.service.sync().name('org.moqui.chat.ChatServices.make#AttachmentRendition').parameter('chatAttachmentId', chatAttachmentId).call()
+            // a sound's or a video's media (plans/archive/Media.md §2.5 "Chat"); never failing the upload
+            if (!sealed && ec.factory.hasFeature('chat-media') && (/^(audio|video)\//i.test(contentType) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|weba|webm|mp4|m4v|mov|mkv|avi|3gp|3g2)$/i.test(name))) {
+                const MEDIA = 'org.moqui.chat.ChatServices.make#AttachmentMedia'
+                ec.message.pushErrors()
+                try {
+                    // a voice note: only what is done in process now (a WebM remuxed to Ogg Opus, its waveform), so the
+                    // message carries it; anything needing the media helper (Safari's MP4) is the job after the commit
+                    let later = !voiceNote
+                    if (voiceNote) {
+                        const made = ec.service.sync().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: true, inProcessOnly: true})
+                                .disableAuthz().call() || {}
+                        if (!ec.message.hasError() && made.location) {
+                            location = made.location; fileName = made.fileName; contentType = made.contentType
+                            fileSize = made.fileSize != null ? Number(made.fileSize) : fileSize
+                            durationMs = made.durationMs != null ? Number(made.durationMs) : null
+                            peaks = made.peaks || null
+                        }
+                        later = contentType !== 'audio/ogg'
+                    }
+                    if (later) {
+                        // the framework's own work on a file this upload checked
+                        const authzWasDisabled = ec.artifactExecution.disableAuthz()
+                        try { ec.service.special().name(MEDIA).parameters({chatAttachmentId: chatAttachmentId, voiceNote: !!voiceNote}).registerOnCommit() }
+                        finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
+                    }
+                } catch (err) {
+                    ec.logger.warn(`Chat file ${chatAttachmentId} gets no media: ${err && err.message ? err.message : err}`)
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+            }
         ]]></script></actions>
+    </service>
+
+    <service verb="make" noun="AttachmentRendition" type="rust" location="moqui_core::service::chat_rendition::make_attachment_rendition"
+            allow-remote="false">
+        <description>Internal: the JPEG rendition of a chat file that is a HEIC or HEIF photo, which most browsers cannot
+            show (plans/archive/Media.md §2.1), kept beside it as (file name).jpg and recorded as its renditionLocation: upright,
+            in sRGB, at most 2560 px a side, with no EXIF. get#Attachment gives it for the room to show; the file downloads
+            as it came. Its bytes (renditionSize) count against the uploader's chat@attachment-daily-bytes. None for a file
+            of an encrypted room, one that has one, or one that is not a HEIC; none past the uploader's bytes left today, or
+            when no image slot comes free in a few seconds. One not made is logged and the file stays as it is, so it never
+            fails its caller (upload#Attachment, a forward's copy, XmppServices attach#Upload).</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="renditionLocation"/></out-parameters>
+    </service>
+
+    <service verb="make" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::make_attachment_media"
+            allow-remote="false" transaction="ignore">
+        <description>Internal: the media of a chat file that is a sound or a video (plans/archive/Media.md §2.5 "Chat"), recorded on
+            its row: a sound's durationMs and its waveform (peaks: 64, each 0 to 255, as base64), a video's durationMs,
+            mediaWidth, mediaHeight and poster (a JPEG of a frame from its first seconds, beside it as (file
+            name).poster.jpg), and for AMR audio or 3GP video (what MMS brings) a variant a browser plays (the media
+            helper's web-audio or web-video, beside it as (file name).play.(its extension)), which the room plays while the
+            file downloads as it came. voiceNote: a voice note recorded in the room, kept as Ogg Opus: a WebM remuxed in
+            process (never re-encoded) and its first second decoded back before it replaces the original; anything else
+            (Safari's MP4 and AAC) through the helper's voice-ogg, by the job after the upload, which replaces the file
+            and its row (the message plays what came until then); it keeps what came when neither works, and a recording
+            over 15 minutes is kept as an ordinary sound. inProcessOnly: only what is done in process (the upload's call),
+            never a media helper job. A WAV's or Ogg Opus file's waveform up to 15 minutes is read in process; the rest
+            needs the media helper (org.moqui.media.MediaServices), and without one is left out. What the helper made is
+            kept under media@variant-location only until the copies are beside the file, then taken away
+            (forget#AttachmentMedia's rule). The poster's and variant's bytes
+            (mediaSize) count against the uploader's chat@attachment-daily-bytes, or with chatBridgeId a bridged file's
+            against channels@inbound-media-bytes-per-day when it is set; one past what is left is not made. None for a file
+            of an encrypted room, one that has its media, or one that is neither a sound nor a video. It never fails its
+            caller: upload#Attachment (at once and in process only for a voice note, after its commit for the rest),
+            store#BridgeMedia, the attachment transition when a playable copy is not there yet, and a forward's copy (after
+            the commit), XmppServices attach#Upload. Out: the file as it is now, with its media.</description>
+        <in-parameters>
+            <parameter name="chatAttachmentId" required="true"/>
+            <parameter name="voiceNote" type="Boolean" default="false"/>
+            <parameter name="inProcessOnly" type="Boolean" default="false"/>
+            <parameter name="chatBridgeId"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="chatAttachmentId"/>
+            <parameter name="location"/>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="fileSize" type="Long"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="peaks"/>
+            <parameter name="poster" type="Boolean"/>
+            <parameter name="variant" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <service verb="forget" noun="AttachmentMedia" type="rust" location="moqui_host::chat_media::forget_attachment_media"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (remove#AttachmentFile, before the file goes): what the media helper made of a chat file and
+            kept under media@variant-location (its probe, poster, web-audio and web-video variants, peaks and their failure
+            marks, named by the keyed scheme of org.moqui.media.MediaServices; no link followed) is removed, so nothing of a
+            deleted chat file is left there. removedCount.</description>
+        <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
 
     <service verb="get" noun="Attachment">
@@ -3668,6 +4160,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatRoomId"/>
             <parameter name="eventSeq" type="Integer"/>
             <parameter name="expiring" type="Boolean"><description>Its message disappears: the download is not to be cached</description></parameter>
+            <parameter name="renditionLocation"><description>A JPEG of a HEIC or HEIF photo, for the room to show in its
+                place (make#AttachmentRendition); the file itself downloads</description></parameter>
+            <parameter name="posterLocation"><description>A video's poster (make#AttachmentMedia)</description></parameter>
+            <parameter name="variantLocation"><description>A copy a browser plays of AMR audio or 3GP video
+                (make#AttachmentMedia), for the room to play in its place; the file itself downloads</description></parameter>
+            <parameter name="variantPreset"><description>web-audio or web-video for a file a browser cannot play (AMR, 3GP)
+                whose variant is not made yet, so a player may ask for one (MediaServices get#MediaVariant)</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const row = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).one()
@@ -3682,6 +4181,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (kind.viewOnce || kind.due) { missing(); return }
             expiring = !!kind.expiring
             location = row.location; fileName = row.fileName; contentType = row.contentType
+            renditionLocation = row.renditionLocation || null
+            posterLocation = row.posterLocation || null
+            variantLocation = row.variantLocation || null
+            // AMR audio and 3GP video, as MMS brings them (moqui-host chat_media/process.rs variant_preset)
+            const type = String(row.contentType || '').split(';')[0].trim().toLowerCase()
+            const ext = (/\.([a-z0-9]+)$/i.exec(String(row.fileName || '')) || [])[1]?.toLowerCase() || ''
+            const threeGp = /^video\/3gpp2?$/.test(type) || ['3gp', '3g2'].includes(ext)
+            variantPreset = variantLocation ? null : threeGp ? (type.startsWith('audio/') ? 'web-audio' : 'web-video')
+                : (/^audio\/(amr|amr-wb|3gpp2?)$/.test(type) || ext === 'amr') ? 'web-audio' : null
             fileSize = row.fileSize != null ? Number(row.fileSize) : null
             chatRoomId = row.chatRoomId
             eventSeq = row.eventSeq != null ? Number(row.eventSeq) : null
@@ -3761,7 +4269,8 @@ along with this software (see the LICENSE.md file). If not, see
             before its ChatAttachment row is deleted. A file under the chat root (chat@attachment-root) is deleted; a file
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
             it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
-            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it.</description>
+            XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it. Its JPEG rendition, poster and playable variant, under the
+            chat root, goes too.</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
@@ -3772,6 +4281,22 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // what the media helper kept of it under media@variant-location, named by its version, so while it is there (a
+            // host with chat media: moqui-host)
+            if (ec.factory.hasFeature('chat-media')) {
+                ec.message.pushErrors()
+                try { ec.service.sync().name('org.moqui.chat.ChatServices.forget#AttachmentMedia').parameter('chatAttachmentId', chatAttachmentId).disableAuthz().call() }
+                catch (err) { ec.logger.warn(`The media cache of chat file ${chatAttachmentId} was not cleared: ${err && err.message ? err.message : err}`) }
+                finally { ec.message.clearErrors(); ec.message.popErrors() }
+            }
+            // the JPEG rendition of a HEIC (make#AttachmentRendition), always under the chat root, and a video's poster and
+            // a variant a browser plays (make#AttachmentMedia), also under it
+            for (const derived of [file.renditionLocation, file.posterLocation, file.variantLocation]) {
+                const at = derived ? String(derived) : ''
+                if (!at.startsWith(chatRoot)) continue
+                const ref = ec.resource.getLocationReference(at)
+                if (ref && ref.exists) ref.delete()
+            }
             if (location.startsWith(chatRoot)) {
                 ec.resource.getLocationReference(location).delete()
             } else if (location.startsWith(uploadRoot) && !ec.entity.find('moqui.chat.ChatAttachment').condition('location', location)
@@ -3909,7 +4434,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const row = last.length ? last[0] : null
                 room.setFields({lastMessageSeq: row ? row.eventSeq : null, lastMessageUserId: row ? row.senderUserId : null,
                     lastMessageActorId: row ? row.senderActorId ?? null : null,
-                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row ? (snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
+                    // a chat command's answer (privateText) shows a fixed text, never what it read
+                    lastMessageDate: row ? row.sentDate : null, lastMessageSnippet: row ? (parse(row.contentJson).privateText === true
+                        ? ec.l10n.localize('Command answer') : snippetOf(row.bodyText, parse(row.contentJson).attachments) || null) : null}, true, null, null)
                 room.update()
             }
             for (const row of ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('leftDate', null)
@@ -4025,6 +4552,14 @@ along with this software (see the LICENSE.md file). If not, see
                     fileName: sealed ? null : row.fileName ?? null, contentType: sealed ? null : row.contentType ?? null, encrypted: sealed, fileSize: row.fileSize != null ? Number(row.fileSize) : null,
                     senderUserId: event.senderUserId ?? null, senderName: event.senderUserId ? names[event.senderUserId] || event.senderUserId : null,
                     sentDate: toMillis(event.sentDate), threadRootEventSeq: event.threadRootEventSeq != null ? Number(event.threadRootEventSeq) : null}
+                if (!sealed && row.renditionLocation) file.rendition = true
+                // a sound's or video's media (make#AttachmentMedia, plans/archive/Media.md §2.5)
+                if (!sealed) {
+                    if (row.durationMs != null) file.durationMs = Number(row.durationMs)
+                    if (row.peaks) file.peaks = row.peaks
+                    if (row.posterLocation) file.poster = true
+                    if (row.variantLocation) file.variant = true
+                }
                 if (sealed) {
                     const summary = summaries[String(row.eventSeq)] || {}
                     Object.assign(file, {encryptedContent: summary.encrypted ?? null, encryptedEventSeq: summary.encryptedEventSeq ?? null,
@@ -4353,7 +4888,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             An encrypted room (C7): no snippet and no reaction key; encrypted true, and the message's ciphertext
             (encryptedContent, encryptedEventSeq, encryptedSentDate) and a reaction's (reactionEncrypted, reactionSentDate)
-            for the browser to decrypt.</description>
+            for the browser to decrypt. For an agent's read, a room find#AgentHiddenRooms hides gives no snippet or reaction key.</description>
         <in-parameters>
             <parameter name="kinds" type="List"/>
             <parameter name="limit" type="Integer" default="40"/>
@@ -4462,9 +4997,13 @@ along with this software (see the LICENSE.md file). If not, see
             const externalIds = Array.from(new Set(kept.filter((row) => !row.actorUserId && row.chatActorId).map((row) => row.chatActorId)))
             const actors = externalIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalIds).call()?.actorMap || {} : {}
+            // an agent's read: the rooms its reads leave out (find#AgentHiddenRooms) give no message text or reaction
+            const agentHidden = new Set(ec.user.agentId ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                    .parameter('chatRoomIdList', Object.keys(byRoom)).call()?.hiddenRoomIdList || [] : [])
             for (const row of kept) {
                 const room = readable[row.chatRoomId]
                 const sealed = !!room.encrypted
+                const withheld = sealed || agentHidden.has(row.chatRoomId)
                 const messageSeq = Number(row.messageEventSeq ?? row.eventSeq)
                 const summary = summaries[row.chatRoomId][String(messageSeq)] || {}
                 const reaction = row.activityKindEnumId === 'CuaReaction' ? reactions[row.chatRoomId + ' ' + Number(row.eventSeq)] || null : null
@@ -4472,7 +5011,7 @@ along with this software (see the LICENSE.md file). If not, see
                     roomTypeEnumId: room.roomTypeEnumId ?? null, eventSeq: Number(row.eventSeq), messageEventSeq: messageSeq,
                     threadRootEventSeq: summary.threadRootEventSeq ?? null, actorUserId: row.actorUserId ?? null,
                     actorName: row.actorUserId ? names[row.actorUserId] || row.actorUserId : (actors[row.chatActorId]?.name ?? null),
-                    snippet: sealed ? null : summary.snippet ?? null, reactionKey: reaction && !sealed ? reaction.content.key ?? null : null,
+                    snippet: withheld ? null : summary.snippet ?? null, reactionKey: reaction && !withheld ? reaction.content.key ?? null : null,
                     date: toMillis(row.activityDate), encrypted: sealed,
                     encryptedContent: sealed ? summary.encrypted ?? null : null, encryptedEventSeq: sealed ? summary.encryptedEventSeq ?? null : null,
                     encryptedSentDate: sealed ? summary.encryptedSentDate ?? null : null,
@@ -4996,6 +5535,22 @@ along with this software (see the LICENSE.md file). If not, see
                     myRooms = myRooms.filter((id) => !recordIds.has(id))
                 }
             }
+            // an agent's search (MCP, A2A, a chat or job run): only the rooms the user is in, less the encrypted ones and
+            // those with members from outside the organization (find#AgentHiddenRooms)
+            if (ec.user.agentId) {
+                includePublic = false
+                const hidden = myRooms.length ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
+                        .parameter('chatRoomIdList', myRooms).call() : null
+                const hiddenIds = new Set(hidden?.hiddenRoomIdList || [])
+                if (hiddenIds.size && chatRoomId) {
+                    reasonCode = 'agentHiddenRoom'
+                    ec.message.addError(hidden?.reasonByRoom?.[chatRoomId] === 'outsideTurn'
+                            ? ec.l10n.localize('A remote member reads only the rooms of its open turns, and has none in this room')
+                            : ec.l10n.localize('An agent does not read a room with members from outside the organization'))
+                    return
+                }
+                myRooms = myRooms.filter((id) => !hiddenIds.has(id))
+            }
             // the encrypted rooms (C7) are left out: the server has no text of them
             if (myRooms.length) {
                 const sealed = new Set(Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', myRooms).condition('encrypted', 'Y')
@@ -5075,7 +5630,7 @@ along with this software (see the LICENSE.md file). If not, see
             calling the service its agentRef names with chatRoomId, eventSeq, agentUserId, senderUserId, senderActorId,
             senderName, body, bodyText and threadRootEventSeq (the message is in the parameters, so the agent need not read
             it; an external actor's message, which only a room whose agentsReadExternal is Y hands on, has no senderUserId). send#Message runs it
-            asynchronously for each agent member of the room but the sender. Without an agentRef nothing is done (logged).
+            asynchronously for each agent member of the room but the sender, once its transaction commits. Without an agentRef nothing is done (logged), and nor with one chat@agent-entry-services does not name (reasonCode notEntryService).
             The agent replies with send#Message and senderUserId (authorization disabled). Failure tolerant: an error is
             logged.</description>
         <in-parameters>
@@ -5090,7 +5645,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="bodyText" allow-html="any"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
         </in-parameters>
+        <out-parameters><parameter name="reasonCode"><description>notEntryService: the member's agentRef is no service
+            chat@agent-entry-services names, so nothing ran</description></parameter></out-parameters>
         <actions><script><![CDATA[
+            reasonCode = null
             if (ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).condition('encrypted', 'Y').disableAuthz().count()) {
                 ec.logger.warn(`Chat message ${chatRoomId}::${eventSeq} of an encrypted room not handed to agent ${agentUserId}`); return }
             if (!agentRef) {
@@ -5098,6 +5656,13 @@ along with this software (see the LICENSE.md file). If not, see
                 agentRef = row ? row.agentRef : null
             }
             if (!agentRef) { ec.logger.info(`Chat agent ${agentUserId} of room ${chatRoomId} has no agentRef; no agent runs in the framework`); return }
+            // the service a member row names runs only when the conf names it too: a row written another way (a script,
+            // a command over a mesh) never picks the service a message runs (plans/archive/Chat-Mesh.md §4.6)
+            const AGENT_REFS = String(ec.factory.getConfValue('chat@agent-entry-services') || 'org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn')
+                    .split(',').map((name) => name.trim()).filter((name) => name)
+            if (!AGENT_REFS.includes(String(agentRef))) {
+                reasonCode = 'notEntryService'
+                ec.logger.error(`Chat agent ${agentUserId} of room ${chatRoomId} names ${agentRef}, which chat@agent-entry-services does not: not run`); return }
             ec.message.pushErrors()
             try {
                 const parameters = {chatRoomId: chatRoomId, eventSeq: eventSeq, agentUserId: agentUserId,

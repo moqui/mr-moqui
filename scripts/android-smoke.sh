@@ -73,6 +73,9 @@ JNI_NAMES=(
     org/moqui/mobile/PackageDownloadWorker#start org/moqui/mobile/PackageDownloadWorker#cancel
     org/moqui/mobile/PackageDownloadWorker#cancelAccount org/moqui/mobile/Native#packageDownload
     org/moqui/mobile/Native#packagePause org/moqui/mobile/Native#packageGiveUp
+    org/moqui/mobile/MeshRadio#open org/moqui/mobile/MeshRadio#write org/moqui/mobile/MeshRadio#close
+    org/moqui/mobile/MeshRadio#devices org/moqui/mobile/MeshRadio#prepare org/moqui/mobile/MeshRadio#keepInBackground
+    org/moqui/mobile/Native#meshData org/moqui/mobile/Native#meshClosed org/moqui/mobile/Native#meshForeground
     org/moqui/mobile/Ipc#attach org/moqui/mobile/RustWebView#loadUrlMainThread org/moqui/mobile/RustWebView#evalScript
     org/moqui/mobile/WryActivity#getAppClass org/moqui/mobile/WryActivity#getVersion
     org/moqui/mobile/WryActivity#setWebView org/rustls/platformverifier/CertificateVerifier#verifyCertificateChain

@@ -3,11 +3,16 @@
 
 # ========== git ==========
 
-# The root repo, runtime/ when it is its own repo, then component repos (components/base, component and components/dev),
-# one per line.
+# The root repo, the helper repos (helpers/*, the GPL helper ./moq build clones), runtime/ when it is its own repo, then
+# component repos (components/base, addon, dev and test), one per line.
 git_repos() {
     local dir
     [ -e "$ROOT/.git" ] && printf '%s\n' "$ROOT"
+    for dir in "$ROOT"/helpers/*; do
+        if [ -d "$dir" ] && [ -e "$dir/.git" ]; then
+            printf '%s\n' "$dir"
+        fi
+    done
     if [ -e "$RUNTIME_DIR/.git" ] && [ "$RUNTIME_DIR" != "$ROOT" ]; then
         printf '%s\n' "$RUNTIME_DIR"
     fi
@@ -146,8 +151,9 @@ task_git_pull() {
 
 help_git() {
     cat <<'EOF'
-Runs git with these arguments in the root repo, runtime/ when it is its own repo, and each
-repo in runtime/components/base and runtime/components/addon, under a header for each. It keeps going
+Runs git with these arguments in the root repo, each repo in helpers/ (the GPL helper that
+./moq build clones), runtime/ when it is its own repo, and each repo in runtime/components/base,
+addon, dev and test, under a header for each. It keeps going
 when one fails, and exits non-zero if any failed. The Gradle git tasks become:
   ./moq git checkout mr-moqui             gitCheckoutAll -Pbranch=mr-moqui
   ./moq git checkout -b new-branch        gitCheckoutAll -Pbranch=new-branch -Pcreate=true

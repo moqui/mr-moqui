@@ -123,9 +123,9 @@ along with this software (see the LICENSE.md file). If not, see
         <entity-find-count entity-name="moqui.security.ArtifactTarpitLock" count-field="allTarpitLocksCount">
             <econdition field-name="userId"/></entity-find-count>
 
-        <!-- only show SMS dialog if org.moqui.SmsServices.send#SmsMessage service is NOT from moqui-framework (on classpath) -->
-        <set field="sendSmsLoc" from="ec.service.getServiceDefinition('org.moqui.SmsServices.send#SmsMessage')?.serviceNode?.fileLocation"/>
-        <set field="isSmsActive" from="sendSmsLoc &amp;&amp; !sendSmsLoc.includes('classpath')"/>
+        <!-- a factor by text is offered only when the system has a number to text from -->
+        <service-call name="org.moqui.SmsServices.check#SystemSender" out-map="smsSender"/>
+        <set field="isSmsActive" from="!!smsSender?.available"/>
         <!-- the clock is read here, so a server-static template reads it from the screen package -->
         <set field="nowStamp" from="ec.user.nowTimestamp"/>
         <set field="yearOutStamp" from="ec.user.nowTimestamp + 365"/>
@@ -188,7 +188,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </row-actions>
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="topic"><default-field><hidden/></default-field></field>
-                        <field name="description"><default-field title="Topic"><display/></default-field></field>
+                        <field name="description"><default-field title="Topic">
+                            <display text="${description || topic}${isPrivate == 'Y' ? ' (private: All only for a user in its audience)' : ''}"/></default-field></field>
                         <field name="receiveNotifications" from="notTopicUser?.receiveNotifications || receiveNotifications || 'N'"><default-field title="Receive">
                             <radio><option key="Y"/><option key="N"/></radio>
                         </default-field></field>

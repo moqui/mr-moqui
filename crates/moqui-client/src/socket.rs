@@ -33,6 +33,8 @@ use moqui_lib::error::Error;
 use moqui_lib::reconnect::Backoff;
 use moqui_lib::sync::lock;
 
+use crate::lan::{Routes, Target, Tried};
+
 /// The paths a page may open a socket to.
 pub const PATHS: [&str; 4] = ["/notws", "/callws", "/termws", "/agentws"];
 
@@ -120,12 +122,30 @@ impl Drop for Socket {
 ///
 /// Returns an error for a path that is not one of [`PATHS`], or when the thread cannot be started.
 pub fn open(base: &str, key: &str, path: &str, sink: Sink) -> Result<Socket, Error> {
+    open_routed(base, key, path, sink, None)
+}
+
+/// [`open`] on the paths of `routes`: the server's name, or a local address with its key pinned when the name cannot be
+/// reached ([`crate::lan`]).
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn open_routed(
+    base: &str,
+    key: &str,
+    path: &str,
+    sink: Sink,
+    routes: Option<Arc<Routes>>,
+) -> Result<Socket, Error> {
     let url = socket_url(base, path)?;
     let outbox = Arc::new(Mutex::new(VecDeque::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let terminal = is_terminal(path);
     let link = Link {
         url,
+        base: base.to_string(),
+        routes,
         key: key.to_string(),
         outbox: Arc::clone(&outbox),
         stop: Arc::clone(&stop),
@@ -181,6 +201,9 @@ enum End {
 /// The thread's side of a socket.
 struct Link {
     url: String,
+    /// The account's server, whose paths `routes` keeps.
+    base: String,
+    routes: Option<Arc<Routes>>,
     key: String,
     outbox: Arc<Mutex<VecDeque<Frame>>>,
     stop: Arc<AtomicBool>,
@@ -239,32 +262,13 @@ impl Link {
             .to_string();
         let https = uri.scheme_str() == Some("wss");
         let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
-        let tcp = connect(&host, port)?;
-        tcp.set_read_timeout(Some(STALL)).map_err(|err| err.to_string())?;
-        tcp.set_write_timeout(Some(STALL)).map_err(|err| err.to_string())?;
-        let stream: Box<dyn Duplex + Send> = if https {
-            // the OS trust store, as reqwest checks the requests with: a private CA that signs in also opens the socket
-            use rustls_platform_verifier::BuilderVerifierExt;
-            let config =
-                rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                    .with_safe_default_protocol_versions()
-                    .map_err(|err| err.to_string())?
-                    .with_platform_verifier()
-                    .map_err(|err| err.to_string())?
-                    .with_no_client_auth();
-            #[cfg(debug_assertions)]
-            let config = moqui_lib::dev_ca::platform_config()
-                .map_err(|e| e.to_string())?
-                .unwrap_or(config);
-            let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|err| err.to_string())?;
-            let connection = rustls::ClientConnection::new(Arc::new(config), name).map_err(|err| err.to_string())?;
-            Box::new(rustls::StreamOwned::new(
-                connection,
-                tcp.try_clone().map_err(|err| err.to_string())?,
-            ))
-        } else {
-            Box::new(tcp.try_clone().map_err(|err| err.to_string())?)
+        let reached = match &self.routes {
+            Some(routes) => routes.route(&self.base, |target| secure(target, &host, port, https)),
+            None => secure(&Target::Internet, &host, port, https),
         };
+        let (tcp, stream) = reached.map_err(|tried| match tried {
+            Tried::Unreachable(text) | Tried::Answered(text) => text,
+        })?;
         let request = tungstenite::ClientRequestBuilder::new(uri).with_header("login_key", self.key.clone());
         let mut socket = match tungstenite::client(request, stream) {
             Ok((socket, _)) => socket,
@@ -333,6 +337,73 @@ impl Link {
             }
         }
     }
+}
+
+/// The connection under a socket to `target`, its TLS handshake done: to `host` (its addresses in turn, plain when
+/// not `https`) with the OS trust store, or to a local address with its key pinned and the ALPN `moqui-lan/1`. A
+/// failure to connect or of the handshake (another key among them) is [`Tried::Unreachable`], so the next path is
+/// tried.
+fn secure(
+    target: &Target,
+    host: &str,
+    port: u16,
+    https: bool,
+) -> Result<(std::net::TcpStream, Box<dyn Duplex + Send>), Tried<String>> {
+    let unreachable = |err: String| Tried::Unreachable(err);
+    let (tcp, config, name) = match target {
+        Target::Internet => {
+            let tcp = connect(host, port).map_err(unreachable)?;
+            if !https {
+                stalls(&tcp).map_err(unreachable)?;
+                let plain = tcp.try_clone().map_err(|err| Tried::Unreachable(err.to_string()))?;
+                return Ok((tcp, Box::new(plain)));
+            }
+            // the OS trust store, as reqwest checks the requests with: a private CA that signs in also opens the socket
+            use rustls_platform_verifier::BuilderVerifierExt;
+            let config =
+                rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+                    .with_safe_default_protocol_versions()
+                    .map_err(|err| Tried::Answered(err.to_string()))?
+                    .with_platform_verifier()
+                    .map_err(|err| Tried::Answered(err.to_string()))?
+                    .with_no_client_auth();
+            #[cfg(debug_assertions)]
+            let config = moqui_lib::dev_ca::platform_config()
+                .map_err(|e| Tried::Answered(e.to_string()))?
+                .unwrap_or(config);
+            let name = rustls::pki_types::ServerName::try_from(host.to_string())
+                .map_err(|err| Tried::Answered(err.to_string()))?;
+            (tcp, config, name)
+        }
+        Target::Lan { address, pins } => {
+            let tcp = std::net::TcpStream::connect_timeout(address, crate::lan::LAN_CONNECT)
+                .map_err(|err| Tried::Unreachable(format!("{address}: {err}")))?;
+            let config = moqui_lib::lan::client_config(pins).map_err(|err| Tried::Answered(err.to_string()))?;
+            (
+                tcp,
+                config,
+                rustls::pki_types::ServerName::IpAddress(address.ip().into()),
+            )
+        }
+    };
+    stalls(&tcp).map_err(unreachable)?;
+    let mut connection =
+        rustls::ClientConnection::new(Arc::new(config), name).map_err(|err| Tried::Answered(err.to_string()))?;
+    // the handshake now, so a certificate refused (another key on a local address) is a path not reached
+    let mut io = tcp.try_clone().map_err(|err| Tried::Unreachable(err.to_string()))?;
+    while connection.is_handshaking() {
+        connection
+            .complete_io(&mut io)
+            .map_err(|err| Tried::Unreachable(format!("TLS: {err}")))?;
+    }
+    let stream = rustls::StreamOwned::new(connection, io);
+    Ok((tcp, Box::new(stream)))
+}
+
+/// The handshake's and a write's limit on `tcp` ([`STALL`]).
+fn stalls(tcp: &std::net::TcpStream) -> Result<(), String> {
+    tcp.set_read_timeout(Some(STALL)).map_err(|err| err.to_string())?;
+    tcp.set_write_timeout(Some(STALL)).map_err(|err| err.to_string())
 }
 
 /// A TCP connection to `host`, trying each of its addresses for [`crate::http::CONNECT_SECONDS`].

@@ -42,7 +42,7 @@
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
-use moqui_vault::hpke::{PublicKey, SecretKey};
+use moqui_vault::hpke::{PublicKey, SecretKey, PUBLIC_LEN};
 use moqui_vault::managed::{self, ProofLink};
 use moqui_vault::rng::OsRng;
 use moqui_vault::sign::{SigningKey, VerifyingKey};
@@ -148,7 +148,7 @@ fn transit_key(instance_id: &str) -> Result<SecretKey, LibError> {
 
 /// The public half of `instance_id`'s transit key, which its root key is wrapped to: made when no row holds it, for an
 /// instance whose environment's method is the manager's transit only.
-pub fn transit_public(facade: &EntityFacade, instance_id: &str) -> Result<[u8; 32], LibError> {
+pub fn transit_public(facade: &EntityFacade, instance_id: &str) -> Result<[u8; PUBLIC_LEN], LibError> {
     let row = instance(facade, instance_id)?;
     if environment_method(facade, &row)? != "transit" {
         return Err(fail(format!(

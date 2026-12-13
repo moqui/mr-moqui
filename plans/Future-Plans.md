@@ -13,16 +13,23 @@ is left, by stream; the designs are in the archived plan and the interface guide
   (Telegram's long poll) needs its adapter to run on one node only, by a leader election; today an adapter starts on
   every node that runs the worker.
 - **C3b**, XMPP federation (server to server with TLS and SASL EXTERNAL, dialback), with its edge node split
-  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need. Now planned in
-  [JMP-Chat](JMP-Chat.md) (J2 and J4), with a JMP number's texts on it.
+  ([Edge-Node](archive/Edge-Node.md) E9). It is what XMPP push and a XEP-0479 level need. Built
+  2026-12-02 by [JMP-Chat](archive/JMP-Chat.md) (J2 and J4), with a JMP number's texts on it. Left from it: an
+  admin screen for blocked domains; receipts sent for remote messages; MAM `with` a remote JID; a remote iq to a user's
+  app; in rooms open to other servers, occupants' presence between local and remote, history and MAM for remote
+  occupants, their iqs and private messages, and occupants of a server that went away; behind an edge node, an iq's
+  answer through the queue (`XmppLink::request`), Jingle calls (the edge node's SIP engine taking them for paired
+  numbers) and a pairing's own rooms domain; stream management resumption (XEP-0198). The JMP work after it is in
+  [JMP-Chat2](JMP-Chat2.md).
 - **C6a, C6b, C6c**: the Matrix client API (Element on C7's key endpoints), federation and the appservice API.
 - **C2** (an appservice on an external homeserver) and **C5** (Slack, Teams, Discord), when needed.
 
 **Left out of the built steps:**
-- **Speech.** `speech-local` (Whisper on candle) is a stub; captions and voicemail use the `moqui-llm` endpoint. Nothing
-  transcribes a call recording yet (voicemail's transcription is the model). No text to speech: phone prompts, the IVR
-  and queue places are tones or the admin's recordings.
-- **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export; the quota can pass
+- **Speech.** Built since on the engine ([Machine-Learning](archive/Machine-Learning.md), archived): speech to text
+  and text to speech on the server, the desktop and Android, prompts from text, call transcripts from captions, a
+  recording or a file, and Assist in calls; what is left of it is in [Machine learning](#machine-learning).
+- **Recording** ([Call-Recording](../docs/interfaces/Call-Recording.md)): no composited video export (planned in
+  [Media §2.4](archive/Media.md#24-call-recordings)); the quota can pass
   by what the drive gained since the last stored segment (an exact reservation would count the open recording in
   uploads).
 - **Captions**: the terminal call shows whether they are on, not the lines (the server keeps none unless
@@ -51,26 +58,56 @@ is left, by stream; the designs are in the archived plan and the interface guide
   messages; reactions in the archive; offline delivery outside MAM; XEP-0184 receipts; stanzas between XMPP sessions on
   different nodes; revoking an XMPP user's TURN credential.
 
-**Mesh**: chat over a radio mesh with no IP network (MeshCore first, then Meshtastic and Reticulum), commands over
-chat and LAN-only operation, is [Chat-Mesh](Chat-Mesh.md). It relays between a room's networks and leaves C3b and C6
-to the plans above.
+**Mesh** (from [Chat-Mesh](archive/Chat-Mesh.md), archived 2026-12-03 with CM0 to CM11 and CM13 to CM16 built
+without radios and the CM12 spike run; the checks on radios are in
+[Testing-Needed](Testing-Needed.md#chat-mesh-on-radios); guides [Chat-Mesh](../docs/interfaces/Chat-Mesh.md),
+[Chat-Commands](../docs/tools/Chat-Commands.md), [Mesh-Helper](../docs/interfaces/Mesh-Helper.md)). It relays between
+a room's networks and leaves C3b and C6 to the plans above. Not built:
+- **A redaction as a line** on a mapping that asks for it ([§4.3](archive/Chat-Mesh.md#43-the-servers-adapter));
+  today a redaction to a mesh bridge fails as unsupported.
+- **The LAN path, further** ([§4.8](archive/Chat-Mesh.md#48-lan-only-operation)): DNS-SD answered by a desktop node,
+  which needs the node to serve HTTPS on the LAN (it is loopback only); sign-in, the key's renewal and the vault's
+  calls over a local address (they go over the configured address only).
+- **The apps' radios** ([§4.7](archive/Chat-Mesh.md#47-the-apps-own-radio)): a radio's own settings (region, name)
+  from the app, several radios for an account, classic Bluetooth serial on Android, and on the desktop the stock app's
+  lines typed beside the app's own.
+- **A radio running Meshtastic** ([§4.9](archive/Chat-Mesh.md#49-meshtastic)): key custody, the radio's own position
+  and clock from the server, and datagrams.
+- **Reticulum and LXMF** ([§4.10](archive/Chat-Mesh.md#410-reticulum-and-lxmf)): not pursued over the LXMF-rs
+  licence dispute; taken up again only with a Reticulum stack whose provenance is clear, or the dispute resolved. The
+  spike (CM12a) is kept on the local branch `lxmf-spike-shelved`.
+- **A link between two nodes over other carriers** ([§4.14](archive/Chat-Mesh.md#414-two-servers)): sealed, signed
+  items addressed to a node's key, over the gRPC link when IP is up and a mesh's datagrams or direct messages when it is
+  not, on the edge link's queue (with the sealing of queued items and QUIC in [Edge node](#edge-node)).
+- **Left out of the first version** ([§7](archive/Chat-Mesh.md#7-left-out)): a native mesh node on Linux (a LoRa
+  board on a Raspberry Pi's SPI) and the server as a repeater or room server; Bluetooth on the server and the desktop
+  app; a room mapped to a MeshCore room server and its history; files in pieces, voice and other bulk airtime; remote
+  administration of repeaters.
 
 **Messaging** (from [Comms-Messaging](archive/Comms-Messaging.md), archived 2026-11-29 with its phases 0 to 22 built).
-The next batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the
-iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a phone and with live providers are in
-[Testing-Needed](Testing-Needed.md#comms-on-a-phone). After them:
+The second batch, the phases' follow-ups, the SIM texts, the default phone app, the Android contacts sync and the
+iMessage adapter, is built: [Comms-Messaging2](archive/Comms-Messaging2.md), archived 2026-12-04, with what it left
+below; the checks on a phone and with live providers are in [Testing-Needed](Testing-Needed.md#comms-on-a-phone).
+After them:
 - **Signal adapter** ([its §13.3](archive/Comms-Messaging.md#133-per-network)): a linked device, as Signal Desktop
   is, through `signal-cli` (GPL-3, Java) in daemon mode over JSON-RPC; an adapter `signal.rs` with a bridge type
   `CbtSignal`, each Signal chat and group a room of the bridge's owner, behind a cargo feature and marked experimental;
   a call shows "open Signal". The server decrypts and stores bridged messages, and the room says so ("Your server can
   read them"); Signal can change its protocol or unlink a device idle for a few weeks. Left out of Comms-Messaging2 on
-  2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](Comms-Messaging2.md#7-decisions)):
+  2026-11-30 for those reasons. Decided for when it is built ([Comms-Messaging2 §7](archive/Comms-Messaging2.md#7-decisions)):
   MR Moqui does not bundle `signal-cli`, the operator installs and runs it as a service at an address the bridge names,
-  and a System screen shows its health.
+  and a System screen shows its health. It waits for community interest ([Media](archive/Media.md) D4, 2026-12-05).
 - **History imports** ([its §15](archive/Comms-Messaging.md#15-moving-history-in)): GroupMe's whole history (phase 14
   catches a room up from its last message only), the old XMPP account's archive (MAM) or an export, and an export of a
   user's own history again. Each idempotent on an outside id. The SIM and iMessage backfills come with their pieces in
-  Comms-Messaging2, Signal's with its adapter.
+  Comms-Messaging2, built; Signal's with its adapter.
+- **A held message sent in the background** ([Comms-Messaging2](archive/Comms-Messaging2.md) §1 row 6, moved here
+  2026-12-02): a message scheduled in an encrypted room from the phone is sealed in the WebView's storage
+  (`WebrootChat.js` `heldKey`, held by that device, `heldByDeviceId`) and goes only when the app next opens, marked sent late (`ChatSchedule.js`, `deviceAway` after
+  `chat@held-overdue-days`). To send it on time: a data-only wake push to that device at `sendDate`; the push service
+  enqueues a WorkManager job that starts a hidden WebView on the account, which unseals the draft with the device's
+  keys, calls `sendHeld` and closes; any failure falls back to the send at next open. Needs a server job per held
+  message, the wake push kind, and a headless WebView entry point that loads only the chat store and crypto.
 - **Encrypted polls and events together**: answers as encrypted messages, counted on the devices; until then an
   encrypted room has neither (decided 2026-11-18). Needs its design.
 - **GIF search**, once a provider is chosen (stickers are local only, decided 2026-11-17).
@@ -78,11 +115,15 @@ iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a ph
   for Web bridge, `mautrix-gmessages` behind the Matrix appservice API (C6c above) or a separate AGPL sidecar on
   `libgm`, with `gmessages.rs` behind a cargo feature, its pairing screen and health. It needs a phone that keeps the
   number on its SIM with Google Messages (§13.4 choice B or C), the ToS and AGPL risks accepted, and plaintext stored on
-  the server ([§19.4](archive/Comms-Messaging.md#194-open-rcs) Q5 to Q7). Watch items (RCS phase 4): the EU DMA Article
-  6(7) eligibility terms (draft due 2027-02-01), Android 18's Messages APIs, GrapheneOS's RCS client, providers' RBM
+  the server ([§19.4](archive/Comms-Messaging.md#194-open-rcs) Q5 to Q7). The SIM and this bridge must never serve one
+  number: its `store#Bridge` branch is to refuse a number on a `CbtSim` bridge's `lines`, and `store#SimBridge` the
+  other way ([Comms-Messaging2 §2](archive/Comms-Messaging2.md#2-the-phones-sim-texts-sim-sms)). Watch items (RCS
+  phase 4): the EU DMA Article 6(7) eligibility terms (draft due 2027-02-01), Android 18's Messages APIs, GrapheneOS's RCS client, providers' RBM
   typing events and onboarding countries.
 - **Business RCS beyond phases 10 and 13**: Telnyx RCS and its capability lookup (optional); the person's typing in;
-  carousels and provider content from the composer; calendar, location and share-location suggestions (Sinch);
+  carousels and provider content from the composer; pictures and carousels in a direct `rich` send
+  (`send#BridgeDirect`, `send#SmsMessage`, which have no picture today: the media endpoint serves only a delivery's
+  files) and links, calls and a picture in the terminal's Card or buttons form ([RCS](../docs/interfaces/RCS.md)); calendar, location and share-location suggestions (Sinch);
   linking a reply to the card it answers. Taking it live is the operator's decision on §19.4 Q1 to Q4: a brand agent's
   name rather than the user's number, the vetting and launch fees, the use case, the countries.
 - **Contacts beyond the sync** ([§14.8](archive/Comms-Messaging.md#148-android-contacts-app)): a Contacts screen in the
@@ -113,6 +154,22 @@ iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a ph
     GroupMe's location attachment out (phase 20); Check In is in [Maps](#maps).
   - One-time codes and photos: Copy on the desktop and the web, codes in mail, autofill, video compression, a
     remembered Original (phase 21).
+- **Left by Comms-Messaging2** ([archived 2026-12-04](archive/Comms-Messaging2.md)):
+  - A local user's photo on a chat push and a ring: the push carries `senderUserId` only, since the framework keeps no
+    user image (mr-boss does: `upload#MyPhoto`, the `userPhoto` transition). It needs a field naming the photo (or a
+    hook an app such as mr-boss answers) and a signed-in fetch on the phone, where `Avatars.download` and
+    `ChatRules.avatarUrl` take only public https links. Medium.
+  - A contact's department on the phone: Mantle has no field for it (a person's company and title are a PrtContact
+    relationship's organization and name), so a department typed on the phone is not kept ([Sync](../docs/interfaces/Sync.md)).
+  - The default phone app's self-managed calls moved to Core-Telecom's `CallsManager` (API 34 on), in place of the
+    `PhoneAccount.CAPABILITY_SELF_MANAGED` that API 37 deprecates: `CallManager`, `CallConnectionService` and the hold
+    rewritten, nothing a user sees (decided 2026-12-02 as its own phase, §3).
+  - The carrier's visual voicemail in the default phone app (left out of §3; the keypad's long 1 calls the SIM's
+    voicemail number).
+  - iMessage: BlueBubbles' socket.io API for a server the Mac cannot reach (decided not built, §5: there the catch-up
+    alone serves); the person's typing in and the Mac's own read state; a lost update (an edit, unsend or receipt) of
+    a message older than a day, which the hourly 24-hour recheck does not find ([iMessage](../docs/interfaces/iMessage.md)).
+    The adapter goes into the Enterprise build once the live check with a Mac passes (Maximal only until then).
 
 **Whiteboards and screen share** (from [Comms-Whiteboard](archive/Comms-Whiteboard.md), archived 2026-11-25; its §9):
 - **Process editing on a board** (its §7): a bound board over a structured model (a HEMP story, a BOSS flow map, a
@@ -132,12 +189,29 @@ iMessage adapter, is [Comms-Messaging2](Comms-Messaging2.md); the checks on a ph
 
 ## Edge node
 
-[Edge-Node2](Edge-Node2.md)'s phases E13 to E19 are for the first release
-([Remaining-Work](Remaining-Work.md#edge-node-and-deployment-topologies)). After it: E11, filtering in moqui (content
-and reputation scoring for mail, internal mail, public forms and outside chat, in place of the external Rspamd), and
-the plan's [Later row](Edge-Node2.md#5-phases): a PASS read cache on the edge node, monitoring over the link, sealing
-queued items, media cascading between a local node and the edge node, the voicemail fallback following rules and
-schedules, QUIC and DANE.
+From [Edge-Node2](archive/Edge-Node2.md), archived 2026-12-04 with E13 to E19 built (domains, pools, failover to a
+standby, edge clusters, the front node, ACME certificates and the example confs); its deployed checks are in
+[Testing-Needed](Testing-Needed.md#edge-node-and-deployment-topologies). After the first release:
+
+- **E11, filtering in moqui:** content and reputation scoring for mail, internal mail, public forms and outside chat,
+  in place of the external Rspamd.
+- **Certificates:** ACME's HTTP-01 challenge where port 80 is open, and DNS-01 for wildcard names (TLS-ALPN-01 is
+  built).
+- **The front:** response compression, security headers per host and a cache for static files.
+- **The edge node:** a PASS read cache, so public pages read while the local node is away (writes fail closed);
+  monitoring over the link (the edge node's OTLP export to the local node's Monitor, the alerts for a link down, an
+  old queued item and a quota nearly reached, the wizard's Monitoring area, a part per pairing), whose link-down alert
+  is what a standby's automation would watch; each queued item sealed to the local node's public key.
+- **Media:** a local media node cascading to the edge node, regional media nodes, and cascading between the members
+  of an edge cluster (until then a phone rings only for calls whose media is on its member).
+- **Comms:** the voicemail fallback following call-handling rules and schedules; Matrix federation on the edge node
+  ([Comms](#comms)).
+- **The wizard:** turning an area off undoes what an earlier Apply set; the mail-out test sends to an outside
+  address.
+- **Transports:** QUIC for the link; DANE for the MTA's outbound TLS; mutual TLS or request signing and typed
+  messages for PASS over direct gRPC.
+- **Sign-in:** the framework as the SSO provider for a server's own other hosts (PASS's Account does it for PASS
+  sites now).
 
 ## Desktop and mobile apps
 
@@ -160,8 +234,30 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
-- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android track](archive/Mobile-Desktop.md#android-track-md6)).
-  Reopen it only if the phone's checks find one.
+- **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
+  track](archive/Mobile-Desktop.md#android-track-md6)). Reopen it only if the phone's checks find one.
+- **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
+  - The browser extension (AT9, [§3.14](archive/Autofill-Tools.md#314-the-browser-extension)): a content script and a
+    toolbar popup over native messaging to the desktop app, which keeps the vault session and the rules; without the
+    app it is a product of its own.
+  - Passkey import and export by the FIDO credential exchange format (CXF).
+  - iOS: the Credential Provider and Share extensions, after the iOS app; an in-app browser on Android
+    ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
+  - HTTP authentication in web tabs and a location refusal reaching the page: built against CEF 154, which never
+    calls the runtime for the first and does not answer the second's request in flight; check again with each CEF
+    update ([§9 item 16](archive/Autofill-Tools.md#9-at0-findings)).
+  - Safe Browsing or another blocklist for web tabs, which today have none ([§7.4](archive/Autofill-Tools.md#7-open-points)).
+  - Whether an organization may ask for more use events than D8's, and a user's view of their own use on the device
+    ([§7.6](archive/Autofill-Tools.md#7-open-points)).
+  - The global keys through the desktop portal's GlobalShortcuts where XWayland does not pass keys to X11 grabs
+    (GNOME), if a person's check finds it so ([§7.5](archive/Autofill-Tools.md#7-open-points)).
+  - On Android: filling other apps' sign-ins needs to see them (`QUERY_ALL_PACKAGES` or per-app queries, a Play policy
+    decision); an `origin` item with a port never matches, since Android names a site without its port; files shared
+    to a chat or a task; Digital Asset Links for apps' passkeys
+    ([§9 items 20, 21](archive/Autofill-Tools.md#9-at0-findings)).
+  - Bookmarks, a reading list and "send this tab to my phone" in Commons, record recognition, a tab shared into a
+    call, "Save to Files" for downloads, an operational vault's lease for an admin page, capture for the installed web
+    app ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
 
 ## Services and ports
 
@@ -187,7 +283,7 @@ day partitions, gRPC, business operations, regressions and incidents, recovery) 
   selected block boundaries of generated JS, and of handwritten JS through an AST transform, mapped to the JS or XML
   source and the build and linked to the active trace, gated by script, request and an overhead budget, never
   capturing arguments or locals. True CPU or line sampling needs a QuickJS engine hook. It overlaps
-  [Profiling3](Profiling3.md) M1, the operation profile (`MOQUI_OP_PROFILE`, built), which already times host calls and
+  [Profiling3](archive/Profiling3.md) M1, the operation profile (`MOQUI_OP_PROFILE`, built), which already times host calls and
   the interpreter between them per outermost call; start from that.
 - **Tenant isolation** of monitoring evidence (incidents, regressions, recovery, the AI-assisted search the
   [3 a.m. incident](archive/Monitoring.md#operator-ux-a-3-am-incident) describes), once there is a tenant model. Today
@@ -197,7 +293,7 @@ day partitions, gRPC, business operations, regressions and incidents, recovery) 
 
 ## Stored secrets
 
-From [Sealed-Secrets](Sealed-Secrets.md), built 2026-11-30 but for these, each larger than its phase was sized; the
+From [Sealed-Secrets](archive/Sealed-Secrets.md), built 2026-11-30 and archived 2026-12-03 but for these, each larger than its phase was sized; the
 design of each is in the plan's section named.
 - **Data directory apart from code** (S8b, §3.7): the server writes only under `/var/lib/moqui`; the binary, components
   and conf read-only; the unit's `ReadWritePaths=/var/lib/moqui`, `CapabilityBoundingSet=`, `SystemCallFilter=` and the
@@ -227,6 +323,9 @@ design of each is in the plan's section named.
   life), a dynamic view's rows opened at field read, the keyring's data keys `mlock`ed beside the root key.
 - **The audit HMAC key as a keyring purpose** (S13, §3.10): it is derived from the field key's active version today, so
   a field-key rotation changes the HMAC of a value.
+- **Drop the Moqui Java field formats?** (S1, §3.2): decide after the first release whether to stop reading the
+  `:`, `<iv>:`, hex and DES forms, which are decrypt-only today and moved to `v2` by `rewrap#EncryptedFields`; until a
+  rewrap marks an entity v2 only they are read with no MAC (the `known_gap_des_…` test and V11.3 in the proofs).
 
 ## Vaults and managed instances
 
@@ -239,9 +338,9 @@ After v0.1.0 ([§4.1](archive/Vault-Instances.md#41-the-model), [§4.6](archive/
   ([Dogfood §15](Dogfood.md#15-later), D19).
 - **Major version upgrades** of Postgres, MySQL and OpenSearch, each its kind's own procedure (a minor version is a
   container replacement, built).
-- **Autofill**: a browser extension, and system autofill in the desktop and mobile apps: planned in
-  [Autofill-Tools](Autofill-Tools.md), with web tabs in the desktop app, the Moqui tools around the page, and passkeys;
-  the checks for new releases of the app's Chromium, MR Moqui and installed components in
+- **Autofill**: built by [Autofill-Tools](archive/Autofill-Tools.md) (web tabs in the desktop app, the vault's fills,
+  the Android autofill service and Credential Manager provider, passkeys); what it left is under
+  [Desktop and mobile apps](#desktop-and-mobile-apps), and the checks for new releases of the app's Chromium in
   [Release-Checks](Release-Checks.md).
 - **Attachments in a vault**: files encrypted with their item.
 - **Dynamic credentials** made for one lease and dropped after it, as Vault's database engine makes them.
@@ -266,6 +365,85 @@ Offline packages and shared live location are built ([Maps-Offline](archive/Maps
   rooms, each report sealed to the room's device keys (today it is offered only in unencrypted rooms); XMPP positions
   to and from federated servers (local users only today) ([Location-Sharing §3.5, §3.6](archive/Location-Sharing.md#35-in-chat)).
 
+## Media
+
+From [Media](archive/Media.md), built through M4 on 2026-12-08 (HEIC in the image module, the media helper and its
+jobs, media in Files, chat and phone audio, recording exports), checked on Linux x86-64 and archived on 2026-12-10, when
+the packages began to carry the GPL helper and the source release its source (Media D30). Moved here on 2026-12-09 and
+2026-12-10:
+- **The codec-patent read before a public release.** The helper the packages carry encodes only royalty-free codecs
+  (D22), but decodes H.264, AAC and HEVC, and the main binary decodes HEVC for HEIC. That is a legal read, not a
+  technical one ([Media, open points](archive/Media.md#6-open-points)).
+- **The helper on Linux aarch64**: FFmpeg's build (time, size), the helper's tests with Landlock and `setrlimit`, and
+  the real-helper checks, as [Media §2.2](archive/Media.md#22-the-media-helper-ffmpeg-in-moqui-gpl-helper) has them for
+  macOS arm64 and Linux x86-64.
+- **The helper on Windows** (D28): the static FFmpeg build under MSVC, a job object for the memory limit, and its job in
+  `windows.yml`. Until then a Windows server or desktop answers that media processing is not available.
+- **Hardware video in the helper's build**: VAAPI (libva) and NVENC and NVDEC (nv-codec-headers) on Linux, each used
+  only where `media@hwaccel` allows and the device answers; only VideoToolbox on macOS is built today. Hardware
+  decoding through ffmpeg-next needs unsafe code.
+- **A seccomp filter for the helper on Linux** (D27), beside Landlock; hardware video makes one hard to get right.
+- **The test client's video on the helper**, instead of the installed `ffmpeg` it runs (a developer tool).
+- **The helper in the container images**: `podman/build.sh` builds with `--no-gpl-helper`, so an image carries moqui
+  alone and a radio running Meshtastic or media processing needs the helper installed in a derived image.
+- **Streaming groundwork for mr-home (M10**, [Media §2.6](archive/Media.md#26-groundwork-for-streaming-in-mr-home)), when
+  mr-home's Media starts; mr-home's own plan decides the library and the players. Done when a 4K HEVC file plays in
+  Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present. It needs M2's helper and job
+  runner, built.
+  - **`hls`** in the helper's protocol (moqui-media, [Media-Helper](../docs/interfaces/Media-Helper.md)): fMP4 HLS
+    segments made on demand. Streams the client can play are copied, not transcoded; one it cannot play is transcoded
+    to a profile (bitrate ladder rungs as presets), with hardware encoding where `media@hwaccel` allows. The profiles
+    are VP9 or AV1 by default (Media D22), and H.264 where the helper has it; which players take which is mr-home's
+    plan to settle. Subtitles go out as WebVTT, with the audio track of the viewer's choice.
+  - **The segment cache**, keyed to the source revision and profile, bounded in bytes, and served through
+    ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded by
+    `media@stream-sessions`, already in the conf.
+  - **Music**: FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
+- **A photo's date taken and position from EXIF**, for mr-home's Photos. Nothing reads them today, for any format;
+  only the orientation is read ([Media §2.1](archive/Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
+  for chat, and rich-text uploads, carry no EXIF, and stay so.
+
+## Machine learning
+
+From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-12-09 and archived: the engine
+(`moqui-ml`, `ec.ml`, candle with Burn's backends as build options), the Qwen3 embedder, reranker, ASR and TTS, the
+speech worker, Assist in calls, transcripts, speech on the desktop and Android, small chat models and the gateway's
+chat for them. The Burn engine's own plan, [ML-Burn-Engine](ML-Burn-Engine.md), stays open (Burn's main on the
+branch `burn-update-0-23`, BE10; `ring`; admission's estimate on a GPU). Moved here on 2026-12-09:
+- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
+  Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
+  stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
+  mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
+  either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).
+- **A model split between the GPU and the CPU.** A script can move a tensor (`x.to('cuda')`), but a load's weights
+  are on the session's device; loading a range of layers on another device is the lever for a model larger than the
+  GPU.
+- **The CPU's repacked weights in admission.** candle 0.11 on a CPU with AVX-512 VNNI repacks a Q4_K or Q8_0 linear
+  weight into x86 tiles at its first multiply and keeps them beside the blocks (5.7 GB for 8B Q4_K_M's layers,
+  [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
+  by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
+  keeps only the tiles once made.
+- **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
+  helper, optional candle CUDA and Burn Vulkan ones), each session on its device's engine, the 1.7B speech models as
+  the GPU default, GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
+- **Burn's Vulkan against candle's CUDA on the same card.** On the RTX 5070 Ti, Qwen3-TTS 1.7B speaks at RTF 2.1
+  through Burn's Vulkan against 0.24 on candle's CUDA, and ASR 1.7B runs at 0.1 against 0.024: Burn's per-operation
+  dispatch on decode loops ([ML-Burn-Engine](ML-Burn-Engine.md) §5, BE8; Burn's main, BE10, moved the GPU work but
+  is host-bound). Live speech on AMD and Intel GPUs waits on it; until then their TTS runs on candle's CPU (ML-Helper
+  H7).
+- **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
+  the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
+  control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
+- **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
+- **Diarization**: several people around one microphone (D36); each leg is one speaker today.
+- **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the
+  encrypted room.
+- **Translated captions.**
+- **The iOS app's speech**, when the iOS app is built.
+- **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
+- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
+- **Training and fine-tuning**: `ec.ml` has no autograd.
+
 ## Dev AIDE
 
 From [design-dev-aide](archive/design-dev-aide.md), archived 2026-11-26. P1a to P13, the component template and the finishing work of Nov 25
@@ -284,6 +462,127 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
 - **Smithy and scoped keys**: whether Smithy takes the `git`, `tasks` and `gateway` keys, so Connect keeps no account
   key (`appKey`) for a Smithy server: the user's decision, under PASS's device-key rule (mr-pass `plan/design-smithy.md`
   §5.5; question 18).
+
+## Git hosting and CI
+
+From [Dogfood](Dogfood.md), whose other later items are its [§15](Dogfood.md#15-later). After the first release:
+
+- **A small static runner for an image without `moqui`** (Dogfood DG13, moved here Dec 4, 2026): `moqui ci-run`'s work
+  (`crates/moqui-git/src/ci/runner/`, which uses no `moqui-core`) split into a crate of its own with the path and glob
+  helpers it borrows from moqui-git, built static for Linux (musl) in the `moqui-build` image by `podman/build.sh`, and
+  put in a job's container by the `docker` driver (a copy, or a read-only mount), so a job runs in any image with a
+  shell. Today a job's image needs the `moqui` binary (Pipelines, Not built).
+
+## Agents: A2A, MCP, remote clients and the gateway
+
+From [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md#a2a-server-mcp-server-remote-clients-and-the-gateway), moved Dec 2, 2026; each
+item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md) and
+[Gateway](../docs/ai/Gateway.md). Built there: the A2A tasks screen, CORS for `/a2a`, a gateway client's key shown once,
+the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.
+- **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
+  `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
+- **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
+  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
+  (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
+  [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
+  for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
+  a write approved (needs a design, `mcp/tools.rs`).
+- **Remote clients**: a long remote A2A task as a `RemoteTask` pause resumed by the remote's push, where a delegation
+  now waits within its timeout and then cancels (large: `tools/delegate.rs`, `a2a/client.rs`, a push receiver);
+  per-user OAuth sign-in for remote MCP servers, where an admin now sets each user's token as a row (large:
+  `mcp/client.rs`, `remote.rs`, a sign-in screen); form elicitations, a legacy server's in-stream requests, and remote
+  resources and prompts (medium to large, `mcp/client.rs`, `tools/mcp_client.rs`).
+- **Gateway**: protocol translation, Chat Completions to a Responses or Anthropic Messages model and back (large,
+  `gateway.rs`); cluster-wide requests per minute, now counted per node in memory (needs a design and a shared store,
+  `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
+  `gateway.rs`). The audio routes and chat for built-in models are built
+  ([Machine-Learning §2.6 and M11](archive/Machine-Learning.md#26-speech-on-the-server)).
+- **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
+  server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
+  gateway limits need a shared store, and the first plan chose none.
+
+## Assist presenter
+
+From [Assist-Presenter](archive/Assist-Presenter.md), archived 2026-12-02 with AP0 run and AP1 to AP3 built and
+finished (the panel's settings, the owner node's work in a cluster, the acceptance walk `PresenterFlow`); the checks in
+a live call are in [Testing-Needed](Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway). Guide
+[Assist, Presenter in a call](../docs/ai/Assist.md#presenter-in-a-call). The phases not built, each designed in the
+archived plan:
+- **AP4, a host's takeover** (§2.6, D18): Take over and Hand back, a host's clicks, scrolls and keys on the stream held
+  to the content tab and its read-only session, one driver at a time, the act log's host lines.
+- **AP5, external sites** (§2.8, §2.9, D6, D27, D28): the start's toggle (refused `notYet` today; the proxy's public
+  addresses and `calls/presenter@external-allow` and `@external-block` are built), the submit cards that ask the
+  requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
+  `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](archive/Autofill-Tools.md) §7.4 decides, a bot
+  check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
+  cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
+  Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
+- **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
+  computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
+- **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
+  over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
+- **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.
+- **AP9, the browser in the host's desktop app** (§2.15) and **AP10, control of a desktop or a phone** (§2.16,
+  research: a spike, then a plan of its own).
+- **Left from AP2**: tab audio (a host's toggle, and the presenter's audio kept out of phone legs' mix; `tabAudio`
+  stays off); a session placed on a worker of the call's media node, then any worker with room (D17: today the node
+  that starts it places it on its own workers); "sharp" capture at device pixels up to 3840 at a lower frame rate,
+  which AP0 left to a measurement; a warm pool of started browsers (`@warm-browsers`, 0 by default, for busy servers).
+- **From the security pass** ([Attack-Surface-AI, The presenter](../docs/security/Attack-Surface-AI.md#the-presenter)):
+  `wss://` to the workers with a pinned certificate (SEC-AI-104; a readiness warning covers a remote `ws://` worker in
+  production today); popups of the content tab attached, or closed at once, so none escapes the WebRTC removal and the
+  `Fetch` rules, before AP5 (SEC-AI-106); the call tab's web session held to the call page, its transitions and
+  `/notws` (SEC-AI-108).
+- **Later and not in scope** (§7): an agent with a vault's lease that signs in to an external site, more than one
+  presenter in a call or one in a call nobody started, presenting into another meeting service, the iOS app.
+
+## The qvt web client
+
+- **`WebrootVue.qvt.js` split into modules.** The browser client is one source file of about 13,000 lines (900 KB,
+  `runtime/components/base/webroot/screen/webroot/js/`), loaded by `qapps.xml` and the desktop shell's
+  `crates/moqui-desktop/shell/index.html`, its version (`?v=`) and the service worker's cache keyed to its content. A
+  change anywhere sends the whole file again: in a fetch each changed version travels nearly whole (236 to 289 KB
+  compressed), so a push of four commits that touch it is about 1 MB (2026-12-10, Marble's round 2 browser fixes). Split
+  it by concern (the shell and navigation, forms and fields, lists and their views, dialogs and boxes, the screen context
+  and focus, Assist and calls' parts) into files loaded in order, or built into one served file from those sources,
+  keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
+  (230 KB) by the same lines.
+
+- **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
+  with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
+  element, not across page loads; the `+n` cell stands in the header row only, so the body rows' separators stop short of
+  it.
+- **Versions of a screen's own files**: a file served without a `?v=` (a screen's own `.js` or `.css` beside it, an
+  image) keeps `max-age=86400` and may be a day old after an upgrade, and a file `loadScript` loads later carries the
+  client's version, not its own, so it is revalidated on each load (a 304) rather than kept a year. A content version per
+  file, as the shell's scripts have since the MR Upgrade's round 2, would cover both.
+
+## The terminal client
+
+- **Peek and the palette's walk** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), F5): the terminal has
+  no peek pane, and its palette's provider rows start no record walk (`[`/`]`); its walk starts from a list's row open
+  only. The browser has both.
+- **Row actions in a tree view** (from Marble's MR Upgrade round 3, mr-marble `plan/impl-r3-catalog.md`): the terminal's
+  `view-tree` draws a row's field cells but not its row actions (a dialog button in a row) and no drag move, so Marble's
+  category tree offers Move in its list view (`v`) there. Draw a tree row's actions as a list row's are, on F10 and the
+  row's keys.
+
+## Screens and services for applications
+
+From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/impl-r3-reports.md`):
+
+- **Wiki members and restricted pages.** `WikiServices` has move, restore and search but no service for a space's members
+  or a page's restriction, so Marble's wiki screens offer neither: writing `WikiSpaceUser` and `WikiPageUser` from a
+  screen would bypass the rules BOSS keeps in `ironstone.commons.KnowledgeServices` (a space keeps an administrator,
+  restricting a page adds its restricter). Framework services equivalent to its `store#`/`remove#SpaceMember`,
+  `set#PageRestriction` and `store#`/`remove#PageMember`, each checking `get#WikiPageAccess` `canAdmin`, would serve both
+  apps.
+- **Record panels from a screen's `context` line.** mr-boss adds its Chatter and RecordFiles panels to eleven of Marble's
+  record screens with one `screen-extend` each, anchored on an element of the screen, because a `widgets-extend` anchors
+  only by name or id, the `context` element has neither, and nothing on the server reads a screen's context record (a
+  renamed anchor drops the box silently; mr-boss `MarbleRecordPanels` checks the eleven). A panel element that takes the
+  screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
+  would make it one declaration.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
@@ -362,6 +661,9 @@ Replace `seed`, `seed-initial`, `install`, `demo` with explicit ownership and se
 
 ## Cross-platform usability ([Usability.md](proposals/Usability.md), 15 lines)
 Keep business behavior in `moqui-core`; platform hosts supply processes, storage, networking and lifecycle; desktop (native, webview or browser), embedded/POS, and browser-local WASM (built, see [Wasm](archive/Wasm.md)) with remote or local-only operation. Native-widget rendering would need a backend separate from the HTML/Vue macros. Status: direction only; the desktop and Android apps are built ([Mobile-Desktop](archive/Mobile-Desktop.md), archived), and what comes after them is under [Desktop and mobile apps](#desktop-and-mobile-apps).
+
+## Native 3D client ([Bevy-Game.md](proposals/Bevy-Game.md))
+mr-game, a client app of its own repository on Bevy, separate from the desktop and mobile apps and from mr-three: the app owns the window, signs in through `moqui-client`, and opens real screens at virtual terminals in an embedded browser (CEF windowless on desktop, the platform's WebView on phones), with live readouts, and AR and XR later. A browser version only on demand. Status: second pass, checked against the tree and other projects; G0 is a desktop spike that decides whether it goes on, the browser in the game first.
 
 ## Non-SQL entity datasources (no document yet)
 Java serves a `<datasource object-factory="...">` group from a store that is not SQL: `ElasticDatasourceFactory` (Elastic or OpenSearch, about 1,200 lines in `org.moqui.impl.entity.elastic`) for the `logging` group, and `OrientDatasourceFactory`, which Java's own conf leaves commented out and which is not planned here. Today the `DatasourceFactory` trait and registry ([`crates/moqui-entity/src/entity/datasource.rs`](../crates/moqui-entity/src/entity/datasource.rs)) open only a SQL `EntityGroup` (a driver and a dialect), and a datasource whose factory is not registered is logged and its entities use the `transactional` group. An Elastic store would also need a non-SQL route through find, count, iterator and value writes, built on the existing `search` client. Low priority: in Java only `TestNoSqlEntity` uses `group="logging"` by default (moving `ArtifactHit` there is commented out), and a second SQL database for a group already works through `inline-jdbc`. Status: proposal only.

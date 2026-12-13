@@ -130,6 +130,40 @@ class CallRulesTest {
         assertEquals("+18015550100", CallRules.dialShown("+1 (801) 555-0100<b>"))
     }
 
+    /** MG2: where Telecom tells the app, its answer wins over a number that came through; not registered is off. */
+    @Test
+    fun theCallingAccountIsWhatTelecomSaysWhereTheAppMayRead() {
+        assertEquals("on", CallRules.dialAccountState(true, false, true))
+        assertEquals("disabled", CallRules.dialAccountState(true, false, false))
+        assertEquals("turned off after a number came through", "disabled", CallRules.dialAccountState(true, true, false))
+        assertEquals("off", CallRules.dialAccountState(false, false, true))
+        assertEquals("not readable: not known", "registered", CallRules.dialAccountState(true, false, null))
+    }
+
+    /** MG2: Android 15+ lists the app's own accounts; before 12 any app reads one; 12 to 14 need READ_PHONE_NUMBERS. */
+    @Test
+    fun theCallingAccountIsReadAsEachAndroidVersionLets() {
+        assertEquals("registered", CallRules.dialAccountRead(35, false, false))
+        assertEquals("registered", CallRules.dialAccountRead(37, false, false))
+        assertEquals("account", CallRules.dialAccountRead(26, false, false))
+        assertEquals("account", CallRules.dialAccountRead(30, false, false))
+        assertNull(CallRules.dialAccountRead(31, false, false))
+        assertNull(CallRules.dialAccountRead(34, false, false))
+        assertEquals("account", CallRules.dialAccountRead(33, true, false))
+        assertEquals("the default dialer", "account", CallRules.dialAccountRead(34, false, true))
+    }
+
+    /** MG2: the fix asks for READ_PHONE_NUMBERS only on Android 12 to 14, not granted, while Android still asks. */
+    @Test
+    fun thePhoneNumbersPermissionIsAskedOnlyWhereTelecomNeedsIt() {
+        assertTrue(CallRules.askPhoneNumbers(31, false, false, false))
+        assertTrue("refused once: Android asks again", CallRules.askPhoneNumbers(34, false, true, true))
+        assertFalse("refused for good", CallRules.askPhoneNumbers(34, false, true, false))
+        assertFalse(CallRules.askPhoneNumbers(33, true, false, false))
+        assertFalse("readable without it", CallRules.askPhoneNumbers(30, false, false, false))
+        assertFalse("readable without it", CallRules.askPhoneNumbers(35, false, false, false))
+    }
+
     /** §9.2: a contact's number is its E.164 form, else the number as stored without its separators; a name is no number. */
     @Test
     fun aContactsNumberIsItsE164FormOrItsDigits() {

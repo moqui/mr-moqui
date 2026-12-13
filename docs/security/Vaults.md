@@ -128,7 +128,7 @@ deposit key's wrapped private half).
 A lease is how the server uses operational items (§3.7):
 
 1. An operation asks for a lease of the items it needs, by binding (`AppInstance:demo:dbPassword`), with its time
-   limit: at most `vault@lease-max-hours` (4). The server makes an ephemeral X25519 key pair for it, keeps the
+   limit: at most `vault@lease-max-hours` (4). The server makes an ephemeral hybrid key pair for it, keeps the
    private half in the memory of the cluster member that runs the operation, and signs the lease with its **lease
    key**: the lease id, the vault and key version, each item's id, type, binding and name, the operation, the cluster
    member, the time limit and the lease's public key. The vault's approvers get a notification (topic
@@ -374,7 +374,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 | Text | Base32 and hex of keys, shares and codes are encoded and decoded in constant time: arithmetic on masks, no table indexed by a secret, and a bad character refused only after the whole text |
 | Passwords | Argon2id v1.3. The floor m=64 MiB, t=3, p=1 and the ceiling m=256 MiB, t=6, p=4 are refused below and above; the target starts at the floor, and a wrap under it opens and is wrapped again at the target. The parameters and a 16-byte salt are stored with each wrap |
 | Keys from keys | HKDF-SHA256. A recovery code or a generated key is 256 random bits as Crockford base32 in groups of four, so it needs no Argon2id |
-| Public-key wraps | HPKE (RFC 9180) base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, single shot, `enc ‖ ciphertext` |
+| Public-key wraps | HPKE (RFC 9180) base mode: the hybrid post-quantum KEM MLKEM768-X25519 (X-Wing, draft-ietf-hpke-pq, KEM id 0x647a), HKDF-SHA256, AES-256-GCM, single shot, `enc (1120 bytes) ‖ ciphertext`; a public key is 1216 bytes. A wrap recorded today is read later only by breaking both ML-KEM-768 and X25519. Keys and wraps of the X25519-only suite before it (to Dec 2026) are refused with an error naming them, with no migration |
 | Signatures | Ed25519, verified strictly, over a statement: `moqui-vault-signature/1`, its kind and its parts, length-prefixed. The kinds: member wrap, key version, deposit key, recovery key, recovery share, recovery session, recovery session share, delivery, lease, lease approval, key check |
 | Shares | Shamir over GF(2^8), constant time, k of n with 1 < k ≤ n ≤ 255. A share's text is `share-<index>-` and base32 of its value with a SHA-256 checksum, so a typo is caught |
 | Fingerprints | Six proquints (five-letter pronounceable words) over 96 bits of SHA-256 of both public keys of a personal key, or of the lease key |
@@ -382,7 +382,7 @@ wasm module for the browser, so a vault written on a phone opens the same way in
 
 What each wrap carries and who signs it:
 
-- **Personal key**: an X25519 key pair to receive and an Ed25519 key pair to sign. The two private halves are sealed
+- **Personal key**: a hybrid (MLKEM768-X25519) key pair to receive and an Ed25519 key pair to sign. The two private halves are sealed
   together by the key passphrase (Argon2id) and, separately, by the recovery code (HKDF), with the personal key's id
   and both public keys in the associated data; opening checks the private halves against the stored public ones.
 - **Single-secret vault**: the vault key under the password (Argon2id) or the generated key (HKDF).
@@ -408,10 +408,10 @@ What each wrap carries and who signs it:
   binding and name, seals it by HPKE to the lease and signs the approval.
 - **Machine access**: an item key under the machine key (HKDF of `entity-facade@crypt-pass` with `vault-machine` until
   Sealed-Secrets S1), with the environment, vault and item ids as associated data.
-- **Recovery key**: a key pair of the personal key's shape (X25519 and Ed25519, both by HKDF from one 32-byte seed),
+- **Recovery key**: a key pair of the personal key's shape (the hybrid key and Ed25519, both by HKDF from one 32-byte seed),
   its public halves signed by its maker; the seed split k of n, each share by HPKE to one holder and signed, and then
   dropped. A vault with recovery on lists it as a manager in its member list, and the vault key is wrapped to it as a
-  member wrap. A recovery session is signed by the recovering holder over its ephemeral X25519 key, the vault and the
+  member wrap. A recovery session is signed by the recovering holder over its ephemeral hybrid key, the vault and the
   member's new key; each other holder's share goes by HPKE to that ephemeral key, signed by the holder over the
   session; the recovering client combines them with its own and checks the result against the signed public halves.
   An entry of a member list signed by the recovery key may only give one person a new key.
@@ -490,9 +490,10 @@ leaves the vault screens. Both settings are read at each response; an empty `scr
 A response that sets its own policy keeps it: only the screen builder's preview of proposed screen text and dev-aide's
 preview overlay do (`frame-ancestors 'self'`, so the dev tools can frame it), and only on a dev instance.
 
-The files carry their integrity hash as `?v=`. A file asked for with a `v` that is a SHA-256 digest gets the year-long
-cache only when it is that file's (`static_files::version_holds`), so a request made with a new hash before the new file
-reached this server does not keep the old bytes under the new name; any other `v` (a start stamp) is cached as before.
+The files carry their integrity hash as `?v=`. A file asked for with a `v` that is a SHA-256 digest (or its content
+version, the first 16 hex digits) gets the year-long cache only when it is that file's (`static_files::asked_version`);
+any other `v` is answered `no-cache` with its `ETag`, so a request made with a new hash before the new file reached this
+server does not keep the old bytes under the new name, and the browser asks again (a 304 while the bytes are the same).
 
 ## The desktop and mobile apps
 
@@ -508,9 +509,13 @@ process.
   server sends (§3.12's limit), so the module decides what it trusts by itself, as in the browser.
 - **Only a vault screen calls it.** Every screen of every app shares the app origin, so the app lets a page call the
   vault only while its window's top-level document was loaded at a vault screen (a path under `/qapps/` or `/apps/`
-  naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`) and it has loaded no other screen or frame
-  since (WebrootVue's screen loads and frames are seen by the scheme), and its current URL is still a vault screen.
-  Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. The app's
+  naming `Vault`, `Vaults`, `VaultKey`, `VaultContacts` or `RecoveryKeys`, a component file by its name without
+  `.qvt`, `.qvue` or `.qjs`) and it has loaded no other app screen or frame since (WebrootVue's screen loads and frames
+  are seen by the scheme), and its current URL is still a vault screen. The page's own loads are not others: the
+  screens above its document on its path (the app's root first, as WebrootVue loads them) and the header's components,
+  which are no app's screens (`/ssstatic/lib/`).
+  Leaving, or loading anything else into the page, locks its session; each new document starts a fresh one. A vault
+  page the app refuses for that (back by the app's menu) loads itself anew (`VaultClient.js`), at most once in ten seconds. The app's
   scripts run in the main frame only, and since a same-origin frame could reach its parent's adapter, any frame that
   is not a vault screen ends the page's right too. A script injected into the vault screen itself is still §3.12's
   limit.
@@ -523,7 +528,25 @@ process.
   session bus (GNOME, KDE); on Windows `WTS_SESSION_LOCK` and `PBT_APMSUSPEND` to a hidden window of the app's. Where a
   bus cannot be reached the app logs it and the idle time still locks. On macOS, Linux and Android also when the
   client's clocks show a sleep; on the phone when the app leaves the screen (the phone locked or another app in
-  front).
+  front), and in any of the app's processes when the screen goes off or comes on again (Android 14 and later may hand
+  a cached process only the screen-on, which replaces the screen-off), including one the OS started for the autofill
+  or the Credential Manager provider alone. On every platform that runs the sweep (the desktop's and the phone's) the
+  vault also locks when the sweep's wait has run more than 75 seconds on the monotonic clock (twice its 30-second
+  period and a margin). That clock stands still while the device sleeps, so a wake is not taken for this. It catches
+  a paused process: a cached Android process the OS froze while the phone was locked and unlocked with the CPU kept
+  awake, a suspended virtual machine, a debugger's stop, heavy swapping, a Windows sleep (whose monotonic clock runs
+  on), and possibly App Nap on macOS. It locks once for a pause, and costs one unlock (a biometric or the lock screen)
+  after it. A sleep found by the sweep (its clocks, or a late wait) locks every session, as the OS's notice does. Where
+  that notice is missing (Linux without logind's, or Windows, where the late wait finds the sleep), the sweep finds the
+  sleep up to 30 seconds after the wake. A key opened in those first seconds is then locked once more, and asks
+  again. On the phone, a fill's or the provider's request also locks first when the screen is off, the device is locked,
+  or the device slept since the screen last came on. A page hears of a lock the app made on its own (any of these but
+  its own Lock: the idle time, the device's lock or sleep, the app leaving the screen, sign-out, another account, a
+  memory that ended, or the page left the vault screens) at its next call that needs a key: the app adds "(the vault
+  was locked by the app)" to the module's refusal (`moqui_client::vault` `LOCKED_BY_APP`, until the page locks or
+  opens its personal key again; a window that closed, and an account signed out, keep no such mark), and the vault
+  screens then forget what they show (and offer Open from this device where the device remembers the key). A refusal
+  for a vault key the page never opened says nothing of the kind.
 - **Rollback memory** (decision (d) of §9). The app keeps, per account and vault, the highest key version and revision
   it accepted with the hash of that member list (`vault/<account>.seen.json` in the client's directory, owner-only),
   and hands it to `chain_verify`, `vault_key_open`, `key_version_next`, `vault_rotate`, `recovery_open_vault` and
@@ -535,15 +558,35 @@ process.
   an older copy but does not refuse it.
 - **Device memory** (§3.5). With the personal key open, the user may have the app remember it for a time
   (`remember(minutes)`, at most 24 hours and at most `vault@device-memory-max-hours`, 8 by default; 0 offers none). It
-  needs a click in the vault (the page's user activation, read with the getter the bridge took before any page script
-  ran). The private halves are wrapped (`personal::wrap_with_device_key`; the memory's id, user and end time in the
+  goes on only once the person confirms in the app's own native dialog ("Remember your vault key on this computer?",
+  naming the time and the account from the app's own record, `"john.doe" on moqui.example`: the server's username
+  quoted, cut at 40 characters and shown in visible characters only (format characters and blank letters as `?`),
+  and the host of the address the person entered always in full (`vault::account_text`);
+  `ShellHost::confirm_vault_memory`: `rfd` on the desktop, an `AlertDialog` guarded against touches through another
+  app's window on Android, `VaultConfirm.kt`), whose words are the app's, never the page's: a server page's script can
+  call the app's IPC itself with any argument, so nothing the page sends counts as consent. One such dialog shows at a
+  time; no answer in a minute is a no (a desktop dialog left open then does nothing when answered, and no other is shown
+  until the person closes it, so no stack of identical dialogs builds up: meanwhile the page is told to answer or
+  close that dialog, which is not a decline); a memory whose time ends while the dialog
+  is open is forgotten, not opened; after the person
+  declines, the app asks nothing more about the account's device memory for 30 seconds, by the monotonic clock, from
+  any page (`DECLINE_PAUSE`), so a page cannot put it up again and again. A call with nothing to ask about (no key
+  store, no key open, nothing kept) asks nothing, and a page that left the vault screens while it showed gets nothing.
+  A restore asks under the account's memory lock once it has read the memory kept (`Vaults::restore_at`'s `confirm`),
+  so a memory another page's remember records while the restore waits is never opened unasked; while it asks, the
+  account's sign-out waits for the answer (a minute at most), and the vault's sweep passes over that account's memory
+  and still locks idle sessions. On Linux the dialog is
+  zenity's; without zenity the answer is Cancel and device memory is refused. The private halves are wrapped
+  (`personal::wrap_with_device_key`; the memory's id, user and end time in the
   associated data) into `vault/<account>.memory.json`, under a key made by HKDF of two halves
   (`personal::device_wrap_key`): the device's, kept in its key store, and the server record's 32-byte secret
   (`memorySecret`, an encrypted field), which `check#VaultDeviceMemory` hands only to a device's key and only while the
   record is live. The device's key store is the desktop's OS key store (Keychain, Credential Manager, Secret Service),
   opened by the computer's sign-in, or on Android a Keystore key the user authorizes at each use with a strong
-  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked, and which a new
-  biometric enrolled invalidates (Android 11 and later, with a secure lock screen). Where the keys are in a plain file
+  biometric or the lock screen (BiometricPrompt with the cipher), only while the phone is unlocked (Android 11 and
+  later, with a secure lock screen). A fingerprint enrolled later opens it too: Android invalidates on enrollment only a
+  key bound to biometrics alone, and this one takes the lock screen as well, so whoever can enroll a finger can open it
+  with the PIN anyway; removing the lock screen invalidates it. Where the keys are in a plain file
   (a desktop with no key store, a development run), no device memory is offered. The user's Vault key settings list
   the devices that remember the key (`list#VaultDeviceMemories`) and can take one off (`forget#VaultDeviceMemory`).
 - **When it ends.** At its time (the memory, its key and the sessions opened from it go), on the page's Lock with
@@ -552,13 +595,87 @@ process.
   this is cryptographic, not only the app's rule: a revoked device opens nothing even when the app was not running at
   the revocation. While a session opened from memory is open the app asks the server every five minutes and locks it
   when the record has ended. A server that cannot be reached gives no secret: the memory is kept and not opened. A
-  restore needs a click too; on the desktop it opens with no further prompt (macOS LocalAuthentication and Windows Hello
-  would need bindings the app does not carry), so it relies on that click, the vault-screen rule and the OS key store's
-  own access control. There is no iOS app yet; the passkey slot (WebAuthn PRF) waits for passkeys, as another kind of
+  restore needs the person's Open in the app's dialog too; on the phone the Keystore then asks for the lock screen or a
+  biometric, and on the desktop it opens with no further prompt (macOS LocalAuthentication and Windows Hello would need
+  bindings the app does not carry), so it relies on that dialog, the vault-screen rule and the OS key store's own
+  access control. There is no iOS app yet; the passkey slot (WebAuthn PRF) waits for passkeys, as another kind of
   memory key store (`MemoryKeys`).
 
 The desktop app's node modes (the node in this process or as a sidecar) serve the vault screens from the app's own
 bundled runtime, so their pages use the browser module from the app's own files.
+
+### The app's own tools
+
+The desktop app's quick viewer ([Autofill-Tools](../../plans/archive/Autofill-Tools.md#35-the-hosts-vault-session) §3.5,
+§3.7) uses a session no page can reach, the host's (`moqui_client::vault::host`, the page label `host`): it locks with
+the others (idle time, the OS's lock and sleep, sign-out, revocation, another account) and keeps the same rollback
+memory, and device memory opens it after the same dialog. It reads the item ciphertexts itself with the account's
+device key, keeps each item's summary (never a masked field or a seed) while it is open, and opens one item's field
+for a copy or a reveal. In the node modes the app signs in to its own node once for a device key of its own, which
+the vault's rules treat as any device's: the personal key is sent to it only when that sign-in was strong (a second
+factor, SSO). The matching of items to sites is `moqui_vault::fill` (§3.4): the registrable domain by default, by the
+Public Suffix List, or the host, the origin, a prefix, or never, per URI.
+
+The web tabs fill a sign-in from the same session (§3.6, `src/browser/fill.rs`): on the user's act the host finds the
+fields in an isolated world of the frames of the page's own site, reads the top document's and the frame's origins from
+Chromium, and fills only an item one of whose URIs matches the frame; at the fill it reads the frame again and fills
+only the document it checked. A site no item names is filled only after the user adds it to the item, a new revision
+(`host_add_uri`). A fill or a copy of an item of a vault someone else holds too is an event, `record#VaultItemUse`
+(`VeItemFill`, `VeItemCopy`, the item and its own URI that matched, never the page's URL); for a vault the user holds
+alone the app sends nothing, and the service refuses it (D8). An identity, a contact or a card fills the fields a form
+names by their autocomplete tokens (§3.8; the types have the address in its parts and a card its brand and expiry month
+and year, D10), a card only into an https frame of an https page. A form's sign-in is saved as a new item
+(`host_new_login`, sealed at the vault's key version) or as a matching item's new password (`host_set_password`), and a
+generated password (`generate_password`: 20 characters of the OS's random source, every class) goes only into the
+form's new-password fields.
+
+An operational vault's items are listed to a member with its reveal role by their clear columns alone (name, type,
+binding); a pick of one is `reveal#VaultItem` (a `VeReveal`), and its body is held for two minutes for the fill and
+its code, then dropped (`host_reveal`). An item is never changed from here.
+
+On Android (§3.12) the autofill service asks the same session through `src/autofill.rs`: an app matches an item only
+by a URI `androidapp://<package>#sha256=<signing certificate>`, and a site only when a known browser, by its release
+signature, names it (`moqui_vault::fill::app`). A sign-in the OS asks to save is saved only on the person's pick
+after the unlock, as a new item for that site or app or as a matching item's new password; its password stays in the
+app's process (never in an intent) and is cleared once saved.
+
+### Passkeys
+
+A `passkey` item (§3.13) is a WebAuthn credential the vault makes when a site asks the desktop app's web tab for one:
+the site (`rpId`), the user, the credential id and the user handle in its fields, and its ES256 private key (P-256)
+made in the module and kept in the body wrapped under the item key with its own purpose (`passkey-key`). The vault
+screens and `item_open` see only the wrap; `passkey_create` makes the key and answers what the site gets (the `none`
+attestation, the authenticator data with the flags of a present, verified user of a synced vault and a zero counter),
+and `passkey_assert` signs an assertion for the item's own relying party alone. When an item key is made again (its
+first write after a key-version change) `item_seal` rewraps the key from the old item key, and refuses a passkey body
+it cannot rewrap, so no key the module did not make is planted. A passkey copied to another vault does not open there.
+The host checks the relying party against the origin Chromium reports (`fill::rp_id_valid`) and makes the client data
+itself. The known-answer vectors have one (`passkey`), which the browser module answers too.
+
+On Android 14 and later the phone app is a Credential Manager provider (`MoquiCredentialProviderService`,
+`crates/moqui-mobile/src/passkey.rs`), so a passkey made in a desktop tab signs in on the phone, in a browser or an
+app, and the vault's passwords are offered in the OS's sign-in sheet too. The OS names the calling app (its package
+and signing certificates). A browser's origin is taken only from a browser on `fill::app`'s known list by a release
+signature: the list is the allowlist given to Android's `getOrigin`, and Rust checks the caller against it again; an
+app that set an origin and is not on it is refused, never taken as an app. The relying party is checked against a
+browser's origin (`fill::rp_id_valid`, so a site's Related Origin Requests are refused), and the browser's own
+clientDataHash is signed. An app's origin is `android:apk-key-hash:` and the SHA-256 of its current signer, and its
+client data is always made in the app (an app's own clientDataHash is ignored, since it could hash any origin).
+Whether an app speaks for a relying party is the site's Digital Asset Links file, which needs a fetch from the site;
+the provider makes none, so it refuses an app's passkey request unless an item of the passkey's own vault (the vault
+it is in, or is made in; the passkey item itself counts) names both the app (`androidapp://`, as the autofill's "Add
+this app" writes it) and a website the relying party id covers. One vault's item never lets an app use another
+vault's passkeys. A passkey made for an app keeps the app's `androidapp://` URI among its own websites
+(`passkey_create`'s `app_uri`), so it stays the app's if the sign-in that named the app goes. Passwords follow the autofill's rules. A use of a shared vault's item is recorded; a personal
+vault's is not.
+
+The module sets the authenticator data's user-verified flag (UV) only when its caller says it verified the person at
+this use (`user_verified` of `passkey_create` and `passkey_assert`); user presence (UP) is always set, as the module
+is called only on the person's pick. The desktop's tabs pass it as verified: the click in the chrome is the presence
+and the vault unlocked in the app the verification (§3.13). The phone passes it only when the vault opened from
+device memory in that activity (its biometric or lock-screen prompt), or after a biometric or lock-screen prompt
+asked before the use when the vault was already open. A site whose `userVerification` is `discouraged` gets no
+prompt and a passkey without UV.
 
 ## Tests and vectors
 
@@ -579,7 +696,8 @@ crosses to a second worker only through a member list checked there; and that in
 The apps' vault: `cargo test -p moqui-client vault` (device memory ends at its time and when the device is revoked,
 needs a key store and an open key, waits for the device's lock; rollback memory is the app's, not the page's; idle
 locking), `cargo test -p moqui-vault-server device_memory` (the server's record), `./moq test-clients tauri` (the
-server's module refused in the app), `./moq test-clients desktop` and `./moq test-clients mobile` (the phone's
+server's module refused in the app; device memory only with the person's answer in the app's dialog),
+`./moq test-clients desktop` and `./moq test-clients mobile` (the phone's
 Keystore key of the device's lock, with a stand-in for the Keystore). The hand checks on installed apps are in
 [Mobile-Desktop-Exit-Checks](../../plans/Mobile-Desktop-Exit-Checks.md#v5-the-vault-in-the-apps).
 

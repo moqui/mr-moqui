@@ -30,7 +30,10 @@ mod agent_admin;
 pub mod ai_task;
 pub mod approval;
 pub mod assist;
+pub mod browser;
+pub mod call_assist;
 pub mod chat;
+pub mod chat_command;
 pub mod conf;
 pub mod constitution;
 pub mod conversation;
@@ -38,21 +41,29 @@ pub mod embed;
 pub mod facts;
 pub mod gateway;
 pub mod json_mode;
+pub mod local;
 pub mod mcp;
 pub mod memory;
+pub mod name;
+pub mod presenter;
 pub mod prompt;
 pub mod provider;
 pub mod registry;
 pub mod remote;
+pub mod remote_member;
+pub mod feedback;
+pub mod retention;
 pub mod run;
 pub mod screen;
 mod script;
 pub(crate) mod services;
 pub mod skills;
+pub mod speak;
 pub mod speech;
 pub mod testkit;
 pub mod tokens;
 pub mod tools;
+pub mod turns;
 pub mod trigger;
 pub mod ui;
 pub mod usage;
@@ -63,6 +74,8 @@ mod learn_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod retention_tests;
+#[cfg(test)]
 mod tests;
 
 moqui_core::llm_hooks::submit! {
@@ -72,7 +85,9 @@ moqui_core::llm_hooks::submit! {
         sync_skills,
         script_paths: script::PATHS,
         transcribe: speech::transcribe,
+        transcribe_turns: speech::transcribe_turns,
         speech_provider: speech::provider,
+        speak: speak::speak,
     }
 }
 
@@ -81,6 +96,8 @@ fn register_services(
     map: &mut std::collections::BTreeMap<&'static str, moqui_core::llm_hooks::RustServiceFn>,
 ) -> Result<(), String> {
     services::register(map)?;
+    call_assist::register(map)?;
+    mcp::oauth::register_services(map)?;
     assist::register(map)
 }
 
@@ -488,18 +505,48 @@ pub fn facade(factory: &ExecutionContextFactory) -> Arc<LlmFacade> {
     })
 }
 
+/// Stop what [`start`] began that must end before the process does: the built-in engine's sessions, waited for
+/// (with the `ml` feature; a bounded wait, so call it off an async runtime's threads).
+pub fn stop() {
+    #[cfg(feature = "ml")]
+    local::engine::stop();
+}
+
 /// Start the run engine's background work on a booted server: the lease keeper, the recovery sweep on the scheduler's
 /// tick and one sweep now (the host calls it after the cluster starts, so the lease owner is the cluster instance id),
-/// the batch sweep of the agent triggers, the screen render's observer of the hand-off watches, and the sync of the skill
-/// files into their rows.
+/// the batch sweep of the agent triggers, the screen render's observer of the hand-off watches, the hearing of Assist in
+/// calls that other members send on (`call-assist`), and the sync of the skill files into their rows; with the `ml`
+/// feature, first the built-in engine of the local endpoint.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
+    // the built-in engine behind the local endpoint (plans/archive/Machine-Learning.md §2.2), from the ml conf
+    #[cfg(feature = "ml")]
+    local::engine::install(factory);
     run::start(factory);
     trigger::start(factory);
     approval::handoff::install(factory);
     a2a::push::start(factory);
+    call_assist::listen(factory);
+    mcp::oauth::check_conf(factory);
     if let Some(facade) = factory.entity() {
         skills::sync::ensure_synced(factory, &facade);
     }
+}
+
+/// A caught error, recorded by its kind: a fault (a database error, a failed connection, a model provider failure)
+/// unless its kind is a refusal's, so a web answer with it is a 500 a client retries (MD5-5). A refusal these services
+/// decide themselves stays `add_error`; a caught error recorded with its own text is
+/// [`moqui_core::service::util::add_caught`].
+pub(crate) fn add_caught(message: impl Into<String>, err: &(dyn std::error::Error + 'static)) {
+    let message = message.into();
+    let kind = moqui_core::context::ErrorKind::of(err);
+    moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_failure(message, kind));
+}
+
+/// A refusal of `kind` as this crate's error, so a caller that records a caught error by its kind
+/// ([`add_caught`]) keeps it a refusal (MD5-5).
+#[track_caller]
+pub(crate) fn refused(kind: moqui_core::context::ErrorKind, text: impl Into<String>) -> moqui_lib::error::Error {
+    moqui_core::context::Error::of_kind(kind, text).into()
 }
 
 /// A field as trimmed text; empty is `None`.

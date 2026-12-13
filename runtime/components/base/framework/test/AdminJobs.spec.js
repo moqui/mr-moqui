@@ -303,6 +303,8 @@ spec({
         ec.entity.find("moqui.server.OperationResult").condition("operationKey", "like", "recovery:spec-aj%").deleteAll()
         all(JOB, "jobName", jobNames)
         all(TOPIC_USER, "topic", Object.values(topics))
+        // the spec users' settings of the framework's topics
+        all(TOPIC_USER, "userId", Object.values(users))
         all("moqui.server.TopicRegistration", "topic", Object.values(topics))
         all(TOPIC, "topic", Object.values(topics))
         all("moqui.security.UserGroupMember", "userGroupId", Object.values(groups))
@@ -377,7 +379,7 @@ feature("a job is changed only where its owner registered it: never its service,
         audits(JOB, jobs.config).some(
             row => row.changedFieldName == "parameter.dailyCount" && row.changeReason == "Spec: keep more"
         )
-        // resumed: its next run, in the machine's time zone
+        // resumed: its next run, in the server's time zone
         out.resumed.applied === true && out.resumed.state == "scheduled"
         has(out.resumed.nextRunText, /^\d{4}-\d\d-\d\d 04:00 \(.+\)$/)
         out.pausedAgain.applied === true && out.pausedAgain.state == "paused" && !out.pausedAgain.nextRunText
@@ -577,5 +579,21 @@ feature("a topic's defaults are changed only where registered; nobody is subscri
         out.list.topicList.find(row => row.topic == topics.sealed).isPrivate === true
         out.list.topicList.find(row => row.topic == topics.approval).actionable === true
         has(out.none.error, /ADMIN_OPERATION_VIEW/)
+    }
+})
+
+feature("every message of the framework's private error topics reaches only their audience", {
+    when() {
+        const sentTo = topic => {
+            for (const userId of [users.manage, users.none])
+                if (!subscription(topic, userId)) make(TOPIC_USER, {topic, userId, allNotifications: "Y"})
+            const note = ec.makeNotificationMessage().topic(topic).title("Spec error").link("/spec").message({}).persistOnSend(false).send(false)
+            return Array.from(note.getNotifyUserIds())
+        }
+        return {web: sentTo("WebServletError"), job: sentTo("ServiceJobError")}
+    },
+    then(out) {
+        out.web.includes(users.manage) && !out.web.includes(users.none)
+        out.job.includes(users.manage) && !out.job.includes(users.none)
     }
 })

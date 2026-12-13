@@ -195,6 +195,12 @@ pub fn sync(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap
 /// [`sync_with`] for Rust code that needs a `Result`: the errors the call recorded in the message facade are an error
 /// here too, with their text. They stay in the message facade.
 ///
+/// Every error recorded since the call began counts, a nested call's too: a service the body calls without
+/// `throwOnError` that fails records its failure by its kind and the body goes on, so its text (a database error's
+/// among them) is in this error. With `throwOnError` the error is Unprocessable only when every one of those errors is
+/// a refusal; a nested call's fault (a failed statement, a lost connection) keeps it a general error, a 500 a client
+/// retries (OF3's fifth review, MD5-5).
+///
 /// # Errors
 ///
 /// Returns the errors of [`sync`], and the errors the call recorded.
@@ -205,16 +211,29 @@ pub fn sync_checked(
 ) -> Result<BTreeMap<String, Value>, Error> {
     let mark = ExecutionContext::with_current(|ctx| ctx.message().error_mark());
     let results = sync_with(name, parameters, options)?;
-    let errors = mark
-        .and_then(|mark| ExecutionContext::with_current(|ctx| ctx.message().errors_since(mark)))
+    let (errors, class) = mark
+        .and_then(|mark| {
+            ExecutionContext::with_current(|ctx| {
+                let messages = ctx.message();
+                (messages.errors_since(mark), messages.class_since(mark))
+            })
+        })
         .unwrap_or_default();
     if errors.is_empty() {
         Ok(results)
     } else {
-        Err(if options.throw_on_error {
-            Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
-        } else {
-            Error::new(errors.join("\n"))
+        // Unprocessable when the errors are all refusals; a sign-in or a permission refusal keeps its kind (a 401 a
+        // client holds for a sign-in, a 403 with its reason it fails as not allowed); a fault among them stays a general
+        // error (MD5-5)
+        use crate::context::ErrorClass;
+        Err(match class {
+            Some(ErrorClass::Refusal) if options.throw_on_error => {
+                Error::of_kind(crate::context::ErrorKind::Unprocessable, errors.join("\n"))
+            }
+            Some(class @ (ErrorClass::AuthenticationRequired | ErrorClass::Unauthorized)) if options.throw_on_error => {
+                Error::of_kind(class.kind(), errors.join("\n"))
+            }
+            _ => Error::new(errors.join("\n")),
         })
     }
 }
@@ -418,6 +437,13 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if let Some(Err(err)) = checked {
         return Err(err);
     }
+    // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
+    // no request to tell it so
+    if def.kind == ServiceKind::EntityAuto && from_request() {
+        if let Some(facade) = &facade {
+            drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
+        }
+    }
     let username = crate::user::current_username().ok().flatten();
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
@@ -510,6 +536,13 @@ fn sync_input(
     parameters: std::borrow::Cow<'_, BTreeMap<String, Value>>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
+    // a thread whose run was ended (a job run that lost its lock or ran past its time, HL-026; a load run stopped) calls
+    // no more services: its scripts end at their next step, and the Rust code it runs stops at its next call here
+    if crate::script::run::interrupted() {
+        return Err(Error::new(format!(
+            "Service {name} not called: this thread's run was ended (its job lost its lock or ran past its time, or it was stopped)"
+        )));
+    }
     // a transition's row rule is for the multi calls it makes itself, not for those of the services it calls
     let _rows = RowsAside::take();
     // The call's authorization toggles end with it, on every exit: a body that throws between its disableAuthz() and
@@ -547,7 +580,10 @@ fn sync_input(
             if tx.is_rollback_only() {
                 tracing::warn!(service = %label, "Transaction marked for rollback, not running service {label}");
                 if !options.ignore_previous_error && !has_error() {
-                    add_error(&format!("Transaction marked for rollback, not running service {label}"));
+                    // With no error recorded, what marked it is not known to be a refusal (a deadline, a statement
+                    // error a body caught, a fault taken back): a fault, so a client tries again (MD5-5).
+                    let text = format!("Transaction marked for rollback, not running service {label}");
+                    crate::context::ExecutionContext::with_current(|ctx| ctx.message().add_fault(text));
                 }
                 return Ok(BTreeMap::new());
             }
@@ -703,9 +739,9 @@ fn sync_input(
         Ok(())
     });
     // As Java's `callSingle`, a failure of the body or of the commit is recorded in the message facade, the transaction
-    // is rolled back, and the call returns the results as they were: empty when the runner failed. Only an authorization
-    // failure goes on as an error, as Java rethrows `ArtifactAuthorizationException`, and so does a failure with no
-    // message facade to record it in.
+    // is rolled back, and the call returns the results as they were: empty when the runner failed. Only the framework's
+    // authorization failure goes on as an error, as Java rethrows `ArtifactAuthorizationException`, and so does a failure
+    // with no message facade to record it in.
     if let Some(run) = operation {
         run.finish(outcome.is_ok(), operation_retry, &cleaned);
     }
@@ -718,7 +754,9 @@ fn sync_input(
     if let Some(err) = &failure {
         // An authorization failure has already rolled back the transaction the call began, where Java's `finally`
         // commits what the body wrote before the refusal: safer, so a refused call leaves nothing (accepted, P6b-15).
-        let authz = crate::context::ErrorKind::of(err) == crate::context::ErrorKind::Unauthorized;
+        // Only the framework's own, which names the artifact it refused (across a script too): an application's
+        // refusal of kind Unauthorized is recorded as any failure, so a caller's ignore-error holds (MD5-5).
+        let authz = crate::context::Error::denied_of(err).is_some();
         if !authz {
             // Java tells the callbacks of a body failure; a commit failure comes after they heard the results.
             if finished {
@@ -726,7 +764,7 @@ fn sync_input(
             } else {
                 call_callbacks(&def.name, &cleaned, Err(err));
             }
-            if record_failure(&def.name, err) && !options.throw_on_error {
+            if record_failure(&def.name, err, mark) && !options.throw_on_error {
                 failure = None;
             }
         }
@@ -746,10 +784,12 @@ fn sync_input(
 
 /// The transaction a call of `def` begins, before the call's own options: the definition's, or, with the
 /// `service-facade@tx-cache` property on, `cache` for a service whose definition and call say nothing of the transaction or
-/// its cache (plans/Profiling3.md S1, D3). A transaction a call joins keeps its own mode either way. Only a service of
+/// its cache (plans/archive/Profiling3.md S1, D3). A `cache` call that joins a transaction with no cache turns it to
+/// holding for the rest of it, as Java's `initTransactionCache` does (`TransactionManager::run_bounded`, TX-Cache G9),
+/// so with the setting on a default service does too; a read-through transaction stays read-through. Only a service of
 /// XML actions or a script holds by default: a Rust or native service manages its own statements (the git server's
-/// pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new transaction
-/// keeps the definition's too: that is how a body makes a row a racing caller may make first (ChatServices'
+/// pushes, the artifact index), and an entity-auto one is a single statement. A call that asks for a new
+/// transaction keeps the definition's too: that is how a body makes a row a racing caller may make first (ChatServices'
 /// `ensure#UserStates` under `record#UserChange`), whose write must meet the race at its statement, not at a commit.
 fn base_transaction(def: &ServiceDef, options: &CallOptions) -> TransactionAttribute {
     static DEFAULT_CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -851,8 +891,9 @@ pub(crate) fn note_pending(name: &str) {
 /// line or the Rust source location, which the server log has (the diagnostic, logged here). Display already writes the
 /// causes after the message, so a cause is added on its own only when no error so far shows its text. False with no
 /// execution context, where the error would be lost.
-fn record_failure(service: &str, err: &LibError) -> bool {
-    if err.to_string().contains("is not built into this host") {
+fn record_failure(service: &str, err: &LibError, since: Option<crate::context::ErrorMark>) -> bool {
+    let missing_tool = err.to_string().contains("is not built into this host");
+    if missing_tool {
         // a tool this package leaves out (git, imap): its callers are told each time, the log once per service
         static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
             std::sync::OnceLock::new();
@@ -863,7 +904,9 @@ fn record_failure(service: &str, err: &LibError) -> bool {
     } else {
         tracing::error!(service, "Service {service} failed: {}", err.diagnostic());
     }
-    let mut texts = vec![crate::context::client_text(&err.to_string())];
+    // the whole text, its indented lines too, for telling a restatement of refusals; the client gets its client text
+    let thrown = err.to_string();
+    let mut texts = vec![crate::context::client_text(&thrown)];
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {
         let text = crate::context::client_text(&cause.to_string());
@@ -872,13 +915,44 @@ fn record_failure(service: &str, err: &LibError) -> bool {
         }
         source = cause.source();
     }
+    // a tool this package leaves out is a refusal: asking again gets the same answer
+    let kind = if missing_tool {
+        crate::context::ErrorKind::BadRequest
+    } else {
+        crate::context::ErrorKind::of(err)
+    };
     ExecutionContext::with_current(|ctx| {
         let mut messages = ctx.message();
+        let kind = failure_kind(&messages, since, kind, &thrown);
         for text in texts {
-            messages.add_error(text);
+            messages.add_failure(text, kind);
         }
     })
     .is_some()
+}
+
+/// The kind a failed body is recorded by, given the refusals it recorded since `since` (MD5-5). A rollback-only
+/// transaction is a refusal only after refusals and no fault: otherwise a fault marked it without a word (a deadline, a
+/// statement error the body caught, a fault taken back). A plain throw is a refusal only when it restates those
+/// refusals (`throw new Error(ec.message.errorsString)`): each of them is a whole line of it
+/// ([`crate::context::MessageFacade::restates_refusals_since`]). Any other throw is a fault, also after a refusal.
+fn failure_kind(
+    messages: &crate::context::MessageFacade,
+    since: Option<crate::context::ErrorMark>,
+    kind: crate::context::ErrorKind,
+    text: &str,
+) -> crate::context::ErrorKind {
+    use crate::context::ErrorKind;
+    // what the errors since the mark were, a sign-in or an authorization refusal kept as itself (MD5-5)
+    let recorded = since.and_then(|mark| messages.kind_since(mark));
+    match kind {
+        // after refusals and no fault: theirs; else a fault marked it without a word
+        ErrorKind::RollbackOnly => recorded.unwrap_or(ErrorKind::General),
+        ErrorKind::General if since.is_some_and(|mark| messages.restates_refusals_since(mark, text)) => {
+            recorded.unwrap_or(ErrorKind::Conflict)
+        }
+        other => other,
+    }
 }
 
 /// The message errors set aside by `ignorePreviousError`, put back when dropped (Java's `pushErrors`/`popErrors`).
@@ -1260,9 +1334,10 @@ pub(crate) fn service_authenticate(name: &str) -> Option<super::define::Authenti
 /// service has that name.
 /// For a call whose in-map is the whole context (`parameters(ec.context)`): the declared in-parameters, when they are
 /// all the call can use, so only they are read from the stack instead of every name the caller sees
-/// (plans/Profiling3.md W2). That holds when the service validates its input (`clean` keeps only the declared names), has no pre-validate
-/// rule (which sees the input before), and is not entity-auto (which keeps a field's change reason). None otherwise:
-/// the whole context then. The credentials and the operation retry flag a call reads are read too.
+/// (plans/archive/Profiling3.md W2). That holds when the service validates its input (`clean` keeps only the declared
+/// names), has no pre-validate rule (which sees the input before), and is not entity-auto (which keeps a field's change
+/// reason). None otherwise: the whole context then. The credentials and the operation retry flag a call reads are read
+/// too.
 pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamDef]>> {
     let name = canonical(name);
     let facade = current_facade();
@@ -1524,7 +1599,13 @@ fn execute(
                 .map_err(|err| LibError::new(err.message()).with_source(err))
             })
         }
-        ServiceKind::EntityAuto => run_entity(facade, &def.verb, &def.noun, parameters, 0, generic),
+        ServiceKind::EntityAuto => {
+            let call = AutoCall {
+                generic,
+                from_request: from_request(),
+            };
+            run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
+        }
         ServiceKind::Inline => run_inline(def, parameters),
     }
 }
@@ -1690,21 +1771,135 @@ pub fn account_write_refusal(
         }))
 }
 
-/// An entity-auto write of `noun` and the records nested in it. `generic`: the call is a generic one
-/// ([`CallOptions::generic`]), so the record and each nested one is refused where a generic write is refused; the
-/// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) pass false.
+/// How an entity-auto write was called, for it and the records nested in it.
+#[derive(Clone, Copy, Default)]
+struct AutoCall {
+    /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
+    /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
+    generic: bool,
+    /// An entity-auto call made from a request ([`from_request`]): a `lastUpdatedStamp` it was given is not written
+    /// ([`posted_stamp_kept`]).
+    from_request: bool,
+}
+
+/// Whether the current call comes from outside: a web request runs, or a screen render does (a transition or an action
+/// of one, an agent's canvas write, which renders with no HTTP request), the services it calls included. An entity-auto
+/// write made here takes no `lastUpdatedStamp` it was given ([`posted_stamp_kept`]); an async call queued here is queued
+/// without one ([`prepare_async`]).
+pub(crate) fn from_request() -> bool {
+    crate::web::current_request().is_some() || crate::screen::active_depth() > 0
+}
+
+/// Whether a `lastUpdatedStamp` given to an entity-auto `verb` of `noun` from a request is kept: only for an update of
+/// an entity with optimistic locking, or a store of such an entity's existing row, where it is the version the caller
+/// read, checked and never written. Elsewhere the write takes the transaction's stamp, so a request cannot backdate a
+/// row (a deliberate difference from Java's `setFields`, plans/Parity-Diffs.md).
+pub(crate) fn posted_stamp_kept(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> bool {
+    // nothing to keep, so no row to look for
+    if !parameters.contains_key("lastUpdatedStamp") {
+        return false;
+    }
+    let optimistic = facade
+        .with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))
+        .unwrap_or(false);
+    match verb {
+        "update" => optimistic,
+        "store" => optimistic && row_exists(facade, noun, parameters),
+        _ => false,
+    }
+}
+
+/// Whether the row of `noun` that `parameters` name by their primary key is there; false when a key field is missing.
+fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, Value>) -> bool {
+    let found = || -> Result<bool, LibError> {
+        let mut find = facade.find(noun)?;
+        for name in crate::entity::cache::pk_field_names(facade, noun)?.iter() {
+            match parameters
+                .get(name)
+                .filter(|value| !value.is_null() && !is_empty(value))
+            {
+                Some(value) => find = find.eq(name, value.clone()),
+                None => return Ok(false),
+            }
+        }
+        Ok(find.use_cache(false).count()? > 0)
+    };
+    found().unwrap_or(false)
+}
+
+/// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
+/// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
+/// ran here. A nested record's key takes what [`fill_link`] gives it from its parent's parameters. As [`run_entity`],
+/// no deeper than 8 levels: a call nested deeper is refused when it runs.
+fn drop_posted_stamps(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &mut BTreeMap<String, Value>,
+    depth: u32,
+) {
+    if depth > 8 {
+        return;
+    }
+    if !posted_stamp_kept(facade, verb, noun, parameters) {
+        parameters.remove("lastUpdatedStamp");
+    }
+    let parent = parameters.clone();
+    for (key, value) in parameters.iter_mut() {
+        if reserved(key) {
+            continue;
+        }
+        let Ok(Some(link)) = link_for(facade, noun, key) else {
+            continue;
+        };
+        let children: Vec<&mut Value> = if matches!(value, Value::Map(_)) {
+            vec![value]
+        } else if let Value::List(items) = value {
+            items.iter_mut().filter(|item| matches!(item, Value::Map(_))).collect()
+        } else {
+            continue;
+        };
+        for child in children {
+            let Value::Map(entries) = child else {
+                continue;
+            };
+            let mut record = copy_map(entries.iter());
+            fill_link(&mut record, &parent, None, &link);
+            let had_stamp = record.contains_key("lastUpdatedStamp");
+            drop_posted_stamps(facade, "store", &link.entity, &mut record, depth + 1);
+            if had_stamp && !record.contains_key("lastUpdatedStamp") {
+                entries.shift_remove("lastUpdatedStamp");
+            }
+            // the records nested in it, as dropped there
+            for (name, nested) in entries.iter_mut() {
+                if let Some(dropped) = record.remove(name.as_str()) {
+                    if matches!(nested, Value::Map(_) | Value::List(_)) {
+                        *nested = dropped;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An entity-auto write of `noun` and the records nested in it.
 fn run_entity(
     facade: &EntityFacade,
     verb: &str,
     noun: &str,
     parameters: &BTreeMap<String, Value>,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     if depth > 8 {
         return Err(LibError::new("nested entity-auto is too deep"));
     }
-    if generic {
+    if call.generic {
         let refusal = match generic_entity_refusal(facade, noun, parameters) {
             Ok(None) => account_write_refusal(facade, verb, noun, parameters)?,
             Ok(refusal) => refusal,
@@ -1722,9 +1917,15 @@ fn run_entity(
             "Entity {noun} is written only by its own services, not by {verb}#{noun}"
         )));
     }
-    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came.
+    // As Java's `setFields`, only the entity's fields are set: an implicit call passes its parameters as they came, but
+    // for a `lastUpdatedStamp` given to it from a request, which is not written ([`posted_stamp_kept`]). A nested record
+    // is stored, so its given stamp is kept only for an optimistic-lock entity's existing row.
+    let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
-        !reserved(key) && entity.has_field(key) && !matches!(value, Value::Map(_) | Value::List(_))
+        !reserved(key)
+            && entity.has_field(key)
+            && !matches!(value, Value::Map(_) | Value::List(_))
+            && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;
     let pk_names: &[String] = &pk_names;
@@ -1811,7 +2012,7 @@ fn run_entity(
     }
     // a nested record takes the reasons passed with it, not its parent's
     drop(reasons);
-    nest(facade, verb, noun, parameters, &record, depth, generic)?;
+    nest(facade, verb, noun, parameters, &record, depth, call)?;
     let mut out = status_out;
     for pk in pk_names {
         if let Some(value) = record.get(pk) {
@@ -1876,7 +2077,7 @@ pub(crate) fn store_entity(
     entity_name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    run_entity(facade, "store", entity_name, parameters, 0, false)
+    run_entity(facade, "store", entity_name, parameters, 0, AutoCall::default())
 }
 
 fn assign_sequence(facade: &EntityFacade, record: &mut EntityValue, pk_names: &[String]) -> Result<(), LibError> {
@@ -1971,7 +2172,12 @@ fn check_status(
             ("lookedUpStatusName", name_of(&old_id)?),
             ("parameterStatusName", name_of(&new_id)?),
         ];
-        return Err(LibError::new(status_transition_message(&values)));
+        // a refusal of the request, not a failure: a web answer with it is a 400 (MD5-5)
+        return Err(crate::context::Error::of_kind(
+            crate::context::ErrorKind::Conflict,
+            status_transition_message(&values),
+        )
+        .into());
     }
     Ok(true)
 }
@@ -2007,7 +2213,7 @@ fn nest(
     parameters: &BTreeMap<String, Value>,
     record: &EntityValue,
     depth: u32,
-    generic: bool,
+    call: AutoCall,
 ) -> Result<(), LibError> {
     let child_verb = if verb == "delete" { "delete" } else { "store" };
     for (key, value) in parameters {
@@ -2022,8 +2228,8 @@ fn nest(
             continue;
         };
         for mut child in children {
-            fill_link(&mut child, parameters, record, &link);
-            run_entity(facade, child_verb, &link.entity, &child, depth + 1, generic)?;
+            fill_link(&mut child, parameters, Some(record), &link);
+            run_entity(facade, child_verb, &link.entity, &child, depth + 1, call)?;
         }
     }
     Ok(())
@@ -2205,12 +2411,23 @@ fn expand_key_map(relationship_type: &str, key_map: &[KeyMap], fields: &[FieldSn
         .collect()
 }
 
-fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Value>, record: &EntityValue, link: &Link) {
+/// Fill a nested record's link to its parent: the related fields from the parent's parameters, else its written
+/// `record`; the relationship's constant values; and the parent's primary key fields the child has, from the record, or
+/// from the parameters when there is no record yet (an async call checked before it is queued).
+fn fill_link(
+    child: &mut BTreeMap<String, Value>,
+    parent: &BTreeMap<String, Value>,
+    record: Option<&EntityValue>,
+    link: &Link,
+) {
     for (source, target) in &link.pairs {
         if !blank(child.get(target)) {
             continue;
         }
-        let value = parent.get(source).cloned().or_else(|| record.get(source).cloned());
+        let value = parent
+            .get(source)
+            .cloned()
+            .or_else(|| record.and_then(|record| record.get(source).cloned()));
         if let Some(value) = value {
             if !is_empty(&value) {
                 child.insert(target.clone(), value);
@@ -2226,7 +2443,11 @@ fn fill_link(child: &mut BTreeMap<String, Value>, parent: &BTreeMap<String, Valu
         if !link.child_fields.contains(pk) || !blank(child.get(pk)) {
             continue;
         }
-        if let Some(value) = record.get(pk).filter(|value| !is_empty(value)).cloned() {
+        let value = match record {
+            Some(record) => record.get(pk),
+            None => parent.get(pk),
+        };
+        if let Some(value) = value.filter(|value| !is_empty(value)).cloned() {
             child.insert(pk.clone(), value);
         }
     }

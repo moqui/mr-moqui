@@ -25,6 +25,10 @@
 
 # The device keys' Keystore vault (src/main/java/org/moqui/mobile/KeyVault.kt), called only through JNI.
 -keep class org.moqui.mobile.KeyVault { *; }
+# ... and the app's question before the vault's device memory keeps or opens the key (src/android.rs vault_confirm)
+-keep class org.moqui.mobile.VaultConfirm {
+    public static boolean confirm(android.content.Context, java.lang.String, int, java.lang.String);
+}
 
 # The native code Rust calls (the page's call state) and the library's entry points (src/native.rs).
 -keep class org.moqui.mobile.CallManager { *; }
@@ -40,10 +44,14 @@
 # ... and the phone's contacts and the calling account (src/android.rs contacts_search, contact_names, dial_account)
 -keep class org.moqui.mobile.PhoneBook { *; }
 -keep class org.moqui.mobile.DialAccount { *; }
+# ... and the contacts sync's permissions, account and state (src/android.rs contacts_sync_ask, contacts_add_account,
+# contacts_remove_account, contacts_state; plans/archive/Comms-Messaging2.md §4)
+-keep class org.moqui.mobile.ContactsSync { *; }
 # ... and screen security and the calendar's new event (src/android.rs secure_screen, calendar_insert; SEC-CLI-127:
 # without these R8 may remove or rename ScreenSecurity.set and CalendarIntent.insert in a release build)
 -keep class org.moqui.mobile.ScreenSecurity { *; }
 -keep class org.moqui.mobile.CalendarIntent { *; }
+-keep class org.moqui.mobile.ExternalLinks { *; }
 # ... and live location from the phone (src/android.rs location_allow, location_start, location_stop,
 # location_forget_account; plans/archive/Location-Sharing.md §3.4)
 -keep class org.moqui.mobile.LocationShare { *; }
@@ -74,6 +82,21 @@
 -keep class org.moqui.mobile.RustWebChromeClient {
     public static void pageServer(java.lang.String);
     public static void fullscreenOrientation(java.lang.String);
+}
+# ... and the mesh radio's USB and Bluetooth links (src/android.rs mesh_open, mesh_write, mesh_close, mesh_devices,
+# mesh_prepare, mesh_keep_in_background; plans/archive/Chat-Mesh.md §4.7, CM10)
+-keep class org.moqui.mobile.MeshRadio {
+    public static java.lang.String open(android.content.Context, long, java.lang.String, java.lang.String);
+    public static java.lang.String write(long, byte[]);
+    public static void close(long);
+    public static java.lang.String devices(android.content.Context, java.lang.String);
+    public static java.lang.String prepare(android.content.Context, java.lang.String, java.lang.String);
+    public static void keepInBackground(android.content.Context, boolean);
+}
+# ... and multicast held open for the LAN path's DNS-SD browse (src/android.rs lan_multicast; plans/archive/Chat-Mesh.md
+# §4.8)
+-keep class org.moqui.mobile.LanMulticast {
+    public static boolean hold(android.content.Context, boolean);
 }
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }

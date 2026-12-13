@@ -110,10 +110,9 @@ fn type_paragraph(doc: &Doc, words: &str) -> Vec<u8> {
 /// The board settings of the default conf, which a test conf does not read.
 const BOARD_CONF: &str = r#"<moqui-conf><board max-document-bytes="20971520" max-images="200" max-image-bytes="10485760" max-update-bytes="1048576"/></moqui-conf>"#;
 
-/// The rooms and their events are the process's: the tests that read events take turns.
+/// The rooms and their events are the process's: these tests take turns with every other test that uses them.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    crate::test_serial()
 }
 
 #[test]
@@ -1181,4 +1180,65 @@ fn a_space_recheck_asks_its_editors_again_and_a_board_closes_when_no_editor_can_
     super::leave(&key);
     super::tick();
     let _ = super::take_events();
+}
+
+/// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches
+/// its clients and the next save, and so is not written over; a page not open here is left to the caller; a user who
+/// may not change the page is refused.
+#[test]
+fn a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    // alice's private notes space: bob may not change it
+    call("org.moqui.resource.WikiServices.ensure#UserNotesSpace", &[]);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("NOTES_alice")),
+            ("pageName", Value::string("Reading")),
+            ("pageText", Value::string("# Reading\n\nMy notes.\n")),
+        ],
+    );
+    let page_id = to_plain_string(page.get("wikiPageId").unwrap());
+    let key = format!("WikiPage:{page_id}");
+    let _ = super::take_events();
+
+    // not open: the caller writes the page
+    assert!(!super::append(&key, "alice", "A line.").unwrap());
+
+    // open, with an edit of alice's not saved yet: the capture goes into the document, after it
+    let alice = super::join(&key, "alice", &[]).unwrap();
+    let alice_doc = client(&alice);
+    super::apply(&key, "alice", &type_paragraph(&alice_doc, "Typed before.")).unwrap();
+    let _ = updates_for(&key);
+    let capture = "### An article\n\n[An article](https://example.com/a)\n\nIts **point**.\n";
+    assert!(super::append(&key, "alice", capture).unwrap());
+    let sent = updates_for(&key);
+    assert_eq!(sent.len(), 1, "one update for the room's clients");
+    alice_doc
+        .transact_mut()
+        .apply_update(Update::decode_v1(&sent[0]).unwrap())
+        .unwrap();
+    let server = super::snapshot(&key).unwrap();
+    assert_eq!(super::markdown::render(&alice_doc), server);
+    assert!(
+        server.contains("Typed before.") && server.contains("Its **point**."),
+        "{server}"
+    );
+    assert!(server.find("Typed before.") < server.find("An article"), "{server}");
+    super::save(&key, Some("With a capture")).unwrap();
+    assert!(page_text("NOTES_alice", "Reading").contains("Its **point**."));
+
+    // bob may not change alice's page
+    let refused = super::append(&key, "bob", "Bob's capture.").unwrap_err();
+    assert_eq!(refused.code, 403);
+    assert!(super::append("Order:1", "alice", "x").is_err());
+    // closed, not just left: a later test's board of the same page id would otherwise find this text room open
+    super::leave(&key);
+    super::tick();
 }

@@ -438,13 +438,58 @@ pub(super) fn canvas_adjust(caller: &Caller, params: &Params) -> Answer {
     if !notices.is_empty() {
         text.push_str(&format!("\nnotices: {}", notices.join("; ")));
     }
-    canvas_turn(
-        caller,
-        params,
-        &canvas,
-        &text,
-        &format!("adjust-{}-{}", canvas.artifact_id, run::now_millis()),
-    )
+    let client_message_id = params
+        .text("clientMessageId")
+        .unwrap_or_else(|| format!("adjust-{}-{}", canvas.artifact_id, run::now_millis()));
+    // a similar change asked on another canvas before (AS28), looked for before this one is kept
+    let earlier = quietly(|| {
+        super::adjust::earlier_like(&caller.facade, &caller.user_id, &canvas.artifact_id, &request)
+    })
+    .unwrap_or_else(|error| {
+        tracing::warn!("the earlier canvas adjustments of {} could not be read: {error}", caller.user_id);
+        None
+    });
+    let answer = canvas_turn(caller, params, &canvas, &text, &client_message_id)?;
+    if let Err(error) = quietly(|| {
+        super::adjust::remember(
+            &caller.facade,
+            &canvas.conversation_id,
+            &client_message_id,
+            &request,
+            &canvas.dialect,
+            &canvas.artifact_id,
+        )
+    }) {
+        tracing::warn!("the adjustment of canvas {} was not kept: {error}", canvas.artifact_id);
+    }
+    if earlier.is_some() {
+        repeated_adjust(caller, &canvas, &request);
+    }
+    Ok(answer)
+}
+
+/// A change the user asked on a second canvas: a lesson of theirs on the dialect's skill, under their memory gate.
+fn repeated_adjust(caller: &Caller, canvas: &Canvas, request: &str) {
+    let Some(skill) = crate::ui::dialect(&canvas.dialect).map(|dialect| dialect.skill()) else {
+        return;
+    };
+    let Some(anchor) = crate::memory::Anchor::parse(skill) else {
+        return;
+    };
+    if !crate::approval::lesson_gate_open(&caller.factory, &caller.facade, &caller.user_id, &canvas.conversation_id) {
+        return;
+    }
+    let trigger = format!("Repeated Adjust: {}", crate::prompt::one_line(request, 200));
+    if let Err(error) = crate::memory::propose_lesson(
+        &caller.facade,
+        &caller.user_id,
+        &anchor,
+        &super::adjust::lesson_of(request),
+        Some(&trigger),
+        Some(&canvas.conversation_id),
+    ) {
+        tracing::warn!("a repeated adjustment was not kept as a lesson: {error}");
+    }
 }
 
 /// `POST canvasProblems`: what the page reported after it drew the canvas, each mapped to its skill section and rule

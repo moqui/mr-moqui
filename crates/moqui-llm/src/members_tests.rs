@@ -727,7 +727,7 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A form question of a chat agent (plans/LLM-A2A-Assist2.md AS11): its card carries the fields, so the person who
+/// A form question of a chat agent (plans/archive/LLM-A2A-Assist2.md AS11): its card carries the fields, so the person who
 /// asked answers it in the room; another member may not, values that do not fit the fields are refused as the
 /// drawer's are, and the card says it was answered without the values.
 #[test]

@@ -31,8 +31,8 @@
     const expandExpr = (text) => `ec.resource.expand(${jsString(text)})`;
 
     // What Java's template writes as a GString (a set's value and default-value, a field-map value, a compare value,
-    // a name): expanded with no localization, and a literal when there is nothing to expand (plans/Profiling3.md W14,
-    // D1). A text with no `$`, or only a trailing one, is unchanged by an expand.
+    // a name): expanded with no localization, and a literal when there is nothing to expand
+    // (plans/archive/Profiling3.md W14, D1). A text with no `$`, or only a trailing one, is unchanged by an expand.
     const literalOrExpand = (text) => {
         const value = text == null ? "" : String(text);
         if (value.indexOf("$") >= 0 && value.charAt(value.length - 1) !== "$") {
@@ -292,7 +292,7 @@
     };
 
     // A sync call is one host call, ec.service.callXml(name, flags, timeout, inMap, fields), with the options as the
-    // bits of service.rs's call_xml (plans/Profiling3.md S3a); an async call keeps the builder.
+    // bits of service.rs's call_xml (plans/archive/Profiling3.md S3a); an async call keeps the builder.
     const serviceCallXml = (node) => {
         const inMap = attr(node, "in-map");
         const tx = attr(node, "transaction");
@@ -497,8 +497,8 @@
                 else if (auto !== "false" && auto !== "") autoCondition = auto;
             } else if (!maps.length) autoCondition = "context";
             // One host call, ec.entity.findOneXml(name, flags, autoMap, fields, selectFields), with the options as the
-            // bits of entities.rs's find_one_xml (plans/Profiling3.md S3b), when each option is written as true or
-            // false; an option that is an expression keeps the chain.
+            // bits of entities.rs's find_one_xml (plans/archive/Profiling3.md S3b), when each option is written as true
+            // or false; an option that is an expression keeps the chain.
             const literal = (name) => !has(node, name) || attr(node, name) === "true" || attr(node, name) === "false";
             if (literal("cache") && literal("for-update") && literal("for-no-key-update") && literal("use-clone")) {
                 oneLock(node);

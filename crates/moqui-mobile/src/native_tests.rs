@@ -27,6 +27,7 @@ fn account(id: &str) -> Account {
         display: String::new(),
         server_name: String::new(),
         device_mode: None,
+        ..Default::default()
     }
 }
 
@@ -168,4 +169,37 @@ fn a_package_download_is_tried_again_only_when_it_may_go_on() {
     ] {
         assert_eq!(package_outcome(&ended), PACKAGE_DONE, "{ended:?}");
     }
+}
+
+/// A distributor's endpoint: https always; plain http only to this phone itself and only in a debug build (a local ntfy
+/// server through `adb reverse`, for the emulator's checks); never another host's plain http.
+#[test]
+fn a_unifiedpush_endpoint_is_https_or_in_a_debug_build_the_phones_own_loopback() {
+    for debug in [false, true] {
+        assert!(endpoint_taken("https://ntfy.sh/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://ntfy.example.com/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://10.0.2.2:18680/upAbc?up=1", debug));
+        assert!(!endpoint_taken("http://localhost.evil.example/upAbc", debug));
+        assert!(!endpoint_taken("ftp://localhost/upAbc", debug));
+    }
+    assert!(endpoint_taken("http://localhost:18680/upAbc?up=1", true));
+    assert!(endpoint_taken("http://127.0.0.1:18680/upAbc?up=1", true));
+    assert!(!endpoint_taken("http://localhost:18680/upAbc?up=1", false));
+    assert!(!endpoint_taken("http://127.0.0.1:18680/upAbc?up=1", false));
+}
+
+/// The accounts whose push registration came or went in a registration round: the phone APK's SIM texts check in again
+/// with each (its `pushService`), and with none other.
+#[test]
+fn a_registration_round_names_the_accounts_registered_or_let_go() {
+    let mut before = PushRecord::default();
+    before.registered.insert("a".to_string(), "P1".to_string());
+    before.registered.insert("b".to_string(), "P2".to_string());
+    let mut after = before.clone();
+    assert!(registration_changes(&before, &after).is_empty());
+    after.registered.remove("b");
+    after.registered.insert("c".to_string(), "P3".to_string());
+    // a changed registration id of one still registered says nothing new of its push service
+    after.registered.insert("a".to_string(), "P9".to_string());
+    assert_eq!(registration_changes(&before, &after), ["b", "c"]);
 }

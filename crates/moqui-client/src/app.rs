@@ -34,6 +34,7 @@ use crate::account::{Account, Accounts};
 use crate::bridge::Sockets;
 use crate::conf::{ClientConf, DeviceMode};
 use crate::keys::Keys;
+use crate::lan::{Path as Reached, Routes};
 use crate::packages::Packages;
 use crate::proxy::Proxy;
 use crate::store::Store;
@@ -66,7 +67,8 @@ pub trait ClientHost: Send + Sync {
 
 /// The client's state, shared by the host and the client's threads.
 pub struct Client {
-    pub(crate) accounts: Mutex<Accounts>,
+    /// Shared with the proxy's paths, which remember the local addresses that answered ([`crate::lan`]).
+    pub(crate) accounts: Arc<Mutex<Accounts>>,
     pub(crate) keys: Keys,
     /// The accounts' stores, in `data/` of the client's directory.
     pub(crate) stores: Stores,
@@ -86,6 +88,8 @@ pub struct Client {
     pub(crate) sockets: Sockets,
     /// The accounts' vault sessions and what the app keeps of their vaults (`vault/`).
     vault: Vaults,
+    /// The accounts' own mesh radios (plans/archive/Chat-Mesh.md §4.7), with the `mesh` feature.
+    pub(crate) mesh: crate::mesh::Radios,
     /// Set by [`Self::shutdown`], which the threads wait on.
     stopped: Mutex<bool>,
     stop: Condvar,
@@ -99,8 +103,10 @@ impl Client {
     ///
     /// Returns an error when the proxy's HTTP client cannot be made.
     pub fn new(dir: &Path, keys: Keys, read_conf: Box<dyn Fn() -> ClientConf + Send + Sync>) -> Result<Self, String> {
+        let accounts = Arc::new(Mutex::new(Accounts::load(dir)));
+        let routes = Arc::new(Routes::new(Some(Arc::clone(&accounts))));
         Ok(Self {
-            accounts: Mutex::new(Accounts::load(dir)),
+            accounts,
             keys,
             stores: Stores::new(dir),
             packages: Packages::new(dir),
@@ -110,9 +116,10 @@ impl Client {
             mirror: Mirror::default(),
             feeds: Feeds::default(),
             flusher: Flusher::default(),
-            proxy: Proxy::new().map_err(|err| err.to_string())?,
+            proxy: Proxy::with_routes(routes).map_err(|err| err.to_string())?,
             sockets: Sockets::default(),
             vault: Vaults::new(dir),
+            mesh: crate::mesh::Radios::default(),
             stopped: Mutex::new(false),
             stop: Condvar::new(),
         })
@@ -212,6 +219,7 @@ impl Client {
         self.flusher.wake();
         self.mirror.cancel();
         self.sockets.close_all();
+        self.mesh.stop_all();
     }
 
     /// Whether [`Self::shutdown`] was called.
@@ -299,10 +307,73 @@ impl Client {
         moqui_lib::sync::lock(&self.comms).remove(id);
     }
 
-    /// A client config of an account was answered: its comms app noted.
-    pub fn config_seen(&self, id: &str, body: &[u8]) {
+    /// A client config of an account was answered by its server: its comms app noted, and the pin and local addresses
+    /// of its LAN path kept (`server.features.lan`, [`Routes::learn`]); a pin only from an answer over the public name
+    /// (`over_lan` false: the sign-in's, or a page's request whose answer did not come on a local address).
+    pub fn config_seen(&self, id: &str, body: &[u8], over_lan: bool) {
         let root = comms_root_in(body).unwrap_or_else(|| offline::DEFAULT_COMMS_ROOT.to_string());
         moqui_lib::sync::lock(&self.comms).insert(id.to_string(), root);
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        let config: Option<Value> = serde_json::from_slice(body).ok();
+        if let Some(config) = &config {
+            // the server's radios, the user's addresses and follows, the direct rooms' people
+            // (plans/archive/Chat-Mesh.md §4.7)
+            crate::mesh::config_seen(self, id, &config["server"]["features"]["mesh"]);
+        }
+        if let (Some(server), Some(config)) = (server, config) {
+            self.proxy
+                .routes()
+                .learn(&server, &config["server"]["features"]["lan"], over_lan);
+        }
+    }
+
+    /// The server of the account `id` said its local addresses over the mesh ([`Routes::heard_by_mesh`]): whether they
+    /// were taken.
+    #[cfg_attr(not(feature = "mesh"), allow(dead_code))]
+    pub(crate) fn addresses_heard(&self, id: &str, addresses: &[String]) -> bool {
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        server.is_some_and(|server| self.proxy.routes().heard_by_mesh(&server, addresses))
+    }
+
+    /// The path the server of the account `id` was last reached on: its name, a local address, or neither.
+    pub fn path_of(&self, id: &str) -> Reached {
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        server.map_or(Reached::Internet, |server| self.proxy.routes().path(&server))
+    }
+
+    /// Set the local addresses the user entered for the account `id`, for a routed network with no multicast, and
+    /// save the accounts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an account not here, or when the accounts cannot be saved.
+    pub fn set_local_addresses(&self, id: &str, addresses: &[String]) -> Result<(), String> {
+        let server = {
+            let mut accounts = moqui_lib::sync::lock(&self.accounts);
+            if !accounts.set_local_addresses(id, addresses) {
+                return Err("The account is not on this device".to_string());
+            }
+            accounts.save().map_err(|err| err.to_string())?;
+            accounts
+                .get(id)
+                .map(|account| account.server.clone())
+                .unwrap_or_default()
+        };
+        self.proxy.routes().addresses_changed(&server);
+        Ok(())
+    }
+
+    /// The local addresses of the account `id` ([`crate::lan::addresses_of`]); none for an account not here.
+    pub fn local_addresses(&self, id: &str) -> Option<Value> {
+        moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(crate::lan::addresses_of)
     }
 
     /// Read the conf and the current account's comms app on a thread of their own, so neither is first read on the

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rows of a node that takes links (plans/archive/Edge-Node.md §5.3, plans/Edge-Node2.md §4.10): the public host
+//! The rows of a node that takes links (plans/archive/Edge-Node.md §5.3, plans/archive/Edge-Node2.md §4.10): the public host
 //! names it answers for each pairing (`moqui.edge.EdgeHost`) and the pairings themselves (`moqui.edge.EdgeClient`), as
 //! the System app's Edge Clients screens and a pairing's Configure read and write them. They need no link: the host's
 //! edge link keeps a table of the host names in memory and loads it again when told
@@ -130,7 +130,7 @@ pub fn list(facade: &EntityFacade, node: Option<&str>) -> Result<Vec<EdgeHostInf
 ///
 /// Refuses a name that is not a DNS name, a mode other than passthrough or terminate, a pairing that is not active,
 /// and a name another pairing has, with the generic [`super::claims::HELD_BY_ANOTHER`] (the first claim holds,
-/// plans/Edge-Node2.md §4.1; the Domains screen shows which pairing has it); returns the entity facade's error.
+/// plans/archive/Edge-Node2.md §4.1; the Domains screen shows which pairing has it); returns the entity facade's error.
 pub fn add(facade: &EntityFacade, host: &EdgeHostInfo) -> Result<EdgeHostInfo, Error> {
     let name = normalize(&host.host_name)
         .ok_or_else(|| Error::new(format!("{} is not a host name", host.host_name.trim())))?;
@@ -242,7 +242,7 @@ fn save(
     Ok(())
 }
 
-/// The refusal of a host name that is an edge member's link name (plans/Edge-Node2.md §4.7): another pairing's gets the
+/// The refusal of a host name that is an edge member's link name (plans/archive/Edge-Node2.md §4.7): another pairing's gets the
 /// generic [`super::claims::HELD_BY_ANOTHER`], the pairing's own says what it is.
 fn link_name_held(name: &str, holder: &str, node: &str) -> Error {
     if holder == node {
@@ -254,7 +254,7 @@ fn link_name_held(name: &str, holder: &str, node: &str) -> Error {
     }
 }
 
-/// An edge member's own link name on a front node (plans/Edge-Node2.md §4.7): an `EdgeHost` row in [`HOST_LINK_NAME`]
+/// An edge member's own link name on a front node (plans/archive/Edge-Node2.md §4.7): an `EdgeHost` row in [`HOST_LINK_NAME`]
 /// mode, whose connections pass through to that member alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkName {
@@ -297,7 +297,7 @@ pub struct LinkClaim {
     pub moved_from: Option<String>,
 }
 
-/// Keep `name` as member `member`'s link name for pairing `node` (plans/Edge-Node2.md §4.7), from the member's Hello
+/// Keep `name` as member `member`'s link name for pairing `node` (plans/archive/Edge-Node2.md §4.7), from the member's Hello
 /// on a front node, in a transaction of its own: a new name is inserted only while it is free, a link name of the
 /// pairing moves to `member` (a member that came back with another instance id), and the member's other link names go.
 /// A name no member sends any more stays until it is removed on Domains.
@@ -452,7 +452,7 @@ pub fn clients(facade: &EntityFacade) -> Result<Vec<EdgeClientInfo>, Error> {
 }
 
 /// Set a pairing's own caps: the size cap on the items waiting for it (`EdgeClient.queueMaxMegabytes`,
-/// plans/Edge-Node2.md §4.1), which the retention pass and the content it sends count against, and the cap on its
+/// plans/archive/Edge-Node2.md §4.1), which the retention pass and the content it sends count against, and the cap on its
 /// replicated records (`replicaMaxRows`, SEC-CLU-02); `None` unsets one, so the conf's `queue-max-megabytes` or
 /// `replica-max-rows` holds for it. A pause at a cap ends: its next send over a cap pauses it again.
 ///

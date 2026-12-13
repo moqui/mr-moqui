@@ -1,0 +1,23 @@
+<screen require-authentication="false">
+    <!-- the terminal pass (plans/archive/MR-Upgrade-Framework.md, Fixes from the record passes): a blank display between a cell's
+         links adds no line; a field-row-big's title is its row's label -->
+    <transition name="open"><default-response type="none"/></transition>
+    <transition name="save"><default-response type="none"/></transition>
+    <actions><set field="rows" from="[{id: 'R1'}, {id: 'R2'}]"/></actions>
+    <widgets>
+        <form-list name="Rows" list="rows" skip-form="true">
+            <field name="id"><default-field title="Links">
+                <link url="open" text="A ${id}" link-type="anchor"/><display text=" "/><link url="open" text="B ${id}" link-type="anchor"/>
+            </default-field></field>
+        </form-list>
+        <form-single name="Card" transition="save">
+            <field name="cardNumber"><default-field title=""><text-line/></default-field></field>
+            <field name="expireDate"><default-field title=""><text-line/></default-field></field>
+            <!-- a row of ignored or hidden fields draws no title (round 2 terminal fixes) -->
+            <field name="areaCode"><default-field><ignored/></default-field></field>
+            <field name="contactNumber"><default-field><hidden/></default-field></field>
+            <field-layout><field-row-big title="Card"><field-ref name="cardNumber"/><field-ref name="expireDate"/></field-row-big>
+                <field-row-big title="Phone"><field-ref name="areaCode"/><field-ref name="contactNumber"/></field-row-big></field-layout>
+        </form-single>
+    </widgets>
+</screen>

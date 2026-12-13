@@ -396,7 +396,7 @@ along with this software (see the LICENSE.md file). If not, see
             as an expression and in words, its state (scheduled, due, requested: a run was asked for, running, failing:
             its newest run failed, late: due for more than ten minutes and not started, paused, ended: outside its
             dates, manual: no schedule) with its text, its next run and its last (as times, and as text in the
-            machine's time zone, timeZone, which is the zone a schedule is read in), the run its lock holds, the class
+            server's time zone (instance@default-time-zone), timeZone, which is the zone a schedule is read in), the run its lock holds, the class
             of its last error and whether a run outside its schedule is registered. Narrowed by state (all, the
             default; attention: failing or late; failing, late, paused, running), owner (ownerApp; _none for the
             unregistered) and a term of its name or description. A job run carries no organization: the jobs of every
@@ -461,7 +461,7 @@ along with this software (see the LICENSE.md file). If not, see
             (NOT_REGISTERED), a control or parameter its owner did not register (NOT_EDITABLE,
             NOT_REGISTERED_PARAMETER), INVALID_SCHEDULE, INVALID_VALUE, NOT_ELIGIBLE, the owner's permission
             (OWNER_PERMISSION) and a stale revision. Each change leaves an audit row with the reason. Answers the new
-            revision and the job's state and next run in the machine's time zone. Needs
+            revision and the job's state and next run in the server's time zone. Needs
             ADMIN_OPERATION_MANAGE.</description>
         <in-parameters>
             <parameter name="jobName" required="true"/>
@@ -495,7 +495,7 @@ along with this software (see the LICENSE.md file). If not, see
             within a bounded range: from fromDate (by default defaultDays days back, at most rangeDays) to thruDate.
             Each: its id and job, its state (failed; running: the run its job's lock holds; stopped: never ended and not
             what the lock holds; itemsFailed: ended without an error while its own results count failed items, which is
-            never listed as a success; succeeded) with its text, its start (also in the machine's time zone) and
+            never listed as a success; succeeded) with its text, its start (also in the server's time zone) and
             duration, the class of its error and one masked line of it, the numbers among its results (countList), its
             trace id and whether a person or the scheduler started it. Never a message, a result text or a parameter.
             Narrowed by job and state (all, failed, running, ended). A job run carries no organization. Needs
@@ -717,7 +717,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationTopics.js').execute('storeTopicSubscription', context))</script></actions>
     </service>
 
-    <!-- Web protection (plans/Edge-Node2.md §4.3): this server's, in memory; System › Security › Web Protection -->
+    <!-- Web protection (plans/archive/Edge-Node2.md §4.3): this server's, in memory; System › Security › Web Protection -->
     <service verb="get" noun="WebProtection" type="rust" location="moqui_core::service::web_protection::get_web_protection"
             allow-remote="false" transaction="ignore">
         <description>What this server's web protection is limiting, denying and banning now: started (false on a server
@@ -747,7 +747,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="Keys" type="rust" location="moqui_core::service::keys::get_keys"
             allow-remote="false" transaction="ignore">
-        <description>The key inventory (plans/Sealed-Secrets.md §3.11, S14), never a key: keyring (false on a server with
+        <description>The key inventory (plans/archive/Sealed-Secrets.md §3.11, S14), never a key: keyring (false on a server with
             no seal, whose keys come from the conf); purposeList, each purpose of the keyring with what it protects, its
             kind (encryption or signing), the lifetime a signing version verifies after a rotation, the active version, when
             it was made and its age, a warning past the rotation policy (policyDays, seal@key-rotation-days) or, for an
@@ -767,7 +767,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="rotate" noun="Key" type="rust" location="moqui_core::service::keys::rotate_key"
             allow-remote="false" transaction="ignore">
-        <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/Sealed-Secrets.md
+        <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/archive/Sealed-Secrets.md
             §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
             moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before
             verify nothing from now on, every session ends (sessionsEnded) and externalList names the credentials to change

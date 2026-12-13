@@ -347,12 +347,13 @@ impl Session {
                     }
                     self.assist_call("follow", "follow", "post", params);
                 }
+                let name = self.assist.agent_name();
                 let text = if self.assist.follow_off {
-                    "Follow off: Assist's screens show as notes."
+                    format!("Follow off: {name}'s screens show as notes.")
                 } else {
-                    "Follow on: the screen follows Assist."
+                    format!("Follow on: the screen follows {name}.")
                 };
-                self.set_message(text.to_string(), false);
+                self.set_message(text, false);
             }
             Act::Settings => {
                 self.overlays
@@ -405,6 +406,14 @@ impl Session {
             self.overlays.push(Overlay::Prompt(prompt));
             return;
         }
+        // a password is sent as it was typed
+        if prompt.then == PromptThen::AssistConfirm {
+            let password = prompt.text;
+            let params = BTreeMap::from([("password".to_string(), password.clone())]);
+            self.assist_call("deciderTicket", "deciderTicket", "post", params);
+            self.assist.confirming = Some(crate::assist::Secret(password));
+            return;
+        }
         let text = prompt.text.trim().to_string();
         match prompt.then {
             PromptThen::AssistText => self.assist_send(&text),
@@ -425,7 +434,38 @@ impl Session {
                 ]);
                 self.assist_call("answer", "answer", "post", params);
             }
-            PromptThen::SaveFind(_) => {}
+            PromptThen::AssistCode(password) => {
+                let params = BTreeMap::from([("password".to_string(), password.0.clone()), ("code".to_string(), text)]);
+                self.assist_call("deciderTicket", "deciderTicket", "post", params);
+                self.assist.confirming = Some(password);
+            }
+            PromptThen::AssistName => {
+                let mut params = BTreeMap::from([
+                    ("kind".to_string(), "name".to_string()),
+                    ("value".to_string(), text),
+                    ("surface".to_string(), "tui".to_string()),
+                ]);
+                if let Some(agent_id) = self.settings_overlay().map(|settings| settings.agent_id.clone()) {
+                    if !agent_id.is_empty() {
+                        params.insert("agentId".to_string(), agent_id);
+                    }
+                }
+                self.assist_call("settings:post:name:", "settings", "post", params);
+            }
+            PromptThen::AssistTurns => {
+                let mut params = BTreeMap::from([
+                    ("kind".to_string(), "turns".to_string()),
+                    ("value".to_string(), text.trim().to_string()),
+                    ("surface".to_string(), "tui".to_string()),
+                ]);
+                if let Some(agent_id) = self.settings_overlay().map(|settings| settings.agent_id.clone()) {
+                    if !agent_id.is_empty() {
+                        params.insert("agentId".to_string(), agent_id);
+                    }
+                }
+                self.assist_call("settings:post:turns:", "settings", "post", params);
+            }
+            PromptThen::AssistConfirm | PromptThen::SaveFind(_) => {}
         }
     }
 
@@ -437,7 +477,7 @@ impl Session {
             "Edit in screen" => "edit",
             "Reject" => {
                 self.overlays.push(Overlay::Prompt(Prompt {
-                    title: "Reject: what should Assist do instead?".to_string(),
+                    title: format!("Reject: what should {} do instead?", self.assist.agent_name()),
                     text: String::new(),
                     then: PromptThen::AssistReject(approval_id.to_string()),
                 }));
@@ -455,6 +495,33 @@ impl Session {
     /// Left) go between the lists, Up and Down between the rows, what is typed filters the list, Esc closes.
     pub(super) fn assist_settings_key(&mut self, mut settings: Settings, press: &KeyPress) {
         self.overlays.pop();
+        // General's name row: Enter or Space edits it in a prompt over the overlay
+        if matches!(press.key, Key::Enter | Key::Char(' ')) {
+            if let Some(turns) = settings.turns_at() {
+                let default = settings.turns.map_or(0, |(_, default)| default);
+                self.overlays.push(Overlay::AssistSettings(Box::new(settings)));
+                self.overlays.push(Overlay::Prompt(Prompt {
+                    title: format!("Turns allowed (empty: the default, {default})"),
+                    text: turns,
+                    then: PromptThen::AssistTurns,
+                }));
+                return;
+            }
+            if let Some(name) = settings.name_at() {
+                let default = settings
+                    .name
+                    .as_ref()
+                    .map_or("Assist", |(_, default)| default.as_str())
+                    .to_string();
+                self.overlays.push(Overlay::AssistSettings(Box::new(settings)));
+                self.overlays.push(Overlay::Prompt(Prompt {
+                    title: format!("Your assistant's name (empty: {default})"),
+                    text: name,
+                    then: PromptThen::AssistName,
+                }));
+                return;
+            }
+        }
         match &press.key {
             Key::Escape | Key::F(12) => return,
             Key::Tab | Key::Right => settings.next_tab(true),
@@ -528,6 +595,28 @@ impl Session {
         }
     }
 
+    /// The user's name for Assist a settings answer gives (`general.name`), as the `assist` agent's in the bootstrap, so
+    /// the pane shows it at once.
+    fn take_assist_name(&mut self, value: &Value) {
+        let Some(name) = value.get("general").and_then(|general| general.get("name")) else {
+            return;
+        };
+        let shown = [name.get("value"), name.get("default")]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|text| !text.is_empty())
+            .unwrap_or("Assist")
+            .to_string();
+        if let Some(boot) = self.assist.bootstrap.as_mut() {
+            for (id, agent_name) in &mut boot.agents {
+                if id == "assist" {
+                    agent_name.clone_from(&shown);
+                }
+            }
+        }
+    }
+
     /// A change answered (or refused): once none is in flight, the lists are read again, as the server has them after
     /// all of them.
     fn settings_posted(&mut self) {
@@ -538,7 +627,15 @@ impl Session {
 
     // ---- the calls ----
 
-    fn assist_call(&mut self, lane: &str, call: &str, method: &str, parameters: BTreeMap<String, String>) {
+    fn assist_call(&mut self, lane: &str, call: &str, method: &str, mut parameters: BTreeMap<String, String>) {
+        // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
+        // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
+        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+            if let Some(ticket) = &self.assist.decider_ticket {
+                parameters.insert("deciderTicket".to_string(), ticket.clone());
+            }
+            self.assist.decider_pending = Some((lane.to_string(), call.to_string(), parameters.clone()));
+        }
         self.lanes.push(
             Purpose::Assist(lane.to_string()),
             LinkCall::Json {
@@ -547,6 +644,40 @@ impl Session {
                 parameters,
             },
         );
+    }
+
+    /// `deciderTicket` answered: the code's prompt when the account needs one, else the ticket kept and the refused
+    /// decision sent again.
+    fn decider_confirmed(&mut self, value: &Value) {
+        let password = self.assist.confirming.take();
+        if value.get("codeNeeded").and_then(Value::as_bool) == Some(true) {
+            let title = value
+                .get("codeText")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("The code of your second factor")
+                .to_string();
+            self.overlays.push(Overlay::Prompt(Prompt {
+                title,
+                text: String::new(),
+                then: PromptThen::AssistCode(password.unwrap_or_default()),
+            }));
+            return;
+        }
+        let Some(ticket) = value
+            .get("ticket")
+            .and_then(Value::as_str)
+            .filter(|ticket| !ticket.is_empty())
+        else {
+            self.assist.decider_pending = None;
+            self.set_message("The server gave no confirmation".to_string(), true);
+            return;
+        };
+        self.assist.decider_ticket = Some(ticket.to_string());
+        if let Some((lane, call, mut parameters)) = self.assist.decider_pending.take() {
+            parameters.remove("deciderTicket");
+            self.assist_call(&lane, &call, "post", parameters);
+        }
     }
 
     /// The client's id and page version, which every turn, follow, context and decision carries.
@@ -578,7 +709,7 @@ impl Session {
         if text.is_empty() {
             return;
         }
-        let max = self.assist.bootstrap.as_ref().map_or(16000, |boot| boot.max_chars);
+        let max = self.assist.bootstrap.as_ref().map_or(64000, |boot| boot.max_chars);
         if text.chars().count() > max {
             self.assist.composer = text.to_string();
             self.set_message(format!("A message holds at most {max} characters."), true);
@@ -646,6 +777,7 @@ impl Session {
     }
 
     pub(super) fn assist_reply(&mut self, lane: &str, result: Result<Value, LinkError>) {
+        let result_code = result.as_ref().err().and_then(crate::assist::error_code);
         let value = match result
             .map_err(|err| error_text(&err))
             .and_then(|value| match answered_error(&value) {
@@ -654,6 +786,23 @@ impl Session {
             }) {
             Ok(value) => value,
             Err(error) => {
+                let call = lane.split(':').next().unwrap_or(lane);
+                if matches!(call, "decide" | "submitted" | "returnHandoff")
+                    && result_code.as_deref() == Some("decider_ticket")
+                {
+                    // the key this terminal signs in by is a program's: the user confirms who they are once
+                    self.assist.decider_ticket = None;
+                    self.overlays.push(Overlay::Prompt(Prompt {
+                        title: "Confirm your password to decide here".to_string(),
+                        text: String::new(),
+                        then: PromptThen::AssistConfirm,
+                    }));
+                    return;
+                }
+                if call == "deciderTicket" {
+                    self.assist.confirming = None;
+                    self.assist.decider_pending = None;
+                }
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
                 }
@@ -678,6 +827,13 @@ impl Session {
         };
         let client = self.assist.client_id();
         let call = lane.split(':').next().unwrap_or(lane);
+        if call == "deciderTicket" {
+            self.decider_confirmed(&value);
+            return;
+        }
+        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+            self.assist.decider_pending = None;
+        }
         match call {
             "bootstrap" => {
                 let boot = Bootstrap::of(&value);
@@ -755,8 +911,14 @@ impl Session {
                     .collect();
                 self.open_menu("Conversations", items);
             }
-            "settings" if lane.starts_with("settings:post") => self.settings_posted(),
-            "settings" => self.take_settings(&value),
+            "settings" if lane.starts_with("settings:post") => {
+                self.take_assist_name(&value);
+                self.settings_posted();
+            }
+            "settings" => {
+                self.take_assist_name(&value);
+                self.take_settings(&value);
+            }
             "memory" if lane == "memory:settings" => self.settings_posted(),
             "tasks" => {
                 let items = value
@@ -788,9 +950,11 @@ impl Session {
         let mut refresh = false;
         for event in events {
             let ctx_client = self.assist.client_id();
+            let agent_name = self.assist.agent_name();
             let ctx = crate::assist::state::Ctx {
                 client_id: &ctx_client,
                 follow_on: !self.assist.follow_off,
+                agent_name: &agent_name,
             };
             for effect in self.assist.thread.apply(run_id, event, ctx) {
                 match effect {
@@ -871,7 +1035,10 @@ impl Session {
                     }
                     if self.edits.any_dirty() {
                         self.set_message(
-                            format!("Assist opened {title}; not followed while this screen has unsaved edits."),
+                            format!(
+                                "{} opened {title}; not followed while this screen has unsaved edits.",
+                                self.assist.agent_name()
+                            ),
                             false,
                         );
                         self.assist.queue.clear();
@@ -897,8 +1064,11 @@ impl Session {
                         None => Err(format!("no field {field} here")),
                     };
                     match outcome {
-                        Ok(filled) => self.set_message(format!("Assist filled {filled}"), false),
-                        Err(why) => self.set_message(format!("Assist could not fill {label}: {why}"), true),
+                        Ok(filled) => self.set_message(format!("{} filled {filled}", self.assist.agent_name()), false),
+                        Err(why) => self.set_message(
+                            format!("{} could not fill {label}: {why}", self.assist.agent_name()),
+                            true,
+                        ),
                     }
                 }
                 Follow::Focus { tui_id } => {
@@ -978,7 +1148,8 @@ impl Session {
             self.focus_key(&save);
         }
         self.assist.focused = false;
-        self.set_message(format!("Assist filled {title} — review, then Enter on Save"), false);
+        let name = self.assist.agent_name();
+        self.set_message(format!("{name} filled {title} — review, then Enter on Save"), false);
     }
 }
 

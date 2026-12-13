@@ -90,6 +90,24 @@ test("the other person's video coming or going in a call of two is a prompt, not
     }
 });
 
+// Found on the Android emulator (Testing-Needed, Comms on a phone): on the phone's full-screen call, a banner (the other
+// side's video, the call on hold) pushed the call's stage into a second column off the screen (Quasar's column wraps),
+// and its white text showed on a white banner.
+test("the full-screen call keeps one column, and its tonal banners are a tint of the dark screen", async () => {
+    const js = await (await fetch("/js/WebrootCall.js")).text();
+    assert.ok(js.includes("'<div class=\"m-call column no-wrap\" data-call-keys"), "the call's root is a column that does not wrap");
+    const css = await (await fetch("/css/WebrootVue.qvt.css")).text();
+    assert.ok(/\.m-call-full \.q-banner\.m-tonal\s*\{[^}]*background:rgba\(255,255,255,\.12\)/.test(css), "the full-screen call's tonal banners");
+    assert.ok(/\.m-call-full > \.q-banner\s*\{[^}]*flex-shrink:0/.test(css), "a banner keeps its height in the column that does not wrap");
+    // in the light theme too: its text colors are the dark theme's (a light theme's warning or negative is about 2:1 on
+    // the dark tint), and the compact view (the stage and the hang-up bar) gives up the screen's min-height to the banners
+    const full = (css.match(/\.m-call-full\s*\{([^}]*)\}/) || [])[1] || "";
+    for (const name of ["--m-warning-text", "--m-negative-text", "--m-positive-text", "--m-link", "--m-text"]) {
+        assert.ok(new RegExp(name + ":").test(full), "the full-screen call sets " + name);
+    }
+    assert.ok(/\.m-call-full > \.m-call-compact\s*\{[^}]*flex:1 1 auto;[^}]*min-height:0 !important/.test(css), "the compact view fits the screen");
+});
+
 test("a call shows in the side panel on a desktop's width and on the call screen on a phone's", () => {
     reset();
     const opened = [];
@@ -263,6 +281,99 @@ test("call waiting: a refused hold keeps the call and answers nothing; a held le
     }
 });
 
+test("a ring that expired rings no more, and one ringing stops when its time runs out while the call goes on", async () => {
+    reset();
+    const ring = call.ring;
+    call.ring = () => {};
+    try {
+        call.remember(view("R1", { status: "ringing", myLegStatus: "offered", ringExpireDate: Date.now() - 1000 }));
+        assert.deepEqual(state.ringing, [], "expired before it was seen");
+        call.remember(view("R2", { status: "active", myLegStatus: "offered", ringExpireDate: Date.now() + 100 }));
+        assert.deepEqual(state.ringing, ["R2"]);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.deepEqual(state.ringing, [], "its ring's time ran out");
+        // a ring with no expiry rings until the call says otherwise
+        call.remember(view("R3", { status: "ringing", myLegStatus: "offered" }));
+        assert.deepEqual(state.ringing, ["R3"]);
+        call.remember(view("R3", { status: "ended", myLegStatus: "canceled" }));
+        assert.deepEqual(state.ringing, []);
+    } finally {
+        call.ring = ring;
+    }
+});
+
+// MD6 check 7 on the emulator: the m-call screen's own load and watcher, with what its template and computed values give
+test("the phone's Answer: the call's screen answers the call the app hands it, the next one answered while the same screen shows, and a late answer of the call before takes nothing", async () => {
+    reset();
+    const host = window.moquiDesktop;
+    const saved = { request: call.request, answer: call.answer, loadRecording: call.loadRecording };
+    const answered = [];
+    const told = [];
+    const taken = new Set();
+    // the app's one answer for each call it rang (`call_take_answer`)
+    const heldTakes = {};
+    window.moquiDesktop = { takeAnswer: (id) => heldTakes[id] ? new Promise((resolve) => { heldTakes[id] = () => resolve(!taken.has(id) && taken.add(id) && true); })
+        : Promise.resolve(!taken.has(id) && taken.add(id) && true),
+        callState: (id, what) => { told.push(id + ":" + what); return Promise.resolve(); } };
+    // callState answers at once, but for a call whose answer is held until let go
+    const held = {};
+    const views = { B1: view("B1", { status: "ended", myLegStatus: "left" }) };
+    call.request = (name, params) => {
+        const id = params.callSessionId;
+        const answer = () => ({ call: views[id] || view(id, { status: "ringing", myLegStatus: "offered" }) });
+        if (name === "callState" && held[id]) return new Promise((resolve) => { held[id] = () => resolve(answer()); });
+        return Promise.resolve(name === "callState" ? answer() : {});
+    };
+    call.answer = (id) => { answered.push(id); return Promise.resolve({ callLegId: "L-" + id }); };
+    call.loadRecording = () => {};
+    const screen = moqui.qvtComponents["m-call"];
+    const vm = Object.assign(screen.data.call({ $root: { currentParameters: {} } }), { callSessionId: "A1", $root: { currentParameters: { answer: "true" } },
+        e2eeUnsupported: false, offline: false, keysInShell: false, inThis: false, startPreview() {} });
+    Object.keys(screen.methods).filter((name) => !["startPreview"].includes(name)).forEach((name) => { vm[name] = screen.methods[name].bind(vm); });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const open = (id) => { vm.callSessionId = id; screen.watch.callSessionId.call(vm); };
+    try {
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1"], "the call answered on the phone is answered here");
+        // left, its screen still showing: the phone answers the next call, which opens on the same screen
+        open("A2");
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "the next call answered on the phone is answered too");
+        vm.load();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2"], "a load again answers nothing twice");
+        // a call left (its screen's load after the leave, its answer slow), and the next call answered on the phone opens
+        // the screen before that answer comes: the late answer of the call left takes nothing of the next one
+        open("B1");
+        await settle();
+        held.B1 = true;
+        held.B2 = true;
+        vm.load();
+        open("B2");
+        held.B1();
+        await settle();
+        held.B2();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2", "B2"], "the next call is answered, not told left by the late answer");
+        assert.ok(!told.includes("B2:left"), "the app is not told the next call was left: " + told.join(", "));
+        // the app's answer for a call comes after the screen moved on to the next call: that call is not answered from
+        // the next one's view, and the app is told it was left
+        heldTakes.C1 = true;
+        open("C1");
+        await settle();
+        open("C2");
+        await settle();
+        heldTakes.C1();
+        await settle();
+        assert.deepEqual(answered, ["A1", "A2", "B2", "C2"], "C1 not answered from C2's view");
+        assert.ok(told.includes("C1:left"), "the app is told C1 was left: " + told.join(", "));
+    } finally {
+        window.moquiDesktop = host;
+        Object.assign(call, saved);
+    }
+});
+
 // plans/archive/Comms-Messaging.md §8.3 items 4, 5 and 7, the mobile app's side: the speaker button chooses the native call's
 // route, the app's picture-in-picture shows the video only, and Telecom's hold and resume reach the call
 test("the mobile app's native call: its audio routes, picture-in-picture, Telecom's hold, and the held call left", async () => {
@@ -387,6 +498,119 @@ test("the app's native calls: a held call gone tells the app, one hold at a time
         reset();
         Object.assign(state, { muted: false, hostAudio: null, hostPip: false });
         call.holding = null;
+    }
+});
+
+test("push-to-talk: the microphone is on only while held, with a tail; Space in the call's view, never in a field; no mute frame per press; the desktop app hears it and asks", async () => {
+    reset();
+    const host = window.moquiDesktop;
+    const send = call.send;
+    const settings = Object.assign({}, state.settings);
+    const frames = [];
+    const statuses = [];
+    const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    call.send = (frame) => frames.push(frame);
+    window.moquiDesktop = { callStatus: (id, status) => { statuses.push(Object.assign({ id }, status)); return Promise.resolve(); } };
+    const tail = call.TALK_TAIL_MS;
+    call.TALK_TAIL_MS = 10;
+    const mic = stream("audio");
+    const on = () => mic.getAudioTracks()[0].enabled;
+    const key = (type, target, extra) => {
+        const event = new KeyboardEvent(type, Object.assign({ key: " ", code: "Space", bubbles: true, cancelable: true }, extra || {}));
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    const view = document.createElement("div");
+    view.setAttribute("data-call-keys", "");
+    const field = document.createElement("input");
+    view.appendChild(field);
+    const outside = document.createElement("button");
+    document.body.append(view, outside);
+    try {
+        Object.assign(state, { current: "C1", legId: "L1", phase: "connected", localStream: mic, startedAt: 1700000000000 });
+        // turned on in the call: unmuted, the microphone off until held (one mute frame for the change)
+        call.saveSettings({ pushToTalk: true });
+        assert.equal(state.muted, false);
+        assert.equal(on(), false);
+        assert.deepEqual(frames.map((f) => f.audioMuted), [false]);
+        call.talkDown();
+        assert.equal(on(), true);
+        assert.equal(state.talking, true);
+        call.talkUp();
+        assert.equal(on(), true, "the tail keeps it on a moment");
+        await tick(30);
+        assert.equal(on(), false);
+        assert.equal(state.talking, false);
+        // a press again within the tail keeps it on
+        call.talkDown();
+        call.talkUp();
+        call.talkDown();
+        await tick(30);
+        assert.equal(on(), true);
+        call.talkUp();
+        await tick(30);
+        assert.equal(frames.length, 1, "no mute frame per press");
+        // Space in the call's view and on the page talks; in a field, outside the call's view, or with a modifier it is the page's
+        assert.ok(key("keydown", view));
+        assert.equal(on(), true);
+        assert.ok(key("keyup", view));
+        await tick(30);
+        assert.equal(on(), false);
+        assert.ok(!key("keydown", field), "a field");
+        assert.ok(!key("keydown", outside), "outside the call's view");
+        assert.ok(!key("keydown", view, { ctrlKey: true }), "with a modifier");
+        assert.equal(on(), false);
+        // a window left with the key down lets it go
+        key("keydown", document.body);
+        window.dispatchEvent(new Event("blur"));
+        await tick(30);
+        assert.equal(on(), false);
+        // a mute from elsewhere is let go by holding to talk
+        call.toggleMute();
+        assert.equal(state.muted, true);
+        call.talkDown();
+        assert.equal(state.muted, false);
+        assert.equal(on(), true);
+        call.talkUp();
+        await tick(30);
+        // the desktop app heard each change of the microphone, once each, with the call's start
+        const last = statuses[statuses.length - 1];
+        assert.deepEqual(last, { id: "C1", muted: false, pushToTalk: true, talking: false, speaker: "", since: 1700000000000 });
+        assert.ok(statuses.some((s) => s.talking), "talking told");
+        for (let i = 1; i < statuses.length; i++) assert.ok(JSON.stringify(statuses[i]) !== JSON.stringify(statuses[i - 1]), "each told once");
+        // its key and its mini window ask for what the call's buttons do
+        call.hostAction("talk-down");
+        assert.equal(on(), true);
+        call.hostAction("talk-up");
+        await tick(30);
+        assert.equal(on(), false);
+        call.hostAction("bogus");
+        // turned off in the call: the microphone stays off, muted, until the user unmutes
+        call.saveSettings({ pushToTalk: false });
+        assert.equal(state.muted, true);
+        assert.equal(on(), false);
+        call.hostAction("mute");
+        assert.equal(state.muted, true);
+        call.hostAction("unmute");
+        assert.equal(state.muted, false);
+        assert.equal(on(), true);
+        call.hostAction("toggle");
+        assert.equal(state.muted, true);
+        // a guest has no push-to-talk
+        call.guest = { close() {} };
+        state.settings.pushToTalk = true;
+        assert.equal(call.pushToTalk(), false);
+        call.guest = null;
+    } finally {
+        call.send = send;
+        call.TALK_TAIL_MS = tail;
+        window.moquiDesktop = host;
+        view.remove();
+        outside.remove();
+        reset();
+        call.saveSettings(settings);
+        Object.assign(state, { muted: false, talking: false, talkHint: false });
+        call.toldStatus = null;
     }
 });
 
@@ -849,6 +1073,71 @@ test("an encrypted call's native share asks for a sealed screen leg and gives th
         moqui.callKeys = prior.keys;
         navigator.mediaDevices.getDisplayMedia = prior.capture;
         Object.assign(state, {screenLegId:null, sharing:false, error:null});
+        reset();
+    }
+});
+
+test("the Assist presenter: a browser stage is a share, its notice and Open in my view, and its call tab captures with no camera and keeps the capture off the stage", async () => {
+    const prior = {send: call.send, vm: call.vm, guest: call.guest, join: call.join, pc: call.pc, presenterTab: call.presenterTab,
+        capture: navigator.mediaDevices.getDisplayMedia, camera: navigator.mediaDevices.getUserMedia};
+    const sent = [], navigations = [];
+    let options = null, joined = null, cameraAsked = false, stopped = 0;
+    const live = stream("video");
+    live.getTracks().forEach(track => { track.stop = () => { stopped++; }; track.getSettings = () => ({width: 1440, height: 900}); });
+    const stage = (kind, leg, revision) => call.handleFrame({rtc: "stage", callSessionId: "PR", revision, shareModeEnumId: "CsmAnyone",
+        stage: {kind, callLegId: leg, requests: []}});
+    try {
+        reset();
+        Object.assign(state, {current: "PR", legId: "ME", stageRevision: -1, stage: {kind: null, callLegId: null, requests: []}});
+        call.pc = {}; call.chain = Promise.resolve(); call.guest = null;
+        call.send = frame => sent.push(frame);
+        call.vm = {setUrl(url) { navigations.push(url); }, activeContainers: {}};
+        // the notice, and its end
+        call.handleFrame({rtc: "presenter", callSessionId: "PR", presenterSessionId: "P1", state: "live", agentName: "Assist",
+            account: "Sales viewer", externalWeb: false, guestsView: false, directors: ["ann"]});
+        assert.equal(state.presenter.account, "Sales viewer");
+        assert.ok(call.shareKind("browser") && call.shareKind("screen") && !call.shareKind("follow"));
+        // a member page: the presenter's internal screen is offered as Open in my view, never followed
+        stage("browser", "BROWSER", 1);
+        await call.followFrame({rtc: "follow", action: "navigate", from: "OTHER", path: "/qapps/BasicComms/Home", params: {}});
+        assert.equal(state.presenterPage, null, "only the presenter's leg");
+        await call.followFrame({rtc: "follow", action: "navigate", from: "BROWSER", path: "/qapps/BasicComms/Chat",
+            params: {chatRoomId: "R1", sessionToken: "x"}});
+        assert.deepEqual(state.presenterPage, {path: "/qapps/BasicComms/Chat", params: {chatRoomId: "R1"}});
+        assert.equal(state.following, false);
+        call.openPresenterPage();
+        assert.deepEqual(navigations, ["/qapps/BasicComms/Chat?chatRoomId=R1"]);
+        assert.equal(call.presenterFollow("/qapps/BasicComms/Home", {}), false, "not this leg's stage: nothing sent");
+        call.handleFrame({rtc: "presenter", callSessionId: "PR", presenterSessionId: "P1", state: "ended"});
+        assert.equal(state.presenter, null);
+        assert.equal(state.presenterPage, null);
+        // the call tab: the content tab picked with no picker and no camera, joined publish-only
+        navigator.mediaDevices.getDisplayMedia = async opts => { options = opts; return live; };
+        navigator.mediaDevices.getUserMedia = async () => { cameraAsked = true; return stream("audio"); };
+        call.join = async (id, leg, opts) => { joined = {id, leg, opts}; };
+        const size = await call.presenterCapture("PR", "ME", false);
+        assert.deepEqual(size, {width: 1440, height: 900});
+        assert.equal(options.preferCurrentTab, false);
+        assert.equal(options.selfBrowserSurface, "exclude");
+        assert.equal(options.audio, false);
+        assert.deepEqual(joined, {id: "PR", leg: "ME", opts: {publishOnly: true}});
+        assert.equal(cameraAsked, false);
+        assert.equal(call.presenterTab, true);
+        // on its own browser stage it sends the content tab's screen; off the stage (a host's Stop) the capture stays
+        stage("browser", "ME", 2);
+        assert.equal(call.presenterFollow("/qapps/BasicComms/Home", {chatRoomId: "R1"}), true);
+        assert.deepEqual(sent.filter(f => f.rtc === "follow").map(f => [f.action, f.path, f.params.chatRoomId]), [["navigate", "/qapps/BasicComms/Home", "R1"]]);
+        assert.ok(call.presenterStatus().onStage);
+        stage(null, null, 3);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.equal(stopped, 0, "the capture outlives a Stop presentation");
+        assert.equal(state.sharing, true);
+    } finally {
+        Object.assign(call, {send: prior.send, vm: prior.vm, guest: prior.guest, join: prior.join, pc: prior.pc, presenterTab: prior.presenterTab});
+        navigator.mediaDevices.getDisplayMedia = prior.capture;
+        navigator.mediaDevices.getUserMedia = prior.camera;
+        call.screenStream = null;
+        Object.assign(state, {presenter: null, presenterPage: null, sharing: false, capture: null, stage: {kind: null, callLegId: null, requests: []}, stageRevision: -1});
         reset();
     }
 });

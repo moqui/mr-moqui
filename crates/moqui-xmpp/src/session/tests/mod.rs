@@ -15,7 +15,7 @@
 //! Sessions driven with recorded stanzas (the shapes Conversations, Monal, Dino and Gajim send, from their XEPs'
 //! examples), against the in-memory backend of `fake.rs`.
 
-mod fake;
+pub(crate) mod fake;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -827,6 +827,55 @@ async fn wants_geoloc(client: &mut Client, ver: &str) {
         .await;
 }
 
+/// A session that first asks for user location notifications is sent each share's last stored position
+/// (get#XmppLastPositions), as that share's push is, so a client that connects after a share's last report shows it; a
+/// later caps answer that still asks for it is not sent them again (plans/archive/Location-Sharing.md §3.6).
+#[tokio::test]
+async fn a_session_that_first_asks_for_user_location_is_sent_each_shares_last_position() {
+    let (server, fake) = server();
+    fake.state.lock().unwrap().location_last.insert(
+        "U2".to_string(),
+        vec![
+            json!({"shareId": "S9", "ownerUserId": "U1", "event": "position", "latitude": 48.8584,
+            "longitude": 2.2945, "accuracy": 12, "observedDate": 1_795_774_530_000_i64,
+            "thruDate": 1_900_000_000_000_i64}),
+        ],
+    );
+    let (mut jane, _) = sign_in(&server, "jane", JANE_PASSWORD, "laptop").await;
+    // wants_geoloc's steps, keeping what the caps answer brings back
+    let asked = jane
+        .send("<presence><c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://dino.im' ver='last1='/></presence>")
+        .await;
+    let id = find(&asked, "iq", ns::CLIENT).unwrap().attr("id").unwrap().to_string();
+    let mut got = jane
+        .send(&format!(
+            "<iq type='result' id='{id}'><query xmlns='http://jabber.org/protocol/disco#info'>\
+             <feature var='http://jabber.org/protocol/geoloc+notify'/></query></iq>"
+        ))
+        .await;
+    if find(&got, "message", ns::CLIENT).is_none() {
+        got = jane.pump().await;
+    }
+    let event = find(&got, "message", ns::CLIENT).unwrap_or_else(|| panic!("an event: {}", text_of(&got)));
+    assert_eq!(event.attr("from"), Some("john.doe@moqui.local"));
+    let item = event
+        .get_child("event", ns::PUBSUB_EVENT)
+        .and_then(|event| event.get_child("items", ns::PUBSUB_EVENT))
+        .filter(|items| items.attr("node") == Some(ns::GEOLOC))
+        .and_then(|items| items.get_child("item", ns::PUBSUB_EVENT))
+        .unwrap_or_else(|| panic!("a geoloc item: {}", text_of(&got)));
+    assert_eq!(item.attr("id"), Some("share-S9"));
+    let geoloc = item.get_child("geoloc", ns::GEOLOC).expect("its geoloc");
+    let field = |name: &str| geoloc.get_child(name, ns::GEOLOC).map(Element::text);
+    assert_eq!(field("lat").as_deref(), Some("48.8584"));
+    assert_eq!(field("lon").as_deref(), Some("2.2945"));
+    assert_eq!(fake.state.lock().unwrap().location_last_asked, ["U2"]);
+    // asked again with user location still among the client's interests: nothing asked or sent again
+    wants_geoloc(&mut jane, "last2=").await;
+    assert!(!text_of(&jane.pump().await).contains("geoloc"));
+    assert_eq!(fake.state.lock().unwrap().location_last_asked, ["U2"]);
+}
+
 fn geoloc_publish(id: &str, payload: &str) -> String {
     format!(
         "<iq type='set' id='{id}'><pubsub xmlns='http://jabber.org/protocol/pubsub'>\
@@ -1107,6 +1156,28 @@ async fn user_location_ends_at_its_time_a_blocked_owner_reaches_nothing_and_the_
     assert!(!text_of(&jane_tablet.pump().await).contains("geoloc"));
     jane_tablet.session.geoloc_expire(1_800_000_300_000).await;
     assert!(jane_tablet.out().is_empty());
+}
+
+/// A session keeps its block list; a change of the people blocked, in chat or another session, is pushed as a `blocks`
+/// notice and the list is read again (plans/Data-Model-Review.md, fault S9).
+#[tokio::test]
+async fn a_blocks_notice_makes_a_session_read_its_block_list_again() {
+    let (server, fake) = server();
+    let (mut jane, _) = sign_in(&server, "jane", JANE_PASSWORD, "laptop").await;
+    let ask = "<iq type='get' id='b'><blocklist xmlns='urn:xmpp:blocking'/></iq>";
+    assert!(!text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
+    fake.state
+        .lock()
+        .unwrap()
+        .blocks
+        .insert("U2".to_string(), vec!["john.doe@moqui.local".to_string()]);
+    // kept until told
+    assert!(!text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
+    server
+        .registry
+        .deliver_notice(&json!({"topic": "chatUser:U2", "userIds": ["U2"], "message": {"kind": "blocks"}}));
+    jane.pump().await;
+    assert!(text_of(&jane.send(ask).await).contains("john.doe@moqui.local"));
 }
 
 /// SEC-COM-20: a publish, a block or a push registration the services refuse past a cap is `resource-constraint`.
@@ -1559,4 +1630,162 @@ async fn a_detached_session_keeps_no_location_positions_but_a_shown_shares_end()
     jane.pump().await;
     assert_eq!(jane.session.unacked(), before + 1, "the shown share's end");
     assert!(jane.session.resumable().is_some());
+}
+
+/// A server that federates, its stanzas for other servers kept.
+fn federated() -> (Arc<Server>, Arc<Fake>, Arc<std::sync::Mutex<Vec<Element>>>) {
+    let fake = Fake::new();
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = Config::for_domain("moqui.local");
+    config.federation = true;
+    let server = Server::with_outbound(
+        config,
+        Arc::clone(&fake) as Arc<dyn crate::backend::Backend>,
+        Box::new(Recorder(Arc::clone(&sent))),
+    );
+    let _ = fake.server.set(Arc::downgrade(&server));
+    (server, fake, sent)
+}
+
+fn sent_text(sent: &std::sync::Mutex<Vec<Element>>) -> Vec<String> {
+    sent.lock().unwrap().iter().map(crate::framing::write).collect()
+}
+
+#[tokio::test]
+async fn a_message_to_a_remote_jid_goes_into_its_conversation_and_its_answer_comes_from_that_jid() {
+    let (server, fake, sent) = federated();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    john.send("<presence/>").await;
+    john.send("<message type='chat' to='Friend@Remote.test/phone' id='r-1'><body>Hi there</body></message>")
+        .await;
+    let room = {
+        let state = fake.state.lock().unwrap();
+        let (id, jid) = state
+            .remote_rooms
+            .iter()
+            .next()
+            .map(|(id, jid)| (id.clone(), jid.clone()))
+            .expect("a conversation");
+        assert_eq!(jid, "friend@remote.test");
+        let room = state.rooms.iter().find(|room| room.id == id).unwrap();
+        assert_eq!(room.events.len(), 1, "kept, to go out through federation's bridge");
+        id
+    };
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "a kept message leaves through the bridge, not as it came"
+    );
+
+    // a chat state is not kept: it goes to the other server as it is, from the session's full JID
+    john.send("<message type='chat' to='friend@remote.test/phone'><composing xmlns='http://jabber.org/protocol/chatstates'/></message>")
+        .await;
+    let out = sent_text(&sent);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains("from='john.doe@moqui.local/phone") && out[0].contains("composing"),
+        "{out:?}"
+    );
+
+    // the remote's answer, stored as an external actor's, comes from its JID
+    fake.message_from_remote(&room, "Hello back");
+    let got = john.pump().await;
+    let got = find(&got, "message", ns::CLIENT).expect("the answer");
+    assert_eq!(got.attr("from"), Some("friend@remote.test"));
+    assert_eq!(got.attr("type"), Some("chat"));
+    assert_eq!(
+        got.get_child("body", ns::CLIENT).map(Element::text).as_deref(),
+        Some("Hello back")
+    );
+}
+
+#[tokio::test]
+async fn without_federation_a_remote_jid_is_refused() {
+    let (server, _) = server();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let refused = text_of(
+        &john
+            .send("<message type='chat' to='friend@remote.test' id='r-2'><body>Hi</body></message>")
+            .await,
+    );
+    assert!(refused.contains("remote-server-not-found"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_roster_keeps_remote_jids_their_subscriptions_go_out_and_presence_goes_to_subscribers() {
+    let (server, fake, sent) = federated();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    john.send("<presence/>").await;
+    let set = text_of(
+        &john
+            .send("<iq type='set' id='rs1'><query xmlns='jabber:iq:roster'><item jid='friend@remote.test' name='Friend'/></query></iq>")
+            .await,
+    );
+    assert!(
+        set.contains("jid='friend@remote.test'") && set.contains("type='result'"),
+        "pushed and answered: {set}"
+    );
+    john.send("<presence type='subscribe' to='friend@remote.test'/>").await;
+    let out = sent_text(&sent);
+    assert!(
+        out.iter().any(|s| s.contains("type='subscribe'")
+            && s.contains("from='john.doe@moqui.local'")
+            && !s.contains("/phone")),
+        "a subscription goes from the bare JID: {out:?}"
+    );
+    assert!(fake
+        .state
+        .lock()
+        .unwrap()
+        .subscriptions
+        .iter()
+        .any(|(_, jid, kind)| jid == "friend@remote.test" && kind == "subscribe"));
+
+    // once the contact may see the user's presence, it goes to them
+    for item in fake.state.lock().unwrap().remote_roster.iter_mut() {
+        item.2 = "from".to_string();
+    }
+    let roster = text_of(
+        &john
+            .send("<iq type='get' id='rg'><query xmlns='jabber:iq:roster'/></iq>")
+            .await,
+    );
+    assert!(
+        roster.contains("friend@remote.test") && roster.contains("subscription='from'"),
+        "{roster}"
+    );
+    sent.lock().unwrap().clear();
+    john.send("<presence><show>away</show></presence>").await;
+    let out = sent_text(&sent);
+    assert!(
+        out.iter()
+            .any(|s| s.contains("to='friend@remote.test'") && s.contains("<show>away</show>")),
+        "{out:?}"
+    );
+
+    // an iq to another server goes as it is
+    sent.lock().unwrap().clear();
+    john.send("<iq type='get' to='friend@remote.test/phone' id='q1'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>")
+        .await;
+    let out = sent_text(&sent);
+    assert!(
+        out.len() == 1 && out[0].contains("from='john.doe@moqui.local/phone"),
+        "{out:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_localpart_beginning_with_plus_is_a_numbers_never_a_users() {
+    let (server, fake) = server();
+    let (mut john, _) = sign_in(&server, "john.doe", JOHN_PASSWORD, "phone").await;
+    let calls_before = fake.state.lock().unwrap().calls.len();
+    let refused = text_of(
+        &john
+            .send("<message type='chat' to='+15550100001@moqui.local' id='n-1'><body>Hi</body></message>")
+            .await,
+    );
+    assert!(refused.contains("item-not-found"), "{refused}");
+    let users_asked = fake.state.lock().unwrap().calls[calls_before..]
+        .iter()
+        .any(|call| call.contains("get#Users"));
+    assert!(!users_asked, "a number's JID is never looked up as a user");
 }

@@ -43,21 +43,22 @@
         <location type="git" url="https://x-token-auth:${token}@bitbucket.org/${group}/${name}.git"/>
     </repository>
 
-    <!-- Mantle Business Artifacts, the data model and services (no MR Moqui releases yet) -->
-    <component name="mr-mantle" group="moqui" version="" branch="master"/>
+    <!-- Mantle Business Artifacts, the data model and services. Each version is the coming release's (./moq release-version):
+         -t release and -t binary find its archives once it is tagged -->
+    <component name="mr-mantle" group="moqui" version="0.1.0" branch="master"/>
     <!-- Applications -->
     <!-- Old School Marble ERP, ported to MR Moqui -->
-    <component name="mr-marble" group="moqui" version="" branch="master"/>
+    <component name="mr-marble" group="moqui" version="0.1.0" branch="master"/>
     <!-- IronStone BOSS (Business OS Suite) -->
-    <component name="mr-boss" group="moqui" version="" branch="master"/>
+    <component name="mr-boss" group="moqui" version="0.1.0" branch="master"/>
     <!-- IronStone PASS (Public Application Software Suite) -->
-    <component name="mr-pass" group="moqui" version="" branch="master"/>
+    <component name="mr-pass" group="moqui" version="0.1.0" branch="master"/>
     <!-- IronStone HOME (Home Organization-Mechanization Ensuite) - depends on mr-boss -->
-    <component name="mr-home" group="moqui" version="" branch="master"/>
+    <component name="mr-home" group="moqui" version="0.1.0" branch="master"/>
     <!-- IronStone THREE (Three-d Hosted-Roleplay Enterprise Ensuite) - depends on mr-boss; mr-pass is optional -->
-    <component name="mr-three" group="moqui" version="" branch="master"/>
+    <component name="mr-three" group="moqui" version="0.1.0" branch="master"/>
     <!-- Localization -->
-    <component name="mr-l10n" group="moqui" version="" branch="master"/>
+    <component name="mr-l10n" group="moqui" version="0.1.0" branch="master"/>
 
     <!-- Component Sets -->
     <component-set name="apps" components="mr-marble,mr-boss,mr-pass"/>

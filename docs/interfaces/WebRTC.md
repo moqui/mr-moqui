@@ -105,8 +105,11 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
   side's connection is untouched: it gets the new leg's tracks before the old ones go. A move that never connects is
   left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move at a time: a new
   `move#Call` closes a move that has not connected (`CerCanceled`). A direct call ends when its person has no leg in it
-  that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path first moves to the media server (the new leg binds there),
-  so there the other side has the short gap of that move.
+  that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path stays on it
+  (`directPath` allows a person two pages while one moves from the other, and no more): the new page binds direct and
+  says `hello` to the other side's page, which makes a second connection to it while its first, to the old leg, goes
+  on; the new leg's `connected` peer frame is its media event, the old leg closes, and the first connection goes. When
+  the two do not connect (8 s, a failure), the call goes to the media server as any direct call does.
 - **Call waiting.** A call that rings while the page is in one offers Hold and answer, End and answer, Decline and
   Decline with a message. Hold (`hold#OwnLeg`, the push `held`) puts the page's own leg on hold; only once the server
   has it on hold does the page send a `mute` frame and stop its media (a refused hold keeps the call, says so, and
@@ -219,14 +222,15 @@ as a prompt ([SIP, Notices](SIP.md#notices)). See [Call recording](Call-Recordin
 ## Captions
 
 Live captions are off unless `calls/captions@enabled` is `true`, and they need a speech to text provider: a model bound
-to the `transcribe` feature on an OpenAI-compatible endpoint (`POST /v1/audio/transcriptions`, such as a local Whisper
-server or a hosted one), set up as for the Assist drawer's dictation ([Assist](../ai/Assist.md)). Local transcription in
-the binary (`speech-local`, Whisper on candle) is not built yet.
+to the `transcribe-live` feature, else to `transcribe`, set up as for the Assist drawer's dictation
+([Assist](../ai/Assist.md)). The model is on an OpenAI-compatible endpoint (`POST /v1/audio/transcriptions`, such as a
+local Whisper server or a hosted one) or on the built-in engine's `local` endpoint, in the server's own process
+([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2; a build without the `ml` feature answers "not built in" for it).
+`start#Captions` asks `get#SpeechProvider` about `transcribe-live`, and the notice names the provider it finds.
 
 | Property | Default | |
 | --- | --- | --- |
 | `calls/captions@enabled` | `false` | The switch: the CC button shows only when it is `true` |
-| `calls/captions@provider` | `llm` | `llm` (the `transcribe` binding) or `local` (speech-local, which answers "not built in") |
 | `calls/captions@chunk-seconds` | `5` | The longest chunk of one speaker's audio sent at once; a pause of 0.6 s ends one sooner |
 | `calls/captions@queue` | `6` | Chunks waiting for the provider; past this the oldest is dropped and shown as a gap |
 | `calls/captions@workers` | `2` | Chunks of one call transcribed at once, on the service pool; all calls on a node together use at most half its workers |
@@ -243,9 +247,11 @@ How they work:
    cannot hear it, and captions never downgrade it), or no provider is set up (`noProvider`). It keeps the state in
    `CallCaptions` and tells the media node (`send#MediaControl`, `startCaptions`).
 2. The media node (`crates/moqui-host/src/rtc/captions.rs`) takes the call's audio through a tap and decodes it on a
-   thread of its own, never the media thread. Each speaker's audio is gated by its level, cut at a pause or the longest
-   chunk, resampled to 16 kHz and sent as WAV to the provider (`moqui_core::llm_hooks::transcribe`, through
-   `moqui-llm`). The call counts against the quota of the user who turned captions on, and each is an `LlmCall`.
+   thread of its own, never the media thread. Each speaker's audio is gated by its level (−50 dBov; the gate is
+   `rtc/voice.rs`, shared with the built-in speech worker of voice agents,
+   [Call-Agent](Call-Agent.md#the-built-in-worker)), cut at a pause or the longest chunk (a chunk after a quiet stretch
+   starts with its last 200 ms, so a soft first sound is not cut off), resampled to 16 kHz and sent
+   as WAV to the provider (`moqui_core::llm_hooks::transcribe`, through `moqui-llm`). The call counts against the quota of the user who turned captions on, and each is an `LlmCall`.
 3. Every leg gets the notice, `{rtc: 'captions', state: 'on', provider, local}`, which names who hears the audio; a leg
    that joins later gets it when it joins, a guest's too. A phone leg hears it as a prompt, when captions turn on or when
    it answers while they are on ([SIP, Notices](SIP.md#notices)). Each notice is logged for its leg, as the recording's
@@ -258,10 +264,43 @@ How they work:
    `{rtc: 'captions', state: 'unavailable', reason, message}`; the call and its media go on, and the next caption that
    works brings them back.
 5. Anyone in the call turns them off (`stop#Captions`, `{rtc: 'captions', state: 'off'}`). They also end with the call.
+6. A voice agent's leg (`CltAgent`, [Call-Agent](Call-Agent.md)) is never sent to speech to text: the server has its
+   words. Each `say` it plays is that leg's caption, with its text, when its audio starts on the leg's played clock (a
+   say cleared before it plays has none), and is stored as the others are with `calls/captions@store`.
 
-Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2) and
-a recording's transcript will use the same seam, and `CallTranscript` holds their text too; a recording's transcripts
-are deleted with it.
+**Assist in calls** ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls), plans/archive/Machine-Learning.md §2.8)
+listens through the captions. A host turns it on (`start#CallAssist`, the Assist button beside CC), which turns the
+captions on too; the notice then carries `assist: true` and the browser adds that Assist is listening to the captions'
+notice, which names the provider that hears what people say. Turned on while captions are on, every leg is told again. A
+phone hears Assist's own prompt (three rising tones, then `calls/assist@prompt-audio` or `prompt-text`), after the
+captions' prompt when the captions came on with it, and so does a phone that answers while Assist listens; the notice's
+row logs the prompts played (`phonePrompts`). While it listens, each leg's captions are joined until a chunk that ended at a
+pause (a chunk cut at `chunk-seconds` goes on). After a cut, a pause with nothing more said, or too little for a chunk,
+still ends it (the chunker sends an end with no audio, which goes out in order with no caption), an empty caption ends
+it as its chunk did, a chunk the provider failed on lets it go as a gap does, and it ends by time 1.6 s (the pause and a
+second) after its last caption when the leg has nothing open or waiting. What the leg said goes to `hear#CallAssist`
+one at a time in order, on a thread of the call's own (16 may wait; past that one is dropped, logged as a warning),
+which decides whether it is a director's request; the name said alone opens a ten-second window for that leg's next
+words, kept as a `CallAssistNamed` row. One member of the cluster hears a call (`CallCaptions.assistNodeId`): what an
+edge node's link brings to another member is sent there ([Assist, One node hears a call](../ai/Assist.md#assist-in-calls)). `stop#CallAssist` (a host) stops it and leaves the captions on;
+`stop#Captions` stops both; Assist's leg leaving the call stops Assist. It is refused in an end-to-end encrypted call, as captions are, and needs a
+chat room (`noRoom`) and a voice (`calls/agent@url`, `noVoice`).
+
+**A kept transcript** ([Call recording, Transcripts](Call-Recording.md#transcripts), plans/archive/Machine-Learning.md
+§2.9). A host turns on Keep a transcript (`start#CallTranscript`), or the room keeps one from its start: the captions
+come on, and while every current leg allows it the media node keeps each caption (`startCaptions` with `keep`). Each
+caption is the transcript's only when `store#CallTranscript` finds that its leg allows it now (noticed, not withdrawn,
+not waiting for its acknowledgement), which holds a node that missed a `keep: false` too; `calls/captions@store` keeps
+the others as no transcript's (the node says so, `captionsStore`), and without it they are not kept. The notice carries
+`transcript` (that the call's hosts keep it and which host turned it on, whether each leg acknowledges, and whether it
+waits,
+`pauseReason` `ack` or `withdrawn`), with the notice and consent of a recording: `calls/transcript@ack-required`,
+Acknowledge and Withdraw consent (`ack#TranscriptNotice`, `withdraw#TranscriptConsent`, a withdrawal holding for the
+person's later legs), a phone's tone and its key 1. It is refused in an end-to-end encrypted call.
+
+Transcription for other server code is `org.moqui.call.SpeechServices.transcribe#Audio` (internal): voicemail (V2), a
+recording's transcript (with `turns`: the audio cut into stretches of speech, each with its time) and a file's use the
+same seam, and `CallTranscript` holds their text too; a recording's transcripts are deleted with it.
 
 ## Encrypted calls
 
@@ -438,15 +477,15 @@ the edge node is not a member of the local node's cluster:
 - **TURN** runs on the edge node; the local node signs its credentials with its pairing's secret, which the edge node
   derives from its own and hands it, and names its pairing in each username, so revoking a pairing ends its TURN
   access ([TURN](TURN.md#on-an-edge-node)).
-- **Several local nodes** ([Edge-Node2](../../plans/Edge-Node2.md) §4.1, E16): rooms are keyed by node and call, so
+- **Several local nodes** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.1, E16): rooms are keyed by node and call, so
   each local node's calls keep apart on one media node, and each has its own TURN secret. A local node has at most
   `edge@call-legs-per-pairing` legs there at once (200; 0 for no cap): a leg past it is refused (`rtcError`).
-- **An edge cluster** ([Edge-Node2](../../plans/Edge-Node2.md) §4.6, E18): each member is a media node of its own,
+- **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18): each member is a media node of its own,
   with its own `media-server@public-address` and TURN. The local node keeps a `CallMediaNode` row for each, written by the
   replication sender of a clustered local node from its link to that member, and keeps each member's TURN secret (the
   same for all, as they share `media-server/turn-server@auth-secret` and the pairing row). A call's legs are all on the member its call
   chose, and its signaling goes over the link to that member. Cascading between edge members is later work.
-- **Not through a front node** ([Edge-Node2](../../plans/Edge-Node2.md) §4.7, E19): a front node is no media node and
+- **Not through a front node** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.7, E19): a front node is no media node and
   takes no call signaling, so a front pairing keeps no `CallMediaNode` row. Before an edge cluster
   ([Run-Deploy, Full stack](../Run-Deploy.md#full-stack)) the edge members' `media-server@public-address` and media ports are
   their own; a local cluster behind a front alone has its own media nodes.
@@ -460,7 +499,7 @@ the edge node is not a member of the local node's cluster:
   local node only frames whose replies go back to it, and media controls. Run as the link's delegate user, each
   delegated or queued service refuses a call whose media is not on the edge node.
 - **Pinned, alone, not cascaded.** Pairing pins the edge node's link key, and its instance id (`edge/node@id`) is
-  learned on a link with that key: the members of an edge cluster each, all with the one key (plans/Edge-Node2.md
+  learned on a link with that key: the members of an edge cluster each, all with the one key (plans/archive/Edge-Node2.md
   §4.6); a link naming this node's own id or a cluster member's is refused. A call on the edge node does not cascade (`media-server@cascade-enabled`
   leaves its legs there).
 - **A clustered local node.** Only the member that holds the link has the route to the edge node. A frame or control
@@ -537,11 +576,11 @@ between the edge node and a local media node is later work.
 - `./moq test-client basic-comms --serve`: a call in two Chromium pages with fake media (`CallFlow`), and a guest by
   link let in from the lobby (`CallGuestFlow`). It needs `rtc` in the binary.
 - `./moq test framework --spec Calls`: the direct path's rule (a call of two, refused for Always relay and once a third
-  person is rung) and the minute a leg is kept. `cargo test -p moqui-host --lib rtc::tests`: what a `peer` frame carries
+  person is rung, kept through a move, refused for a person's second page that is no move) and the minute a leg is kept. `cargo test -p moqui-host --lib rtc::tests`: what a `peer` frame carries
   to the other page. `./moq accept basic-comms --spec CallDirect` (acceptance): a one-to-one call peer to peer in two
-  pages, moved to the media server when a third person is rung; one page's move taking the other along and a page that
+  pages, moved to the media server when a third person is rung; Move to this device staying peer to peer; one page's move taking the other along and a page that
   joins again after it going to the media server; an encrypted call SFrame-decrypted on the direct path and again after
-  its move; and on the media server from the start with Always relay. About 16 seconds.
+  its move; and on the media server from the start with Always relay. About 19 seconds.
 
 ### The network tests
 
@@ -597,3 +636,20 @@ the call, and it ends with its page leg (leave, hold, the socket gone, the call'
 which ends only the share. See [Mobile-Client, Sharing the screen](../ui/Mobile-Client.md#sharing-the-screen-in-a-call).
 
 **Present this screen** lets signed-in participants follow the presenter's application screens. Each follower loads the screen with their own account. If the account cannot read a record, the call shows an access message without its parameters. **Stop following** lets the viewer browse independently. **Follow again** opens the current presentation. A guest can watch only when the presenter shares this tab through the browser picker. Phone legs receive no screen-navigation messages.
+
+**The Assist presenter** ([Assist-Presenter](../../plans/archive/Assist-Presenter.md)) is a stage of kind `browser`: its presenter
+is a `CltBrowser` leg of the presenter profile's chat user, which a server browser's call tab
+(`/qapps/BasicComms/Calls/PresenterCall` with `callSessionId`, `callLegId` and `presenterSessionId`) binds with no
+camera or microphone (`call.join` with `publishOnly`), capturing the content tab with `getDisplayMedia` and no picker
+and publishing it as the leg's `screen` (tab audio stays off: its toggle is after the first release). Every page shows a
+`browser` stage as a screen share (the share's view, pan, zoom, fullscreen and ink), with a banner from the presenter's
+notice, `{rtc: "presenter", presenterSessionId, state, agentName, account, externalWeb, guestsView, agentMayResize,
+capRaised, size, pauseReason, directors, rev, stageFree}`, which every leg gets, guests included, so it holds no request,
+act or page: the panel of the hosts and the directors fetches those (`presenterPanel`, `get#PresenterPanel`) at each
+notice. The leg is not a tile. The call tab keeps its capture off the stage (a host's Stop presentation pauses the agent,
+and Present again brings the stage back to it); when another presenter's stage ends, `stageFree` tells the hosts they may
+take it back; when the call tab's socket comes back, its leg takes its stage again once bound. While the content tab is
+on an internal screen, the call tab sends `rtc: "follow"` `navigate` frames with its path; a member page offers it as
+**Open in my view**, opening that screen in its own shell under the member's account, and never follows it. A guest's
+page gets the video only when the host let guests watch, and says so otherwise: the media node offers a guest the track
+and sends it no media, so a host turning guests on needs no new negotiation.

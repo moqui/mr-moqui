@@ -64,7 +64,13 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Chat-Bridges.md](interfaces/Chat-Bridges.md) | Chat actors and the bridge layer: the adapter contract, input stored before it is acknowledged, durable delivery with leases and idempotency keys, the C1 migration |
 | [SMS.md](interfaces/SMS.md) | SMS and MMS on Telnyx: setup and 10DLC, the number pair's room shared with calls and voicemail, signed webhooks, the checks before a send, opt-out, the system's texts |
 | [RCS.md](interfaces/RCS.md) | Business RCS on Twilio and Sinch (not yet tested with the provider): the brand's agent, the fallback to SMS and MMS, the path of each message, replies to a fallback text, the system's number kept on SMS |
+| [Chat-Mesh.md](interfaces/Chat-Mesh.md) | Mesh radios in Chat (not yet checked with a radio): a MeshCore radio as a bridge, channels mapped to rooms, a person's radio linked with a code and the line it sends (rooms, follow, `!` commands), fitting, delivery and its schedule, strangers |
+| [Mesh-Helper.md](interfaces/Mesh-Helper.md) | The JSON lines between mr-moqui and a helper process that drives a radio (the first, a radio running Meshtastic through moqui-gpl-helper): framing, versions, commands, events, errors, the GPL boundary |
+| [Media-Helper.md](interfaces/Media-Helper.md) | The JSON lines between mr-moqui and the media helper (FFmpeg in moqui-gpl-helper; the server's side not yet built): jobs and their directories, presets, probe, thumbnail, transcode, compose, waveform, pcm, progress, errors, the supervisor both helpers share |
+| [Ml-Helper.md](interfaces/Ml-Helper.md) | The frames between the server and the built-in machine learning engine's helper process (moqui-ml-helper): framing, the hello and its version, configure, sessions and their calls, cancels, samples as raw payloads, errors, the server's supervision, restarts and idle exit |
 | [GroupMe.md](interfaces/GroupMe.md) | A person's GroupMe account in Chat (not yet tested with GroupMe): connecting it in Settings or by an administrator, which groups, the push channel and its catch-up, likes, `@all`, pictures, the limits |
+| [iMessage.md](interfaces/iMessage.md) | A person's iMessage in Chat through BlueBubbles Server on their Mac (not yet tested with a Mac): connecting it in Settings or by an administrator, the webhook and its catch-up, tapbacks, edits, unsend, the Mac's health, the limits |
+| [SIM.md](interfaces/SIM.md) | The phone APK's SIM texts on the server (not yet tested with a phone): the per-user sync, the phone's `/qapps` calls and their item fields, the rooms, sends through the phone and its `simSend` push, the limits |
 | [XMPP.md](interfaces/XMPP.md) | XMPP apps on Moqui chat: the listeners and WebSocket, sign-in with app passwords (SCRAM-PLUS, SASL2, FAST), rooms as MUC, history, PEP and OMEMO, uploads, what is served |
 
 ## ai: Agents and Models
@@ -75,7 +81,9 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Constitution.md](ai/Constitution.md) | The Constitution: shared guidance for people and agent runs, its sources, editing, prompt section and references |
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
+| [Connect-Claude.md](ai/Connect-Claude.md) | Connecting Claude Code, the Claude API and the Agent SDK to the MCP server: an account per agent, keys, approvals |
 | [Gateway.md](ai/Gateway.md) | The OpenAI-compatible LLM gateway at `/llm/v1`, and the LLM embedder |
+| [Built-In-Models.md](ai/Built-In-Models.md) | The built-in engine's model catalog (`ml/catalog.json`), the model store, sessions, the `ml` settings and hardware detection |
 | [Agent-Code.md](ai/Agent-Code.md) | Agent Code: coding agents on conversations, the command pipeline, the `/agentws` socket and the settings |
 
 ## tools: The Framework Apps
@@ -83,9 +91,11 @@ What other systems, devices and clients reach, and what Moqui calls.
 | Guide | What it covers |
 |---|---|
 | [Comms.md](tools/Comms.md) | BasicComms: the Inbox, Compose, chat and the mail settings, and how an app adds to them |
+| [Chat-Commands.md](tools/Chat-Commands.md) | Commands in a user's chat room with the node: registered commands and how a component adds one, the `moqui>` command line's commands and their gates, `assist`, sender verification, cutting and `more` |
 | [Component-Deploy.md](tools/Component-Deploy.md) | Viewing the merged conf with each value's file and editing a conf file (System › Conf), reloading the conf on a running server (SIGHUP, the dev watcher), what changes live and what waits for a restart, and loading or deploying a component from git without a restart (System › Components) |
 | [Database.md](tools/Database.md) | The Tools app's Data, SQL, Schema, ETL and Database sections: the data grid, SQL runs, schema plans and jobs, ETL mappings, external databases, the conf settings and the permissions |
 | [Dev-AIDE.md](tools/Dev-AIDE.md) | The Dev AIDE on a dev instance: the tiers and the site component, the guided tools and the Workspace with git, live reload and Rebuild, the artifact index and Customizations, the entity modeler and the three-way data load, the service writer with Try in sim and ECA rules, the screen builder, new components, Dev Assist's change sets and worktrees, tasks and group servers, hosted roots, the terminal twins, and `moqui check`, `refs` and `lsp` |
+| [HEMP](../runtime/components/dev/dev-aide/book/README.md) | The HEMP book, the guide to analysis and design with Dev AIDE: requirements versus designs, process stories, overlaps and gaps, screen outlines, data statements and the rest of the artifacts, and the examples as a component's `hemp/` files; Dev AIDE shows it at `/qapps/dev/Book` |
 | [Load-Runner.md](tools/Load-Runner.md) | Load scripts of virtual users over HTTP or this server's services: writing one, running it from Tools › Load or `moqui test-load`, reading and comparing results, and what a run may reach |
 | [Maps.md](tools/Maps.md) | The Maps app: Browse, saved views, preferences and Configuration (providers, profiles, layers, outside requests), and the local-map dialog an app opens beside an address, with its record adapters and the thin-wrapper rule |
 | [Monitoring.md](tools/Monitoring.md) | Telemetry, OTLP in and out, Monitor (a section of System) and the Dashboards app, and reports |
@@ -121,6 +131,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [JS-Service-Scripts.md](dev/JS-Service-Scripts.md) | JavaScript in a service: implementation types, what the body sees, how results are returned, script modules, errors, transactions, parameter types |
 | [JS-XML-Actions.md](dev/JS-XML-Actions.md) | XML actions, expressions and conditions as JavaScript: each action element, names, truth and comparison, Groovy that does not carry over, rule actions |
 | [JS-Screen-Scripts.md](dev/JS-Screen-Scripts.md) | The JavaScript of a screen: actions, transitions and widget expressions on the server, server-static screens, the browser `ec` |
+| [JS-ML.md](dev/JS-ML.md) | The model script API `ec.ml`: PyTorch's names on candle, tensors, `F` and `nn`, weights, generating, audio, tokens, libraries, memory and errors |
 | [Fast-Bulk-Import.md](dev/Fast-Bulk-Import.md) | How to write a fast bulk import: the measured costs, `ec.resource.readSqlite`, batches in their own transactions, background jobs, progress and transaction time |
 | [JS-Framework-Services.md](dev/JS-Framework-Services.md) | The services the framework ships, by group, with their main parameters; the implicit entity-auto services; where the complete list is |
 | [JS-Fancy-Templates.md](dev/JS-Fancy-Templates.md) | The Fancy template dialect: syntax, escaping, trusted and locked templates, renderers by extension, porting from FreeMarker |

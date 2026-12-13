@@ -348,8 +348,10 @@ Three tools of the framework let a spec check what the server would send, with n
 
 A spec checks a send that goes, with no mail server, through the mail capture: while it is on, `send#EmailMessage`,
 and so `send#EmailTemplate` and the mail client's `send#Draft`, does all of a real send (the `EmailMessage` row, its
-`ES_SENT` status and `sentDate`, the mail client's Sent folder) except connect, and keeps the message in memory. The
-`EmailServer` must still have an SMTP host, as for a real send (an empty one sends nothing); it is never connected. A
+`ES_SENT` status and `sentDate`, the mail client's Sent folder) except connect, and keeps the message in memory. A
+send is captured whatever its `EmailServer`, one with no SMTP host (the SYSTEM server) or none at all, and the server is
+never connected; only a mail client message whose account's server has no SMTP host, or is not there, is refused as on
+a real send. A
 spec turns it on for itself, and the conf's `email-client@capture-sends` turns it on for a whole run
 (`moqui_conf__email_client__capture_sends=true ./moq test ...`, a `moqui test --serve` server too); it is off otherwise,
 so a spec that checks a send that cannot connect sees one. Only a `moqui test` run captures: elsewhere `enable()` throws
@@ -433,7 +435,8 @@ try {
 | `last(topic?)`, `count(topic?)`, `clear()` | The newest one (or null), how many, and forget them |
 | `enable()`, `disable()`, `isEnabled()` | Listen or stop; disable it when the spec ends, as the listener outlives the spec |
 
-The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`).
+The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`). Only the `moqui
+test` runner allows enabling it: on a server `enable()` throws, so no script there reads the notifications in transit.
 
 ## Agent specs
 
@@ -481,6 +484,7 @@ when the file loads.
 | `agent` | The agent (`AgentDefinition`); `assist` by default |
 | `surface` | `drawer` (the default), `chat`, `tui`, `job`, `a2a` or `mcp`. A headless one sends only the time in the tail |
 | `user` | The user the tasks run as; `john.doe` by default |
+| `role` | The work the tasks stand for, which the summary reports apart: `nav` (navigation and app use), `dev` (development) or `analysis` (business and data analysis); `dev` for the `dev` agent's, `nav` otherwise |
 | `tasks` | The tasks, at least one, each with its own name |
 | `timeout`, `requires` | Seconds for a task, and build features the file needs |
 | `setup()`, `cleanup()` | Around the file's tasks |
@@ -490,6 +494,7 @@ when the file loads.
 | `name` | Required. Its lower-case form, words joined by `-`, names the task's transcript and recording |
 | `start` | The page the user is on: a path, or `{ path, parameters, title }` |
 | `user` | The user this task runs as, over the spec's |
+| `role` | The task's role, over the spec's |
 | `say` | One message, or an array of messages, each a turn |
 | `turns` | `[{ say, expect }]`, with checks per turn, in place of `say` |
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |

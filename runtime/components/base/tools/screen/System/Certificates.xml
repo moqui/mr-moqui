@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Certificates (plans/Edge-Node2.md §4.8): the names this node answers and the certificate the HTTPS listener serves
+<!-- Certificates (plans/archive/Edge-Node2.md §4.8): the names this node answers and the certificate the HTTPS listener serves
     each, from the files in runtime/cert (org.moqui.admin.CertificateServices.get#Certificates); a name with none is
     refused. Set up with ACME gets a name's certificate from an ACME authority (Let's Encrypt by default, its staging
     directory for a first try, or any other's URL) after checking the name reaches this node; then Renew now, Stop

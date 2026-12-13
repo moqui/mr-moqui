@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `org.moqui.admin.AuditServices.purge#SecretAccessLog` (plans/Sealed-Secrets.md §3.10): the daily job that keeps the
+//! `org.moqui.admin.AuditServices.purge#SecretAccessLog` (plans/archive/Sealed-Secrets.md §3.10): the daily job that keeps the
 //! decrypt log and the use log of secrets `seal@secret-access-retention-days` ([`crate::secret_log::purge`]).
 
 use std::collections::BTreeMap;

@@ -240,7 +240,7 @@ function send(p) {
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: checked.reasonCode || 'badRich' })
   const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId, body: checked.body,
     chatAttachmentIdList: ids, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null, roomUrl: p.roomUrl || null,
-    senderUserId: p.senderUserId || null }).call()
+    senderUserId: p.senderUserId || null, rcsOnly: p.rcsOnly === true || p.rcsOnly === false ? p.rcsOnly : null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event

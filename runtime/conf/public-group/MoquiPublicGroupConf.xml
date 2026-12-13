@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- No copyright or license for configuration file, details here are not considered a creative work. -->
+<!-- A public group server (conf/public-group/README.md): an open-source project's or a community's own git hosting,
+    issues, merge requests, pipelines, forum and mailing lists on one production instance. Smithy (mr-pass) is the site
+    at the root of its host, with the Forum and Account beside it; maintainers work in BOSS Projects at /qapps; developers'
+    dev instances use it as a dev group server (conf/dev-group/). The runtime has mr-boss and mr-pass, which bring
+    mr-mantle (./moq component-get mr-boss mr-pass), on Maximal; on Enterprise as a cluster (conf/local-cluster/) when one
+    server is not enough. Set it up as one production server (docs/Run-Deploy.md), then as "A public group server" there.
+    Change the example names (code.example.org, CODE_SITE) to yours; secrets go in .env, never here.
+    What the site's owners set on pages, not here: registration (the Account app's settings), who may create groups,
+    repositories and forks and the default quotas (/-/site), the runner pools and minutes, the forum's policy and the
+    lists. A dev shop's group server is the same with other answers: registration closed, groups private or
+    members-only, no import (Run-Deploy). -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <instance purpose="production"/>
+
+    <!-- The site: Smithy at the root, so a repository's page URL is its clone address too, with the Forum and Account at
+        their own paths (keep group names off them). The same mounts are the site's rows (mantle.public.SiteServices
+        create#Site and store#Mounts, {app: 'smithy', pathPrefix: '/'}). A root mount also takes every path no other
+        mount does, which the site's table of old paths (/-/site/redirects) needs for a move's old addresses. The
+        certificate for the host: System › Certificates by ACME, or files in cert/. Behind a proxy set
+        webapp-list/webapp[webroot]@trusted-proxies and @client-ip-header (.env): the anonymous limits count by address. -->
+    <webapp-list>
+        <webapp name="webroot">
+            <web-protection enabled="true"/>
+            <public-site host="code.example.org" site-id="CODE_SITE" screen-location="component://mr-pass/screen/Pass.xml"
+                    resolver-service="pass.RouteServices.resolve#Route">
+                <mount path="/" screen="Smithy"/>
+                <mount path="/forum" screen="Forum"/>
+                <mount path="/account" screen="Account"/>
+                <mount path="/members" screen="Members"/>
+            </public-site>
+        </webapp>
+    </webapp-list>
+
+    <!-- Git hosting (docs/interfaces/Git-Hosting.md): db repositories (made on Smithy's pages; a copy of the database is a
+        copy of the code) and their limits. Anonymous clones of public repositories take at most half of max-concurrent
+        unless anonymous-max-concurrent says otherwise. A conf sets each setting by its own attribute, so this leaves
+        mr-mantle's git-server settings (review-start-hidden, reserved-status-contexts, lfs-upload-check-service) as
+        Smithy needs them: change those only as mr-pass docs/Deployment.md says. -->
+    <git-server max-concurrent="8" anonymous-max-concurrent="3"/>
+
+    <!-- Git over SSH for every account that logs in by key (a public site's accounts have no SSH_GIT); each repository's
+        own rule still decides. The port is open to everyone, so only a registered key logs in (no password, no login
+        dialog), and a public account's key opens no SFTP drives. ssh-server@public-port (.env) is the port clone URLs
+        show when clients reach SSH on another one (a redirect from 22). -->
+    <ssh-server git-any-account="true" access="key"/>
+    <dav-server sftp-drives="false"/>
+
+    <!-- Pipelines (docs/interfaces/Pipelines.md): runners on a machine other than this one, always, as InstanceHost rows
+        with the Docker or Podman API open to this server only; git-ci@server-url (.env) is the address they call back.
+        Logs are kept log-retention-days, artifacts artifact-retention-days and caches cache-retention-days (the defaults
+        here), then the daily expire#RunData removes them, so runs do not grow the database without end. -->
+    <git-ci log-retention-days="90" artifact-retention-days="30" cache-retention-days="30"/>
+
+    <!-- Mail (docs/interfaces/Mail-Inbound.md): the MTA in moqui, as on an all-in-one node. The SMTP listener takes port 25
+        from the internet itself (internet mode: STARTTLS, per-address limits, SPF, DKIM, DMARC and ARC checked) for the
+        lists, replies by mail and security reports (moqui_conf__smtp_server__enabled=true and smtp-server@listen-host
+        0.0.0.0, or :: for IPv6 too, in .env; smtp-server@hostname its name), and what the server sends is DKIM-signed and
+        delivered to each domain's MX: the key is made the first time it is needed, and get#DkimRecord gives the TXT
+        record to publish. Or keep both off and put an edge node before it (conf/edge/). The forum's addresses, lists and
+        report addresses: mr-pass docs/Deployment.md, Mail, accounts, and media. -->
+    <!-- off here until .env turns it on (moqui_conf__smtp_server__enabled=true) -->
+    <smtp-server enabled="false" listen-port="25" max-connections="100" max-connections-per-ip="5" connections-per-minute="30" internet="true"/>
+    <mail-delivery mta="moqui"/>
+
+    <!-- Backups: the whole instance is the database (repositories, issues, forum, run logs and artifacts are rows and blobs
+        of it). The nightly job dumps both databases; set database-backup@recipient (.env) to an age recipient so only
+        sealed dumps reach the disk, and send them off the machine with the job's mirror (Run-Deploy, Backups). Keep the seal's
+        recovery bundle (moqui operator export-seal) and .env offline, apart from the backups: a restored database's
+        encrypted fields and stored secrets read only with them. Try a restore before you need one
+        (scripts/restore-drill.sh, Run-Deploy "A restore drill"). -->
+    <database-backup scheduled="true"/>
+
+    <entity-facade query-stats="true"/>
+</moqui-conf>

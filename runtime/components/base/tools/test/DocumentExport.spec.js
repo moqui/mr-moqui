@@ -1,6 +1,6 @@
 // Data document export (screen/Tools/Data/Export.xml): DocumentExport.json, which report screens of other components
 // transition-include, sends one document to the browser and never writes a file on the server; writing files is
-// exportDocuments, a Tools action only, to a name under runtime/export (plans/Sealed-Secrets.md §3.7).
+// exportDocuments, a Tools action only, to a name under runtime/export (plans/archive/Sealed-Secrets.md §3.7).
 // Run: ./moq test tools --spec DocumentExport
 const fileName = "DocumentExportSpec.json"
 const location = "runtime://export/" + fileName

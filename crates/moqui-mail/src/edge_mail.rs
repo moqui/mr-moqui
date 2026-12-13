@@ -108,7 +108,7 @@ pub fn bounce_tag(item: &str, scope: &str) -> Result<String, LibError> {
     Ok(tag_under(keys.signing_key(), item, scope))
 }
 
-/// The bounce tag keys: the keyring's `bounce-tag` versions (plans/Sealed-Secrets.md S2), else the key derived from the
+/// The bounce tag keys: the keyring's `bounce-tag` versions (plans/archive/Sealed-Secrets.md S2), else the key derived from the
 /// session cookie key.
 fn bounce_keys() -> Result<moqui_core::seal::keyring::SigningKeys, LibError> {
     moqui_core::user::purpose_keys(moqui_core::seal::keyring::BOUNCE_TAG, BOUNCE_TAG_LABEL)

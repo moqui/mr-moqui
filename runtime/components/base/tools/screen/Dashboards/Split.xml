@@ -70,10 +70,8 @@
         <form-single name="CompareOptions" transition=".">
             <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetList" key="${id}" text="${title || id}"/></drop-down></default-field></field>
             <field name="queryString"><default-field title="Shared query"><text-line size="70"/></default-field></field>
-            <field name="from"><default-field title="First range from"><text-line/></default-field></field>
-            <field name="thru"><default-field title="First range through"><text-line/></default-field></field>
-            <field name="compareFrom"><default-field title="Second range from"><text-line/></default-field></field>
-            <field name="compareThru"><default-field title="Second range through"><text-line/></default-field></field>
+            <field name="timeRange"><default-field title="First range"><time-range/></default-field></field>
+            <field name="compareRange"><default-field title="Second range"><time-range from-name="compareFrom" thru-name="compareThru" default-from="now-14d" default-thru="now-7d"/></default-field></field>
             <field name="leftVersion"><default-field title="First version (optional)"><drop-down allow-empty="true"><list-options list="versionOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
             <field name="rightVersion"><default-field title="Second version (optional)"><drop-down allow-empty="true"><list-options list="versionOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
             <field name="serviceName"><default-field title="Service for the request charts (optional)"><text-line/></default-field></field>

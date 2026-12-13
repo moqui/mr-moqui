@@ -319,7 +319,7 @@ struct Flight {
 }
 
 /// The sessions one pairing may hold at once while `due` pairings have rows due of `active` pairings
-/// (plans/Edge-Node2.md §4.1): an even share of [`MAX_IN_FLIGHT`], at least one, so one pairing's backlog or slow
+/// (plans/archive/Edge-Node2.md §4.1): an even share of [`MAX_IN_FLIGHT`], at least one, so one pairing's backlog or slow
 /// domains leave the others theirs. With more than one pairing one session is held back, so another pairing's first
 /// row starts at once rather than behind a full set of slow sessions.
 fn node_share(due: usize, active: usize) -> usize {
@@ -337,7 +337,7 @@ fn flight() -> &'static Mutex<Flight> {
 /// ends it. It delivers only the rows [`record`] made for a paired node's `mailOut` items: an all-in-one node's own
 /// mail goes out by its `EmailServer` as on a normal node, never through these rows, so it is not delivered twice.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
-    // a front node has no mail (plans/Edge-Node2.md §4.7)
+    // a front node has no mail (plans/archive/Edge-Node2.md §4.7)
     if !moqui_core::edge::settings(factory).role.has_edge() || mta() != Mta::Moqui || factory.entity().is_none() {
         return;
     }
@@ -519,7 +519,7 @@ fn release(flight: &mut Flight, node: &str) {
 }
 
 /// The rows due now, the oldest first: up to [`ROUND_ROWS`] of each of the `active` pairings, so one pairing's backlog
-/// does not keep another's rows out of the round (plans/Edge-Node2.md §4.1). The rows of a node no longer paired are
+/// does not keep another's rows out of the round (plans/archive/Edge-Node2.md §4.1). The rows of a node no longer paired are
 /// failed by [`fail_unpaired`], not tried. A pairing whose rows cannot be read is logged and left for the next round.
 fn due_rows(facade: &EntityFacade, active: &[String], now: i64) -> Result<Vec<EntityValue>, LibError> {
     let mut rows = Vec::new();

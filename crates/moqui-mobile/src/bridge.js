@@ -57,6 +57,8 @@
             value: (nonce) => { if (shellNonce === null) { shellNonce = String(nonce); nonceArrived(); } } });
     }
     const shellAsk = (cmd, args) => nonceReady.then(() => ask(cmd, Object.assign({}, args || {}, { nonce: shellNonce })));
+    // a phone command's arguments: a plain object, else none
+    const simArgs = (args) => (args && typeof args === "object" && !Array.isArray(args) ? args : {});
 
     // fetch with a body, through the host
     const pageFetch = window.fetch.bind(window);
@@ -237,6 +239,10 @@
         kinds: () => ask("outbox_kinds"),
         retry: (id) => ask("outbox_retry", { id: String(id || "") }),
         discard: (id) => ask("outbox_discard", { id: String(id || "") }),
+        // what came by the account's mesh radio, and the mesh's limit while it is the path (plans/archive/Chat-Mesh.md
+        // §4.7): {messages: [{id, chatRoomId, source, senderName, text, sentAt, heardMs}], mesh: {connected, linked,
+        // directMax, follows, peerRooms}}
+        mesh: () => ask("outbox_mesh"),
         on: (fn) => {
             if (typeof fn !== "function") return () => {};
             outboxListeners.push(fn);
@@ -287,32 +293,13 @@
         const backToShell = () => ask("client_show_shell");
         // the vault module the app runs natively for the page's account (moqui_client_tauri::vault, plans/archive/Vault-Instances.md
         // V5), which VaultClient.js calls in place of its wasm worker; memory is device memory (state, remember, restore,
-        // forget), opened with the phone's lock or biometrics
-        // the page's user activation (a click), read with the getter and navigator taken before any page script ran, so a
-    // script cannot change what this reads; but a page's script can call the app's IPC itself with any flag, so the host
-    // takes it as a hint and never as the person's consent: device memory still asks for the phone's lock or biometrics,
-    // and live location for the person's Send in the app's own dialog (LocationShare.start)
-    const userGesture = ((nav) => {
-        let getter = null;
-        try {
-            const described = Object.getOwnPropertyDescriptor(Navigator.prototype, "userActivation");
-            getter = described && described.get;
-        } catch (err) {
-            getter = null;
-        }
-        return () => {
-            try {
-                const activation = getter && getter.call(nav);
-                return !!(activation && activation.isActive);
-            } catch (err) {
-                return false;
-            }
-        };
-    })(navigator);
-    const vault = Object.freeze({
+        // forget). A page's script can call the app's IPC itself with any argument, so the page sends nothing that stands
+        // for the person's consent: remember and restore go on only once the person confirms in the app's own dialog
+        // (VaultConfirm.kt), and a restore then asks for the phone's lock or biometrics
+        const vault = Object.freeze({
             call: (op, args) => ask("vault_call", { op: String(op || ""), args: args || {} }),
-            memory: (action, minutes) => ask("vault_memory", { action: String(action || ""), minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0),
-            gesture: userGesture() })
+            memory: (action, minutes) => ask("vault_memory", { action: String(action || ""),
+                minutes: minutes == null ? null : Math.max(0, Math.floor(Number(minutes)) || 0) })
         });
         // live location from the phone (plans/archive/Location-Sharing.md §3.4): the permission, asked with the app's reason (allow:
         // exact for an exact share); a share sent by the app's foreground service, also in the background, with its
@@ -406,6 +393,15 @@
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
+            share: (opts) => {
+                const given = opts && typeof opts === "object" ? opts : {};
+                return ask("share_text", {
+                    title: given.title == null ? "" : String(given.title),
+                    text: given.text == null ? "" : String(given.text),
+                    url: given.url == null ? "" : String(given.url)
+                });
+            },
+            openLinkSettings: () => ask("open_link_settings"),
             // the orientation of the next fullscreen: "portrait", "landscape" (the default) or "auto" (the orientation
             // before). Ask it, and wait for it, before requestFullscreen; it holds until the fullscreen ends.
             fullscreenOrientation: (orientation) => ask("fullscreen_orientation", { orientation: String(orientation || "") }),
@@ -445,7 +441,7 @@
     window.moquiDesktop = Object.freeze({
         socket, drafts, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5)
-        notifyClear: (tag) => invoke("notify_clear", { tag: String(tag || "") }),
+        notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the account view's notification check (§7.6): the phone's state, a fix of one item, a test through the server;
         // with the load's nonce (SEC-CLI-97)
         pushCheck: () => shellAsk("push_check"),
@@ -455,6 +451,15 @@
         setCounts: () => Promise.resolve(null),
         setPresence: () => Promise.resolve(null),
         openExternal: (url) => ask("open_external", { url: String(url || "") }),
+        share: (opts) => {
+            const given = opts && typeof opts === "object" ? opts : {};
+            return ask("share_text", {
+                title: given.title == null ? "" : String(given.title),
+                text: given.text == null ? "" : String(given.text),
+                url: given.url == null ? "" : String(given.url)
+            });
+        },
+        openLinkSettings: () => ask("open_link_settings"),
         state: () => shellAsk("client_state"),
         deviceName: String(window.__moquiDeviceName || ""),
         signIn: (given) => shellAsk("client_sign_in", { server: String(given.server || ""), username: String(given.username || ""),
@@ -464,6 +469,14 @@
             password: String(given.password || ""), factor: String(given.factor || "") }),
         signOut: (forget) => shellAsk("client_sign_out", { forget: forget === true }),
         switchAccount: (id) => shellAsk("client_switch_account", { id: String(id) }),
+        // the current account's mesh radio (plans/archive/Chat-Mesh.md §4.7, CM10): action status, set (setting {kind:
+        // usb, ble or tcp, path (the USB device's ids, the Bluetooth address), name, host, port, background}, or null
+        // for none), link, keepKey, restoreKey or devices ({kind}: the USB devices, or the Bluetooth radios a scan
+        // finds); answers {status, linked, devices}
+        mesh: (action, setting) => shellAsk("client_mesh", { action: String(action || "status"), setting: setting === undefined ? null : setting }),
+        // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
+        // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
+        lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
@@ -487,10 +500,30 @@
                 country: options && options.country ? String(options.country) : null, near: options && Array.isArray(options.near) ? options.near.map(Number) : null,
                 limit: options && options.limit ? Number(options.limit) : null })
         }),
+        // speech on this phone (plans/archive/Machine-Learning.md §2.10), which the shell's moqui.speech tries first: the desktop's
+        // commands and shapes ({built, models}, never a path; built false in an app without the speech feature), a
+        // download the person agreed to (wifiOnly: it waits for Wi-Fi or another unmetered network), its cancel and a
+        // removal; a recording's text (16-bit 16 kHz mono samples in base64) and a text read aloud (a 24 kHz WAV in base64)
+        speech: Object.freeze({
+            models: () => shellAsk("speech_models", { action: "list" }),
+            download: (id, wifiOnly) => shellAsk("speech_models", { action: "download", id: String(id || ""), wifiOnly: wifiOnly === true }),
+            cancel: (id) => shellAsk("speech_models", { action: "cancel", id: String(id || "") }),
+            remove: (id) => shellAsk("speech_models", { action: "remove", id: String(id || "") }),
+            transcribe: (audio, language) => shellAsk("speech_transcribe", { audio: String(audio || ""), language: language ? String(language) : null }),
+            speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
+        }),
         // the shell's call joined or over (WebrootCall.js): the phone's native call (MT2) is kept while it lasts
         callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
             name: name ? String(name) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
+        // the call's microphone (WebrootCall.js hostStatus, plans/archive/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
+        // the call's notification shows Mute or Unmute by it
+        callStatus: (callSessionId, status) => {
+            const given = status || {};
+            return shellAsk("call_status", { callSessionId: String(callSessionId || ""), muted: given.muted === true,
+                pushToTalk: given.pushToTalk === true, talking: given.talking === true })
+                .catch(() => null);
+        },
         // whether the call screen answers this call by itself: once, for the call the user answered on the phone
         takeAnswer: (callSessionId) => shellAsk("call_take_answer", { callSessionId: String(callSessionId || "") })
             .then((taken) => taken === true, () => false),
@@ -502,6 +535,9 @@
         // phase 16): whether it is on now
         // the phone's calendar app on a new event (plans/archive/Comms-Messaging.md §18.3 phase 19): whether one opened
         calendarInsert: (entry) => shellAsk("calendar_insert", { entry: entry || {} }).then((opened) => opened === true, () => false),
+        // a shared file's pick in Share to (plans/archive/Autofill-Tools.md §3.12, src/share.rs): to "files", "note" or "drop";
+        // the host sends the files, never the page: {kept, failed} for files, {wikiPageId, imagesKept} for a note
+        shareSend: (id, to) => shellAsk("share_send", { id: Number(id), to: String(to || "") }),
         // the native screen share (plans/archive/MM-Spike.md): the system's consent and the capture (start), the screen leg's
         // offer, the media server's answer and later offers relayed by the page on its own socket, its state, and its end
         screenStart: () => shellAsk("screen_start"),
@@ -526,7 +562,39 @@
         contactsSearch: (term) => shellAsk("contacts_search", { term: String(term || "") })
             .then((list) => (Array.isArray(list) ? list : []), () => []),
         contactNames: (numbers) => shellAsk("contact_names", { numbers: (Array.isArray(numbers) ? numbers : []).map(String) })
-            .then((named) => (named && typeof named === "object" && !Array.isArray(named) ? named : {}), () => ({}))
+            .then((named) => (named && typeof named === "object" && !Array.isArray(named) ? named : {}), () => ({})),
+        // ... and their thumbnails as data URLs (never asks), for the avatars of phone rooms
+        contactPhotos: (numbers) => shellAsk("contact_photos", { numbers: (Array.isArray(numbers) ? numbers : []).map(String) })
+            .then((photos) => (photos && typeof photos === "object" && !Array.isArray(photos) ? photos : {}), () => ({})),
+        // the server's contact books synced into the phone's contacts (plans/archive/Comms-Messaging2.md §4): the current account's
+        // state ({available, on, lastSync, error, message}; with offer, offer true once after a sign-in), on (after
+        // moqui.reauth.ensure(); {state}: on, unavailable, permissionDenied, reauthRequired, refused) and off
+        contactsSyncState: (offer) => shellAsk("contacts_sync_state", { offer: offer === true }),
+        contactsSyncOn: () => shellAsk("contacts_sync_enable"),
+        contactsSyncOff: () => shellAsk("contacts_sync_disable"),
+        // the phone APK's SIM texts and default phone app (plans/archive/Comms-Messaging2.md §2, §3; the sim-sms and sim-dialer
+        // builds): each takes a plain object of arguments and answers {unavailable: true} in a build without its part.
+        // state: {sms: {built, held, syncAccount, lost, otherAppInstalled, mmsMobileData}, dialer: {built, held}}, with
+        // {refreshScreening: true} the Blocked list's copy fetched again first (after a block or unblock on the phone);
+        // roleRequest("sms" | "dialer"): after the app's own dialog, Android's, or with {settings: true} Android's
+        // default apps settings; the threads of the SIM, a page of one, a send (with files the page kept by
+        // drafts.saveFile), a read (also an MMS fetched by hand, and the MMS on mobile data setting) and a delete; dial: the
+        // Dialer's Call to the host first ({state: placed | goOn}); callLog: the server's page of calls merged with the
+        // phone's. The page hears the host's words as moqui.sim.told(what, json).
+        sim: Object.freeze({
+            state: (args) => shellAsk("sim_state", { args: simArgs(args) }),
+            roleRequest: (role, args) => shellAsk("sim_role_request", { args: Object.assign({}, simArgs(args), { role: String(role || "") }) }),
+            syncSet: (args) => shellAsk("sim_sync_set", { args: simArgs(args) }),
+            importAgain: (args) => shellAsk("sim_import", { args: simArgs(args) }),
+            lines: (args) => shellAsk("sim_lines", { args: simArgs(args) }),
+            threads: (args) => shellAsk("sim_threads", { args: simArgs(args) }),
+            thread: (args) => shellAsk("sim_thread", { args: simArgs(args) }),
+            send: (args) => shellAsk("sim_send", { args: simArgs(args) }),
+            read: (args) => shellAsk("sim_read", { args: simArgs(args) }),
+            remove: (args) => shellAsk("sim_delete", { args: simArgs(args) }),
+            dial: (args) => shellAsk("sim_dial", { args: simArgs(args) }),
+            callLog: (args) => shellAsk("sim_call_log", { args: simArgs(args) })
+        })
     });
     console.info("moqui-mobile: the shell's bridge is ready");
 })();

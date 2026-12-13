@@ -217,14 +217,16 @@ feature("removing an account deletes its mail, folders, labels and server", {
     when() {
         const serverId = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).one().emailServerId
         const out = mail("delete#EmailAccount", { emailAccountId: accountId, deleteLocalCopies: true })
-        return { out, serverId,
+        // removed now; its mail and the rest go once the call commits, on a service worker (purge#RemovedAccount)
+        const drained = ec.factory.waitWorkerPoolEmpty(50)
+        return { out, serverId, drained,
             messages: ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", accountId).count(),
             folders: ec.entity.find("moqui.basic.email.EmailFolder").condition("emailAccountId", accountId).count(),
             account: ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).count() }
     },
-    then({ out, serverId, messages, folders, account }) {
-        out.deletedMessageCount == 7
-        out.keptMessageCount == 0
+    then({ out, serverId, drained, messages, folders, account }) {
+        out.deletingMessageCount == 7
+        drained == true
         messages == 0
         folders == 0
         account == 0
@@ -279,6 +281,15 @@ feature("an import, rules, the remote change queue and a sync whose server is no
             actionList: [{ action: "addLabel", value: "Billing" }, { action: "flag" }] }).emailRuleId
         const ran = mail("run#EmailRules", { emailFolderId: inbox })
         const rules = mail("find#EmailRules")
+        // two runs at once both count: the count is kept apart from the rule and taken under its lock (EmailRuleUse;
+        // plans/Data-Model-Review.md, fault T7)
+        const together = parallel(2, (threadNum, args) => {
+            ec.user.internalLoginUser("mailClientOwner")
+            ec.artifactExecution.disableAuthz()
+            return ec.service.sync().name("org.moqui.mail.EmailClientServices.run#EmailRules")
+                .parameters({ emailFolderId: args.inbox }).call().matchedCount
+        }, { inbox })
+        const counted = mail("find#EmailRules").ruleList.find((rule) => rule.emailRuleId == ruleId).matchedCount
         const labels = ec.entity.find("moqui.basic.email.EmailMessageLabel").condition("emailMessageId", invoice.emailMessageId).count()
         // an IMAP account whose host is refused before a socket is opened: its changes wait in the queue, and its sync says why
         const remote = mail("create#EmailAccount", { emailAddress: "remote@example.com", storeHost: "169.254.169.254", storePort: "1",
@@ -298,11 +309,12 @@ feature("an import, rules, the remote change queue and a sync whose server is no
             synced = mail("sync#EmailAccount", { emailAccountId: remote })
         const account = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", remote).one()
         const due = mail("sync#DueEmailAccounts")
-        return { imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due,
+        return { imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due, together, counted,
             flagged: ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", local).condition("isFlagged", "Y").count(),
             stillQueued: ec.entity.find("moqui.basic.email.EmailRemoteChange").condition("emailAccountId", remote).count() }
     },
-    then({ imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due, flagged, stillQueued }) {
+    then({ imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due, together, counted, flagged,
+        stillQueued }) {
         imported.importedCount == 2
         again.importedCount == 0
         again.duplicateCount == 2
@@ -313,6 +325,8 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         flagged == 1
         labels == 1
         rules.ruleList.some((rule) => rule.emailRuleId == ruleId && rule.matchedCount == 1)
+        together[0] + together[1] >= 1
+        counted == 1 + together[0] + together[1]
         queued.length == 1
         queued[0].changeType == "flags"
         synced.outcome == "failed"

@@ -24,15 +24,15 @@ along with this software (see the LICENSE.md file). If not, see
     ports while the link is up) and calls (new calls on the edge node's media node while its link-kept row is live, or off by edge/node@calls-enabled) and phones
     (the trunks and phones through the edge node's SIP engine while its link-kept SipNode row is live, with its
     trunks loaded and the numbers with a fallback, or off by edge/node@sip-enabled), with Set up
-    again, which opens the wizard at Discover. This node's cluster (plans/Edge-Node2.md §4.4, §4.10 On a local node;
+    again, which opens the wizard at Discover. This node's cluster (plans/archive/Edge-Node2.md §4.4, §4.10 On a local node;
     get#LocalCluster): every member links on its own with the pairing's key, and this box shows this member's instance
     id and state on its links, the pairing it is known by, and its cluster's members as its links tell the edge node;
     Drain and Resume (drain#EdgeMember with no pairing) drain this member, so the edge node sends it no new work and
     /health answers 503, for a rolling upgrade or before stopping it. It shows while paired, and while edge/node@url is
-    set with the link not running in this process. Edge cluster (plans/Edge-Node2.md §4.6; get#LinkStatus
+    set with the link not running in this process. Edge cluster (plans/archive/Edge-Node2.md §4.6; get#LinkStatus
     edgeMemberList), when the edge node is a cluster of more than one: this node's link to each member, with its state,
     address, round trip, last connect, links lost, and which one carries this node's work up; the Link box above is of
-    that one. Paired with a front node alone (plans/Edge-Node2.md §4.7; get#LinkStatus frontOnly, as a member of a
+    that one. Paired with a front node alone (plans/archive/Edge-Node2.md §4.7; get#LinkStatus frontOnly, as a member of a
     local cluster behind a front node, conf/front): the link box is of the front, Setup shows its host names and XMPP and
     says the rest is this node's own, and there is no queue or replication, which a front pairing carries none of. With
     both pairings, the Front node box shows the front's link beside the edge one. Not paired: the way to the Pair wizard. A build without the edge link (state notBuilt), a process
@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         // an edge or all-in-one node takes links; the wizard is a local node's (plans/archive/Edge-Node.md §10)
         isEdge = running && link.takesLinks === true
         paired = running && !isEdge && state !== 'unpaired'
-        // paired with a front node alone: web access and ports, nothing of the edge set (plans/Edge-Node2.md §4.7)
+        // paired with a front node alone: web access and ports, nothing of the edge set (plans/archive/Edge-Node2.md §4.7)
         // by what pairing wrote, not the front's role, which is empty until its link first comes up
         frontOnly = paired && link.frontOnly === true
         withQueue = paired && !frontOnly
@@ -109,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
             versionText: link.binaryVersion ? link.binaryVersion + (link.linkVersion ? ' · ' + L('link') + ' ' + link.linkVersion : '') : '',
             publicNamesText: list(link.publicNames),
             featuresText: list(link.features)}
-        // its link to each member of an edge cluster (plans/Edge-Node2.md §4.6), listed when there is more than one; the
+        // its link to each member of an edge cluster (plans/archive/Edge-Node2.md §4.6), listed when there is more than one; the
         // fields above are of the link that carries this node's work up
         const rtt = (ms) => ms != null ? ec.l10n.format(ms, '#,##0.0') + ' ms' : ''
         edgeMemberList = !paired ? [] : Array.from(link.edgeMemberList || []).map((member) => {
@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
                 reconnectsText: String(member.reconnects ?? 0), noteText: notes.join('; ')}
         })
         edgeCluster = edgeMemberList.length > 1
-        // the front pairing (plans/Edge-Node2.md §4.7): beside the edge pairing on a local node (a node paired with a
+        // the front pairing (plans/archive/Edge-Node2.md §4.7): beside the edge pairing on a local node (a node paired with a
         // front alone shows it above, as its only link), and an edge node's only one
         const frontOf = link.frontState && !link.frontOnly
             ? {state: link.frontState, url: link.frontUrl, name: link.frontName, lastError: link.frontLastError}
@@ -166,7 +166,7 @@ along with this software (see the LICENSE.md file). If not, see
             stateLabel: set.snapshotNeeded ? L('Full send due') : L('Up to date'),
             stateColor: set.snapshotNeeded ? 'warning' : 'positive',
             lastAckText: set.lastAckDate ? ec.l10n.format(set.lastAckDate, '') : L('Not yet')}))
-        // this member and its cluster (plans/Edge-Node2.md §4.4): every member links, so each shows its own; also with the
+        // this member and its cluster (plans/archive/Edge-Node2.md §4.4): every member links, so each shows its own; also with the
         // link not running here, as long as this node is paired by its .env
         const pairedByEnv = ['edge/node@url', 'edge/front-node@url'].some((name) => !!String(ec.factory.getConfValue(name) || '').trim())
         ownCluster = !notBuilt && link.takesLinks !== true && (paired || (notStarted && pairedByEnv))

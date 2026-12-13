@@ -148,9 +148,6 @@ const MACROS_FILE: &str = "eval_script";
 const OPTIONS_JS: &str = "(function (support, debug, mode, trace) { support.options.debug = debug; \
      support.options.mode = mode; support.options.trace = trace; })";
 
-/// The generator runtime's heap cap, as the QuickJS engine's memory limit the walker runs in on QuickJS.
-const HEAP_CAP: usize = 64 * 1024 * 1024;
-
 /// The macro sources kept compiled on a thread, and their text's bytes at most: the built-in modes and their support
 /// files are about 750 KB, and a mode file a developer edits is compiled again for each text it has had.
 const MAX_COMPILED: usize = 32;
@@ -222,7 +219,10 @@ fn generator() -> Result<Rc<Generator>, Error> {
         return Ok(found);
     }
     let options = RuntimeOptions {
-        heap: HeapLimits { max_bytes: HEAP_CAP },
+        // the generator runtime's cap is the script runtimes' ([`super::heap::cap_bytes`])
+        heap: HeapLimits {
+            max_bytes: super::heap::cap_bytes(),
+        },
         ..RuntimeOptions::default()
     };
     let runtime = Runtime::with_host(GeneratorHost, options);

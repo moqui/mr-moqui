@@ -43,7 +43,7 @@
 //! ([`CertStore::without_self_signed`], [`Material::grpc_config`]) or in the certificates' expiry readings
 //! ([`certificate_expiries`]).
 //!
-//! A key need not be a file (plans/Sealed-Secrets.md §3.1, S4): a certificate whose key file is not there is served
+//! A key need not be a file (plans/archive/Sealed-Secrets.md §3.1, S4): a certificate whose key file is not there is served
 //! with a key held in memory, an ACME certificate's from its encrypted row ([`hold_key`]) or one an operator put with
 //! `moqui operator secret put tls-key/<name>`; the development certificate's key is put there too. A key file that is
 //! there still serves, and is named once in a warning: it is a usable key on disk.
@@ -105,6 +105,10 @@ pub(crate) struct Material {
     /// listener binds only while ACME wants it, and then answers only its challenges (`crate::acme`); a local node's
     /// passthrough tunnel uses `config` the same way.
     pub certs: Arc<CertStore>,
+    /// The link key's certificate `config` presents for the apps' ALPN `moqui-lan/1` once the LAN path loaded it
+    /// (`crate::lan`, plans/archive/Chat-Mesh.md §4.8).
+    #[cfg(feature = "lan")]
+    pub lan: Arc<crate::lan::LanCert>,
 }
 
 /// The webroot webapp's HTTPS listener settings: its switch and its port (plans/archive/Runtime-Config.md §3.2).
@@ -167,10 +171,21 @@ fn material_on(runtime_dir: &Path, dev: bool) -> Result<Material, Error> {
     } else {
         CertStore::serving(dir)
     });
+    #[cfg(feature = "lan")]
+    let lan = Arc::new(crate::lan::LanCert::default());
+    #[cfg(feature = "lan")]
+    let config = config_on(Arc::new(crate::lan::WebCerts {
+        inner: Arc::clone(&certs) as Arc<dyn ResolvesServerCert>,
+        lan: Arc::clone(&lan),
+    }))?;
+    #[cfg(not(feature = "lan"))]
+    let config = server_config(Arc::clone(&certs))?;
     Ok(Material {
-        config: Arc::new(server_config(Arc::clone(&certs))?),
+        config: Arc::new(config),
         grpc_config: Arc::new(config_on(certs.without_self_signed())?),
         certs,
+        #[cfg(feature = "lan")]
+        lan,
     })
 }
 
@@ -184,6 +199,9 @@ pub(crate) fn planned_port(listen: &Listen) -> Result<Option<u16>, Error> {
 /// of its own on the same certificates, chosen by the ClientHello before the handshake (`edge_link`), so a browser is
 /// never asked for a client certificate. ALPN offers `h2` then `http/1.1` ([`web_alpn`]); the connection is served as
 /// the protocol the handshake chose (`crate::http::serve`).
+// with `lan` the HTTPS listener's own goes through the LAN path's resolver ([`material`]): TURN's and XMPP's TLS and
+// the tests use this one
+#[cfg_attr(all(feature = "lan", not(any(feature = "rtc", feature = "xmpp"))), allow(dead_code))]
 pub(crate) fn server_config(store: impl Into<Arc<CertStore>>) -> Result<rustls::ServerConfig, Error> {
     let store: Arc<CertStore> = store.into();
     config_on(store)
@@ -191,8 +209,18 @@ pub(crate) fn server_config(store: impl Into<Arc<CertStore>>) -> Result<rustls::
 
 /// [`server_config`] on any resolver of the store's certificates (its own only: [`CertStore::without_self_signed`]).
 fn config_on(store: Arc<dyn ResolvesServerCert>) -> Result<rustls::ServerConfig, Error> {
+    config_with(store, tls12_enabled())
+}
+
+/// [`config_on`] with TLS 1.2 beside 1.3 (rustls's default versions) or TLS 1.3 alone.
+fn config_with(store: Arc<dyn ResolvesServerCert>, tls12: bool) -> Result<rustls::ServerConfig, Error> {
+    let versions: &[&rustls::SupportedProtocolVersion] = if tls12 {
+        rustls::DEFAULT_VERSIONS
+    } else {
+        &[&rustls::version::TLS13]
+    };
     let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|err| Error::new(format!("could not set up the HTTPS listener: {err}")))?
         .with_no_client_auth()
         .with_cert_resolver(store);
@@ -201,6 +229,13 @@ fn config_on(store: Arc<dyn ResolvesServerCert>) -> Result<rustls::ServerConfig,
     // still gets AES-256-GCM when it offers both (SEC-WEB-88, ASVS v5.0.0-12.1.2)
     config.ignore_client_order = true;
     Ok(config)
+}
+
+/// The webroot webapp's `tls12`: TLS 1.2 beside 1.3 on the HTTPS listener and on TURN's and XMPP's TLS, which take its
+/// settings; on unless `false`. TLS 1.2 has no hybrid post-quantum key exchange, so with it off no connection is
+/// without one a client could have asked for.
+pub(crate) fn tls12_enabled() -> bool {
+    !moqui_core::context::conf_env::webroot_setting("tls12").eq_ignore_ascii_case("false")
 }
 
 /// The webroot webapp's `http2`: HTTP/2 on the HTTPS listener, on unless `false`.
@@ -408,6 +443,13 @@ impl CertStore {
     fn lookup(&self, server_name: Option<&str>) -> Option<Arc<CertifiedKey>> {
         let index = self.index();
         index.own(server_name).or_else(|| index.fallback(server_name))
+    }
+
+    /// The store's own certificate for `name`, never the self-signed one: what XMPP federation presents to another
+    /// server as its domain's (`xmpp/s2s.rs`), looked up at each handshake so a renewed one is taken.
+    #[cfg(feature = "xmpp")]
+    pub(crate) fn own_for(&self, name: &str) -> Option<Arc<CertifiedKey>> {
+        self.index().own(Some(name))
     }
 
     /// The store's certificates without the self-signed one, for an edge node's pairing, which a self-signed
@@ -677,8 +719,13 @@ fn scan(dir: &Path, previous: Option<&Index>, self_signed: bool) -> Index {
         let Some((cert, from)) = find_pair(dir, &name) else {
             continue;
         };
+        // a key file the dev issuer wrote for its loopback leaves is no key for the seal (dev_issuer's module doc), as
+        // the self-signed one below is not: only another key file is named in the warning
         if let KeyFrom::File(key) = &from {
-            warn_key_file(key, &name);
+            let dev_leaf = std::fs::read_to_string(key).is_ok_and(|pem| dev_issuer::manages_key(dir, &pem));
+            if !dev_leaf {
+                warn_key_file(key, &name);
+            }
         }
         let name = name.to_ascii_lowercase();
         let before = previous.and_then(|index| index.pairs.get(&name));
@@ -786,7 +833,7 @@ fn held_slot(dir: &Path, name: &str) -> (PathBuf, String) {
     (dir, name.to_ascii_lowercase())
 }
 
-/// Drop every key held in memory: the seal drops the keys (plans/Sealed-Secrets.md §3.5); the next unsealed start's
+/// Drop every key held in memory: the seal drops the keys (plans/archive/Sealed-Secrets.md §3.5); the next unsealed start's
 /// ACME sync holds them again from their rows. The operator gate is the only caller, and it is Unix.
 #[cfg(all(unix, feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub(crate) fn drop_held_keys() {
@@ -1023,7 +1070,7 @@ fn warn_key_file(key: &Path, name: &str) {
     if sync::lock(&WARNED).insert(key.to_path_buf()) {
         tracing::warn!(
             "TLS key file {} is a usable key on disk: put it with `moqui operator secret put {}{name} --file {}` and \
-             remove the file (plans/Sealed-Secrets.md S4)",
+             remove the file (plans/archive/Sealed-Secrets.md S4)",
             key.display(),
             moqui_core::seal::secrets::TLS_KEY_PREFIX,
             key.display()

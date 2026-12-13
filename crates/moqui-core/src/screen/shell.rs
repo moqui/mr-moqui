@@ -169,7 +169,7 @@ pub struct PageAction {
 /// The provider hooks an app root's `shell-providers` may declare (plans/archive/Comms-Framework.md §3.3): services the framework
 /// calls through [`crate::service`]'s `call#Providers` and combines, so several apps answer one hook. Each is declared
 /// with a provider-qualified `name`, a `service` and a `sequence`, and merged by `name` in a screen-extend.
-pub const PROVIDER_HOOKS: [&str; 16] = [
+pub const PROVIDER_HOOKS: [&str; 17] = [
     "inbox-source",
     "recipient-source",
     "record-lookup",
@@ -192,6 +192,9 @@ pub const PROVIDER_HOOKS: [&str; 16] = [
     // the status chips of the shell's app bar for the current user (moqui.shellIndicators, the /shellIndicators
     // transition; Maps' live location, plans/archive/Location-Sharing.md §3.3)
     "shell-indicator",
+    // a person's details for a form of a web page: the user's own and the contacts they may see (ShellServices
+    // get#FillRecords, the desktop's "Fill from a contact"; plans/archive/Autofill-Tools.md §3.8)
+    "fill-source",
 ];
 
 /// The hooks a component may also answer from its `MoquiConf.xml`, apart from any app root
@@ -579,7 +582,7 @@ pub struct DeclaredProvider {
 
 /// The providers of `hook` that the app roots the current user may open declare, in a render or outside one: from the
 /// apps root of the render's root screen, else of the `webroot` webapp's default root screen (a wrapper root of a host
-/// has the default root's apps, plans/Edge-Node2.md §4.2), in `sequence` order (ties in the
+/// has the default root's apps, plans/archive/Edge-Node2.md §4.2), in `sequence` order (ties in the
 /// apps' menu order). A provider of the same `name` declared by two apps is the first app's. Empty when there is no apps
 /// root or no provider.
 #[must_use]

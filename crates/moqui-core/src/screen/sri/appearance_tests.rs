@@ -237,3 +237,63 @@ fn a_url_component_is_encoded_as_the_page_encodes_it() {
     assert_eq!(url_component("A_B-1.c"), "A_B-1.c");
     assert_eq!(url_component("a b&c"), "a%20b%26c");
 }
+
+/// The contrast check takes the pairs a scheme sets both colors of as #hex or rgb(), per mode: a pale text on white fails,
+/// black on white is 21, and a var(), color-mix() or alpha value, or a color left to the style sheet, is not checked.
+#[test]
+fn scheme_contrast_checks_the_pairs_a_scheme_sets() {
+    let scheme = ColorScheme {
+        id: "TEST".to_string(),
+        light: colors(&[
+            ("text", "#000"),
+            ("panel-bg", "#ffffff"),
+            ("text-muted", "#bbbbbb"),
+            ("page-bg", "var(--m-panel-bg)"),
+            ("link", "rgba(0,0,0,.5)"),
+            ("primary", "rgb(37, 99, 235)"),
+        ]),
+        dark: colors(&[("text", "#e2e8f0"), ("panel-bg", "#111827")]),
+        ..ColorScheme::default()
+    };
+    let checks = scheme_contrast(&scheme);
+    let found = |mode: &str, foreground: &str, background: &str| {
+        checks
+            .iter()
+            .find(|check| check.mode == mode && check.foreground == foreground && check.background == background)
+    };
+    let black_on_white = found("light", "text", "panel-bg").unwrap();
+    assert!((black_on_white.ratio - 21.0).abs() < 1e-9);
+    assert!(black_on_white.passes());
+    assert!(!found("light", "text-muted", "panel-bg").unwrap().passes());
+    assert!(found("light", "white", "primary").unwrap().passes());
+    assert!(found("dark", "text", "panel-bg").unwrap().passes());
+    for (mode, foreground, background) in [
+        ("light", "text", "page-bg"),
+        ("light", "link", "panel-bg"),
+        ("light", "header-fg", "header-bg"),
+        ("dark", "white", "primary"),
+    ] {
+        assert!(
+            found(mode, foreground, background).is_none(),
+            "{mode} {foreground}/{background}"
+        );
+    }
+    assert_eq!(checks.len(), 4);
+}
+
+/// The shape tokens a theme or scheme sets in place of selectors into the shell's markup are names a scheme may use.
+#[test]
+fn the_selection_and_drawer_path_tokens_are_shape_tokens() {
+    for name in ["selection-bg", "selection-fg", "drawer-path-bg", "field-radius"] {
+        assert!(SHAPE_TOKENS.contains(&name), "{name}");
+        assert!(is_token_name(name), "{name}");
+    }
+    let scheme = ColorScheme {
+        id: "TEST".to_string(),
+        light: colors(&[("selection-bg", "linear-gradient(90deg,#e40303,#24408e)")]),
+        ..ColorScheme::default()
+    };
+    assert!(scheme
+        .css()
+        .contains("--m-selection-bg:linear-gradient(90deg,#e40303,#24408e)"));
+}

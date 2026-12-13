@@ -13,7 +13,7 @@
  */
 
 //! Field encryption, no database. New values are written in the `v2` format: AES-256-GCM under a field key with the
-//! entity, field and primary key as associated data (plans/Sealed-Secrets.md §3.2, [`seal_v2`]). The formats of Java's
+//! entity, field and primary key as associated data (plans/archive/Sealed-Secrets.md §3.2, [`seal_v2`]). The formats of Java's
 //! `EntityJavaUtil.enDeCrypt` (AES-128-CBC with a constant IV, and DES) are read for data written by Moqui Java.
 
 use aes::Aes128;
@@ -44,7 +44,7 @@ const AES_BLOCK: usize = 16;
 const DES_BLOCK: usize = 8;
 const MISSING_PASS: &str = "No entity-facade.@crypt-pass setting found, NOT doing encryption";
 /// A crypt pass that starts so refuses every encrypt and decrypt with the rest as the error: what the framework installs
-/// when no pass may be used yet (a production boot before its seal is made, plans/Sealed-Secrets.md S4), so a field is
+/// when no pass may be used yet (a production boot before its seal is made, plans/archive/Sealed-Secrets.md S4), so a field is
 /// neither written under a throwaway key nor in the clear.
 pub const REFUSED_PASS_PREFIX: &str = "\u{0}refused:";
 
@@ -56,7 +56,7 @@ pub struct CryptConfig {
     pub algorithm: String,
 }
 
-/// The pass phrase is cleared when the config drops (plans/Sealed-Secrets.md §3.5): a facade's crypt pass and every copy
+/// The pass phrase is cleared when the config drops (plans/archive/Sealed-Secrets.md §3.5): a facade's crypt pass and every copy
 /// of it leave no plain text behind in freed memory.
 impl Drop for CryptConfig {
     fn drop(&mut self) {
@@ -296,13 +296,13 @@ fn des_decrypt(
         .map_err(|err| crypt_error(algorithm).with_source(err))
 }
 
-/// The prefix of a value in the `v2` field format (plans/Sealed-Secrets.md §3.2).
+/// The prefix of a value in the `v2` field format (plans/archive/Sealed-Secrets.md §3.2).
 pub const V2_PREFIX: &str = "v2:";
 const V2_DOMAIN: &[u8] = b"moqui-field v2";
 const PASS_KEY_SALT: &[u8] = b"moqui-entity field-key";
 
 /// The field data keys in memory: the version new values are written under, and the versions that only decrypt
-/// (plans/Sealed-Secrets.md §3.1). A key id names its version in each stored value; it is never a secret. `Debug` shows
+/// (plans/archive/Sealed-Secrets.md §3.1). A key id names its version in each stored value; it is never a secret. `Debug` shows
 /// the ids only.
 #[derive(Clone)]
 pub struct FieldKeys {
@@ -403,7 +403,7 @@ pub fn pass_field_key(pass: &str) -> Result<(String, Key32), Error> {
 }
 
 /// What a `v2` value is bound to: its entity, its field and its row's primary key, in definition order
-/// (plans/Sealed-Secrets.md §3.2). A value copied into another row, field or entity does not open.
+/// (plans/archive/Sealed-Secrets.md §3.2). A value copied into another row, field or entity does not open.
 pub struct FieldAd<'a> {
     pub entity: &'a str,
     pub field: &'a str,
@@ -430,7 +430,7 @@ fn field_subkey(data_key: &Key32, ad: &FieldAd<'_>) -> Key32 {
     hkdf_sha256(data_key.as_bytes(), V2_DOMAIN, label.as_bytes())
 }
 
-/// The blind index of `plain` in the field `entity`.`field` under the active key version (plans/Sealed-Secrets.md
+/// The blind index of `plain` in the field `entity`.`field` under the active key version (plans/archive/Sealed-Secrets.md
 /// §3.2, Blind index): `<keyId>:` and a base64url HMAC-SHA256, the field's own column holds it.
 #[must_use]
 pub fn blind_index(keys: &FieldKeys, entity: &str, field: &str, plain: &str) -> String {
@@ -466,7 +466,7 @@ fn blind_index_under(id: &str, data_key: &Key32, entity: &str, field: &str, plai
     format!("{id}:{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
 }
 
-/// The HMAC of an encrypted field's value for its line in the decrypt log (plans/Sealed-Secrets.md §3.10): HMAC-SHA256
+/// The HMAC of an encrypted field's value for its line in the decrypt log (plans/archive/Sealed-Secrets.md §3.10): HMAC-SHA256
 /// under a key derived from the active field data key with the label `audit`, apart from every field's own key and
 /// blind index, over the entity, the field and the value, prefixed with the key version, so a known value can be
 /// matched in the log without the log holding it.
@@ -495,7 +495,7 @@ pub fn is_v2(stored: &str) -> bool {
 
 /// Whether `text` is a whole `v2` envelope as [`seal_v2`] writes one: `v2:<key id>:` then a 96-bit nonce
 /// and at least a tag, both base64url. A value a caller gives that only starts with `v2:` is not one, so it is sealed as
-/// text; one that is, and does not open for its row, is refused rather than sealed again (plans/Sealed-Secrets.md §3.10).
+/// text; one that is, and does not open for its row, is refused rather than sealed again (plans/archive/Sealed-Secrets.md §3.10).
 #[must_use]
 pub fn looks_sealed(text: &str) -> bool {
     let Some(rest) = text.strip_prefix(V2_PREFIX) else {
@@ -543,7 +543,7 @@ pub struct WriteCount {
 
 /// The values sealed under each key version since the counts were last taken ([`take_write_counts`]), by key id and
 /// [`key_tag`]: the keyring adds them to its rows, so the Keys screen warns well before a version nears the nonce limit
-/// of a random 96-bit nonce (about 2^32 values, plans/Sealed-Secrets.md §6). Each field has a subkey of its own, so the
+/// of a random 96-bit nonce (about 2^32 values, plans/archive/Sealed-Secrets.md §6). Each field has a subkey of its own, so the
 /// count of a version is an upper bound of any one key's.
 type Writes = std::collections::HashMap<(String, [u8; 8]), u64>;
 static WRITES: std::sync::LazyLock<std::sync::Mutex<Writes>> = std::sync::LazyLock::new(Default::default);

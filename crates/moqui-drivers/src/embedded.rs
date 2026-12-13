@@ -86,7 +86,7 @@ mod cluster {
         /// datasource's conf (plans/archive/Tools-Database.md §4.4); `None` keeps the default from code.
         /// Postmaster-level, as the others here: they apply when this process starts the cluster.
         pub settings: moqui_core::entity::datasource::EmbeddedSettings,
-        /// The superuser's password, from the server's `seal.json` (plans/Sealed-Secrets.md S4): no `pgpass` file is
+        /// The superuser's password, from the server's `seal.json` (plans/archive/Sealed-Secrets.md S4): no `pgpass` file is
         /// written or read, and initdb gets it from a file of its own that is removed once it ran. `None` keeps the
         /// password in `pgpass` beside the data, for a test or a tool that opens a cluster with no seal.
         pub password: Option<SuperuserPassword>,
@@ -119,7 +119,7 @@ mod cluster {
     impl EmbeddedCluster {
         /// Install, initdb, start, and create the `moqui` database.
         ///
-        /// On Unix the socket directory is the data directory and `listen_addresses` is empty.
+        /// On Unix the socket is in the data directory or a short private directory, and `listen_addresses` is empty.
         /// On Windows `listen_addresses` is `127.0.0.1` and the postmaster binds an ephemeral port.
         /// The client uses `NoTls` either way. On every platform each `host` rule of method `password`
         /// is `scram-sha-256` before the client connects.
@@ -155,8 +155,6 @@ mod cluster {
                 std::fs::canonicalize(dir).map_err(|err| Error::new("resolve embedded dir").with_source(err))?,
             );
             let data_dir = dir.join("data");
-            #[cfg(unix)]
-            check_socket_len(&socket_dir_for(&data_dir, &std::env::temp_dir()))?;
             let started = match postmaster_lock(&data_dir)? {
                 Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
@@ -305,7 +303,7 @@ mod cluster {
             Ok(())
         }
 
-        /// Data directory. On Unix this is also the socket directory.
+        /// Data directory of the postmaster.
         #[must_use]
         pub fn data_dir(&self) -> &Path {
             &self.data_dir
@@ -611,42 +609,63 @@ mod cluster {
         );
         let mut options = StartOptions::new(CLI_MAX_CONNECTIONS);
         options.install_dir = Some(shared_install_dir(runtime_dir, &dir));
-        options.password = sealed_password(runtime_dir);
+        options.password = sealed_password(runtime_dir, &dir)?;
         Ok(options)
     }
 
-    /// The cluster's superuser password from the runtime's `seal.json` (plans/Sealed-Secrets.md S4), for `save-db`,
+    /// The cluster's superuser password from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for `save-db`,
     /// `load-save` and a test snapshot: the seal this process opened already, else the runtime's own opened with no
-    /// operator (an automatic method). `None` with no seal, one that needs an operator, or no password in it: the
-    /// cluster's own `pgpass` then, as a cluster made before S4 has it.
-    fn sealed_password(runtime_dir: &Path) -> Option<SuperuserPassword> {
+    /// operator (an automatic method). `None` with no seal, an ephemeral one, or no password in it: the cluster's own
+    /// `pgpass` then, as a cluster made before S4 has it.
+    ///
+    /// A seal that does not open (one that needs an operator, a `seal.json` that is not read) falls back to that
+    /// `pgpass` only when the cluster in `dir` has one, with a warning. Otherwise it is an error: with no password the
+    /// start would write a new `pgpass` the cluster does not know, and fail to connect to a postmaster that is serving.
+    fn sealed_password(runtime_dir: &Path, dir: &Path) -> Result<Option<SuperuserPassword>, Error> {
         use moqui_core::seal::{file, keeper_for, keeper_of, secrets, Mode, SealConf};
+        let not_open = |reason: String| {
+            if dir.join("pgpass").is_file() {
+                tracing::warn!("{reason}: the cluster's password is read from its pgpass");
+                Ok(None)
+            } else {
+                Err(Error::new(format!(
+                    "{reason}, and the cluster has no pgpass: open the seal first (the server's operator, or the \
+                     desktop app for its node)"
+                )))
+            }
+        };
         let keeper = match keeper_of(runtime_dir) {
             Some(keeper) => keeper,
             None => {
                 if !file::path_in(runtime_dir).exists() {
-                    return None;
+                    return Ok(None);
                 }
                 let purpose = moqui_core::context::conf_env::instance_purpose();
-                let keeper = keeper_for(runtime_dir, SealConf::with_purpose(&purpose))
-                    .map_err(|err| tracing::error!("The seal of {}: {err}", runtime_dir.display()))
-                    .ok()?;
+                let keeper = match keeper_for(runtime_dir, SealConf::with_purpose(&purpose)) {
+                    Ok(keeper) => keeper,
+                    Err(err) => return not_open(format!("The seal of {}: {err}", runtime_dir.display())),
+                };
                 if let Err(err) = keeper.start(Mode::Unattended) {
-                    tracing::error!(
-                        "The seal of {} did not open with no operator ({err}): the cluster's password is not read \
-                         from it",
+                    return not_open(format!(
+                        "The seal of {} did not open with no operator ({err})",
                         runtime_dir.display()
-                    );
-                    return None;
+                    ));
                 }
                 keeper
             }
         };
-        if !keeper.is_unsealed() || keeper.is_ephemeral() {
-            return None;
+        if keeper.is_ephemeral() {
+            return Ok(None);
         }
-        let value = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD).ok()??;
-        String::from_utf8(value.to_vec()).ok().map(SuperuserPassword)
+        if !keeper.is_unsealed() {
+            return not_open(format!("The seal of {} is closed", runtime_dir.display()));
+        }
+        let Some(value) = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD)? else {
+            return Ok(None);
+        };
+        String::from_utf8(value.to_vec())
+            .map(|password| Some(SuperuserPassword(password)))
+            .map_err(|_| Error::new("the embedded cluster's password in the seal is not UTF-8"))
     }
 
     /// The one theseus install of a runtime ([`super::install_dir`]), shared by the entity, search and sim clusters.
@@ -679,18 +698,6 @@ mod cluster {
             }
         }
         shared
-    }
-
-    #[cfg(unix)]
-    fn check_socket_len(socket_dir: &Path) -> Result<(), Error> {
-        let socket_file = socket_dir.join(format!(".s.PGSQL.{PORT}"));
-        if socket_file.as_os_str().len() >= 108 {
-            return Err(Error::new(format!(
-                "postgres socket path is {} bytes; unix sockets need fewer than 108",
-                socket_file.as_os_str().len()
-            )));
-        }
-        Ok(())
     }
 
     fn adopt(
@@ -935,7 +942,16 @@ mod cluster {
         #[cfg(not(unix))]
         let _ = &owned;
         install(&settings.installation_dir)?;
-        let mut server = PostgreSQL::new(settings);
+        // PostgreSQL's own drop stops a live postmaster, one another process owns too, so the cluster wraps it before
+        // anything here can return an error: an adopted postmaster then outlives a failed adoption (a wrong password,
+        // a failed reload), and one this start launched is stopped on the way out
+        let mut cluster = EmbeddedCluster {
+            data_dir: settings.data_dir.clone(),
+            server: std::mem::ManuallyDrop::new(PostgreSQL::new(settings)),
+            stopped: adopt_port.is_none(),
+            adopted: adopt_port.is_some(),
+        };
+        let server = &mut *cluster.server;
         provide_libxml2(server.settings())?;
         let set_up = server.setup();
         drop(initdb_guard);
@@ -960,37 +976,29 @@ mod cluster {
             server
                 .start()
                 .map_err(|err| embedded("start embedded postgres", data_dir, err))?;
+            cluster.stopped = false;
             write_owner(&server.settings().data_dir);
         }
-        let data_dir = server.settings().data_dir.clone();
         let exists = server
             .database_exists(DATABASE)
-            .map_err(|err| embedded("check embedded database", &data_dir, err))?;
+            .map_err(|err| embedded("check embedded database", &cluster.data_dir, err))?;
         if !exists {
             server
                 .create_database(DATABASE)
-                .map_err(|err| embedded("create embedded database", &data_dir, err))?;
+                .map_err(|err| embedded("create embedded database", &cluster.data_dir, err))?;
         }
         let password = server.settings().password.clone();
-        let driver = driver_for(&server, &password, DATABASE);
-        Ok((
-            EmbeddedCluster {
-                server: std::mem::ManuallyDrop::new(server),
-                data_dir,
-                stopped: false,
-                adopted: adopt_port.is_some(),
-            },
-            driver,
-        ))
+        let driver = driver_for(server, &password, DATABASE);
+        Ok((cluster, driver))
     }
 
     /// `postgres` needs `libxml2.so.2`. When the host lacks it, [`crate::xmlshim`] puts a shim in the install's
     /// `lib`, which [`install`] has unpacked before `setup` runs initdb.
     fn provide_libxml2(settings: &Settings) -> Result<(), Error> {
-        let Some(host) = crate::xmlshim::needed() else {
+        if !crate::xmlshim::needed() {
             return Ok(());
-        };
-        crate::xmlshim::provide(&settings.installation_dir.join("lib"), &host)
+        }
+        crate::xmlshim::provide(&settings.installation_dir.join("lib"))
     }
 
     /// Unpack [`ARCHIVE`] into `install_dir` (`<install>/<version>`) when it is not there yet. The archive's top
@@ -1459,8 +1467,8 @@ mod cluster {
         matches!(postmaster_lock(data_dir), Ok(Some(lock)) if process_live(lock.pid))
     }
 
-    /// The directory of the postmaster's Unix socket: the data directory, unless its path has a character the shell
-    /// would split or interpret. postgresql_embedded passes the socket directory to `pg_ctl` inside its `-o` options
+    /// The directory of the postmaster's Unix socket: the data directory, unless its socket pathname is too long or the shell
+    /// would split or interpret it. postgresql_embedded passes the socket directory to `pg_ctl` inside its `-o` options
     /// string without quoting, and `pg_ctl` runs that string through the shell, so a data directory under "Application
     /// Support" (the desktop app on macOS) or any path with a space would not start. Such a cluster has its socket in
     /// `moqui-pg-<hash of the data directory>` under `temp`, the same directory on each start so a live postmaster is
@@ -1473,7 +1481,9 @@ mod cluster {
                     .all(|b| b.is_ascii_alphanumeric() || b"/._-+@%:,".contains(&b))
             })
         };
-        if shell_safe(data_dir) {
+        let fits =
+            |dir: &Path| std::os::unix::net::SocketAddr::from_pathname(dir.join(format!(".s.PGSQL.{PORT}"))).is_ok();
+        if shell_safe(data_dir) && fits(data_dir) {
             return data_dir.to_path_buf();
         }
         // FNV-1a: stable across builds and toolchains, unlike std's hasher, since a later build must find the socket a
@@ -1485,8 +1495,23 @@ mod cluster {
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
             });
-        let base = if shell_safe(temp) { temp } else { Path::new("/tmp") };
-        base.join(format!("moqui-pg-{hash:016x}"))
+        let name = format!("moqui-pg-{hash:016x}");
+        let under_temp = temp.join(&name);
+        if temp.is_absolute() && shell_safe(temp) && fits(&under_temp) {
+            under_temp
+        } else {
+            Path::new("/tmp").join(name)
+        }
+    }
+
+    /// Remove an empty, external socket directory when the caller discards its stopped scratch cluster.
+    /// The data directory itself and any directory still containing a socket are left alone.
+    #[cfg(unix)]
+    pub fn remove_scratch_socket(data_dir: &Path) {
+        let socket_dir = socket_dir_for(data_dir, &std::env::temp_dir());
+        if socket_dir != data_dir {
+            let _ = std::fs::remove_dir(socket_dir);
+        }
     }
 
     /// `pg_ctl stop -m <mode>` for a live postmaster of `data_dir`, with the `pg_ctl` under `install_dir`. True when
@@ -1782,6 +1807,8 @@ mod cluster {
     mod tests;
 }
 
+#[cfg(all(feature = "embedded-postgres", unix))]
+pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{archive, process_live, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="System Architect models data and defines system interfaces"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The fourth high-level activity of the Story of HEMP in detail: chapter 2's paragraphs for it, with the
+        automated process outline of chapter 6 (book/Technical-Design.md).</description>
+    <activity id="a2qj9" actors="SystemArchitect"><action>writes data statements for the data, explicit or implied, that actors
+        record or review in each activity of the business process stories</action></activity>
+    <activity id="a1dbm" actors="SystemArchitect"><action>maps each field of the screen and report outlines to a field in the
+        existing data model</action></activity>
+    <activity id="at4is" actors="SystemArchitect">
+        <condition>If there is no adequate field in the existing data model</condition>
+        <action>records data statements describing the field and its relationship to other data concepts</action>
+    </activity>
+    <break/>
+    <activity id="atyu5" actors="SystemArchitect"><action>designs services or API for processing user input and preparing more
+        complex data for presentation, from the user interfaces and the anticipated system architecture</action></activity>
+    <activity id="aej65" actors="SystemArchitect"><action>outlines each process the organization handles automatically, its
+        trigger and what is done, in pseudo code</action></activity>
+    <break/>
+    <activity id="ax25o" actors="SystemArchitect"><action>identifies all system-system interactions in the business process
+        story</action></activity>
+    <activity id="avhcw" actors="SystemArchitect">
+        <condition>For each system-system interaction</condition>
+        <action>identifies an existing system interface</action>
+    </activity>
+    <activity id="azxj7" actors="SystemArchitect">
+        <condition>If there is none</condition>
+        <action>defines a system interface (web service, file drop, API call)</action>
+    </activity>
+    <activity id="aieqk" actors="SystemArchitect"><action>maps each field in system interfaces to the data
+        model</action></activity>
+    <activity id="agw6l" actors="SystemArchitect">
+        <condition>For fields without an existing field in the data model</condition>
+        <action>records data statements describing the field and its relationship to other data concepts</action>
+    </activity>
+    <break/>
+    <activity id="apiie" actors="SystemArchitect"><action>organizes data statements by data concept</action></activity>
+    <activity id="a5p2b" actors="SystemArchitect"><action>removes redundant data statements</action></activity>
+    <activity id="asgsv" actors="SystemArchitect"><action>maps each data statement to the data model</action></activity>
+    <activity id="ao55s" actors="SystemArchitect">
+        <condition>For data statements the existing data model does not cover</condition>
+        <action>extends the data model</action>
+    </activity>
+    <activity id="a1z5i" actors="SystemArchitect"><action>updates the user and system interface data mappings for the fields
+        concerned</action></activity>
+    <activity id="a0a9t" actors="SystemArchitect"><action>defines initial and test data that demonstrates how the data is
+        structured</action></activity>
+</process-story>

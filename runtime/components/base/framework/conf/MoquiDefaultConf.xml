@@ -9,11 +9,13 @@
         ec.factory.getConfValue('instance@purpose')); set it by moqui_conf__instance__purpose or the runtime conf, as a
         component's conf merges after the components are chosen for it. id: this server's id, else a cluster member
         keeps its own in runtime/db/instance_id. node-role: empty for a normal node, else front, front_edge, edge or
-        all-in-one (plans/Edge-Node2.md §4.3). default-locale and default-time-zone: of a session with no user locale or
-        zone, and the server's own times (the entity facade's database-time-zone is the zone times are stored in). -->
+        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: the system's defaults, the only
+        ones (no instance preference holds them): the locale of a person who has chosen none and whose browser names none, the
+        zone of a person who has chosen none, and both of the server's own work with no person, ServiceJob crons included,
+        never the machine's zone (the entity facade's database-time-zone is the zone times are stored in). -->
     <instance purpose="production" id="" node-role="" default-locale="en_US" default-time-zone="UTC"/>
 
-    <!-- The sealed start (plans/Sealed-Secrets.md §3.3, docs/Run-Deploy.md "Sealed start"): the server opens its
+    <!-- The sealed start (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md "Sealed start"): the server opens its
         listeners only once unsealed; while sealed it answers only on the operator socket (moqui operator). method: the
         unseal method init uses when none is named (tpm, kms, transit, passphrase, shamir, dev), and on a production
         instance's first start an automatic one (tpm, kms, transit) makes the seal by itself; empty for none. Once
@@ -25,7 +27,7 @@
         empty for /usr/bin/systemd-creds or /bin/systemd-creds. unseal-max-delay-seconds: the longest wait after wrong
         passphrases or shares, which doubles from one second. socket, systemd-creds-command and
         unseal-max-delay-seconds are read from the conf files only: an environment name or runtime/.env that sets one
-        is ignored. kms-*: the kms method (plans/Sealed-Secrets.md S11): kms-provider aws, gcp or azure; kms-key the key
+        is ignored. kms-*: the kms method (plans/archive/Sealed-Secrets.md S11): kms-provider aws, gcp or azure; kms-key the key
         (an AWS key id, ARN or alias, a GCP projects/.../cryptoKeys/... name, an Azure key URL); kms-region AWS's;
         kms-endpoint and kms-token-endpoint the API's and the tokens' addresses in place of the provider's;
         kms-credentials empty for the host's own identity (instance role, metadata server, managed identity), else a
@@ -39,7 +41,7 @@
             transit-url="" transit-mount="transit" transit-key="" transit-namespace="" transit-ca-file=""
             transit-token=""/>
 
-    <!-- Certificates by ACME, from System › Certificates only (plans/Edge-Node2.md §4.8): nothing is requested for a name
+    <!-- Certificates by ACME, from System › Certificates only (plans/archive/Edge-Node2.md §4.8): nothing is requested for a name
         nobody set up there. directory-url fills in the authority's directory on that screen, Let's Encrypt's; the screen
         offers its staging directory for a first try and takes any other authority's. account-key is the seed of the ACME
         account's key (P-256), one account per authority, generated into runtime/.env (moqui_conf__acme__account_key); a
@@ -67,6 +69,16 @@
         DNS names, comma or space separated; *.example.com takes the subdomains of example.com. Empty allows none. -->
     <client-pages web-hosts="" media-hosts=""/>
 
+    <!-- The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md "Reaching the server on the LAN"): with the
+        public name out of reach (the provider down, the LAN up) an app connects to a local address of this server with
+        the ALPN moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
+        /qapps/clientConfig. enabled, the path (false: an app stays on the public name); discovery, the DNS-SD responder
+        for _moqui._tcp (dev: on a dev instance only, true, false); addresses, local addresses to announce (host or
+        host:port, comma or space separated), for a routed network, followed by the host's own interface addresses only
+        when this is set or discovery is on. The pin and addresses go only to a request signed in by a device's key. The
+        nodes behind one name may each present their own edge@link-key (an app keeps up to eight pins), or share one. -->
+    <client-lan enabled="true" discovery="dev" addresses=""/>
+
     <!-- Chat (docs/interfaces/Chat-Keys.md, plans/archive/Comms-Messaging.md). server-name is the server name in the Matrix user IDs
         of the browsers' crypto devices (@user:name); set it before the first device, as a change makes every device new
         (the Matrix client API, C6a, needs it to be the domain). to-device-retention-days: how long a to-device message
@@ -83,10 +95,17 @@
         what one user may send in a day. changes-keep-days: how long a user's change log is kept for a client to read.
         edit-window-minutes: how long after sending a message may be edited. link-previews false makes none;
         link-preview-service: a service that fetches a link's page in place of the server. agent-entry-services: the
-        services a message to an agent goes to, comma separated. held-overdue-days: a held message due longer is failed
+        services a message to an agent goes to, comma separated (handle#ChatMessage for an agent of this server,
+        deliver#ChatTurn for a remote member, docs/ai/Assist.md "Remote members"). held-overdue-days: a held message due longer is failed
         (deviceAway); schedule-user-per-run: the most messages of one sender a run of the schedule job sends.
         groupme-node-max: the GroupMe push connections one node holds; groupme-self-service false keeps users from
-        connecting their own GroupMe.
+        connecting their own GroupMe; imessage-self-service false keeps users from connecting their own Mac's iMessage
+        (Settings, Chat; plans/archive/Comms-Messaging2.md §5). sim-sync false keeps users from syncing their phone's SIM texts to
+        the server (the phone APK's "Texts on the server", plans/archive/Comms-Messaging2.md §2, docs/interfaces/SIM.md);
+        sim-send-wait-hours: a text sent from another device that the phone has not sent in this many hours fails
+        (phoneUnreachable), and the user may send it again. jmp-self-service false keeps users from connecting their own JMP number's texts
+        (Settings, Chat; plans/archive/JMP-Chat.md J3). jmp-client-node-max: the JMP numbers whose JID is on another server
+        (sms-jmp-client, J6) one node signs in to at once.
         view-once-days (§18.3 phase 16; ChatExpiryServices): a view-once photo or video not opened by everyone goes this
         many days after it is sent; expiry-round-limit: the due events the expiry worker deletes in a round, which runs
         again at once while more are due. contact-service: the contacts hook of chat's people (§11.1,
@@ -96,7 +115,18 @@
         stickers (§18.3 phase 20, ChatStickerServices): root, where sticker pictures are kept; max-bytes and max-side, the
         largest picture and its longest side in pixels; pack-max, the stickers of a server pack, server-packs-max the
         server packs; user-packs-max and user-pack-max, the packs a user makes and the stickers in each; uploads-per-hour,
-        the stickers a user adds an hour. -->
+        the stickers a user adds an hour.
+        mesh (plans/archive/Chat-Mesh.md §4.2, docs/interfaces/Chat-Mesh.md): tcp-public-hosts true lets a mesh radio's TCP host
+        be any address; false (the default) keeps it to loopback and private addresses, as a TCP companion radio has no
+        authentication and anyone on its network can use it. Admin commands over a mesh (plans/archive/Chat-Mesh.md §4.6, CM6;
+        docs/tools/Chat-Commands.md): admin-commands off (the default: no command from a bridged sender), registered (the
+        registered commands only) or admin (also the command line's commands and assist, inside an unlocked admin
+        session of a registered address; logged at start); any other value is off, logged as an error.
+        admin-session-minutes, how long an unlocked session lasts; confirm-seconds, how long a confirmation waits for its
+        number. helper-command (plans/archive/Chat-Mesh.md §4.9, CM11b): the program that drives a radio running Meshtastic,
+        moqui-gpl-helper (GPL-3.0, beside moqui in the packages; started as a process, never linked). The default, or
+        empty, looks for moqui-gpl-helper beside the moqui executable first (where ./moq build and the packages put it),
+        then on the PATH; any other value is used as it is, a name on the PATH or a path. -->
     <!-- Wiki boards (Excalidraw): max-image-bytes, one image; max-images, the images of one board; max-total-image-bytes,
         the bytes of all of one board's files together; max-update-bytes and max-document-bytes, one co-editing update
         and the whole co-edited board. -->
@@ -106,11 +136,15 @@
             device-auto-expire-days="30" spam-purge-days="0" attachment-root="dbresource://chat"
             attachment-max-bytes="26214400" attachment-daily-bytes="1073741824" changes-keep-days="30"
             edit-window-minutes="1440" link-previews="true" link-preview-service=""
-            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage" held-overdue-days="7"
-            schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" view-once-days="14"
+            agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
+            held-overdue-days="7"
+            schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
+            jmp-self-service="true" jmp-client-node-max="50" view-once-days="14"
             expiry-round-limit="2000" contact-service="" otp-keywords="" calendar-uid-domain="chat.moqui">
         <stickers root="dbresource://chat-stickers" max-bytes="524288" max-side="512" pack-max="200" server-packs-max="50"
                 user-packs-max="10" user-pack-max="100" uploads-per-hour="60"/>
+        <mesh tcp-public-hosts="false" admin-commands="off" admin-session-minutes="10" confirm-seconds="60"
+                helper-command="moqui-gpl-helper"/>
     </chat>
 
     <!-- Texts (C4-SMS; plans/archive/Comms-Framework.md §5.6, docs/interfaces/SMS.md): a number's SMS and MMS go through its
@@ -140,14 +174,17 @@
         every browser subscribe again); the public key is derived from it and given to the browser. subject is the contact
         the push services see: a mailto: or https: URL, which a production instance should set to its operator's address.
         max-subscriptions is the most browser subscriptions one user keeps active (0: no cap); a new one past it disables
-        the longest unregistered, since each is a post to a host the browser names on every message.
+        the longest unregistered, since each is a post to a host the browser names on every message. allow-loopback true
+        lets a push go to a push service on this host itself (localhost, 127.0.0.1, [::1]; a local ntfy server for a test
+        or development run), which is refused by default with every internal address; a production instance refuses it (and
+        says so in the log).
         fcm: native push to the mobile apps (FCM's HTTP v1 API; plans/archive/Mobile-Desktop.md §5): service-account is a
         Firebase project's service account key, its JSON file's path or the JSON itself, a secret kept like the others
         (moqui_conf__push__fcm__service_account in the environment or runtime/.env; not generated). project-id is the
         Firebase project, by default the key's project_id. Unset, nothing goes to FCM and the log says so once. base-url
         replaces https://fcm.googleapis.com, for a test stand-in only. -->
     <push>
-        <web vapid-key="CHANGEME" subject="mailto:admin@localhost" max-subscriptions="10"/>
+        <web vapid-key="CHANGEME" subject="mailto:admin@localhost" max-subscriptions="10" allow-loopback="false"/>
         <fcm service-account="" project-id="" base-url=""/>
     </push>
 
@@ -229,13 +266,27 @@
         sends another's session (Jingle, a PEP notification, a presence or message to a full JID) is held to
         xmpp-server@routed-rate a second and xmpp-server@routed-burst at once from that user to that one; past them, or past the
         target's queue, it is refused to the sender, and one the target blocks is dropped before it is queued.
-        xmpp-server@s2s-port (5269) is for server-to-server (federation, C3b), which is not built: nothing listens on it yet, and
-        behind an edge node it will be the edge node's (plans/archive/Edge-Node.md §5.4). On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
+        Federation (server to server, C3b; plans/archive/JMP-Chat.md §4.2) is on while xmpp-server@s2s-enabled is true: other servers
+        connect on xmpp-server@s2s-port (5269) on xmpp-server@s2s-host (else xmpp-server@host), TLS always, authenticated by
+        SASL EXTERNAL with a certificate that proves their domain, else by dialback keyed by xmpp-server@dialback-secret
+        (generated when unset, the same on every node of the domain); xmpp-server@s2s-require-valid-certs true takes only a
+        certificate that proves the domain, both ways. Outbound streams find a domain's servers by SRV and connect only to
+        public addresses unless xmpp-server@s2s-allow-internal is true (a private federation or a test), and
+        xmpp-server@s2s-hosts (domain=host:port, comma separated) names a domain's server before its SRV records; peers' certificates
+        are checked against the public roots and any in the PEM file xmpp-server@s2s-ca-file. A remote domain sends at most
+        xmpp-server@s2s-rate stanzas a second and xmpp-server@s2s-burst at once; at most xmpp-server@s2s-max-domains remote
+        domains have an outbound stream at once, and a stream idle xmpp-server@s2s-idle-seconds is closed. A change of any
+        s2s setting starts the node again. Behind an edge node (plans/archive/JMP-Chat.md J4) xmpp-server@s2s-through-edge true
+        federates through it: no s2s port or stream here, the stanzas both ways on the edge queue (xmppIn, xmppOut), and the
+        edge node takes 5269 for its paired nodes' domains on edge@xmpp-s2s-port (on edge@xmpp-s2s-host), with its own
+        certificates and these s2s settings; an all-in-one node's own s2s port takes its paired nodes' domains too. On an edge node (moqui_conf__instance__node_role=front_edge) no XMPP
         server starts: its edge@xmpp-port and edge@xmpp-tls-port tunnel clients to the local node. An all-in-one node
         (moqui_conf__instance__node_role=all-in-one) starts its own on these ports, and tunnels the paired node's domain on edge@xmpp-port and
         edge@xmpp-tls-port, which must differ from them (a tunnel port on the same port is off, logged). -->
     <xmpp-server enabled="false" domain="" rooms-domain="" upload-domain="" port="5222" host="0.0.0.0" tls-port="5223"
-            tls-host="" s2s-port=""
+            tls-host="" s2s-enabled="false" s2s-port="5269" s2s-host="" dialback-secret="CHANGEME" s2s-rate="50"
+            s2s-burst="500" s2s-max-domains="1000" s2s-idle-seconds="600" s2s-allow-internal="false" s2s-ca-file=""
+            s2s-require-valid-certs="false" s2s-hosts="" s2s-through-edge="false"
             websocket-enabled="false" resume-seconds="300" fast-token-days="14" pep-max-bytes="20971520"
             block-max-jids="1000" push-max-registrations="50" turn-enabled="false" turn-per-hour="30"
             routed-rate="20" routed-burst="200" scram-decoy-key="CHANGEME">
@@ -249,7 +300,9 @@
         5061 by convention), an empty one leaving that transport off (on with both empty, it does not start and says so); sip-server@host and sip-server@tls-host the addresses they bind (loopback by default),
         sip-server@rtp-ports the UDP range of the phone legs' RTP (one port a leg) on sip-server@rtp-host (sip-server@host by default);
         sip-server@public-address the address in Contact headers and SDP when the bound one is not what trunks reach (required when
-        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default).
+        a host binds every address); sip-server@tls-ca-file the CA certificates for TLS to trunks (the system bundle by default);
+        sip-server@stun-server a STUN server (host or host:port, 3478 by default) that gives a Jingle call's media a
+        server-reflexive candidate behind a NAT (plans/JMP-Chat2.md JC2), none when empty.
         Trunk credentials are VoiceTrunk.authJson, encrypted; the fraud limits are VoicePolicy (System/Voice). The flood caps
         (0 turns one off): sip-server/limits@request-rate new requests a second from one source, sip-server/limits@request-burst of them at once;
         sip-server/limits@max-transactions, past which new requests are dropped; sip-server/limits@max-connections, TCP and TLS connections at once,
@@ -266,7 +319,7 @@
         expiry is held between sip-server/registrar@min-expires and sip-server/registrar@max-expires seconds (sip-server/registrar@default-expires
         when the phone asks none), and to sip-server/registrar@nat-expires for a phone behind a NAT without Outbound (RFC 5626). -->
     <sip-server enabled="false" port="5060" host="127.0.0.1" tls-port="" tls-host="" tls-ca-file="" rtp-ports="20000-20999" rtp-host=""
-            public-address="" domain="">
+            public-address="" domain="" stun-server="">
         <limits request-rate="20" request-burst="100" max-transactions="2000" max-connections="500"
                 max-connections-per-source="100" max-connections-per-unknown-source="10" max-unknown-connections="250"
                 unauthenticated-seconds="30" edge-blocks-per-hour="200" edge-alerts-per-hour="10"/>
@@ -283,12 +336,13 @@
         who join by one call link in a minute, whatever their client. -->
     <!-- Live captions (W6; docs/interfaces/WebRTC.md, Captions): off unless calls/captions@enabled is true. Someone in a call
         turns them on; its media node sends each speaker's audio, in chunks of at most calls/captions@chunk-seconds, to the
-        speech provider (the model bound to the transcribe feature; calls/captions@provider local is speech-local, not built
-        yet), at most calls/captions@workers at once, each within calls/captions@timeout-seconds; past calls/captions@queue
+        speech provider (the model bound to the transcribe-live feature, else to transcribe: an endpoint model or one on the
+        built-in engine's local endpoint), at most calls/captions@workers at once, each within calls/captions@timeout-seconds; past calls/captions@queue
         waiting chunks the oldest is dropped. calls/captions@language: an ISO 639-1 code, empty to let the model tell.
         calls/captions@store true keeps each caption as a CallTranscript (by default nothing is kept), for
         calls/captions@retention-days (the recording job removes older ones; 0 keeps them).
-        calls/captions@prompt-audio: a WAV file a phone leg hears after the captions tones (docs/interfaces/SIP.md, Notices). -->
+        calls/captions@prompt-audio: a WAV file a phone leg hears after the captions tones (docs/interfaces/SIP.md, Notices);
+        calls/captions@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. -->
     <!-- ICE-TCP (W4): a TCP port on media-server@host for browsers that cannot reach the UDP one; off while empty. -->
     <!-- The embedded TURN server on the media node (W4; docs/interfaces/TURN.md), for browsers behind NAT and firewalls that
         block UDP: on while media-server/turn-server@enabled is true and call media runs (plans/archive/Runtime-Config.md 3.2), off
@@ -309,13 +363,28 @@
         queued from the media thread (a recorder further behind fails); calls/recording@segment-mb and
         calls/recording@segment-minutes, when a file is cut into the next segment; calls/recording@max-mb, a recording's
         total, where it stops. calls/recording@prompt-audio: a WAV file (any resource location) a phone leg hears after the
-        recording tone; under the ack policy it should ask the caller to press 1 (docs/interfaces/SIP.md, Notices). -->
+        recording tone; under the ack policy it should ask the caller to press 1 (docs/interfaces/SIP.md, Notices).
+        calls/recording@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. -->
+    <!-- Transcripts of calls (plans/archive/Machine-Learning.md §2.9; docs/interfaces/Call-Recording.md, Transcripts): a host turns
+        on "Keep a transcript" in a call (or a room's own setting does when its call starts), which runs the captions
+        and keeps them as CallTranscript rows; every leg gets the notice of who keeps it, logged per leg, as the
+        recording's (D7). calls/transcript@ack-required: each leg must acknowledge it, and nothing is kept while a
+        current leg has not (or after one withdraws); a phone acknowledges by pressing 1. calls/transcript@prompt-audio: a
+        WAV file a phone leg hears after the transcript tone (under the ack policy it should ask the caller to press 1);
+        calls/transcript@prompt-text: its text, spoken by the model bound to speak when prompt-audio is empty. The rows
+        expire by calls/captions@retention-days. calls/transcript@max-file-mb: the most of a file or a recording's
+        segment that speech to text reads into memory at once (a larger WAV or Ogg Opus file goes through the media
+        helper, cut to fit, else it is refused). calls/transcript@workers: the recordings transcribed at once by the
+        transcripts' drain (transcribe#Recording), and as many files (transcribe#File). calls/transcript@file-job-days: how
+        long a file's transcript, made and not saved, is kept for its requester before it is deleted. -->
 
     <!-- Voicemail (V2; plans/archive/Comms-Framework.md §5.3, docs/interfaces/Voicemail.md): an inbound call to a user goes to their
         box after its rings (calls@ring-seconds by default), when they are in another call, or when they decline it.
         voicemail@max-seconds: the longest message (10 to 600). voicemail@prompt-location: a folder (any resource location)
         with the recorded speech played after the prompts' tones: greeting.wav (the default greeting), enter-box.wav,
         enter-pin.wav, pin-refused.wav, menu.wav, no-messages.wav, goodbye.wav (16-bit PCM WAV); empty plays tones only.
+        voicemail@greeting-text: the default greeting as text, spoken by the model bound to speak when there is no
+        greeting.wav (a box's own recording or greetingText comes first).
         voicemail@trash-days: messages in a trash are deleted after this many days (0 keeps them).
         voicemail@transcribe: true sends each message to the speech provider (the model bound to transcribe) for a
         transcript; off by default, as the deployment's recording and transcription policy decides it.
@@ -327,19 +396,46 @@
         transfer's target rings before the caller goes to their voicemail (10 to 120); calls@hold-music-location, hold music
         for calls on hold and in queues without their own (WAV or Ogg Opus, any resource location; empty: a tone pattern;
         use only audio the deployment may use); calls/queue@prompt-location, a folder with 0.wav to 9.wav that speaks a
-        queue caller's place (empty: pips). -->
-    <!-- Voice agents in calls (docs/interfaces/Call-Agent.md): calls/agent@url, the speech worker's ws:// URL (empty: no
-        agent joins a call); calls/agent@token, its bearer token (a secret), or calls/agent@token-file, a file with it;
+        queue caller's place (empty: pips). calls@prompt-voice: the voice every prompt given as text is spoken in (a menu's,
+        an option's, a queue's, a greeting's, a notice's; plans/archive/Machine-Learning.md §2.6), one of the speak model's voices;
+        empty is the model's default. Spoken prompts are kept under runtime/tmp/speech-prompts by text, voice and model, at
+        most calls@prompt-cache-mb (the oldest played go first; 0: no limit). calls@prompt-speak-seconds: how long a call
+        waits for a text to be spoken before it plays the recording or tones instead (a text is spoken ahead when it is
+        saved, so a call normally finds it ready). -->
+    <!-- Voice agents in calls (docs/interfaces/Call-Agent.md): calls/agent@url, the speech worker: local: for the built-in
+        one on the speak and transcribe-live bindings (options as a query, local:?hear=barge), or an external worker's
+        ws:// URL (empty: no agent joins a call); calls/agent@token, its bearer token (a secret), or
+        calls/agent@token-file, a file with it; calls/agent@local-legs, the most local: agent legs one node runs at once
+        (a further one is refused busy: each holds its speech models' compute for the call; auto: two per 16 GB of the
+        engine helper's GPU, within its memory at the speech families' GPU variants, 1 on a CPU);
         calls/agent@services, a comma list of the services an agent user's moqui.call.agentService preference may name
         (empty: no agent is asked to join a call). -->
     <calls ring-seconds="45" guest-joins-per-minute="20" transfer-ring-seconds="30" hold-music-location=""
-            direct-path="true" forward-ring-seconds="30" forward-max-hops="5">
-        <agent url="" token="" token-file="" services=""/>
-        <captions enabled="false" provider="llm" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
-                language="" store="false" retention-days="30" prompt-audio=""/>
+            direct-path="true" forward-ring-seconds="30" forward-max-hops="5" prompt-voice="" prompt-speak-seconds="15"
+            prompt-cache-mb="256">
+        <agent url="" token="" token-file="" services="" local-legs="1"/>
+        <!-- The Assist presenter (plans/archive/Assist-Presenter.md): enabled lets hosts start one; worker-urls, a comma list of
+            browser workers' ws:// URLs this node dials with token (a secret) or token-file; empty starts a child worker
+            on this machine (development: it runs as this node's user). server-url is the origin the worker's browser
+            opens the server at (empty: https://localhost and the HTTPS port). max-sessions is the child's limit.
+            mcp-hold-minutes: an MCP client's hold on a presenter (the present tool) is let go after this long with no
+            call of it, so the call's queue goes on. -->
+        <presenter enabled="false" worker-urls="" token="" token-file="" server-url="" max-sessions="2"
+                act-preview-ms="600" no-host-minutes="5" idle-minutes="30" max-minutes="240" failure-limit="3"
+                external-allow="" external-block="" mcp-hold-minutes="5"/>
+        <captions enabled="false" chunk-seconds="5" queue="6" workers="2" timeout-seconds="20"
+                language="" store="false" retention-days="30" prompt-audio="" prompt-text=""/>
         <queue tick-seconds="5" prompt-location=""/>
         <recording enabled="false" ack-required="false" policy-revision="1" retention-days="90" queue-frames="4096"
-                segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio=""/>
+                segment-mb="64" segment-minutes="30" max-mb="2048" prompt-audio="" prompt-text=""/>
+        <transcript ack-required="false" prompt-audio="" prompt-text="" max-file-mb="256" workers="1" file-job-days="7"/>
+        <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8; docs/ai/Assist.md, Assist in calls): what a phone leg hears
+            when Assist starts listening in its call, and when it joins a call where Assist listens, after the Assist
+            tones (three rising): calls/assist@prompt-audio, a WAV file (any resource location); calls/assist@prompt-text,
+            its text, localized (a LocalizedMessage in the server's default locale, as the browser's notice is in the
+            user's) and spoken by the model bound to speak when prompt-audio is empty (empty too, or nothing bound to
+            speak: the tones alone). The default is the browser notice's own words. -->
+        <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false">
         <turn-server enabled="false" port="3478" tls-port="" tls443-host="" host="" public-host="" relay-ports="49152-65535"
@@ -347,7 +443,7 @@
                 auth-secret="CHANGEME"/>
     </media-server>
     <voicemail max-seconds="120" prompt-location="" trash-days="30" transcribe="false" transcribe-language=""
-            pin-min-digits="6"/>
+            pin-min-digits="6" greeting-text=""/>
 
     <!-- The PASS authority (mr-pass's deployments, docs in that component): grpc-enabled turns on its gRPC service, over
         HTTP/2 on the HTTPS listener, and on the webroot grpc-listen-bind and grpc-listen-port (4317) too when
@@ -356,13 +452,14 @@
         an account's verification, sso-flows the auth flows a client may start, comma separated. A client is a client
         child by its id: sites (its site ids, comma separated), callback (its SSO callback URL) and secret (a secret,
         moqui_conf__pass_authority__client__FORUM__secret for the forum client); the Edge Apply wizard writes the edge
-        node's (plans/Edge-Node2.md). -->
+        node's (plans/archive/Edge-Node2.md). -->
     <pass-authority grpc-enabled="false" grpc-insecure="false"
             service="mantle.pass.PassAuthorityServices.handle#Call" verification-template="" sso-flows=""/>
 
     <!-- Backups of the embedded database (docs/Run-Deploy.md, Backups): scheduled true or false sets the nightly
         backup_EmbeddedDatabase_daily job running or paused at each boot (empty leaves it as it is); dir is where the
-        archives go (runtime/db/backup when empty); recipient, an age public key (age1..., as age-keygen prints), seals
+        archives go (runtime/db/backup when empty); recipient, an age public key (age1..., as age-keygen prints, or the
+        hybrid post-quantum age1pq1... of age-keygen -pq), seals
         each dump to it as it is written, as <name>.dump.age, which only its identity decrypts (moqui load-save with
         the identity option, or age -d), so a folder a cloud syncs holds no plain copy of the database (empty writes
         the dumps as they are; a physical backup is not sealed; SEC-CLI-114). Keep the identity apart from the
@@ -461,6 +558,11 @@
 
         <!-- this is a count of all artifact hits, expire once idle for over 15 minutes -->
         <cache name="artifact.tarpit.hits" expire-time-idle="900" max-elements="10000" value-type="ArrayList"/>
+        <!-- an app home's pins and recent records (org.moqui.ui.HomeServices): a user's pin counts, the screen paths under a
+            root, and whether a recent record's screen still shows it to a user; each bounded and idle-expired -->
+        <cache name="moqui.home.pin.counts" expire-time-idle="300" max-elements="20000" value-type="Map"/>
+        <cache name="moqui.home.pin.paths" expire-time-idle="1800" max-elements="200" value-type="Map"/>
+        <cache name="moqui.home.recent.visible" expire-time-idle="300" max-elements="20000" value-type="Map"/>
         <!-- Its live time bounds a chat bridge webhook's replay window and how long its key is held; the replay keys of
             signed requests are kept in moqui.security.SignatureReplay, which every cluster member sees (SEC-DAT-90). -->
         <cache name="moqui.security.hmac.replay" type="distributed" expire-time-live="300" max-elements="10000" value-type="Boolean"/>
@@ -519,11 +621,23 @@
         <metric name="moqui.instance.items_past_rotation" attributes="moqui.instance.environment"/>
         <metric name="moqui.instance.unseals" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.new_address"/>
         <metric name="moqui.instance.deploys_failed" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
-        <!-- Security events for alerts outside the server (plans/Sealed-Secrets.md §3.12), which the shipped security alert
-             rules read (tools/report/security-*.json): each event by kind, and failed sign-ins by account -->
+        <!-- Security events for alerts outside the server (plans/archive/Sealed-Secrets.md §3.12), which the shipped security alert
+             rules read (tools/report/security-*.json): each event by kind, failed sign-ins by account, and reads of
+             encrypted fields by reader -->
         <metric name="moqui.security.events" attributes="moqui.security.event"/>
         <metric name="moqui.security.signin_failures" attributes="moqui.user.id"/>
+        <metric name="moqui.security.decrypts" attributes="moqui.security.reader"/>
         <metric name="moqui.instance.machine_access" attributes="moqui.instance.id,moqui.instance.environment,moqui.instance.action"/>
+        <!-- A node's mesh radios (plans/archive/Chat-Mesh.md §4.12, CM16), one series per radio by its meshRadioId (at most 16, the
+             rest as one "(other)": crates/moqui-channels/src/mesh/health.rs) -->
+        <metric name="moqui.mesh.radio.connected" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.battery_volts" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.last_frame_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.airtime_used_ratio" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_depth" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.queue_oldest_seconds" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.unacknowledged" attributes="moqui.mesh.radio"/>
+        <metric name="moqui.mesh.radio.heard" attributes="moqui.mesh.radio"/>
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>
@@ -535,7 +649,8 @@
              listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >
              Services and ports); off, the paths answer as the server answers a path it does not know. -->
         <receiver enabled="true" grpc-enabled="false" body-limit="4194304" requests-per-minute="600"
-                concurrent-requests="8"/>
+                concurrent-requests="8" shed-mode="off" shed-cpu-trip="0.85" shed-cpu-release="0.65"
+                shed-queue-trip="0.80" shed-queue-release="0.50" shed-step-seconds="7" shed-retry-after="5"/>
     </telemetry>
     <!-- Artifact telemetry defaults: screen/service/LLM spans+metrics; content metrics; entity frames off. SQL client
          spans are written inside a trace, so a scheduler poll or a data load writes none; so are transaction spans
@@ -614,7 +729,7 @@
                 so a page's http:// loads of other hosts go over https there too (SEC-CLI-105). -->
         <webapp name="webroot" http-port="" http-host="" https-port="" https-host="" https-enabled="false"
                 http-listen-enabled="false" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443"
-                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" csp-append=""
+                grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append=""
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
                 dev-marker-color="#2196f3" qvt-static-only="false" transfer-workers="4"
@@ -777,6 +892,9 @@
                         max-uploads-per-client="16"
                         request-timeout="300"/>
                 <overload queue-timeout="10" retry-after="5"/>
+                <load-shedding mode="off" cpu-trip="0.85" cpu-release="0.65" cpu-alpha="0.35"
+                        queue-wait-trip-ms="2000" queue-wait-release-ms="500"
+                        step-seconds="7" retry-after="5" max-tracked="100000"/>
 
                 <rate-limit name="all" requests="50" seconds="1" burst="500"/>
                 <!-- the password and code checks (a re-authentication's password, SEC-WEB-81; a second factor's code at /rest/verifyOtp, and its sending, too:
@@ -823,7 +941,8 @@
     </artifact-execution-facade>
     <user-facade>
         <password encrypt-hash-type="SHA-256" min-length="8" min-digits="1" min-others="1"
-                  history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"/>
+                  history-limit="5" change-weeks="104" email-require-change="false" email-expire-hours="48"
+                  argon2-memory-kib="65536" argon2-passes="3"/>
         <login-key encrypt-hash-type="SHA-256" expire-hours="144" device-expire-hours="2160"/><!-- default expire 6 days, 144 hours; a device's key 90 days -->
         <!-- initial-admin-enabled: the Login page's Create Initial Admin Account form, and create#InitialAdminAccount,
             while no account exists but the seed ones: off unless true. Set
@@ -844,7 +963,7 @@
             to either list with authz child elements, privileged-group and sealed-permission, never by repeating the
             attribute, which would replace these defaults. -->
         <authz privileged-groups="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"
-                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin"/>
+                sealed-permissions="GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN"/>
     </user-facade>
 
     <!-- use-transaction-cache: the transaction cache (services marked transaction="cache" or "force-cache" hold their
@@ -875,7 +994,12 @@
         Empty, a script on a request worker is limited to the webapp's request-timeout (300 seconds by default), and
         one on a service, job or scheduler thread is not limited, as in Java. script-module-cache: a module
         ec.resource.script loads whose top level only declares (functions, constants, other modules) gives the same value
-        for the rest of the outermost script run, made once; false makes it again at each load. drive-root: the location
+        for the rest of the outermost script run, made once; false makes it again at each load. script-recheck: true
+        has a production server check its script files' modified times as a development one does, so a deploy of script
+        files only needs no restart; false (the default) reads each file once. script-heap-cap-mib: each thread's
+        script runtime's heap cap, a whole number of MiB from 1 to 65536 (a bad value is logged and the cap stays 64),
+        read once; a test run can set it lower to find a script that holds too much (moqui.script.heap_peak gives each
+        ServiceJob run's peak). drive-root: the location
         under which a new personal drive (personal/userId) and a new shared folder drive (shared/driveId) are made
         (FileServices ensure#PersonalDrive, create#Drive); a setting, not a user's preference, so a user does not choose
         where their drive is. sftp-max-read: the largest file the SFTP client (SftpClient getText and getBinary, the
@@ -883,10 +1007,13 @@
         the default, 64 MiB; there is no setting for no limit). pinned-max-age: seconds a browser keeps a file sent at a
         pinned revision (ec.web.sendPinnedResourceResponse, a map archive's ranges) without asking again, private to
         that browser; after access is taken away the ranges it already has stay readable there until then, and any
-        other is refused at once; 0 asks each time. -->
+        other is refused at once; 0 asks each time. trash-days: how many days a dbresource file or folder a user deleted
+        stays in the trash (dbresource://.trash, or its drive's .trash) before purge#Trash deletes it for good; 0 keeps
+        it until the trash is emptied. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
-            blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536"
-            image-max-concurrent="2" script-timeout="" script-module-cache="true" drive-root="dbresource://drive"
+            blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"
+            image-max-concurrent="2" script-timeout="" script-module-cache="true" script-recheck="false" script-heap-cap-mib="64"
+            drive-root="dbresource://drive"
             collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
@@ -1013,7 +1140,7 @@
         tx-cache: a service whose definition has no transaction attribute begins its transaction (when it begins one) with
         the transaction cache, as one marked transaction="cache" does: a service of XML actions or a script, called with
         no new transaction asked for (a Rust, native or entity-auto service does not); false begins it as
-        transaction="use" (plans/Profiling3.md S1, D3). -->
+        transaction="use" (plans/archive/Profiling3.md S1, D3). -->
     <service-facade distributed-factory="" scheduled-job-check-time="60" tx-cache="true"
             job-queue-max="0" job-pool-core="2" job-pool-max="8" job-pool-alive="120">
         <!-- runner-class needs to implement the ServiceRunner interface -->
@@ -1070,19 +1197,30 @@
         (moqui_conf__llm_facade__model__DEFAULT__name), and a feature bound to it answers that the model is not
         configured. default-model is the model of a bind that names none (moqui_conf__llm_facade__default_model to move
         every such feature to another model). content-log enabled keeps the content of calls in LlmCall, redacted.
-        A2A, the MCP server and the gateway are off by default. -->
+        A2A, the MCP server and the gateway are off by default.
+        The local endpoint is the built-in engine (protocol local, no url; plans/archive/Machine-Learning.md §2.2): a model on it
+        is answered in this process, and no model is on it or bound to a feature by default. Its name is the installed
+        model's id; a name of fake or fake:(anything) is the fake engine of the tests. A build without the ml feature
+        answers notBuiltIn for any other. -->
     <llm-facade enabled="true" default-model="default">
         <endpoint id="default" protocol="chat-completions" url="https://api.openai.com" api-key=""/>
+        <endpoint id="local" protocol="local" local="true"/>
         <model id="default" endpoint="default" name="" tier="balanced"/>
         <bind feature="assist" reasoning="low"/>
         <bind feature="title" reasoning="none"/>
         <bind feature="summarize" reasoning="none"/>
         <bind feature="classify" reasoning="none"/>
         <bind feature="ai-field" reasoning="low"/>
-        <limits max-concurrent-runs="8" run-queue="64" max-steps="40" max-run-seconds="900" user-daily-tokens="2000000"
-                user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60" heartbeat-seconds="15" event-text-flush-ms="300"
-                user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
+        <limits max-concurrent-runs="8" run-queue="64" max-steps="100" user-max-steps="400" max-run-seconds="1800"
+                user-daily-tokens="10000000" user-daily-cost="20" approval-ttl-minutes="30" lease-seconds="60"
+                heartbeat-seconds="15" event-text-flush-ms="300" user-open-runs="4"/><!-- user-open-runs: the most agent runs of one user waiting or working at once; 0 none -->
         <content-log enabled="false" redact="true" retention-days="14"/>
+        <!-- clean#AgentData (daily): a conversation goes this many days after its last message, a run with no
+            conversation this many days after it ended; 0 keeps them -->
+        <retention run-days="90" conversation-days="365"/>
+        <!-- a model whose window is under compact-below-tokens gets the Constitution's rule ids, titles and levels with its
+            instructions, and reads a rule's text with the rule tool (plans/archive/LLM-A2A-Assist2.md AS32); 0 never -->
+        <constitution compact-below-tokens="49152"/>
         <screen-sessions max="64" max-per-user="4" idle-minutes="30"/>
         <!-- the entities the data tool reads directly with authorization off (the agent's other reads go through screen
             lists): a package and an entity regular expression; readable="false" turns one off. Every user of an agent
@@ -1104,11 +1242,22 @@
         <!-- The MCP server (docs/ai/MCP.md): agent names the AgentDefinition whose tool policy and role group bound its
             tools; request-state-key (standard base64, 32 bytes or more) signs the requestState of a write waiting for
             its approval, else a key derived from the session cookie key (webapp session-config cookie-key) does; approval-wait is the seconds a retry waits
-            for the owner's decision. -->
+            for the owner's decision. oauth-enabled serves OAuth 2.1 for it (docs/ai/MCP.md "OAuth"): the metadata
+            documents, client registration, the consent page and the token endpoint; an access token lasts
+            oauth-access-minutes, a grant's refresh tokens oauth-refresh-days from its consent, a code oauth-code-seconds;
+            oauth-registration is open (registration and metadata document clients), cimd-only (metadata documents only)
+            or off (no new clients); oauth-redirect-hosts, comma separated, are the hosts a client's https redirect URI may
+            name (claude.ai; empty for none), beside loopback (127.0.0.1, [::1], localhost), which is always taken. OAuth
+            needs public-url in production (its issuer and resource), and is off when public-url has a path.
+            turn-minutes and turn-replies bound a remote chat member's turn (docs/ai/Assist.md "Remote members"): how long
+            after the message that woke it the member may reply and ask for approvals in its room, and how many replies
+            (chat_reply) it may post in it. -->
         <mcp server-enabled="false" protocol-version="2026-07-28" tools-ttl-ms="300000" call-timeout="60"
                 client-enabled="true" max-result-bytes="1000000" agent="mcp" public-url=""
                 trust-forwarded-headers="false" request-state-key="" approval-wait="20"
-                max-direct-tools="40"/>
+                max-direct-tools="40" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
+                oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai" turn-minutes="30"
+                turn-replies="3"/>
         <!-- the OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md): each alias names a model or a feature; callers
             use a login key or app password that an LlmApiClient with the gateway scope names
         <gateway enabled="true" require-client="true" timeout="300">
@@ -1212,6 +1361,81 @@
         </model>
         -->
     </llm-facade>
+
+    <!-- The built-in engine (plans/archive/Machine-Learning.md §2.1.4, §2.3; docs/ai/Built-In-Models.md), the models of
+        the local endpoint: each a catalog model of a component's ml/catalog.json, run in a helper process the server
+        starts at the first use and supervises (moqui-ml-helper, plans/archive/ML-Helper.md §2.1). Read once at
+        boot. enabled false answers notBuiltIn for every local model. models-location is the store (relative to the
+        runtime), model-roots a comma list of other directories a model may be added from by hand, which should hold
+        model files and nothing else (an admin of the Built-in page sees the files there, and a model's script reads its
+        directory). download is ask (an administrator fetches a model: moqui models fetch), auto (fetched at first use,
+        in the background) or never (air-gapped: copy the files in). threads is the compute threads (0: candle's own
+        count, RAYON_NUM_THREADS else the physical or performance cores, when that leaves at least two logical cores
+        free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's
+        element-wise operations run on threads of its own, sized by CANDLE_NUM_THREADS else RAYON_NUM_THREADS else the
+        physical cores, so to leave cores free set both in the server's environment), max-concurrent the
+        session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
+        4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
+        idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). engine is the tensor
+        engine: auto by default, each session on the engine its device needs (plans/archive/ML-Helper.md H7: the CPU on
+        candle's, with its q8_0 loads, in any helper; CUDA, Metal and Vulkan on the engine the helper runs them on,
+        candle's in every package), or candle or burn for every session (plans/ML-Burn-Engine.md; burn needs a helper built with the burn
+        feature, and burn-cuda or burn-vulkan for its GPUs; its CPU is Flex). device is cpu, metal, cuda, vulkan or
+        auto: auto by default, the best GPU the helper has (CUDA, then Metal, then a discrete Vulkan GPU, then an
+        integrated one that beat the CPU in a short probe, its result kept in the models location's .kernels), else the
+        CPU; cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU, vulkan:1 the second Vulkan GPU
+        (discrete ones first). metal is either engine's; vulkan is candle's, Burn's in a burn-vulkan build.
+        isolation is in-process (within the helper's process; worker, a child process of the helper, is later). helper
+        is the helper program: auto takes moqui-ml-helper-cuda when it is installed (beside the server's binary, else
+        on the PATH) and reports a working CUDA GPU (of engine's engine when it is candle or burn), else
+        moqui-ml-helper (the CPU, Metal on a Mac, candle's Vulkan where it was built with glslc); any other value is a
+        program's name on the PATH or a path. helper-idle-exit-minutes is how long the helper runs with no session
+        open and no call before it is stopped, giving its memory back (0: never); it starts again at the next use. -->
+    <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
+            max-memory-mb="0" idle-unload-minutes="30" engine="auto" device="auto" isolation="in-process"
+            helper="auto" helper-idle-exit-minutes="30"/>
+
+    <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,
+        thumbnailed and transcoded by the media helper, `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg
+        (never linked into moqui), through org.moqui.media.MediaServices. Read on each job: a change applies to the next
+        one, the helpers started again when what they run with changed. The media build feature (Maximal and Enterprise,
+        not Lite); without it, without a helper, or with enabled false, the services answer notAvailable and everything
+        else works as it does without media.
+        enabled: whether the helpers start; with it on and no helper found, a readiness check under Needs attention says so.
+        helper-command: the helper's program, by default moqui-gpl-helper beside the server's own executable (where
+        ./moq build puts it), else on the PATH; any other value is used as it is, a name on the PATH or a path (a program
+        alone: no arguments are read from it).
+        workers: the helpers, each a long-running process that runs one job at a time.
+        threads: the threads a job may use (0: FFmpeg's own count).
+        queue: the jobs that may wait for a helper; past it a job is refused busy.
+        job-timeout-seconds: a job's time limit, and the longest a job waits in the queue; past it the helper is ended and
+        started again. A job that sends no progress for a minute is ended the same way.
+        memory-limit-mb: a helper's memory limit, which it sets on itself where the system enforces one (setrlimit on
+        Linux); elsewhere (macOS) the server reads the helper's resident memory and ends it past the limit.
+        max-input-mb: the most a source may be; every source is copied into the job's directory under the root of the helper
+        that runs it, runtime/tmp/media/w<N>, the one directory that helper may reach (held by Landlock on Linux).
+        hwaccel: the hardware video the helper may use: none, auto (vaapi, cuda, videotoolbox), or a comma list of them,
+        each only where the device answers.
+        web-format: what web-video and web-audio are made as: webm (VP9 and Opus; MP3 for audio, royalty-free, what the
+        shipped helper makes), or mp4 (H.264 and AAC; M4A), taken only where the helper was built with them.
+        variant-location: where variants and thumbnails are kept, by a hash of their source's location and version and of
+        what was made; a derived cache on this server's disk like get#Preview's runtime://tmp/preview, but in a folder of
+        its own that the daily drive temp sweep leaves alone. variant-days: how long one is kept from when it was made
+        (expire#MediaVariants, daily).
+        variants-at-upload: make a drive file's web-video or web-audio variant when it is uploaded, if a browser may not play
+        it, rather than when first played; on a service worker once the upload commits (FileServices make#DriveMediaVariant, M3).
+        stream-sessions: the streaming sessions at once (M10).
+        An admin's own preset (a preset child) is FFmpeg's options set here only, never from a request, a screen or a
+        row: name (letters, digits, - and _; a request names it as name or admin:name), container (the muxer), video-codec,
+        audio-codec, options (name=value pairs apart by spaces, applied through FFmpeg's typed option calls) and filter (a
+        filter graph, held to the job's directories). It names no input or output, and is held to the codecs the helper
+        was built with. For example:
+        <preset name="small-webm" container="webm" video-codec="libvpx-vp9" audio-codec="libopus"
+                options="crf=40 b:v=0 deadline=good" filter="scale=-2:480"/> -->
+    <media enabled="true" helper-command="moqui-gpl-helper" workers="2" threads="0" queue="32" job-timeout-seconds="1800"
+            memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
+            variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
+            stream-sessions="4"/>
 
     <!--
         The mail client (org.moqui.mail.EmailClientServices).
@@ -1399,7 +1623,7 @@
         member refuses a new one and warns of the ones it has. With it a push or write waits at most
         shared-lock-wait-seconds for another member's write to the same repository.
         repository-roots lists, comma separated, the absolute directories a GitRepository.localPath may be under besides
-        runtime/git (plans/Sealed-Secrets.md §3.7): a row's localPath is a name under runtime/git, or an absolute path
+        runtime/git (plans/archive/Sealed-Secrets.md §3.7): a row's localPath is a name under runtime/git, or an absolute path
         under one of these; anything else is refused. None by default. Read from the conf only.
     -->
     <git-server http-enabled="true" public-url="" lfs-token-key="CHANGEME"
@@ -1550,14 +1774,14 @@
         sends as mailOut, and the edge node answers each with a mailStatus (from its relay, or a later bounce to its
         VERP address); a mailOut that fails for good puts its message back in the Outbox. With the MTA in moqui (E5b) the
         edge node answers from its MX delivery: bounced for the recipients refused, accepted once all are delivered.
-        The link (plans/archive/Edge-Node.md §5.1, §5.6; plans/Edge-Node2.md §4.3): the instance element's node-role is
+        The link (plans/archive/Edge-Node.md §5.1, §5.6; plans/archive/Edge-Node2.md §4.3): the instance element's node-role is
         empty on a normal node; any other role takes links from paired local nodes on its HTTPS listener (ALPN
         moqui-edge/1) and names the option sets it has: front_edge for an edge node as built (web access, ports and
         balancing, and the edge set: delegate, queue, replicate, mail, chat, calls, SIP, PASS;
         runtime/conf/edge/MoquiEdgeConf.xml), front for the front set alone (a front node, E19), edge for the edge set alone
         (behind a front node, which forwards its web access), or all-in-one for a full server that also takes the links of
         paired local nodes (runtime/conf/all-in-one/MoquiAllInOneConf.xml). A local node needs no role: it dials its edge
-        node when node url is set, and every member of its cluster links (plans/Edge-Node2.md §4.4). Pairing (System ›
+        node when node url is set, and every member of its cluster links (plans/archive/Edge-Node2.md §4.4). Pairing (System ›
         Edge Node) writes the node element's url, key (this node's private key, base64 PKCS#8; a secret), pin (the
         SHA-256 of the edge node's link key), id and pairing (the id the pairing is known by, which every member of the
         cluster keeps) to runtime/.env under their environment names (moqui_conf__edge__node__url and so on), and
@@ -1576,13 +1800,19 @@
         xmpp-host for every paired node's XMPP domain. A port of one paired node each is a moqui.edge.EdgePort row
         (System › Edge Clients › Ports). call-legs-per-pairing: on a node that takes links, the most call legs of one
         paired node on its media node at once (200; 0 for no cap). smtp-tunnel-host: on a front node, where an EdgePort
-        row of kind smtp listens (empty for every address). -->
+        row of kind smtp listens (empty for every address). mx-host: on an edge node behind a front node, the host name
+        its local nodes' MX records name, the front's name where mail comes in at its smtp EdgePort (empty: the edge
+        node's smtp-server hostname, else its web host name); read at each offer. mail-addresses: the IP addresses this
+        node's mail leaves from, comma or space separated, which its local nodes' SPF records name (empty:
+        public-addresses); on a member of an edge cluster behind a front node its own addresses, while public-addresses
+        are the front's, which the A and AAAA records name. A member writes it on its ClusterMember row at start, and
+        the offer names every live member's. -->
     <edge queue-retention-days="14" queue-max-megabytes="1024" queue-mail-percent="90" queue-max-content-files="10000"
             content-calls="4" content-call-seconds="900" up-refusals="30" queue-max-attempts="10"
             queue-retry-seconds="5" replica-max-rows="1000000" link-key="CHANGEME" link-url="" offline-page=""
             ssh-tunnel-port="" ssh-tunnel-host="" smtp-tunnel-host="" xmpp-port="" xmpp-tls-port="" xmpp-host=""
-            call-legs-per-pairing=""
-            public-addresses="">
+            xmpp-s2s-port="" xmpp-s2s-host="" call-legs-per-pairing=""
+            public-addresses="" mail-addresses="" mx-host="">
         <node url="" key="" pin="" id="" pairing="" calls-enabled="" sip-enabled="" pass-client=""/>
         <front-node url="" key="" pin="" id=""/>
         <queue-kind name="mail" service="org.moqui.mail.EmailServices.deliver#EdgeMail"
@@ -1605,6 +1835,17 @@
         <!-- attaching a local node (E10): the round trips of the Edge Node wizard's Test step, which the edge node
             answers back on the queue -->
         <queue-kind name="edgeEcho" service="org.moqui.edge.EdgeServices.receive#EdgeEcho"/>
+        <!-- XMPP federation through the edge node (plans/archive/JMP-Chat.md J4): what other servers send the local node's domains,
+            from the edge node's streams (xmppIn, keyed by the local bare JID), and the local node's stanzas for them
+            (xmppOut, keyed by the remote bare JID); the edge node takes only what names one of these JIDs: the users, the
+            rooms open to other servers and the JMP numbers -->
+        <queue-kind name="xmppIn" service="org.moqui.chat.XmppServices.receive#QueuedStanza"/>
+        <queue-kind name="xmppOut" service="org.moqui.chat.XmppServices.send#QueuedStanza"/>
+        <replicate set="xmppJids">
+            <entity name="moqui.security.UserAccount" fields="username,disabled"/>
+            <entity name="moqui.chat.ChatRoom" fields="federationEnabled"/>
+            <entity name="moqui.call.PhoneNumber" fields="messagingBridgeId"/>
+        </replicate>
         <!-- calls with the edge node as media node (E7): its media events and its captions' reads, writes and
             transcription run on the local node, which has the call state and the agent runtime's quota; its recordings'
             segments and their end go through the queue, in the recording's order. The signaling goes over the link
@@ -1613,6 +1854,7 @@
         <delegate service="org.moqui.call.CallCaptionServices.get#CaptionSpeaker"/>
         <delegate service="org.moqui.call.CallCaptionServices.store#CallTranscript"/>
         <delegate service="org.moqui.call.CallCaptionServices.transcribe#CaptionAudio"/>
+        <delegate service="org.moqui.call.CallCaptionServices.hear#CallAssist"/>
         <queue-kind name="callRecording" service="org.moqui.call.CallRecordingServices.receive#EdgeRecording"/>
         <!-- SIP on the edge node (E8): its engine's routing, registrar, IVR and voicemail decisions run on the local
             node, which has the numbers, the users and the boxes. Routing waits less than the user agent does for a
@@ -1655,8 +1897,10 @@
         max-files rolled files of each kind are kept. dir: the log files, moqui.log (all events) and moqui-error.log (warn and error), in a path or runtime:// location;
         empty writes no files. level: the server log on stderr, trace, debug, info, warn or error; color: its header
         color, auto (a terminal, and not NO_COLOR), always or never, files staying plain. The level and color are read
-        before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. -->
-    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30"/>
+        before boot from -D and the environment only (moqui_conf__logging__level), then from the conf. request-log: true
+        logs one line per HTTP request (moqui_host::request_log: method, redacted path, status, time, user, client
+        address, route; no query and no headers), for tracing a client's failing calls. -->
+    <logging dir="runtime://log" level="info" color="auto" max-size-mb="100" max-files="30" request-log="false"/>
 
     <!-- The desktop and mobile apps as clients of a server (plans/archive/Mobile-Desktop.md §6, MD4): what they keep of an
         account's data for offline use. A build embeds its own in its runtime conf (device-mode personal for a person's
@@ -1885,6 +2129,7 @@
         <load-data location="component://framework/data/MailSearchData.xml"/>
         <load-data location="component://framework/data/ChatSetupData.xml"/>
         <load-data location="component://framework/data/ChatBridgeSetupData.xml"/>
+        <load-data location="component://framework/data/ChatCommandData.xml"/>
         <load-data location="component://framework/data/CallSetupData.xml"/>
         <load-data location="component://framework/data/VoiceSetupData.xml"/>
         <load-data location="component://framework/data/ChatKeySetupData.xml"/>
@@ -1893,6 +2138,8 @@
         <load-data location="component://framework/data/EdgeSetupData.xml"/>
         <load-data location="component://framework/data/DatabaseSetupData.xml"/>
         <load-data location="component://framework/data/SftpDemoData.xml"/>
+        <load-data location="component://framework/data/WikiPlansDemoData.xml"/>
+        <load-data location="component://framework/data/WikiDocsDemoData.xml"/>
         <load-data location="component://framework/data/AdminConfigurationData.xml"/>
         <load-data location="component://framework/data/AdminAuditData.xml"/>
         <load-data location="component://framework/data/TerminalTypeData.xml"/>

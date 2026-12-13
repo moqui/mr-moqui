@@ -81,7 +81,8 @@
             return '"' + text.replace(/"/g, '""') + '"';
         };
         const fields = report.fields(frame);
-        return [fields.map((field) => cell(field.name)).join(","), ...report.rows(frame).map((row) => row.map((value, at) => cell(value, fields[at])).join(","))].join("\r\n");
+        // U+FEFF first: Chinese Windows Excel opens a UTF-8 file with no BOM as the system code page.
+        return "\uFEFF" + [fields.map((field) => cell(field.name)).join(","), ...report.rows(frame).map((row) => row.map((value, at) => cell(value, fields[at])).join(","))].join("\r\n");
     };
     report.color = (at) => {
         const names = ["primary", "positive", "warning", "info", "negative", "secondary", "accent"];
@@ -673,19 +674,12 @@
         return url.pathname + url.search;
     };
     // ---- time ranges ----
-    // Hours, days, and minutes stay separate templates: Spanish gender follows the unit. Last 1 hour stays singular.
-    report.quickRanges = [
-        ["now-5m", "now", "Last {0} minutes", 5], ["now-15m", "now", "Last {0} minutes", 15], ["now-30m", "now", "Last {0} minutes", 30], ["now-1h", "now", "Last 1 hour"],
-        ["now-3h", "now", "Last {0} hours", 3], ["now-6h", "now", "Last {0} hours", 6], ["now-12h", "now", "Last {0} hours", 12], ["now-24h", "now", "Last {0} hours", 24],
-        ["now-2d", "now", "Last {0} days", 2], ["now-7d", "now", "Last {0} days", 7], ["now-30d", "now", "Last {0} days", 30], ["now-90d", "now", "Last {0} days", 90],
-        ["now/d", "now/d", "Today"], ["now/d", "now", "Today so far"], ["now-1d/d", "now-1d/d", "Yesterday"], ["now/w", "now/w", "This week"],
-        ["now/w", "now", "This week so far"], ["now-1w/w", "now-1w/w", "Previous week"], ["now/M", "now/M", "This month"], ["now-1M/M", "now-1M/M", "Previous month"],
-        ["now/y", "now/y", "This year"], ["now-1y/y", "now-1y/y", "Previous year"],
-    ].map(([from, thru, label, count]) => ({ from, thru, label, count }));
+    // The quick ranges are shared with a form's m-time-range (MoquiLib.js).
+    report.quickRanges = moqui.timeRanges;
     report.rangeLabel = (range) => {
         if (!range || !range.from) return "";
-        const quick = report.quickRanges.find((item) => item.from === range.from && item.thru === (range.thru || "now"));
-        if (quick) return quick.count == null ? T(quick.label) : T(quick.label, quick.count);
+        const quick = moqui.timeRangeName(range);
+        if (quick) return quick;
         const text = (value) => /^now/.test(String(value || "")) ? String(value) : report.format(value, { type: "time" });
         return T("{0} to {1}", text(range.from), text(range.thru || "now"));
     };
@@ -1457,21 +1451,27 @@
             editable:Boolean, embedded:Boolean, single:Boolean, appLinks:Object, display:Boolean },
         emits:["filter"],
         data: () => ({ sortField: -1, descending: false, inspector: false, inspection: null, busy: false, actionError: "", menu: false, shared: "", status: "", flameFocus: null, outline: report.currentOutline(), outlineError: "" }),
-        computed: { themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); } },
+        computed: {
+            themeDark() { return !!(this.$q && this.$q.dark && this.$q.dark.isActive); },
+            // counted up by a change of color scheme, accent or token within the same mode (moqui.appearanceState)
+            appearanceRevision() { return moqui.appearanceState ? moqui.appearanceState.revision : 0; }
+        },
         mounted() { this.needOutline(); this.colorFlameLabels(); this.focusGeomapReturn(); },
         updated() { this.needOutline(); this.colorFlameLabels(); this.focusGeomapReturn(); },
         watch: {
-            themeDark() {
-                // Resolve the palette and translucent fills after Quasar has changed the body theme.
-                if ((this.panel.visualization || this.panel.type) === "flameGraph") this.$nextTick(() => { if (this.$el && this.$el.isConnected) this.$forceUpdate(); });
-            }
+            themeDark() { this.redrawTheme(); },
+            appearanceRevision() { this.redrawTheme(); }
         },
         methods: {
+            redrawTheme() {
+                // Resolve the palette and translucent fills after Quasar has changed the body theme or the scheme's sheet has loaded.
+                if ((this.panel.visualization || this.panel.type) === "flameGraph") this.$nextTick(() => { if (this.$el && this.$el.isConnected) this.$forceUpdate(); });
+            },
             colorFlameLabels() {
                 const svg = this.$el && this.$el.querySelector("svg.m-report-flame");
                 if (!svg) return;
                 // Other updates (a menu, a status line) leave the drawing as it was: recolor only for new frames, a zoom or a theme.
-                const drawn = [this.frame, JSON.stringify(this.flameFocus || null), this.themeDark, svg.childElementCount];
+                const drawn = [this.frame, JSON.stringify(this.flameFocus || null), this.themeDark, this.appearanceRevision, svg.childElementCount];
                 if (svg === this.flameSvg && this.flameDrawn && drawn.every((value, at) => value === this.flameDrawn[at])) return;
                 this.flameSvg = svg; this.flameDrawn = drawn;
                 const chosen = new Map();

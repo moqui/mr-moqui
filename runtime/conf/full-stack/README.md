@@ -39,12 +39,14 @@ with the front as well, for its names, XMPP domain and ports.
 - **Every edge member, the same**: as in [`../edge-cluster/`](../edge-cluster/README.md) (the database, the secrets
   with `edge@link-key`, `media-server/turn-server@auth-secret`, `mail-delivery/dkim@key` and `acme@account-key`, `mail-delivery@bounce-domain`,
   `moqui_conf__sip_server__enabled=true`, `sip-server@port`, `sip-server@tls-port`, `pass@backend-web-url`), with
-  `edge@public-addresses` set to the front's addresses, and `moqui_conf__smtp_server__enabled=true` on `smtp-server@listen-port`
+  `edge@public-addresses` set to the front's addresses (the host names point at the front, and the wizard checks their
+  A and AAAA records against these), and `moqui_conf__smtp_server__enabled=true` on `smtp-server@listen-port`
   (`moqui_conf__smtp_server__listen_host=127.0.0.1`) for the mail the front passes down. Once paired with the front:
   `edge/front-node@url`, `edge/front-node@key`, `edge/front-node@pin` and `edge/front-node@id`.
 - **Each edge member, its own**: `cluster-member@base-url`, `moqui_conf__edge__link_url=https://edge1.example.com` (its link name, at the
-  front), `smtp-server@hostname` (its own address's reverse DNS name), `media-server@public-address`, `media-server/turn-server@public-host` and
-  `sip-server@public-address` (its own address). Never copy `runtime/db`.
+  front), `smtp-server@hostname` (its own address's reverse DNS name), `edge@mail-addresses` (its own public addresses,
+  where its mail leaves from, unlike `edge@public-addresses`, which are the front's), `media-server@public-address`,
+  `media-server/turn-server@public-host` and `sip-server@public-address` (its own address). Never copy `runtime/db`.
 - **Every local member, the same**: the database and secrets (for git hosting `ssh-server@host-key` and
   `git-server@lfs-token-key` too, as in [`../local-cluster/`](../local-cluster/README.md)), and once paired: `edge/node@url`,
   `edge/node@key`, `edge/node@pin`, `edge/node@id`, `edge/node@pairing`; with `edge` members also `front_node_*`; the
@@ -62,10 +64,12 @@ with the front as well, for its names, XMPP domain and ports.
   address record per member), its `media-server/turn-server@public-host`, its `smtp-server@hostname` (with reverse DNS for the address), and the
   SIP SRV records (`_sip._udp`, `_sip._tcp`, `_sips._tcp`) naming every member; with `front_edge` members the XMPP SRV
   records too (with `edge` members they name the front, whose ports take each local node's domain).
-- **Mail.** SPF for each mail domain lists every edge member's address (`ip4:`): mail out leaves from them, and the
-  wizard's `v=spf1 mx` would name the front. The MX name's certificate goes on every edge member, where STARTTLS ends.
-  The wizard checks MX against the member's `smtp-server@hostname`, so set these records by hand. MTA-STS for the domains
-  keeps senders on TLS through the front.
+- **Mail.** The MX of each mail domain names the front (`edge@mx-host`, which `MoquiEdgeConf.xml` sets to
+  `front.example.com`: change it to the front's name), and SPF lists every edge member's address
+  (`ip4:` or `ip6:`): mail out leaves from them, and `v=spf1 mx` would name the front. The wizard checks both and
+  suggests that SPF record, from each live member's `edge@mail-addresses`, which it writes on its `ClusterMember` row.
+  The MX name's certificate goes on every edge member, where STARTTLS ends. MTA-STS for the domains keeps senders on
+  TLS through the front.
 
 ## Commands
 

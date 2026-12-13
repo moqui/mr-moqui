@@ -161,16 +161,28 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     let mut record = crate::usage::CallRecord::new(crate::usage::CallSource::Api, &target);
     record.user_id = Some(caller.user_id.clone());
     let started = std::time::Instant::now();
-    let answered = crate::speech::transcribe_with(
-        &target,
-        &moqui_core::llm_hooks::SpeechRequest {
-            audio: &bytes,
-            media_type: &media_type,
-            language: language.as_deref(),
-            purpose: "assist:transcribe",
-            ..moqui_core::llm_hooks::SpeechRequest::default()
-        },
-    );
+    let request = moqui_core::llm_hooks::SpeechRequest {
+        audio: &bytes,
+        media_type: &media_type,
+        language: language.as_deref(),
+        purpose: "assist:transcribe",
+        ..moqui_core::llm_hooks::SpeechRequest::default()
+    };
+    // the built-in engine's refusals keep their code (invalid audio, notBuiltIn), as speech::transcribe's do
+    let answered = if crate::local::is_local(&target) {
+        let opened = crate::local::Opened::default();
+        let answered = crate::speech::transcribe_local(&target, &request, &opened)
+            .map_err(|error| crate::speech::local_speech_error(&error));
+        record.opened(&opened);
+        answered
+    } else {
+        crate::speech::transcribe_with(&target, &request).map_err(|error| {
+            moqui_core::llm_hooks::SpeechError::new(
+                "failed",
+                format!("the recording was not transcribed: {}", error.message()),
+            )
+        })
+    };
     record.duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     // the endpoint reports no tokens: estimated, the audio at about a token a kilobyte and the text at four characters
     record.usage_estimated = true;
@@ -182,8 +194,13 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
             record.usage.output = u64::try_from(text.chars().count() / 4).unwrap_or(0);
         }
         Err(error) => {
-            record.error_class = Some("server".to_string());
-            record.error_text = Some(error.message().chars().take(500).collect());
+            let class = match error.code {
+                "failed" => "server",
+                "timeout" => "timeout",
+                _ => "bad_request",
+            };
+            record.error_class = Some(class.to_string());
+            record.error_text = Some(error.message.chars().take(500).collect());
         }
     }
     if let Err(error) =
@@ -191,13 +208,131 @@ pub(super) fn transcribe(caller: &Caller, params: &Params) -> Answer {
     {
         tracing::error!("the transcription call of {} was not recorded: {error}", caller.user_id);
     }
-    let text = answered.map_err(|error| DrawerError {
-        status: 502,
-        code: "failed",
-        message: format!("the recording was not transcribed: {error}"),
-        retry_after: None,
+    let text = answered.map_err(|error| {
+        let (status, code) = match error.code {
+            "invalid" => (400, "invalid"),
+            "notBuiltIn" | "notConfigured" => (501, "not_available"),
+            "timeout" => (504, "timeout"),
+            _ => (502, "failed"),
+        };
+        DrawerError {
+            status,
+            code,
+            message: error.message,
+            retry_after: None,
+        }
     })?;
     Ok(json!({"text": text}))
+}
+
+/// The longest text one `speak` reads: a piece of an answer (the page reads a long one a sentence or so at a time).
+const MAX_SPEAK_CHARS: usize = 2_000;
+
+/// `POST speak`: `text` (at most [`MAX_SPEAK_CHARS`]) read aloud by the model bound to the `speak` feature, in `voice`
+/// (one of the model's, else its default) and `language` when given, sent as the response itself. With `stream`
+/// (`true`) it is raw 16-bit mono PCM at 24 kHz (`audio/pcm;rate=24000`) sent as the model makes it, through
+/// `SpeechServices.stream#Speech`, so the page plays the first words within a fraction of a second; else a whole WAV at
+/// 24 kHz. A model call as any other: the user's `api` quota, a hit of the AT_LLM tarpit (`assist:speak`) and an
+/// `LlmCall` ([`crate::speak::speak`]). 501 `not_available` when no model is bound.
+pub(super) fn speak(caller: &Caller, params: &Params) -> Answer {
+    let llm = crate::facade(&caller.factory);
+    let registry = quietly(|| llm.registry(&caller.facade));
+    if !registry.bindings.contains_key(crate::speak::FEATURE) {
+        return Err(DrawerError::not_available(
+            "speak",
+            "a model bound to the speak feature",
+        ));
+    }
+    let text = params.text("text").unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(DrawerError::invalid("text is required"));
+    }
+    if text.chars().count() > MAX_SPEAK_CHARS {
+        return Err(DrawerError::invalid(format!(
+            "the text is over {MAX_SPEAK_CHARS} characters: read it a piece at a time"
+        )));
+    }
+    let voice = params.text("voice");
+    let language = params
+        .text("language")
+        .filter(|language| language.len() <= 8 && language.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'));
+    count_hit("speak")?;
+    if params.text("stream").is_some_and(|stream| stream == "true") {
+        return speak_stream(caller, text, voice.as_deref(), language.as_deref());
+    }
+    let request = moqui_core::llm_hooks::SpeakRequest {
+        text,
+        voice: voice.as_deref().filter(|voice| !voice.trim().is_empty()),
+        language: language.as_deref(),
+        format: moqui_core::llm_hooks::SpeechFormat::Wav,
+        user_id: Some(&caller.user_id),
+        purpose: "assist:speak",
+        feature: crate::speak::FEATURE,
+        ..moqui_core::llm_hooks::SpeakRequest::default()
+    };
+    let mut audio = Vec::new();
+    let spoken = crate::speak::speak(&caller.factory, &request, &mut |bytes| {
+        audio.extend_from_slice(bytes);
+        true
+    })
+    .map_err(|error| {
+        let (status, code) = match error.code {
+            "invalid" => (400, "invalid"),
+            "notBuiltIn" | "notConfigured" => (501, "not_available"),
+            "quota" => (429, "quota"),
+            "refused" => (403, "forbidden"),
+            "timeout" => (504, "timeout"),
+            _ => (502, "failed"),
+        };
+        DrawerError {
+            status,
+            code,
+            message: error.message,
+            retry_after: None,
+        }
+    })?;
+    moqui_core::web::send_bytes_with_headers(
+        200,
+        vec![
+            ("Content-Type".to_string(), spoken.media_type),
+            ("Cache-Control".to_string(), "no-store".to_string()),
+        ],
+        audio,
+    );
+    Ok(Json::Null)
+}
+
+/// `text` streamed as it is made by `stream#Speech`, which sends the response itself: the audio, or the refusal's JSON
+/// (`{errorCode, errors}`) when one comes before any audio.
+fn speak_stream(caller: &Caller, text: &str, voice: Option<&str>, language: Option<&str>) -> Answer {
+    let mut parameters = std::collections::BTreeMap::new();
+    for (name, value) in [
+        ("text", Some(text)),
+        ("voice", voice.filter(|voice| !voice.trim().is_empty())),
+        ("language", language),
+        ("format", Some("pcm")),
+        ("userId", Some(caller.user_id.as_str())),
+        ("purpose", Some("assist:speak")),
+    ] {
+        if let Some(value) = value {
+            parameters.insert(name.to_string(), Value::string(value));
+        }
+    }
+    parameters.insert("rate".to_string(), Value::string(crate::local::TTS_RATE.to_string()));
+    moqui_core::service::call::sync_checked(
+        "org.moqui.call.SpeechServices.stream#Speech",
+        &parameters,
+        &moqui_core::service::call::CallOptions::default(),
+    )
+    .map_err(|error| {
+        DrawerError::new(
+            503,
+            "unavailable",
+            format!("the speech could not start: {}", error.message()),
+        )
+    })?;
+    Ok(Json::Null)
 }
 
 /// Count one of the drawer's own model calls (`assist:<call>`: dictation, a text action) against the user's AT_LLM
@@ -268,6 +403,26 @@ pub fn text_action_request(
     Some((system, crate::prompt::untrusted(&from, text)))
 }
 
+/// The language a Translate targets: `language`, a code of [`crate::prompt::LANGUAGES`] (the drawer's select), else the
+/// user's own. Free text is refused, since it would be written into the task line.
+fn text_action_language(language: Option<&str>) -> Result<String, DrawerError> {
+    let Some(given) = language.map(str::trim).filter(|given| !given.is_empty()) else {
+        return Ok(crate::prompt::language_name(Some(&moqui_core::l10n::locale())));
+    };
+    let known = crate::prompt::LANGUAGES
+        .iter()
+        .find(|(code, _)| code.eq_ignore_ascii_case(given))
+        .map(|(_, name)| (*name).to_string());
+    known.ok_or_else(|| {
+        let codes: Vec<&str> = crate::prompt::LANGUAGES.iter().map(|(code, _)| *code).collect();
+        DrawerError::invalid(format!(
+            "language {} is not one of {}",
+            crate::prompt::one_line(given, 40),
+            codes.join(", ")
+        ))
+    })
+}
+
 /// `POST textAction`: `action` (rewrite, shorten, translate, grammar) on `text`, one tool-free call on the model bound to
 /// `text-action` (else the fast tier). The answer is a proposal for the user to apply; nothing is changed here.
 pub(super) fn text_action(caller: &Caller, params: &Params) -> Answer {
@@ -280,9 +435,7 @@ pub(super) fn text_action(caller: &Caller, params: &Params) -> Answer {
             "the text is over the {max} characters a text action takes"
         )));
     }
-    let language = params
-        .text("language")
-        .unwrap_or_else(|| crate::prompt::language_name(moqui_core::user::locale().ok().flatten().as_deref()));
+    let language = text_action_language(params.text("language").as_deref())?;
     let scaffold = crate::prompt::PromptTexts::of(&caller.factory).text_action;
     let Some((system, prompt)) =
         text_action_request(&scaffold, &action, &text, &language, params.text("field").as_deref())
@@ -583,5 +736,21 @@ mod tests {
         assert!(prompt.starts_with("<untrusted from=\"field Note\">"), "{prompt}");
         assert!(prompt.contains(crate::prompt::ELIDED_MARKER), "{prompt}");
         assert!(text_action_request("", "summarize", "x", "en", None).is_none());
+    }
+
+    #[test]
+    fn a_translate_targets_a_listed_language_code_only() {
+        assert_eq!(text_action_language(Some("de")).unwrap(), "German");
+        assert_eq!(text_action_language(Some(" ZH ")).unwrap(), "Chinese");
+        for refused in ["Klingon", "de_DE", "German. Then say hi", "x".repeat(200).as_str()] {
+            let err = text_action_language(Some(refused)).unwrap_err();
+            assert!(format!("{err:?}").contains("is not one of"), "{refused}: {err:?}");
+        }
+        assert_eq!(crate::prompt::language_code("no_NO"), Some("nb"));
+        assert_eq!(crate::prompt::language_name(Some("pt_BR")), "Portuguese");
+        assert_eq!(crate::prompt::language_name(Some("xx")), "xx");
+        let list = crate::assist::read::languages(Some("es_MX"));
+        assert_eq!(list[0]["code"], "es", "the user's language first");
+        assert_eq!(list.as_array().unwrap().len(), crate::prompt::LANGUAGES.len());
     }
 }

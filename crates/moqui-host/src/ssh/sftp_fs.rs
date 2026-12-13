@@ -33,7 +33,9 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory, Opened, ResourceStat};
 use moqui_core::resource::source::{ByteSource, READ_WINDOW};
 use moqui_dav::dav::files::tree;
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version,
+};
 use russh_sftp::server::StatusReply;
 
 use crate::worker::{on_pool, on_pool_without_authz};
@@ -197,6 +199,10 @@ impl Store<'_> {
             Some(stat) if stat.is_file == want_file => {
                 if self.drives {
                     tree::remove(target)
+                } else if want_file && target.starts_with("dbresource:") {
+                    // to the trash, with its history: the tree keeps none of its own (an empty folder is just deleted)
+                    moqui_dav::dav::trash_location(target).map_err(CoreError::new)?;
+                    Ok(true)
                 } else {
                     self.factory.resource().delete(target)
                 }
@@ -248,7 +254,7 @@ pub(super) struct SftpFs {
     factory: Weak<ExecutionContextFactory>,
     backend: Backend,
     max_file: usize,
-    handles: HashMap<String, Open>,
+    handles: HashMap<SftpHandle, Open>,
     /// The file bytes the open handles hold; with the user's other channels, at most `max_file`.
     held: Held,
     next: u64,
@@ -337,9 +343,9 @@ impl SftpFs {
         }
     }
 
-    fn handle_id(&mut self) -> String {
+    fn handle_id(&mut self) -> SftpHandle {
         self.next += 1;
-        format!("h{}", self.next)
+        SftpHandle::from(format!("h{}", self.next))
     }
 
     async fn stat_of(&self, location: String) -> Result<Option<ResourceStat>, StatusReply> {
@@ -350,7 +356,7 @@ impl SftpFs {
     /// (with authorization off: the access was checked when it was opened). A window is at most [`READ_WINDOW`]
     /// whatever `len` the client asks, which answers short (SFTP allows it), and is counted in the user's bytes held
     /// (SEC-FIL-84).
-    async fn read_window(&mut self, id: u32, handle: &str, offset: u64, len: u32) -> Result<Data, StatusReply> {
+    async fn read_window(&mut self, id: u32, handle: &SftpHandle, offset: u64, len: u32) -> Result<Data, StatusReply> {
         let (source, size, held_now) = match self.handles.get(handle) {
             Some(Open::Read {
                 source,
@@ -492,7 +498,7 @@ impl russh_sftp::server::Handler for SftpFs {
         self.stat(id, path).await
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let mut attrs = FileAttributes::empty();
         match self.handles.get(&handle) {
             Some(Open::Read { size, .. }) => {
@@ -518,7 +524,7 @@ impl russh_sftp::server::Handler for SftpFs {
         }
     }
 
-    async fn fsetstat(&mut self, id: u32, _handle: String, _attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn fsetstat(&mut self, id: u32, _handle: SftpHandle, _attrs: FileAttributes) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
@@ -536,7 +542,7 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(Handle { id, handle })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         match self.handles.get_mut(&handle) {
             Some(Open::Dir { entries }) => match entries.take() {
                 Some(files) => Ok(Name { id, files }),
@@ -624,7 +630,7 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(Handle { id, handle })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> Result<Data, Self::Error> {
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
         let bytes = match self.handles.get(&handle) {
             Some(Open::Read { .. }) => return self.read_window(id, &handle, offset, len).await,
             Some(Open::Write { bytes, .. }) => bytes,
@@ -641,7 +647,7 @@ impl russh_sftp::server::Handler for SftpFs {
         })
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
         let max = self.max_file;
         let room = self.room();
         let Some(Open::Write { bytes, .. }) = self.handles.get_mut(&handle) else {
@@ -664,7 +670,7 @@ impl russh_sftp::server::Handler for SftpFs {
         Ok(ok(id))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         let open = self.handles.remove(&handle);
         if let Some(Open::Read { window: bytes, .. } | Open::Write { bytes, .. }) = &open {
             self.held.sub(bytes.len());

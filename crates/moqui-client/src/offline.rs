@@ -624,7 +624,7 @@ fn timeline_json(store: &Store, params: &Params) -> Option<Value> {
         return None;
     }
     let meta = room_meta(store, room);
-    Some(page_json(&slice, &meta))
+    Some(page_json(&slice, &meta, store.chat_head(room, None)))
 }
 
 /// A room view from the store, as `roomView` answers it (`{room, member, access, memberList, timeline}`), the timeline
@@ -645,18 +645,34 @@ fn room_view_json(store: &Store, params: &Params) -> Option<Value> {
         ..EventPage::default()
     };
     let slice = store.chat_events(room, &latest);
+    let head = store.chat_head(room, None);
     let field = |name: &str| meta.get(name).cloned().unwrap_or(Value::Null);
     Some(json!({
-        "room": field("room"),
+        "room": room_up_to(field("room"), &slice, head),
         "member": field("member"),
         "access": field("access"),
         "memberList": meta.get("memberList").cloned().unwrap_or_else(|| json!([])),
-        "timeline": page_json(&slice, &meta),
+        "timeline": page_json(&slice, &meta, head),
         "offline": true,
     }))
 }
 
-fn page_json(slice: &EventSlice, meta: &Map<String, Value>) -> Value {
+/// The room's kept fields (those of the last `roomView` or page read) with its `lastEventSeq` raised to the latest
+/// event of `slice`, and to `head`, the top of its timeline's head range (the newest event the pushes kept up with, a
+/// thread reply among them, which counts in the server's `lastEventSeq` but is not a row of the main page): an event
+/// kept since (a push, the feed) is newer than the fields, and Chat reads the room up to its `lastEventSeq`, so read
+/// offline it was marked read one message short (Mobile-Desktop-Exit-Checks MD6, MD4 check 3 on the phone).
+fn room_up_to(mut room: Value, slice: &EventSlice, head: Option<i64>) -> Value {
+    let latest = slice.events.iter().map(|event| event.event_seq).chain(head).max();
+    if let (Some(fields), Some(latest)) = (room.as_object_mut(), latest) {
+        if fields.get("lastEventSeq").and_then(number).unwrap_or(0) < latest {
+            fields.insert("lastEventSeq".to_string(), json!(latest));
+        }
+    }
+    room
+}
+
+fn page_json(slice: &EventSlice, meta: &Map<String, Value>, head: Option<i64>) -> Value {
     let events: Vec<Value> = slice
         .events
         .iter()
@@ -664,7 +680,7 @@ fn page_json(slice: &EventSlice, meta: &Map<String, Value>) -> Value {
         .collect();
     let field = |name: &str| meta.get(name).cloned().unwrap_or(Value::Null);
     json!({
-        "room": field("room"),
+        "room": room_up_to(field("room"), slice, head),
         "access": field("access"),
         "eventList": events,
         "hasMoreBefore": slice.has_more_before,
@@ -1266,19 +1282,35 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// A message's date in the quote, here in this computer's zone, as `get#ComposeData`'s `EEE, MMM d, yyyy h:mm a`.
-fn date_text(millis: Option<i64>) -> String {
+/// A message's date in the quote in `zone`, as `get#ComposeData`'s `EEE, MMM d, yyyy h:mm a` (its names in English
+/// here, where the server's are in the user's language).
+fn date_text(millis: Option<i64>, zone: &jiff::tz::TimeZone) -> String {
     let Some(millis) = millis.filter(|millis| *millis != 0) else {
         return String::new();
     };
     jiff::Timestamp::from_millisecond(millis).map_or_else(
         |_| String::new(),
         |at| {
-            at.to_zoned(jiff::tz::TimeZone::system())
+            at.to_zoned_datetime(zone.clone())
                 .strftime("%a, %b %-d, %Y %-I:%M %p")
                 .to_string()
         },
     )
+}
+
+/// The user's time zone, in which the server writes their dates: the kept client config's `timeZone` (the user's
+/// own, from the last sign-in or load), else this computer's when none is kept or this system does not know it.
+fn user_zone(store: &Store) -> jiff::tz::TimeZone {
+    store
+        .answer("/qapps/clientConfig", "")
+        .and_then(|answer| serde_json::from_slice::<Value>(&answer.body).ok())
+        .and_then(|config| {
+            let name = config["timeZone"].as_str()?.to_string();
+            jiff::tz::TimeZone::get(&name)
+                .inspect_err(|err| tracing::debug!("The user's time zone {name} is not known here: {err}"))
+                .ok()
+        })
+        .unwrap_or_else(jiff::tz::TimeZone::system)
 }
 
 /// The identity of `account` to send from: the one of an address in `addresses`, else its default, else its first,
@@ -1320,8 +1352,8 @@ fn thread_of(thread_id: &str) -> (String, String) {
 }
 
 /// The quoted part of a reply or forward of `message` (a thread message's row), as `get#ComposeData`'s `quoteOf`: its
-/// HTML cleaned to the safe set, or its text as a paragraph.
-fn quote_of(message: &Value, forward: bool) -> String {
+/// HTML cleaned to the safe set, or its text as a paragraph; its date in `zone`.
+fn quote_of(message: &Value, forward: bool, zone: &jiff::tz::TimeZone) -> String {
     let from = people(&message["from"]).into_iter().next();
     let from_text = from.as_ref().map(Address::text).unwrap_or_default();
     let html = match message["html"].as_str().filter(|html| has_tag(html)) {
@@ -1333,7 +1365,7 @@ fn quote_of(message: &Value, forward: bool) -> String {
                 .unwrap_or(""),
         ),
     };
-    let date = date_text(number(&message["date"]));
+    let date = date_text(number(&message["date"]), zone);
     if forward {
         let to: Vec<String> = people(&message["toList"]).iter().map(Address::text).collect();
         return format!(
@@ -1398,7 +1430,10 @@ fn answer_message(store: &Store, compose: &mut Map<String, Value>, parent_id: &s
         format!("Re: {subject}")
     };
     compose.insert("subject".to_string(), json!(subject));
-    compose.insert("quoteHtml".to_string(), json!(quote_of(&parent, forward)));
+    compose.insert(
+        "quoteHtml".to_string(),
+        json!(quote_of(&parent, forward, &user_zone(store))),
+    );
     let (thread_store, thread) = thread_of(&thread_id);
     compose.insert("threadStore".to_string(), json!(thread_store));
     compose.insert("threadId".to_string(), json!(thread));

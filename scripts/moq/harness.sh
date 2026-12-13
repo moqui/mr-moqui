@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's the agent harness setups (claude-code, claude-desktop). Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# Agent harness setups. Sourced by moq, which holds the task table.
 
 # ========== agent harness setups ==========
 
@@ -8,7 +8,9 @@
 # the task list, with a task_<name> function and a help_<name> text below. What a setup makes goes where git ignores
 # it (.claude/ is in .gitignore, target/ is the build's).
 HARNESSES='claude-code|Link the skills of .agents/skills into .claude/skills for Claude Code (CLI, and the desktop Code tab)
-claude-desktop|Zip each skill of .agents/skills into target/claude-desktop to upload in the Claude Desktop app'
+claude-desktop|Zip each skill of .agents/skills into target/claude-desktop to upload in the Claude Desktop app
+codex-cli|Show how to use this checkout with Codex CLI
+codex-desktop|Show how to use this checkout with the Codex desktop app'
 
 while IFS='|' read -r harness_name harness_desc; do
     TASKS+=$'\n'"$harness_name|Harness||$harness_desc"
@@ -99,4 +101,22 @@ to upload in the Claude Desktop app (Customize, Skills), which reads no folder a
 after a skill changes, and upload that zip again. It warns when a skill's frontmatter name is not its folder's name.
 The app's Code tab uses this checkout's files as the CLI does: ./moq claude-code.
 EOF
+}
+
+task_codex_cli() {
+    [ $# -eq 0 ] || die "codex-cli takes no arguments"
+    help_codex_cli
+}
+
+help_codex_cli() {
+    info 'Run `codex` from this checkout. Codex CLI reads AGENTS.md and discovers skills in .agents/skills automatically.'
+}
+
+task_codex_desktop() {
+    [ $# -eq 0 ] || die "codex-desktop takes no arguments"
+    help_codex_desktop
+}
+
+help_codex_desktop() {
+    info 'Open this checkout as a project in the Codex desktop app. It reads AGENTS.md and discovers skills in .agents/skills automatically.'
 }

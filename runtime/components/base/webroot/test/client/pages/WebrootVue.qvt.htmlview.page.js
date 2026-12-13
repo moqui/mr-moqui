@@ -75,8 +75,11 @@ test("an image is shown from data:, from the host's cid: map, or remote only whe
     assert.deepEqual(hv.imageSource("cid:missing@x", { cidMap }), { src: null, remote: false, blocked: false });
     assert.deepEqual(hv.imageSource("https://track.example.com/p.gif"), { src: null, remote: true, blocked: true });
     assert.deepEqual(hv.imageSource("https://cdn.example.com/a.png", { allowRemote: true }), { src: "https://cdn.example.com/a.png", remote: true, blocked: false });
-    assert.equal(hv.imageSource("//cdn.example.com/a.png", { allowRemote: true }).src, "https://cdn.example.com/a.png");
-    assert.equal(hv.imageSource("//cdn.example.com/a.png").blocked, true);
+    // a scheme-relative image takes the page's scheme, as the frame would load it, not https
+    assert.equal(hv.imageSource("//cdn.example.com/a.png", { allowRemote: true, protocol: "http:" }).src, "http://cdn.example.com/a.png");
+    assert.equal(hv.imageSource("//cdn.example.com/a.png", { allowRemote: true, protocol: "https:" }).src, "https://cdn.example.com/a.png");
+    assert.equal(hv.imageSource("//cdn.example.com/a.png", { protocol: "http:" }).blocked, true);
+    assert.deepEqual(hv.imageSource("//cdn.example.com/a.png", { allowRemote: true, protocol: "file:" }), { src: null, remote: false, blocked: false });
     for (const dropped of ["/apps/secret.png", "a.png", "javascript:alert(1)", "file:///etc/passwd", ""]) {
         assert.deepEqual(hv.imageSource(dropped, { allowRemote: true }), { src: null, remote: false, blocked: false }, dropped);
     }
@@ -87,7 +90,9 @@ test("links stay for http, https, mailto, tel and anchors; anything else is not 
     for (const kept of ["https://example.com/a?b=1", "http://example.com", "mailto:ada@example.com", "tel:+15551234", "#section"]) {
         assert.equal(hv.linkHref(kept), kept);
     }
-    assert.equal(hv.linkHref("//example.com/x"), "https://example.com/x");
+    assert.equal(hv.linkHref("//example.com/x", "http:"), "http://example.com/x");
+    assert.equal(hv.linkHref("//example.com/x", "https:"), "https://example.com/x");
+    assert.equal(hv.linkHref("//example.com/x", "file:"), null);
     for (const dropped of ["javascript:alert(1)", " JAVASCRIPT:alert(1)", "data:text/html,<b>", "/apps/admin", "vbscript:x", "", null]) {
         assert.equal(hv.linkHref(dropped), null, String(dropped));
     }
@@ -122,6 +127,15 @@ test("a message with its own colors or backgrounds is designed; plain mail follo
     }
 });
 
+test("a mailto: link is read for the composer: its addresses, subject and body", () => {
+    assert.deepEqual(hv.mailto("mailto:ada@example.com?subject=Hello%20there&cc=bo@example.com&body=Hi+Ada&x=1"),
+        { href: "mailto:ada@example.com?subject=Hello%20there&cc=bo@example.com&body=Hi+Ada&x=1", to: "ada@example.com",
+            subject: "Hello there", cc: "bo@example.com", body: "Hi Ada" });
+    assert.deepEqual(hv.mailto("MAILTO:?to=cy@example.com"), { href: "MAILTO:?to=cy@example.com", to: "cy@example.com" });
+    assert.equal(hv.mailto("mailto:a@example.com?to=b@example.com").to, "a@example.com, b@example.com");
+    for (const other of ["https://example.com", "tel:+15551234", "#x", "", null]) assert.equal(hv.mailto(other), null, String(other));
+});
+
 // ---- plain text ----
 
 test("plain text is escaped, its addresses and URLs are links, and trailing punctuation stays text", () => {
@@ -129,7 +143,7 @@ test("plain text is escaped, its addresses and URLs are links, and trailing punc
         'See <a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">https://example.com/a?b=1&amp;c=2</a>, or ' +
         '<a href="https://www.example.org" target="_blank" rel="noopener noreferrer">www.example.org</a>.');
     assert.equal(hv.autolink(hv.escape('Mail "ada@example.com" (or "https://x.example.com/p")')),
-        'Mail &quot;<a href="mailto:ada@example.com" target="_blank" rel="noopener noreferrer">ada@example.com</a>&quot; (or &quot;' +
+        'Mail &quot;<a href="mailto:ada@example.com">ada@example.com</a>&quot; (or &quot;' +
         '<a href="https://x.example.com/p" target="_blank" rel="noopener noreferrer">https://x.example.com/p</a>&quot;)');
     assert.equal(hv.autolink(hv.escape("<script>alert(1)</script>")), "&lt;script&gt;alert(1)&lt;/script&gt;");
 });
@@ -140,7 +154,7 @@ test("the reply history at the end of a text is collapsed with its attribution; 
     assert.equal(hv.textToHtml(reply),
         '<div class="m-hv-plain">Sounds good.</div><details class="m-hv-quote">' + hv.summary() +
         '<div class="m-hv-plain">On Mon, Oct 19, 2026 at 10:00 AM Ada &lt;' +
-        '<a href="mailto:ada@example.com" target="_blank" rel="noopener noreferrer">ada@example.com</a>&gt; wrote:\n&gt; Shall we meet?\n&gt;\n&gt; Ada\n</div></details>');
+        '<a href="mailto:ada@example.com">ada@example.com</a>&gt; wrote:\n&gt; Shall we meet?\n&gt;\n&gt; Ada\n</div></details>');
     // an attribution on two lines (a long name wrapped)
     assert.equal(hv.quoteStart(["Yes", "On Mon, Oct 19, 2026 at 10:00 AM Ada Lovelace", "<ada@example.com> wrote:", "> Meet?"]), 1);
     const inline = ["> Can you come?", "Yes.", "> And bring the plan?", "Of course."].join("\n");
@@ -173,17 +187,19 @@ test("images: remote ones are placeholders until allowed (pixels dropped), cid: 
     assert.equal(html(allowed.childNodes[1]), '<img src="https://t.example.com/open.gif" width="1" height="1">');
 });
 
-test("links open in a new window without the opener; styles, backgrounds and stray targets are cleaned", () => {
+test("links open in a new window without the opener (a mailto: stays for the composer); styles, backgrounds and stray targets are cleaned", () => {
     const body = h("body", {},
         h("a", { href: "https://example.com/x", target: "_self" }, "site"),
         h("a", { href: "javascript:alert(1)" }, "bad"),
         h("a", { href: "#top" }, "top"),
+        h("a", { href: "mailto:ada@example.com", target: "_blank" }, "mail"),
         h("table", { background: "https://t.example.com/bg.png", style: "background:url(https://t.example.com/b2.png);color:#333" },
             h("tr", {}, h("td", { target: "x" }, "cell"))));
     const out = hv.process(body, doc, {});
     assert.equal(out.blocked, 2);
     assert.equal(inner(body),
         '<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">site</a><a>bad</a><a href="#top">top</a>' +
+        '<a href="mailto:ada@example.com">mail</a>' +
         '<table style="background:none;color:#333"><tr><td>cell</td></tr></table>');
 });
 

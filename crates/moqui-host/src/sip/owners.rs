@@ -207,7 +207,7 @@ pub(crate) fn merge_config(own: Option<Json>, paired: &[(String, Json)]) -> Json
 
 /// The owner of an inbound call to the number `number` (E.164) on a node that takes links ([`number_owner`]): the
 /// server's `PhoneNumber` (not on a dedicated edge node, which has none), else the pairing that claims it
-/// (`claims::replica_claim`: its `PhoneNumber` or `PhoneNumberFallback` copy; plans/Edge-Node2.md §4.1), else
+/// (`claims::replica_claim`: its `PhoneNumber` or `PhoneNumberFallback` copy; plans/archive/Edge-Node2.md §4.1), else
 /// `trunk`, the owner of the trunk it came on. A number that cannot be read goes by its trunk (logged).
 pub(crate) async fn number_route(
     factory: &std::sync::Arc<ExecutionContextFactory>,

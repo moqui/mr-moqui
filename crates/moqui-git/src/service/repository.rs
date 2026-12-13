@@ -22,7 +22,7 @@ use gix::ObjectId;
 use moqui_lib::object::Value;
 
 use super::hosting::{allowed, list_param, may, none, Out, Parameters};
-use super::{add_error, add_message, count, flag, out, path_segments, provider_and_id, text, viewable};
+use super::{add_caught, add_error, add_message, count, flag, out, path_segments, provider_and_id, text, viewable};
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
 
@@ -87,7 +87,7 @@ fn get_repository_usage(parameters: &Parameters, _facade: &EntityFacade) -> Out 
             ]))
         }
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }
@@ -141,7 +141,7 @@ fn get_blame(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         Ok(Some(found)) => found,
         Ok(None) => return none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -230,7 +230,7 @@ fn get_archive(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         Ok(Some(commit)) => commit,
         Ok(None) => return none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             return none();
         }
     };
@@ -261,7 +261,7 @@ fn get_archive(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         ])),
         Ok(None) => none(),
         Err(err) => {
-            add_error(err.message());
+            add_caught(err.message(), &err);
             none()
         }
     }

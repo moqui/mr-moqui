@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The `passphrase` method (plans/Sealed-Secrets.md §3.3): the root key sealed under Argon2id of a passphrase an
+//! The `passphrase` method (plans/archive/Sealed-Secrets.md §3.3): the root key sealed under Argon2id of a passphrase an
 //! operator enters, at m=256 MiB, t=3, a server's cost. A production instance refuses a lower cost, both when it makes
 //! the seal and when it opens one, so a `seal.json` edited to a cheaper cost does not open there.
 

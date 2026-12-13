@@ -55,7 +55,10 @@ pub(crate) struct SignedIn {
     pub(crate) cookie: String,
 }
 
-static WAITING: Mutex<Option<(&'static str, Sender<Option<String>>)>> = Mutex::new(None);
+/// The site a sign-in was begun for, and where its answer goes.
+type Waiting = Option<(&'static str, Sender<Option<String>>)>;
+
+static WAITING: Mutex<Waiting> = Mutex::new(None);
 
 /// A new sign-in: the answer comes on the receiver. The one before it, if any, ends with none.
 pub(crate) fn begin(site: &'static str) -> Receiver<Option<String>> {

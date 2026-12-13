@@ -125,6 +125,17 @@ impl Meta {
             .is_some_and(|url| !url.is_null())
     }
 
+    /// Whether the client renders MCP Apps: `extensions["io.modelcontextprotocol/ui"].mimeTypes` names
+    /// `text/html;profile=mcp-app` in its capabilities.
+    pub fn mcp_apps(&self) -> bool {
+        self.client_caps
+            .get("extensions")
+            .and_then(|extensions| extensions.get(super::apps::EXTENSION))
+            .and_then(|ui| ui.get("mimeTypes"))
+            .and_then(Json::as_array)
+            .is_some_and(|types| types.iter().any(|mime| mime.as_str() == Some(super::apps::MIME)))
+    }
+
     /// The client's name, for the conversation a write is shown in.
     pub fn client_name(&self) -> String {
         self.client_info
@@ -420,14 +431,29 @@ pub fn read_body(
 /// 401 (with `WWW-Authenticate`) without valid credentials, 403 over plain HTTP or without `McpServerUse` and
 /// `AgentUse`.
 pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) -> Result<Caller, McpError> {
-    let unauthenticated = |message: &str| {
-        McpError::new(401, code::UNAUTHENTICATED, message).header("www-authenticate", super::www_authenticate())
+    let base_url = super::base_url(factory, &request.origin);
+    let bearer = request
+        .header("authorization")
+        .map(str::trim_start)
+        .is_some_and(|header| {
+            header
+                .get(..7)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
+        });
+    let unauthenticated = |message: &str, invalid: bool| {
+        McpError::new(401, code::UNAUTHENTICATED, message).header(
+            "www-authenticate",
+            super::www_authenticate(factory, &base_url, invalid && bearer),
+        )
     };
-    let (user_id, credential) = match crate::a2a::log_in(factory, request, true, true) {
+    // a key of the mcp scope (an OAuth access token) signs in here alone
+    let scope = Some(moqui_core::user::MCP_KEY_SCOPE);
+    let (user_id, credential) = match crate::a2a::log_in(factory, request, true, true, scope) {
         Login::User(user_id, credential) => (user_id, credential),
         Login::None => {
             return Err(unauthenticated(
-                "credentials are required: a Bearer login key, or Basic with an app password",
+                "credentials are required: a Bearer login key or OAuth access token, or Basic with an app password",
+                false,
             ))
         }
         Login::Insecure => {
@@ -437,8 +463,34 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
                 "credentials over plain HTTP are refused; use HTTPS",
             ))
         }
-        Login::Invalid => return Err(unauthenticated("the credentials are not valid")),
+        Login::Invalid => return Err(unauthenticated("the credentials are not valid", true)),
     };
+    // an OAuth access token counts only while its grant is live (and OAuth is on), and brings the grant's access level
+    let mut read_only = false;
+    if moqui_core::user::session::narrow_scope().as_deref() == Some(moqui_core::user::MCP_KEY_SCOPE) {
+        let crate::gateway::Credential::LoginKey(hash) = &credential else {
+            return Err(unauthenticated("the credentials are not valid", true));
+        };
+        let facade = factory
+            .entity()
+            .ok_or_else(|| McpError::internal("the entity facade is not installed"))?;
+        let access = if super::oauth::enabled(factory) {
+            super::oauth::grant_of_key(&facade, hash).map_err(|error| {
+                tracing::error!("the OAuth grant of an MCP request could not be read: {error}");
+                McpError::internal("the grant could not be read")
+            })?
+        } else {
+            None
+        };
+        let Some(access) = access else {
+            let _ = moqui_core::user::logout();
+            return Err(unauthenticated(
+                "the access token's grant is revoked or has ended",
+                true,
+            ));
+        };
+        read_only = access.read_only;
+    }
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
     if !permitted("McpServerUse") || !permitted("AgentUse") {
         return Err(McpError::new(
@@ -464,7 +516,8 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
     Ok(Caller {
         username: moqui_core::user::current_username().ok().flatten().unwrap_or_default(),
         user_id,
-        base_url: super::base_url(factory, &request.origin),
+        base_url,
+        read_only,
     })
 }
 
@@ -491,7 +544,16 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
     if rpc.method == "server/discover" {
         return Answer::Reply(result_reply(&rpc.id, discover(factory)));
     }
-    if !matches!(rpc.method.as_str(), "tools/list" | "tools/call") {
+    if !matches!(
+        rpc.method.as_str(),
+        "tools/list"
+            | "tools/call"
+            | "prompts/list"
+            | "prompts/get"
+            | "resources/list"
+            | "resources/templates/list"
+            | "resources/read"
+    ) {
         return Answer::Reply(
             McpError::new(404, code::METHOD_NOT_FOUND, format!("Method not found: {}", rpc.method))
                 .reply(Some(&rpc.id)),
@@ -501,11 +563,19 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         Ok(caller) => caller,
         Err(error) => return Answer::Reply(error.reply(Some(&rpc.id))),
     };
-    match rpc.method.as_str() {
-        "tools/list" => Answer::Reply(match super::tools::list(factory, &caller, &rpc.params) {
+    let now = |answered: Result<Json, McpError>| {
+        Answer::Reply(match answered {
             Ok(result) => result_reply(&rpc.id, result),
             Err(error) => error.reply(Some(&rpc.id)),
-        }),
+        })
+    };
+    match rpc.method.as_str() {
+        "tools/list" => now(super::tools::list(factory, &caller, &rpc.params, &rpc.meta)),
+        "prompts/list" => now(super::prompts::list(factory, &caller, &rpc.params)),
+        "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
+        "resources/list" => now(super::resources::list(factory, &caller, &rpc.params)),
+        "resources/templates/list" => now(super::resources::templates(factory, &rpc.params)),
+        "resources/read" => now(super::resources::read(factory, &caller, &rpc.params)),
         _ => {
             let id = rpc.id.clone();
             match super::tools::call(factory, &caller, &rpc.params, &rpc.meta) {
@@ -532,7 +602,7 @@ pub fn instructions(factory: &ExecutionContextFactory) -> String {
     }
 }
 
-/// `server/discover`: the versions, the capabilities (tools only) and the instructions, the same for every caller.
+/// `server/discover`: the versions, the capabilities (tools, prompts and resources) and the instructions, the same for every caller.
 pub fn discover(factory: &ExecutionContextFactory) -> Json {
     let mut result = Map::new();
     result.insert("resultType".to_string(), json!("complete"));
@@ -540,7 +610,10 @@ pub fn discover(factory: &ExecutionContextFactory) -> Json {
         "supportedVersions".to_string(),
         json!(super::supported_versions(factory)),
     );
-    result.insert("capabilities".to_string(), json!({"tools": {}}));
+    result.insert(
+        "capabilities".to_string(),
+        json!({"tools": {}, "prompts": {}, "resources": {}}),
+    );
     let instructions = instructions(factory);
     if !instructions.is_empty() {
         result.insert("instructions".to_string(), json!(instructions));
@@ -600,7 +673,8 @@ pub fn setup_prompt(base_url: &str, version: &str) -> String {
          - Your account needs the McpServerUse and AgentUse permissions; you see only the tools your account may \
          use.\n\
          - Writes wait for your approval in Moqui: the call answers input_required with a link (a URL elicitation). \
-         Open it while signed in to Moqui, decide there, then retry the call with the requestState it gave.\n\
+         Open it while signed in to Moqui, decide there, then retry the call with the requestState it gave. An \
+         admin can let a named tool run at once.\n\
          - Example client configuration (JSON):\n\n\
          ```json\n{{\"mcpServers\": {{\"moqui\": {{\"type\": \"http\", \"url\": \"{base_url}/mcp\",\n  \
          \"headers\": {{\"Authorization\": \"Bearer ${{MOQUI_LOGIN_KEY}}\"}}}}}}}}\n```\n"

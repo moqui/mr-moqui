@@ -28,6 +28,28 @@
     // `values`, left to right, lowest at the bottom, broken where a value is not a number. A report's stat panel and
     // table cells draw it (WebrootReport.js), and a number-card's sparkline (WebrootVue.qvt.js).
     const finiteNumber = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+    // The quick ranges of a time range (date math, crates/moqui-core/src/search/time.rs): the dashboard's time picker
+    // (WebrootReport.js) and a form's m-time-range (WebrootVue.qvt.js) list these, and the terminal the same
+    // (ScreenTui.js $timeChoices). Hours, days and minutes stay separate texts: Spanish gender follows the unit. Last 1
+    // hour stays singular.
+    moqui.timeRanges = [
+        ["now-5m", "now", "Last {0} minutes", 5], ["now-15m", "now", "Last {0} minutes", 15], ["now-30m", "now", "Last {0} minutes", 30], ["now-1h", "now", "Last 1 hour"],
+        ["now-3h", "now", "Last {0} hours", 3], ["now-6h", "now", "Last {0} hours", 6], ["now-12h", "now", "Last {0} hours", 12], ["now-24h", "now", "Last {0} hours", 24],
+        ["now-2d", "now", "Last {0} days", 2], ["now-7d", "now", "Last {0} days", 7], ["now-30d", "now", "Last {0} days", 30], ["now-90d", "now", "Last {0} days", 90],
+        ["now/d", "now/d", "Today"], ["now/d", "now", "Today so far"], ["now-1d/d", "now-1d/d", "Yesterday"], ["now/w", "now/w", "This week"],
+        ["now/w", "now", "This week so far"], ["now-1w/w", "now-1w/w", "Previous week"], ["now/M", "now/M", "This month"], ["now-1M/M", "now-1M/M", "Previous month"],
+        ["now/y", "now/y", "This year"], ["now-1y/y", "now-1y/y", "Previous year"]
+    ].map(([from, thru, label, count]) => ({ from, thru, label, count }));
+    // A quick range's name in the viewer's language ("Last 7 days"), or null for a range that is not one; a missing
+    // thru is now.
+    moqui.timeRangeName = (range) => {
+        if (!range || !range.from) return null;
+        const quick = moqui.timeRanges.find((item) => item.from === range.from && item.thru === (range.thru || "now"));
+        if (!quick) return null;
+        const text = moqui.l10n && typeof moqui.l10n.localize === "function" ? moqui.l10n.localize(quick.label) : quick.label;
+        return quick.count == null ? text : text.split("{0}").join(String(quick.count));
+    };
+
     moqui.sparklinePath = (values) => {
         const nums = (values || []).filter(finiteNumber).map(Number);
         if (!nums.length) return "";
@@ -266,6 +288,27 @@
 
         // ---- scripts and styles ----
 
+        // The version a script or style sheet of this server loaded later (loadScript, loadStylesheet) carries as ?v=: the one
+        // the page's client has (WebrootVue.qvt.js, else the page's last script with one; Header.html.fancy and Footer.html.fancy
+        // give each file its content's, sri.assetVersion), read at the first load. A file loaded later ships with the client,
+        // so after an upgrade its URL is new and the browser does not run its day-old copy beside the new page; the server
+        // keeps a v that is not the file's own for a day only. Null until read; empty in a page without one.
+        assetVersion: null,
+        pageAssetVersion: () => {
+            const doc = root.document;
+            const scripts = doc ? Array.from(doc.querySelectorAll("script[src]")) : [];
+            const versionOf = (script) => { try { return new URL(script.src, root.location.href).searchParams.get("v") || ""; } catch (err) { return ""; } };
+            const client = scripts.find((script) => /\/js\/WebrootVue\.qvt\.js\?/.test(script.getAttribute("src") || ""));
+            const versioned = scripts.filter((script) => versionOf(script));
+            return client ? versionOf(client) : versioned.length ? versionOf(versioned[versioned.length - 1]) : "";
+        },
+        // A path of this server to a script or a style sheet with the page's version, when it has no query of its own.
+        versionedAsset: (src) => {
+            if (typeof src !== "string" || !/^\/(?!\/)[^?#]*\.(?:m?js|css)$/.test(src)) return src;
+            if (moqui.assetVersion === null) moqui.assetVersion = moqui.pageAssetVersion();
+            return moqui.assetVersion ? src + "?v=" + encodeURIComponent(moqui.assetVersion) : src;
+        },
+
         // Load a script once. The callback gets (error, script) as in the Java client, and a promise is returned too. A validate
         // function says whether the library has set its global yet; it is retried with a growing wait, and the promise rejects
         // when it never does. One load runs per src (moqui.scriptLoads): a call while it runs waits for it, and when it fails
@@ -283,7 +326,7 @@
                         return;
                     }
                     const script = doc.createElement("script");
-                    script.src = src;
+                    script.src = moqui.versionedAsset(src);
                     script.async = false;
                     script.dataset.mqState = "loading";
                     script.onload = () => { script.dataset.mqState = "loaded"; script.onerror = script.onload = null; resolve(script); };
@@ -324,7 +367,7 @@
             const loaded = Array.from(doc.querySelectorAll("link[href]")).some((item) => item.getAttribute("href").indexOf(href) !== -1);
             if (loaded) return;
             const link = doc.createElement("link");
-            link.href = href;
+            link.href = moqui.versionedAsset(href);
             link.rel = rel || "stylesheet";
             link.type = type || "text/css";
             doc.head.appendChild(link);
@@ -371,7 +414,10 @@
         // X-Moqui-Offline: unreachable), or no answer comes; online again at the server's own answer (a 502 of the server's
         // too), and when its socket opens or brings a message. Never offline on the web, which has no host outbox.
         // Reactive (the screens show it: the offline chip, "needs a connection"); onConnection(fn) hears each change, fn(offline).
-        connection: root.Vue && root.Vue.reactive ? root.Vue.reactive({ offline: false }) : { offline: false },
+        // lan: the last answer came over the LAN, the server's name out of reach (the host's X-Moqui-Path: lan;
+        // plans/archive/Chat-Mesh.md §4.8).
+        connection: root.Vue && root.Vue.reactive ? root.Vue.reactive({ offline: false, lan: false })
+            : { offline: false, lan: false },
         connectionListeners: [],
         onConnection(fn) {
             if (typeof fn !== "function") return () => {};
@@ -392,7 +438,11 @@
         noteAnswer(status, headers) {
             if (!moqui.hostOutbox()) return;
             if (status === 0 || moqui.hostAnswered(headers)) moqui.setOffline(true);
-            else if (status > 0) moqui.setOffline(false);
+            else if (status > 0) {
+                moqui.setOffline(false);
+                moqui.connection.lan = !!(headers && typeof headers.get === "function"
+                    && headers.get("X-Moqui-Path") === "lan");
+            }
         },
         // an error of moqui.request that says the desktop client's server cannot be reached: the host's marked answer or
         // none at all (never on the web)
@@ -558,7 +608,9 @@
             // part of itself the same way (plans/archive/design-dev-aide.md F14)
             if (moqui.previewToken) headers["X-Moqui-Preview"] = moqui.previewToken;
             if (moqui.aideMode) headers["X-Moqui-Aide"] = moqui.aideMode;
+            // keepalive: the request outlives the page (a save as it is left), its body at most about 64 KB
             const init = { method, headers, credentials: "same-origin", signal: opts.signal };
+            if (opts.keepalive) init.keepalive = true;
             let target = url;
             const data = opts.params;
             if (data instanceof root.FormData) init.body = data;
@@ -983,6 +1035,61 @@
             });
             promise.cancel = () => cancel();
             return promise;
+        },
+
+        // ---- source code ----
+
+        // Source code shown with line numbers and highlight.js (m-code in WebrootVue.qvt.js, moqui-highlight.js on html pages): the
+        // language of a file is the one given, else its name's extension, else plain text, never guessed. Pure helpers.
+        code: {
+            // file extensions (and whole names) to highlight.js languages
+            extensions: {
+                java: "java", groovy: "groovy", gradle: "groovy", gvy: "groovy", kt: "kotlin", kts: "kotlin",
+                xml: "xml", xsd: "xml", xsl: "xml", xslt: "xml", html: "xml", htm: "xml", xhtml: "xml", svg: "xml", ftl: "xml", qvt: "xml", qvue: "xml", vue: "xml",
+                js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", mts: "typescript", tsx: "typescript",
+                rs: "rust", py: "python", sql: "sql", yml: "yaml", yaml: "yaml", json: "json", md: "markdown", markdown: "markdown",
+                css: "css", scss: "css", sh: "bash", bash: "bash", zsh: "bash", diff: "diff", patch: "diff", txt: "plaintext"
+            },
+            // the highlight.js language of a file name or path; plaintext when the extension is not known
+            languageOf(fileName) {
+                const name = String(fileName || "").split("/").pop().toLowerCase();
+                if (!name) return "plaintext";
+                if (name === "dockerfile" || name === "makefile") return "bash";
+                const dot = name.lastIndexOf(".");
+                return (dot >= 0 && moqui.code.extensions[name.slice(dot + 1)]) || "plaintext";
+            },
+            // "3,5-7" as the set of those line numbers
+            parseLines(text) {
+                const lines = new Set();
+                String(text || "").split(",").forEach((part) => {
+                    const match = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part);
+                    if (!match) return;
+                    const from = Number(match[1]), to = match[2] ? Number(match[2]) : from;
+                    for (let line = Math.min(from, to); line <= Math.max(from, to) && line - Math.min(from, to) < 100000; line++) lines.add(line);
+                });
+                return lines;
+            },
+            // highlighted HTML split into lines, each with its own spans: a span open at a line's end is closed there and opened again on the
+            // next line, so a comment or string over several lines keeps its color on each
+            splitLines(html) {
+                const lines = [];
+                const open = [];
+                let current = "";
+                const re = /(<span[^>]*>)|(<\/span>)|(\n)|([^<\n]+|<)/g;
+                let match;
+                while ((match = re.exec(String(html || ""))) !== null) {
+                    if (match[1]) { open.push(match[1]); current += match[1]; }
+                    else if (match[2]) { open.pop(); current += match[2]; }
+                    else if (match[3]) { lines.push(current + "</span>".repeat(open.length)); current = open.join(""); }
+                    else current += match[4];
+                }
+                lines.push(current + "</span>".repeat(open.length));
+                return lines;
+            },
+            // plain lines, escaped
+            plainLines(text) { return String(text === null || text === undefined ? "" : text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").split("\n"); },
+            // text without the trailing newline a file ends with
+            trimEnd(text) { return String(text === null || text === undefined ? "" : text).replace(/\r\n?/g, "\n").replace(/\n+$/, ""); }
         },
 
         // A map that keeps the most recently used entries. The end of the list is the least recently used.

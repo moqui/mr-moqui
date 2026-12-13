@@ -75,6 +75,7 @@ fn account(id: &str) -> Account {
         display: "Ann".to_string(),
         server_name: String::new(),
         device_mode: None,
+        ..Default::default()
     }
 }
 

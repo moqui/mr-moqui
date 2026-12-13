@@ -132,6 +132,10 @@ the risks and open questions (20), and the Dev AIDE with a group server (21).
 | Tasks | `dev/Tasks` | XML, tui | My tasks from the task source, opened in the project app (§14) |
 | Settings | `dev/Settings` | XML | Roots, editor, git, task sources and apps |
 
+This menu was replaced by the HEMP process of [Dev-HEMP §4](../Dev-HEMP.md#4-the-menu-by-process): Home became the
+Overview, and Entities, Data, Screens, Services, ECA Rules and Customizations moved under Technical Design and
+Implementation.
+
 Every visual tool is a view of a file tab, and a file tab lives in either arrangement (D18). In the guided one,
 Entities, Services and Screens are tools of their own: each opens the artifact in its visual view with the file status
 strip (§4.8), Save, Text one click away, Problems inline and the Assist drawer, and nothing else, for example

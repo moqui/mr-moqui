@@ -66,6 +66,8 @@ object CallManager {
         var answeredAt = 0L
         /** The page joined its media. */
         var joined = false
+        /** The caller's photo from the phone's contacts (a phone leg's number, [PhoneBook.lookup]), or null. */
+        var photo: android.graphics.Bitmap? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -166,7 +168,18 @@ object CallManager {
             return
         }
         if (opened != null) {
-            onMain { rang(context, data, id, opened, received) }
+            // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
+            // contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), read off the main thread
+            val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
+            if (number == null) {
+                onMain { rang(context, data, id, opened, received, null) }
+                return
+            }
+            Native.open {
+                val contact = PhoneBook.lookup(context, number)
+                val photo = PhoneBook.bitmap(context, contact)
+                onMain { rang(context, data, id, opened, received, contact?.name, photo) }
+            }
             return
         }
         val pushId = data["pushId"] ?: ""
@@ -174,12 +187,21 @@ object CallManager {
             val account = if (Native.ensure(context)) Native.ringAccount(Native.dataDir(context), pushId) else null
             onMain {
                 if (account == null) Log.w(TAG, "A ring of $id that is no one account's here (push $pushId): dropped")
-                else rang(context, data, id, account, received)
+                else rang(context, data, id, account, received, null)
             }
         }
     }
 
-    private fun rang(context: Context, data: Map<String, String>, id: String, account: String, received: Long) {
+    /** A ring shown: by the contact's name ([contactName], with its [photo]) when the phone has the caller, else the push's. */
+    private fun rang(
+        context: Context,
+        data: Map<String, String>,
+        id: String,
+        account: String,
+        received: Long,
+        contactName: String?,
+        photo: android.graphics.Bitmap? = null,
+    ) {
         val now = System.currentTimeMillis()
         ended.entries.removeAll { now - it.value > CallRules.ENDED_MEMORY_MS }
         if (ended.containsKey("$account/$id")) {
@@ -192,8 +214,9 @@ object CallManager {
             return
         }
         if (calls.containsKey(id)) return
-        val caller = data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
+        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         val call = Call(id, account, caller, data["title"]?.take(200) ?: "", data["video"] == "true", expiresAt, State.RINGING)
+        call.photo = photo
         calls[id] = call
         // timers check the call is still this one: a later ring of the same id has its own
         main.postDelayed({ if (calls[id] === call) ringEnded(context, id, "timedOut") }, expiresAt - now)
@@ -402,6 +425,25 @@ object CallManager {
     @JvmStatic
     fun pageCallState(id: String, state: String) = pageCallState(id, state, "")
 
+    /** What the call's notification offers for its microphone, as the page last said (`mute`, `unmute`, `none`). */
+    private val muteNotices = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun muteNotice(id: String): String = muteNotices[id] ?: "none"
+
+    /**
+     * The page's microphone of call `id` changed (src/commands.rs call_status, AT7): its notification shows Mute or
+     * Unmute by it, made again when it changed.
+     */
+    @JvmStatic
+    fun pageCallMute(id: String, notice: String) {
+        if (notice !in listOf("mute", "unmute", "none")) return
+        if (muteNotices.put(id, notice) == notice) return
+        onMain {
+            val context = appContext ?: return@onMain
+            if (calls[id] != null) CallService.refresh(context)
+        }
+    }
+
     /**
      * [pageCallState] with the call's name (with `joined`: the room or the other people, which a car or a watch shows).
      * `video` and `voice` for a call not here yet are kept for it (they may come before its `joined`); `screen` and
@@ -608,6 +650,17 @@ object CallManager {
 
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
+
+    /**
+     * An account signed in (src/android.rs ask_for_calls): what calls need is asked now, in the app's activity, not
+     * only at its next resume, which a first sign-in does not bring (the app stays in front), so a ring before it
+     * found no notifications allowed (Mobile-Desktop-Exit-Checks MD6 check 3). Asked once, as at a resume.
+     */
+    @JvmStatic
+    fun accountSignedIn() {
+        val activity = appActivity() ?: return
+        activity.runOnUiThread { if (!activity.isFinishing && !activity.isDestroyed) activity.askForCallsOnce() }
+    }
 
     private fun closeRingScreen() {
         ringScreen?.get()?.finish()

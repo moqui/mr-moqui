@@ -148,7 +148,7 @@ fn find_monitor_for_position(
     };
 
     let monitor_size = video_mode.size();
-    let position = position.to_physical::<i32>(monitor.scale_factor());
+    let position = position.to_physical::<i32>(crate::platform::monitor_scale_factor(monitor));
 
     monitor_position.x <= position.x
       && position.x < monitor_position.x + monitor_size.width as i32
@@ -185,7 +185,7 @@ fn apply_prevent_overflow(
   margin: Size,
 ) {
   let work_area = monitor.work_area();
-  let margin = margin.to_physical::<u32>(monitor.scale_factor());
+  let margin = margin.to_physical::<u32>(crate::platform::monitor_scale_factor(monitor));
   let constraint = PhysicalSize::new(
     work_area.size.width.saturating_sub(margin.width),
     work_area.size.height.saturating_sub(margin.height),
@@ -219,7 +219,10 @@ fn prepare_window_attributes(event_loop: &dyn ActiveEventLoop, attrs: &mut AppWi
   // `clamp_surface_size` is the requested client/surface size; the window
   // winit creates will be larger by the non-client frame (title bar + borders).
   // To center the *visible* window we have to account for that frame.
-  let mut window_size = clamp_surface_size(&attrs.inner, monitor.scale_factor());
+  let mut window_size = clamp_surface_size(
+    &attrs.inner,
+    crate::platform::monitor_scale_factor(&monitor),
+  );
 
   // Left and right borders count toward the outer width (and so toward the
   // centered x position) but not toward the surface size. The title bar adds to
@@ -719,6 +722,12 @@ impl AppWindow {
     self.preferred_theme().or(app_wide_theme)
   }
 
+  /// MR Moqui patch: the scale of a logical pixel in this window, the device scale factor of
+  /// its pages (`crate::platform::window_scale_factor`).
+  pub(crate) fn scale_factor(&self) -> f64 {
+    crate::platform::window_scale_factor(self.window.as_ref())
+  }
+
   /// Size available for CEF child layout. On Linux this is the GTK content-area
   /// X11 host size, excluding GTK UI such as menus; elsewhere it is the window
   /// surface size.
@@ -775,6 +784,14 @@ impl<T: UserEvent> WinitCefApp<T> {
         tauri_theme_to_winit_theme(*self.context.app_wide_theme.lock().unwrap());
     }
     prepare_window_attributes(event_loop, &mut attrs);
+    // MR Moqui patch: logical sizes and positions in the runtime's scale (patches/README.md).
+    {
+      let inner = &mut attrs.inner;
+      inner.surface_size = inner.surface_size.map(crate::platform::winit_size);
+      inner.min_surface_size = inner.min_surface_size.map(crate::platform::winit_size);
+      inner.max_surface_size = inner.max_surface_size.map(crate::platform::winit_size);
+      inner.position = inner.position.map(crate::platform::winit_position);
+    }
 
     let window = event_loop
       .create_window(attrs.inner.clone())
@@ -1002,7 +1019,7 @@ impl<T: UserEvent> WinitCefApp<T> {
 
     match message {
       WindowMessage::Close | WindowMessage::Destroy => unreachable!("handled before borrowing"),
-      WindowMessage::ScaleFactor(tx) => _ = tx.send(Ok(window.scale_factor())),
+      WindowMessage::ScaleFactor(tx) => _ = tx.send(Ok(appwindow.scale_factor())),
       WindowMessage::InnerSize(tx) => _ = tx.send(Ok(window.surface_size())),
       WindowMessage::OuterSize(tx) => _ = tx.send(Ok(window.outer_size())),
       WindowMessage::IsFullscreen(tx) => _ = tx.send(Ok(window.fullscreen().is_some())),
@@ -1143,8 +1160,12 @@ impl<T: UserEvent> WinitCefApp<T> {
         #[cfg(target_os = "macos")]
         appwindow.apply_movability();
       }
-      WindowMessage::SetSize(size) => _ = window.request_surface_size(size),
-      WindowMessage::SetPosition(position) => window.set_outer_position(position),
+      WindowMessage::SetSize(size) => {
+        _ = window.request_surface_size(crate::platform::winit_size(size))
+      }
+      WindowMessage::SetPosition(position) => {
+        window.set_outer_position(crate::platform::winit_position(position))
+      }
       WindowMessage::SetFullscreen(value) => {
         appwindow.request_window_fullscreen(value.then_some(FullscreenTarget::CurrentMonitor))
       }
@@ -1166,8 +1187,12 @@ impl<T: UserEvent> WinitCefApp<T> {
         }
       }
       WindowMessage::SetFocus => appwindow.activate(),
-      WindowMessage::SetMinSize(min_size) => window.set_min_surface_size(min_size),
-      WindowMessage::SetMaxSize(max_size) => window.set_max_surface_size(max_size),
+      WindowMessage::SetMinSize(min_size) => {
+        window.set_min_surface_size(min_size.map(crate::platform::winit_size))
+      }
+      WindowMessage::SetMaxSize(max_size) => {
+        window.set_max_surface_size(max_size.map(crate::platform::winit_size))
+      }
       WindowMessage::SetMaximizable(value) => {
         let mut buttons = window.enabled_buttons();
         buttons.set(winit::window::WindowButtons::MAXIMIZE, value);
@@ -1252,7 +1277,9 @@ impl<T: UserEvent> WinitCefApp<T> {
         let cursor_icon = tauri_cursor_to_winit_cursor(value);
         window.set_cursor(cursor_icon.into())
       }
-      WindowMessage::SetCursorPosition(value) => _ = window.set_cursor_position(value),
+      WindowMessage::SetCursorPosition(value) => {
+        _ = window.set_cursor_position(crate::platform::winit_position(value))
+      }
       WindowMessage::SetIgnoreCursorEvents(value) => _ = window.set_cursor_hittest(!value),
 
       WindowMessage::SetTrafficLightPosition(_position) => {
@@ -1287,8 +1314,8 @@ impl<T: UserEvent> WinitCefApp<T> {
         // TODO: upstream individual width/height size constraints to winit.
         let min_size = min_size_constraint(constraints.min_width, constraints.min_height);
         let max_size = max_size_constraint(constraints.max_width, constraints.max_height);
-        window.set_min_surface_size(min_size);
-        window.set_max_surface_size(max_size);
+        window.set_min_surface_size(min_size.map(crate::platform::winit_size));
+        window.set_max_surface_size(max_size.map(crate::platform::winit_size));
       }
 
       WindowMessage::SetFocusable(_) => {
@@ -1893,7 +1920,7 @@ where
 pub(crate) fn winit_monitor_to_tauri_monitor(monitor: &winit::monitor::MonitorHandle) -> Monitor {
   Monitor {
     name: monitor.name().map(|s| s.to_string()),
-    scale_factor: monitor.scale_factor(),
+    scale_factor: crate::platform::monitor_scale_factor(monitor),
     position: monitor.position().unwrap_or_default(),
     size: monitor
       .current_video_mode()

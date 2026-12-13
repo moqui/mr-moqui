@@ -13,7 +13,7 @@
  */
 
 //! A place the server writes, named at runtime: only a name under a fixed root the conf gives, never a path of its own
-//! (plans/Sealed-Secrets.md §3.7 "No setting that an administrator can change at runtime names a path the server writes
+//! (plans/archive/Sealed-Secrets.md §3.7 "No setting that an administrator can change at runtime names a path the server writes
 //! to"). A row, a job parameter or a form field gives a name; an absolute path comes from the conf file only.
 
 use std::path::{Component, Path, PathBuf};

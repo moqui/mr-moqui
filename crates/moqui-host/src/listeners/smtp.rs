@@ -19,7 +19,7 @@
 //! DSN) applies to the next session, each session keeping the settings it started with. Its stop takes no new
 //! connection and lets its port go at once, and tells its sessions 421 after the grace, or at once with "end connections
 //! now". On but missing what it needs (no allowed addresses, a protocol that is none, `require-tls` without
-//! `starttls`) it is a Failed row naming it (§3.2); a front node never runs it (plans/Edge-Node2.md §4.7). The
+//! `starttls`) it is a Failed row naming it (§3.2); a front node never runs it (plans/archive/Edge-Node2.md §4.7). The
 //! webroot webapp's `http-host`, the hostname while `hostname` is empty, is read at each pass but is not its own
 //! setting, so a change of it alone waits for the next pass.
 //!
@@ -222,7 +222,7 @@ impl Listener for Smtp {
     fn wanted(&self, ctx: &Ctx) -> Wanted<SmtpBind, SmtpConfig> {
         let setting = |selector: &str| ctx.conf.value(selector);
         let settings = moqui_core::edge::settings(ctx.factory);
-        // a front node's port 25 is a TCP port to its pool, never this listener (plans/Edge-Node2.md §4.7)
+        // a front node's port 25 is a TCP port to its pool, never this listener (plans/archive/Edge-Node2.md §4.7)
         let configured = switch_on(&setting(ENABLED).unwrap_or_default());
         // logged when the switch turns on, not at each pass while it stays on (a retry asks every 30 s)
         let warn = !self.front_warned.swap(configured, Ordering::SeqCst) && configured;

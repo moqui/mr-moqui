@@ -79,8 +79,8 @@ impl XmlFragment {
     }
 }
 
-/// `<actions>` XML that passed `script::check_actions`, with its prepared script (plans/Profiling3.md W1). Run it
-/// with [`Actions::run`].
+/// `<actions>` XML that passed `script::check_actions`, with its prepared script (plans/archive/Profiling3.md W1). Run
+/// it with [`Actions::run`].
 #[derive(Clone, Debug)]
 pub struct Actions {
     pub xml: Arc<str>,
@@ -1356,6 +1356,16 @@ impl ScreenDef {
             return Err(Error::new(format!("{location} root is {} and not screen", node.name())));
         }
         let extended = apply_screen_extends(factory, &node, location, &mut sources)?;
+        // an app home's widgets (saved-find-pins, recent-records) are written as the sections they stand for, so every
+        // render mode draws them (home_widgets)
+        if super::home_widgets::has_home_widgets(&node) {
+            super::home_widgets::expand(&node, location)?;
+        }
+        for item in extended.forms.iter().chain(extended.sections.iter()) {
+            if super::home_widgets::has_home_widgets(item) {
+                super::home_widgets::expand(item, location)?;
+            }
+        }
         // a screen at a preview's proposed text: each expression the render units inline is evaluated from a string as
         // a region of the preview's allow-list host, and a name or size they write into the page as it is holds no
         // markup (SEC-AI-102)
@@ -2075,17 +2085,20 @@ fn descendants(root: &MNode, out: &mut Vec<MNode>) {
     });
 }
 
-/// A screen whose widgets are only the subscreens placeholders renders the same every time.
+/// A screen whose widgets are only the subscreens placeholders renders the same every time. An empty widgets
+/// element is not one: such a screen holds transitions or redirects from its actions, which must run (MKT-UI-004).
 fn is_placeholder(node: &MNode) -> bool {
     let Some(widgets) = node.first_named("widgets") else {
         return false;
     };
-    widgets.children().iter().all(|child| {
-        matches!(
-            child.name().as_str(),
-            "subscreens-panel" | "subscreens-active" | "subscreens-menu"
-        )
-    })
+    let children = widgets.children();
+    !children.is_empty()
+        && children.iter().all(|child| {
+            matches!(
+                child.name().as_str(),
+                "subscreens-panel" | "subscreens-active" | "subscreens-menu"
+            )
+        })
 }
 
 #[expect(clippy::too_many_arguments)]

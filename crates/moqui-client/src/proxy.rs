@@ -23,11 +23,13 @@
 //! The server lets a request with no `Origin` through, so the proxy is the cross-site check: a request another site
 //! started (its `Origin` or `Sec-Fetch-Site` says so) is refused before it gets the key.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use moqui_lib::error::Error;
 
 use crate::http::client_with;
+use crate::lan::{Routes, Target, Tried};
 
 /// Minutes a forwarded request may take with its body: a large download or upload is slow, not stuck.
 const TIMEOUT_MINUTES: u64 = 10;
@@ -91,6 +93,8 @@ pub struct Request {
 pub struct Upstream {
     pub status: u16,
     pub headers: Vec<(String, String)>,
+    /// Answered on a local address, the server's public name out of reach ([`crate::lan`]).
+    pub lan: bool,
     response: reqwest::blocking::Response,
 }
 
@@ -131,19 +135,38 @@ impl Upstream {
     }
 }
 
-/// Forwards requests to the servers of the accounts.
+/// Forwards requests to the servers of the accounts, by their public names or, when those cannot be reached, on a
+/// local address with the server's key pinned ([`crate::lan`]).
 pub struct Proxy {
     http: reqwest::blocking::Client,
+    routes: Arc<Routes>,
 }
 
 impl Proxy {
+    /// A proxy to the public names only.
+    ///
     /// # Errors
     ///
     /// Returns an error when the HTTP client cannot be made.
     pub fn new() -> Result<Self, Error> {
+        Self::with_routes(Arc::new(Routes::new(None)))
+    }
+
+    /// A proxy whose requests reach the servers of `routes`'s accounts on the LAN when their names cannot be reached.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the HTTP client cannot be made.
+    pub fn with_routes(routes: Arc<Routes>) -> Result<Self, Error> {
         Ok(Self {
             http: client_with(Duration::from_secs(TIMEOUT_MINUTES * 60))?,
+            routes,
         })
+    }
+
+    /// The paths to the accounts' servers.
+    pub fn routes(&self) -> &Arc<Routes> {
+        &self.routes
     }
 
     /// Forward `request` to `base`, with `key` when the account is signed in. `origin` is the app scheme's origin
@@ -211,38 +234,85 @@ impl Proxy {
         }
         let method = reqwest::Method::from_bytes(method_name.as_bytes())
             .map_err(|err| Error::new(format!("{}: {err}", request.method)))?;
-        let mut builder = self.http.request(method, &url);
-        for (name, value) in request_headers(&request.headers) {
-            builder = builder.header(name, value);
-        }
-        if let Some(site) = site {
-            builder = builder.header("Sec-Fetch-Site", site);
-        }
-        if let Some(key) = key {
-            builder = builder.header("login_key", key);
-        }
-        if !request.body.is_empty() {
-            builder = builder.body(request.body);
-        }
-        if let Some(timeout) = timeout {
-            builder = builder.timeout(timeout);
-        }
-        // the server, not the URL, which can hold a token (a share link's path, a query value): the hosts log this
-        let response = builder
-            .send()
-            .map_err(|err| Error::new(format!("{base}: {}", crate::http::transport(err))))?;
+        let headers = request_headers(&request.headers);
+        let body = request.body;
+        let mut lan = false;
+        let sent = self.routes.route(base, |target| {
+            let (client, url, host) = match target {
+                Target::Internet => (self.http.clone(), url.clone(), None),
+                Target::Lan { address, pins } => {
+                    let client = self
+                        .routes
+                        .lan_client(pins, Duration::from_secs(TIMEOUT_MINUTES * 60))
+                        .map_err(|err| Tried::Unreachable(err.to_string()))?;
+                    let url = crate::lan::lan_url(base, *address, &request.path)
+                        .map_err(|err| Tried::Unreachable(err.to_string()))?;
+                    (client, url, Some(crate::lan::host_of(base)))
+                }
+            };
+            let mut builder = client.request(method.clone(), &url);
+            // on a local address the server's own name, as the public name gives it
+            if let Some(host) = host {
+                builder = builder.header("Host", host);
+            }
+            for (name, value) in &headers {
+                builder = builder.header(name, value);
+            }
+            if let Some(site) = site {
+                builder = builder.header("Sec-Fetch-Site", site);
+            }
+            if let Some(key) = key {
+                builder = builder.header("login_key", key);
+                // the server's speech for the shell's moqui.speech (plans/archive/Machine-Learning.md §2.6, §2.10): the
+                // gateway takes the account's key as a bearer token, as OpenAI's clients send it, and nothing else
+                if origin == crate::SHELL_ORIGIN && gateway_speech(&request.path) {
+                    builder = builder.header("Authorization", format!("Bearer {key}"));
+                }
+            }
+            if !body.is_empty() {
+                builder = builder.body(body.clone());
+            }
+            if let Some(timeout) = timeout {
+                builder = builder.timeout(timeout);
+            }
+            lan = matches!(target, Target::Lan { .. });
+            builder.send().map_err(|err| {
+                let connect = err.is_connect();
+                // the server, not the URL, which can hold a token (a share link's path, a query value): the hosts log this
+                let text = format!("{base}: {}", crate::http::transport(err));
+                if connect {
+                    Tried::Unreachable(text)
+                } else {
+                    Tried::Answered(text)
+                }
+            })
+        });
+        let response = sent.map_err(|tried| match tried {
+            Tried::Unreachable(text) | Tried::Answered(text) => Error::new(text),
+        })?;
         let status = response.status().as_u16();
-        let headers: Vec<(String, String)> = response
+        let answered: Vec<(String, String)> = response
             .headers()
             .iter()
             .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
             .collect();
         Ok(Upstream {
             status,
-            headers: response_headers(&headers, base, origin),
+            headers: response_headers(&answered, base, origin),
+            lan,
             response,
         })
     }
+}
+
+/// The gateway's speech, which the shell's `moqui.speech` uses when the device has no model: the only paths its key
+/// goes to as a bearer token.
+pub const GATEWAY_SPEECH: [&str; 2] = ["/llm/v1/audio/transcriptions", "/llm/v1/audio/speech"];
+
+/// Whether `path` (with any query) is one of [`GATEWAY_SPEECH`].
+pub fn gateway_speech(path: &str) -> bool {
+    let bare = path.split_once('?').map_or(path, |(bare, _)| bare);
+    GATEWAY_SPEECH.contains(&bare)
 }
 
 /// Whether another site started the request: its `Origin` is not the app's, or its `Sec-Fetch-Site` is not

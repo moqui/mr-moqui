@@ -208,8 +208,19 @@ pub static CATALOG: &[Unit] = &[
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
-        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); the rest is read once
-        single("receiver", TELEMETRY).attrs(&[("enabled", LISTENERS), ("grpc-enabled", LISTENERS)]),
+        // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
+        // settings are read on each 1s tick; the rest is read once
+        single("receiver", TELEMETRY).attrs(&[
+            ("enabled", LISTENERS),
+            ("grpc-enabled", LISTENERS),
+            ("shed-mode", Class::Live),
+            ("shed-cpu-trip", Class::Live),
+            ("shed-cpu-release", Class::Live),
+            ("shed-queue-trip", Class::Live),
+            ("shed-queue-release", Class::Live),
+            ("shed-step-seconds", Class::Live),
+            ("shed-retry-after", Class::Live),
+        ]),
     ]),
     // only read at boot for deprecation warnings
     single("server-stats", Class::Live).children(&[keyed("artifact-stats", &["type", "sub-type"], Class::Live)]),
@@ -267,6 +278,7 @@ pub static CATALOG: &[Unit] = &[
                 single("connections", LISTENER),
                 single("requests", LISTENER),
                 single("overload", WEB_PROTECTION),
+                single("load-shedding", WEB_PROTECTION),
                 keyed("rate-limit", &["name"], WEB_PROTECTION),
                 keyed("ban", &["name"], WEB_PROTECTION),
                 keyed("client-rule", &["name"], WEB_PROTECTION),
@@ -288,19 +300,24 @@ pub static CATALOG: &[Unit] = &[
         "transaction-facade",
         Class::Restart("the transaction managers are set up at boot"),
     ),
-    single("resource-facade", Class::Live).children(&[
-        keyed(
-            "resource-reference",
-            &["scheme"],
-            Class::Restart("resource providers are installed at boot"),
-        ),
-        keyed("template-renderer", &["extension"], DERIVED),
-        keyed("script-runner", &["extension"], Class::Live),
-        // a drive's share link limits (FileServices download#PublicShare, upload#PublicShare; SEC-BOS-83)
-        single("drive-share", Class::Live),
-        // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
-        single("rich-text-images", Class::Live),
-    ]),
+    single("resource-facade", Class::Live)
+        .attrs(&[
+            ("script-recheck", Class::Restart("read once")),
+            ("script-heap-cap-mib", Class::Restart("read once")),
+        ])
+        .children(&[
+            keyed(
+                "resource-reference",
+                &["scheme"],
+                Class::Restart("resource providers are installed at boot"),
+            ),
+            keyed("template-renderer", &["extension"], DERIVED),
+            keyed("script-runner", &["extension"], Class::Live),
+            // a drive's share link limits (FileServices download#PublicShare, upload#PublicShare; SEC-BOS-83)
+            single("drive-share", Class::Live),
+            // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
+            single("rich-text-images", Class::Live),
+        ]),
     single("screen-facade", SCREENS).children(&[
         keyed("screen-text-output", &["type"], SCREENS),
         keyed("screen-output", &["type"], SCREENS),
@@ -348,12 +365,33 @@ pub static CATALOG: &[Unit] = &[
         keyed("ai-task", &["name"], LLM),
         // the MCP and A2A servers' and the gateway's switches, which their routes read on each request
         // (plans/archive/Runtime-Config.md §3.8, RC9); the rest of each is read when the agent runtime is built
+        // OAuth for it, read on each request to its routes and its consent page
         single("mcp", LLM)
-            .attrs(&[("server-enabled", ROUTES)])
+            .attrs(&[
+                ("server-enabled", ROUTES),
+                ("oauth-enabled", Class::Live),
+                ("oauth-access-minutes", Class::Live),
+                ("oauth-refresh-days", Class::Live),
+                ("oauth-code-seconds", Class::Live),
+                ("oauth-registration", Class::Live),
+                ("oauth-redirect-hosts", Class::Live),
+                // a remote chat member's turn, read as each turn starts and each call checks it
+                ("turn-minutes", Class::Live),
+                ("turn-replies", Class::Live),
+            ])
             .secrets(&[("request-state-key", Secret::Kept)]),
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
+        // read by clean#AgentData each time it runs
+        single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
+        single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
+    // the built-in engine, started with the agent runtime from these settings (plans/archive/Machine-Learning.md
+    // §2.1.4), in its helper process (ml@helper, ml@helper-idle-exit-minutes; plans/archive/ML-Helper.md §2.1)
+    single("ml", Class::Restart("the built-in engine is started at boot")),
+    // media processing (plans/archive/Media.md §2.3): read at each job, the helpers started again when what they run with
+    // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
+    single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
@@ -389,7 +427,17 @@ pub static CATALOG: &[Unit] = &[
             ("xmpp-port", LISTENERS),
             ("xmpp-tls-port", LISTENERS),
             ("xmpp-host", LISTENERS),
+            // the paired nodes' XMPP federation (plans/archive/JMP-Chat.md J4)
+            ("xmpp-s2s-port", LISTENERS),
+            ("xmpp-s2s-host", LISTENERS),
             ("smtp-tunnel-host", Class::Live),
+            // the MX host of the offer behind a front node (plans/archive/Edge-Node2.md E19), read at each offer
+            ("mx-host", Class::Live),
+            // the addresses a member's mail leaves from, which it writes on its ClusterMember row at start (E19)
+            (
+                "mail-addresses",
+                Class::Restart("a cluster member writes it on its row at start"),
+            ),
         ])
         .secrets(&[("link-key", Secret::Generated)])
         .children(&[
@@ -400,12 +448,12 @@ pub static CATALOG: &[Unit] = &[
             keyed("queue-kind", &["name"], EDGE),
             keyed("replicate", &["set"], EDGE).children(&[keyed("entity", &["name"], EDGE)]),
         ]),
-    // read at boot: which components load, the node's role, the server's time zone
+    // read at boot: which components load, the node's role, the server's locale and time zone
     single(
         "instance",
-        Class::Restart("the purpose, role and time zone are read at boot"),
+        Class::Restart("the purpose, role, locale and time zone are read at boot"),
     ),
-    // the seal's gate runs before the factory is built (plans/Sealed-Secrets.md §3.3); the method seal.json records wins
+    // the seal's gate runs before the factory is built (plans/archive/Sealed-Secrets.md §3.3); the method seal.json records wins
     single(
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
@@ -419,10 +467,17 @@ pub static CATALOG: &[Unit] = &[
     single("client-sync", Class::Live),
     // the hosts the server's pages may reach through a client app, read at each client config
     single("client-pages", Class::Live),
+    // the apps' LAN path (plans/archive/Chat-Mesh.md §4.8): its switch and DNS-SD's are read when the HTTPS listener
+    // starts; the addresses announced at each client config
+    single(
+        "client-lan",
+        Class::Restart("the LAN certificate and the DNS-SD responder start with the HTTPS listener"),
+    )
+    .attrs(&[("addresses", Class::Live)]),
     single("board", Class::Live),
     single("chat", Class::Live)
         .secrets(&[("store-key-secret", Secret::Generated)])
-        .children(&[single("stickers", Class::Live)]),
+        .children(&[single("stickers", Class::Live), single("mesh", Class::Live)]),
     single("load-runner", Class::Live),
     // Maps (plans/archive/Maps.md §4.2): read on each request, import and viewport query; the offline packages' caps and
     // how long their files are kept (package-max-bytes, package-user-max-bytes, package-concurrent-builds,
@@ -464,8 +519,14 @@ pub static CATALOG: &[Unit] = &[
         single("queue", Class::Live),
         single("recording", Class::Live),
         single("captions", Class::Live),
+        // a transcript a host keeps of a call: its notice and consent (plans/archive/Machine-Learning.md §2.9)
+        single("transcript", Class::Live),
+        // Assist in calls: the phone's notice that Assist listens (plans/archive/Machine-Learning.md §2.8)
+        single("assist", Class::Live),
         // the agent bridge of voice agents in calls (docs/interfaces/Call-Agent.md)
         single("agent", Class::Live).secrets(&[("token", Secret::Kept)]),
+        // the Assist presenter's browser workers (plans/archive/Assist-Presenter.md §2.2)
+        single("presenter", Class::Live).secrets(&[("token", Secret::Kept)]),
     ]),
     single("voicemail", Class::Live),
     // the settings of basic-comms and demo, set in their MoquiConf.xml (plans/archive/Conf-Paths.md §6.27)
@@ -479,7 +540,7 @@ pub static CATALOG: &[Unit] = &[
     single("database-backup", Class::Live),
     // the SIP engine's settings, each taken by its user agent at its start, so the listener registry starts the engine
     // again for a change of any (plans/archive/Runtime-Config.md RC8); a local node's caps on its edge node's blocks and alerts
-    // are read by the voice services at each report
+    // are read by the voice services at each report; the STUN server is read at each Jingle call's start
     single("sip-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -492,6 +553,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("stun-server", Class::Live),
         ])
         .children(&[
             single("limits", LISTENER).attrs(&[
@@ -511,8 +573,8 @@ pub static CATALOG: &[Unit] = &[
     // the XMPP server's switch, domain and client ports, which the listener registry starts, stops or starts again with
     // a new node, and its limits, timeouts, TURN switch, decoy key and upload base and size, which it applies to the
     // next session (plans/archive/Runtime-Config.md RC8); the PEP, block, push and TURN caps are read by its services at each
-    // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9), and s2s-port is not
-    // built
+    // call; websocket-enabled is the switch of /xmpp-websocket, read on each request of it (RC9); the s2s settings are
+    // what a node is started for, so a change of one starts it again (plans/archive/JMP-Chat.md §4.2)
     single("xmpp-server", LISTENER)
         .attrs(&[
             ("enabled", LISTENERS),
@@ -529,13 +591,29 @@ pub static CATALOG: &[Unit] = &[
             ("routed-rate", LISTENERS),
             ("routed-burst", LISTENERS),
             ("scram-decoy-key", LISTENERS),
+            ("s2s-enabled", LISTENERS),
+            ("s2s-port", LISTENERS),
+            ("s2s-host", LISTENERS),
+            ("dialback-secret", LISTENERS),
+            ("s2s-rate", LISTENERS),
+            ("s2s-burst", LISTENERS),
+            ("s2s-max-domains", LISTENERS),
+            ("s2s-idle-seconds", LISTENERS),
+            ("s2s-allow-internal", LISTENERS),
+            ("s2s-ca-file", LISTENERS),
+            ("s2s-require-valid-certs", LISTENERS),
+            ("s2s-hosts", LISTENERS),
+            ("s2s-through-edge", LISTENERS),
             ("pep-max-bytes", Class::Live),
             ("block-max-jids", Class::Live),
             ("push-max-registrations", Class::Live),
             ("turn-per-hour", Class::Live),
             ("websocket-enabled", ROUTES),
         ])
-        .secrets(&[("scram-decoy-key", Secret::Generated)])
+        .secrets(&[
+            ("scram-decoy-key", Secret::Generated),
+            ("dialback-secret", Secret::Generated),
+        ])
         .children(&[single("upload", Class::Live)
             .attrs(&[("url", LISTENERS), ("max-bytes", LISTENERS)])
             .secrets(&[("secret", Secret::Generated)])]),
@@ -614,7 +692,8 @@ pub static CATALOG: &[Unit] = &[
     single(
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
-    ),
+    )
+    .attrs(&[("request-log", Class::Restart("read once"))]),
     single("report", Class::Live),
     // CalcGrid: slow-ms is read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),

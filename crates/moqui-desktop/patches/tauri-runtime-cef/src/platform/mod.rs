@@ -17,8 +17,61 @@ pub mod macos;
 ))]
 pub mod linux;
 
-use tauri_runtime::dpi::PhysicalRect;
+use tauri_runtime::dpi::{PhysicalRect, Position, Size};
 use winit::monitor::MonitorHandle;
+
+/// MR Moqui patch: the scale of a logical pixel where it is not the windowing system's, which
+/// is on X11, where GDK's scale is whole and Chromium's is not (`linux::scale`).
+#[cfg(any(
+  target_os = "linux",
+  target_os = "dragonfly",
+  target_os = "freebsd",
+  target_os = "netbsd",
+  target_os = "openbsd"
+))]
+pub(crate) fn device_scale() -> Option<f64> {
+  linux::scale::device_scale()
+}
+
+/// MR Moqui patch: the scale of a logical pixel is the windowing system's.
+#[cfg(not(any(
+  target_os = "linux",
+  target_os = "dragonfly",
+  target_os = "freebsd",
+  target_os = "netbsd",
+  target_os = "openbsd"
+)))]
+pub(crate) fn device_scale() -> Option<f64> {
+  None
+}
+
+/// MR Moqui patch: the scale of a logical pixel in `window`, which is the device scale factor
+/// of the pages it shows.
+pub(crate) fn window_scale_factor(window: &dyn winit::window::Window) -> f64 {
+  device_scale().unwrap_or_else(|| window.scale_factor())
+}
+
+/// MR Moqui patch: the scale of a logical pixel on `monitor`.
+pub(crate) fn monitor_scale_factor(monitor: &MonitorHandle) -> f64 {
+  device_scale().unwrap_or_else(|| monitor.scale_factor())
+}
+
+/// MR Moqui patch: a size for winit, which converts a logical one with its own scale: a
+/// logical size is made physical with [`device_scale`] where there is one.
+pub(crate) fn winit_size(size: Size) -> Size {
+  match (size, device_scale()) {
+    (Size::Logical(size), Some(scale)) => Size::Physical(size.to_physical(scale)),
+    (size, _) => size,
+  }
+}
+
+/// MR Moqui patch: a position for winit, as [`winit_size`].
+pub(crate) fn winit_position(position: Position) -> Position {
+  match (position, device_scale()) {
+    (Position::Logical(position), Some(scale)) => Position::Physical(position.to_physical(scale)),
+    (position, _) => position,
+  }
+}
 
 pub(crate) trait MonitorExt {
   /// Get the work area of this monitor.

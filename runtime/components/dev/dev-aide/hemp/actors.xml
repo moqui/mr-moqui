@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<actors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The roles of HEMP, who act in the Story of HEMP (book/The-Story-of-HEMP.md) and its detailed stories, as
+        the book's Preface and chapters 2 to 7 describe them, and the two other stakeholders chapters 3 and 5 name in the
+        work: the organization's executives and its prospective users. One person may play several roles.</description>
+    <actor name="Expert User" nature="person">
+        <description>knows what the organization does to operate; describes its business activities, reviews the stories
+            and the designs built on them, and reviews the implementation from a user perspective for acceptance</description>
+    </actor>
+    <actor name="Business Analyst" nature="person">
+        <description>records what Expert User describes as business process stories and the other requirements, documents
+            overlaps and gaps with an existing system, and reviews designs and implementation against the requirements</description>
+    </actor>
+    <actor name="UI Designer" nature="person">
+        <description>designs screens and reports as screen outlines, functional wireframes and the screen flow, walks
+            through them with Expert User by role playing, and reviews the user interfaces built from them</description>
+    </actor>
+    <actor name="System Architect" nature="person">
+        <description>models data and defines system interfaces from the requirements and the user interface designs, and
+            reviews the implementation against the data mappings and the technical designs</description>
+    </actor>
+    <actor name="Software Developer" nature="person">
+        <description>implements the user interface and technical designs, reading the process story for context; takes an
+            issue with a design to whoever made it rather than changing it alone</description>
+    </actor>
+    <actor name="QA Technician" nature="person">
+        <description>when involved, tests the implementation against the individual designs and end to end against the
+            business process story, and tests uses of it that neither describes</description>
+    </actor>
+    <actor name="Executive" nature="person">
+        <description>an executive of the organization; writes, reviews and approves the business case with Expert User,
+            reviews the final draft of the stories, and approves the requirements where the organization asks for a formal
+            approval; distinct from Expert User, who knows the activities in detail</description>
+    </actor>
+    <actor name="Prospective User" nature="person">
+        <description>a person who will use the system, as one of the actors of the stories; helps write a user experience
+            story, reviews the final draft of the stories, and plays their own role in design reviews after Expert
+            User</description>
+    </actor>
+</actors>

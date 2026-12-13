@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Canonical usernames (plans/Sealed-Secrets.md §3.6, S7b): one form of a username for every sign-in path, so `Bob`,
+//! Canonical usernames (plans/archive/Sealed-Secrets.md §3.6, S7b): one form of a username for every sign-in path, so `Bob`,
 //! `bob ` and `ｂｏｂ` are one account and no two accounts have one form.
 //!
 //! The form is Unicode NFKC, trimmed, then case folded (Rust's lowercase mapping), and NFKC again, since a lowercase
@@ -157,6 +157,13 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
             let form = text(&stored, CANONICAL);
             return Ok((!form.is_empty()).then_some(form));
         }
+    }
+    // XMPP reads a localpart beginning with + as a phone number's (plans/archive/JMP-Chat.md D-J3): a new or changed username
+    // never begins so, and an account that has one keeps it (its own name, above), which System's readiness names
+    if canonical.starts_with('+') {
+        return Err(Error::new(format!(
+            "The username {username} begins with +, which an XMPP address reads as a phone number's: choose another"
+        )));
     }
     fill_once(facade);
     let others = others_with_form(facade, &canonical, user_id)?;

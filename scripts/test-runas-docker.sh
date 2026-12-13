@@ -19,10 +19,10 @@ if [ "${1:-}" = "--inside" ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null
     # sudo, and what the embedded Postgres links that a base image lacks (libxml2's package is named by its soname),
-    # with gcc for the libxml2.so.2 shim it builds where the system has only libxml2.so.16 (moqui-drivers' xmlshim), and
-    # the time zones it reads
+    # and the time zones it reads. No compiler: where the system has only libxml2.so.16 the binary carries the
+    # libxml2.so.2 shim (moqui-drivers' xmlshim), so this also checks that a host without gcc starts the cluster.
     xml=$(apt-cache search --names-only '^libxml2-[0-9]+$' | awk '{print $1}' | sort -V | tail -1)
-    apt-get install -y -qq --no-install-recommends sudo libgssapi-krb5-2 "${xml:-libxml2}" gcc libc6-dev tzdata >/dev/null
+    apt-get install -y -qq --no-install-recommends sudo libgssapi-krb5-2 "${xml:-libxml2}" tzdata >/dev/null
     # the image's own user of that uid (ubuntu) gives way to the server's
     existing=$(getent passwd "$HOST_UID" | cut -d: -f1 || true)
     if [ -n "$existing" ]; then userdel -r "$existing" >/dev/null 2>&1 || userdel "$existing"; fi

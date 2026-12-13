@@ -119,7 +119,8 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "passwordRules", [], password_rules),
         method!("ec.user", "locale", [], locale),
         method!("ec.user", "timeZone", [], time_zone),
-        method!("ec.user", "machineTimeZone", [], None, leaf, machine_time_zone),
+        method!("ec.user", "defaultLocale", [], None, leaf, default_locale),
+        method!("ec.user", "defaultTimeZone", [], None, leaf, default_time_zone),
         method!("ec.user", "userAccount", [], None, user_account),
         method!("ec.user", "nowTimestamp", [], None, leaf, now_timestamp),
         method!("ec.user", "visitId", [], None, leaf, visit_id),
@@ -128,6 +129,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "userId", [], None, leaf, user_id),
         method!("ec.user", "loginKeyKind", [], None, leaf, login_key_kind),
         method!("ec.user", "loginKeyId", [], None, leaf, login_key_id),
+        method!("ec.user", "agentId", [], None, leaf, agent_id),
         method!("ec.user", "loginRules", [], login_rules),
         method!("ec.user", "initialAdminLocal", [], None, leaf, initial_admin_local),
     ],
@@ -144,6 +146,7 @@ pub(super) static USER: HostClass = HostClass {
         "getVisitUserId",
         "currencyUomId",
         "setCurrencyUomId",
+        "getPeriodLabel",
         "getPeriodDescription",
         "getNowCalendar",
     ],
@@ -201,22 +204,41 @@ const USER_JS: &str = r#"(function (proto, hidden) {
             if (account) { account.set("currencyUomId", uomId == null ? null : String(uomId)); account.update(); }
         } finally { if (!already) ec.artifactExecution.enableAuthz(); }
     };
-    // Java's getPeriodDescription: "This Month (2026-11-01 to 2026-11-30)", the end date inclusive
+    // The name of a period choice, the range of getPeriodRange in words: "Last 90 Days" for 30d at -3, "This Month",
+    // "2 Quarters Ago", "Next 14 Days", "±30 Days". Each phrase is one localized text with {0} for the count. The same
+    // rules are moqui.periodLabel in the browser (WebrootVue.qvt.js); crates/moqui-entity/src/period.rs is the range.
+    proto.getPeriodLabel = function (period, poffset) {
+        const l10n = globalThis.ec.l10n;
+        const T = (text, count) => l10n.localize(text).split("{0}").join(String(count));
+        period = String(period ?? "").trim().toLowerCase() || "day";
+        const offset = Number.parseInt(String(poffset ?? "0").trim() || "0", 10) || 0;
+        const days = /^(\d+)([dr])$/.exec(period);
+        if (days) {
+            const count = Number(days[1]);
+            if (days[2] === "r") return T("±{0} Days", Math.max(Math.abs(offset), 1) * count);
+            return offset < 0 ? T("Last {0} Days", -offset * count) : T("Next {0} Days", (offset + 1) * count);
+        }
+        const units = { day: "Day", week: "Week", weeks: "Week", month: "Month", months: "Month", quarter: "Quarter", year: "Year" };
+        const unit = units[period] || "Day";
+        if (period === "weeks" || period === "months") {
+            if (offset >= -1 && offset <= 1) return T("This " + unit);
+            return offset < 0 ? T("Last {0} " + unit + "s", -offset) : T("Next {0} " + unit + "s", offset);
+        }
+        if (unit === "Day" && offset >= -1 && offset <= 1) return T(["Yesterday", "Today", "Tomorrow"][offset + 1]);
+        if (offset >= -1 && offset <= 1) return T(["Last ", "This ", "Next "][offset + 1] + unit);
+        return offset < 0 ? T("{0} " + unit + "s Ago", -offset) : T("In {0} " + unit + "s", offset);
+    };
+    // Java's getPeriodDescription: "This Month (2026-11-01 to 2026-11-30)", "Last 90 Days from 2026-10-17 (...)", the end
+    // date inclusive
     proto.getPeriodDescription = function (period, poffset, pdate) {
         const ec = globalThis.ec, l10n = ec.l10n;
-        period = String(period ?? ""); poffset = String(poffset ?? "0");
+        period = String(period ?? "").toLowerCase(); poffset = String(poffset ?? "0");
         const range = this.getPeriodRange(period, poffset, pdate ?? "");
-        const offsets = { "0": "This", "-1": "Last", "1": "Next" };
-        const periods = { day: "Day", week: "Week", weeks: "Weeks", month: "Month", months: "Months",
-            quarter: "Quarter", year: "Year" };
-        let text = (offsets[poffset] ? l10n.localize(offsets[poffset]) : poffset) + " ";
-        if (period === "7d" || period === "30d") text += period.slice(0, -1) + " " + l10n.localize("Days");
-        else if (period === "7r" || period === "30r") text += "+/-" + period.slice(0, -1) + "d";
-        else if (periods[period]) text += l10n.localize(periods[period]);
+        let text = this.getPeriodLabel(period, poffset);
         if (pdate) text += " " + l10n.localize("from##period") + " " + pdate;
-        const day = 24 * 60 * 60 * 1000;
+        // the last instant of the range: a day before its end is two calendar days back over a 23-hour day
         const from = l10n.format(this.timestampMillis(range[0]), "yyyy-MM-dd");
-        const thru = l10n.format(this.timestampMillis(range[1]) - day, "yyyy-MM-dd");
+        const thru = l10n.format(this.timestampMillis(range[1]) - 1, "yyyy-MM-dd");
         return text + " (" + from + " " + l10n.localize("to##period") + " " + thru + ")";
     };
     // Java's getNowCalendar, as a Date of the effective time
@@ -354,14 +376,16 @@ fn time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(session_time_zone_name().into())
 }
 
-/// The machine's time zone, the zone a ServiceJob cron is read in. A digest whose account has no
-/// `UserAccount.timeZone` sets the session to this so the hour is the machine's. Not the server zone.
-fn machine_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
-    Ok(crate::service::job_time_zone()
-        .iana_name()
-        .unwrap_or("UTC")
-        .to_string()
-        .into())
+/// The system's default locale, `instance@default-locale` as read at start: the locale of a person who has chosen none
+/// and whose browser names none, and of work with no person (a job, a feed).
+fn default_locale(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::l10n::server_locale().into())
+}
+
+/// The system's default time zone, `instance@default-time-zone` as read at start: the zone of a person who has chosen
+/// none, and the server's own, the zone a ServiceJob cron is read in.
+fn default_time_zone(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(crate::l10n::server_time_zone_name().into())
 }
 
 /// `setTimeZone(name)`, Java's `UserFacade.setTimeZone`: the session's time zone from now on, also saved on the
@@ -493,6 +517,18 @@ fn login_key_kind(_: &mut Call<'_>) -> Result<Ret, HostError> {
 /// device it is sent from by it (plans/archive/Location-Sharing.md §3.1).
 fn login_key_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(crate::user::login_key_id().into())
+}
+
+/// `agentId`: the agent this execution context works for ([`crate::context::AgentOrigin`]): the run whose tool called
+/// the service or rendered the screen (MCP, A2A, the drawer, a chat or job run) and its async work; null for a person's
+/// own request, and for an origin that carries only a narrowing or a mesh session. Chat leaves an agent's reads out of
+/// encrypted rooms and rooms with outside members by it (`find#AgentHiddenRooms`).
+fn agent_id(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    let agent = ExecutionContext::with_current(|ec| ec.agent_origin())
+        .flatten()
+        .map(|origin| origin.agent_id)
+        .filter(|agent_id| !agent_id.is_empty());
+    Ok(agent.into())
 }
 
 fn has_permission(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -647,7 +683,7 @@ fn account_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.user.canonicalUsername(username)`: the username's canonical form, which every sign-in finds the account by
-/// (`crate::user::canonical`, plans/Sealed-Secrets.md §3.6).
+/// (`crate::user::canonical`, plans/archive/Sealed-Secrets.md §3.6).
 fn canonical_username(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(crate::user::canonical::canonical_username(
         &call.text_or_empty(0),
@@ -728,7 +764,7 @@ fn random_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
 const SERVER_GRANT_LABEL: &str = "moqui.script.serverGrant\n";
 
 /// The keys of a server grant for `purpose`, as hex, the signing one first: HKDF of the keyring's `server-grant`
-/// versions for the purpose (plans/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
+/// versions for the purpose (plans/archive/Sealed-Secrets.md S2), else the key derived from the session cookie key; the HMAC
 /// keys `files::make_grant` and `check_grant` take.
 fn server_grant_keys(purpose: &str) -> Result<Vec<String>, Error> {
     if purpose.trim().is_empty() {
@@ -860,11 +896,13 @@ fn save_user_setting(field: &str, value: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
+/// The name of [`crate::l10n::time_zone`]: the session's zone as named, else the server's.
 fn session_time_zone_name() -> String {
     crate::user::time_zone()
         .ok()
         .flatten()
-        .filter(|name| !name.is_empty())
+        .map(|name| name.trim().to_string())
+        .filter(|name| jiff::tz::TimeZone::get(name).is_ok())
         .unwrap_or_else(crate::l10n::server_time_zone_name)
 }
 

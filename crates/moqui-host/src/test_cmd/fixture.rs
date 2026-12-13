@@ -26,7 +26,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
@@ -106,7 +106,7 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
         DbMode::Existing => (runtime.clone(), None),
         DbMode::Fresh | DbMode::Snapshot => {
             let install = crate::db::embedded::shared_install_dir(&runtime, &runtime.join("db/embedded"));
-            super::interrupt::remove_stale(&install);
+            super::interrupt::remove_stale(&scratch_parent(&runtime), &install);
             let scratch = scratch_runtime(&runtime)?;
             // from here a signal stops its Postgres and removes it; the drop of the fixture does when the run ends
             super::interrupt::track(&scratch, install, keep);
@@ -165,18 +165,23 @@ fn io(context: &str) -> impl Fn(std::io::Error) -> Error + '_ {
     move |err| Error::new(context.to_string()).with_source(err)
 }
 
-/// A scratch runtime under `/tmp` (the Postgres socket path must stay under 108 bytes; on Windows the same short path
-/// stays under `MAX_PATH`, which theseus can start): `conf` copied, and the component sets (`context::layout`; the
-/// add-on set component by component) with their `components.xml`, the instance `MoquiConf.xml`, the shared Postgres
-/// install and the downloaded Chromium linked. On Windows a directory is a junction and a file on the same volume is a
-/// hard link. A failure removes what was already linked.
+/// Keep the test databases with their runtime. Windows theseus needs a short path that fits in MAX_PATH.
+fn scratch_parent(runtime: &Path) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from("/tmp")
+    } else {
+        runtime.join("tmp")
+    }
+}
+
+/// A private scratch runtime: the conf copied, component sets and the instance conf, shared Postgres install and
+/// downloaded Chromium linked. On Windows directory links are junctions. A failure removes what was already linked.
 fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
     use moqui_core::context::layout::{self, Set};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .subsec_nanos();
-    let scratch = PathBuf::from("/tmp").join(format!("mt-{}-{nanos:x}", std::process::id()));
+    let parent = scratch_parent(runtime);
+    moqui_lib::private_fs::create_dir_all(&parent).map_err(io("could not create the scratch parent directory"))?;
+    let scratch = moqui_lib::private_fs::new_dir_in(&parent, &format!("mt-{}", std::process::id()))
+        .map_err(io("could not create the scratch runtime"))?;
     let built = (|| -> Result<(), Error> {
         std::fs::create_dir_all(layout::set_dir(&scratch, Set::Addon))
             .map_err(io("could not create the scratch runtime"))?;
@@ -194,8 +199,22 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
                 link(&dir, &layout::set_dir(&scratch, set))?;
             }
         }
-        if layout::manifest(runtime).is_file() {
-            link(&layout::manifest(runtime), &layout::manifest(&scratch))?;
+        // The sets' manifest the runtime reads: its own file, linked; else the one built into the binary, which the vfs
+        // mounts on the runtime (embedded_files::mount) and not on the scratch, so a restored snapshot's boot, which
+        // mounts nothing (a load mounts its runtime), would find no manifest and load the framework alone; written out.
+        let manifest = layout::manifest(runtime);
+        if manifest.is_file() {
+            link(&manifest, &layout::manifest(&scratch))?;
+        } else {
+            match moqui_lib::vfs::read(&manifest) {
+                Ok(text) => std::fs::write(layout::manifest(&scratch), text)
+                    .map_err(io("could not write the scratch components.xml"))?,
+                Err(err) => tracing::warn!(
+                    path = %manifest.display(),
+                    error = %err,
+                    "the runtime has no components.xml, on disk or built in: the scratch runtime loads the framework alone"
+                ),
+            }
         }
         // The real runtime's install, after any move from where an earlier build put it.
         let install = crate::db::embedded::shared_install_dir(runtime, &runtime.join("db/embedded"));
@@ -317,7 +336,7 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.
 const RUNTIME_ENV: &str = "runtime.env";
 /// The loader's `db/seal.json`, kept beside a snapshot's dump: the crypt pass the encrypted fields of the dump were
-/// written with, the cluster's password and the SecretValue data key (plans/Sealed-Secrets.md S4).
+/// written with, the cluster's password and the SecretValue data key (plans/archive/Sealed-Secrets.md S4).
 const RUNTIME_SEAL: &str = "seal.json";
 
 /// Keep the scratch runtime's `.env` and `seal.json` with the snapshot at `dir`, so a run that restores it (each worker
@@ -419,7 +438,7 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
     moqui_devkit::index::EXTRACT_VERSION.hash(&mut hasher);
     // The day of the load, local: the demo data is dated from it (a task due today, an invoice ten days overdue), so a
     // snapshot of yesterday's load reads as a day old to the specs that count on it.
-    jiff::Zoned::now().date().to_string().hash(&mut hasher);
+    jiff::ZonedDateTime::now().date().to_string().hash(&mut hasher);
     hash_tree(&framework.join("entity"), &mut hasher);
     hash_tree(&framework.join("data"), &mut hasher);
     // the default conf: the datasources and which secrets the load generates under which names (its `.env` goes with

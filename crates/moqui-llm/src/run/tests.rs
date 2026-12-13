@@ -602,7 +602,7 @@ fn an_interactive_run_pauses_at_its_budget_and_a_background_one_fails() {
         .one()
         .unwrap()
         .unwrap();
-    assert!(text_of(&question, "questionText").unwrap().contains("steps"));
+    assert!(text_of(&question, "questionText").unwrap().contains("limit of 1 turns"));
     assert!(types(&stored(&bed, &started.run_id)).contains(&"question.asked"));
     assert!(
         text_of(&run_row(&bed, &started.run_id), "leaseOwner").is_none(),
@@ -623,6 +623,94 @@ fn an_interactive_run_pauses_at_its_budget_and_a_background_one_fails() {
         text_of(&run_row(&bed, &job.run_id), "errorCode").as_deref(),
         Some("budget_exhausted")
     );
+}
+
+/// A standard model's tool calls follow the run's step cap: two calls in the first step reach a cap of two, so the drawer
+/// run asks to go on before its next step, and Continue raises the steps (and so the calls) it may take.
+#[test]
+fn a_standard_models_tool_calls_follow_the_turns_and_pause_with_continue() {
+    let bed = bed("turns");
+    let _entered = bed.ctx.enter();
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tools(vec![
+                tool("t1", "test_read", json!({"key": "one"})),
+                tool("t2", "test_read", json!({"key": "two"})),
+            ]),
+            fake::Reply::text("Both read."),
+        ],
+    );
+    let started = start_run(
+        &bed.factory,
+        &StartRequest {
+            surface: Surface::Drawer,
+            limits: RunLimits {
+                max_steps: Some(2),
+                ..RunLimits::default()
+            },
+            ..request("Read two keys")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let run = load_run(&bed.facade, &started.run_id).unwrap().unwrap();
+    assert_eq!(run.pause_kind, Some(PauseKind::Budget));
+    assert_eq!(run.step_count, 1, "paused at its tool calls, not its steps");
+    let question = bed
+        .facade
+        .find(QUESTION)
+        .unwrap()
+        .eq("questionId", Value::string(run.pause_ref.clone().unwrap()))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(text_of(&question, "questionText").unwrap().contains("limit of 2 turns"));
+
+    submit_input(&bed.factory, &started.run_id, USER, "answer", "continue", None).unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    // Continue adds the run's base turns (the conf's 100; the 2 asked for was a lowering of it)
+    assert_eq!(int_of(&run_row(&bed, &started.run_id), "maxSteps"), Some(102));
+}
+
+/// The user's Turns allowed replaces the agent's (or the conf's) step cap on the drawer, up to `limits@user-max-steps`;
+/// a job run keeps the conf's.
+#[test]
+fn the_users_turns_set_a_drawer_runs_steps_up_to_the_ceiling() {
+    let bed = bed_with("user-turns", "", r#"<limits user-max-steps="300"/>"#);
+    let _entered = bed.ctx.enter();
+    let set = |turns: &str| {
+        let mut row = bed.facade.make_value("moqui.security.UserPreference").unwrap();
+        row.set("userId", Value::string(USER));
+        row.set("preferenceKey", Value::string(crate::turns::PREFERENCE));
+        row.set("preferenceValue", Value::string(turns));
+        row.create_or_update(&bed.facade).unwrap();
+    };
+    let steps_of = |surface| {
+        fake::script(&bed.endpoint, vec![fake::Reply::text("Done.")]);
+        let started = start_run(
+            &bed.factory,
+            &StartRequest {
+                surface,
+                ..request("Hello")
+            },
+        )
+        .unwrap();
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+        int_of(&run_row(&bed, &started.run_id), "maxSteps")
+    };
+    assert_eq!(steps_of(Surface::Drawer), Some(100), "the conf's");
+    set("250");
+    assert_eq!(steps_of(Surface::Drawer), Some(250));
+    assert_eq!(steps_of(Surface::Job), Some(100), "only the user's own surfaces");
+    set("1000");
+    assert_eq!(steps_of(Surface::Drawer), Some(300), "lowered to the ceiling");
 }
 
 #[test]
@@ -1634,7 +1722,7 @@ fn step_usage(bed: &Bed, run_id: &str) -> Vec<(u64, u64, bool)> {
         .collect()
 }
 
-/// The drawer's Summarize earlier messages (plans/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
+/// The drawer's Summarize earlier messages (plans/archive/LLM-A2A-Assist2.md AS10): the conversation's request is taken by its
 /// next run, which summarizes the earlier turns on the agent's model before its first call though the window is far
 /// from its watermark, and clears it, so one request is one summary.
 #[test]
@@ -1736,7 +1824,7 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
     let mut compactions = 0;
     let start = jiff::civil::date(2026, 10, 21)
         .at(9, 0, 0, 0)
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .unwrap();
     for turn in 0..40 {
         let page = format!("Page{turn:02}");
@@ -1792,6 +1880,16 @@ fn a_forty_turn_conversation_at_32k_stays_within_budget_with_few_compactions_and
         window.budget
     );
     assert!((1..=3).contains(&compactions), "{compactions} compactions");
+    // the prefix keeps room to grow (AS32): the first prompt, the prefix and one short message, is at most a fifth of
+    // the window's budget, with the compact Constitution a 32k model gets
+    let first = steps[0].0;
+    let prefix = fake::requests(&bed.endpoint)[0].to_string();
+    assert!(prefix.contains("run_tool rule"), "a 32k model gets the compact Constitution");
+    assert!(
+        first * 5 <= window.budget,
+        "the first prompt is {first} tokens, over a fifth of the budget of {}",
+        window.budget
+    );
     // the cache-hit ratio of each stretch between compactions, the first call of a stretch (a cold cache) left out
     let mut segments: Vec<(u64, u64)> = vec![(0, 0)];
     for (index, (input, cached, compacted)) in steps.iter().enumerate() {
@@ -2545,4 +2643,63 @@ fn a_steps_internal_error_text_is_not_stored_or_sent() {
         let payload = text_of(event, "payloadJson").unwrap_or_default();
         assert!(!payload.contains("NO_SUCH_USER_7QX"), "{payload}");
     }
+}
+
+#[test]
+fn a_conversation_started_on_a_mapped_screen_carries_its_domain_and_one_elsewhere_its_agents_only() {
+    let bed = bed("screen-domain");
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.agent.AgentScreenDomain",
+        &[("screenPath", "/apps/marble/Order"), ("domain", "sales")],
+    );
+    bed.facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .update_all([("constitutionDomains".to_string(), Value::string("dev"))])
+        .unwrap();
+    let domains_of = |path: Option<&str>| {
+        fake::script(&bed.endpoint, vec![fake::Reply::text("Hi.")]);
+        let mut asked = request("Hello");
+        asked.screen_state = path.map(|path| serde_json::from_value(json!({"path": path})).unwrap());
+        let started = start_run(&bed.factory, &asked).unwrap();
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+        bed.facade
+            .find(CONVERSATION)
+            .unwrap()
+            .eq("conversationId", Value::string(&started.conversation_id))
+            .one()
+            .unwrap()
+            .and_then(|row| text_of(&row, "constitutionDomains"))
+    };
+    assert_eq!(domains_of(Some("/qapps/marble/Order/OrderDetail?orderId=1")).as_deref(), Some("dev,sales"));
+    assert_eq!(domains_of(Some("/apps/marble/OrderX")).as_deref(), Some("dev"), "a prefix is a whole path segment");
+    assert_eq!(domains_of(None).as_deref(), Some("dev"));
+}
+
+#[test]
+fn a_small_model_reads_a_rule_of_its_runs_constitution_with_the_rule_tool() {
+    let bed = bed("rule-tool");
+    let _entered = bed.ctx.enter();
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tools(vec![tool("r1", "run_tool", json!({"name": "rule", "parameters": {"id": "C01"}}))]),
+            fake::Reply::text("Read it."),
+        ],
+    );
+    let started = start_run(&bed.factory, &request("What does the first rule say?")).unwrap();
+    assert_eq!(wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Completed);
+    let sent = fake::requests(&bed.endpoint);
+    assert!(sent[0].to_string().contains("run_tool rule"), "the compact section");
+    let result = sent[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default().to_string())
+        .unwrap_or_default();
+    assert!(result.starts_with("C01 — "), "{result}");
 }
