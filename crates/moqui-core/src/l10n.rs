@@ -781,6 +781,143 @@ pub fn round_currency_with(
     Ok(Value::Decimal(number.round_dp_with_strategy(digits, strategy)))
 }
 
+/// A unit of [`add_period`]: exact units are fixed lengths of time, calendar units are counted on the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeriodUnit {
+    Millisecond,
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+impl PeriodUnit {
+    /// The unit a `TF_*` time unit id (`TF_day`, `TF_mon`) or a period word (`day`, `month`) names, as
+    /// `getPeriodRange` and the time UOMs name them.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name.trim() {
+            "TF_ms" | "ms" | "millisecond" => Self::Millisecond,
+            "TF_s" | "second" => Self::Second,
+            "TF_min" | "minute" => Self::Minute,
+            "TF_hr" | "hour" => Self::Hour,
+            "TF_day" | "day" => Self::Day,
+            "TF_wk" | "week" => Self::Week,
+            "TF_mon" | "month" => Self::Month,
+            "TF_yr" | "year" => Self::Year,
+            _ => return None,
+        })
+    }
+
+    /// The length of an exact unit in milliseconds; none for a calendar unit.
+    fn exact_millis(self) -> Option<f64> {
+        match self {
+            Self::Millisecond => Some(1.0),
+            Self::Second => Some(1_000.0),
+            Self::Minute => Some(60_000.0),
+            Self::Hour => Some(3_600_000.0),
+            Self::Day | Self::Week | Self::Month | Self::Year => None,
+        }
+    }
+
+    /// The span of `whole` calendar units.
+    fn calendar_span(self, whole: i64) -> Result<jiff::Span, jiff::Error> {
+        match self {
+            Self::Day => jiff::Span::new().try_days(whole),
+            Self::Week => jiff::Span::new().try_weeks(whole),
+            Self::Month => jiff::Span::new().try_months(whole),
+            Self::Year => jiff::Span::new().try_years(whole),
+            Self::Millisecond | Self::Second | Self::Minute | Self::Hour => Ok(jiff::Span::new()),
+        }
+    }
+}
+
+/// `value` moved by `amount` of `unit` (`ec.l10n.addPeriod`). An exact unit (milliseconds to hours) adds its fixed
+/// length. A calendar unit counts on the calendar in `zone` (the session's, [`time_zone`], when none): days and weeks
+/// keep the wall time across a DST change, months and years keep the day of the month, the last day of a shorter month
+/// when it has none (January 31 and a month is February 28), and a time a DST change skips or repeats resolves as jiff's
+/// zoned arithmetic does. A fraction of a day or a week is added as exact time after its whole days; a month or a year
+/// is moved by whole ones only. A date (a `Date`, or `yyyy-MM-dd` text, given back as text) moves by whole days, weeks,
+/// months or years with no zone; another value is a timestamp (epoch millis or timestamp text, read in the session's
+/// zone). Null stays null.
+pub fn add_period(value: &Value, amount: f64, unit: PeriodUnit, zone: Option<&TimeZone>) -> Result<Value, Error> {
+    if !amount.is_finite() {
+        return Err(Error::new(format!("{amount} is not an amount of time")));
+    }
+    let as_date = |date: jiff::civil::Date| -> Result<jiff::civil::Date, Error> {
+        if unit.exact_millis().is_some() || amount.fract() != 0.0 {
+            return Err(Error::new("A date moves by whole days, weeks, months or years"));
+        }
+        #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
+        let span = unit.calendar_span(amount as i64).map_err(|err| Error::new(err.to_string()))?;
+        date.checked_add(span).map_err(|err| Error::new(err.to_string()))
+    };
+    match value {
+        Value::Null => Ok(Value::Null),
+        Value::Date(date) => as_date(*date).map(Value::Date),
+        Value::String(text) if text.trim().len() == 10 && text.trim().as_bytes()[4] == b'-' => {
+            let date: jiff::civil::Date =
+                text.trim().parse().map_err(|_| Error::new(format!("{text} is not a date (yyyy-MM-dd)")))?;
+            as_date(date).map(|date| Value::String(date.to_string()))
+        }
+        Value::Timestamp(stamp) => add_to_timestamp(*stamp, amount, unit, zone).map(Value::Timestamp),
+        other => {
+            let converted = match other {
+                Value::I64(_) | Value::I32(_) | Value::F64(_) => moqui_lib::object::basic_convert(other, "Timestamp").value,
+                Value::String(text) => match text.trim().parse::<i64>() {
+                    Ok(millis) => moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value,
+                    Err(_) => basic_convert(other, "Timestamp").value,
+                },
+                _ => Value::Null,
+            };
+            match converted {
+                Value::Timestamp(stamp) => add_to_timestamp(stamp, amount, unit, zone).map(Value::Timestamp),
+                _ => Err(Error::new(format!("{} is not a date or a time", to_plain_string(other)))),
+            }
+        }
+    }
+}
+
+/// A timestamp moved by `amount` of `unit` ([`add_period`]).
+fn add_to_timestamp(
+    stamp: jiff::Timestamp,
+    amount: f64,
+    unit: PeriodUnit,
+    zone: Option<&TimeZone>,
+) -> Result<jiff::Timestamp, Error> {
+    let exact = |millis: f64| -> Result<jiff::SignedDuration, Error> {
+        #[allow(clippy::cast_possible_truncation)] // rounded, and far within i64 for any real period
+        Ok(jiff::SignedDuration::from_millis(millis.round() as i64))
+    };
+    if let Some(length) = unit.exact_millis() {
+        return stamp
+            .checked_add(exact(amount * length)?)
+            .map_err(|err| Error::new(err.to_string()));
+    }
+    let whole = amount.trunc();
+    let fraction = amount - whole;
+    if fraction != 0.0 && matches!(unit, PeriodUnit::Month | PeriodUnit::Year) {
+        return Err(Error::new("A month or a year moves by whole ones"));
+    }
+    #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
+    let span = unit.calendar_span(whole as i64).map_err(|err| Error::new(err.to_string()))?;
+    let zone = zone.cloned().unwrap_or_else(time_zone);
+    let moved = stamp
+        .to_zoned_datetime(zone)
+        .checked_add(span)
+        .map_err(|err| Error::new(err.to_string()))?
+        .timestamp();
+    if fraction == 0.0 {
+        return Ok(moved);
+    }
+    let length = if unit == PeriodUnit::Week { 604_800_000.0 } else { 86_400_000.0 };
+    moved
+        .checked_add(exact(fraction * length)?)
+        .map_err(|err| Error::new(err.to_string()))
+}
+
 #[cfg(test)]
 #[path = "l10n_tests.rs"]
 mod tests;

@@ -203,6 +203,21 @@ fn resource_l10n_context_and_user_helpers() {
     );
     holds(r#"ec.l10n.formatCurrency(2, "USD", 3) === "$2.000""#);
     holds(r#"ec.l10n.parseTimestamp("2024-03-05 14:07") !== null && ec.l10n.parseTimestamp("not a date") === null"#);
+    // addPeriod: a day keeps the wall time across the spring change (23 hours), hours are exact, a month takes the last
+    // day of a shorter month, and a date moves as day text
+    holds(
+        r#"(() => {
+            const at = (text) => ec.l10n.parseTimestamp(text, "yyyy-MM-dd HH:mm", null, "America/Chicago")
+            const ms = (value) => ec.user.timestampMillis(value)
+            const day = ec.l10n.addPeriod(at("2026-03-07 09:00"), 1, "TF_day", "America/Chicago")
+            return ms(day) - ms(at("2026-03-07 09:00")) === 23 * 3600000
+                && ec.l10n.format(day, "yyyy-MM-dd HH:mm", null, "America/Chicago") === "2026-03-08 09:00"
+                && ms(ec.l10n.addPeriod(at("2026-03-08 01:30"), 2, "TF_hr", "America/Chicago")) - ms(at("2026-03-08 01:30")) === 7200000
+                && ec.l10n.format(ec.l10n.addPeriod(at("2026-01-31 10:00"), 1, "month", "America/Chicago"), "yyyy-MM-dd", null, "America/Chicago") === "2026-02-28"
+                && ec.l10n.addPeriod("2026-12-13", 12, "TF_day") === "2026-12-25"
+                && ec.l10n.addPeriod(null, 1, "TF_day") === null
+        })()"#,
+    );
     holds(r#"ec.user.locale === "en_US" && ec.user.getLocale() === "en_US" && ec.user.nowTimestamp.length > 8"#);
     // the system's defaults are the conf's instance attributes, answered with nobody signed in and no request
     holds(

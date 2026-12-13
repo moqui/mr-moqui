@@ -835,6 +835,9 @@ interface MoquiL10nFacade {
     formatCurrencyNoSymbol(amount: unknown, uomId?: string | null, fractionDigits?: number | null): string;
     /** Text that names no offset is read in `timeZone`, else the user's. The locale is not used. */
     parseTimestamp(text: string, format?: string | null, locale?: string | null, timeZone?: string | null): Timestamp | null;
+    /** `value` moved by `amount` of a time unit (`TF_day`, `TF_mon`, `day`, `month`, ...): exact below a day, on the calendar in
+     * `timeZone` (else the user's) from a day up. A `yyyy-MM-dd` date comes back as date text; null gives null. */
+    addPeriod(value: Timestamp | string | number | null, amount: number, uomId: string, timeZone?: string | null): Timestamp | string | null;
     parseDateTime(text: string, format?: string | null): Timestamp | null;
     parseDate(text: string, format?: string | null): unknown;
     parseTime(text: string, format?: string | null): unknown;
