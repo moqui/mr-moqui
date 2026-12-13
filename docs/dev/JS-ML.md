@@ -447,6 +447,10 @@ Still, free what you are done with:
   and `native_ms` are the `ec.ml` calls the runtime made and the milliseconds spent in them, for measuring a script's
   overhead: they count only while a measurement has turned the count on (`moqui_ml::js::count_calls`, never on in a
   server), and stay 0 until it is. `scope` and `require` are counted but not timed, since they run script code.
+- **`ec.ml.synchronize(value?)`** waits until the devices of the tensors in `value` (the session's device without
+  any) have run the work queued on them. A GPU's operations return before they run, so a time taken after a model's
+  call can end before its work does; the framework's chat scripts call it at a prompt's end, so that `prefill_ms` is the
+  prompt's whole time. Nothing on the CPU.
 
 ## Errors
 

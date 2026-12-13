@@ -156,6 +156,28 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         *ml.scopes.borrow_mut() = out;
         Ok(value)
     })?;
+    // `synchronize(value?)`: waits until the devices of the tensors in `value` (the session's device without any) have
+    // run the work queued on them, so that a time taken after it includes that work (a GPU's ops return before they
+    // run); nothing on the CPU.
+    func(context, ml, target, "synchronize", 1, |s, ml| {
+        let value = s.arg(0);
+        let mut devices: Vec<crate::tensor::Device> = Vec::new();
+        walk(s, &value, &mut |s, o| {
+            if let Some(held) = s.host_data::<TensorBox>(o)? {
+                // each tensor's device: a second wait on one device finds nothing queued
+                devices.push(held.tensor("synchronize")?.device());
+            }
+            Ok(())
+        })?;
+        if devices.is_empty() {
+            devices.push(ml.env.device.clone());
+        }
+        for d in devices {
+            d.synchronize()
+                .map_err(|e| Fail::Ml(crate::Error::op("synchronize", &[], e)))?;
+        }
+        Ok(Value::Undefined)
+    })?;
     func(context, ml, target, "memory", 0, |s, ml| {
         let entries = [
             (
