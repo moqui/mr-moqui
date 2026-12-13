@@ -168,7 +168,7 @@ pub fn scratch_name(now: i64, title: &str, salt: &str) -> String {
     }
     format!(
         "{}-{}-{hash:08x}",
-        moqui_core::service::durable::utc_day(now),
+        crate::durable::utc_day(now),
         words.trim_matches('-')
     )
 }

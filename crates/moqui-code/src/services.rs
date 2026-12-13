@@ -547,7 +547,7 @@ fn bind_durable_run_service(parameters: &Parameters, facade: &EntityFacade) -> O
     let scope = text(parameters, "scope").unwrap_or_else(|| "cell".into());
     let now = now_millis();
     let request_key = text(parameters, "requestKey")
-        .unwrap_or_else(|| format!("{}:{run_id}", moqui_core::service::durable::utc_day(now)));
+        .unwrap_or_else(|| format!("{}:{run_id}", crate::durable::utc_day(now)));
     let params = json_param(parameters, "params");
     match run::durable_bridge::bind_durable_run(
         facade,

@@ -7,7 +7,8 @@ desktop, mobile and server clients. A port of T3 Code's features ([NOTICE](NOTIC
 
 What is here:
 
-- `entity/`: the Agent Code entities (`moqui.agent.code`) and their fields on the `moqui.agent` ones.
+- `entity/`: Agent Code entities, the durable job journal, and extensions to agent and job records.
+- [Durable job models](../../../../crates/moqui-code/formal/README.md) cover lease expiry, replay, and retries.
 - `data/`: the enums, the permissions and groups (`AgentCodeUse`, `AgentCodeHost`, `AgentCodeAdmin`; the last two
   are sealed), the `AGENT_CODE_APP` artifact group and the effect and cleanup jobs.
 - `service/org/moqui/code/`: the service definitions. The code is the Rust crate

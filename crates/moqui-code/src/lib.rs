@@ -39,6 +39,13 @@ pub mod delegate;
 pub mod device;
 pub mod device_host;
 pub mod driver;
+pub mod durable;
+pub mod durable_archive;
+pub mod durable_entity;
+#[cfg(test)]
+mod durable_sim;
+#[cfg(test)]
+mod durable_tests;
 pub mod effect;
 pub mod egress;
 pub mod environment;

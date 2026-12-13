@@ -1559,4 +1559,47 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mirrorUrl" type="text-medium"/>
         <field name="updatedDate" type="date-time"/>
     </entity>
+
+    <entity entity-name="ServiceJobRunSignal" package="moqui.service.job" use="transactional" cache="never">
+        <description>A signal to a durable run (plans/agent-code 28 §4, IP-2.5). The key is unique per run; a retry
+            with another payload is refused. A signal is consumed when a journal step resolves with its key.</description>
+        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="signalKey" type="text-medium" is-pk="true"/>
+        <field name="signalName" type="text-medium"/>
+        <field name="seq" type="number-integer"/>
+        <field name="payloadJson" type="text-very-long"/>
+        <field name="payloadHash" type="text-short"/>
+        <field name="receivedMs" type="number-integer"/>
+        <relationship type="one" related="moqui.service.job.ServiceJobRun"/>
+    </entity>
+    <entity entity-name="ServiceJobRunStep" package="moqui.service.job" use="transactional" cache="never">
+        <description>One journal row of a durable run (plans/agent-code 28 §4). Replay compares seq, stepId and
+            argsHash. A database step is stored only with its committed result.</description>
+        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="stepId" type="text-medium" is-pk="true"/>
+        <field name="seq" type="number-integer"/>
+        <field name="kind" type="text-short"><description>db, external, timer, value</description></field>
+        <field name="argsHash" type="text-short"/>
+        <field name="opKey" type="text-medium"><description>Stable across attempts and takeover</description></field>
+        <field name="stepStatus" type="text-short"><description>pending, prepared, dispatching, resolved</description></field>
+        <field name="deadlineMs" type="number-integer"/>
+        <field name="resultJson" type="text-very-long"/>
+        <relationship type="one" related="moqui.service.job.ServiceJobRun"/>
+        <index name="SVC_JOBRUN_STEP_SEQ" unique="true"><index-field name="jobRunId"/><index-field name="seq"/></index>
+    </entity>
+    <entity entity-name="ServiceJobRunReceipt" package="moqui.service.job" use="transactional" cache="never">
+        <description>A durable start receipt (plans/agent-code 28 §3.1): the same scoped request key and input give
+            the same run; another input is refused.</description>
+        <field name="durableScope" type="text-medium" is-pk="true"/>
+        <field name="requestKey" type="text-medium" is-pk="true"/>
+        <field name="jobRunId" type="id"/>
+        <field name="inputHash" type="text-short"/>
+        <field name="epoch" type="text-short"/>
+    </entity>
+    <entity entity-name="ServiceJobRunEpoch" package="moqui.service.job" use="transactional" cache="never">
+        <description>The open start epoch (a UTC day) of a scope. It never moves back. A start locks this row, so the
+            starts of one scope run one at a time.</description>
+        <field name="durableScope" type="text-medium" is-pk="true"/>
+        <field name="epochFloor" type="text-short"/>
+    </entity>
 </entities>

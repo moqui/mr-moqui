@@ -18,9 +18,9 @@
 //! `AgentRun.durableJobRunId` so [`super::lease::claim`] permanently refuses to claim the run under the legacy
 //! non-durable lease path (zero dual execution).
 
+use crate::durable::{canonical_hash, utc_day, NewRun, Receipt, Refusal, Reuse, StartRequest, Store};
+use crate::durable_entity::EntityStore;
 use moqui_core::entity::EntityFacade;
-use moqui_core::service::durable::{canonical_hash, utc_day, NewRun, Receipt, Refusal, Reuse, StartRequest, Store};
-use moqui_core::service::durable_entity::EntityStore;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::Value as Json;
@@ -119,8 +119,8 @@ pub fn durable_job_run_id(facade: &EntityFacade, run_id: &str) -> Result<Option<
     Ok(text_of(&row, "durableJobRunId"))
 }
 
-/// Claim and drive one due durable run through `moqui_core::service::durable::Engine`, returning the settled
-/// `jobRunId` when work ran. Proves `DE1` replay safety across worker restarts.
+/// Claim one due run, record its dispatch once, and return its
+/// `jobRunId` after settlement. Return `None` when no run is due.
 pub fn drive_one_durable_turn(
     facade: &EntityFacade,
     origin_cell: &str,
@@ -129,8 +129,8 @@ pub fn drive_one_durable_turn(
     coordinator_digest: &str,
     now_ms: i64,
 ) -> Result<Option<String>, Error> {
+    use crate::durable::{Fence, Settle, StepKind, StepRecord, StepState, LEASE_MS};
     use std::collections::HashSet;
-    use moqui_core::service::durable::{Fence, Settle, StepKind, StepRecord, StepState, LEASE_MS};
 
     let mut store = EntityStore::new(facade.clone(), origin_cell);
     store.set_clock(now_ms);
@@ -161,7 +161,7 @@ pub fn drive_one_durable_turn(
             state: StepState::Resolved(serde_json::json!({ "dispatchedBy": member_id })),
         };
         store
-            .put_step(&fence, step, moqui_core::service::durable::Writes::default())
+            .put_step(&fence, step, crate::durable::Writes::default())
             .map_err(|e| Error::new(format!("durable put_step: {e:?}")))?;
     }
     store
@@ -180,9 +180,9 @@ pub fn drive_one_durable_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::durable::utc_day;
     use crate::run::{lease, WORKING};
     use crate::shell::CONVERSATION;
-    use moqui_core::service::durable::utc_day;
     use serde_json::json;
 
     #[test]

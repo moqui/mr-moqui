@@ -1,14 +1,14 @@
-# crates/moqui-core/formal
+# crates/moqui-code/formal
 
 TLA+ models of durable services. TLC checks them. Change a model and the code it describes in one commit.
 
 | Model | Code | What TLC checks |
 |---|---|---|
-| `Lease.tla` | `src/service/job_lease.rs` | A worker commits only under the current lock generation, with lost renewals, crashes and up to one tick of clock lag. Commit generations never go back. |
-| `DurableStep.tla` | the durable step journal | A step result commits once. Replay returns the stored result. An external effect applies at most once. A lost outcome is sent again only to a deduplicating destination; otherwise the step parks in `Stuck`. |
+| `Lease.tla` | `../moqui-core/src/service/job_lease.rs` | A worker commits only under the current lock generation, with lost renewals, crashes and up to one tick of clock lag. Commit generations never go back. |
+| `DurableStep.tla` | `src/durable.rs` | A step result commits once. Replay returns the stored result. An external effect applies at most once. A lost outcome is sent again only to a deduplicating destination; otherwise the step parks in `Stuck`. |
 
 ```sh
-crates/moqui-core/formal/check.sh
+crates/moqui-code/formal/check.sh
 ```
 
 The script gets the pinned `tla2tools.jar` (1.7.4, checked by sha256) into `~/.cache/moqui-formal`. It needs Java 11 or later. TLC runs in a user scope capped at 1 GiB, with a 512 MiB heap and two workers.

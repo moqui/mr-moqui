@@ -568,7 +568,9 @@ const COUNTER: &str = "moqui.test.TestEntity";
 impl SimStore for super::durable_entity::EntityStore {
     fn fresh(clock: i64, faults: SharedFaults) -> Self {
         use moqui_lib::object::Value as EValue;
-        let facade = crate::testing::open_groups("logging");
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/components/base/agent-code/entity");
+        let facade = moqui_core::testing::open_groups_with_components("logging", &[dir]);
         let mut store = Self::new(facade, "cell-a")
             .with_writes(Box::new(|facade, key, delta| {
                 let old = facade

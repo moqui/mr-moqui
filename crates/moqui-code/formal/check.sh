@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-check the durable service models with TLC (README.md in this directory).
 #
-#   crates/moqui-core/formal/check.sh
+#   crates/moqui-code/formal/check.sh
 #
 # Each line of the table is a model, its configuration and the outcome it must have: pass, or a named invariant that
 # must be violated (a witness that TLC reached that case, or proof that a removed check matters).

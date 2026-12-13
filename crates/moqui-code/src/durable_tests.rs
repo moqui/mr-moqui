@@ -618,7 +618,7 @@ fn de_signal_a_signal_during_work_is_not_lost_and_a_wait_times_out() {
 fn de_limits_refuse_excess_signals_without_writes() {
     let mut w = signal_world();
     let id = begin(&mut w);
-    let big = json!("x".repeat(crate::service::durable::MAX_PAYLOAD + 1));
+    let big = json!("x".repeat(crate::durable::MAX_PAYLOAD + 1));
     assert_eq!(signal(&mut w.store, &w.reg, &id, "approve", "big", &big), Err(SignalRefusal::TooLarge));
     for n in 0..MAX_SIGNALS {
         signal(&mut w.store, &w.reg, &id, "approve", &format!("k{n}"), &json!(n)).unwrap();
@@ -902,8 +902,8 @@ fn de_replay_ci_matches_open_and_closed_journals_without_writes() {
 /// legal holds, and keep the run row so the start rules still hold.
 #[test]
 fn de2_archive_verifies_before_prune_and_keeps_scope_and_holds() {
-    use crate::service::durable::canonical_hash;
-    use crate::service::durable_archive::{archive, prune, read, verify, ArchiveRefusal};
+    use crate::durable::canonical_hash;
+    use crate::durable_archive::{archive, prune, read, verify, ArchiveRefusal};
     let mut w = signal_world();
     let id = begin(&mut w);
     let _ = work_once(&mut w.store, &w.reg, &mut w.dest, "m0", LEASE_MS);

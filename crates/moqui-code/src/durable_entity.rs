@@ -39,8 +39,8 @@ use super::durable::{
     SignalRefusal, Status, StepKind, StepRecord, StepState, Store, StoreError, Writes, DEFAULT_RETRY_BASE_MS,
     MAX_ATTEMPTS, MAX_CHILDREN, MAX_SIGNALS,
 };
-use crate::entity::{EntityFacade, EntityValue};
-use crate::transaction::TransactionAttribute;
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::transaction::TransactionAttribute;
 
 pub const RUN: &str = "moqui.service.job.ServiceJobRun";
 pub const STEP: &str = "moqui.service.job.ServiceJobRunStep";
@@ -453,7 +453,7 @@ impl EntityStore {
             "retryBaseMs",
             EValue::I64(req.retry_base_ms.unwrap_or(DEFAULT_RETRY_BASE_MS)),
         );
-        row.set("startTime", crate::user::stamp_value(now));
+        row.set("startTime", moqui_core::user::stamp_value(now));
         let run = Run {
             job_run_id: id.clone(),
             service: req.service.clone(),
@@ -553,7 +553,7 @@ impl EntityStore {
             run.reason = Some("killed".into());
             run.member = None;
             run.lease_expires = 0;
-            row.set("endTime", crate::user::stamp_value(now));
+            row.set("endTime", moqui_core::user::stamp_value(now));
         } else {
             run.cancel_requested = true;
             run.wakes += 1;
@@ -604,7 +604,7 @@ impl EntityStore {
             run.reason = Some(format!("retry exhausted after {} attempts", run.attempt));
             run.member = None;
             set_run(&mut row, &run);
-            row.set("endTime", crate::user::stamp_value(now));
+            row.set("endTime", moqui_core::user::stamp_value(now));
             row.update(&self.facade)?;
             return Ok(Some(None));
         }
@@ -760,7 +760,7 @@ impl Store for EntityStore {
             run.lease_expires = 0;
             set_run(&mut row, &run);
             if run.status.terminal() {
-                row.set("endTime", crate::user::stamp_value(now));
+                row.set("endTime", moqui_core::user::stamp_value(now));
             }
             row.update(&self.facade)?;
             if let (None, true, Some(parent)) = (successor, run.status.terminal(), run.parent.as_deref()) {

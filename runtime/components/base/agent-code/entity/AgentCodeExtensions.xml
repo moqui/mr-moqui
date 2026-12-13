@@ -201,4 +201,36 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="activityRef" type="text-medium"/>
         <field name="agentPrefs" type="text-medium"><description>JSON: liveUpdatesEnabled, notificationsEnabled, notifyOn* flags, pushToStartToken</description></field>
     </extend-entity>
+
+    <extend-entity entity-name="ServiceJobRun" package="moqui.service.job">
+        <!-- Durable runs (plans/agent-code 28 §2, IP-1.4). Empty on a legacy run. A durable run holds its own lock in
+            these fields: the claim locks the row and checks the generation, the member and the lease. -->
+        <field name="durableStatusId" type="id"><description>ServiceJobDurableRun: SjdrQueued, SjdrRunning,
+            SjdrWaiting, SjdrStuck, SjdrDone, SjdrFailed, SjdrCanceled. Empty on a legacy run.</description></field>
+        <field name="durableDigest" type="text-short"><description>The coordinator digest pinned at start</description></field>
+        <field name="durableScope" type="text-medium"/>
+        <field name="businessKey" type="text-medium"/>
+        <field name="requestKey" type="text-medium"/>
+        <field name="inputHash" type="text-short"/>
+        <field name="originId" type="text-short"><description>The immutable origin cell, part of every step key</description></field>
+        <field name="generation" type="number-integer"/>
+        <field name="attemptCount" type="number-integer"/>
+        <field name="claimCount" type="number-integer"/>
+        <field name="nextDueMs" type="number-integer"/>
+        <field name="leaseExpireMs" type="number-integer"/>
+        <field name="memberId" type="text-short"/>
+        <field name="deadlineMs" type="number-integer"/>
+        <field name="retryBaseMs" type="number-integer"/>
+        <field name="delaysJson" type="text-long"/>
+        <field name="durableReason" type="text-long"/>
+        <!-- DE1 (IP-2.5) -->
+        <field name="parentJobRunId" type="id"><description>The parent run of a durable child</description></field>
+        <field name="continuedFromId" type="id"><description>The run this one continues as new</description></field>
+        <field name="wakeCount" type="number-integer"><description>Signals and child ends so far. A park that saw
+            fewer wakes is queued again at once.</description></field>
+        <field name="cancelRequested" type="text-indicator"/>
+        <index name="SVC_JOBRUN_DUE" unique="false"><index-field name="durableStatusId"/><index-field name="nextDueMs"/></index>
+        <index name="SVC_JOBRUN_BKEY" unique="false"><index-field name="durableScope"/><index-field name="businessKey"/></index>
+        <index name="SVC_JOBRUN_PARENT" unique="false"><index-field name="parentJobRunId"/></index>
+    </extend-entity>
 </entities>
