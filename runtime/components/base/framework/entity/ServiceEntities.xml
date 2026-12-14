@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="jobRunId" type="id"><description>If not null this is the currently running job instance.</description></field>
         <field name="lastRunTime" type="date-time"/>
-        <field name="instanceId" type="text-short"><description>The server instance (cluster member) holding the lock.
+        <field name="leaseOwner" type="text-medium"><description>The server instance (cluster member) holding the lock.
             A lock whose instance is not a live cluster member, or is this instance but not running the job here, is
             taken over before expireLockTime.</description></field>
         <field name="leaseExpireDate" type="date-time"><description>While a run holds the lock, when its lease lapses

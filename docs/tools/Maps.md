@@ -1038,14 +1038,14 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
 - **A group's snapshot** (`LocationShareAudienceMember`) is the group's members when the owner adds the group, each with
   the membership row that makes them one, less every one the chat directory refuses the owner at that act (its hooks,
   the external-caller rule, the people who blocked the owner; a block made later applies at the next re-add, as for a
-  direct user). Only `create#Share`, and `update#Share` when the owner adds the group again, write it. A person taken
+  direct user). Only `create#Share`, and `update#Share` when the owner adds the group again, add members to it. A person taken
   out of the group sees nothing of the share from then on and gets no more of its pushes. One put into it later, by
   anyone and with whatever dates (an administrator, an app or a household organizer; a backdated, reopened or new
   membership, a member removed and given a new row), sees nothing until the owner adds the group again (Add the group
   again in Who sees my location), which lets in and tells its new members, names them to the owner, and tells anyone
-  it leaves out. The one way back without the owner, which plans/archive/Location-Sharing.md §3.1 accepts: a snapshot member's
-  own row, ended and reopened, or deleted and made again with the same `fromDate` (an administrator can do either in
-  System › Access), lets that same person back, keeping their first reach, so they see what was received while out.
+  it leaves out. Each snapshot names the period by `userGroupMemberId`. Reopening the same period restores the original
+  reach, so that member can see positions received while out. Deleting the period removes its snapshots, even if the
+  replacement reuses the start or id. A legacy snapshot without a period id requires the owner to add the group again.
 - **What nobody else sees.** No grant of these services reads another person's shares: another person's share answers
   `SHARE_NOT_FOUND` to every call, an administrator's included, and a household's organizer, a group's owner or a
   manager has no reader of them either. The generic entity tools, entity REST, entity-auto services and the agents'

@@ -348,3 +348,47 @@ fn a_send_claim_left_old_is_sent_again_and_a_fresh_one_is_not() {
     assert_eq!(sent.get("lastSentHash").and_then(Value::as_str), Some(hash.as_str()));
     assert!(empty(&sent, "sendingSince"), "{sent:?}");
 }
+
+#[test]
+fn an_alert_rule_lease_outlives_evaluation_time_and_fences_a_stale_worker() {
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let id = "LEASE_RULE";
+    let mut row = facade.make_value(LOCK).unwrap();
+    row.set("definitionId", Value::string(id));
+    row.create(&facade).unwrap();
+    let read = || {
+        facade
+            .find(LOCK)
+            .unwrap()
+            .eq("definitionId", Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let now = moqui_core::cluster::db_now(&facade);
+    let later = now + 86_400_000;
+    let first = claim(&ctx, &facade, id, now, 1).unwrap().unwrap();
+    assert!(claim(&ctx, &facade, id, later, 1).unwrap().is_none());
+    let mut row = read();
+    assert!(matches!(row.get("leaseExpireDate"), Some(Value::Timestamp(_))));
+    assert!(millis(row.get("leaseExpireDate")) > now);
+    row.set("leaseExpireDate", stamp(now - 1_000).unwrap());
+    row.update(&facade).unwrap();
+    let second = claim(&ctx, &facade, id, later, 1).unwrap().unwrap();
+    assert!(finish(&ctx, &facade, id, &first, now, None).is_err());
+    assert_eq!(claim_token(&read()), Some(second.as_str()));
+    finish(&ctx, &facade, id, &second, later, Some(&Outcome::default())).unwrap();
+    let row = read();
+    assert_eq!(millis(row.get("lastEvaluated")), later);
+    assert!(claim_token(&row).is_none());
+    assert_eq!(millis(row.get("leaseExpireDate")), 0);
+}

@@ -846,6 +846,32 @@ fn cached_prompt_tokens_count_a_tenth_against_a_token_quota() {
 }
 
 #[test]
+fn trigger_alerts_only_reach_current_agent_admins() {
+    let facade = facade();
+    let past = "2020-01-01 00:00:00";
+    let later = "2100-01-01 00:00:00";
+    for (group, from) in [("ACTIVE", past), ("PENDING", later)] {
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", group),
+                ("userPermissionId", "AgentAdmin"),
+                ("fromDate", from),
+            ],
+        );
+    }
+    for (group, user, from) in [("ACTIVE", "U1", past), ("ACTIVE", "U2", later), ("PENDING", "U3", past)] {
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", group), ("userId", user), ("fromDate", from)],
+        );
+    }
+    assert_eq!(crate::trigger::admin_users(&facade).unwrap(), ["U1"]);
+}
+
+#[test]
 fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let facade = facade();
     let conf = LlmConf::from_conf_text(CONF).unwrap();
@@ -877,6 +903,25 @@ fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let status = usage::check_quota(&facade, &conf.limits, "U1", "gateway", now).unwrap();
     assert!(!status.is_within() && status.limit.all_sources);
 
+    // A larger quota from a future group must not apply early.
+    row(
+        &facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", "LATER"),
+            ("userId", "U1"),
+            ("fromDate", "2100-01-01 00:00:00"),
+        ],
+    );
+    row(
+        &facade,
+        "moqui.llm.LlmQuota",
+        &[
+            ("quotaId", "Q_FUTURE"),
+            ("userGroupId", "LATER"),
+            ("maxTokens", "99000"),
+        ],
+    );
     // a group the user is in, and ALL_USERS: the larger applies
     row(
         &facade,

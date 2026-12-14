@@ -31,8 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
             allowed, or ADMINISTRATION_PATH with the reason; the paths before and after are counts only. A change on an
             instance with no path is not refused for it. Needs ADMIN_ACCESS_VIEW or ADMIN_IDENTITY_VIEW.</description>
         <in-parameters>
-            <parameter name="proposed" type="Map"><description>memberships: a List of {userGroupId, userId, fromDate, thruDate} rows replacing the stored row of the
-                same key or added; groups: {userGroupId: {requireAuthcFactor, ipAllowed}}; accounts: {userId: {disabled,
+            <parameter name="proposed" type="Map"><description>memberships: a List of {userGroupMemberId, userGroupId, userId, fromDate, thruDate} rows. A period id
+                replaces the stored membership with that id. Omit the id for a new membership; groups: {userGroupId: {requireAuthcFactor, ipAllowed}}; accounts: {userId: {disabled,
                 disabledDateTime, terminateDate, ipAllowed}}; endedFactorIds: the factors a reset ends; disabledFlowIds: the
                 sign-in providers (AuthFlow) the change disables</description></parameter>
         </in-parameters>

@@ -34,6 +34,8 @@ use super::load_feed::EcaRule;
 use super::{cache, fk, load_feed, sequence};
 
 mod create_values;
+mod grant_period;
+mod row_lock;
 use create_values::convert_fields;
 
 /// The fields of a record by name. A name is shared, not copied: the rows of one read share each column's name, and a
@@ -1136,6 +1138,11 @@ impl EntityFacade {
                 // the execution context's effective time, as the Groovy default expression read it
                 FieldDefault::NowTimestamp => Some(crate::hooks::now_effective_value()),
                 FieldDefault::UserId => (crate::hooks::get().user_id)().map(Value::string),
+                // An update must identify the existing row. Never allocate a fresh key for it.
+                FieldDefault::PrimarySequence(sequence_name) if matches!(which, DefaultFields::All) => Some(
+                    Value::string(sequence::sequenced_id_primary(self, &sequence_name, None, None)?),
+                ),
+                FieldDefault::PrimarySequence(_) => None,
                 FieldDefault::Expression(expression) => {
                     Some(eval_field_default(&expression, &out, stored).map_err(|err| {
                         Error::new(format!(
@@ -1665,6 +1672,16 @@ impl EntityFacade {
         modified: Option<&BTreeSet<Arc<str>>>,
         given: Option<&BTreeSet<Arc<str>>>,
     ) -> Result<u64, Error> {
+        let grant = grant_period::grant(entity_name).filter(|_| operation != "delete");
+        if grant.is_some() {
+            // A standalone entity write needs the same serialization as one inside a service transaction.
+            let tx = self.transactions_for(entity_name)?;
+            if !tx.in_transaction() {
+                return tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+                    self.finish_write(entity_name, operation, plain, rules, stored, modified, given)
+                });
+            }
+        }
         // `update-probe` is an update that leaves no trace when it matches no row; see `update_if_exists`. It is
         // authorized as an update. Its hit is an `update` when it updated a row, and the Rust-only `update-probe`
         // when it matched none.
@@ -1742,6 +1759,9 @@ impl EntityFacade {
         } else {
             (None, None)
         };
+        if let Some(grant) = grant {
+            grant.check(self, entity_name, &plain, stored.as_ref())?;
+        }
         // The cache, the transaction frame and the data feed share these, and a write with no column filter or
         // encrypted field binds from them too.
         let cache_values = Arc::new(plain);
@@ -2356,6 +2376,7 @@ enum FieldDefault {
     Field(String),
     NowTimestamp,
     UserId,
+    PrimarySequence(String),
     Expression(String),
 }
 
@@ -2373,6 +2394,14 @@ impl FieldDefault {
         match default {
             "ec.user.nowTimestamp" => Self::NowTimestamp,
             "ec.user.userId" => Self::UserId,
+            // Native so raw entity creates can use the same default without an entered script context.
+            seq if seq
+                .strip_prefix("ec.entity.sequencedIdPrimary('")
+                .and_then(|s| s.strip_suffix("')"))
+                == Some(entity.full_name.as_str()) =>
+            {
+                Self::PrimarySequence(entity.full_name.clone())
+            }
             name if entity.field(name).is_some() => Self::Field(name.to_string()),
             _ => Self::Expression(default.to_string()),
         }

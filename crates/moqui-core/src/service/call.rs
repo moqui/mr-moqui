@@ -1974,9 +1974,14 @@ fn run_entity(
         record.set(key, value);
     }
     // `EntityAutoServiceRunner.checkFromDate`: a `fromDate` primary key left out of a create or store is
-    // `ec.user.nowTimestamp`.
+    // `ec.user.nowTimestamp`. Grant periods now have their own id. Preserve the implicit start
+    // on a new grant, never on an edit of an existing period.
+    let new_grant = matches!(
+        record.entity_name(),
+        "moqui.security.UserGroupMember" | "moqui.security.UserGroupPermission"
+    ) && (verb == "create" || pk_missing(&record, pk_names));
     if matches!(verb, "create" | "store")
-        && pk_names.iter().any(|name| name == "fromDate")
+        && (new_grant || pk_names.iter().any(|name| name == "fromDate"))
         && record
             .get("fromDate")
             .is_none_or(|value| value.is_null() || is_empty(value))

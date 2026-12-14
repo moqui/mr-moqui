@@ -27,6 +27,7 @@ use super::eca::to_lib;
 use super::util::now_stamp;
 use crate::context::ExecutionContext;
 use crate::entity::{EntityFacade, EntityValue};
+use crate::user::{grant_not_ended, grant_open};
 
 const DEFAULT_PRIVILEGED_GROUPS: &str = "ADMIN,ADMIN_ADV,SYSMSG_RECEIVE";
 const DEFAULT_SEALED_PERMISSIONS: &str =
@@ -64,8 +65,8 @@ pub(super) fn reset_sealed_grant() {
 
 pub(crate) fn assert_privileged_group_membership(facade: &EntityFacade, user_group_id: &str) -> Result<(), Error> {
     SECURITY_CHECKS.with(|count| count.set(count.get() + 1));
-    if user_group_id.is_empty() {
-        return Ok(());
+    if user_group_id.trim().is_empty() {
+        return Err(Error::new("Missing group for membership check"));
     }
     if !privileged_groups().contains(user_group_id) {
         return Ok(());
@@ -92,8 +93,8 @@ pub(crate) fn assert_sealed_permission_grant(facade: &EntityFacade, user_permiss
     SECURITY_CHECKS.with(|count| count.set(count.get() + 1));
     #[cfg(test)]
     note_sealed_grant();
-    if user_permission_id.is_empty() {
-        return Ok(());
+    if user_permission_id.trim().is_empty() {
+        return Err(Error::new("Missing permission for grant check"));
     }
     if authz_disabled() {
         return Ok(());
@@ -126,7 +127,10 @@ pub(crate) fn assert_sealed_group_membership(
     ends_sooner: bool,
 ) -> Result<(), Error> {
     SECURITY_CHECKS.with(|count| count.set(count.get() + 1));
-    if user_group_id.is_empty() || ends_sooner {
+    if user_group_id.trim().is_empty() {
+        return Err(Error::new("Missing group for sealed membership check"));
+    }
+    if ends_sooner {
         return Ok(());
     }
     if authz_disabled() {
@@ -142,7 +146,7 @@ pub(crate) fn assert_sealed_group_membership(
         let mut carried: BTreeSet<String> = BTreeSet::new();
         for grant in grants.values() {
             let permission_id = row_text(grant, "userPermissionId");
-            if sealed.contains(&permission_id) && membership_open(None, grant.get("thruDate"), &now) {
+            if sealed.contains(&permission_id) && grant_not_ended(grant.get("thruDate"), &now) {
                 carried.insert(permission_id);
             }
         }
@@ -348,7 +352,7 @@ pub fn privileged_members(
             }
         };
         for member in members.values() {
-            if !membership_open(member.get("fromDate"), member.get("thruDate"), &now) {
+            if !grant_open(member.get("fromDate"), member.get("thruDate"), &now) {
                 continue;
             }
             let user_id = row_text(member, "userId");
@@ -432,7 +436,7 @@ pub(super) fn user_in_group(facade: &EntityFacade, group_id: &str) -> Result<boo
     Ok(rows
         .values()
         .iter()
-        .any(|row| membership_open(row.get("fromDate"), row.get("thruDate"), &now)))
+        .any(|row| grant_open(row.get("fromDate"), row.get("thruDate"), &now)))
 }
 
 /// As Java's `hasPermissionById`, which reads the `UserPermissionCheck` view of the user's own memberships: a permission
@@ -451,7 +455,7 @@ pub(super) fn user_has_permission(facade: &EntityFacade, permission_id: &str) ->
         .eq("userId", Value::string(&user_id))
         .list()?;
     for member in members.values() {
-        if !membership_open(member.get("fromDate"), member.get("thruDate"), &now) {
+        if !grant_open(member.get("fromDate"), member.get("thruDate"), &now) {
             continue;
         }
         let group_id = row_text(member, "userGroupId");
@@ -466,7 +470,7 @@ pub(super) fn user_has_permission(facade: &EntityFacade, permission_id: &str) ->
         if grants
             .values()
             .iter()
-            .any(|row| membership_open(row.get("fromDate"), row.get("thruDate"), &now))
+            .any(|row| grant_open(row.get("fromDate"), row.get("thruDate"), &now))
         {
             return Ok(true);
         }
@@ -496,23 +500,6 @@ fn current_account_id(facade: &EntityFacade) -> Result<Option<String>, Error> {
     }
 }
 
-/// As Java's `filterByDate`: a missing date leaves that end open, and both ends are inclusive. A date that does not
-/// compare is not open.
-fn membership_open(from: Option<&Value>, thru: Option<&Value>, now: &Value) -> bool {
-    if let Some(from) = from.filter(|from| !from.is_null()) {
-        let Ok(order) = moqui_lib::object::compare_obj(from, now) else {
-            return false;
-        };
-        if order == std::cmp::Ordering::Greater {
-            return false;
-        }
-    }
-    match thru {
-        None | Some(Value::Null) => true,
-        Some(thru) => moqui_lib::object::compare_obj(thru, now).is_ok_and(std::cmp::Ordering::is_ge),
-    }
-}
-
 fn row_text(row: &EntityValue, field: &str) -> String {
     match row.get(field) {
         Some(value) if !value.is_null() => moqui_lib::object::to_plain_string(value),
@@ -524,7 +511,7 @@ fn row_text(row: &EntityValue, field: &str) -> String {
 mod tests {
     use moqui_lib::object::Value;
 
-    use super::{join_ids, membership_open, DEFAULT_SEALED_PERMISSIONS};
+    use super::{grant_not_ended, grant_open, join_ids, DEFAULT_SEALED_PERMISSIONS};
 
     #[test]
     fn the_listed_ids_or_the_defaults_are_joined_with_every_added_id() {
@@ -561,14 +548,17 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_date_leaves_that_end_open_as_filter_by_date() {
+    fn grant_periods_require_a_start_and_exclude_the_end() {
         let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
         let now = at(2_000);
-        assert!(membership_open(None, None, &now));
-        assert!(membership_open(Some(&Value::Null), Some(&Value::Null), &now));
-        assert!(membership_open(Some(&at(1_000)), Some(&at(3_000)), &now));
-        assert!(!membership_open(Some(&at(3_000)), None, &now), "not started");
-        assert!(!membership_open(None, Some(&at(1_000)), &now), "ended");
-        assert!(membership_open(Some(&now), Some(&now), &now), "both ends are inclusive");
+        assert!(!grant_open(None, None, &now));
+        assert!(!grant_open(Some(&Value::Null), Some(&Value::Null), &now));
+        assert!(grant_open(Some(&at(1_000)), Some(&at(3_000)), &now));
+        assert!(!grant_open(Some(&at(3_000)), None, &now), "not started");
+        assert!(!grant_open(None, Some(&at(1_000)), &now), "ended");
+        assert!(grant_open(Some(&now), None, &now), "starts now");
+        assert!(!grant_open(Some(&at(1_000)), Some(&now), &now), "ended exactly now");
+        assert!(!grant_not_ended(Some(&now), &now));
+        assert!(grant_not_ended(Some(&at(3_000)), &now));
     }
 }

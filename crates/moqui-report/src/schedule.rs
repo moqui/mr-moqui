@@ -996,13 +996,15 @@ fn database_now(tx: &moqui_core::transaction::TransactionManager) -> Result<i64,
 fn owns_lease(row: &moqui_core::entity::EntityValue, token: &str, now: i64) -> bool {
     same_run(row, token)
         && row
-            .get("reportRunningUntil")
+            .get("leaseExpireDate")
             .and_then(moqui_core::user::value_millis)
             .is_some_and(|until| until > now)
 }
 
 fn same_run(row: &moqui_core::entity::EntityValue, token: &str) -> bool {
-    row.get("reportRunId").and_then(Value::as_str) == Some(token)
+    row.get("leaseToken")
+        .and_then(Value::as_str)
+        .is_some_and(|held| moqui_lib::codec::constant_time_eq(held.as_bytes(), token.as_bytes()))
 }
 
 struct ReportLease {
@@ -1141,7 +1143,7 @@ fn renew_lease(
             if !owns_lease(&lease, token, now) {
                 return Err(fail("report lease was replaced or expired; delivery is blocked"));
             }
-            lease.set("reportRunningUntil", Value::I64(now + 600_000));
+            lease.set("leaseExpireDate", moqui_core::user::stamp_value(now + 600_000));
             lease.update(&facade)
         },
     )
@@ -1318,16 +1320,16 @@ pub(crate) fn deliver(
             }
             instant = Some(previous.timestamp().as_millisecond());
         }
-        if lock.get("reportRunningUntil").is_some_and(|v| {
-            moqui_lib::object::to_plain_string(v)
-                .parse::<i64>()
-                .is_ok_and(|until| until > now)
-        }) {
+        if lock
+            .get("leaseExpireDate")
+            .and_then(moqui_core::user::value_millis)
+            .is_some_and(|until| until > now)
+        {
             return Ok(None);
         }
         lock.set("screenScheduledId", Value::string(id));
-        lock.set("reportRunningUntil", Value::I64(now + 600_000));
-        lock.set("reportRunId", Value::string(&token));
+        lock.set("leaseExpireDate", moqui_core::user::stamp_value(now + 600_000));
+        lock.set("leaseToken", Value::string(&token));
         lock.update(&facade)?;
         Ok(Some((current, now, instant)))
     })?;
@@ -1632,8 +1634,8 @@ pub(crate) fn deliver(
             if !same_run(&lock, &token) {
                 return Ok(());
             }
-            lock.set("reportRunningUntil", Value::Null);
-            lock.set("reportRunId", Value::Null);
+            lock.set("leaseExpireDate", Value::Null);
+            lock.set("leaseToken", Value::Null);
             // Once an external effect was attempted, do not automatically duplicate it in the
             // same cron period. Failed destinations remain visible in the service job outcome.
             if result.is_ok() || attempted {
@@ -1700,8 +1702,8 @@ mod tests {
     fn lease_ownership_does_not_clear_a_newer_runner() {
         let facade = moqui_core::testing::open();
         let mut row = facade.make_value(LOCK).unwrap();
-        row.set("reportRunId", Value::string("new"));
-        row.set("reportRunningUntil", Value::I64(200));
+        row.set("leaseToken", Value::string("new"));
+        row.set("leaseExpireDate", moqui_core::user::stamp_value(200));
         assert!(!same_run(&row, "old"));
         assert!(same_run(&row, "new"));
         assert!(owns_lease(&row, "new", 100));

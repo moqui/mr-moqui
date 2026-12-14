@@ -241,7 +241,7 @@ fn loader_filters_types_holds_services_and_reads_zip() {
     let nested = dir.join("nested.json");
     std::fs::write(
         &nested,
-        r#"{"_entity":"moqui.security.UserGroup","userGroupId":"G1","description":"g","permissions":{"userPermissionId":"P1","fromDate":"0"}}"#,
+        r#"{"_entity":"moqui.basic.EnumerationType","enumTypeId":"T1","description":"t","enums":{"enumId":"E1","description":"e"}}"#,
     )
     .unwrap();
     // The empty driver cannot see the parent row, so the child foreign key uses a dummy.
@@ -478,12 +478,19 @@ fn csv_rows_check_their_own_key_and_create_or_update() {
     assert_eq!(sequenced.records, 1);
 
     // A multi-field key with `fromDate` missing is an error; the entity-auto store would have filled it.
+    let alias = load("alias.csv", "moqui.screen.ScreenPathAlias\naliasPath,screenPath\na,b\n").unwrap_err();
+    assert!(error_chain(&alias).contains("incomplete primary key"), "{alias}");
+
+    // A sequenced period id still needs an explicit start in CSV.
     let member = load(
         "member.csv",
         "moqui.security.UserGroupMember\nuserGroupId,userId\nADMIN,U1\n",
     )
     .unwrap_err();
-    assert!(error_chain(&member).contains("incomplete primary key"), "{member}");
+    assert!(
+        error_chain(&member).contains("Missing or invalid grant start"),
+        "{member}"
+    );
 
     // A name given twice reads the later column; an empty header cell is no column.
     load(
@@ -750,7 +757,7 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
                 currentPassword="stored-hash" passwordSalt="stored-salt" passwordHashType="SHA-256"/>
             <moqui.llm.LlmEndpoint endpointId="SEC_CHECK" description="Stored" apiKey="stored-api-key"/>
             <moqui.security.UserGroup userGroupId="SEC_CHECK" description="Check group"/>
-            <moqui.security.UserGroupMember userGroupId="SEC_CHECK" userId="SEC_CHECK" fromDate="2001-02-03 04:05:06.0"/>
+            <moqui.security.UserGroupMember userGroupMemberId="CHECK_PERIOD" userGroupId="SEC_CHECK" userId="SEC_CHECK" fromDate="2001-02-03 04:05:06.0"/>
         </entity-facade-xml>"#,
         &LoadOptions::default(),
     )
@@ -781,7 +788,7 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
     assert_eq!(stored, ["Stored Name", "Stored"]);
     // a restricted entity is refused, as a load refuses it, and its stored values are not read
     let err = check(
-        r#"<entity-facade-xml><moqui.security.UserGroupMember userGroupId="SEC_CHECK" userId="SEC_CHECK"
+        r#"<entity-facade-xml><moqui.security.UserGroupMember userGroupMemberId="CHECK_PERIOD" userGroupId="SEC_CHECK" userId="SEC_CHECK"
             fromDate="2001-02-03 04:05:06.0" thruDate="2001-02-04 00:00:00.0"/></entity-facade-xml>"#,
     )
     .unwrap_err();
@@ -796,7 +803,7 @@ fn a_check_answers_no_password_or_encrypted_value_and_refuses_the_restricted_ent
             &facade,
             "xmlText",
             r#"<entity-facade-xml>
-                <moqui.security.UserGroupMember userGroupId="SEC_CHECK" userId="SEC_CHECK" fromDate="2001-02-03 04:05:06.0"/>
+                <moqui.security.UserGroupMember userGroupMemberId="CHECK_PERIOD" userGroupId="SEC_CHECK" userId="SEC_CHECK" fromDate="2001-02-03 04:05:06.0"/>
                 <moqui.security.UserAccount userId="SEC_CHECK" passwordSalt="guess"/>
             </entity-facade-xml>"#,
             &LoadOptions::default(),

@@ -351,7 +351,6 @@ fn shared_alert_definitions_parallel_pass_and_relative_ranges() {
     moqui_host::logging::install();
     let fixture = r#"<entity-facade-xml type="seed">
       <moqui.service.job.ServiceJob jobName="evaluate_ReportAlerts_minute" paused="Y"/>
-      <moqui.security.UserGroupMember userGroupId="ADMIN" userId="EX_JOHN_DOE" fromDate="0"/>
       <moqui.security.user.NotificationTopicUser topic="ReportAlert" userId="EX_JOHN_DOE" receiveNotifications="Y"/>
     </entity-facade-xml>"#;
     let gate = common::start_with_data("report-alerts-shared", fixture);
@@ -453,7 +452,7 @@ fn shared_alert_definitions_parallel_pass_and_relative_ranges() {
     assert!(sent[0]["lastSentHash"].is_string(), "{sent:?}");
     let lock = rows(factory, "moqui.report.AlertRuleLock", Some("shared-contact-alert"));
     assert!(
-        lock[0]["claimToken"].is_null() && lock[0]["claimedUntil"].is_null(),
+        lock[0]["leaseToken"].is_null() && lock[0]["leaseExpireDate"].is_null(),
         "a finished evaluation gives its claim back: {lock:?}"
     );
     // Within the interval the next pass skips every rule without claiming it.

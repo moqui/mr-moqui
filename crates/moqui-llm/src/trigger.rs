@@ -974,7 +974,8 @@ fn failed(
 }
 
 /// The users of the groups that have AgentAdmin.
-fn admin_users(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+pub(crate) fn admin_users(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let now = moqui_core::user::now_value();
     let groups: Vec<Value> = facade
         .find("moqui.security.UserGroupPermission")?
         .eq("userPermissionId", Value::string("AgentAdmin"))
@@ -982,6 +983,7 @@ fn admin_users(facade: &EntityFacade) -> Result<Vec<String>, Error> {
         .list()?
         .values()
         .iter()
+        .filter(|row| moqui_core::user::membership_open(row, &now))
         .filter_map(|row| text_of(row, "userGroupId"))
         .map(Value::string)
         .collect();
@@ -995,6 +997,7 @@ fn admin_users(facade: &EntityFacade) -> Result<Vec<String>, Error> {
         .list()?
         .values()
         .iter()
+        .filter(|row| moqui_core::user::membership_open(row, &now))
         .filter_map(|row| text_of(row, "userId"))
         .collect();
     users.sort();

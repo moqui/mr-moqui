@@ -1285,22 +1285,23 @@ fn load_tarpit_checks(facade: &EntityFacade, artifact_type: &str) -> Result<Arc<
     Ok(checks.into())
 }
 
-fn membership_open(row: &EntityValue, now: &Value) -> bool {
-    let Some(from) = row.get("fromDate") else {
-        return false;
-    };
-    if from.is_null() {
-        return false;
-    }
-    let Ok(order) = moqui_lib::object::compare_obj(from, now) else {
-        return false;
-    };
-    if order == std::cmp::Ordering::Greater {
-        return false;
-    }
-    match row.get("thruDate") {
+/// Whether a group membership or permission is in effect at this instant.
+pub fn membership_open(row: &EntityValue, now: &Value) -> bool {
+    grant_open(row.get("fromDate"), row.get("thruDate"), now)
+}
+
+/// Session reads and grant checks use the same half-open interval. A missing start never grants access.
+pub(crate) fn grant_open(from: Option<&Value>, thru: Option<&Value>, now: &Value) -> bool {
+    from.is_some_and(|start| {
+        !start.is_null() && moqui_lib::object::compare_obj(start, now).is_ok_and(std::cmp::Ordering::is_le)
+    }) && grant_not_ended(thru, now)
+}
+
+/// A scheduled sealed permission is already relevant when giving someone a membership in its group.
+pub(crate) fn grant_not_ended(thru: Option<&Value>, now: &Value) -> bool {
+    match thru {
         None | Some(Value::Null) => true,
-        Some(thru) => moqui_lib::object::compare_obj(thru, now).ok() == Some(std::cmp::Ordering::Greater),
+        Some(end) => moqui_lib::object::compare_obj(end, now).is_ok_and(std::cmp::Ordering::is_gt),
     }
 }
 
@@ -1389,15 +1390,8 @@ pub fn view_only_problem(user_id: &str) -> Result<Option<String>, Error> {
 /// When the groups or grants cannot be read.
 pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
     let facade = entity_facade()?;
-    let now = now_millis();
-    let open = |row: &EntityValue| {
-        let at = |name: &str| {
-            row.get(name)
-                .filter(|value| !value.is_null())
-                .and_then(super::value_millis)
-        };
-        at("fromDate").is_none_or(|from| from <= now) && at("thruDate").is_none_or(|thru| thru > now)
-    };
+    let now = super::login::now_value();
+    let open = |row: &EntityValue| membership_open(row, &now);
     let groups: Vec<String> = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         facade

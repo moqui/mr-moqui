@@ -11,9 +11,9 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - [Performance-Summary.md](Performance-Summary.md): digest of the performance plan, the recorded numbers and the Mantle USL audit.
 
 **Data model**
-- [Data-Model-Review.md](Data-Model-Review.md): the review of the whole data model before 0.1.0 (Dec 12 and 13, 2026:
-  analysis, eleven domain reads and decisions; only the faults it found are fixed, and the model work has not
-  started): where the model is against Moqui Java's (1,526 entities, 982 new), the rule for a change that is safe in a
+- [Data-Model-Review.md](Data-Model-Review.md) reviews the whole data model before 0.1.0. It covers
+  the [baseline](data-model-review/baseline/README.md), [clean import rehearsal](data-model-review/import/README.md),
+  differences from Moqui Java (1,526 entities, 982 new), the rule for a change that is safe in a
   cluster on mixed versions, and what was decided for keys (an id for each effective period), for what becomes one
   (`RecordContent`, notes as communication events, one approval model, one operation receipt, the framework's locks
   and counters), for invoices and payments that two organizations share, for the legacy entities nothing writes, and

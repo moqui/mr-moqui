@@ -674,6 +674,10 @@ checks authorization and uses target encryption and database constraints. To pre
 source history it turns off entity ECA rules, audit generation and data feeds during writes. A row with an
 explicitly unknown source stamp keeps it unknown.
 
+The [clean import rehearsal](../../plans/data-model-review/import/README.md) uses the `java-proof` set
+with a disposable Java PostgreSQL source, two independent targets and a shared ID map. The smaller
+`fixture` set below exercises the command with two related tables.
+
 ### Run the fixture
 
 1. On a separate PostgreSQL source, create the two fixture tables and rows below. Give a read-only account
@@ -696,7 +700,7 @@ explicitly unknown source stamp keeps it unknown.
    ```xml
    <entity-facade-xml type="install">
        <moqui.security.UserGroup userGroupId="ImportMapping" description="Offline mapping operator"/>
-       <moqui.security.UserGroupMember userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
+       <moqui.security.UserGroupMember userGroupMemberId="ImportOperator01" userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
        <moqui.security.ArtifactGroup artifactGroupId="SnapshotFixture" description="Offline fixture"/>
        <moqui.security.ArtifactGroupMember artifactGroupId="SnapshotFixture" artifactTypeEnumId="AT_ENTITY"
                nameIsPattern="N" inheritAuthz="N" artifactName="moqui.basic.Enumeration"/>

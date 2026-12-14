@@ -265,24 +265,24 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="A2aServerUse" description="Call agents over the A2A server"/>
     <moqui.security.UserPermission userPermissionId="McpServerUse" description="Call tools over the MCP server"/>
     <moqui.security.UserPermission userPermissionId="AgentSkillAuthor" description="Save skills drafted by an agent (save_skill, Save as skill)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0031" userGroupId="ADMIN" userPermissionId="AgentUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0027" userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0030" userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0"/>
     <!-- The people and agent users who connect an MCP client (Claude Code, a claude.ai connector), docs/ai/Connect-Claude.md:
         what they reach is still their own groups' authority -->
     <moqui.security.UserGroup userGroupId="AGENT_MCP_USERS" description="MCP users (call tools over the MCP server)"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_MCP_USERS" userPermissionId="McpServerUse" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AGENT_MCP_USERS" userPermissionId="AgentUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0262" userGroupId="AGENT_MCP_USERS" userPermissionId="McpServerUse" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0261" userGroupId="AGENT_MCP_USERS" userPermissionId="AgentUse" fromDate="0"/>
     <!-- System › LLM and Agents › Models › Built-in (plans/archive/Machine-Learning.md §2.4, D13; LocalModelServices):
         besides AgentAdmin, Download, Remove, Add from disk and the confirmation of a script brought in a model's
         directory. Confirming a script chooses code the server runs, so it is sealed (MoquiDefaultConf authz
         sealed-permissions) and granted to ADMIN_ADV, as CONF_EDIT is. -->
     <moqui.security.UserPermission userPermissionId="ML_MODEL_ADMIN" description="Download, remove and add built-in models, confirm a model's own script, and set where a model's files are"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ML_MODEL_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0251" userGroupId="ADMIN_ADV" userPermissionId="ML_MODEL_ADMIN" fromDate="0"/>
     <!-- Sealed (MoquiDefaultConf authz sealed-permissions): save or reset the instance's Constitution and change the
         trusted reference origins (docs/ai/Constitution.md) -->
     <moqui.security.UserPermission userPermissionId="ADMIN_CONSTITUTION_GLOBAL" description="Change the instance Constitution and its trusted reference origins"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_CONSTITUTION_GLOBAL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0013" userGroupId="ADMIN" userPermissionId="ADMIN_CONSTITUTION_GLOBAL" fromDate="0"/>
     <!-- The Constitution services, for every signed-in user: each checks its own permission (reading needs a signed-in
         user; changes ADMIN_CONSTITUTION_GLOBAL); record#ConstitutionChange is internal and not in the group -->
     <moqui.security.ArtifactGroup artifactGroupId="ConstitutionServices" description="Constitution services"/>

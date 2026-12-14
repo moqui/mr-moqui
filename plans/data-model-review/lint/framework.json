@@ -269,8 +269,6 @@
     "date-in-key moqui.entity.sync.EntitySyncHistory.startDate",
     "date-in-key moqui.llm.LlmUsageDaily.usageDate",
     "date-in-key moqui.screen.ScreenPathAlias.fromDate",
-    "date-in-key moqui.security.UserGroupMember.fromDate",
-    "date-in-key moqui.security.UserGroupPermission.fromDate",
     "date-in-key moqui.security.UserPasswordHistory.fromDate",
     "date-in-key moqui.server.DeployedComponentHistory.historyDate",
     "date-in-key moqui.service.message.SystemMessageError.errorDate",

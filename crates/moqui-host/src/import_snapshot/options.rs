@@ -65,7 +65,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
     let interrupt_after = flags.remove("--interrupt-after-page").map(number).transpose()?;
     if !flags.is_empty()
         || page_size > moqui_tools::etl::snapshot::source::MAX_PAGE_SIZE
-        || set != "fixture"
+        || !matches!(set.as_str(), "fixture" | "java-proof")
         || source == journal
     {
         return Err(usage());

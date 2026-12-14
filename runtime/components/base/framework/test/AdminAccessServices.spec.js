@@ -62,7 +62,10 @@ function invoke(name, parameters = {}) {
     }
 }
 const audits = (entityName, fieldName, pk) =>
-    rows("moqui.entity.EntityAuditLog", {changedEntityName: entityName, changedFieldName: fieldName, pkPrimaryValue: pk})
+    rows("moqui.entity.EntityAuditLog", {
+        changedEntityName: entityName, changedFieldName: fieldName,
+        [entityName === "moqui.security.UserGroupMember" || entityName === "moqui.security.UserGroupPermission" ? "pkRestCombinedValue" : "pkPrimaryValue"]: pk
+    })
 const groupRevision = groupId => invoke(S + "get#Group", {userGroupId: groupId}).group.revision
 
 spec({
@@ -460,6 +463,7 @@ feature("an own membership of a group bound past what a plain bundle registers i
 feature("the last administration path is refused with a reason", {
     when() {
         const ending = rows("moqui.security.UserGroupMember", {userGroupId: "ADMIN"}).map(row => ({
+            userGroupMemberId: row.userGroupMemberId,
             userGroupId: "ADMIN",
             userId: row.userId,
             fromDate: row.fromDate,
@@ -493,26 +497,34 @@ feature("a membership change is seen at once by the session it changes", {
         return as(adminUser, () => {
             const before = ec.user.isInGroup(readersId)
             const added = invoke(S + "store#Membership", {userGroupId: readersId, userId: adminId})
+            const period = {userGroupMemberId: added.userGroupMemberId, expectedRevision: added.revision}
+            const wrongUser = invoke(S + "store#Membership", {...period, userGroupId: readersId, userId: targetId})
+            const wrongGroup = invoke(S + "end#Membership", {...period, userGroupId: teamId, userId: adminId})
             const during = {member: ec.user.isInGroup(readersId), permission: ec.user.hasPermission(viewPermission)}
             const ended = invoke(S + "end#Membership", {
                 userGroupId: readersId,
                 userId: adminId,
-                fromDate: added.fromDate,
+                userGroupMemberId: added.userGroupMemberId,
                 expectedRevision: added.revision
             })
             return {
                 before,
                 added,
                 during,
+                wrongUser,
+                wrongGroup,
                 ended,
                 after: ec.user.isInGroup(readersId),
                 afterPermission: ec.user.hasPermission(viewPermission)
             }
         })
     },
-    then({before, added, during, ended, after, afterPermission}) {
+    then({before, added, during, wrongUser, wrongGroup, ended, after, afterPermission}) {
+        wrongUser.reasonCode == "MEMBERSHIP_UNAVAILABLE"
+        wrongGroup.reasonCode == "MEMBERSHIP_UNAVAILABLE"
         before == false
         added.applied == true && ended.applied == true
+        !!added.userGroupMemberId && ended.userGroupMemberId == added.userGroupMemberId
         during.member == true && during.permission == true
         after == false && afterPermission == false
     }
@@ -562,5 +574,69 @@ feature("a group's sign-in policy and preferences are typed, revisioned and audi
         )
         audits("moqui.security.UserGroup", "requireAuthcFactor", teamId).length == 1
         audits("moqui.security.UserGroupPreference", "preferenceValue", teamId).some(r => r.newValueText === "25")
+    }
+})
+
+feature("ending a permission keeps its scheduled successor", {
+    when() {
+        const grant = {userGroupId: sealedGroupId, userPermissionId: viewPermission}
+        const entity = "moqui.security.UserGroupPermission"
+        const next = ec.user.timestampMillis(ec.user.nowTimestamp) + 86400000
+        ec.artifactExecution.disableAuthz()
+        try {
+            make(entity, {...grant, fromDate: 0, thruDate: next})
+            make(entity, {...grant, fromDate: next})
+        } finally {
+            ec.artifactExecution.enableAuthz()
+        }
+        const request = {userGroupId: sealedGroupId, grantList: [{action: "end", userPermissionId: viewPermission}]}
+        const preview = invoke(S + "preview#Grants", request)
+        const ended = invoke(S + "apply#Grants", {...request, expectedRevision: preview.revision})
+        const again = invoke(S + "preview#Grants", request)
+        const periods = rows(entity, grant)
+        const successor = periods.find(row => row.thruDate == null)
+        const add = {userGroupId: sealedGroupId, grantList: [{action: "add", userPermissionId: viewPermission}]}
+        const gap = invoke(S + "preview#Grants", add)
+        const restored = invoke(S + "apply#Grants", {...add, expectedRevision: gap.revision})
+        const laterEnd = invoke(S + "preview#Grants", {
+            userGroupId: sealedGroupId,
+            grantList: [{action: "end", userPermissionId: viewPermission, thruDate: next + 86400000}]
+        })
+        const after = rows(entity, grant)
+        return {ended, again, periods, successor, gap, restored, laterEnd, next, after}
+    },
+    then({ended, again, periods, successor, gap, restored, laterEnd, next, after}) {
+        ended.applied == true && ended.ended == 1
+        again.changeList[0].noChange == true
+        periods.length == 2
+        periods.filter(row => row.thruDate == null).length == 1
+        gap.changeList[0].thruDate == next
+        restored.applied == true && restored.added == 1
+        laterEnd.changeList[0].noChange == true
+        after.length == 3
+        after.some(row => row.userGroupPermissionId === successor.userGroupPermissionId && row.thruDate == null)
+        after.some(row => row.thruDate != null && ec.user.timestampMillis(row.thruDate) === next)
+    }
+})
+
+feature("a membership proposal fills only the time before a scheduled return", {
+    when() {
+        const fromDate = ec.user.timestampMillis(ec.user.nowTimestamp) + 86400000
+        const next = fromDate + 86400000
+        const key = {userGroupId: bundleId, userId: targetId}
+        const proposal = {userId: targetId, bundleGroupIdList: [bundleId], fromDate}
+        return as(adminUser, () => {
+            const future = invoke(S + "store#Membership", {...key, fromDate: next})
+            const grant = invoke(S + "apply#GrantProposal", proposal)
+            const repeat = invoke(S + "apply#GrantProposal", proposal)
+            const periods = rows("moqui.security.UserGroupMember", key)
+            return {future, grant, repeat, periods, fromDate, next}
+        })
+    },
+    then({future, grant, repeat, periods, fromDate, next}) {
+        future.applied == true && grant.applied == true && repeat.applied == true
+        grant.addedGroupIds.length == 1 && repeat.addedGroupIds.length == 0
+        periods.some(row => row.userGroupMemberId == future.userGroupMemberId && !row.thruDate)
+        periods.some(row => ec.user.timestampMillis(row.fromDate) == fromDate && ec.user.timestampMillis(row.thruDate) == next)
     }
 })

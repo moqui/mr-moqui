@@ -43,6 +43,8 @@ fn closed_registry_and_explicit_journal_creation() {
         assert!(parse(&arguments(extra)).is_err(), "{extra}");
     }
     let mut invalid = arguments("");
+    invalid[1] = "java-proof".into();
+    assert_eq!(parse(&invalid).unwrap().set, "java-proof");
     invalid[1] = "script".into();
     assert!(parse(&invalid).is_err());
 }

@@ -65,6 +65,7 @@ fn load_data_stores_eca_and_inserts_pending() {
             "moqui.entity.feed.DataFeed",
             "moqui.entity.feed.DataFeedDocument",
             "moqui.entity.feed.DataFeedPending",
+            "moqui.server.NamedLock",
             "moqui.security.UserGroup",
             "moqui.security.UserGroupPermission",
             "moqui.security.UserGroupMember",
@@ -214,6 +215,67 @@ fn load_data_stores_eca_and_inserts_pending() {
         .list()
         .unwrap();
     assert_eq!(perms.len(), 1);
+
+    // A shipped period keeps its ID across an override. A later return has its own identity.
+    let seed = r#"<entity-facade-xml type="seed">
+        <userGroups userGroupId="G1">
+            <permissions userGroupPermissionId="SEED_UGP_LOADER" userPermissionId="REVIEW" fromDate="0"/>
+        </userGroups>
+        <moqui.security.UserGroupMember userGroupMemberId="SEED_UGM_LOADER" userGroupId="G1" userId="U2" fromDate="0"/>
+    </entity-facade-xml>"#;
+    let load = |xml, options| load_entity_xml_text(&facade, "periods", xml, options).unwrap().records;
+    assert_eq!(
+        load(seed, &only_create),
+        2,
+        "children of existing parents are still loaded"
+    );
+    assert_eq!(load(seed, &only_create), 0);
+    let change = r#"<entity-facade-xml type="seed">
+        <userGroupPermissions userGroupPermissionId="SEED_UGP_LOADER" userGroupId="G1"
+            userPermissionId="REVIEW" fromDate="0" thruDate="1265184000000"/>
+        <moqui.security.UserGroupMember userGroupMemberId="SEED_UGM_LOADER" userGroupId="G1" userId="U2"
+            fromDate="0" thruDate="1265184000000"/>
+        <moqui.security.UserGroupMember userGroupMemberId="SEED_UGM_RETURN" userGroupId="G1" userId="U2"
+            fromDate="4102444800000"/>
+    </entity-facade-xml>"#;
+    let normal = LoadOptions::default();
+    assert_eq!(load(change, &normal), 3);
+    for _ in 0..2 {
+        assert_eq!(load(seed, &normal), 3);
+    }
+    for (entity, key, id) in [
+        ("moqui.security.UserGroupMember", "userGroupMemberId", "SEED_UGM_LOADER"),
+        (
+            "moqui.security.UserGroupPermission",
+            "userGroupPermissionId",
+            "SEED_UGP_LOADER",
+        ),
+    ] {
+        let period = facade
+            .find(entity)
+            .unwrap()
+            .eq(key, Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            period.get("thruDate").and_then(moqui_core::user::value_millis),
+            Some(1265184000000)
+        );
+    }
+    let periods = facade
+        .find("moqui.security.UserGroupMember")
+        .unwrap()
+        .eq("userGroupId", Value::string("G1"))
+        .eq("userId", Value::string("U2"))
+        .list()
+        .unwrap();
+    assert_eq!(periods.len(), 2);
+    assert!(periods.iter().any(
+        |row| row.get("userGroupMemberId").and_then(Value::as_str) == Some("SEED_UGM_RETURN")
+            && row.get("fromDate").and_then(moqui_core::user::value_millis) == Some(4102444800000)
+            && row.get("thruDate").is_none_or(Value::is_null)
+    ));
 
     let member = fix.join("member.xml");
     std::fs::write(

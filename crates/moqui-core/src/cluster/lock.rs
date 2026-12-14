@@ -227,24 +227,7 @@ impl<'a> Name<'a> {
     }
 
     pub fn lock_in_transaction(self, facade: &EntityFacade) -> Result<(), Error> {
-        if !facade.transactions_for(ENTITY)?.in_transaction() {
-            return Err(Error::new("Named row locking requires an active transaction"));
-        }
-        let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::disable_authz);
-        let mut row = facade.make_value(ENTITY)?;
-        row.set("lockScope", Value::string(self.scope));
-        row.set("lockKey", Value::string(self.key));
-        row.create_if_missing(facade)?;
-        facade
-            .find(ENTITY)?
-            .eq("lockScope", Value::string(self.scope))
-            .eq("lockKey", Value::string(self.key))
-            .for_update(true)
-            .use_cache(false)
-            .disable_authz()
-            .one()?
-            .ok_or_else(|| Error::new("cannot lock NamedLock row"))?;
-        Ok(())
+        facade.lock_named_row(self.scope, self.key).map_err(Into::into)
     }
 }
 

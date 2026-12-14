@@ -172,7 +172,7 @@ fn gone_owner(
     lock_row: &EntityValue,
     run_id: &str,
 ) -> Option<String> {
-    let owner = field_text(lock_row, "instanceId");
+    let owner = field_text(lock_row, "leaseOwner");
     if owner.is_empty() {
         return None;
     }
@@ -610,7 +610,7 @@ fn takeover(
         tracing::warn!(job = %job_name, run = %run_id, "lock expired, ignoring it");
         Some(Takeover::Expired)
     } else if lease.is_some_and(|lease| lease < clock.now(facade)) {
-        tracing::warn!(job = %job_name, run = %run_id, instance = %field_text(lock, "instanceId"), "lock lease lapsed, taking the lock over");
+        tracing::warn!(job = %job_name, run = %run_id, instance = %field_text(lock, "leaseOwner"), "lock lease lapsed, taking the lock over");
         Some(Takeover::Reclaim)
     } else if let Some(owner) = gone_owner(factory, facade, lock, run_id) {
         tracing::warn!(job = %job_name, run = %run_id, instance = %owner, "lock holder is gone, taking the lock over");
@@ -2142,7 +2142,7 @@ impl LockPlan {
                 let by_job = Condition::bound("jobName", CompareOp::Equals);
                 let free = Condition::and(vec![by_job.clone(), Condition::is_null("jobRunId")]);
                 let held = Condition::and(vec![by_job.clone(), Condition::bound("jobRunId", CompareOp::Equals)]);
-                let set = ["jobRunId", "lastRunTime", "instanceId", "leaseExpireDate"];
+                let set = ["jobRunId", "lastRunTime", "leaseOwner", "leaseExpireDate"];
                 let seed = Condition::and(vec![by_job.clone(), Condition::is_null("runCount")]);
                 let step = Condition::and(vec![by_job.clone(), Condition::bound("runCount", CompareOp::Equals)]);
                 Ok(Self {
@@ -2150,7 +2150,7 @@ impl LockPlan {
                     insert_sql: insert(
                         entity,
                         dialect,
-                        &["jobName", "jobRunId", "lastRunTime", "instanceId", "leaseExpireDate"],
+                        &["jobName", "jobRunId", "lastRunTime", "leaseOwner", "leaseExpireDate"],
                     )?,
                     claim_free_sql: update(entity, dialect, &set, Some(&free))?.sql,
                     claim_run_sql: update(entity, dialect, &set, Some(&held))?.sql,

@@ -344,7 +344,7 @@ const idList = value =>
 // and its apply see the same set.
 function grantRevision(groupId) {
     const grants = rows(GRANT, {userGroupId: groupId})
-        .map(row => [row.userPermissionId, ms(row.fromDate), ms(row.thruDate), stamp(row)].join("|"))
+        .map(row => [row.userGroupPermissionId, row.userPermissionId, ms(row.fromDate), ms(row.thruDate), stamp(row)].join("|"))
         .sort()
     const authz = rows(AUTHZ, {userGroupId: groupId})
         .map(row =>
@@ -388,6 +388,7 @@ function getGroup(p) {
         .map(row =>
             Object.assign(
                 {
+                    userGroupMemberId: row.userGroupMemberId,
                     userId: row.userId,
                     fromDate: ms(row.fromDate),
                     thruDate: ms(row.thruDate),
@@ -401,6 +402,7 @@ function getGroup(p) {
         .sort((a, b) => Number(b.active) - Number(a.active) || (b.fromDate ?? 0) - (a.fromDate ?? 0))
     const grants = rows(GRANT, {userGroupId: group.userGroupId})
         .map(row => ({
+            userGroupPermissionId: row.userGroupPermissionId,
             userPermissionId: row.userPermissionId,
             description: permissionDescriptions.get(row.userPermissionId) || "",
             fromDate: ms(row.fromDate),
@@ -586,12 +588,17 @@ function storeGroup(p) {
 }
 
 // ===== memberships =====
-function memberRow(groupId, userId, fromDate) {
-    const at = ms(fromDate)
-    return (
-        Array.from(find(MEMBER, {userGroupId: groupId, userId}).forUpdate(true).list()).find(row => ms(row.fromDate) === at) ||
-        null
-    )
+// Scope the lookup to the subjects checked by this service. Older callers may still send the complete
+// business key. An unknown period id must never fall back to a new grant or another period.
+function memberRow(groupId, userId, memberId, fromDate) {
+    if (!groupId || !userId) return null
+    const findMember = find(MEMBER).condition("userGroupId", groupId).condition("userId", userId).forUpdate(true)
+    if (memberId) {
+        const row = findMember.condition("userGroupMemberId", memberId).one()
+        return row?.userGroupId === groupId && row.userId === userId ? row : null
+    }
+    if (fromDate == null || fromDate === "") return null
+    return findMember.condition("fromDate", fromDate).one()
 }
 // store#Membership: a dated membership in a registered bundle or a custom group, from a date (now when none) and until one, or a
 // change of an existing row's end date; never a second overlapping membership.
@@ -624,7 +631,9 @@ function storeMembership(p) {
     const account = p.userId ? one("moqui.security.UserAccount", {userId: p.userId}) : null
     if (!account) return refused("USER_UNAVAILABLE", "User " + (p.userId || "") + " is not available")
     const now = nowMs()
-    const existing = p.fromDate != null && p.fromDate !== "" ? memberRow(group.userGroupId, account.userId, p.fromDate) : null
+    const existing = memberRow(group.userGroupId, account.userId, p.userGroupMemberId, p.fromDate)
+    if (!existing && (p.userGroupMemberId || p.expectedRevision))
+        return refused("MEMBERSHIP_UNAVAILABLE", ec.l10n.localize("The membership is not available"))
     const fromDate = existing ? ms(existing.fromDate) : p.fromDate != null && p.fromDate !== "" ? ms(p.fromDate) : now
     const thruDate = p.thruDate != null && p.thruDate !== "" ? ms(p.thruDate) : null
     if (!Number.isFinite(fromDate) || (thruDate != null && (!Number.isFinite(thruDate) || thruDate <= fromDate)))
@@ -634,17 +643,19 @@ function storeMembership(p) {
             return refused("REVISION_CHANGED", "The membership changed since you read it; reload it", {revision: stamp(existing)})
         if (existing.thruDate && ms(existing.thruDate) <= now)
             return refused("MEMBERSHIP_ENDED", "An ended membership is kept as it was; add a new one")
-    } else {
-        if (fromDate < now - 60000) throw new Error(ec.l10n.localize("A new membership starts now or later"))
-        const overlapping = rows(MEMBER, {userGroupId: group.userGroupId, userId: account.userId}).some(
-            row => (ms(row.fromDate) ?? -Infinity) < (thruDate ?? Infinity) && (ms(row.thruDate) ?? Infinity) > fromDate
+    } else if (fromDate < now - 60000) throw new Error(ec.l10n.localize("A new membership starts now or later"))
+    const overlapping = rows(MEMBER, {userGroupId: group.userGroupId, userId: account.userId}).some(
+        row =>
+            row.userGroupMemberId !== existing?.userGroupMemberId &&
+            (ms(row.fromDate) ?? -Infinity) < (ms(row.thruDate) ?? Infinity) &&
+            (ms(row.fromDate) ?? -Infinity) < (thruDate ?? Infinity) &&
+            (ms(row.thruDate) ?? Infinity) > fromDate
+    )
+    if (overlapping)
+        return refused(
+            "MEMBERSHIP_EXISTS",
+            account.username + " is already a member of " + group.userGroupId + " for those dates"
         )
-        if (overlapping)
-            return refused(
-                "MEMBERSHIP_EXISTS",
-                account.username + " is already a member of " + group.userGroupId + " for those dates"
-            )
-    }
     // a new membership of one's own, or one's own kept longer, in a privileged bundle
     const widensOwn =
         account.userId === ec.user.userId && (!existing || (ms(existing.thruDate) ?? Infinity) < (thruDate ?? Infinity))
@@ -652,21 +663,21 @@ function storeMembership(p) {
         const own = ownPrivilegedRefusal(account, group.userGroupId)
         if (own) return refused(own.reasonCode, own.reason)
     }
-    const row = {userGroupId: group.userGroupId, userId: account.userId, fromDate, thruDate}
+    const row = {userGroupMemberId: existing?.userGroupMemberId, userGroupId: group.userGroupId, userId: account.userId, fromDate, thruDate}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
     auditReason(widensOwn && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
     const value = ec.entity.makeValue(MEMBER)
-    value.setFields(
-        {userGroupId: row.userGroupId, userId: row.userId, fromDate: iso(fromDate), thruDate: iso(thruDate)},
-        true,
-        null,
-        null
-    )
-    if (existing) value.update()
-    else value.create()
-    const stored = memberRow(row.userGroupId, row.userId, fromDate)
-    return {applied: true, userGroupId: row.userGroupId, userId: row.userId, fromDate, thruDate, revision: stamp(stored)}
+    if (existing) {
+        value.setFields({userGroupMemberId: existing.userGroupMemberId, thruDate: iso(thruDate)}, true, null, null)
+        value.update()
+    } else {
+        value.setSequencedIdPrimary()
+        value.setFields({userGroupId: row.userGroupId, userId: row.userId, fromDate: iso(fromDate), thruDate: iso(thruDate)}, true, null, null)
+        value.create()
+    }
+    const stored = memberRow(row.userGroupId, row.userId, value.userGroupMemberId)
+    return {...row, applied: true, userGroupMemberId: value.userGroupMemberId, revision: stamp(stored)}
 }
 
 // end#Membership: ends a membership at a date (now when none), keeping the row; any group, so a member of a privileged group or
@@ -681,41 +692,26 @@ function endMembership(p) {
             "PRIVILEGED_GROUP",
             group.userGroupId + " is a privileged group: only a member of it may change its members"
         )
-    const existing = memberRow(group.userGroupId, p.userId, p.fromDate)
+    const existing = memberRow(group.userGroupId, p.userId, p.userGroupMemberId, p.fromDate)
     if (!existing) return refused("MEMBERSHIP_UNAVAILABLE", ec.l10n.localize("The membership is not available"))
     if (!p.expectedRevision || p.expectedRevision !== stamp(existing))
         return refused("REVISION_CHANGED", "The membership changed since you read it; reload it", {revision: stamp(existing)})
     const now = nowMs()
     const given = p.thruDate != null && p.thruDate !== ""
-    // Ended now, it ends a millisecond before now: the session's group check takes a thru date as still open (inclusive, as
-    // Java's filterByDate), so one stored as now would be seen for the rest of this millisecond.
-    const thruDate = given ? ms(p.thruDate) : now - 1
+    const thruDate = given ? ms(p.thruDate) : now
     if (!Number.isFinite(thruDate) || thruDate < now - 60000) throw new Error(ec.l10n.localize("A membership ends now or later"))
     if (existing.thruDate && ms(existing.thruDate) <= now) return refused("MEMBERSHIP_ENDED", ec.l10n.localize("The membership has already ended"))
     const fromDate = ms(existing.fromDate)
-    // A date given is not before the start; ended now, a membership that started this millisecond ends before it and is not
-    // seen at all.
-    const end = given ? Math.max(thruDate, fromDate ?? thruDate) : thruDate
-    const row = {userGroupId: group.userGroupId, userId: existing.userId, fromDate, thruDate: end}
+    // The end is exclusive. Cancelling a future membership leaves an empty period.
+    const end = Math.max(thruDate, fromDate ?? thruDate)
+    const row = {userGroupMemberId: existing.userGroupMemberId, userGroupId: group.userGroupId, userId: existing.userId, fromDate, thruDate: end}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
     auditReason(reason, ["thruDate"])
     const value = ec.entity.makeValue(MEMBER)
-    value.setFields(
-        {userGroupId: row.userGroupId, userId: row.userId, fromDate: iso(fromDate), thruDate: iso(end)},
-        true,
-        null,
-        null
-    )
+    value.setFields({userGroupMemberId: row.userGroupMemberId, thruDate: iso(end)}, true, null, null)
     value.update()
-    return {
-        applied: true,
-        userGroupId: row.userGroupId,
-        userId: row.userId,
-        fromDate,
-        thruDate: end,
-        revision: stamp(memberRow(row.userGroupId, row.userId, fromDate))
-    }
+    return {...row, applied: true, revision: stamp(memberRow(row.userGroupId, row.userId, row.userGroupMemberId))}
 }
 
 // ===== grants =====
@@ -779,19 +775,33 @@ function evaluate(group, changes) {
         if (change.kind === "permission") {
             result.sealed = sealed.has(change.id)
             result.label = one("moqui.security.UserPermission", {userPermissionId: change.id})?.description || change.id
-            const openRows = grants.filter(row => row.userPermissionId === change.id && current(row, at))
-            result.before = openRows.length ? "granted" : "not granted"
+            const periods = grants.filter(row => row.userPermissionId === change.id)
+            const thruDate = ms(change.thruDate)
+            if (thruDate != null && !Number.isFinite(thruDate))
+                return refuse("INVALID_PERIOD", "The permission needs a valid end date")
             if (change.action === "add") {
                 const definition = registeredPermission(change.id, change.bundleGroupId)
                 if (!definition)
                     return refuse("UNREGISTERED_GRANT", change.id + " is not a permission of a registered bundle you may assign")
                 result.capabilityKindEnumId = definition.capabilityKindEnumId || null
                 result.bundleGroupId = definition.userGroupId
-                if (openRows.length) Object.assign(result, {noChange: true, after: "granted"})
-                else result.after = "granted"
+                // Fill only the gap at the requested start. A scheduled successor keeps its own dates and id.
+                const start = Math.max(ms(change.fromDate) ?? at, at)
+                if (!Number.isFinite(start) || (thruDate != null && thruDate <= start))
+                    return refuse("INVALID_PERIOD", "The permission must end after it starts")
+                const window = identity.grantWindow(periods, start, thruDate)
+                result.before = window ? "not granted" : "granted"
+                result.after = "granted"
+                if (window) Object.assign(result, window)
+                else result.noChange = true
             } else {
-                if (!openRows.length) Object.assign(result, {noChange: true, after: "not granted"})
-                else result.after = "ended"
+                // Only shorten the live grant. An end date beyond its current end cannot extend it.
+                const live = periods.find(row => open(row, at))
+                result.before = live ? "granted" : "not granted"
+                result.thruDate = Math.max(thruDate ?? at, at)
+                if (!live || result.thruDate >= (ms(live.thruDate) ?? Infinity))
+                    Object.assign(result, {noChange: true, after: result.before})
+                else Object.assign(result, {userGroupPermissionId: live.userGroupPermissionId, after: "ended"})
             }
             if (!result.noChange && result.sealed && !ec.user.hasPermission(change.id))
                 return refuse("SEALED_PERMISSION", change.id + " is sealed: only a holder of it may grant or end it")
@@ -947,7 +957,6 @@ function applyGrants(p) {
     const path = identity.administrationPath({})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
     const groupId = preview.group.userGroupId
-    const now = nowMs()
     const ownGroup = adminMember() && actorInGroup(groupId) && preview.changes.some(change => change.action === "add" && !change.noChange)
     auditReason(ownGroup ? ownAuditReason(reason) : reason, ["fromDate", "thruDate", "authzTypeEnumId"])
     let added = 0
@@ -959,10 +968,9 @@ function applyGrants(p) {
         .concat(effective.filter(change => change.kind === "scope"))
     for (const change of ordered) {
         if (change.kind === "permission" && change.action === "add") {
-            const fromDate = change.fromDate ? Math.max(ms(change.fromDate), now) : now
             const value = ec.entity.makeValue(GRANT)
             value.setFields(
-                {userGroupId: groupId, userPermissionId: change.id, fromDate: iso(fromDate), thruDate: iso(ms(change.thruDate))},
+                {userGroupId: groupId, userPermissionId: change.id, fromDate: iso(change.fromDate), thruDate: iso(change.thruDate)},
                 true,
                 null,
                 null
@@ -970,22 +978,14 @@ function applyGrants(p) {
             value.create()
             added++
         } else if (change.kind === "permission") {
-            const thruDate = change.thruDate ? Math.max(ms(change.thruDate), now) : now
-            for (const row of rows(GRANT, {userGroupId: groupId, userPermissionId: change.id}).filter(row => current(row, now))) {
-                const value = ec.entity.makeValue(GRANT)
-                value.setFields(
-                    {
-                        userGroupId: groupId,
-                        userPermissionId: change.id,
-                        fromDate: iso(ms(row.fromDate)),
-                        thruDate: iso(Math.max(thruDate, ms(row.fromDate) ?? thruDate))
-                    },
-                    true,
-                    null,
-                    null
-                )
-                value.update()
-            }
+            const value = ec.entity.makeValue(GRANT)
+            value.setFields(
+                {userGroupPermissionId: change.userGroupPermissionId, thruDate: iso(change.thruDate)},
+                true,
+                null,
+                null
+            )
+            value.update()
             ended++
         } else if (change.kind === "scope") {
             // a binding this request added with the set already (its bundle registers it) is left as written, not counted
@@ -1225,12 +1225,11 @@ function applyGrantProposal(p) {
     const added = []
     auditReason(account.userId === ec.user.userId && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
     for (const row of bundleList) {
-        const existing = rows(MEMBER, {userGroupId: row.bundleGroupId, userId: account.userId}).some(
-            member => (ms(member.thruDate) ?? Infinity) > fromDate
-        )
-        if (existing) continue
+        const principal = {userGroupId: row.bundleGroupId, userId: account.userId}
+        const period = identity.grantWindow(rows(MEMBER, principal), fromDate)
+        if (!period) continue
         const value = ec.entity.makeValue(MEMBER)
-        value.setFields({userGroupId: row.bundleGroupId, userId: account.userId, fromDate: iso(fromDate)}, true, null, null)
+        value.setFields({...principal, fromDate: iso(fromDate), thruDate: iso(period.thruDate)}, true, null, null)
         value.create()
         added.push(row.bundleGroupId)
     }

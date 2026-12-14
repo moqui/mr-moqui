@@ -85,7 +85,10 @@ spec({
             nameIsPattern: "Y", inheritAuthz: "Y"})
         make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
             authzActionEnumId: "AUTHZA_ALL"})
-        for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - 60000)})
+        // Both room specs share this group and its grant periods on a single worker.
+        for (const userId of USERS) make("moqui.security.UserGroupMember", {
+            userGroupMemberId: GROUP + "_" + userId, userGroupId: GROUP, userId, fromDate: new Date(0)
+        })
         shared.now = Math.floor(Date.now() / 1000) * 1000
         at(shared.now)
         // a device key of Sam's, as the app's sign-in makes one (named)

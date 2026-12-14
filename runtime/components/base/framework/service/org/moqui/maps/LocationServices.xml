@@ -17,8 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     share's current audience read it (a user whose entry is not revoked; a member of a group whose entry is not revoked
     who is in the snapshot of members the owner's adding of the group reached, LocationShareAudienceMember, while the
     membership row it names is current, so that whoever runs a group's membership gives nobody new a share; only a
-    snapshot member's own row, ended and reopened or deleted and made again with the same fromDate, which an
-    administrator can do in System › Access, lets that same person back), and every read checks that again; another
+    snapshot member's own period, ended and reopened, lets that same person back. Deleting that period removes
+    its snapshots, even when the replacement has the same start or id), and every read checks that again; another
     person's share, an ADMIN's request included, answers as not found. The model is entity/MapLocationEntities.xml, the
     logic LocationShares.js beside this file, the settings the conf's location element, the grants
     data/MapsLocationData.xml (LocationShareServices, every signed-in user).

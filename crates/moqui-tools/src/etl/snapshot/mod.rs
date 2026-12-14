@@ -16,6 +16,7 @@
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
 mod journal;
+pub mod proof;
 pub mod source;
 mod writer;
 

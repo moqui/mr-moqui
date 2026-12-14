@@ -28,9 +28,9 @@ along with this software (see the LICENSE.md file). If not, see
         statement stats; DATABASE_EXTERNAL reaches databases the entity groups do not use (db=ext:...), never on a
         production instance. -->
     <moqui.security.UserPermission userPermissionId="DATABASE_ADMIN" description="Tools: Database Administration"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="DATABASE_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0241" userGroupId="ADMIN_ADV" userPermissionId="DATABASE_ADMIN" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="DATABASE_EXTERNAL" description="Tools: External Databases"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="DATABASE_EXTERNAL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0242" userGroupId="ADMIN_ADV" userPermissionId="DATABASE_EXTERNAL" fromDate="0"/>
 
     <!-- System App artifacts/authz -->
     <artifactGroups artifactGroupId="SYSTEM_APP" description="System App (via root screen)">

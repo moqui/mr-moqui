@@ -1,0 +1,78 @@
+# Clean import rehearsal
+
+This is the limited [Step 3 proof](../../Data-Model-Review.md#9-next-steps). The [inventory](inventory.tsv) gives every
+physical table a disposition. The source is a disposable Java PostgreSQL database with synthetic data. The reader
+uses one read-only repeatable-read connection. The two independent MR targets run only the seed loader and
+the [offline import command](../../../docs/tools/Database.md). No web server, outbound connector or job runner
+participates in the import. Do not point this rehearsal at a live database.
+
+## Reproduce
+
+Run from the MR root, on Linux with Docker, PostgreSQL 18's image, Python 3, Java 21 and a release build with
+the embedded database and dev tools. Use the sibling Java checkout and component revisions in the
+[baseline](../baseline/revisions.txt), with its built `moqui.war` and PostgreSQL JDBC driver in the runtime.
+The Java source inventory reads the [original model export](../baseline/model/README.md) in
+`target/data-model/model/original/java.json`. Set `--out target/data-model/model/original` on the first export.
+The rehearsal creates a new private directory at `target/data-model/java`. Keep an earlier source in a separate
+directory before running `init` again.
+
+```sh
+src=plans/data-model-review/import/java.py
+python3 "$src" init
+python3 "$src" seed
+python3 "$src" fixtures
+python3 "$src" freeze
+python3 "$src" inventory
+diff -u plans/data-model-review/import/inventory.tsv target/data-model/java/inventory.tsv
+
+export MOQUI_IMPORT_REHEARSAL_BINARY="$PWD/target/release/moqui"
+cargo test -p moqui-host --test it clean_import_restart -- --ignored --nocapture
+python3 "$src" stop
+```
+
+The seed step loads seed, seed-initial and install data, then the Example component's shipped
+`ExampleZzzDemoData.xml`. The fixtures step loads seven rows through Java. The freeze step generates 200,016
+additional history rows and two historical audit subjects in PostgreSQL. On a new capture the framework's
+own telemetry counts (`artifact_hit` and `artifact_hit_bin`) can differ. Check the inventory diff and require
+matching source keys, dispositions and counts in the five tables being mapped.
+
+The Java commands copy component and runtime inputs into a new directory before loading anything. The source
+container listens on loopback only. Keep it running from `freeze` through the test. The SHA-256 of its private
+custom-format dump identifies that run. Different initializations generate new encryption keys, timestamps and
+dump identities. The scripts record the connection, encryption settings and test operator only in private files.
+Do not commit the settings, logs, dump, work databases or SQLite journal. The test starts fresh target directories
+under `target/data-model/restart-*` and saves aggregate checks in `result.json`. A failure keeps the journal and logs
+for inspection. The source has no external content in the five mapped projections. No application extensions
+contribute fields to these projections. The test entity with no SQL backing is absent from PostgreSQL.
+
+## Mapping version java-proof-1
+
+| Java table | In scope | Outside scope | Key and consumer |
+|---|---:|---:|---|
+| user_group_member | 2 | 2 | Map the two ProofExternal periods by group, account and exact start. Exclude the two Example demo accounts. Keep the gap and scheduled return. Audit history resolves a period by the entire former key. |
+| user_group_permission | 2 | 26 | One new grant and one matching ADMIN_PASSWORD seed override. Compare the installed identity, business fields and both endpoints. Conflicting ends fail. The installed seed retains its own stamp. |
+| entity_audit_log | 2 | 12 | Preserve both source audit IDs, original positional keys, business identities and stamps. A deleted subject has a distinct historical ID and no live grant. |
+| user_authc_factor | 1 | 1 | Decrypt the Java value, change the factor ID, seal on insert and reread with the new ID. The account is an external identity. |
+| user_login_history | 200017 | 0 | Map account and start to a reserved sequence ID. Preserve outcomes, end dates and last update stamps, including an explicit unknown. The reader has no access to password_used. There are no visit references in these rows. |
+
+The matched seed counts as a reconciled identity. The other 41 rows in these five tables are explicitly excluded.
+The other 569 tables are outside this conversion. A target seed provides the referenced group, installed permissions
+and factor type. Secured application data, other domains and content migration need their own reviewed projections.
+Each grant kind has a nonnumeric namespace for installed IDs. The rehearsal reserves through 900010 for the two
+period sequences and 2000000 for login history on each target. Normal sequence allocation must advance past them.
+
+The first target deliberately lacks ProofGroup. Its two membership writes and one permission write fail, so the
+dependent audit record waits. A different audit record, the encrypted row and the login history proceed. The
+test interrupts after the first 2048 login rows commit, before that cursor advances. It resumes, counts outcomes,
+supplies the missing group, and retries earlier errors before dependent rows. The second target shares the map
+and has its own outcome rows and checkpoints. It runs without interruption. Both targets must match the source
+projections and each other, including after two seed reloads. Catalog checks cover the primary keys, group
+foreign keys, validated constraints and removal of the password column. The command checks the model against
+the live catalog before writing.
+
+## Review the results
+
+Use the [verification record](verification.md) for the reconciled counts and performance comparison.
+After the grant changes, run `python3 plans/data-model-review/import/measure.py` from the repository root
+with all application components installed. The script reuses the [baseline workload runner](../baseline/workloads/README.md)
+and supplies an ID for each synthetic membership. A row count or result hash difference stops the comparison.

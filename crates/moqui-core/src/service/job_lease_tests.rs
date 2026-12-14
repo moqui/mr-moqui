@@ -49,7 +49,7 @@ fn a_renewal_skips_a_run_past_its_timeout_and_ends_a_run_that_lost_its_lock() {
         let mut lock = facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(holder));
-        lock.set("instanceId", Value::string(&instance));
+        lock.set("leaseOwner", Value::string(&instance));
         lock.set("leaseExpireDate", stamp(old_lease));
         lock.create(&facade).unwrap();
     }

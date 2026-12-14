@@ -381,15 +381,24 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="UserGroupMember" package="moqui.security" use="configuration" cache="true">
         <!-- the dates are audit-logged (Admin P3, impl-admin F23): a membership is a dated row, ended rather than deleted -->
-        <field name="userGroupId" type="id" is-pk="true"/>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true" enable-audit-log="create"/>
+        <field name="userGroupMemberId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.security.UserGroupMember')"/>
+        <field name="userGroupId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="userId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" audit-identity="true" enable-audit-log="true"/>
         <field name="thruDate" type="date-time" enable-audit-log="true"/>
         <relationship type="one" related="moqui.security.UserGroup" short-alias="group"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
         <relationship type="many" related="moqui.security.UserGroupPermission" short-alias="permissions">
             <key-map field-name="userGroupId"/></relationship>
+        <index name="UGM_PERIOD" unique="true">
+            <index-field name="userGroupId"/><index-field name="userId"/><index-field name="fromDate"/>
+        </index>
+        <index name="UGM_USER_PERIOD">
+            <index-field name="userId"/><index-field name="userGroupId"/>
+            <index-field name="fromDate"/><index-field name="thruDate"/>
+        </index>
     </entity>
     <view-entity entity-name="UserGroupMemberUser" package="moqui.security">
         <member-entity entity-alias="UGM" entity-name="moqui.security.UserGroupMember"/>
@@ -404,14 +413,19 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UG"/>
     </view-entity>
     <entity entity-name="UserGroupPermission" package="moqui.security" use="configuration" cache="true" short-alias="userGroupPermissions">
-        <field name="userGroupId" type="id" is-pk="true"/>
-        <field name="userPermissionId" type="id-long" is-pk="true"/>
+        <field name="userGroupPermissionId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.security.UserGroupPermission')"/>
+        <field name="userGroupId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="userPermissionId" type="id-long" not-null="true" create-only="true" audit-identity="true"/>
         <!-- the dates are audit-logged (Admin P3, impl-admin F23): a grant is a dated row, ended rather than deleted -->
-        <field name="fromDate" type="date-time" is-pk="true" enable-audit-log="create"/>
+        <field name="fromDate" type="date-time" not-null="true" audit-identity="true" enable-audit-log="true"/>
         <field name="thruDate" type="date-time" enable-audit-log="true"/>
         <relationship type="one" related="moqui.security.UserGroup" short-alias="group"/>
         <relationship type="one-nofk" related="moqui.security.UserPermission" short-alias="permission">
             <description>No FK in order to allow arbitrary permissions (ie not pre-configured).</description></relationship>
+        <index name="UGP_PERIOD" unique="true">
+            <index-field name="userGroupId"/><index-field name="userPermissionId"/><index-field name="fromDate"/>
+        </index>
     </entity>
     <view-entity entity-name="UserPermissionCheck" package="moqui.security">
         <member-entity entity-alias="UGM" entity-name="moqui.security.UserGroupMember"/>

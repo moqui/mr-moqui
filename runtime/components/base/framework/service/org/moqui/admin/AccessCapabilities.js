@@ -525,6 +525,7 @@ function getGrantReview(p) {
                     kind,
                     kindLabel: (kind ? kindLabels[kind] : "Not registered") + (sealed ? " · Sealed" : ""),
                     sealed,
+                    userGroupPermissionId: grant.userGroupPermissionId,
                     fromDate: lib.ms(grant.fromDate),
                     thruDate: lib.ms(grant.thruDate),
                     scope:
@@ -558,6 +559,7 @@ function getGrantReview(p) {
             memberList.push(
                 Object.assign({}, base, lib.userLabel(member.userId), {
                     userId: member.userId,
+                    userGroupMemberId: member.userGroupMemberId,
                     fromDate: lib.ms(member.fromDate),
                     thruDate: lib.ms(member.thruDate)
                 })
@@ -637,7 +639,7 @@ function holders(groupId, at) {
     return history
         .withDeleted(MEMBER, lib.rows(MEMBER, {userGroupId: groupId}), at, {userGroupId: groupId})
         .filter(row => lib.open(row, at))
-        .map(row => Object.assign({userId: row.userId, fromDate: lib.ms(row.fromDate), thruDate: lib.ms(row.thruDate)}, lib.userLabel(row.userId)))
+        .map(row => Object.assign({userGroupMemberId: row.userGroupMemberId, userId: row.userId, fromDate: lib.ms(row.fromDate), thruDate: lib.ms(row.thruDate)}, lib.userLabel(row.userId)))
 }
 
 // The groups that held permission `permissionId` at `at`.

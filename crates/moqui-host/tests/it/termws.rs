@@ -1202,6 +1202,7 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
         for group in groups.values() {
             let mut member = group.clone();
             member.set("userId", moqui_lib::object::Value::string("TERM_NAME_TAKER"));
+            member.set_sequenced_id_primary(&facade).unwrap();
             member.create(&facade).unwrap();
         }
     }

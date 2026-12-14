@@ -24,9 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="DEV_AIDE_VIEW" description="Dev AIDE: browse, search and read files"/>
     <moqui.security.UserPermission userPermissionId="DEV_AIDE_EXTEND" description="Dev AIDE: write site components, publish, and run code as the server (services for real, scripts, specs, seed loads, ci.xml in a terminal)"/>
     <moqui.security.UserPermission userPermissionId="DEV_AIDE" description="Dev AIDE: everything, upstream edits and every git command"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="DEV_AIDE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="DEV_AIDE_USERS" userPermissionId="DEV_AIDE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="DEV_AIDE_EXTENDERS" userPermissionId="DEV_AIDE_EXTEND" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0053" userGroupId="ADMIN" userPermissionId="DEV_AIDE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0844" userGroupId="DEV_AIDE_USERS" userPermissionId="DEV_AIDE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0843" userGroupId="DEV_AIDE_EXTENDERS" userPermissionId="DEV_AIDE_EXTEND" fromDate="0"/>
 
     <artifactGroups artifactGroupId="DEV_AIDE_APP" description="Dev AIDE App (via root screen)">
         <artifacts artifactName="component://dev-aide/screen/DevAide.xml" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>

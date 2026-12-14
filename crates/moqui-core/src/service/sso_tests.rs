@@ -641,7 +641,7 @@ fn a_sign_in_gives_and_ends_only_the_groups_its_role_maps_may() {
         &[
             ("userGroupId", Value::string("SSO_SEALED")),
             ("userPermissionId", Value::string("ADMIN_PASSWORD")),
-            ("fromDate", crate::user::now_value()),
+            ("fromDate", crate::user::stamp_value(4_102_444_800_000)),
         ],
     );
     for (role, group) in [("staff", "SSO_STAFF"), ("root", "ADMIN"), ("sealed", "SSO_SEALED")] {
@@ -675,6 +675,28 @@ fn a_sign_in_gives_and_ends_only_the_groups_its_role_maps_may() {
             ],
         );
     }
+    // A previously ended role with a scheduled return may be granted again during the gap.
+    seed(
+        &facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupMemberId", Value::string("PAST")),
+            ("userId", Value::string("SSO_DEE")),
+            ("userGroupId", Value::string("SSO_STAFF")),
+            ("fromDate", crate::user::stamp_value(0)),
+            ("thruDate", crate::user::stamp_value(1_000)),
+        ],
+    );
+    seed(
+        &facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupMemberId", Value::string("FUTURE")),
+            ("userId", Value::string("SSO_DEE")),
+            ("userGroupId", Value::string("SSO_STAFF")),
+            ("fromDate", crate::user::stamp_value(4_102_444_800_000)),
+        ],
+    );
     // Every role: only the ordinary group is given; the privileged and the sealed ones are passed over.
     sync_account(
         &facade,
@@ -684,9 +706,26 @@ fn a_sign_in_gives_and_ends_only_the_groups_its_role_maps_may() {
     )
     .unwrap();
     assert_eq!(groups_of(&facade, "SSO_DEE"), ["ADMIN", "BY_HAND", "SSO_STAFF"]);
+    let current = active_members(&facade, "SSO_DEE")
+        .unwrap()
+        .into_iter()
+        .find(|row| field(row, "userGroupId") == "SSO_STAFF")
+        .unwrap();
+    assert_eq!(
+        current.get("thruDate"),
+        Some(&crate::user::stamp_value(4_102_444_800_000))
+    );
     // No role: the mapped group ends; the administrator's own membership and the one given by hand stay.
     sync_account(&facade, &flow, &profile("sub-dee", "sso.dee", &[]), "sso.dee").unwrap();
     assert_eq!(groups_of(&facade, "SSO_DEE"), ["ADMIN", "BY_HAND"]);
+    let later = facade
+        .find("moqui.security.UserGroupMember")
+        .unwrap()
+        .eq("userGroupMemberId", Value::string("FUTURE"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(later.get("thruDate").is_none_or(Value::is_null));
     // A new account with no role gets no privileged default group.
     sync_account(&facade, &flow, &profile("sub-eve", "sso.eve", &["root"]), "sso.eve").unwrap();
     let eve = facade

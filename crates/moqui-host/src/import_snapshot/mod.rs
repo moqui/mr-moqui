@@ -88,12 +88,19 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         let connection = Reader::open(&source);
         source.password.zeroize();
         let mut reader = connection?;
-        let (set, mapper) = match options.set.as_str() {
-            "fixture" => fixture::prepare(&options.snapshot),
-            _ => return Err(crate::usage::command_usage("import-snapshot")),
-        };
-        drop(crypt);
-        run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+        match options.set.as_str() {
+            "fixture" => {
+                let (set, mapper) = fixture::prepare(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
+            "java-proof" => {
+                let (set, mapper) = snapshot::proof::prepare(&options.snapshot, &facade, crypt)?;
+                snapshot::proof::check_reservations(&facade)?;
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;
+                snapshot::proof::verify(&facade)
+            }
+            _ => Err(crate::usage::command_usage("import-snapshot")),
+        }
     })();
     drop(factory);
     drop(db);

@@ -1,10 +1,12 @@
 # Data model review
 
-**Review of 2026-12-13.** [Step 1 recorded](data-model-review/baseline/README.md) the original models,
-physical catalogs and SQL workloads, including partial loads on MySQL and MariaDB. Complete the framework
-mechanisms [next](#9-next-steps). Only then start Java migration or domain changes. Prove restart on a small import into a clean
-MR database before converting keys broadly. The [domain files](data-model-review/) give the mappings and
-checks. Implementation is pending except for the [fixes already made](#11-faults-found-on-the-way).
+**Review of 2026-12-13.** [Step 1](data-model-review/baseline/README.md) captured the original models,
+physical catalogs and SQL workloads, including partial loads on MySQL and MariaDB. Step 2 added the
+[model checks](data-model-review/lint/README.md), shared framework mechanisms and
+[offline importer](../docs/tools/Database.md#offline-snapshot-import). [Step 3](data-model-review/import/verification.md)
+converted the two grant keys and compared a resumed import with a clean run on a disposable Java PostgreSQL
+snapshot. The proof covers five tables. Continue with identity in [Step 4](#9-next-steps) before expanding the
+conversion. The [domain files](data-model-review/) give the mappings and checks.
 
 The original inventory and batch reports record the December 12 read. This review checked selected paths against
 mr-moqui `067e5b027` and mr-mantle `ea1cac33`, including the regression specifications. A second check the same day
@@ -574,8 +576,11 @@ are in each file's section 6.
 
 ## 7. Framework support
 
-Complete the shared mechanisms before migration or domain work. F5 applies the completed F10 tooling
-to the source data. F6 includes the generic audit support first and each affected domain reader at conversion.
+The table records the design decisions before implementation. F5 applies the F10 tooling to each source.
+F6 includes generic audit support and moves each affected domain reader at conversion. The first conversion
+covers grant periods. For F7, posting keeps its domain evidence alongside the shared receipt while existing
+readers depend on it. Anonymous operations that use bearer credentials retain their own authorization checks.
+The scope-only quota fence remains separate as specified in [Framework-Core](data-model-review/Framework-Core.md).
 
 | | What | State |
 |---|---|---|

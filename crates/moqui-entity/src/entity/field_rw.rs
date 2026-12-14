@@ -1214,6 +1214,11 @@ fn insert_audit(
         row.insert("changeReason".to_string(), Value::string(reason));
     }
     put_pk(&mut row, entity, values);
+    if let Some((subject, group)) = &change.identity.grant {
+        // Keep organization joins and group filters independent of current membership.
+        row.insert("pkSecondaryValue".to_string(), Value::string(subject));
+        row.insert("pkRestCombinedValue".to_string(), Value::string(group));
+    }
     row.insert("originalKeyJson".to_string(), Value::string(&change.identity.original));
     if let Some(text) = &change.identity.business {
         row.insert("businessIdentityJson".to_string(), Value::string(text));

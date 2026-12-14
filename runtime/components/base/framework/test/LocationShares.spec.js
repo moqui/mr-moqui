@@ -18,7 +18,7 @@
 // the audience version), and goes to its XMPP contacts alone, never its users, groups, link, latest or trail; each share's
 // report reaches those contacts, rounded when approximate, a contact added later only from then on and told, an end and
 // a revoke as an empty item. It
-// ends its memberships and stops its shares in cleanup, so it runs again on --db existing.
+// deletes its test memberships and stops its shares in cleanup, so it runs again on --db existing.
 // Run: ./moq test framework --spec LocationShares
 const S = "org.moqui.maps.LocationServices."
 const A = "LOC_SHARE_A"
@@ -144,15 +144,14 @@ spec({
     cleanupSpec() {
         capture().disable()
         capture().clear()
-        // the spec's shares stopped and its memberships ended, by the clock, so a run on --db existing starts clean
+        // the spec's shares stopped and its test memberships removed, so a run on --db existing starts clean
         for (const share of Array.from(as(A, "find#MyShares").shareList || [])) as(A, "stop#Share", {shareId: share.shareId})
         sys(() =>
             ec.entity
                 .find("moqui.security.UserGroupMember")
                 .condition("userGroupId", "in", [GROUP, OTHER_GROUP, BIG_GROUP])
                 .condition("userId", "in", USERS)
-                .condition("thruDate", null)
-                .updateAll({thruDate: new Date(Date.now() - 1000)})
+                .deleteAll()
         )
         sys(() =>
             ec.entity.find("moqui.chat.ChatUserBlock").condition("userId", "in", [D, I]).condition("blockedUserId", A).deleteAll()
@@ -297,9 +296,13 @@ feature(
                 fromDate: new Date(shared.now - DAY),
                 lastUpdatedStamp: new Date(shared.now - DAY)
             })
-            // B, removed above, is put back by a new row: still nothing until the owner adds the group again
+            // Even a replacement using the exact start and explicit id of B's deleted period needs a new snapshot.
             later(1000)
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: B, fromDate: new Date(shared.now - 500)})
+            const membership = "moqui.security.UserGroupMember"
+            const prior = rows(membership, {userGroupId: GROUP, userId: B})[0]
+            const userGroupMemberId = prior.userGroupMemberId
+            sys(() => ec.entity.find(membership).condition("userGroupMemberId", userGroupMemberId).deleteAll())
+            make(membership, {userGroupMemberId, userGroupId: GROUP, userId: B, fromDate: prior.fromDate})
             later(6000)
             const second = report(shareId, "45.6", "-122.6")
             const removed = {
@@ -1203,6 +1206,9 @@ feature("a revoke goes through when stop#DeviceShares fails on a share that is n
 
 feature("a share sent from a device takes reports of the audience version its person confirmed: a group added again with a new member, after a revoke, is refused with nothing written or pushed", {
     when() {
+        // C joined in the earlier group fixture. End that period before this owner's snapshot.
+        sys(() => ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: GROUP, userId: C})
+            .condition("thruDate", null).updateAll({thruDate: new Date(shared.now)}))
         const phone = deviceKey("Spec audience phone")
         later(6000)
         const shareId = asDevice(phone, "create#Share", {audienceList: [toUser(J), toGroup(GROUP)], thruDate: new Date(shared.now + HOUR)}).shareId
@@ -1233,7 +1239,8 @@ feature("a share sent from a device takes reports of the audience version its pe
         out.browser = as(A, "report#Position", {shareId: browserShare, latitude: "41.5", longitude: "-111.9", observedDate: new Date(shared.now)})
         as(A, "stop#Share", {shareId})
         as(A, "stop#Share", {shareId: browserShare})
-        sys(() => ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: GROUP, userId: C}).updateAll({thruDate: new Date(Date.now() - 1000)}))
+        sys(() => ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: GROUP, userId: C})
+            .condition("thruDate", null).updateAll({thruDate: new Date(shared.now)}))
         return out
     },
     then(out) {

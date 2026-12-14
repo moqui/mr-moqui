@@ -837,7 +837,7 @@ fn sync_account_rows(
     }
     for group in &wanted {
         if !held.contains(group) {
-            add_member(group, &user_id, &now)?;
+            add_member(facade, group, &user_id, &now)?;
         }
     }
     let default_group = Some(field(flow, "defaultUserGroupId")).filter(|group| !group.is_empty());
@@ -856,38 +856,52 @@ fn sync_account_rows(
         let group = field(member, "userGroupId");
         if managed.contains(&group) && !wanted.contains(&group) && group != default_group {
             let mut parameters = BTreeMap::new();
-            parameters.insert("userGroupId".to_string(), Value::string(&group));
-            parameters.insert("userId".to_string(), Value::string(&user_id));
             parameters.insert(
-                "fromDate".to_string(),
-                member.get("fromDate").cloned().unwrap_or(Value::Null),
+                "userGroupMemberId".to_string(),
+                member.get("userGroupMemberId").cloned().unwrap_or(Value::Null),
             );
             parameters.insert("thruDate".to_string(), now.clone());
             call("update#moqui.security.UserGroupMember", parameters)?;
         }
     }
     if !default_group.is_empty() && active_members(facade, &user_id)?.is_empty() {
-        add_member(&default_group, &user_id, &now)?;
+        add_member(facade, &default_group, &user_id, &now)?;
     }
     Ok(username)
 }
 
-fn add_member(group: &str, user_id: &str, now: &Value) -> Result<(), LibError> {
+fn add_member(facade: &EntityFacade, group: &str, user_id: &str, now: &Value) -> Result<(), LibError> {
     let mut parameters = BTreeMap::new();
     parameters.insert("userGroupId".to_string(), Value::string(group));
     parameters.insert("userId".to_string(), Value::string(user_id));
     parameters.insert("fromDate".to_string(), now.clone());
+    // A returning role fills the gap up to the next scheduled membership. An empty period grants nothing.
+    let future = facade
+        .find("moqui.security.UserGroupMember")?
+        .disable_authz()
+        .use_cache(false)
+        .eq("userGroupId", Value::string(group))
+        .eq("userId", Value::string(user_id))
+        .condition(crate::entity::Condition::greater("fromDate", now.clone()))
+        .order_by("fromDate", false)
+        .list()?;
+    if let Some(start) = future.iter().find_map(|row| {
+        let start = row.get("fromDate")?;
+        crate::user::grant_not_ended(row.get("thruDate"), start).then_some(start)
+    }) {
+        parameters.insert("thruDate".to_string(), start.clone());
+    }
     call("create#moqui.security.UserGroupMember", parameters).map(|_| ())
 }
 
 /// Whether a sign-in may give a membership in the group: never a privileged group, and never one that grants a sealed
-/// permission now (the effective lists of `user-facade` `authz`), the two things only a member or a holder gives.
+/// permission now or later (the effective lists of `user-facade` `authz`), the two things only a member or a holder gives.
 fn sso_may_give(facade: &EntityFacade, group: &str) -> Result<bool, LibError> {
     if super::security_checks::privileged_groups().contains(group) {
         return Ok(false);
     }
     let sealed = super::security_checks::sealed_permissions();
-    let now = crate::user::now_millis();
+    let now = crate::user::now_value();
     let grants = facade
         .find("moqui.security.UserGroupPermission")?
         .disable_authz()
@@ -895,11 +909,7 @@ fn sso_may_give(facade: &EntityFacade, group: &str) -> Result<bool, LibError> {
         .use_cache(false)
         .list()?;
     Ok(!grants.values().iter().any(|row| {
-        let from = row.get("fromDate").and_then(crate::user::value_millis);
-        let thru = row.get("thruDate").and_then(crate::user::value_millis);
-        sealed.contains(&field(row, "userPermissionId"))
-            && from.is_none_or(|from| from <= now)
-            && thru.is_none_or(|thru| thru > now)
+        sealed.contains(&field(row, "userPermissionId")) && crate::user::grant_not_ended(row.get("thruDate"), &now)
     }))
 }
 
@@ -1085,7 +1095,7 @@ fn note_verified_address(
 
 /// The user's `UserGroupMember` rows in date now.
 fn active_members(facade: &EntityFacade, user_id: &str) -> Result<Vec<EntityValue>, LibError> {
-    let now = crate::user::now_millis();
+    let now = crate::user::now_value();
     let rows = facade
         .find("moqui.security.UserGroupMember")?
         .disable_authz()
@@ -1095,11 +1105,7 @@ fn active_members(facade: &EntityFacade, user_id: &str) -> Result<Vec<EntityValu
     Ok(rows
         .values()
         .iter()
-        .filter(|row| {
-            let from = row.get("fromDate").and_then(crate::user::value_millis);
-            let thru = row.get("thruDate").and_then(crate::user::value_millis);
-            from.is_none_or(|from| from <= now) && thru.is_none_or(|thru| thru > now)
-        })
+        .filter(|row| crate::user::grant_open(row.get("fromDate"), row.get("thruDate"), &now))
         .cloned()
         .collect())
 }

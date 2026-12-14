@@ -114,10 +114,10 @@ Other conf properties are environment variables with underscore names.
 ";
 
 const IMPORT_SNAPSHOT: &str = "\
-moqui import-snapshot --set fixture --source FILE --snapshot ID --journal FILE --operator USER
+moqui import-snapshot --set fixture|java-proof --source FILE --snapshot ID --journal FILE --operator USER
     [--create] [--page-size N] [--interrupt-after-page N]
 
-Use a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set
+The java-proof set accepts only the disposable source in plans/data-model-review/import.\nUse a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set
 moqui_conf__user_facade__login__history_store=false on this disposable dev or test runtime.
 Supply the operator password on stdin through a private pipe. Start no other writer.
 Grant direct create and view access to the mapped entities. See docs/tools/Database.md.

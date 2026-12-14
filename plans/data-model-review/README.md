@@ -6,12 +6,9 @@ decisions in §§10 and 12 refine them. The batch reports in §10 explain earlie
 faults found during the reads, including fixes already made.
 
 Use the files below together for a change that crosses domains. Each gives the evidence, proposed changes and
-migration work. The original search counts describe scope at the time of the reads. The revised designs
-still need implementation and verification.
-
-Complete the [framework mechanisms](../Data-Model-Review.md#7-framework-support) after baseline capture.
-Use fixtures before starting Java mappings or domain changes. Prove the first clean import can resume,
-then carry each conversion with its affected readers, writers and reconciliation checks.
+migration work. The original search counts describe scope at the time of the reads. See the
+[baseline](baseline/README.md), [model checks](lint/README.md) and [clean import rehearsal](import/README.md)
+for the first conversion. Carry each subsequent conversion with its readers, writers and reconciliation checks.
 
 | Domain | Packages | File |
 |---|---|---|

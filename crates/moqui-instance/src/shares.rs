@@ -96,16 +96,11 @@ pub fn holders(facade: &EntityFacade, instance_id: &str) -> Result<Vec<HolderKey
         .as_ref()
         .map(|environment| field(environment, "approverUserGroupId"))
         .unwrap_or_default();
-    let now_millis = moqui_core::user::now_millis();
+    let now = moqui_core::user::now_value();
     let members = |group: &str| -> Result<Vec<String>, LibError> {
         let mut users: Vec<String> = rows(facade, "moqui.security.UserGroupMember", "userGroupId", group)?
             .iter()
-            .filter(|member| {
-                member
-                    .get("thruDate")
-                    .and_then(moqui_core::user::value_millis)
-                    .is_none_or(|thru| thru > now_millis)
-            })
+            .filter(|member| moqui_core::user::membership_open(member, &now))
             .map(|member| field(member, "userId"))
             .collect();
         users.sort_unstable();

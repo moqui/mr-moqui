@@ -802,11 +802,7 @@ pub fn quota_limits(
         .disable_authz()
         .list()?
         .iter()
-        .filter(|row| {
-            row.get("thruDate").is_none_or(|thru| {
-                thru.is_null() || moqui_lib::object::compare_obj(thru, &now).is_ok_and(|order| order.is_gt())
-            })
-        })
+        .filter(|row| moqui_core::user::membership_open(row, &now))
         .filter_map(|row| row.get("userGroupId").cloned())
         .collect();
     groups.push(Value::string("ALL_USERS"));

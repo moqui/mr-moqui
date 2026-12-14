@@ -1042,8 +1042,8 @@ fn transfer_alert_rule_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
             .for_update(true)
             .one()?
         {
-            lock.set("claimToken", Value::Null);
-            lock.set("claimedUntil", Value::Null);
+            lock.set("leaseToken", Value::Null);
+            lock.set("leaseExpireDate", Value::Null);
             lock.update(&facade)?;
         }
     }

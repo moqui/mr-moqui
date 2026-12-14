@@ -31,8 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserAccount userId="LRA_OMAR" username="lra.omar" userFullName="Omar Haddad"/>
 
     <!-- Comms access, to open each room on the Chat screen -->
-    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="LRA_SAM" fromDate="2026-11-01 09:00:00"/>
-    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="LRA_OMAR" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="TEST_UGM_0002" userGroupId="BASIC_COMMS_USERS" userId="LRA_SAM" fromDate="2026-11-01 09:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="TEST_UGM_0001" userGroupId="BASIC_COMMS_USERS" userId="LRA_OMAR" fromDate="2026-11-01 09:00:00"/>
 
     <moqui.chat.ChatActor chatActorId="LRA_SAM" kindEnumId="CakLocal" userId="LRA_SAM" createdDate="2026-11-01 09:00:00"/>
     <moqui.chat.ChatActor chatActorId="LRA_ANA" kindEnumId="CakLocal" userId="LRA_ANA" createdDate="2026-11-01 09:00:00"/>

@@ -1462,9 +1462,9 @@ take the index refresh interval to appear.
 - A new database loads `TelemetryData.xml`, `ReportSetupData.xml` and `ReportEmailData.xml` from the conf's `load-data`
   list (the retention, rollup and alert jobs, the `ReportAlert` topic and the report email template). Before the review
   pass they were not on that list, so a database created then lacks them: load them as below.
-- The entity check creates the `moqui.report` and `moqui.monitor` tables, and adds `claimToken` and `claimedUntil` to
-  `AlertRuleLock`. `ScreenScheduled` gains report definition,
-  owner and pause fields, and `ScreenScheduledLock` gains lease fields. On an existing database, review any records
+- The entity check creates the `moqui.report` and `moqui.monitor` tables. `AlertRuleLock` and `ScreenScheduledLock`
+  store a `leaseToken` and a `leaseExpireDate` measured by the database clock. `ScreenScheduled` gains report
+  definition, owner and pause fields. On an existing database, review any records
   you customized with the same ids, then load only the new seed files:
 
   ```sh

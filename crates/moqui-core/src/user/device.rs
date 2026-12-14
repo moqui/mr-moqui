@@ -439,8 +439,7 @@ pub fn display_account_refusal(facade: &EntityFacade, user_id: &str) -> Result<O
             .list()?;
         for grant in grants.values() {
             let permission = text(grant, "userPermissionId");
-            let open = millis(grant, "fromDate").is_none_or(|from| from <= now)
-                && millis(grant, "thruDate").is_none_or(|thru| thru > now);
+            let open = super::authz::membership_open(grant, &super::stamp_value(now));
             if open && sealed.contains(&permission) {
                 return Ok(Some(format!(
                     "the display account holds the sealed permission {permission} through {group}"

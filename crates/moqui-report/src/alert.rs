@@ -919,7 +919,7 @@ fn notify(
                 }
                 // Another evaluator is sending this group now: its claim is younger than a send may take. A rule's
                 // claim keeps other evaluators off for CLAIM_MS, but one that outlived it may still be sending. Claims
-                // are on the wall clock, as the rule's is: an evaluation's effective time may be anywhere.
+                // for individual sends use the wall clock regardless of the evaluation's effective time.
                 let wall = moqui_core::user::now_millis();
                 let since = millis(row.get("sendingSince"));
                 if since != 0 && wall.saturating_sub(since) < SEND_CLAIM_MS {
@@ -1212,7 +1212,7 @@ const LOCK: &str = "moqui.report.AlertRuleLock";
 const CLAIM_MS: i64 = 300_000;
 
 fn claim_token(lock: &moqui_core::entity::EntityValue) -> Option<&str> {
-    lock.get("claimToken")
+    lock.get("leaseToken")
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
 }
@@ -1238,19 +1238,14 @@ fn claim(
             if now.saturating_sub(millis(lock.get("lastEvaluated"))) < interval {
                 return Ok(None);
             }
-            // Claims expire on the wall clock: they guard against stopped evaluators, not evaluation time.
-            let wall = moqui_core::user::now_millis();
-            let held_until = lock
-                .get("claimedUntil")
-                .map(moqui_lib::object::to_plain_string)
-                .and_then(|until| until.parse::<i64>().ok())
-                .unwrap_or(0);
-            if claim_token(&lock).is_some() && held_until > wall {
+            // Evaluators may use different effective times. Only the database clock times the lease.
+            let database_now = moqui_core::cluster::db_now(entity);
+            if claim_token(&lock).is_some() && millis(lock.get("leaseExpireDate")) > database_now {
                 return Ok(None);
             }
             let token = moqui_core::entity::uuid_v4()?;
-            lock.set("claimToken", Value::string(&token));
-            lock.set("claimedUntil", Value::I64(wall + CLAIM_MS));
+            lock.set("leaseToken", Value::string(&token));
+            lock.set("leaseExpireDate", stamp(database_now + CLAIM_MS)?);
             lock.update(entity)?;
             Ok(Some(token))
         })
@@ -1286,7 +1281,9 @@ fn finish(
                 .for_update(true)
                 .one()?
                 .ok_or_else(|| fail("alert rule evaluation lock disappeared"))?;
-            if claim_token(&lock) != Some(token) {
+            if !claim_token(&lock)
+                .is_some_and(|held| moqui_lib::codec::constant_time_eq(held.as_bytes(), token.as_bytes()))
+            {
                 return Err(fail(
                     "alert rule claim expired and another evaluator took the rule; this result is discarded",
                 ));
@@ -1300,8 +1297,8 @@ fn finish(
                 }
                 lock.set("lastEvaluated", stamp(now)?);
             }
-            lock.set("claimToken", Value::Null);
-            lock.set("claimedUntil", Value::Null);
+            lock.set("leaseToken", Value::Null);
+            lock.set("leaseExpireDate", Value::Null);
             lock.update(entity)
         })
 }

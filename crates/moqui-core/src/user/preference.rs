@@ -20,8 +20,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::authz::membership_open;
 use moqui_db::sql::Condition;
-use moqui_lib::object::{compare_obj, to_plain_string, Value};
+use moqui_lib::object::{to_plain_string, Value};
 
 use super::login::{entity_facade, now_effective_value, now_value};
 use super::session;
@@ -176,7 +177,7 @@ fn groups_at(user_id: &str, now: &Value) -> Result<BTreeSet<String>, Error> {
     let rows = facade.find(GROUP_MEMBER)?.eq("userId", Value::string(user_id)).list()?;
     Ok(rows
         .iter()
-        .filter(|row| date_open(row, "fromDate", "thruDate", now))
+        .filter(|row| membership_open(row, now))
         .filter_map(|row| text(row, "userGroupId").filter(|id| !id.is_empty()))
         .collect())
 }
@@ -293,7 +294,7 @@ fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<
     let _authz = without_authz();
     let facade = entity_facade()?;
     let members = facade.find(GROUP_MEMBER)?.eq("userId", Value::string(user_id)).list()?;
-    for member in members.iter().filter(|row| date_open(row, "fromDate", "thruDate", now)) {
+    for member in members.iter().filter(|row| membership_open(row, now)) {
         let Some(group) = text(member, "userGroupId") else {
             continue;
         };
@@ -302,7 +303,7 @@ fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<
             .eq("userGroupId", Value::string(group))
             .eq("userPermissionId", Value::string(user_permission_id))
             .list()?;
-        if grants.iter().any(|row| date_open(row, "fromDate", "thruDate", now)) {
+        if grants.iter().any(|row| membership_open(row, now)) {
             return Ok(true);
         }
     }
@@ -311,26 +312,6 @@ fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<
 
 fn group_values(user_id: Option<&str>) -> Result<Vec<Value>, Error> {
     Ok(user_group_ids(user_id)?.into_iter().map(Value::String).collect())
-}
-
-/// Whether a membership or grant row is open at `now` on its `fromDate` and `thruDate`, as [`user_has_permission`]
-/// reads them ([`date_open`]).
-pub(super) fn date_open_inclusive(row: &EntityValue, now: &Value) -> bool {
-    date_open(row, "fromDate", "thruDate", now)
-}
-
-/// `EntityList.filterByDate`: a missing from date has started and a missing thru date is open. Both ends are inclusive,
-/// so a row whose thru date is now is still open.
-fn date_open(row: &EntityValue, from: &str, thru: &str, now: &Value) -> bool {
-    let started = match row.get(from) {
-        None | Some(Value::Null) => true,
-        Some(from) => compare_obj(from, now).is_ok_and(|order| order.is_le()),
-    };
-    let open = match row.get(thru) {
-        None | Some(Value::Null) => true,
-        Some(thru) => compare_obj(thru, now).is_ok_and(|order| order.is_ge()),
-    };
-    started && open
 }
 
 fn property(key: &str) -> Option<String> {

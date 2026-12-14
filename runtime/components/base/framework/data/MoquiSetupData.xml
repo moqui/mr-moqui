@@ -251,17 +251,17 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== ElasticSearch Setup Data ========== -->
 
     <moqui.security.UserPermission userPermissionId="SearchRemote" description="Search store access through /search"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SearchRemote" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0229" userGroupId="ADMIN" userPermissionId="SearchRemote" fromDate="0"/>
 
     <moqui.security.UserPermission userPermissionId="REST_SCHEMA" description="REST schema dumps"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="REST_SCHEMA" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0181" userGroupId="ADMIN" userPermissionId="REST_SCHEMA" fromDate="0"/>
 
     <moqui.security.UserPermission userPermissionId="DashboardRemote" description="OpenSearch Dashboards access through /dashboard"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="DashboardRemote" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0055" userGroupId="ADMIN" userPermissionId="DashboardRemote" fromDate="0"/>
 
     <!-- The operator of the CI's runner pools (find#, store#, delete#RunnerPool, create#RunnerPoolToken, revoke#Runner) -->
     <moqui.security.UserPermission userPermissionId="GIT_CI_ADMIN" description="Run the CI's runner pools, registered runners and their tokens"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0063" userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0"/>
 
     <!-- Handy cron strings: [0 0 2 * * ?] every night at 2:00 am, [0 0/15 * * * ?] every 15 minutes, [0 0/2 * * * ?] every 2 minutes -->
 

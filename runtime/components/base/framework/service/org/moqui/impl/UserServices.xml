@@ -648,10 +648,10 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!adminNeeded.needed">
                 <return error="true" message="Can only create initial admin account if there are no UserAccount records"/></if>
             <service-call name="org.moqui.impl.UserServices.create#UserAccount" in-map="context" out-map="context"/>
-            <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN'}"
+            <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN', fromDate: ec.user.nowTimestamp}"
                     disable-authz="true"/>
             <if condition="joinAdvanced">
-                <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN_ADV'}"
+                <service-call name="create#moqui.security.UserGroupMember" in-map="{userId: userId, userGroupId: 'ADMIN_ADV', fromDate: ec.user.nowTimestamp}"
                         disable-authz="true"/></if>
         </actions>
     </service>

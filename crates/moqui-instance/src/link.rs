@@ -314,17 +314,13 @@ pub fn approver_set(facade: &EntityFacade, environment_id: &str, version: u64) -
         .unwrap_or_default();
     let mut approvers = Vec::new();
     if !group.is_empty() {
-        let now = moqui_core::user::now_millis();
+        let now = moqui_core::user::now_value();
         let members = find(facade, "moqui.security.UserGroupMember")?
             .eq("userGroupId", Value::string(&group))
             .list()?
             .into_values();
         for member in members {
-            let ended = member
-                .get("thruDate")
-                .and_then(moqui_core::user::value_millis)
-                .is_some_and(|thru| thru <= now);
-            if ended {
+            if !moqui_core::user::membership_open(&member, &now) {
                 continue;
             }
             let user_id = field(&member, "userId");

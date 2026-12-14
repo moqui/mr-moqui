@@ -150,13 +150,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="shareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
-        <field name="memberFromDate" type="date-time"><description>The fromDate of the membership row that made the user
-            a member at the snapshot: the user reaches the share only while that row is current</description></field>
+        <field name="userGroupMemberId" type="id"><description>The exact membership period the owner included. A snapshot
+            without a period id grants nothing until the owner adds the group again.</description></field>
+        <field name="memberFromDate" type="date-time"><description>The membership start at the time of the snapshot,
+            retained for history.</description></field>
         <field name="reachedDate" type="date-time"><description>When this entry's snapshot first held the user, kept when
-            the group is added again only for the same membership row (memberFromDate): the user sees the latest position
+            the group is added again only for the same membership row (userGroupMemberId): the user sees the latest position
             and the trail the server received from then on only (plans/archive/Location-Sharing.md §3.4)</description></field>
         <relationship type="one" related="moqui.maps.LocationShareAudience"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.security.UserGroupMember">
+            <description>Deleting this period clears the snapshot in MapLocation.eecas.xml.</description>
+            <key-map field-name="userGroupMemberId"/></relationship>
+        <index name="LOC_SHARE_AUD_PERIOD"><index-field name="userGroupMemberId"/></index>
         <index name="LOC_SHARE_AUD_MEMBER_USER"><index-field name="userId"/></index>
     </entity>
 

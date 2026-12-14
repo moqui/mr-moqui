@@ -63,11 +63,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserGroup" short-alias="userGroup"/>
     </entity>
     <entity entity-name="ScreenScheduledLock" package="moqui.screen" use="transactional" cache="never">
-        <description>Runtime data for a scheduled ServiceJob (with a cronExpression), managed automatically by the service job runner.</description>
+        <description>Last occurrence of a scheduled screen and the active report lease, timed by the database.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
         <field name="lastRunTime" type="date-time"/>
-        <field name="reportRunningUntil" type="number-integer"/>
-        <field name="reportRunId" type="id-long"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="leaseToken" type="text-medium"/>
         <relationship type="one" related="moqui.screen.ScreenScheduled"/>
     </entity>
     <view-entity entity-name="ScreenScheduledAndFind" package="moqui.screen">

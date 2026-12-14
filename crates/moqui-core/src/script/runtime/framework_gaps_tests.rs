@@ -801,7 +801,8 @@ fn effective_time_moves_now_date_filters_and_entity_auto_from_date() {
                 .parameters({userGroupId: "G1", userId: "U1"}).call();
             if (!out) throw new Error(ec.message.getErrorsString());
             const row = ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", "G1").one();
-            return String(out.fromDate) === "1265284800000" && String(row.fromDate) === "1265284800000";
+            return !!out.userGroupMemberId && out.userGroupMemberId === row.userGroupMemberId &&
+                String(row.fromDate) === "1265284800000";
         })()"#,
     );
     // in effect at the effective time, and not yet an hour before it

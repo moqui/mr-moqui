@@ -103,6 +103,8 @@ pub fn preserve_original_key(row: &mut FieldMap) -> Result<(), Error> {
 pub(super) struct Identity {
     pub original: String,
     pub business: Option<String>,
+    /// Indexed grantee and group for scoped reporting without the current period row.
+    pub grant: Option<(String, String)>,
 }
 
 pub(super) fn capture(
@@ -142,12 +144,26 @@ pub(super) fn capture(
         entity: entity.full_name.clone(),
         fields: keys,
     })?;
+    let subject = match entity.full_name.as_str() {
+        "moqui.security.UserGroupMember" if entity.field("userGroupMemberId").is_some_and(|f| f.is_pk) => {
+            Some("userId")
+        }
+        "moqui.security.UserGroupPermission" if entity.field("userGroupPermissionId").is_some_and(|f| f.is_pk) => {
+            Some("userPermissionId")
+        }
+        _ => None,
+    };
+    let grant = subject.and_then(|name| Some((fields.get(name)?.clone()?, fields.get("userGroupId")?.clone()?)));
     let business = if fields.is_empty() {
         None
     } else {
         Some(json(&BusinessIdentity::Named { fields })?)
     };
-    Ok(Identity { original, business })
+    Ok(Identity {
+        original,
+        business,
+        grant,
+    })
 }
 
 #[cfg(test)]

@@ -14,19 +14,25 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
     <eeca id="UserGroupMemberPrivileged" entity="moqui.security.UserGroupMember"
-            on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertPrivilegedGroupMembership(userGroupId)</script></actions>
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>UserSecurityChecks.assertPrivilegedGroupMembership(
+            eecaOperation === "create" ? entityValue.userGroupId : originalValue?.userGroupId)</script></actions>
     </eeca>
     <!-- a membership carries its group's grants: in a group that grants a sealed permission only a holder of it gives one (a
         change that only ends a membership sooner passes; granting a sealed permission is UserGroupPermissionSealed) -->
     <eeca id="UserGroupMemberSealed" entity="moqui.security.UserGroupMember"
             on-create="true" on-update="true" run-before="true" get-original-value="true">
-        <actions><script>UserSecurityChecks.assertSealedGroupMembership(userGroupId, thruDate,
-            eecaOperation == "update" &amp;&amp; originalValue != null, originalValue != null ? originalValue.thruDate : null)</script></actions>
+        <!-- A request that moves the start as it ends the membership may widen the grant. -->
+        <actions><script>UserSecurityChecks.assertSealedGroupMembership(
+            eecaOperation === "create" ? entityValue.userGroupId : originalValue?.userGroupId, entityValue.thruDate,
+            eecaOperation === "update" &amp;&amp; originalValue != null &amp;&amp;
+                !entityValue.isFieldGiven("fromDate"),
+            originalValue?.thruDate)</script></actions>
     </eeca>
     <eeca id="UserGroupPermissionSealed" entity="moqui.security.UserGroupPermission"
-            on-create="true" on-update="true" on-delete="true" run-before="true">
-        <actions><script>UserSecurityChecks.assertSealedPermissionGrant(userPermissionId)</script></actions>
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>UserSecurityChecks.assertSealedPermissionGrant(
+            eecaOperation === "create" ? entityValue.userPermissionId : originalValue?.userPermissionId)</script></actions>
     </eeca>
     <!-- the username's canonical form (NFKC, trimmed, case folded; plans/archive/Sealed-Secrets.md §3.6, S7b), which every sign-in
         finds the account by: set on each write of the username, and a name whose form another account has is refused. A

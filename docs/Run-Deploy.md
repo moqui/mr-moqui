@@ -1102,12 +1102,13 @@ The account the form makes is in the `ADMIN` group. With **Also join Administrat
 deploy, load testing and hosted instances. These run code or reach data outside the apps, so leave it off unless the
 account needs them; a system may have no member at all. `ADMIN_ADV` is a privileged group: only a member can add a
 member. With no member, the operator adds one with a data load, with the server stopped on embedded Postgres (the
-`userId` is on System › Security › User Account):
+`userId` is on System › Security › User Account). Choose an unused literal `userGroupMemberId` for this period.
+Keep the same id when reloading the file. Give a later membership its own id and start date.
 
 ```sh
 cat > adv.xml <<'EOF'
 <entity-facade-xml type="install">
-    <moqui.security.UserGroupMember userGroupId="ADMIN_ADV" userId="100000" fromDate="2026-11-17 00:00:00"/>
+    <moqui.security.UserGroupMember userGroupMemberId="OpsAdvanced01" userGroupId="ADMIN_ADV" userId="100000" fromDate="2026-11-17 00:00:00"/>
 </entity-facade-xml>
 EOF
 moqui load location=$PWD/adv.xml

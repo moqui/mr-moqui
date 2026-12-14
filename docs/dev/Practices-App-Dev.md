@@ -141,6 +141,13 @@ Each component is its own git repository. Commit in each repository that a chang
   imports, exports, search, shared mounts and direct requests. Derive capabilities from Moqui permissions
   (`ec.user.hasPermission`, `UserGroupPermission` rows in setup data), not from a map of BOSS group names, and not
   from `ec.user.isInGroup` in a service, the palette or a record link. Grant permissions to groups in data.
+- **Identify each membership or permission period.** Set a stable literal `userGroupMemberId` or `userGroupPermissionId`
+  in XML data. Reuse that id for a seed override and give a later period a new id. Normal creates allocate an id.
+  Supply `fromDate`. A period starts at that instant and stops just before `thruDate`, with an empty end left open.
+  End the selected row by its id. Keep the group and user or permission fixed. For an immediate grant before a
+  scheduled one, set the new period's end to the next start. The framework's `admin/Identity.js` helper
+  `grantWindow(periods, fromDate, thruDate)` takes rows of one group and one user or permission and dates in epoch
+  milliseconds. It returns null when the requested start is already covered.
 - **Reads come from view permissions.** Do not make an app's read capability "holds any of its permissions": another
   app's group is given an edit permission for its own work (Projects' managers hold `RECEIVABLE_EDIT` to bill), and it
   then opens this app's lists, search and links. Give each kind of record a view permission

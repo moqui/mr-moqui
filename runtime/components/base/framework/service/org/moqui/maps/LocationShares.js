@@ -134,40 +134,31 @@ const activeAudience = shareId => Array.from(find(AUDIENCE).condition("shareId",
  * The users a group entry reaches: those of its snapshot (LocationShareAudienceMember, the members the owner's adding
  * of the group reached, written only by create#Share and update#Share) while the membership row the snapshot names is
  * current. A membership row written by anyone else (an administrator, an app or household organizer, with whatever
- * dates or stamps) adds nobody, and a member taken out drops out at once, with one exception: a snapshot member's own
- * row, ended and reopened, or deleted and made again with the same fromDate (which System › Access lets an
- * administrator do), lets that same person back. With userId, that user only.
+ * dates or stamps) adds nobody, and a member taken out drops out at once. Reopening the same period can let
+ * the same person back. Deleting the period drops the snapshot, even if the id is subsequently reused.
+ * With userId, that user only. A legacy snapshot with no period id needs the owner to add the group again.
  */
 function groupEntryUserIds(row, userId) {
     let snapshot = find(AUDIENCE_MEMBER).condition("shareId", row.shareId).condition("audienceSeqId", row.audienceSeqId)
     if (userId) snapshot = snapshot.condition("userId", userId)
-    const held = new Set(Array.from(snapshot.selectField("userId,memberFromDate").list()).map(heldKey))
+    const held = new Map()
+    for (const member of snapshot.selectField("userId,userGroupMemberId").list())
+        if (member.userGroupMemberId) held.set(member.userId, member.userGroupMemberId)
     if (!held.size) return []
     const current = find(GROUP_MEMBER)
         .condition("userGroupId", row.userGroupId)
-        .condition(
-            "userId",
-            "in",
-            Array.from(held).map(key => key.split("|")[0])
-        )
+        .condition("userId", "in", Array.from(held.keys()))
         .conditionDate("fromDate", "thruDate", null)
-        .selectField("userId,fromDate")
+        .selectField("userId,userGroupMemberId")
         .list()
-    return Array.from(
-        new Set(
-            Array.from(current)
-                .filter(member => held.has(memberKey(member)))
-                .map(member => member.userId)
-        )
-    )
+    return Array.from(current)
+        .filter(member => held.get(member.userId) === member.userGroupMemberId)
+        .map(member => member.userId)
 }
-// a snapshot row and the membership row it names, by the user and the membership's fromDate (its key in the group)
-const heldKey = row => row.userId + "|" + millis(row.memberFromDate)
-const memberKey = row => row.userId + "|" + millis(row.fromDate)
 
 /**
  * The snapshot of a group entry, written at the owner's act: the group's current members but the owner, each with the
- * membership row that makes them one (its fromDate), less every one the chat directory refuses the owner at this act
+ * membership row that makes them one (its id), less every one the chat directory refuses the owner at this act
  * (ChatServices.get#RefusedUsers with blocks: the chat-target hooks, the external-caller rule and the people who
  * blocked the owner; one blocked later is applied at the next re-add, as for a direct user). It replaces an earlier
  * snapshot of the entry. The caller is the owner. A member reaches the share only while that same membership row is
@@ -175,16 +166,17 @@ const memberKey = row => row.userId + "|" + millis(row.fromDate)
  * directory's check failed, its error left in ec.message.
  */
 function snapshotGroup(share, row) {
-    const since = {}
+    const periods = new Map()
     for (const member of find(GROUP_MEMBER)
         .condition("userGroupId", row.userGroupId)
         .conditionDate("fromDate", "thruDate", null)
-        .selectField("userId,fromDate")
+        .selectField("userId,userGroupMemberId,fromDate")
         .orderBy("fromDate")
+        .forUpdate(true)
         .list())
-        if (member.userId && member.userId !== share.ownerUserId && !(member.userId in since))
-            since[member.userId] = member.fromDate
-    const members = Object.keys(since)
+        if (member.userId && member.userGroupMemberId && member.userId !== share.ownerUserId)
+            periods.set(member.userId, member)
+    const members = Array.from(periods.keys())
     let refused = new Set()
     if (members.length) {
         const out = ec.service
@@ -200,15 +192,16 @@ function snapshotGroup(share, row) {
     // was reached (or while they were out) never reaches them (plans/archive/Location-Sharing.md §3.4)
     const reached = {}
     for (const held of find(AUDIENCE_MEMBER).condition("shareId", share.shareId).condition("audienceSeqId", row.audienceSeqId)
-        .selectField("userId,memberFromDate,reachedDate").list())
-        if (held.reachedDate != null && since[held.userId] != null && millis(held.memberFromDate) === millis(since[held.userId]))
+        .selectField("userId,userGroupMemberId,reachedDate").list())
+        if (held.reachedDate != null && held.userGroupMemberId && held.userGroupMemberId === periods.get(held.userId)?.userGroupMemberId)
             reached[held.userId] = held.reachedDate
     const now = new Date(nowMillis())
     find(AUDIENCE_MEMBER).condition("shareId", share.shareId).condition("audienceSeqId", row.audienceSeqId).deleteAll()
     for (const userId of members.filter(id => !refused.has(id)))
         ec.entity
             .makeValue(AUDIENCE_MEMBER)
-            .setAll({shareId: share.shareId, audienceSeqId: row.audienceSeqId, userId, memberFromDate: since[userId],
+            .setAll({shareId: share.shareId, audienceSeqId: row.audienceSeqId, userId,
+                userGroupMemberId: periods.get(userId).userGroupMemberId, memberFromDate: periods.get(userId).fromDate,
                 reachedDate: reached[userId] || now})
             .create()
     return true
@@ -1535,12 +1528,12 @@ function findShared() {
         find(GROUP_MEMBER)
             .condition("userId", me)
             .conditionDate("fromDate", "thruDate", null)
-            .selectField("userGroupId,fromDate")
+            .selectField("userGroupId,userGroupMemberId")
             .list()
     )
-    const current = new Set(memberships.map(member => member.userGroupId + "|" + millis(member.fromDate)))
+    const current = new Map(memberships.map(member => [member.userGroupMemberId, member.userGroupId]))
     const snapshots = Array.from(
-        find(AUDIENCE_MEMBER).condition("userId", me).selectField("shareId,audienceSeqId,memberFromDate,reachedDate").list()
+        find(AUDIENCE_MEMBER).condition("userId", me).selectField("shareId,audienceSeqId,userGroupMemberId,reachedDate").list()
     )
     if (memberships.length && snapshots.length) {
         const held = {}
@@ -1552,7 +1545,7 @@ function findShared() {
             .selectField("shareId,audienceSeqId,userGroupId,fromDate")
         for (const row of rows.list()) {
             const snapshot = held[row.shareId + "|" + row.audienceSeqId]
-            if (snapshot && current.has(row.userGroupId + "|" + millis(snapshot.memberFromDate))) {
+            if (snapshot?.userGroupMemberId && current.get(snapshot.userGroupMemberId) === row.userGroupId) {
                 ids.add(row.shareId)
                 sooner(row.shareId, snapshot.reachedDate != null ? millis(snapshot.reachedDate) : millis(row.fromDate) ?? now)
             }

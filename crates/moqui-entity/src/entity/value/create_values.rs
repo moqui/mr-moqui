@@ -78,7 +78,8 @@ impl EntityFacade {
         };
         self.reject_view(entity_name, "create")?;
         let rules = load_feed::match_rules_with(self, entity_name, "create");
-        if (crate::hooks::entered() && !rules.is_empty())
+        if super::grant_period::grant(entity_name).is_some()
+            || (crate::hooks::entered() && !rules.is_empty())
             || fk::dummy_fks(self)
             || !cache::writes_direct(self, entity_name, "create")?
         {

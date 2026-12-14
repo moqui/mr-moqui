@@ -103,3 +103,30 @@ fn translating_or_replaying_a_historical_key_never_changes_the_original() {
     history.insert("originalKeyJson".into(), Value::string("{}"));
     assert!(preserve_original_key(&mut history).is_err());
 }
+
+#[test]
+fn grant_identity_uses_the_stored_subject_on_end_and_delete() {
+    for (name, id, subject) in [
+        ("UserGroupMember", "userGroupMemberId", "userId"),
+        ("UserGroupPermission", "userGroupPermissionId", "userPermissionId"),
+    ] {
+        let mut entity = association();
+        entity.full_name = format!("moqui.security.{name}");
+        for (field, key) in entity.fields.iter_mut().zip([id, subject, "userGroupId"]) {
+            field.name = key.into();
+        }
+        let stored = FieldMap::from([
+            (id.into(), Value::string("123")),
+            (subject.into(), Value::string("SUBJECT")),
+            ("userGroupId".into(), Value::string("GROUP")),
+        ]);
+        let mut write = FieldMap::from([(id.into(), Value::string("123"))]);
+        for delete in [false, true] {
+            if delete {
+                write.insert(subject.into(), Value::string("FORGED"));
+            }
+            let change = capture(&entity, &write, &stored, delete).unwrap();
+            assert_eq!(change.grant, Some(("SUBJECT".into(), "GROUP".into())));
+        }
+    }
+}

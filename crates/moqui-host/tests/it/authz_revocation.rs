@@ -172,6 +172,7 @@ fn boot(dir: &Path, facade: &EntityFacade) -> Arc<ExecutionContextFactory> {
         .check_tables(&[
             "moqui.security.UserGroup",
             MEMBER,
+            "moqui.server.NamedLock",
             "moqui.security.ArtifactGroup",
             "moqui.security.ArtifactGroupMember",
             "moqui.security.ArtifactAuthz",
@@ -196,6 +197,7 @@ fn boot(dir: &Path, facade: &EntityFacade) -> Arc<ExecutionContextFactory> {
         row.create_or_update(facade).unwrap();
         for user in 0..USERS {
             let mut member = facade.make_value(MEMBER).unwrap();
+            member.set("userGroupMemberId", Value::string(format!("REV_{group}_{user}")));
             member.set("userGroupId", Value::string(group_id(group)));
             member.set("userId", Value::string(user_id(user)));
             member.set("fromDate", Value::string(FROM));
@@ -220,9 +222,7 @@ fn revoke_share(facade: &EntityFacade, writer: usize, revocations: &Revocations)
             revocations.started.fetch_add(1, Ordering::SeqCst);
             tx.run(TransactionAttribute::ForceNew, None, || {
                 let mut member = facade.make_value(MEMBER)?;
-                member.set("userGroupId", Value::string(&group_id));
-                member.set("userId", Value::string(&user_id));
-                member.set("fromDate", Value::string(FROM));
+                member.set("userGroupMemberId", Value::string(format!("REV_{group}_{user}")));
                 if group % 2 == 0 {
                     member.delete(facade)
                 } else {

@@ -172,8 +172,9 @@ fn workers_restart_and_revocation_preserve_single_authorized_delivery() {
             .expect("first worker entered render after claiming lease");
         assert!(!output.exists());
         let current = lock(factory, &id);
+        assert!(matches!(current.get("leaseExpireDate"), Some(Value::Timestamp(_))));
         assert!(current
-            .get("reportRunId")
+            .get("leaseToken")
             .and_then(Value::as_str)
             .is_some_and(|value| !value.is_empty()));
         let second = run(factory, &id).unwrap();
@@ -205,8 +206,8 @@ fn workers_restart_and_revocation_preserve_single_authorized_delivery() {
                 "screenScheduledId",
                 id,
                 vec![
-                    ("reportRunningUntil".into(), Value::I64(until)),
-                    ("reportRunId".into(), Value::string(token)),
+                    ("leaseExpireDate".into(), moqui_core::user::stamp_value(until)),
+                    ("leaseToken".into(), Value::string(token)),
                 ],
             );
         }
@@ -218,7 +219,7 @@ fn workers_restart_and_revocation_preserve_single_authorized_delivery() {
     assert_eq!(run(factory, &live_id).unwrap()["skipped"], true);
     assert!(!live_output.exists());
     assert_eq!(
-        lock(factory, &live_id).get("reportRunId").and_then(Value::as_str),
+        lock(factory, &live_id).get("leaseToken").and_then(Value::as_str),
         Some("restart-live")
     );
     assert_eq!(run(factory, &expired_id).unwrap()["sent"], true);

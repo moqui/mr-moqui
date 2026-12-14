@@ -53,7 +53,7 @@
             serviceName="org.moqui.agent.AgentEvalServices.score#LiveRuns" cronExpression="0 0/5 * * * ?" paused="N" errorHistoryOnly="Y"/>
 
     <moqui.security.UserPermission userPermissionId="MONITOR_EVAL" description="Edit eval datasets and scorers, and score agent runs (LLM and Agents › Evals)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_EVAL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0113" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="MONITOR_EVAL_RUN" description="Start and cancel eval experiments, which start agent runs that cost money"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0114" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0"/>
 </entity-facade-xml>

@@ -1373,7 +1373,7 @@ fn a_lock_held_by_a_gone_member_is_taken_over_before_it_expires() {
         let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(run));
-        lock.set("instanceId", Value::string(instance));
+        lock.set("leaseOwner", Value::string(instance));
         lock.set("lastRunTime", started.clone());
         lock.create(&world.facade).unwrap();
     }
@@ -1644,7 +1644,7 @@ fn a_pass_reads_locks_in_one_query_and_a_job_not_due_costs_none_of_its_own() {
         lock.set("lastRunTime", now.clone());
         if job == "RUNNING" {
             lock.set("jobRunId", Value::string("RUNNING_RUN"));
-            lock.set("instanceId", Value::string("another-member"));
+            lock.set("leaseOwner", Value::string("another-member"));
         }
         lock.create(&world.facade).unwrap();
     }
@@ -1707,7 +1707,7 @@ fn a_lock_whose_lease_lapsed_on_a_live_member_is_taken_over() {
         let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(run));
-        lock.set("instanceId", Value::string("live-member"));
+        lock.set("leaseOwner", Value::string("live-member"));
         lock.set("lastRunTime", started.clone());
         lock.set("leaseExpireDate", lease);
         lock.create(&world.facade).unwrap();
