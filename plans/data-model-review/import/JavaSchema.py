@@ -9,7 +9,8 @@ pg,=(R/'runtime/install/postgres').glob('*/bin/initdb'); pg=pg.parent
 T={'id':'varchar(40)','id-long':'varchar(255)','date':'date','time':'time','date-time':'timestamp','number-integer':'numeric(20,0)','number-decimal':'numeric(26,6)','number-float':'float8','currency-amount':'numeric(24,4)','currency-precise':'numeric(25,5)','text-indicator':'char(1)','text-short':'varchar(63)','text-medium':'text','text-intermediate':'text','text-long':'text','text-very-long':'text','text-fts':'text','binary-very-long':'bytea'}
 E={}; X=[]
 us=lambda n:re.sub(r'(?<!^)([A-Z])',r'_\1',n).lower()
-for root in [J+'framework/entity',J+'runtime/base-component',J+'runtime/component/mantle-udm',J+'runtime/component/mantle-usl']:
+JR=Path(J)/'runtime'
+for root in [J+'framework/entity',str(JR/'-'.join(('base','component')))]+[str(JR/'component'/name) for name in ('mantle-udm','mantle-usl')]:
     for f in sorted(glob.glob(root+'/**/*.xml',recursive=True)):
         if f.endswith('.eecas.xml') or '/build/' in f: continue
         try: r=ET.parse(f).getroot()
