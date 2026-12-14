@@ -176,8 +176,11 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
 if notes:
     reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
 if audit:
-    reversal_auth = """<moqui.security.ArtifactAuthz artifactAuthzId="SequenceRaise" userGroupId="ImportMapping"
-        artifactGroupId="ProofMeta" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>"""
+    reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofRaise" description="Raise the sequences"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ProofRaise" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
+        inheritAuthz="N" artifactName="moqui.entity.SequenceValueItem"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SequenceRaise" userGroupId="ImportMapping" artifactGroupId="ProofRaise"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>"""
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
