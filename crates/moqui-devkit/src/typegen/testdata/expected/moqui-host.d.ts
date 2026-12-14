@@ -740,6 +740,14 @@ interface MoquiThemeAdapter {
     sanitizeRichText(html: string): string;
 }
 
+interface MoquiProtectedUse {
+    recordEntityName: string;
+    recordId: string;
+    purpose: string;
+    audience: string;
+    retainUntilDate?: Timestamp | Date | null;
+}
+
 interface MoquiResourceFacade {
     /** Localizes text shorter than 256 characters, then expands `${}` against the context and `map`. */
     expand(text: string, location?: string | null, map?: MoquiMap | null): string;
@@ -809,6 +817,10 @@ interface MoquiResourceFacade {
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
     /** The digest of text's UTF-8 bytes, lower-case hex (sha256 by default). */
+    digestBytes(bytes: Uint8Array): string;
+    protectContent(bytes: Uint8Array, use: MoquiProtectedUse): { contentUseId: string; contentHash: string };
+    readProtectedContent(contentUseId: string, use: MoquiProtectedUse): Uint8Array;
+    releaseProtectedContent(contentUseId: string, use: MoquiProtectedUse): void;
     digestText(text: string | null, algorithm?: "sha256" | "sha1" | null): string;
     /** HMAC-SHA256 of message with key (both UTF-8), lower-case hex or unpadded base64url; throws without a key. */
     hmac(key: string, message: string | null, encoding?: "hex" | "base64url" | null): string;

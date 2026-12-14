@@ -782,6 +782,10 @@ along with this software (see the LICENSE.md file). If not, see
             TrashServices.purge#Trash deletes both kinds after resource-facade trash-days.</description>
         <field name="trashId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
+        <field name="recordEntityName" type="text-medium"><description>The owning record's full entity name for an attachment restore.</description></field>
+        <field name="recordId" type="id"/>
+        <field name="attachmentRowJson" type="text-very-long"><description>Specialized attachment metadata, including the original
+            key, author and classification. Only the owning restore service consumes it.</description></field>
         <field name="restoreServiceName" type="text-medium"><description>For a records-drive entry whose owner also removed an
             attachment relation, the owning server service to restore both. Takes trashId and returns driveId and path.
             Only the server removing the attachment sets it. Unset for ordinary drive and root trash.</description></field>

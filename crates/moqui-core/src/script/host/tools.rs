@@ -752,6 +752,10 @@ macro_rules! tools_js {
     // digests and archives read as streams (archive_host.rs): checksums of exports, operator-supplied import archives
     ec.resource.digest = (location, algorithm) => host.resourceDigest(String(location), String(algorithm || "sha256"));
     ec.resource.digestText = (text, algorithm) => host.textDigest(String(text ?? ""), String(algorithm || "sha256"));
+    ec.resource.digestBytes = bytes => host.digestBytes(bytes);
+    ec.resource.protectContent = (bytes, use) => host.protectContent(bytes, use);
+    ec.resource.readProtectedContent = (id, use) => host.readProtectedContent(String(id), use);
+    ec.resource.releaseProtectedContent = (id, use) => host.releaseProtectedContent(String(id), use);
     // HMAC-SHA256 of a message with a secret key, lower-case hex (or "base64url"): a keyed digest that is the same each time
     ec.resource.hmac = (key, message, encoding) => host.textHmac(String(key ?? ""), String(message ?? ""), String(encoding || "hex"));
     ec.resource.gunzip = (source, target, maxBytes) => host.resourceGunzip(String(source), String(target),
@@ -1182,6 +1186,7 @@ pub(super) static SHIM: Shim = Shim {
         METHODS,
         super::web::METHODS,
         super::archive::METHODS,
+        super::protected::METHODS,
         super::pass::METHODS,
         super::files::METHODS,
         super::sqlite::METHODS,

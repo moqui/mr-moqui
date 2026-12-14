@@ -78,7 +78,10 @@ if orders:
 if payments or orders:
     sets["java-payments"] = ["payment", "payment_application", "payment_organization", "payment_leg", "acctg_trans",
                              "acctg_trans_entry", "payment_method_trans"]
-assert orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+content = sys.argv[2:] == ["--content"]
+if content:
+    sets = {"java-content": ["record_content", "protected_content_use", "party_content"]}
+assert content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -111,6 +114,9 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if content:
+        package = {"record_content": "mantle.record", "protected_content_use": "moqui.resource",
+                   "party_content": "mantle.party"}[name]
     if invoices:
         package = "mantle.account.invoice"
     if orders:
@@ -142,6 +148,12 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
         inheritAuthz="N" artifactName="mantle.ledger.transaction.AcctgTrans"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotLink" userGroupId="ImportMapping" artifactGroupId="ProofPosting"
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders else ""
+if content:
+    read = ["mantle.party.Party", "mantle.party.PartyRole", "mantle.facility.Facility", "mantle.account.invoice.Invoice",
+            "mantle.request.Request"]
+    reversal_auth = '<moqui.security.ArtifactGroup artifactGroupId="Parents" description="Check attachment parents"/>'
+    reversal_auth += "".join(f'<moqui.security.ArtifactGroupMember artifactGroupId="Parents" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N" artifactName="{entity}"/>' for entity in read)
+    reversal_auth += '<moqui.security.ArtifactAuthz artifactAuthzId="ParentsView" userGroupId="ImportMapping" artifactGroupId="Parents" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>'
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -228,7 +240,13 @@ order_parents = """<entity-facade-xml type="install">
 <mantle.shipment.Shipment shipmentId="PROOF_SHIP" fromPartyId="PROOF_B" toPartyId="PROOF_CUSTOMER"/>
 <mantle.shipment.ShipmentItem shipmentId="PROOF_SHIP" productId="PROOF_STOCK" quantity="2"/>
 </entity-facade-xml>"""
+content_parents = owner_parents.replace("</entity-facade-xml>", """
+<mantle.request.Request requestId="PROOF_CASE" organizationPartyId="PROOF_ORG"/>
+<mantle.account.invoice.Invoice invoiceId="PROOF_BILL" invoiceTypeEnumId="InvoiceSales" fromPartyId="PROOF_ORG"
+    toPartyId="PROOF_EXTERNAL" currencyUomId="USD" statusId="InvoiceSent"/>
+</entity-facade-xml>""")
 fixture, parent_xml = (
+    ("content", content_parents) if content else
     ("orders", order_parents) if orders else
     ("invoices", owner_parents) if invoices else
     ("owners", owner_parents) if owners else
@@ -318,6 +336,9 @@ if orders:
                                  "asset", "asset_issuance", "asset_receipt", "invoice", "invoice_item", "acctg_trans"]
 if payments or orders:
     src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
+if content:
+    src = ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
+           "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -331,6 +352,16 @@ sql.append((here / f"{fixture}-v1.sql").read_text().strip())
 if payments:
     sql.append((here / "payments-v1.sql").read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
+if content:
+    binary_copy = bytes([0, 255, 128, 1])
+    digest = hashlib.sha256(binary_copy).hexdigest()
+    (work / digest).write_bytes(binary_copy)
+    index_file = work / "files.json"
+    entries = [dict(table=t + "_content", id="SHARED", location="dbresource://proof/" + name,
+                    observedAt="2026-01-02T00:00:00Z", sha256=digest, originalHash=original)
+               for t, name, original in [("invoice", "sent.pdf", digest), ("facility", "map", None), ("party", "scan", "0" * 64)]]
+    index_file.write_text(json.dumps(dict(snapshot=snapshot, entries=entries)))
+    index_file.chmod(0o600)
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
 result = subprocess.run(
     [pg / "postgres", "--single", "-j", "-D", database, "postgres"],
@@ -351,6 +382,8 @@ def load(name):
         journal = work / (kind + ".db")
         args = ["import-snapshot", "--set", kind, "--source", config, "--snapshot", snapshot,
                 "--journal", journal, "--operator", "operator", "--page-size", "1"]
+        if content:
+            args.extend(["--content-index", index_file])
         if owners:
             args.extend(["--owner-as-of", "1706745600000"])  # 2024-02-01 UTC, milliseconds
         if name == "resumed":
@@ -365,6 +398,32 @@ def load(name):
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if content:
+        # Read back the stored chunks on both targets without using the working file.
+        data = execute(runtime, [report(f"""SELECT to_json(encode(string_agg(c.chunk_data, ''::bytea ORDER BY c.chunk_seq),'hex'))
+            FROM content_blob b JOIN content_blob_chunk c USING(storage_key) WHERE b.blob_id='{digest}'""")],
+            database="moqui_content")
+        assert data == [binary_copy.hex()]
+        attachments, uses, slots = values
+        assert len(attachments) == len(uses) == 5 and len(slots) == 1
+        assert slots[0]["party_content_id"] == "PROOF_LOGO"
+        assert len({a["record_content_id"] for a in attachments}) == 5
+        for a in attachments:
+            use, = [u for u in uses if u["content_use_id"] == a["content_use_id"]]
+            assert (use["record_entity_name"], use["record_id"], use["blob_id"]) == (
+                a["record_entity_name"], a["record_id"], a["content_hash"])
+            expected = {"PROOF_ORG": "mismatch", "PROOF_WH": "unverified", "PROOF_BILL": "verified",
+                        "PROOF_CASE": "missing"}[a["record_id"]]
+            assert a["imported_evidence_status"] == expected
+            shared = a["content_type_enum_id"] == "RqCntDocumentation"
+            assert a["audience_enum_id"] == ("RecExternal" if shared else "RecInternal")
+            assert use["audience"] == ("external" if shared else "internal")
+            assert use["verified"] == ("Y" if expected == "verified" else "N")
+            assert a["content_hash"] == (None if expected == "missing" else digest)
+            assert bool(a["observed_date"]) == (expected != "missing")
+            if expected == "verified":
+                assert a["organization_party_id"] == "PROOF_ORG" and use["purpose"] == "invoice-pdf"
+        return values
     if orders:
         saved = dict(zip(tables, values, strict=True))
         for rows in values:
@@ -620,6 +679,11 @@ try:
     for kind, names in sets.items():
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
+            if content:
+                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (11,)
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(11,), (11,)]
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(3,), (3,)]
+                continue
             if orders:
                 check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))
                 continue

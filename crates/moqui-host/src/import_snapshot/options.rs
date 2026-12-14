@@ -26,6 +26,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 pub(super) struct Options {
+    pub content_index: Option<PathBuf>,
     pub owner_as_of: Option<i64>,
     pub set: String,
     pub snapshot: String,
@@ -72,6 +73,11 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
     } else {
         None
     };
+    let content_index = if set == "java-content" {
+        flags.remove("--content-index").map(PathBuf::from)
+    } else {
+        None
+    };
     let number = |value: &str| value.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(usage);
     let page_size = number(flags.remove("--page-size").unwrap_or("512"))?;
     let interrupt_after = flags.remove("--interrupt-after-page").map(number).transpose()?;
@@ -92,6 +98,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
                 | "java-store-policies"
                 | "java-invoices"
                 | "java-payments"
+                | "java-content"
                 | "java-orders"
                 | "java-owners"
                 | "java-marketing"
@@ -109,6 +116,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
         return Err(usage());
     }
     Ok(Options {
+        content_index,
         owner_as_of,
         set,
         source,
@@ -228,3 +236,16 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+pub(super) fn read_index(path: &Path) -> Result<Vec<u8>, Error> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut data = vec![];
+    private_file(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| Error::new("Cannot read content index"))?;
+    if data.len() as u64 > LIMIT {
+        return Err(Error::new("Content index exceeds 64 MiB"));
+    }
+    Ok(data)
+}

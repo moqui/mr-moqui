@@ -44,6 +44,7 @@ mod message;
 mod native_tools;
 mod notification;
 mod pass;
+mod protected;
 mod screen;
 mod search;
 mod service;

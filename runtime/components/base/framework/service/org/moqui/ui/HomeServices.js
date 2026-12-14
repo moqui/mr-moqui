@@ -193,10 +193,10 @@ function note(p) {
     const screenParameters = keptParameters(p.screenParameters)
     const now = ec.user.nowTimestamp
     return asSystem(() => {
-        const old = ec.entity.find(RECENT).condition({userId, recordEntity, recordId}).forUpdate(true).one()
+        const old = ec.entity.find(RECENT).condition({userId, recordEntityName: recordEntity, recordId}).forUpdate(true).one()
         const same = old && old.title === title && old.appName === appName && old.screenPath === screenPath && old.screenParameters === screenParameters
         if (same && old.lastViewedDate && Number(now) - Number(old.lastViewedDate) < RECENT_SECONDS * 1000) return {written: false}
-        const value = old || ec.entity.makeValue(RECENT).setAll({userId, recordEntity, recordId})
+        const value = old || ec.entity.makeValue(RECENT).setAll({userId, recordEntityName: recordEntity, recordId})
         value.setAll({appName, screenPath, screenParameters, title, lastViewedDate: now, viewCount: (Number(old?.viewCount) || 0) + 1})
         if (old) value.update(); else value.create()
         const older = ec.entity.find(RECENT).condition("userId", userId).orderBy("-lastViewedDate").offset(RECENT_KEEP).limit(1000).list()
@@ -214,7 +214,7 @@ function note(p) {
 // any level rendered is not kept.
 function visible(screenRoot, row, until) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", screenRoot, row.recordEntity, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
+    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", screenRoot, row.recordEntityName, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.shown
     let parameters = {}
@@ -222,7 +222,7 @@ function visible(screenRoot, row, until) {
     const find = node => {
         if (Array.isArray(node)) return node.some(find)
         if (!node || typeof node !== "object") return false
-        if (node.t === "context" && node.entity === row.recordEntity && String(node.record) === String(row.recordId)) return true
+        if (node.t === "context" && node.entity === row.recordEntityName && String(node.record) === String(row.recordId)) return true
         return Object.values(node).some(value => value && typeof value === "object" && find(value))
     }
     // the screen's own level, then each level above it on its own (`<path>.tui`, as the terminal asks a parent): a record's
@@ -263,7 +263,7 @@ function recent(p) {
         if (!visible(String(p.screenRoot), row, until)) continue
         let parameters = {}
         try { parameters = JSON.parse(row.screenParameters || "{}") } catch (err) { parameters = {} }
-        out.push({recordEntity: row.recordEntity, recordId: row.recordId, title: row.title || row.recordId, path: row.screenPath || "",
+        out.push({recordEntity: row.recordEntityName, recordId: row.recordId, title: row.title || row.recordId, path: row.screenPath || "",
             parameters, lastViewedDate: row.lastViewedDate})
     }
     return {records: out}
@@ -283,7 +283,7 @@ function shellRecent(p) {
         if (!screenRoot || !visible(screenRoot, row, until)) continue
         let parameters = {}
         try { parameters = JSON.parse(row.screenParameters || "{}") } catch (err) { parameters = {} }
-        out.push({app: row.appName, recordEntity: row.recordEntity, recordId: row.recordId, title: row.title || row.recordId,
+        out.push({app: row.appName, recordEntity: row.recordEntityName, recordId: row.recordId, title: row.title || row.recordId,
             path: row.screenPath || "", parameters, lastViewedDate: row.lastViewedDate})
     }
     return {records: out}

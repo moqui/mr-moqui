@@ -1991,6 +1991,13 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
+   keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
+   For a BOSS database, rename `resource_trash.attachment_record_entity` and
+   `attachment_record_id` to `record_entity_name` and `record_id` before starting the new framework.
+   Verify that each identifier fits 40 characters and resolves to its registered parent before narrowing it.
+   Keep the existing `attachment_row_json` for specialized restores.
+
    The check never changes a column's type or a table's key, so the changes of December 2026 are made by hand on a
    database made before them. On Postgres:
 

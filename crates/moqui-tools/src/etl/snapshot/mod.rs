@@ -16,6 +16,7 @@
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
 pub mod classifications;
+pub mod content;
 pub mod events;
 pub mod grants;
 mod journal;

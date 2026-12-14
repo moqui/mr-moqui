@@ -149,6 +149,16 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::invoices::prepare(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-content" => {
+                let index = options.content_index.as_deref().map(options::read_index).transpose()?;
+                let manifest = options
+                    .content_index
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .zip(index.as_deref());
+                let (set, mapper) = snapshot::content::prepare(&options.snapshot, &facade, manifest)?;
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-orders" => {
                 let (set, mapper) = snapshot::orders::prepare(&options.snapshot, &mut reader, options.page_size)?;
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)

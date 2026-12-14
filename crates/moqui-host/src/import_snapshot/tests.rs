@@ -32,6 +32,7 @@ fn closed_registry_and_explicit_journal_creation() {
     assert_eq!(opt.page_size, 4096);
     assert_eq!(opt.interrupt_after, Some(2));
     for extra in [
+        "--content-index manifest.json",
         "--create --create",
         "--password secret",
         "--source second",
@@ -56,6 +57,7 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-store-policies",
         "java-invoices",
         "java-payments",
+        "java-content",
         "java-orders",
         "java-marketing",
         "java-business-roles",

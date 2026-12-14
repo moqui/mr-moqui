@@ -21,6 +21,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --orders
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --content
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -110,6 +111,49 @@ and the collecting party must own an order. Without a shared payment the first p
 determines the lead. Unassigned charges use the eligible product value by seller, with
 ties in remainder order starting at the lead. A seller receiving an application
 through another seller gains a receivable book without a second movement.
+
+### Record files and evidence
+
+The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the
+party logo in its typed slot and maps the other files by source table and full key.
+`java-content` reads the eight Java attachment tables and `party_content`. Load the referenced
+records and users first. The import operator needs view access to those records and party
+roles, plus create and view access to `RecordContent`, `ProtectedContentUse` and `PartyContent`.
+Review rows with unknown party types or specialized metadata before proceeding.
+
+Run `import-snapshot --set java-content` with the usual snapshot arguments and optionally
+`--content-index /private/frozen/files.json`. Keep that file private (mode 0600), in the same
+directory as copies of the observed files, named by the SHA-256 of their raw bytes. Keep that
+directory frozen through every restart. The index digest is bound to the journal. For example,
+this entry records the bytes of a file whose original digest was unavailable.
+
+```json
+{
+  "snapshot": "same-id-as-the-frozen-source",
+  "entries": [{
+    "table": "invoice_content",
+    "id": "100001",
+    "location": "dbresource://proof/document",
+    "observedAt": "2026-01-02T00:00:00Z",
+    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  }]
+}
+```
+
+Use the source table and first primary key value. For `asset_maintenance_content` include
+`contentDate` with the exact original instant. `location` must match the source. The importer
+never fetches that URL. Where an independently trusted original SHA-256 exists, include
+`originalHash`. Never copy a new observation into that field. An absent file has no `sha256`.
+Omitting the index imports all attachments as missing. With bytes present the importer
+checks the supplied observation, streams the copy into the content store and retains one
+use per row. A matching original hash verifies it. A different original is a mismatch.
+A new observation alone stays unverified. Reconcile every status before enabling reuse.
+Keep the original files and journal when resolving unverifiable records.
+
+The map for `invoice_content` supplies the new key for dependent receipt references. Java's
+base schema has no MR expense extension. When importing an extension, resolve the old receipt
+against that mapping, check both invoice IDs and bind its own use to the reviewed bytes.
+Do not infer historical approval from a file observed only at migration time.
 
 ### Reconciling list templates
 

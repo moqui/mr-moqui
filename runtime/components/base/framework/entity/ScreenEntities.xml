@@ -132,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         the latest 50 per user; read only for the current user, each record's screen rendered again as the user when listed. -->
     <entity entity-name="UserRecentRecord" package="moqui.screen" use="transactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>
-        <field name="recordEntity" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
+        <field name="recordEntityName" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
             context element gives it.</description></field>
         <field name="recordId" type="text-medium" is-pk="true"/>
         <field name="appName" type="text-short"><description>The first name of the screen's path under the apps root

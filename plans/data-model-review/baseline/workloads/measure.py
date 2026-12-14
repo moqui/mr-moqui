@@ -90,12 +90,12 @@ def fresh_runtime(binary):
     return runtime
 
 
-def execute(runtime, statements):
+def execute(runtime, statements, database="moqui"):
     # Each standalone process starts with empty PostgreSQL buffers and no listening socket.
     postgres, = runtime.glob("install/postgres/*/bin/postgres")
     commands = ["SET timezone='UTC'", *statements]
     process = subprocess.run(
-        [postgres, "--single", "-j", "-D", runtime / "db/embedded/data", "moqui"],
+        [postgres, "--single", "-j", "-D", runtime / "db/embedded/data", database],
         input="".join(sql.strip() + ";\n\n" for sql in commands), text=True, capture_output=True,
     )
     failure = re.search(r"ERROR:|FATAL:|PANIC:", process.stderr)

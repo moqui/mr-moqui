@@ -160,11 +160,11 @@ feature("a recent record is listed while its screen shows it to the user: not an
             // a path that is a transition (apps.xml's recentRecord) is refused as it is noted
             const transitionNoted = note("HW2", "recentRecord").written
             // one stored anyway (an app not under the webroot) is never rendered: its transition runs nothing
-            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1T",
+            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntityName: "spec.home.FilteredRecord", recordId: "HW1T",
                 appName: "homeSpec", screenPath: "Item/markSeen", screenParameters: JSON.stringify({recordId: "HW1"}), title: "A transition",
                 lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
             // another user's row of the app
-            asAdmin(() => make(RECENT, {userId: "EX_JOHN_DOE_NOT", recordEntity: "spec.home.FilteredRecord", recordId: "HW2",
+            asAdmin(() => make(RECENT, {userId: "EX_JOHN_DOE_NOT", recordEntityName: "spec.home.FilteredRecord", recordId: "HW2",
                 appName: "homeSpec", screenPath: "Item/Detail", screenParameters: JSON.stringify({recordId: "HW2"}), title: "Theirs",
                 lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
             const failures = () => asAdmin(() => Number(ec.entity.find("moqui.security.ArtifactAuthzFailure").condition("userId", SPEC_USER).count()))
@@ -172,7 +172,7 @@ feature("a recent record is listed while its screen shows it to the user: not an
             const before = listed()
             const failuresAfter = failures()
             // the palette's Recent: the same records under the apps root, by the same kept checks; an app not under it is none
-            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1X", appName: "otherSpec",
+            asAdmin(() => make(RECENT, {userId: SPEC_USER, recordEntityName: "spec.home.FilteredRecord", recordId: "HW1X", appName: "otherSpec",
                 screenPath: "Item/Detail", screenParameters: JSON.stringify({recordId: "HW1"}), title: "Elsewhere",
                 lastViewedDate: ec.user.nowTimestamp, viewCount: 1}))
             const shell = Array.from(ec.service.sync().name(HOME + ".get#ShellRecentRecords").parameters({appsRoot: APPS}).call()?.records || [])
@@ -184,7 +184,7 @@ feature("a recent record is listed while its screen shows it to the user: not an
             asAdmin(() => ec.entity.find("spec.home.FilteredRecord").condition("recordId", "HW2").deleteAll())
             ec.cache.getCache("moqui.home.recent.visible").clear()
             const after = listed()
-            const kept = asAdmin(() => ec.entity.find(RECENT).condition({userId: SPEC_USER, recordEntity: "spec.home.FilteredRecord", recordId: "HW1"}).one())
+            const kept = asAdmin(() => ec.entity.find(RECENT).condition({userId: SPEC_USER, recordEntityName: "spec.home.FilteredRecord", recordId: "HW1"}).one())
             // the render the check uses: screensOnly answers 404 for the transition and runs nothing, as fenced as it is
             const direct = asAdmin(() => ec.screen.render({rootScreen: ROOT, screenPath: "Item/markSeen", parameters: {recordId: "HW1"},
                 fenced: true, screensOnly: true}).status)
