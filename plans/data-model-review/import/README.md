@@ -19,6 +19,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -67,6 +68,28 @@ a missing decision time is supplied. Retain the source ledger for the separate
 transaction import. The invoice mapper never posts, creates an application or
 delivers a document. The [invoice fixture](invoices-v1.sql) checks a sent invoice
 with buyer approval, a separate supplier bill and a preserved open balance.
+
+### Payment books
+
+Use `--set java-payments` after parties, accounts, methods, files, order references
+and invoices. The [payment fixture](payments-v1.sql) extends the invoice fixture. Check
+one header per payment and one application per source key, including zeroed applications
+with their original amounts. Reconcile `payment_out` and `payment_in` separately from
+`leg_out` and `leg_in`. The latter use deterministic IDs in the reserved `JAVA_PL_`
+namespace. A missing internal participant excludes only its own projection. Resolve
+ambiguous overrides, file ownership, posting direction and multi-account reconciliation
+before proceeding. A bank statement must match the owner's account and leg.
+
+The settlement projection includes invoice, payment and application ledger rows and
+their entries in original currencies. Other ledger rows are outside this set. Load
+unrelated ledger references separately. Reversals have reciprocal foreign keys. The
+operator needs update permission on `AcctgTrans` for a second pass that links the
+previously imported rows only after checking their other values and both references.
+Source stamps are preserved even when unknown. Reconcile both directions in
+`acctg_trans_links`, exclude rows with no reversals and resolve any missing counterpart.
+Check the two invoice books against the original and base amounts. The rehearsal
+expects USD 60 outstanding in the seller's books and EUR 54 in the buyer's books
+at the historical 0.9 rate. A restart must yield the same rows without reposting.
 
 ### Reconciling list templates
 

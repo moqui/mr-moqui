@@ -55,6 +55,7 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-party-contacts",
         "java-store-policies",
         "java-invoices",
+        "java-payments",
         "java-marketing",
         "java-business-roles",
         "java-people",

@@ -20,6 +20,7 @@ pub mod events;
 pub mod grants;
 mod journal;
 pub mod invoices;
+pub mod payments;
 pub mod owners;
 pub mod party_points;
 pub mod people;

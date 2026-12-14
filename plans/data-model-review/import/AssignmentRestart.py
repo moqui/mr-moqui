@@ -66,9 +66,13 @@ owner_packages = {
 }
 if owners:
     sets = {"java-owners": list(owner_packages)}
-invoices = sys.argv[2:] == ["--invoices"]
+payments = sys.argv[2:] == ["--payments"]
+invoices = payments or sys.argv[2:] == ["--invoices"]
 if invoices:
     sets = {"java-invoices": ["invoice", "invoice_organization", "invoice_item", "invoice_party"]}
+if payments:
+    sets["java-payments"] = ["payment", "payment_application", "payment_organization", "payment_leg", "acctg_trans",
+                             "acctg_trans_entry", "payment_method_trans"]
 assert invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
@@ -104,6 +108,9 @@ def artifact(name):
     )
     if invoices:
         package = "mantle.account.invoice"
+    if payments and name in sets["java-payments"]:
+        package = "mantle.ledger.transaction" if name.startswith("acctg_") else (
+            "mantle.account.method" if name == "payment_method_trans" else "mantle.account.payment")
     if owners:
         package = owner_packages[name]
     if store:
@@ -123,6 +130,11 @@ def artifact(name):
 password = secrets.token_hex(20)
 # A synthetic operator confined to the two disposable, non-serving targets.
 operator = work / "operator.xml"
+reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" description="Link imported reversals"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ProofPosting" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
+        inheritAuthz="N" artifactName="mantle.ledger.transaction.AcctgTrans"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotLink" userGroupId="ImportMapping" artifactGroupId="ProofPosting"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments else ""
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -130,6 +142,7 @@ operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserGroup userGroupId="ImportMapping" description="Offline mapping operator"/>
     <moqui.security.UserGroupMember userGroupMemberId="ProofOperatorScope" userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
     <moqui.security.ArtifactGroup artifactGroupId="ProofTypes" description="Proof mappings"/>
+    {reversal_auth}
     {"".join(artifact(t) for t in tables)}
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotCreate" userGroupId="ImportMapping" artifactGroupId="ProofTypes" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_CREATE"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotView" userGroupId="ImportMapping" artifactGroupId="ProofTypes" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
@@ -207,6 +220,11 @@ fixture, parent_xml = (
     ("people", people_parents) if people else
     ("assignments", work_parents)
 )
+if payments:
+    parent_xml = parent_xml.replace("</entity-facade-xml>", """
+<mantle.account.method.PaymentMethod paymentMethodId="PROOF_FROM" ownerPartyId="PROOF_OTHER" paymentMethodTypeEnumId="PmtBankAccount"/>
+<mantle.account.method.PaymentMethod paymentMethodId="PROOF_TO" ownerPartyId="PROOF_ORG" paymentMethodTypeEnumId="PmtBankAccount"/>
+</entity-facade-xml>""")
 parents.write_text(parent_xml)
 
 times = {}
@@ -275,6 +293,8 @@ if owners:
                     "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
 if invoices:
     src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
+if payments:
+    src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -285,6 +305,8 @@ keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().sp
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
 sql.append((here / f"{fixture}-v1.sql").read_text().strip())
+if payments:
+    sql.append((here / "payments-v1.sql").read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
 result = subprocess.run(
@@ -321,7 +343,7 @@ def load(name):
         for table in tables
     ])
     if invoices:
-        headers, books, items, parties = values
+        headers, books, items, parties = values[:4]
         books.sort(key=lambda r: (r["invoice_id"], r["direction"]))
         assert [(h["invoice_id"], h["status_id"], h["unpaid_total"]) for h in headers] == [
             ("PROOF_BILL", "InvoiceFinalized", 42), ("PROOF_SHARED", "InvoiceSent", 60)]
@@ -332,7 +354,10 @@ def load(name):
         assert all(b["approved_date"] is None and b["approved_by_user_id"] is None for b in books)
         assert all(row["invoice_to_party_id"] == ("PROOF_ORG" if row["invoice_id"] == "PROOF_BILL" else "PROOF_OTHER")
                    for row in items + parties)
-        assert execute(runtime, [report("SELECT count(*) FROM acctg_trans WHERE invoice_id LIKE 'PROOF_%'")]) == [0]
+        if payments:
+            check_payments(values[4:])
+        else:
+            assert execute(runtime, [report("SELECT count(*) FROM acctg_trans WHERE invoice_id LIKE 'PROOF_%'")]) == [0]
         return values
     if owners:
         scoped = []
@@ -403,6 +428,32 @@ def check_marketing(rows):
     assert [p["unsubscribe_verify_email_template_id"] for p in policies] == [None, "PROOF_VERIFY", None, None, None]
 
 
+def check_payments(values):
+    payments, apps, books, legs, posts, entries, statements = values
+    assert len(payments) == 1 and payments[0]["applied_total"] == 40
+    assert [(r["amount_applied"], r["amount_originally_applied"]) for r in apps] == [(40, 40), (0, 15)]
+    books.sort(key=lambda r: r["direction"])
+    assert [(r["direction"], r["organization_party_id"]) for r in books] == [
+        ("payable", "PROOF_OTHER"), ("receivable", "PROOF_ORG")]
+    assert len(legs) == len(statements) == 2
+    for line in statements:
+        leg, = [leg for leg in legs if leg["payment_leg_id"] == line["payment_leg_id"]]
+        assert all(leg[k] == line[k] for k in ("payment_id", "payment_method_id", "organization_party_id", "acctg_trans_id"))
+        assert leg["leg_role"] == ("outgoing" if line["trans_amount"] < 0 else "incoming")
+    by_id = {post["acctg_trans_id"]: post for post in posts}
+    assert len(by_id) == 8 and len(entries) == 16
+    entries.sort(key=lambda r: (r["acctg_trans_id"], r["acctg_trans_entry_seq_id"]))
+    assert by_id["PROOF_OLD"]["reversed_by_acctg_trans_id"] == "PROOF_UNDO"
+    assert by_id["PROOF_UNDO"]["reverse_of_acctg_trans_id"] == "PROOF_OLD"
+    for book, expected in [("PROOF_ORG", 60), ("PROOF_OTHER", 54)]:
+        def amount(post):
+            return next(e["amount"] for e in entries if e["acctg_trans_id"] == post and e["debit_credit_flag"] == "D")
+        open_amount = sum(amount(k) * (1 if p["invoice_id"] else -1)
+                          for k, p in by_id.items() if p["organization_party_id"] == book and
+                          (p["invoice_id"] or p["payment_application_id"] == "PROOF_ACTIVE"))
+        assert open_amount == expected
+
+
 def check_roles(rows):
     assert [r["amount_percentage"] for r in rows["gl_account_category_member"]] == [25]
     assert [r["party_tax_id"] for r in rows["tax_authority_party"]] == ["SYNTHETIC"]
@@ -447,6 +498,13 @@ try:
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
             for table in names:
+                if table in ("payment_organization", "payment_leg"):
+                    for role in ("in", "out"):
+                        mapping = ("leg_" if table == "payment_leg" else "payment_") + role
+                        assert db.execute("SELECT count(*) FROM etl_key_map WHERE mapping=?", (mapping,)).fetchone()[0] == 1
+                        assert db.execute("""SELECT count(*) FROM outcome WHERE mapping=? AND state='written'
+                            GROUP BY target""", (mapping,)).fetchall() == [(1,), (1,)]
+                    continue
                 if table == "invoice_organization":
                     for mapping, expected in [("invoice_receivable", 1), ("invoice_payable", 2)]:
                         assert db.execute("SELECT count(*) FROM etl_key_map WHERE mapping=?", (mapping,)).fetchone()[0] == expected

@@ -54,7 +54,7 @@ pub struct EntityFlags {
 /// ([`super::load_feed::is_security_check`]); the facade's own flags ([`EntityFacade::shared_flags`]) turn off all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WriteSwitches {
-    /// A trusted snapshot keeps an explicitly unknown last-update stamp unknown.
+    /// Trusted snapshot inserts and deferred links keep source stamps, including unknown dates.
     pub preserve_source_stamps: bool,
     pub disable_entity_eca: bool,
     pub disable_audit_log: bool,

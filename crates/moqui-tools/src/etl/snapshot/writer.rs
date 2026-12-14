@@ -155,23 +155,42 @@ impl Target for EntityTarget<'_> {
                 for (field, value) in &input.row {
                     row.set(field, value.clone());
                 }
-                if input.replay {
+                // Reciprocal foreign keys cannot be inserted in dependency order. Both
+                // immutable transaction rows must have been written by this journal first.
+                let link = m.name == "acctg_trans_links" && m.entity == "mantle.ledger.transaction.AcctgTrans";
+                if link || input.replay {
                     let mut lookup = facade.find(&m.entity)?.use_cache(false).for_update(true);
                     for (name, value) in keys.iter().zip(&input.key) {
                         lookup = lookup.eq(name, value.clone());
                     }
-                    if let Some(existing) = lookup.one()? {
+                    if let Some(mut existing) = lookup.one()? {
+                        let mut changed = false;
                         // Compared as the insert stored them: converted to the fields' types, a number by value.
                         for key in facade.fields_unlike_stored(&m.entity, row.fields(), &existing)? {
                             let saved = existing.get(&key).unwrap_or(&Value::Null);
                             let given = row.get(&key).unwrap_or(&Value::Null);
+                            if link
+                                && matches!(key.as_ref(), "reversedByAcctgTransId" | "reverseOfAcctgTransId")
+                                && saved.is_null()
+                                && !given.is_null()
+                            {
+                                existing.set(key, given.clone());
+                                changed = true;
+                                continue;
+                            }
                             if !(m.entity == "moqui.entity.EntityAuditLog"
                                 && same_copy(facade, &input.row, &key, saved, given)?)
                             {
                                 return Err(Error::new("An interrupted write conflicts with the target row"));
                             }
                         }
+                        if changed {
+                            existing.update(facade)?;
+                        }
                         continue;
+                    }
+                    if link {
+                        return Err(Error::new("Original posting missing during reversal linking"));
                     }
                 }
                 inserts.push(row);

@@ -149,6 +149,10 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::invoices::prepare(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-payments" => {
+                let (set, mapper) = snapshot::payments::prepare(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-owners" => {
                 let (set, mapper) = snapshot::owners::prepare(
                     &options.snapshot,

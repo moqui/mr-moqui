@@ -325,3 +325,41 @@ fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
         }
     }
 }
+
+#[test]
+fn deferred_snapshot_links_keep_historical_stamps_until_a_normal_update() {
+    const STATUS: &str = "moqui.resource.GitCommitStatus";
+    let facade = crate::testing::open();
+    let read = |id: &str| {
+        facade
+            .find(STATUS)
+            .unwrap()
+            .eq("commitStatusId", Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    for (id, stamp) in [("known", Value::I64(123_000)), ("unknown", Value::Null)] {
+        let guard = crate::entity::WriteSwitches {
+            preserve_source_stamps: true,
+            ..Default::default()
+        }
+        .enter();
+        let mut record = facade.make_value(STATUS).unwrap();
+        record.set("commitStatusId", Value::string(id));
+        record.set("state", Value::string("original"));
+        record.set("lastUpdatedStamp", stamp);
+        facade.create_values(STATUS, [record]).unwrap();
+        let mut loaded = read(id);
+        let before = loaded.get("lastUpdatedStamp").cloned();
+        loaded.set("state", Value::string("linked"));
+        loaded.update(&facade).unwrap();
+        drop(guard);
+        let mut linked = read(id);
+        assert_eq!(linked.get("state"), Some(&Value::string("linked")));
+        assert_eq!(linked.get("lastUpdatedStamp"), before.as_ref());
+        linked.set("state", Value::string("changed"));
+        linked.update(&facade).unwrap();
+        assert_ne!(read(id).get("lastUpdatedStamp"), before.as_ref());
+    }
+}
