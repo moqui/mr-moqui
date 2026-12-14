@@ -324,8 +324,7 @@ impl Mapper for Notes {
                 None
             };
             let visibility = if internal == Some("N") { EXTERNAL } else { INTERNAL };
-            let review = matches!(m.name.as_str(), "work_effort_note" | "order_note" | "party_note")
-                && !matches!(internal, Some("N" | "Y"));
+            let review = note_needs_review(&m.name, internal);
             row.retain(|k, _| k == "lastUpdatedStamp");
             for (name, value) in [
                 ("communicationEventId", id.clone()),
@@ -391,9 +390,26 @@ impl Mapper for Notes {
     }
 }
 
+/// Whether a converted note's audience is uncertain, so it is imported internal and reported (M2): a note of a record a
+/// customer or client may see (a work effort, order, party or request) without Java's internal flag. Request notes
+/// have no flag at all. Facility and campaign notes have no outside audience.
+fn note_needs_review(table: &str, internal: Option<&str>) -> bool {
+    matches!(table, "work_effort_note" | "order_note" | "party_note" | "request_note")
+        && !matches!(internal, Some("N" | "Y"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_note_with_no_audience_flag_on_a_record_with_outside_readers_is_reported() {
+        assert!(super::note_needs_review("request_note", None));
+        assert!(super::note_needs_review("party_note", Some("")));
+        assert!(!super::note_needs_review("order_note", Some("Y")));
+        assert!(!super::note_needs_review("facility_note", None));
+        assert!(!super::note_needs_review("marketing_campaign_note", None));
+    }
+
     #[test]
     fn external_readers_need_both_case_and_project_visibility() {
         let mut facts = Access {
