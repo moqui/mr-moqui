@@ -127,6 +127,9 @@ pub struct FieldAlias {
     /// Dictionary Java type of `field_type`. Empty when there is no type.
     pub java_type: String,
     pub is_aggregate: Option<bool>,
+    /// `default-select="false"`: compared in conditions and entity filters, but left out of a find that names no
+    /// fields, so a filter's alias on an aggregate view does not split the view's groups.
+    pub no_default_select: bool,
     pub expr: AliasExpr,
     pub is_pk: bool,
     pub encrypt: bool,
@@ -320,6 +323,7 @@ pub(super) fn parse_alias(node: &MNode, dictionary: &HashSet<&str>) -> Result<Fi
         is_aggregate: optional_attr(node, "is-aggregate").map(|value| value.eq_ignore_ascii_case("true")),
         expr,
         default_display: optional_attr(node, "default-display").map(|value| value == "true"),
+        no_default_select: optional_attr(node, "default-select").is_some_and(|value| value == "false"),
         ..FieldAlias::default()
     })
 }

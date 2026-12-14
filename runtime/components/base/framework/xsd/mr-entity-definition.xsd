@@ -571,6 +571,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="name" type="name-field" use="required"/>
             <xs:attribute name="field" type="name-field"/>
             <xs:attribute name="function" type="aggregate-function"/>
+            <xs:attribute name="default-select" type="boolean" default="true">
+                <xs:annotation><xs:documentation>False for an alias only compared, in a find's conditions or an entity
+                    filter: a find that names no fields does not select it, so on a view with an aggregate alias it does
+                    not split the groups. A find that names it selects it.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="is-aggregate" type="boolean">
                 <xs:annotation><xs:documentation>Specify if the function is an aggregate function.
                     If unspecified determined automatically from function attribute.

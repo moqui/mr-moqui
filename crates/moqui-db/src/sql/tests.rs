@@ -968,6 +968,15 @@ fn totals_model() -> EntityModel {
             <alias name="productCount" entity-alias="OI" field="productId" function="count-distinct"/>
             <alias name="upperCustomer" entity-alias="O" field="customerId" function="upper"/>
         </view-entity>
+        <view-entity entity-name="OrderFilteredTotal" package="sample">
+            <member-entity entity-alias="O" entity-name="sample.Order"/>
+            <member-entity entity-alias="OI" entity-name="sample.OrderItem" join-from-alias="O">
+                <key-map field-name="orderId"/>
+            </member-entity>
+            <alias name="customerId" entity-alias="O"/>
+            <alias name="itemProductId" entity-alias="OI" field="productId" default-select="false"/>
+            <alias name="totalQuantity" entity-alias="OI" field="quantity" function="sum"/>
+        </view-entity>
         <view-entity entity-name="OrderAndItem" package="sample">
             <member-entity entity-alias="O" entity-name="sample.Order"/>
             <member-relationship entity-alias="OI" join-from-alias="O" relationship="sample.OrderItem"/>
@@ -1017,6 +1026,41 @@ fn aggregate_aliases_group_the_other_columns_and_having_names_the_aggregate() {
     assert!(plain.contains("WHERE O.customerId = ?"), "{plain}");
     assert!(plain.contains("HAVING SUM(OI.quantity) > ?"), "{plain}");
     assert!(plain.contains("ORDER BY SUM(OI.quantity) DESC NULLS LAST"), "{plain}");
+}
+
+/// An alias only compared (`default-select="false"`, a filter's alias) is left out of a find that names no fields, so
+/// it neither appears in the select nor splits the groups; a condition on it still applies, and naming it selects it.
+#[test]
+fn an_alias_not_selected_by_default_is_compared_but_does_not_split_the_groups() {
+    let model = totals_model();
+    let postgres = sample_postgres();
+    let view = model.entity("sample.OrderFilteredTotal").unwrap();
+    let render = |fields: Vec<String>| {
+        let options = SelectOptions {
+            fields,
+            ..SelectOptions::default()
+        };
+        let condition = Condition::equals("itemProductId", Value::string("P1"));
+        unquote(
+            &select_view_with(
+                view,
+                &model,
+                &postgres,
+                &values(),
+                Some(&condition),
+                &[],
+                LimitOffset::default(),
+                &options,
+            )
+            .unwrap()
+            .sql,
+        )
+    };
+    assert_eq!(
+        render(Vec::new()),
+        "SELECT O.customerId, SUM(OI.quantity) AS totalQuantity FROM (Order O INNER JOIN OrderItem OI ON O.orderId = OI.orderId) WHERE OI.productId = ? GROUP BY O.customerId"
+    );
+    assert!(render(vec!["itemProductId".to_string()]).contains("GROUP BY OI.productId"));
 }
 
 #[test]

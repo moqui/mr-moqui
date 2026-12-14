@@ -225,7 +225,11 @@ impl<'a> Renderer<'a> {
             }
         }
         let selected: Vec<&FieldAlias> = if names.is_empty() {
-            self.view.aliases.iter().collect()
+            self.view
+                .aliases
+                .iter()
+                .filter(|alias| !alias.no_default_select)
+                .collect()
         } else {
             names
                 .iter()
