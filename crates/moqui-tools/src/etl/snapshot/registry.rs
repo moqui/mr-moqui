@@ -288,7 +288,7 @@ pub static SETS: [SetDef; 29] = [
     ),
     set(
         "java-orders",
-        "java-orders-4",
+        "java-orders-5",
         "orders by seller, with their parts, items, billing and shipment lines",
         |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
     ),
@@ -310,7 +310,7 @@ pub static SETS: [SetDef; 29] = [
     },
     set(
         "java-payments",
-        "java-payments-1-seller-4",
+        "java-payments-1-seller-5",
         "payments, applications, account movements and settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
     ),

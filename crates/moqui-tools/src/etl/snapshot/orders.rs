@@ -785,7 +785,8 @@ impl Mapper for Orders {
                     Ok(i) => i,
                     Err(reason) => return Ok(Outcome::Failed(reason)),
                 };
-                if matches!(m.name.as_str(), "order_part" | "order_content") {
+                // a shipment line has its own two organizations, set below
+                if m.name != "shipment_item_source" {
                     stamp(&mut row, &order.books[i]);
                 }
                 if m.name == "order_part" && order.books.len() > 1 {
@@ -869,6 +870,16 @@ pub(super) fn routed<M: Mapper>(
 }
 
 impl Orders {
+    /// Whether a payment is one for the orders of several sellers (`isGroupPayment`).
+    fn shares(&self, payment: &ValueMap) -> bool {
+        ["order_part_seq_id", "order_item_seq_id", "refund_for_payment_id"]
+            .iter()
+            .all(|name| text(payment, name).is_empty())
+            && self
+                .orders
+                .get(text(payment, "order_id"))
+                .is_some_and(|order| order.books.len() > 1)
+    }
     fn route(&self, source: &ValueMap, row: &mut ValueMap, payment: bool) -> Check<()> {
         let id = text(source, "order_id");
         if id.is_empty() {
@@ -881,7 +892,7 @@ impl Orders {
         let part = text(source, "order_part_seq_id");
         let item = text(source, "order_item_seq_id");
         if payment && part.is_empty() && item.is_empty() && order.books.len() > 1 {
-            if text(source, "refund_for_payment_id").is_empty() {
+            if self.shares(source) {
                 row.insert("isGroupPayment".into(), value("Y"));
             }
             return Ok(());
@@ -1023,6 +1034,7 @@ impl<M: Mapper> Mapper for Routed<M> {
                         });
                         continue;
                     }
+                    // no leg role or method: the money came to the lead, and this book only has its share
                     let key = vec![payment.clone(), value(&b.owner), value("receivable")];
                     let mut row: ValueMap = ["paymentId", "organizationPartyId", "direction"]
                         .map(String::from)
@@ -1038,6 +1050,30 @@ impl<M: Mapper> Mapper for Routed<M> {
         }
         let mut outcome = self.base.project(m, source, assigned, j)?;
         if let Outcome::Write { row, .. } = &mut outcome {
+            // A shared payment taken through a gateway moves once for each capture, and the captures are not imported.
+            // With none it has no movement yet; one that Java collected is reported, never given its whole amount.
+            if m.entity == super::payments::LEG
+                && self.plan.shares(source)
+                && !text(source, "payment_gateway_config_id").is_empty()
+            {
+                let untaken = [
+                    "PmntProposed",
+                    "PmntPromised",
+                    "PmntAuthorized",
+                    "PmntDeclined",
+                    "PmntCancelled",
+                    "PmntVoid",
+                ];
+                let taken = !untaken.contains(&text(source, "status_id"))
+                    || row.contains_key("acctgTransId")
+                    || row.contains_key("paymentMethodFileId")
+                    || row["reconcileStatusId"].as_str() != Some("PmtrNot");
+                return Ok(if taken {
+                    Outcome::Failed("shared_capture_not_imported")
+                } else {
+                    Outcome::Excluded("shared_payment_not_captured")
+                });
+            }
             if row.contains_key("orderId") {
                 if let Err(reason) = self.plan.route(source, row, m.name == "payment") {
                     return Ok(Outcome::Failed(reason));

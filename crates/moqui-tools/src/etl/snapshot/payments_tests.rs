@@ -42,6 +42,7 @@ fn a_transfer_has_two_legs_and_an_application_is_not_multiplied() {
                 for bank in ["bank1", "bank2"] {
                     add(&[("payment_method_id", bank), ("owner_party_id", "A")]);
                 }
+                add(&[("payment_method_id", "card"), ("owner_party_id", "other")]);
             }
             "payment_method_file" => add(&[("payment_method_file_id", "file"), ("payment_method_id", "bank1")]),
             "payment" => {
@@ -59,7 +60,12 @@ fn a_transfer_has_two_legs_and_an_application_is_not_multiplied() {
                         ),
                     ]);
                 }
-                add(&[("payment_id", "paid"), ("from_party_id", "other"), ("to_party_id", "A")]);
+                add(&[
+                    ("payment_id", "paid"),
+                    ("from_party_id", "other"),
+                    ("to_party_id", "A"),
+                    ("payment_method_id", "card"),
+                ]);
                 add(&[
                     ("payment_id", "refund"),
                     ("from_party_id", "A"),
@@ -118,7 +124,21 @@ fn a_transfer_has_two_legs_and_an_application_is_not_multiplied() {
         let leg = get(&[id]);
         assert_eq!(leg["legRole"].as_str(), Some(role));
         assert_eq!(leg.contains_key("paymentMethodFileId"), role == "outgoing");
+        assert_eq!(leg["paymentMethodId"].as_str(), Some(bank));
+        assert_eq!(leg["reconcileStatusId"].as_str(), Some("PmtrNot"));
+        assert!(leg.contains_key("amount") && leg.contains_key("amountUomId"));
+        // the book says the same before its money has moved, so a later delivery posts
+        let direction = if role == "outgoing" { "payable" } else { "receivable" };
+        let book = get(&["good", "A", direction]);
+        assert_eq!(book["legRole"].as_str(), Some(role));
+        assert_eq!(book["legPaymentMethodId"].as_str(), Some(bank));
     }
+    // a refund goes out of the book that was paid, and the other party's method is not the organization's
+    let refund = get(&["refund", "A", "receivable"]);
+    assert_eq!(refund["legRole"].as_str(), Some("outgoing"));
+    let paid = get(&["paid", "A", "receivable"]);
+    assert_eq!(paid["legRole"].as_str(), Some("incoming"));
+    assert!(paid["legPaymentMethodId"].is_null());
     assert_eq!(
         get(&["refund", "A", "receivable"])["paymentId"].as_str(),
         Some("refund")

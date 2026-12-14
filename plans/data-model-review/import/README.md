@@ -134,6 +134,11 @@ namespace. A missing internal participant excludes only its own projection. Reso
 ambiguous overrides, file ownership, posting direction and multi-account reconciliation
 before proceeding. A bank statement must match the owner's account and leg.
 
+A payment for the orders of several sellers that goes through a gateway moves once for each capture, and the gateway
+responses are not imported yet. One with no capture has no leg (`shared_payment_not_captured`). One that Java
+had collected keeps its books and fails its leg as `shared_capture_not_imported`, so the set stays incomplete until
+the responses are imported. Do not post or deliver such a payment before then.
+
 The settlement projection includes invoice, payment and application ledger rows and
 their entries in original currencies. Other ledger rows are outside this set. Load
 unrelated ledger references separately. Reversals have reciprocal foreign keys. The

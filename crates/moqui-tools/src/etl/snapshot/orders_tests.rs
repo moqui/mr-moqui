@@ -164,6 +164,32 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
                         ("amount_uom_id", "USD"),
                     ]);
                 }
+                // two through a gateway, of which Java had captured one
+                for (id, status) in [("split_held", "PmntAuthorized"), ("split_taken", "PmntDelivered")] {
+                    add(&[
+                        ("payment_id", id),
+                        ("order_id", "split"),
+                        ("from_party_id", "buyer"),
+                        ("to_party_id", "B"),
+                        ("amount_uom_id", "USD"),
+                        ("payment_gateway_config_id", "gateway"),
+                        ("status_id", status),
+                    ]);
+                }
+            }
+            // one row of each child on seller A's part or line and one on B's
+            "order_part_contact_mech"
+            | "order_part_party"
+            | "order_part_term"
+            | "order_item_party"
+            | "order_item_work_effort" => {
+                let item = table.name.starts_with("order_item");
+                for seq in ["01", "02"] {
+                    let line = if item { format!("00{seq}") } else { seq.to_string() };
+                    let mut values = vec![("order_id", "split"), (table.key[1].as_str(), line.as_str())];
+                    values.extend(table.key[2..].iter().map(|key| (key.as_str(), table.name.as_str())));
+                    add(&values);
+                }
             }
             _ => (),
         }
@@ -195,6 +221,35 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     assert_eq!(discount["orderId"], sibling[0]);
     let charge = &sink.rows[&encode(&[sibling[0].clone(), Value::string("03")]).unwrap()];
     assert_eq!(charge["unitAmount"].as_decimal().unwrap(), (-6).into());
+    // the entity rules fill a child's organizations from its order, and the import runs without them
+    let children = set.mappings.iter().filter(|m| {
+        let name = m.name.as_str();
+        !name.contains("_seller_") && !matches!(name, "order_header" | "shipment_item_source" | "order_content")
+    });
+    for mapping in children {
+        let of = |order: &Value| {
+            let mut rows = sink.rows.values().filter(|row| {
+                row["orderId"] == *order
+                    && mapping
+                        .table
+                        .key
+                        .iter()
+                        .all(|key| row.contains_key(&shared::camel(key)))
+            });
+            rows.next().cloned().unwrap_or_else(|| panic!("no {}", mapping.name))
+        };
+        assert_eq!(
+            of(&sibling[0])["organizationPartyId"].as_str(),
+            Some("A"),
+            "{}",
+            mapping.name
+        );
+        if mapping.name != "order_item_billing" {
+            let row = of(&Value::string("split"));
+            assert_eq!(row["organizationPartyId"].as_str(), Some("B"), "{}", mapping.name);
+            assert!(row["buyerOrganizationPartyId"].is_null(), "the buyer is not internal");
+        }
+    }
     // each seller's part carries its share of the discount, as its order's total does
     let part = |order: &Value, seq: &str| {
         sink.rows[&encode(&[order.clone(), Value::string(seq)]).unwrap()]["partTotal"].clone()
@@ -222,6 +277,16 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         Some("A")
     );
     assert_eq!(j.counts("leg_in").unwrap()["written"], 1);
+    let book = |org: &str| {
+        let key = [key[0].clone(), Value::string(org), Value::string("receivable")];
+        &sink.rows[&encode(&key).unwrap()]
+    };
+    assert_eq!(book("B")["legRole"].as_str(), Some("incoming"));
+    assert!(!book("A").contains_key("legRole"), "the money came to the lead");
+    // A capture is a movement of its own and is not imported yet: one not made has none, one made is reported.
+    assert_eq!(reason(&j, "leg_in", &["split_held"]), "shared_payment_not_captured");
+    assert_eq!(reason(&j, "leg_in", &["split_taken"]), "shared_capture_not_imported");
+    assert_eq!(reason(&j, "payment_in", &["split_taken"]), "written");
 }
 
 #[test]

@@ -28,7 +28,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 const HEADER: &str = "mantle.account.payment.Payment";
 const SIDE: &str = "mantle.account.payment.PaymentOrganization";
-const LEG: &str = "mantle.account.payment.PaymentLeg";
+pub(super) const LEG: &str = "mantle.account.payment.PaymentLeg";
 const POST: &str = "mantle.ledger.transaction.AcctgTrans";
 const OUT: &str = "outgoing";
 const IN: &str = "incoming";
@@ -286,6 +286,10 @@ fn project_payment(m: &Mapping, source: &ValueMap, j: &Journal) -> Result<Outcom
     row.insert("lastUpdatedStamp".into(), source["last_updated_stamp"].clone());
     if m.entity == SIDE {
         row.insert("statusId".into(), source["status_id"].clone());
+        // how its money moves, as syncBooks of PaymentOrganizations.js fills it: a later delivery posts by these
+        row.insert("legRole".into(), Value::string(m.role.clone()));
+        let method = side.method.clone().map_or(Value::Null, Value::string);
+        row.insert("legPaymentMethodId".into(), method);
         if books.sides[1 - i].org.is_none() || side.post.is_some() {
             row.insert("overrideGlAccountId".into(), source["override_gl_account_id"].clone());
             row.insert(
