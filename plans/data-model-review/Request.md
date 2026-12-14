@@ -82,7 +82,7 @@ policies). One event is keyed by its time:
 | `ServiceRoute`, `ServiceAssignmentRule`, `ServiceKnowledgeSource` | sequenced ids, the scope as fields | The same form (a source by the longest `pagePathPrefix`, `SupEnt:575-576`). | As is. |
 | `ServiceLevelTarget` | `[serviceLevelTargetId]`, with `serviceLevelPolicyId` and `priorityBandEnumId` | One target per band of a policy row (`targetOf` takes the first, `req/Sla.js:163`). | `[serviceLevelPolicyId, priorityBandEnumId]` would be the honest key; left, since a sequenced id is safe. Its own `fromDate` and `thruDate` repeat its policy row's ("dated with it") and can go. |
 | `ServiceAssignmentCursor` | `[rootRuleId]` | An extension keyed by a rule's first row. | The key is an `assignmentRuleId` under another name: see K3. |
-| `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A save puts no facility in two schedules of an organization; when a moved facility comes into the reach of two, the active one made first plans it. A schedule that names none plans the rest. |
+| `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A facility is the schedule's that names it, else of the one that names its nearest parent, else of the one that names none (the rest), so it is in one whatever is moved. `PlanningRunFacility` has every facility a run netted and the run that took it over, so it is in one current plan. |
 
 ### Key names shared with an unrelated entity (K3)
 
