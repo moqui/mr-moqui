@@ -13,7 +13,13 @@ import time
 
 ROOT = Path.cwd()
 COMPONENTS = ROOT / "runtime/components"
-IMAGES = {"postgres": "postgres:18", "mysql8": "mysql:8", "mysql": "mariadb:11.4"}
+# Pinned by digest, the images of the recorded capture (postgres:18, mysql:8, mariadb:11.4 then): a floating tag moves to
+# another minor release, whose catalog output differs from the recorded hashes.
+IMAGES = {
+    "postgres": "postgres@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6",
+    "mysql8": "mysql@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69",
+    "mysql": "mariadb@sha256:250e1609e93c0e6aecf64bfbab2d84d5e89d2481540fe77447ff6c855c3b1873",
+}
 SETS = {"framework": ("base", "dev"), "apps": ("base", "addon", "dev", "test")}
 PG = """
 select 'column', n.nspname::text, c.relname::text, a.attnum::text, a.attname::text,
@@ -61,7 +67,9 @@ def snapshot(out, binary, dialect, kind):
              "POSTGRES_PASSWORD" if pg else "MYSQL_ROOT_PASSWORD"]
     cid = command(*start, image, env=env)
     try:
-        print(kind, dialect, command("docker", "inspect", "-f", "{{.Image}}", cid), file=sys.stderr)
+        image_id = command("docker", "inspect", "-f", "{{.Image}}", cid)
+        print(kind, dialect, command("docker", "image", "inspect", "-f", "{{index .RepoDigests 0}}", image_id),
+              file=sys.stderr)
         docker = ["docker", "exec", cid]
         if pg:
             sql = [*docker, "psql", "-XAt", "-F", "\t", "-U", "postgres", "-v", "ON_ERROR_STOP=1"]

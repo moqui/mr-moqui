@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_RUN_STATUS"><index-field name="statusId"/></index>
         <index name="GIT_RUN_MR"><index-field name="mergeRequestId"/></index>
     </entity>
-    <entity entity-name="GitPipelineSchedule" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never">
         <description>A pipeline of a repository's default branch that runs on schedule, kept by the engine whenever
             that branch moves, so the schedule job reads no file.</description>
         <field name="repositoryId" type="id" is-pk="true"/>

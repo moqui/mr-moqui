@@ -22,9 +22,17 @@ env = {k: v for k, v in os.environ.items() if not k.lower().startswith("moqui_")
 env.update(MOQUI_RUNTIME=str(runtime), MOQUI_SHARED_RUNTIME="off")
 pins = Path(__file__).with_name("baseline").joinpath("revisions.txt").read_text().splitlines()
 original = next(line.split()[0] for line in pins if line.endswith("  ."))
+# The older writer is the baseline build: the same version and features. The capture machine's binary has the recorded
+# digest; one built elsewhere from the pinned revision differs in digest and writes the same, so it is named, not refused.
+version = subprocess.run([args.old, "version"], capture_output=True, text=True, check=True).stdout.strip()
+if version != pins[0]:
+    raise ValueError("Use a build of the pinned revision for --old: " + version)
+digest = hashlib.sha256()
 with args.old.open("rb") as binary:
-    if hashlib.file_digest(binary, "sha256").hexdigest() != pins[1].split()[0]:
-        raise ValueError("Use the saved baseline binary for --old")
+    for chunk in iter(lambda: binary.read(1 << 20), b""):
+        digest.update(chunk)
+if digest.hexdigest() != pins[1].split()[0]:
+    print(f"--old is not the captured binary; it must be built from {original}", flush=True)
 subprocess.run(["git", "archive", "--output", runtime / "base.tar", original,
                 "runtime/components/base", "runtime/conf", "runtime/components/components.xml"], check=True)
 subprocess.run(["tar", "-xf", "base.tar"], cwd=runtime, check=True)

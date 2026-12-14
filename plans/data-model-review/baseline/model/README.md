@@ -5,7 +5,7 @@ Run at the MR root with Python 3.10+, the release binary and the checkouts from
 reference exports survive a comparison. The command opens no database.
 
 ```sh
-model="$PWD/plans/data-model-review/baseline/model"
+model="$scripts/model"   # this checkout's scripts, run in the pinned worktree (../README.md)
 out=target/data-model/model/replay
 python3 "$model/export.py" --out "$out"
 (cd "$out" && sha256sum --check "$model/SHA256SUMS")

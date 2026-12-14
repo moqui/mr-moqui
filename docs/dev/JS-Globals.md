@@ -102,7 +102,7 @@ A decimal is a host value, not a JavaScript number (`script/oxide/decimal.rs`, t
 28 digits exactly and keeps its scale, as Java's `BigDecimal` does: `1.50` stays `1.50`.
 
 **How one arrives.** A service parameter of type `BigDecimal`, an entity field of a decimal type
-(`number-decimal`, `currency-amount`, `currency-precise`), `basicConvert(x, "BigDecimal")`, a `<set>` with
+(`number-decimal`, `number-rate`, `currency-amount`, `currency-precise`), `basicConvert(x, "BigDecimal")`, a `<set>` with
 `type="BigDecimal"`, and `toDecimal(x)`. A number literal such as `1.5` is a JavaScript number.
 
 | Global | |

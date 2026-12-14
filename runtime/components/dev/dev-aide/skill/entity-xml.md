@@ -14,8 +14,11 @@ sections:
 ## Entity
 `<entity entity-name="Thing" package="my.site">` with `<field name="thingId" type="id" is-pk="true"/>` and other
 fields. Types: `id`, `id-long`, `text-indicator` (Y/N), `text-short`, `text-medium`, `text-long`, `text-very-long`,
-`date`, `time`, `date-time`, `number-integer`, `number-decimal`, `number-float`, `currency-amount`, `currency-precise`.
-A field has `not-null`, `default`, `encrypt`, `enable-audit-log` and a `description` child.
+`date`, `time`, `date-time`, `number-integer`, `number-decimal`, `number-rate` (an exchange rate or conversion factor),
+`number-float`, `currency-amount`, `currency-precise`.
+A field has `not-null`, `default`, `encrypt`, `enable-audit-log`, `deprecated`, `audit-identity` and a `description`
+child. An entity is marked `deprecated`, `runtime` (cluster or session state) or `rebuilt` (filled again from another
+source) when that is what it is; `moqui lint --entities` checks the model's rules.
 
 ## Relationships
 `<relationship type="one" related="moqui.basic.StatusItem"/>`: the key fields named as the related entity's primary

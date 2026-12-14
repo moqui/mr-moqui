@@ -1,8 +1,9 @@
 # PostgreSQL workloads before the key changes
 
 [measurements.json](measurements.json) records the database part of five [review workloads](../../../Data-Model-Review.md#9-next-steps).
-Use the [original revisions](../revisions.txt) with their application components. Run as a regular user from the MR
-root on Linux with Python 3 and a release binary built with embedded PostgreSQL.
+Use the [original revisions](../revisions.txt) with their application components: run from the root of a worktree of
+them ([the baseline](../README.md)), which is the checkout measured, as a regular user on Linux with Python 3 and a
+release binary built with embedded PostgreSQL.
 
 ```sh
 python3 plans/data-model-review/baseline/workloads/measure.py
@@ -12,8 +13,8 @@ Pass `--binary PATH` for a saved build. Each run creates a fresh directory in `t
 links the checkout's component sets, copies the runtime conf and runs `moqui load` with the default seed,
 seed-initial and install data. The embedded server uses the runtime's own socket and stops after loading.
 The directory retains the database, `load.log`, full plans from the last warm sample in `plans.json` and new
-`measurements.json`. Keep these private. Compare runs on the same hardware with similar background activity.
-The recorded run used a Ryzen 9 9900X, Linux x86-64 and PostgreSQL 18.6.
+`measurements.json`. Keep these private. Compare runs on the same hardware with similar background activity; the
+recorded run's hardware is in [results.md](../results.md).
 
 ## What the reads cover
 

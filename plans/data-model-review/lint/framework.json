@@ -101,6 +101,7 @@
     "moqui.resource.GitRunner",
     "moqui.resource.GitRunnerPool",
     "moqui.resource.GitWebhook",
+    "moqui.resource.ProtectedContentUse",
     "moqui.resource.ResourceDrive",
     "moqui.resource.ResourceDriveMember",
     "moqui.resource.ResourceShare",

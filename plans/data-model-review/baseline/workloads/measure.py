@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
+# The checkout measured is the current directory, as for the other baseline scripts: run these scripts from a worktree
+# of the pinned revision to repeat the recorded run (../README.md).
+ROOT = Path.cwd()
 RUNS = ROOT / "target/data-model/workloads"
 SAMPLES = 20
 ROWS = 10000
