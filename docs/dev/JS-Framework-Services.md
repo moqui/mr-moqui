@@ -57,6 +57,15 @@ for update and return its `expireDate` and `fingerprint`. The first application 
 and a matching recalculated fingerprint. An authorized retry with matching inputs gets the recorded result
 even after the preview expires. For a single-use preview, mark it consumed inside `apply` and refuse
 consumed previews in `lockPreview` so a second caller key cannot apply the same preview again.
+The end is exclusive unless the domain includes `inclusiveEnd: true` on the locked preview.
+A split claim and completion service can check that boundary with `current(expireDate, inclusiveEnd)`.
+
+Mantle's signed-in posting services use `EntityLib.operation` and `complete` in the posting transaction.
+A preflight that may skip a new operation passes `false` as the fifth argument and calls `beginPosting(op)`
+after deciding to proceed. A failed write must roll back the claim. Payment runs can resume an incomplete
+run under the same key. Retain the audited `PostingOperation` for stock and ledger history, alongside the
+non-expiring receipt. A bearer link with no signed-in user keeps its domain's capability checks and original
+posting record. It has no access to a user's receipts.
 
 ### Service names
 
