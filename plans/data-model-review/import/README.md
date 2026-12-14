@@ -46,6 +46,27 @@ seven contributions. Resolve conflicting active categories, overlapping bindings
 same type and unsupported template types before enabling mail.
 
 
+## Daily usage on an existing MR installation
+
+Stop every rollup writer before rebuilding `LlmUsageDaily`. An older writer removes all
+rows for a day, including native harness usage. Allocate one `llmUsageDailyId` per row
+and keep a map of the former keys. Preserve stored totals and dates even when the calls
+are no longer available. Rename the server's `source` to `callSourceCode`, retaining
+`_NA_` where used. Leave the four harness dimensions empty on server rows.
+
+For each `usageKey`, SHA-256 the ISO calendar date followed by `userId`, `modelId`,
+`callSourceCode`, `driverEnumId`, `hostInstanceId`, `accountKey` and `modelName`
+in that order. Prefix each dimension with its UTF-8 byte count as an unsigned 64-bit
+big-endian integer. Encode an absent dimension as zero bytes and store the digest
+in lowercase hex. Check uniqueness before creating the index.
+
+The former `AgentHarnessUsageDaily` has no shipping writer. Check that it is empty
+before retirement. If populated, preserve the source and reconcile its day, driver,
+host, account, model name and counters separately. Hold rows with unsupported
+cost or status fields for review. Compare server totals by day and user, run the
+new rollup twice on a day with complete calls and confirm native rows are unchanged.
+Server quotas exclude native usage.
+
 ## Retired Java tables with dated keys
 
 The [source inventory](inventory.tsv) records the former keys and counts. Run the inventory on the

@@ -691,7 +691,7 @@ fn calls_roll_up_by_day_user_model_and_source() {
             .iter()
             .find(|row| {
                 super::text_of(row, "userId").as_deref() == Some(user)
-                    && super::text_of(row, "source").as_deref() == Some(source)
+                    && super::text_of(row, "callSourceCode").as_deref() == Some(source)
             })
             .unwrap()
             .clone()
@@ -1371,6 +1371,100 @@ fn bare_call(facade: &EntityFacade, id: &str, user: &str, source: &str, start: i
     value.create(facade).unwrap();
 }
 
+#[test]
+fn rollup_retains_server_ids_and_native_harness_usage_without_charging_it_twice() {
+    let facade = facade();
+    let day = jiff::civil::date(2024, 2, 6);
+    let tomorrow = day.tomorrow().unwrap();
+    let (start, end) = usage::day_bounds(day).unwrap();
+    let entity = "moqui.llm.LlmUsageDaily";
+    let harness_key = usage::usage_key(day, ["UT", "", "", "driver", "host", "account", "model"]);
+    assert_ne!(
+        harness_key,
+        usage::usage_key(day, ["UT", "", "", "driver", "hosta", "ccount", "model"])
+    );
+    let mut harness = facade.make_value(entity).unwrap();
+    harness.set_sequenced_id_primary(&facade).unwrap();
+    for (field, value) in [
+        ("usageKey", Value::string(&harness_key)),
+        ("usageDate", Value::Date(day)),
+        ("userId", Value::string("UT")),
+        ("driverEnumId", Value::string("driver")),
+        ("hostInstanceId", Value::string("host")),
+        ("accountKey", Value::string("account")),
+        ("modelName", Value::string("model")),
+        ("callCount", Value::I64(1)),
+        ("inputTokens", Value::I64(500)),
+    ] {
+        harness.set(field, value);
+    }
+    harness.create(&facade).unwrap();
+    let server = || {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("usageDate", Value::Date(day))
+            .eq("driverEnumId", Value::Null)
+            .one()
+            .unwrap()
+    };
+    bare_call(
+        &facade,
+        "S1",
+        "UT",
+        "gateway",
+        start + 1,
+        &[("inputTokens", Value::I64(11))],
+    );
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 1);
+    let id = super::text_of(&server().unwrap(), "llmUsageDailyId").unwrap();
+    bare_call(
+        &facade,
+        "S2",
+        "UT",
+        "gateway",
+        start + 2,
+        &[("inputTokens", Value::I64(7))],
+    );
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 1);
+    assert_eq!(super::text_of(&server().unwrap(), "llmUsageDailyId"), Some(id));
+    assert_eq!(
+        usage::daily_totals_between(&facade, day, tomorrow).unwrap().usage.input,
+        18
+    );
+    let limits = LlmConf::from_conf_text(CONF).unwrap().limits;
+    row(
+        &facade,
+        "moqui.llm.LlmQuota",
+        &[
+            ("quotaId", "DAILY-HARNESS"),
+            ("userId", "UT"),
+            ("period", "month"),
+            ("maxTokens", "20"),
+        ],
+    );
+    let quota = usage::check_quota(&facade, &limits, "UT", "gateway", end + 1).unwrap();
+    assert!(quota.is_within(), "{quota:?}");
+    assert_eq!(quota.limit.from, "DAILY-HARNESS");
+    assert_eq!(quota.used.usage.total(), 18);
+    facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("userId", Value::string("UT"))
+        .delete_all()
+        .unwrap();
+    assert_eq!(usage::rollup_day(&facade, day).unwrap(), 0);
+    assert!(server().is_none());
+    let retained = facade
+        .find(entity)
+        .unwrap()
+        .eq("usageKey", Value::string(harness_key))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(super::int_of(&retained, "inputTokens"), Some(500));
+}
+
 /// One check reads each scope's calls once with only their totals' fields: the totals are those of the whole rows, at
 /// the day's boundary in the server's time zone, with nulls as nothing, by source, and with the month's earlier days
 /// from `LlmUsageDaily` (plans/archive/High-Level-Review.md HL-012).
@@ -1401,11 +1495,19 @@ fn quota_totals_keep_the_day_boundary_nulls_sources_and_month() {
     let earlier = today.day() > 1;
     if earlier {
         let mut daily = facade.make_value("moqui.llm.LlmUsageDaily").unwrap();
+        daily.set_sequenced_id_primary(&facade).unwrap();
         for (name, value) in [
             ("userId", Value::string("UT")),
             ("usageDate", Value::Date(today.first_of_month())),
             ("modelId", Value::string("m")),
-            ("source", Value::string("agent")),
+            ("callSourceCode", Value::string("agent")),
+            (
+                "usageKey",
+                Value::string(usage::usage_key(
+                    today.first_of_month(),
+                    ["UT", "m", "agent", "", "", "", ""],
+                )),
+            ),
             ("callCount", Value::I64(1)),
             ("inputTokens", Value::I64(7)),
             ("cost", Value::Decimal(dec("0.25"))),

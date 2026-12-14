@@ -548,11 +548,22 @@ impl Totals {
     }
 }
 
-/// Recompute the `LlmUsageDaily` rows of `date` from its `LlmCall` rows, by user, model and source: the day's rows are
-/// replaced whole, so running it again gives the same rows. The database sums the calls by user, model and source
-/// (`LlmCallSummary`); a group with no user or model counts under [`NO_USER`] and one with no source under `agent`, so
-/// groups that name those differently (null or blank) are added together into one row. Out: the number of rows
-/// written.
+/// The date and seven dimensions have a fixed order. Lengths count UTF-8 bytes.
+/// Missing and empty identify the same bucket. A model name can stand in for an absent model ID.
+pub(crate) fn usage_key(date: jiff::civil::Date, dimensions: [&str; 7]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(date.to_string());
+    for value in dimensions {
+        hash.update((value.len() as u64).to_be_bytes());
+        hash.update(value.as_bytes());
+    }
+    moqui_lib::codec::hex_encode(&hash.finalize())
+}
+
+/// Recompute server rows by user, model and source, retaining their IDs and all native harness rows.
+/// The calls are summed by the database. Missing users and models count under [`NO_USER`] and a
+/// missing source under `agent`. Returns the number of server rows written.
 ///
 /// # Errors
 ///
@@ -575,19 +586,36 @@ pub fn rollup_day(facade: &EntityFacade, date: jiff::civil::Date) -> Result<usiz
         );
         groups.entry(key).or_default().add_summary_row(row);
     }
-    facade
+    let mut existing = HashMap::new();
+    for row in facade
         .find(LLM_USAGE_DAILY)?
         .eq("usageDate", Value::Date(date))
+        .eq("driverEnumId", Value::Null)
         .disable_authz()
-        .delete_all()?;
+        .list()?
+        .iter()
+    {
+        let key = text_of(row, "usageKey").ok_or_else(|| Error::new("Missing daily usage key"))?;
+        existing.insert(key, row.clone());
+    }
     let now = moqui_core::user::now_value();
     let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
     for ((user_id, model_id, source), totals) in &groups {
-        let mut row = facade.make_value(LLM_USAGE_DAILY)?;
-        row.set("userId", Value::string(user_id));
-        row.set("usageDate", Value::Date(date));
-        row.set("modelId", Value::string(model_id));
-        row.set("source", Value::string(source));
+        let key = usage_key(date, [user_id, model_id, source, "", "", "", ""]);
+        let prior = existing.remove(&key);
+        let create = prior.is_none();
+        let mut row = if let Some(row) = prior {
+            row
+        } else {
+            let mut row = facade.make_value(LLM_USAGE_DAILY)?;
+            row.set_sequenced_id_primary(facade)?;
+            row.set("usageKey", Value::string(key));
+            row.set("userId", Value::string(user_id));
+            row.set("usageDate", Value::Date(date));
+            row.set("modelId", Value::string(model_id));
+            row.set("callSourceCode", Value::string(source));
+            row
+        };
         row.set("callCount", count(totals.calls));
         row.set("errorCount", count(totals.errors));
         row.set("inputTokens", count(totals.usage.input));
@@ -602,7 +630,14 @@ pub fn rollup_day(facade: &EntityFacade, date: jiff::civil::Date) -> Result<usiz
             totals.currency.as_ref().map_or(Value::Null, Value::string),
         );
         row.set("rolledUpDate", now.clone());
-        row.create(facade)?;
+        if create {
+            row.create(facade)?;
+        } else {
+            row.update(facade)?;
+        }
+    }
+    for stale in existing.into_values() {
+        stale.delete(facade)?;
     }
     Ok(groups.len())
 }
@@ -642,7 +677,7 @@ pub fn totals_between(facade: &EntityFacade, start: i64, end: i64) -> Result<Tot
     summed(calls_between(facade, start, end)?)
 }
 
-/// The totals of the `LlmUsageDaily` rows from `from` up to but not including `to`.
+/// The totals of server `LlmUsageDaily` rows from `from` up to but not including `to`.
 ///
 /// # Errors
 ///
@@ -658,6 +693,7 @@ pub fn daily_totals_between(
     summed(
         facade
             .find(LLM_USAGE_SUMMARY)?
+            .eq("driverEnumId", Value::Null)
             .condition(Condition::greater_equal("usageDate", Value::Date(from)))
             .condition(Condition::less("usageDate", Value::Date(to)))
             .disable_authz(),
@@ -1019,6 +1055,7 @@ fn month_before(
 ) -> Result<Totals, Error> {
     let mut find = facade
         .find(LLM_USAGE_SUMMARY)?
+        .eq("driverEnumId", Value::Null)
         .eq("userId", Value::string(user_id))
         .condition(Condition::greater_equal(
             "usageDate",
@@ -1027,7 +1064,7 @@ fn month_before(
         .condition(Condition::less("usageDate", Value::Date(today)))
         .disable_authz();
     if counted != "all" {
-        find = find.eq("source", Value::string(counted));
+        find = find.eq("callSourceCode", Value::string(counted));
     }
     summed(find)
 }

@@ -24,9 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <entity-find entity-name="moqui.llm.LlmUsageSummary" list="summaryList">
-            <search-form-inputs default-order-by="modelId,source">
+            <search-form-inputs default-order-by="modelId,modelName,driverEnumId,callSourceCode">
                 <default-parameters usageDate_poffset="-1" usageDate_period="30d"/></search-form-inputs>
-            <select-field field-name="modelId,source,currencyUomId,callCount,errorCount,inputTokens,cachedInputTokens,outputTokens,totalTokens,cost"/>
+            <select-field field-name="modelId,modelName,driverEnumId,callSourceCode,currencyUomId,callCount,errorCount,inputTokens,cachedInputTokens,outputTokens,totalTokens,cost"/>
         </entity-find>
         <if condition="quotaUserId">
             <service-call name="org.moqui.agent.AgentAdminServices.check#LlmQuota" in-map="{userId:quotaUserId}" out-map="quota"/>
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
             // A Check with no user asks for one rather than closing with nothing shown.
             quotaUserMissing = quotaCheck === 'Y' && !quotaUserId
             // Costs are summed in the models' price currencies: name the currency when the rows share one.
-            const currencies = Array.from(new Set(Array.from(summaryList || []).map(row => row.currencyUomId).filter(Boolean)))
+            const currencies = Array.from(new Set(Array.from(summaryList || []).filter(row => !row.driverEnumId).map(row => row.currencyUomId).filter(Boolean)))
             quotaCurrency = currencies.length === 1 ? currencies[0] : currencies.length > 1 ? ec.l10n.localize('mixed currencies') : ec.l10n.localize("in the models' price currency")
         ]]></script>
     </actions>
@@ -56,7 +56,9 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
             <form-list name="SummaryList" list="summaryList" skip-form="true">
                 <field name="modelId"><default-field title="Model"><display/></default-field></field>
-                <field name="source"><default-field><display/></default-field></field>
+                <field name="modelName"><default-field title="Harness model"><display/></default-field></field>
+                <field name="driverEnumId"><default-field title="Harness"><display/></default-field></field>
+                <field name="callSourceCode"><default-field title="Source"><display/></default-field></field>
                 <field name="callCount"><default-field title="Calls"><display/></default-field></field>
                 <field name="errorCount"><default-field title="Errors"><display/></default-field></field>
                 <field name="inputTokens"><default-field title="Input"><display/></default-field></field>
@@ -77,11 +79,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <default-field><display/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/>
-                <link url="userAccountDetail" text="${userId}" link-type="anchor" condition="userId != '_NA_'"/>
+                <link url="userAccountDetail" text="${userId}" link-type="anchor" condition="userId &amp;&amp; userId != '_NA_'"/>
             </default-field></field>
             <field name="modelId"><header-field title="Model" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <conditional-field condition="driverEnumId || !modelId || modelId === '_NA_'"><display/></conditional-field>
                 <default-field><link url="callList" text="${modelId}" link-type="anchor" parameter-map="{modelId:modelId}"/></default-field></field>
-            <field name="source"><header-field show-order-by="true"><drop-down allow-empty="true">
+            <field name="modelName"><header-field title="Harness model"/><default-field><display/></default-field></field>
+            <field name="driverEnumId"><header-field title="Harness"/><default-field><display/></default-field></field>
+            <field name="callSourceCode"><header-field title="Source" show-order-by="true"><drop-down allow-empty="true">
                     <option key="agent"/><option key="gateway"/><option key="api"/><option key="probe"/><option key="embed"/><option key="test"/>
                 </drop-down></header-field><default-field><display/></default-field></field>
             <field name="callCount"><header-field title="Calls" show-order-by="true"/><default-field><display/></default-field></field>

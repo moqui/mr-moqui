@@ -306,12 +306,19 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="LlmUsageDaily" package="moqui.llm" use="transactional" cache="never">
-        <description>The calls of a day (in the server's time zone) per user, model and source, rolled up from LlmCall by
-            rollup#LlmUsage, which recomputes a day whole each time it runs. A call with no user counts under _NA_.</description>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="usageDate" type="date" is-pk="true"/>
-        <field name="modelId" type="id" is-pk="true"/>
-        <field name="source" type="text-short" is-pk="true"/>
+        <description>One day of server calls or native harness usage. Only server rows (no driver)
+            are rebuilt from LlmCall and counted toward quotas. Calls without a user use _NA_.</description>
+        <field name="llmUsageDailyId" type="id" is-pk="true"/>
+        <field name="usageKey" type="text-medium" not-null="true" create-only="true">
+            <description>SHA-256 of the day and all dimensions, including absent dimensions. See usage::usage_key.</description></field>
+        <field name="userId" type="id" create-only="true"/>
+        <field name="usageDate" type="date" not-null="true" create-only="true"/>
+        <field name="modelId" type="id" create-only="true"/>
+        <field name="callSourceCode" type="text-short" create-only="true"/>
+        <field name="driverEnumId" type="id" create-only="true"/>
+        <field name="hostInstanceId" type="id" create-only="true"/>
+        <field name="accountKey" type="text-medium" create-only="true"/>
+        <field name="modelName" type="text-medium" create-only="true"/>
         <field name="callCount" type="number-integer"/>
         <field name="errorCount" type="number-integer"/>
         <field name="inputTokens" type="number-integer"/>
@@ -325,6 +332,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rolledUpDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
+        <index name="LLM_USAGE_KEY" unique="true"><index-field name="usageKey"/></index>
+        <index name="LLM_USAGE_USER_DAY"><index-field name="userId"/><index-field name="usageDate"/></index>
         <index name="LLM_USAGE_DATE"><index-field name="usageDate"/></index>
     </entity>
     <view-entity entity-name="LlmUsageSummary" package="moqui.llm">
@@ -334,7 +343,11 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="LUD" name="userId"/>
         <alias entity-alias="LUD" name="usageDate"/>
         <alias entity-alias="LUD" name="modelId"/>
-        <alias entity-alias="LUD" name="source"/>
+        <alias entity-alias="LUD" name="callSourceCode"/>
+        <alias entity-alias="LUD" name="driverEnumId"/>
+        <alias entity-alias="LUD" name="hostInstanceId"/>
+        <alias entity-alias="LUD" name="accountKey"/>
+        <alias entity-alias="LUD" name="modelName"/>
         <alias entity-alias="LUD" name="currencyUomId"/>
         <alias entity-alias="LUD" name="callCount" function="sum"/>
         <alias entity-alias="LUD" name="errorCount" function="sum"/>

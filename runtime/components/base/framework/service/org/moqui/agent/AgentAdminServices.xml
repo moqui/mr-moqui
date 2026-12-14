@@ -91,9 +91,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="rollup" noun="LlmUsage" type="rust" location="moqui_llm::services::rollup_usage"
             authenticate="false" transaction="ignore">
-        <description>Recompute the LlmUsageDaily rows of usageDate, or of today and the days before it, from LlmCall: a
-            day's rows are replaced whole, each day in its own transaction, and a day that fails does not stop the
-            others. The job rollup_LlmUsage runs it every 15 minutes.</description>
+        <description>Refresh the server rows of LlmUsageDaily from LlmCall for usageDate or for today and the days
+            before it. Preserve native harness rows. Each day runs in its own transaction. A failed day does not stop
+            the remaining days. The job rollup_LlmUsage runs it every 15 minutes.</description>
         <in-parameters>
             <parameter name="usageDate" type="Date"/>
             <parameter name="days" type="Integer" default="1"><description>With no usageDate, the days before today</description></parameter>

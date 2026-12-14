@@ -373,7 +373,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
                 .unwrap()
                 .eq("userId", Value::string("EX_JOHN_DOE"))
                 .eq("modelId", Value::string("gate-model"))
-                .eq("source", Value::string(source))
+                .eq("callSourceCode", Value::string(source))
                 .list()
                 .unwrap()
                 .iter()

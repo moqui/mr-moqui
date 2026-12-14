@@ -594,24 +594,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="selected" type="text-indicator"/>
     </entity>
 
-    <entity entity-name="AgentHarnessUsageDaily" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="usageDate" type="date" is-pk="true"/>
-        <field name="hostInstanceId" type="id" is-pk="true"/>
-        <field name="driverEnumId" type="id" is-pk="true"/>
-        <field name="model" type="text-medium" is-pk="true"/>
-        <field name="accountKey" type="text-medium" is-pk="true"/>
-        <field name="inputTokens" type="number-integer"/>
-        <field name="cachedInputTokens" type="number-integer"/>
-        <field name="cacheWriteTokens" type="number-integer"/>
-        <field name="outputTokens" type="number-integer"/>
-        <field name="reasoningTokens" type="number-integer"/>
-        <field name="cost" type="number-decimal"/>
-        <field name="costSourceEnumId" type="id"><description>providerReported, modelPriced, unpriced</description></field>
-        <field name="premiumCost" type="number-decimal"/>
-        <field name="otherCost" type="number-decimal"/>
-        <field name="sourceStatus" type="text-medium"/>
-    </entity>
-
     <entity entity-name="AgentModelPriceOverride" package="moqui.agent.code" use="transactional" cache="never">
         <field name="driverEnumId" type="id" is-pk="true"/>
         <field name="model" type="text-medium" is-pk="true"/>
