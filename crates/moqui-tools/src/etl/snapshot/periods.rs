@@ -256,6 +256,54 @@ pub fn asset_links(snapshot: &str) -> (Set, impl Mapper) {
     (set, mapper)
 }
 
+pub(super) fn people(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.humanres.position.EmplPositionClassParty",
+            table: "empl_position_class_party",
+            scope: "empl_position_class_id party_id",
+            fields: "comments",
+        },
+        Link {
+            entity: "mantle.humanres.position.EmplPositionParty",
+            table: "empl_position_party",
+            scope: "empl_position_id party_id role_type_id",
+            fields: "comments",
+        },
+        Link {
+            entity: "mantle.humanres.employment.EmploymentBenefit",
+            table: "employment_benefit",
+            scope: "party_relationship_id benefit_type_id",
+            fields: "cost actual_employer_paid_percent available_time",
+        },
+        Link {
+            entity: "mantle.humanres.employment.EmploymentSalary",
+            table: "employment_salary",
+            scope: "party_relationship_id",
+            fields: "pay_grade_id comments amount currency_uom_id time_period_type_id",
+        },
+        Link {
+            entity: "mantle.humanres.rate.PayGradeSalary",
+            table: "pay_grade_salary",
+            scope: "pay_grade_id",
+            fields: "amount min_amount max_amount currency_uom_id time_period_type_id",
+        },
+        Link {
+            entity: "mantle.humanres.employment.PayrollAdjCalcParameter",
+            table: "payroll_adj_calc_parameter",
+            scope: "adj_calc_service_id parameter_name",
+            fields: "parameter_value",
+        },
+        Link {
+            entity: "mantle.humanres.employment.PayrollGarnishMinWage",
+            table: "payroll_garnish_min_wage",
+            scope: "state_or_country_geo_id time_period_type_id",
+            fields: "minimum_wage range_low range_high",
+        },
+    ];
+    prepare(snapshot, "java-people-1", &links)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -485,7 +533,9 @@ impl Mapper for Periods {
                     }
                     let scope = if m.name == "work_effort_product" && !row["type_enum_id"].is_null() {
                         &[scope[0].clone(), scope[1].clone(), row["type_enum_id"].clone()][..]
-                    } else if m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian") {
+                    } else if (m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian"))
+                        || (m.name == "empl_position_party" && scope[2].as_str() == Some("Employee"))
+                    {
                         &[scope[0].clone(), scope[2].clone()][..]
                     } else if m.name == "work_effort_assoc"
                         && matches!(
@@ -690,7 +740,7 @@ impl Mapper for Periods {
     }
 }
 
-fn period_row(mapping: &Mapping, key: String, mut row: ValueMap) -> Outcome {
+pub(super) fn period_row(mapping: &Mapping, key: String, mut row: ValueMap) -> Outcome {
     let digest = Sha256::new().chain_update(&mapping.name).chain_update(key).finalize();
     let id = Value::string(format!("JAVA_PD_{}", hex_encode(&digest[..16])));
     let short = mapping.entity.rsplit('.').next().unwrap_or_default();

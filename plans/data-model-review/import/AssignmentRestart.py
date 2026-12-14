@@ -1,4 +1,4 @@
-"""Check work and asset mappings against populated tables from the frozen Java schema."""
+"""Check work, asset and payroll mappings against populated tables from the frozen Java schema."""
 
 import hashlib
 import json
@@ -31,6 +31,14 @@ sets = {
     "java-work-assignments": ["work_effort_party", "work_effort_product", "work_effort_asset_assign", "work_effort_contact_mech"],
     "java-asset-links": ["asset_party_assignment", "asset_meter", "asset_pool_party", "asset_pool_store"],
 }
+people = sys.argv[2:] == ["--people"]
+assert people or len(sys.argv) == 2
+if people:
+    sets = {"java-people": [
+        "empl_position_class_party", "empl_position_party", "employment_benefit", "employment_salary",
+        "pay_grade_salary", "payroll_adj_calc_parameter", "payroll_garnish_min_wage", "empl_position_class_skill",
+        "employment_leave", "employment_pay_history", "employment_pay_detail",
+    ]}
 tables = [t for names in sets.values() for t in names]
 
 
@@ -39,6 +47,9 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if people:
+        area = "position" if name.startswith("empl_") else "rate" if name == "pay_grade_salary" else "employment"
+        package = "mantle.humanres." + area
     return (f'<moqui.security.ArtifactGroupMember artifactGroupId="ProofTypes" artifactTypeEnumId="AT_ENTITY" '
             f'nameIsPattern="N" inheritAuthz="N" artifactName="{package}.{entity}"/>')
 
@@ -63,6 +74,18 @@ operator.write_text(f"""<entity-facade-xml type="install">
 </entity-facade-xml>""")
 parents = work / "parents.xml"
 parents.write_text("""<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
+<mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.PartyRelationship partyRelationshipId="PROOF_JOB" fromPartyId="PROOF_PARTY" toPartyId="PROOF_ORG" relationshipTypeEnumId="PrtEmployee" fromDate="1265184000000"/>
+<mantle.humanres.employment.Employment partyRelationshipId="PROOF_JOB"/>
+<mantle.humanres.position.EmplPositionClass emplPositionClassId="PROOF_CLASS" title="Test"/>
+<mantle.humanres.position.EmplPosition emplPositionId="PROOF_POS" emplPositionClassId="PROOF_CLASS"/>
+<moqui.basic.Enumeration enumId="PROOF_SKILL" enumTypeId="SkillType"/>
+<mantle.humanres.employment.BenefitType benefitTypeId="PROOF_BEN"/>
+<mantle.humanres.rate.PayGrade payGradeId="PROOF_GRADE"/>
+<moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="PayrollAdjustmentCalc"/>
+<mantle.humanres.employment.PayrollAdjCalcService adjCalcServiceId="PROOF_ADJ" serviceRegisterId="PROOF_REGISTER"/>
+</entity-facade-xml>""" if people else """<entity-facade-xml type="install">
 <mantle.work.effort.WorkEffort workEffortId="PROOF_JOB" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
 <mantle.work.effort.WorkEffort workEffortId="PROOF_INSTANCE" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
 <mantle.work.effort.WorkEffort workEffortId="PROOF_OTHER" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
@@ -132,7 +155,7 @@ subprocess.run(
     [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
-src = ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+src = tables if people else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -142,7 +165,7 @@ here = Path(__file__).parent
 keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
-sql.append((here / "assignments-v1.sql").read_text().strip())
+sql.append((here / ("people-v1.sql" if people else "assignments-v1.sql")).read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
 result = subprocess.run(
@@ -170,6 +193,8 @@ def load(name):
         run(runtime, "import-" + kind, *args)
     for i in range(2):
         run(runtime, f"reseed-{i}", "load", "types=seed")
+    if people:
+        return check_people(runtime)
     values = execute(runtime, [
         report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
@@ -198,6 +223,27 @@ def load(name):
     return values
 
 
+def check_people(runtime):
+    values = execute(runtime, [
+        report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
+        for table in tables
+    ])
+    for table, rows in zip(tables, values, strict=True):
+        assert len(rows or []) == (4 if table == "payroll_garnish_min_wage" else 1), table
+    saved = dict(zip(tables, values, strict=True))
+    for row in saved["payroll_garnish_min_wage"]:
+        assert row["payroll_garnish_min_wage_id"] == "US_2010_" + row["time_period_type_id"].removeprefix("Payroll")
+        assert row["minimum_wage"] == 7.25
+        # The install loader records its own run time.
+        del row["last_updated_stamp"]
+    header = saved["employment_pay_history"][0]
+    detail = saved["employment_pay_detail"][0]
+    assert detail["employment_pay_history_id"] == header["employment_pay_history_id"]
+    assert header["pay_amount"] == detail["amount"] == 22
+    assert saved["empl_position_class_skill"][0]["from_date"] is None
+    return values
+
+
 subprocess.run([pg / "pg_ctl", "-D", database, "-l", work / "pg.log", "-o",
                 f"-h 127.0.0.1 -p {port} -k {work} -c default_transaction_read_only=on", "-w", "start"], check=True)
 try:
@@ -218,6 +264,6 @@ try:
                 assert [n for _, state, n in states if state == "excluded"] == (
                     [1, 1] if kind == "java-work-links" else []
                 )
-    print("PASS 3 sets, 12 keys, 10 tables, 2 targets, 2 seed reloads each")
+    print(f"PASS {len(sets)} sets, {sum(map(len, clean))} keys, {len(tables)} tables, 2 targets, 2 seed reloads each")
 finally:
     subprocess.run([pg / "pg_ctl", "-D", database, "-w", "stop"], check=True)

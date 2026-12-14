@@ -309,7 +309,7 @@ impl Mapper for Grants<'_> {
     }
 }
 
-fn disjoint(a: &Value, b: &Value, c: &Value, d: &Value) -> bool {
+pub(super) fn disjoint(a: &Value, b: &Value, c: &Value, d: &Value) -> bool {
     a == b
         || c == d
         || stamp(b).zip(stamp(c)).is_some_and(|(end, start)| end <= start)

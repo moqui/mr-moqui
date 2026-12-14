@@ -85,6 +85,22 @@ fn asset_links_retain_period_keys_after_restart() {
     verify_periods((set, mapper), &["assetPartyAssignmentId"]);
 }
 
+#[test]
+fn people_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::people("people"),
+        &[
+            "emplPositionClassPartyId",
+            "emplPositionPartyId",
+            "employmentBenefitId",
+            "employmentSalaryId",
+            "payGradeSalaryId",
+            "payrollAdjCalcParameterId",
+            "payrollGarnishMinWageId",
+        ],
+    );
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -495,4 +511,72 @@ fn check_exclusive_equipment_by_job_and_meeting_time_without_combining_product_r
         let resolved = j.resolve(&equipment.name, &equipment.key(row).unwrap()).unwrap();
         assert_eq!(resolved.is_some(), matches!(i, 2 | 5 | 6));
     }
+}
+
+#[test]
+fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_headers() {
+    let facade = moqui_core::testing::open();
+    let (mut set, mut mapper) = people::prepare("pay", &facade);
+    set.mappings.retain(|m| {
+        matches!(
+            m.name.as_str(),
+            "employment_pay_history" | "employment_pay_detail" | "empl_position_class_skill" | "employment_leave"
+        )
+    });
+    let day = |d| Value::Date(jiff::civil::date(2024, 1, d));
+    let emp = Value::string("staff");
+    let mut tables = Vec::new();
+    for m in &set.mappings {
+        let mut rows = Vec::new();
+        for d in 1..=3 {
+            let mut row: ValueMap = m.table.columns.iter().cloned().map(|key| (key, Value::Null)).collect();
+            match m.name.as_str() {
+                "employment_pay_history" if d == 2 => continue,
+                "employment_pay_history" | "employment_pay_detail" => {
+                    if m.name == "employment_pay_detail" {
+                        row.insert("employment_pay_detail_id".into(), Value::string(format!("D{d}")));
+                    }
+                    row.insert("party_relationship_id".into(), emp.clone());
+                    row.insert("pay_date".into(), day(d));
+                }
+                "employment_leave" => {
+                    row.insert("party_relationship_id".into(), emp.clone());
+                    row.insert("from_date".into(), day(d));
+                    row.insert("thru_date".into(), day(2));
+                }
+                _ if d == 1 => {
+                    row.insert("empl_position_class_id".into(), Value::string("class"));
+                    row.insert("skill_type_enum_id".into(), Value::string("skill"));
+                }
+                _ => continue,
+            }
+            rows.push(row);
+        }
+        tables.push((m.table.clone(), rows));
+    }
+    let mut source = MemorySource::new(tables);
+    let file = File::new();
+    let mut j = file.open(&set, "resumed", true);
+    let mut sink = Sink::default();
+    assert!(run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    drop(j);
+    let mut j = file.open(&set, "resumed", false);
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(j.counts("employment_pay_detail").unwrap()["blocked"], 1);
+    assert_eq!(j.counts("employment_leave").unwrap()["failed"], 1);
+    for d in [1, 3] {
+        let key = j
+            .resolve("employment_pay_history", &[emp.clone(), day(d)])
+            .unwrap()
+            .unwrap();
+        let row = &sink.rows[&encode(&[Value::string(format!("D{d}"))]).unwrap()];
+        assert_eq!(row["employmentPayHistoryId"], key[0]);
+        assert!(!row.contains_key("payDate") && !row.contains_key("partyRelationshipId"));
+    }
+    let skill = sink
+        .rows
+        .values()
+        .find(|r| r.contains_key("emplPositionClassSkillId"))
+        .unwrap();
+    assert!(!skill.contains_key("fromDate"));
 }

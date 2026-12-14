@@ -13,6 +13,7 @@ PostgreSQL tools installed and the current Mantle checkout present.
 
 ```sh
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -20,7 +21,9 @@ tables. It exercises `java-work-links`, `java-work-assignments` and `java-asset-
 stops after its first committed page and resumes with the same journal. A second target reuses
 the keys without interruption. The test reloads seeds twice on each target and compares the full
 rows in all ten destination tables. The two work link projections report each other's rows as
-excluded. A failed or blocked row fails the test. Keep the temporary directories private.
+excluded. The second command uses [People rows](people-v1.sql) with the same restart and seed checks.
+It checks all eleven tables, including the undated class skill, the pay detail reference and
+four installed wage periods at Java decimal precision. A failed or blocked row fails the test. Keep the temporary directories private.
 
 ## Retired Java tables with dated keys
 
