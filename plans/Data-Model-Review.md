@@ -41,6 +41,41 @@ There are no production systems on MR Moqui yet. A development, test or demo dat
 loaded again after a step that changes a key (R28), since the startup table check cannot change one.
 Natural multi-column keys stay where their pattern is stable.
 
+## Status of Steps 4 to 6 (December 14)
+
+Steps 4 to 6 were implemented in part and reviewed, and the review's defects were fixed (the commits of December 14).
+
+- **Step 4, identity.** Every K1 entity has a period ID; the 13 unwritten tables are retired and the R16 splits are
+  made. The framework's grant periods reach login, comms, voice, presenter and screen redirects. A party merge keeps
+  the duplicates' shared past and folds a period both still hold (PeriodGuard.mergePeriods). 26 Java import sets map
+  the converted tables ([The Java import sets](../docs/tools/Database.md#the-java-import-sets)).
+- **Step 5, ownership.** Invoices and payments have a book per organization, seller orders a lead, and a shared payment
+  settles across books with due-to and due-from. A seller's book of another's shared payment is listed through the
+  book (`filter-through`), cancelling one seller's invoice keeps the shared payment, and the rest of an authorization
+  is released when every seller order closes.
+- **Step 6, evidence and notes.** M3 and M1 are built with the receipt, the issued invoice PDF and the issued quote PDF;
+  imported files are shown with their evidence status. M2 notes are communication events with an audience.
+
+Left for the next work:
+
+- Step 4: the party merge of the eleven party-keyed periods whose `partyId` is create-only (ProductParty,
+  ProductStoreParty, ProductStoreGroupParty, RequirementParty, AssetPartyAssignment, AssetPoolParty, EmplPositionParty,
+  EmplPositionClassParty, ReturnParty, TaxAuthorityParty, ProductPriceListParty), which needs a merge exception;
+  REST paths by period ID for party contacts, classifications and work and request parties; GL posting as of the
+  invoice date; a price import set; translation of the Java audit history of the converted entities (F6); a grant
+  that starts or ends without a write taking effect in a live session; import overlap checks against installed rows.
+- Step 5: a bank leg per captured movement (a further capture is held while the first is reconciled); shipping label
+  replacement; a due-to and due-from settlement service and report; a discount against the shared authorization;
+  organization filters on the order, invoice and payment children, with an organization on `InvoiceHold`; the BOSS
+  project client filter on order headers and items; Invoice Reconciliation's payment section; a token in place of
+  GroupPayment's call-stack check; an approver on a payable approved for payment; importing gateway responses,
+  shipments and ledger postings outside settlements.
+- Step 6: M4, then M5; retention dates and the release of protected uses; a verification of imported evidence that
+  makes a file reusable; a test that a client sees the same messages before and after; importing typed party file
+  bytes and Java's stored file bytes; resolving a file's owner from the frozen source rather than the target.
+- Throughout: one overlap guard (PeriodGuard) in place of the thirteen older ones; the importer's shared helpers and one
+  registry of its sets; one `[start, end)` predicate; the evidence lists of §9 as named acceptance tests.
+
 ## 1. Where the model is
 
 The figures below are the original inventory. Repeat it on the effective definitions before changing them.

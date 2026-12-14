@@ -696,6 +696,44 @@ target keys with the surviving periods. The earliest start supplies the combined
 audit key still refers to its own start. When several starts match Java's millisecond audit time, the audit
 row fails for review. A missing historical subject gets a stable historical ID and no live grant.
 
+### The Java import sets
+
+Each set below reads frozen Java tables and writes the converted rows with their period, record or book IDs. Run
+each with its own private journal, in the order of the table, after the target holds what the set's rows refer to.
+A row that fails, or is blocked by a failed row it depends on, keeps a reason in the journal (`outcome`); resolve
+those before enabling writers. The [import rehearsal](../../plans/data-model-review/import/README.md) runs most of
+them against synthetic Java rows, with an interruption and a second clean target.
+
+| Set | Java tables | Load first | Reasons to review |
+|---|---|---|---|
+| `java-grants` | `user_group_member`, `user_group_permission`, their `entity_audit_log` rows | groups, permissions | `conflicting-seed-override`, `missing-seed-override`, `seed-override-differs` |
+| `java-events` | `user_password_history`, `entity_sync_history`, `system_message_error` | accounts, syncs, messages | |
+| `java-aliases` | `screen_path_alias` | | overlapping redirects (the latest start wins) |
+| `java-party-facts` | `party_badge_scan`, `party_dimension` | parties, badges | |
+| `java-party-points` | `party_geo_point` | parties, geo points | |
+| `java-classifications` | `party_classification_appl` | parties, `party_classification` | `missing-classification`, `invalid-period`, `overlapping-classifications` |
+| `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified) |
+| `java-facility-links` | `facility_contact_mech`, `facility_group_member`, `facility_party` | facilities, groups, parties | overlapping schedules |
+| `java-catalog-links` | `product_category_member`, `product_category_rollup`, `product_feature_group_appl`, `product_category_feat_grp_appl` | categories, products, features | overlapping periods, ancestry cycles |
+| `java-store-links` | `product_store_party`, `product_store_facility`, `product_store_group_member`, `product_store_group_party`, `product_party`, `product_feature_appl`, `product_subscription_resource` | stores, store groups, products, parties | overlapping periods |
+| `java-merchandising` | `product_assoc`, `product_store_category`, `product_store_product` | stores, categories, products | overlapping periods |
+| `java-store-policies` | `product_store_setting`, `product_store_email` | stores, email templates | |
+| `java-work-links` | `work_effort_assoc` (recurrence exceptions to `WorkEffortRecurrenceInstance`) | work efforts | conflicting dependencies |
+| `java-work-assignments` | `work_effort_party`, `work_effort_asset_assign`, `work_effort_contact_mech`, `work_effort_product` | work efforts, parties, assets | overlapping periods |
+| `java-asset-links` | `asset_party_assignment`, `asset_pool_party`, `asset_pool_store`, `asset_meter` | assets, parties | |
+| `java-people` | People's dated tables, among them `employment_leave`, `employment_pay_history`, `employment_pay_detail`, `empl_position_class_skill`, `payroll_garnish_min_wage` | employments, geographies, payroll period types | `conflicting-wage-table`, `missing-wage-table` |
+| `java-business-roles` | `request_party`, `requirement_party`, `sales_opportunity_party`, `gl_account_category_member`, `tax_authority_party` | requests, requirements, deals, accounts, tax authorities | overlapping roles |
+| `java-marketing` | `contact_list_party`, `marketing_campaign_party`, `market_segment_party`, `contact_list_email`, `tracking_code_visit` | lists, campaigns, segments, templates, tracking codes | `invalid-template-period`, `overlapping-template-bindings`, `conflicting-template-categories` |
+| `java-orders` | the order header, parts, items and children, `order_item_billing`, `shipment_item_source`, `order_content` | parties, stores, products, facilities, invoices | `order_scope_conflict`, `order_amount_conflict`, `order_amount_overflow`, `item_reference_ambiguous`, `not_order_linked` |
+| `java-owners` (`--owner-as-of`) | requests, requirements, work efforts, returns, budgets, tax statements, counts, asset issuances, receipts and details, subscriptions, product reviews | everything they name, `java-orders` | `owner_unknown`, `owner_conflict`, `inventory_facility_conflict` |
+| `java-invoices` | `invoice`, `invoice_item`, `invoice_party` and each side's book | parties, master data | `no_book`, `invoice_history_conflict` |
+| `java-payments` | `payment`, `payment_application`, `payment_method_trans`, the settlement `acctg_trans` and entries | accounts, methods, invoices, `java-orders` | `seller_billing_unknown`, `seller_billing_conflict` |
+| `java-content` (`--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users | each file's evidence status (`missing`, `unverified`, `mismatch`) |
+| `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |
+
+`--owner-as-of` is the frozen source's instant (UTC epoch milliseconds) and is part of the journal; keep it on
+resume. `--content-index` names the private index of the copied files; see the rehearsal's record files section.
+
 ### Run the fixture
 
 1. On a separate PostgreSQL source, create the two fixture tables and rows below. Give a read-only account

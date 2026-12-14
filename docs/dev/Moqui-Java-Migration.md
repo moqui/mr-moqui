@@ -105,9 +105,11 @@ The old `clean_ArtifactData_daily` and `clean_ElasticSearch*Messages_daily` job 
 their past runs stay.
 
 **Use a fresh target for changed keys.** The startup table check cannot replace a primary key. Freeze a Java
-snapshot, seed an isolated MR database and use the [offline import sets](../tools/Database.md#offline-snapshot-import)
-for the tables they cover. Keep the original database and the private key map. A full deployment conversion
-still needs the remaining mappings and reconciliation. Stage other source dialects on PostgreSQL.
+snapshot, seed an isolated MR database and use the [offline import sets](../tools/Database.md#the-java-import-sets)
+for the tables they cover, in the order given there. Keep the original database and the private key map. A full
+deployment conversion still needs the remaining mappings (prices, the general audit history of converted entities,
+shipments, gateway responses and ledger postings outside settlements) and reconciliation. Stage other source dialects
+on PostgreSQL. An MR Moqui database made before 0.1.0 is not upgraded in place: it is cleaned and loaded again.
 
 For `UserGroupMember` and `UserGroupPermission`, the new keys are `userGroupMemberId` and
 `userGroupPermissionId`. The `java-grants` set maps each old group, subject and exact start to a period ID.
