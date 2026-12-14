@@ -912,6 +912,8 @@ impl Engine {
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
         drop(st);
+        // on Metal what it maps is the GPU's, whose figure counts it (device::gpu_memory)
+        let maps_on_host = !device.is_metal();
         let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
         let mut st = inner.lock();
         match started {
@@ -924,7 +926,7 @@ impl Engine {
                         slot.capacity = made.places.max(1);
                     }
                     // what it mapped by the plan it loaded with, over the estimate made before the load
-                    if let Some(mapped) = made.mapped_bytes {
+                    if let Some(mapped) = made.mapped_bytes.filter(|_| maps_on_host) {
                         slot.mapped = mapped;
                     }
                 }
@@ -1797,9 +1799,11 @@ impl Inner {
             .name(format!("ml-{}", spec.id))
             .stack_size(worker::STACK)
             .spawn(move || {
-                // dropped after the run, and with it the session's runtime and tensors
                 let _guard = guard;
+                let device = start.device.clone();
+                // the session's runtime and tensors are dropped in the run
                 worker::run(start, thread_control, loaded_tx, inbox);
+                crate::device::give_back(&device);
             })
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);

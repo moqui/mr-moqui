@@ -14,7 +14,7 @@
 
 //! A Parquet reader of the subset GeoParquet writers use (plans/archive/Maps-Overture.md §1), over a [`RangeSource`] that reads
 //! a part of a file at a time (an HTTP range, a resource's `read_at`): the footer ([`meta`], in the Thrift compact
-//! protocol, [`thrift`]) with only the column chunks asked for, then one column chunk of one row group at a time, its
+//! protocol, [`thrift`]) with only the column chunks asked for, then adjacent column chunks of one row group together, their
 //! pages decompressed and decoded ([`decode`]) into the column's levels and values ([`ColumnData`]). Data pages v1 and
 //! v2, dictionary pages, and the encodings PLAIN, the dictionary's, RLE (booleans), the three DELTA ones and
 //! BYTE_STREAM_SPLIT; codecs none, Snappy, GZIP and ZSTD. Encrypted files, columns in other files, and other codecs are
@@ -174,6 +174,12 @@ impl ParquetFile {
         leaf: usize,
         limits: &Limits,
     ) -> Result<ColumnData, Error> {
+        let (column, chunk, size) = self.checked_chunk(group, leaf, limits)?;
+        let bytes = source.read(chunk.start, size)?;
+        decode_column(&bytes, column, chunk, size, limits)
+    }
+
+    fn checked_chunk(&self, group: usize, leaf: usize, limits: &Limits) -> Result<(&Leaf, &Chunk, usize), Error> {
         let (Some(row_group), Some(column)) = (self.meta.row_groups.get(group), self.meta.leaves.get(leaf)) else {
             return Err(Error::new(format!("no Parquet row group {group} or column {leaf}")));
         };
@@ -191,16 +197,65 @@ impl ParquetFile {
                 limits.max_chunk
             )));
         }
-        let bytes = source.read(chunk.start, size)?;
-        if bytes.len() != size {
-            return Err(Error::new(format!(
-                "the Parquet column chunk {} ends early",
-                column.dotted()
-            )));
-        }
-        read_chunk(&bytes, column, chunk, limits)
-            .map_err(|err| Error::new(format!("the Parquet column {}: {}", column.dotted(), err.message())))
+        Ok((column, chunk, size))
     }
+
+    /// Fetch neighboring projected chunks in a single range. A large column still travels on its own.
+    /// Decode one column at a time so the caller can enforce the group's decoded size limit.
+    pub(crate) fn read_columns<T>(
+        &self,
+        source: &dyn RangeSource,
+        group: usize,
+        leaves: impl IntoIterator<Item = (T, usize)>,
+        limits: &Limits,
+        mut consume: impl FnMut(T, ColumnData) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        const BATCH: usize = 2 << 20;
+        let mut chunks = Vec::new();
+        for (key, leaf) in leaves {
+            let (column, chunk, size) = self.checked_chunk(group, leaf, limits)?;
+            chunks.push((key, column, chunk, size));
+        }
+        chunks.sort_unstable_by_key(|(_, _, chunk, _)| chunk.start);
+        let mut pending = chunks.into_iter().peekable();
+        while let Some(first) = pending.next() {
+            let start = first.2.start;
+            let mut length = first.3;
+            let mut batch = vec![first];
+            while let Some(next) = pending.next_if(|(_, _, chunk, size)| {
+                start.checked_add(length as u64) == Some(chunk.start)
+                    && length.saturating_add(*size) <= BATCH.min(limits.max_chunk)
+            }) {
+                length += next.3;
+                batch.push(next);
+            }
+            let bytes = source.read(start, length)?;
+            let mut at = 0;
+            for (key, column, chunk, size) in batch {
+                let data = bytes.get(at..at + size).unwrap_or_default();
+                consume(key, decode_column(data, column, chunk, size, limits)?)?;
+                at += size;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn decode_column(
+    bytes: &[u8],
+    column: &Leaf,
+    chunk: &Chunk,
+    size: usize,
+    limits: &Limits,
+) -> Result<ColumnData, Error> {
+    if bytes.len() != size {
+        return Err(Error::new(format!(
+            "the Parquet column chunk {} ends early",
+            column.dotted()
+        )));
+    }
+    read_chunk(bytes, column, chunk, limits)
+        .map_err(|err| Error::new(format!("the Parquet column {}: {}", column.dotted(), err.message())))
 }
 
 /// A column chunk's level entries and its values (the nulls left out): entry `i` is a value when `def[i]` is the

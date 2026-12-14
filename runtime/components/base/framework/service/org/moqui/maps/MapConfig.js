@@ -1251,10 +1251,11 @@ function audienceNames(list) {
             audienceSeqId: row.audienceSeqId,
             audienceTypeEnumId: row.audienceTypeEnumId,
             userGroupId: row.userGroupId || null,
+            chatRoomId: row.chatRoomId || null,
             name:
                 row.audienceTypeEnumId === "LsaLink"
                     ? L("A guest link")
-                    : text(row.userName || row.groupName || row.jid || row.userId || row.userGroupId)
+                    : text(row.userName || row.groupName || row.roomName || row.jid || row.userId || row.userGroupId)
         }))
 }
 function liveShares() {
@@ -1267,6 +1268,7 @@ function liveShares() {
         shares.push({
             shareId: share.shareId,
             role: "owner",
+            ongoing: share.ongoing === true,
             label: text(share.label),
             purposeText: share.purposeText || null,
             fromDate: share.fromDate,
@@ -1300,6 +1302,7 @@ function liveShares() {
         shares.push({
             shareId: share.shareId,
             role: "viewer",
+            ongoing: share.ongoing === true,
             label: text(share.label) || text(share.ownerName),
             ownerName: text(share.ownerName),
             purposeText: share.purposeText || null,

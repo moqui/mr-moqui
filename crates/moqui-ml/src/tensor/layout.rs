@@ -60,17 +60,12 @@ macro_rules! indexed {
 }
 
 /// Index ids as candle's kernels take them: its CUDA and Metal index kernels know u8, u32 and i64 ids only (an i32 one
-/// is "named symbol not found"), so i32 and i16 ids are widened to i64 there, by CUDA's own cast and through the host
-/// on Metal, which has none (ids are few). On the CPU, and i32 ones on Vulkan (whose kernels read them as u32, with no
-/// wait for the GPU), they are used as they are; i16 ones on Vulkan are cast by its backend, on the host.
+/// is "named symbol not found"), so i32 and i16 ids are widened to i64 there, by their own casts. On the CPU, and i32
+/// ones on Vulkan (whose kernels read them as u32, with no wait for the GPU), they are used as they are; i16 ones on
+/// Vulkan are cast by its backend, on the host.
 pub(crate) fn candle_ids(ids: &candle_core::Tensor) -> Result<std::borrow::Cow<'_, candle_core::Tensor>> {
     match ids.dtype() {
         candle_core::DType::I32 if ids.device().is_vulkan() => Ok(std::borrow::Cow::Borrowed(ids)),
-        candle_core::DType::I32 | candle_core::DType::I16 if ids.device().is_metal() => Ok(std::borrow::Cow::Owned(
-            ids.to_device(&candle_core::Device::Cpu)?
-                .to_dtype(candle_core::DType::I64)?
-                .to_device(ids.device())?,
-        )),
         candle_core::DType::I32 | candle_core::DType::I16 if !ids.device().is_cpu() => {
             Ok(std::borrow::Cow::Owned(ids.to_dtype(candle_core::DType::I64)?))
         }

@@ -27,7 +27,8 @@
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
 //   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among, and
-//   `mapped_bytes`, what its load mapped from the body (the experts left in RAM), which the engine counts held.
+//   `mapped_bytes`, what its load mapped from the body (the experts left in RAM; on Metal all), which the engine
+//   counts held.
 // - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
 //   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call

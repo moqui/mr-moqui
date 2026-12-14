@@ -325,15 +325,16 @@ Keep it, as `runtime/db`, writable by the server's account alone, on no volume a
 shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never
 reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own model's directory.
 
-**Replacing a model's file.** The engine maps a loaded model's GGUF on the CPU ([Admission](#the-engine-and-its-settings),
-`ml@map-weights`), so its file must never be written in place while the model may be loaded: write the new file beside
-it and rename it over the old (a map keeps the old file), or unload the model first. `cp`, `scp` and `rsync --inplace`
-onto a loaded model's file write in place: the helper dies with SIGBUS at the next page it reads past a shorter file's
-end (the desktop and phone apps, which run the engine in their own process, die), and a copy of the same size changes
-the weights under a running model. The store does neither: a download is written beside the file and renamed, Verify
-and Remove unlink, and a file the store wrote and checked is made read-only (0444, Unix), so a copy over it by a user
-other than root fails (`cp -f` unlinks it first, which is safe). On an air-gapped server, copy a model in the same way:
-to a new name, then rename.
+**Replacing a model's file.** The engine maps a loaded model's GGUF on the CPU and on a Mac's GPU
+([Admission](#the-engine-and-its-settings), `ml@map-weights`), so its file must never be written in place while the
+model may be loaded: write the new file beside it and rename it over the old (a map keeps the old file), or unload the
+model first. `cp`, `scp` and `rsync --inplace` onto a loaded model's file write in place: the helper dies with SIGBUS at
+the next page it reads past a shorter file's end (the desktop and phone apps, which run the engine in their own process,
+die; a Mac's GPU may go on with the pages it has, or read nothing), and a copy of the same size changes the weights
+under a running model. The store does neither: a download is written beside the file and renamed, Verify and Remove
+unlink, and a file the store wrote and checked is made read-only (0444, Unix), so a copy over it by a user other than
+root fails (`cp -f` unlinks it first, which is safe). On an air-gapped server, copy a model in the same way: to a new
+name, then rename.
 
 ```
 models/
@@ -514,7 +515,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
-| `map-weights` | Whether a GGUF's quantized tensors held on the CPU are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
+| `map-weights` | Whether a GGUF's quantized tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
   caller waits in its mode's queue, which has a bounded depth and a share per caller (the key the caller passes: a
@@ -528,24 +529,29 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
-- **A GGUF's weights on the CPU are its file's pages** (`ml@map-weights`, on by default). The loader maps the file
-  (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/Candle-Upstream.md B) and a quantized tensor on the CPU
-  borrows its blocks from the map: they are read at their first use and held once, in the page cache, rather than
-  copied into the process beside the cached file. A GPU's tensors, and f32, f16 and bf16 ones (dequantized), are read
-  into memory of their own; a model wholly on GPUs maps nothing. A file that does not map, or a tensor not aligned for
-  its block type, is read instead. Off with `map-weights="false"` (model files on a network filesystem, where a mapped
-  page can fault when the server goes away), and never on Windows, where a mapped file can be neither replaced nor
-  removed. The system counts mapped pages available, and would reclaim them under pressure, so admission takes the
-  mapped weights of loaded models (a GGUF's quantized tensors on the CPU, the experts Qwen4's plan keeps in RAM, or all
-  of its body's quantized tensors on the CPU, `token_embd` left out, as it is read by row; a loaded Qwen4 says what its
-  plan mapped) out of Linux's `MemAvailable`, which counts them free whether they are resident or not yet read. Under a
-  cgroup v2 limit, whose `memory.current` counts the resident ones already, only the part not resident (this process's
-  `RssFile` short of the mapped bytes: a model loaded and not called yet, experts not yet routed, pages reclaimed) comes
-  out of the limit's room. macOS's figure (free, inactive and speculative pages) leaves out the active pages a model
-  reads; the pages not read yet look free there, with no cheap resident figure to tell them. System's fit and its free figure are the same check. The tiles candle
-  repacks a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's
-  own memory and are not counted, as before; the blocks they were made from are counted, though read once. A mapped
-  file must not be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
+- **A GGUF's weights on the CPU, and on a Mac's GPU, are its file's pages** (`ml@map-weights`, on by default). The
+  loader maps the file (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/Candle-Upstream.md B) and a
+  quantized tensor on the CPU or on Metal borrows its blocks from the map: they are read at their first use and held
+  once, in the page cache, rather than copied into the process beside the cached file. On Metal the GPU reads the same
+  pages (a buffer over them for each tensor, no copy), which Qwen4 on an M1 Pro takes to a load of 1 s from the page
+  cache against 7, at the same speed, with 1 to 2 GB of the process's own memory against 21 to 24 (2026-12-13). A
+  discrete GPU's tensors, and f32, f16 and bf16 ones (dequantized), are read into memory of their own; a model wholly on
+  such GPUs maps nothing. A file that does not map, or a tensor not aligned for its block type, is read instead. Off
+  with `map-weights="false"` (model files on a network filesystem, where a mapped page can fault when the server goes
+  away), and never on Windows, where a mapped file can be neither replaced nor removed. The system counts mapped pages
+  available, and would reclaim them under pressure, so admission takes the mapped weights of loaded models (a GGUF's
+  quantized tensors on the CPU, the experts Qwen4's plan keeps in RAM, or all of its body's quantized tensors on the
+  CPU, `token_embd` left out, as it is read by row; a loaded Qwen4 says what its plan mapped) out of Linux's
+  `MemAvailable`, which counts them free whether they are resident or not yet read. Under a cgroup v2 limit, whose
+  `memory.current` counts the resident ones already, only the part not resident (this process's `RssFile` short of the
+  mapped bytes: a model loaded and not called yet, experts not yet routed, pages reclaimed) comes out of the limit's
+  room. Out of macOS's figure (free, inactive and speculative pages) come the mapped bytes past what the active file
+  pages can hold of them: a page not read yet is in the figure, and one the cache held before the model read it often
+  stays in it. What is mapped on Metal is counted as the GPU's, by the memory the device says it has allocated, and an
+  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles candle repacks
+  a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's own memory
+  and are not counted, as before; the blocks they were made from are counted, though read once. A mapped file must not
+  be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
   it has loaded),
@@ -889,6 +895,11 @@ resolving to Qwen3-ASR-1.7B on `metal:0` and Qwen3-TTS-0.6B on the CPU at q8_0 (
 | First audio within 500 ms of `say` | 283 ms, met | 136 ms, met | 286 ms, met | 310 ms, met | 80 ms, met | 150 ms, met |
 | `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 313 ms (254 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met | 82 ms (0 ms), met |
 | The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 0.56: no stall in 5.8 s, met | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly | RTF 0.27: no stall in 4.9 s, met |
+
+Two legs at once on the M1 Pro do not keep up (2026-12-13, release, the families through the helper, `MOQUI_ACCEPT_LEGS=2`:
+both people speak at once, then both agents): the speech to text of both on the GPU has the turn's text 1.1 s after it
+closed, against 0.26 s for one, and the CPU's text to speech runs at RTF 0.81 to 1.08, with up to 3 stalls of 0.1 to 0.2 s
+each, against 0.60 and none. `calls/agent@local-legs` `auto` gives 1 there.
 
 ### `moqui models`
 

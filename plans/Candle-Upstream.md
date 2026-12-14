@@ -1,7 +1,7 @@
 # What upstream candle has for us
 
-Status 2026-12-13: A to D of the implementation notes are done (fork 4cf5804f); the Mac and phone checks are in
-[Testing-Needed](Testing-Needed.md), and the Metal fixes wait on the fork's `upstream/metal-fixes` branch. The survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
+Status 2026-12-13: A to D of the implementation notes are done, with their Mac and Metal parts (fork eb6b4174); the
+checks left, on phones, Windows and Linux, are in [Testing-Needed](Testing-Needed.md). The survey of huggingface/candle's open pull requests (529, about 360 of them touched since June
 2026) and branches, for what serves our use cases and platforms:
 - the server, desktop and phone CPUs (x86-64 and arm64);
 - CUDA, Vulkan and Metal;
@@ -42,7 +42,7 @@ Each taken item is checked as the fork's own changes are. "Fork:" notes what the
   can do, but a panic or an unbounded allocation still takes the helper down. The PRs: #4239 and #4186 (duplicate
   keys and names), #3963, #3840, #3712, #3583, #3970, #3876 and #4117 (GGUF and GGML bounds and overflow), #3965 and
   #4242 (safetensors). Several overlap, so take the newest of each kind.
-- **Metal correctness, for the agent doing Metal:**
+- **Metal correctness** (taken 2026-12-13, all but #3197; see [D](#d-correctness)):
   - #4238: in-flight encoders forgotten at a sync;
   - #4237: residency set updates racing;
   - #4235: sort of rows over 1,024 columns, which a vocabulary's top-k is;
@@ -58,7 +58,7 @@ Each taken item is checked as the fork's own changes are. "Fork:" notes what the
     reference box), and every small model on a desktop or phone.
   - #3785 (with #4108) makes a Metal buffer of the mapped file with no copy. On unified memory (the 32 GB M1 Pro,
     [Qwen4-Metal](Qwen4-Metal.md)), that is the difference between holding the weights once and holding them twice.
-  - Fork: neither.
+  - Fork: both, 2026-12-13 ([B](#b-weights-mapped-not-copied-4061-3785-4108)).
 - **arm64 CPU kernels** (Android, arm64 Linux, a Mac's CPU path). All are ports of llama.cpp's kernels:
   - #3723: Q8_0 SDOT gemm and gemv, 1.3 to 1.9 times;
   - #3667: a Q4_K prefill kernel and a packed Q6_K;
@@ -153,7 +153,9 @@ gotchas).
 - Tests of every kernel's NEON form are in `quantized/neon_tests.rs`.
 - The x86_64 Android emulator here (`moqui-36`) runs arm64 test binaries through ARM translation, which has no DotProd
   and no I8MM. There, the fork's old `main` crashed with SIGILL at the first quantized product, and the merge passes.
-- The instruction forms on real hardware are in [Testing-Needed](Testing-Needed.md).
+- The instruction forms pass on real hardware with DotProd (the M1 Pro, 2026-12-13: the eight `quantized::neon` tests
+  and the quantized, fallback, matmul and tensor suites). Those with I8MM, and the dispatch without DotProd, are in
+  [Testing-Needed](Testing-Needed.md).
 - Build gotchas for Android cross-builds:
   - the fork's `.cargo/config.toml` sets `target-cpu=native` for every target, so set
     `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-cpu=generic"`;
@@ -199,7 +201,7 @@ gotchas).
     of the limit's room.
   - Only quantized tensors count, read by a lean, bounded table reader (`moqui_ml_meta::store::gguf`).
   - Qwen4 reports the bytes it actually mapped.
-  - The macOS gap is documented: pages not yet read show as free there.
+  - The macOS figure is corrected for them (the Metal part, below).
 - **Safety.**
   - The store writes `.part` files and renames them, and makes catalog files read-only once fetched or verified.
   - Built-In-Models tells admins to write beside a loaded model's file and rename, never to copy over it. A copy over
@@ -207,19 +209,32 @@ gotchas).
 - **First touch.** Pages are read lazily. Populating at load, and asynchronous WILLNEED, gained nothing. A cold Qwen4's
   first tokens decode at about 28 tok/s while its experts page in.
 - **Follow-ups.**
-  - **Metal no-copy (#3785, #4108), on the Mac.** `read_mapped` has a marked spot for a `Device::Metal` branch, calling
-    a new `metal::load_mapped`:
-    - one `newBufferWithBytesNoCopy` over the whole map (the base is page-aligned; round the length up to 16 KB),
-      cached per map, with the `Arc<Mmap>` kept alive in the storage;
-    - tensors as offsets (`rhs_offset` and `src0_offset` in the kernels);
-    - quantizing into such storage swaps in an owned buffer;
-    - then `Source::open` and Qwen4's `qtensor_on` map for Metal too.
+  - **Metal no-copy (#3785, #4108): done 2026-12-13**, below.
   - `hardware::memory()` has no Android branch, so phones have no free-memory figure while they now map weights.
   - Evicting an idle self-placed model credits only its working memory.
   - The repack tiles (Q4_K 1.33x, Q6_K 1.52x, Q8_0 1x of the blocks) are counted nowhere, before or after.
   - A background `MADV_POPULATE_READ` over Qwen4's CPU experts, for cold starts.
   - `stays_mapped` overcounts under `CANDLE_DEQUANTIZE_ALL`, a debug variable.
   - The engram table could check its end against the file's size when it is built.
+
+**Metal part done 2026-12-13** (fork eb6b4174).
+- `read_mapped` borrows on Metal: a `newBufferWithBytesNoCopy` buffer **for each tensor**, over the pages that hold it,
+  not one over the file as first planned: Qwen4's body is 21.6 GB and the longest buffer an M1 Pro makes is 20.1 GB.
+  Each then goes with its own tensor.
+- The buffer's deallocator holds the `Arc<Mmap>`, so the pages stay until the last command buffer that reads them has
+  finished, whatever dropped the tensor. Mapped buffers are swept with the pools and never reused.
+- Every quantized kernel call takes the weights' offset. `QTensor::is_mapped` says which a tensor is.
+- mr-moqui maps for Metal as for the CPU (`weights::gguf::borrows`), by `ml@map-weights`.
+- **Measured** on the M1 Pro, Qwen4 UD-IQ4_NL at fp8, copied and mapped:
+  - load 6.6 to 8 s → 1.1 s from the page cache, 6.8 → 8.3 s from the disk (fresh clones of the files);
+  - the process's own memory (`footprint`, peak) 21 to 24 GB → 0.9 to 1.9 GB, with 1 to 2 GB more left free;
+  - prompts 345 → 350 tok/s at 512 tokens, 308 → 312 at 3,000, 254 → 260 at 12,000; decode 28 tok/s both;
+  - the same top-5 log probabilities to the last digit printed.
+- **Admission.** Metal's `currentAllocatedSize` counts the mapped buffers, so they are the GPU's. On the CPU, macOS's
+  available figure keeps most mapped pages in, read or not: `macos::parse_vm_stat` takes out the mapped bytes past what
+  the active file pages can hold.
+- **Found on the way:** Metal kept all of an unloaded model's memory until something next waited for the GPU, mapped or
+  not. The session's end asks for it back now (`device::give_back`).
 
 - **CPU (#4061, conflicts).** The fork's `quantized/mod.rs` and `gguf_file.rs` have moved (the IQ types, the repacks,
   the MoE paths), so this is a port:
@@ -238,14 +253,7 @@ gotchas).
   - *First touch.* Pages fault in at the first use, not at load. Measure the first token's time: `MAP_POPULATE` or
     `madvise(WILLNEED)` for a small model, lazy paging for a large one.
   - The helper's Landlock read access already covers mapping the files.
-- **Metal (#3785 and #4108, conflicts; on the Mac).** `newBufferWithBytesNoCopy` makes a Metal buffer of the mapped
-  file.
-  - Base and length must be page-aligned (16 KB on Apple Silicon), so map the tensor-data region once, as one buffer,
-    with each tensor an offset into it.
-  - Port it with the agent doing Metal, since `quantized/metal.rs` is theirs too.
-- **Measure:**
-  - the helper's resident memory with Qwen3-4B on the CPU, and Qwen4 with CPU experts, before and after;
-  - on the M1 Pro, the UD-IQ4_NL load's total memory ([Qwen4-Metal](Qwen4-Metal.md)).
+- **Metal (#3785 and #4108).** Done, above.
 
 ### C. arm64 CPU kernels
 
@@ -254,7 +262,9 @@ gotchas).
 - #3723 was already present, but for its NEON activation quantizer, which is serial in the fork
   (`quantize_q8_0x4_interleaved`), a possible prefill follow-up for phones.
 - #3667's Q4_K prefill was written as `store_q4kx8_4x8` on the fork's own packing, for DotProd without I8MM (the M1,
-  Cortex-A76 to X1). Its speed is unmeasured.
+  Cortex-A76 to X1). On the M1 Pro (2026-12-13, against fork 9d9d518f): a prompt's products 15% faster at 2048x2048 and
+  about 40% at 8184x8192, and Qwen3-4B Q4_K_M's prompt 57 → 63 tok/s. Nothing else moved: one row, Q8_0, Q5_K, the
+  decode of the 1.7B and 4B, and ASR and TTS, whose texts and codes are the same.
 - #3668 was skipped.
 - **f16 and bf16 CPU matmuls accumulate in f32 on every arch.** The user's choice, for consistency; it may become a
   setting.
@@ -269,8 +279,8 @@ gotchas).
   - `half_matmul.rs:181,260` make `&mut [f32]` over uninitialised capacity; use `MaybeUninit`.
   - A batched, non-broadcast rhs with k times its batch over 16M elements exceeds the 64 MB bound.
   - Tests for a batched `.t()` rhs and for bf16 conv2d (which runs now, where gemm refused it).
-  - The Mac's f16 vector dot product (`cpu/neon.rs:153`, `fmla .8h` where fp16 is a compile-time feature) still sums
-    in f16.
+  - The Mac's f16 vector dot product: done 2026-12-13, it computes in f32 with FP16 arithmetic too (its products were
+    infinite past 65504).
 - **Readings:**
   - #3665: an f16 KV cache halves a decode step's KV reads. Widening rows with `fcvtl` and summing in f32 suits our
     own CPU attention. Its `f16-attn-dot` is not for us: unguarded FP16 arithmetic, and f16 sums.
@@ -310,8 +320,19 @@ gotchas).
   keeps the host route, and Vulkan never had it.
 - No real-model value moved: the embedder, the reranker, ASR, TTS and Qwen4's agreements on the CPU and CUDA. The bf16
   TTS slowdown first seen was the machine's load.
+- **Metal: done 2026-12-13** (fork `picks/metal`, merged as eb6b4174).
+  - `upstream/metal-fixes` (#4238, #4237, #4235, #4236, #4191) and #3851 as they are.
+  - #3755 ported onto #4238. Beyond it: a failed command buffer is kept and reported, and a readback waits on its own
+    buffer and reports an earlier one that failed. The PR's leak example grew by 1 MB every 10,000 products, and is flat.
+  - #3197 not taken: its allocator waits for the GPU, which deadlocks with an encoder open, as our fused ops have. The
+    pool does not grow over a 12,000-token prompt (the same peak of wired memory mapped or copied).
+  - i32 and i16 casts, fills and copies, every pair against the CPU; a float to an integer saturates there too. The
+    facade's host route for them is gone, but for empty tensors.
+  - Fixed beyond the PRs: conv1d and conv2d multiplied the original of a strided kernel, not its copy (wrong numbers,
+    which the facade worked around); index_select with strided ids; the vector attention kernel at head size 512, which
+    needs more threads a group than an M1 Pro gives and answered wrong numbers, is refused there.
+  - The fork's Metal suites: 651 pass, where `main` had 3 failures. No real-model value moved.
 - Left:
-  - Metal's i32 and i16 casts and fills;
   - views of i32 on CUDA (`narrow`, `cat`), which still go through the host now that `ucopy` and `copy2d` exist, by
     splitting `gpu_lacks` per operation;
   - the empty-tensor rule, once the fused ops handle zero-sized launches;
@@ -334,11 +355,7 @@ gotchas).
 - **Numerics move numbers.** f32 accumulation can shift the real-model tests' expected values: the embedder, the
   reranker, ASR and the chat agreements. Rerun them on the CPU and CUDA, and re-record a value only with its cause
   named.
-- **Metal (on the Mac).**
-  - Clean: #4238, #4237, #4235, #4236, #4191 and #3755.
-  - Conflicts: #3851 and #3197.
-  - Cherry-pick them onto a fork branch (`upstream/metal-fixes`), not onto `main`, since nothing Metal builds here.
-    Build, test and merge them on the Mac, with the agent doing Metal ([Testing-Needed](Testing-Needed.md)).
+- **Metal (on the Mac).** Done, above.
 
 ### Later: vision and image generation
 

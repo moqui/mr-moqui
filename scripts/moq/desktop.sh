@@ -366,6 +366,11 @@ task_android() {
     case $command in dev | build) android_wry_patched "$app" ;; esac
     # The shell the app embeds (its frontendDist), from the same files as the desktop's.
     [ "$command" = init ] || stage_client_shell "$ROOT/target/mobile-shell"
+    # Optional trusted assets for a branded Android entry page, kept out of the shared shell.
+    if [ "$command" != init ] && [ -n "${MOQUI_ANDROID_SHELL:-}" ]; then
+        [ -f "$MOQUI_ANDROID_SHELL/index.html" ] || die "MOQUI_ANDROID_SHELL needs an index.html"
+        run_cmd rsync -a "$MOQUI_ANDROID_SHELL/" "$ROOT/target/mobile-shell/shell/" || die "could not stage Android entry page"
+    fi
     if [ "$command" = dev ]; then
         local adb=$ANDROID_HOME/platform-tools/adb serial
         serial=$(android_emulator_serial "$adb")

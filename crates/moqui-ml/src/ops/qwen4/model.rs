@@ -44,17 +44,17 @@ use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.model";
 
-/// A GGUF body being read: its header, and its file, read for a GPU's tensors and the dense ones (dequantized into
-/// memory of their own) and mapped at the first quantized tensor kept on the CPU (the experts a [`Placement`] leaves
-/// there, which borrow their blocks from the map: crate::weights::gguf::map_for_cpu). The file mapped is the one whose
-/// header was read, so a file renamed over it meanwhile is not mixed in. A model wholly on GPUs is never mapped, and
-/// the map holds none of a GPU's pages.
+/// A GGUF body being read: its header, and its file, read for a discrete GPU's tensors and the dense ones (dequantized
+/// into memory of their own) and mapped at the first quantized tensor that borrows its blocks from the map: one kept on
+/// the CPU (the experts a [`Placement`] leaves there), or any on Metal (crate::weights::gguf::borrows). The file mapped
+/// is the one whose header was read, so a file renamed over it meanwhile is not mixed in. A model wholly on discrete GPUs
+/// is never mapped, and the map holds none of their pages.
 struct Gguf {
     path: PathBuf,
     file: File,
-    /// Whether CPU tensors are mapped (`ml@map-weights`, on Unix).
+    /// Whether the CPU's and Metal's tensors are mapped (`ml@map-weights`, on Unix).
     map_weights: bool,
-    /// The map, once a CPU tensor asked for it: `Some(None)` when mapping is off or the file does not map (it is read).
+    /// The map, once a tensor asked for it: `Some(None)` when mapping is off or the file does not map (it is read).
     map: Option<Option<Arc<memmap2::Mmap>>>,
     /// The bytes of the tensors lent blocks from the map: what the model holds as file pages.
     mapped_bytes: u64,
@@ -125,21 +125,21 @@ impl Gguf {
         values.iter().map(|v| v.to_bool().map_err(|e| self.fail(e))).collect()
     }
 
-    /// A tensor as stored, on `device`: borrowed from the map on the CPU.
+    /// A tensor as stored, on `device`: borrowed from the map on the CPU and Metal.
     fn qtensor_on(&mut self, name: &str, device: &Device) -> Result<QTensor> {
         let cpu = candle_core::Device::Cpu;
         let device = device.as_candle().unwrap_or(&cpu);
-        let map = if device.is_cpu() {
+        let map = if crate::weights::gguf::borrows(device) {
             let (path, file, on) = (&self.path, &self.file, self.map_weights);
             self.map
-                .get_or_insert_with(|| crate::weights::gguf::map_for_cpu(path, file, on))
+                .get_or_insert_with(|| crate::weights::gguf::map_for(path, file, on))
                 .clone()
         } else {
             None
         };
         let read = match map {
             Some(map) => self.content.tensor_mapped(&map, name, device).inspect(|q| {
-                if stays_mapped(q, &map) {
+                if stays_mapped(q) {
                     self.mapped_bytes = self.mapped_bytes.saturating_add(q.storage_size_in_bytes() as u64);
                 }
             }),
@@ -219,17 +219,12 @@ impl Gguf {
     }
 }
 
-/// Whether `q` holds its blocks in `map` for the model's life: a quantized tensor whose storage is a window of the map.
-/// An f32, f16 or bf16 one is dequantized by `QMatMul` into memory of its own and its borrow dropped; a window not
+/// Whether `q` holds its blocks in the file's map for the model's life: a quantized tensor whose storage is a window of
+/// it. An f32, f16 or bf16 one is dequantized by `QMatMul` into memory of its own and its borrow dropped; a window not
 /// aligned for its block type was copied by candle.
-fn stays_mapped(q: &QTensor, map: &memmap2::Mmap) -> bool {
+fn stays_mapped(q: &QTensor) -> bool {
     use candle_core::quantized::GgmlDType;
-    if matches!(q.dtype(), GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16) {
-        return false;
-    }
-    let Ok(data) = q.data() else { return false };
-    let (at, base) = (data.as_ptr() as usize, map.as_ptr() as usize);
-    at >= base && at + data.len() <= base + map.len()
+    !matches!(q.dtype(), GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16) && q.is_mapped()
 }
 
 /// A metadata integer of any width and sign, when it is one and not negative.
@@ -288,7 +283,7 @@ pub struct Qwen4 {
     /// pool's few threads (see [`Placement::decode_threads`]); prompts on the global pool.
     pub decode_pool: Option<std::sync::Arc<rayon::ThreadPool>>,
     /// The bytes of its weights borrowed from the body's map (the experts left on the CPU, or every quantized tensor of
-    /// a model on the CPU alone): file pages, which the engine's admission counts held (its slot's `mapped`).
+    /// a model on the CPU alone or on Metal): file pages, which the engine's admission counts held (its slot's `mapped`).
     pub mapped_bytes: u64,
 }
 
@@ -318,7 +313,8 @@ pub struct Placement {
     /// Whether the attention layers run QSA's indexer (the model's sparse attention past about 2048 positions);
     /// without it they attend to every position (to compare).
     pub qsa: bool,
-    /// Whether the CPU's quantized tensors are mapped from the body rather than copied (`ml@map-weights`, on Unix).
+    /// Whether the CPU's and Metal's quantized tensors are mapped from the body rather than copied (`ml@map-weights`, on
+    /// Unix).
     pub map_weights: bool,
 }
 

@@ -539,12 +539,12 @@ impl Device {
     }
 }
 
-/// What candle's GPU kernels lack (plans/archive/ML-Helper.md H-0, H-6): candle builds its CUDA kernels for u8, u32,
-/// i64 and the floats; for i32 and i16 it has casts, fills and copies (the fork took upstream's #3870,
-/// plans/Candle-Upstream.md D) but no arithmetic, reduction, comparison or index over one ("named symbol not found"),
-/// and a launch over no elements is refused ("invalid argument") by kernels outside candle-core's own, which take one
-/// since #4229. Its Metal kernels lack more (no i32 or i16 cast or fill, [`lacks_int_casts`]; a launch over no elements
-/// divides by zero inside candle-metal-kernels and poisons the device's command lock for every later call). An
+/// What candle's GPU kernels lack (plans/archive/ML-Helper.md H-0, H-6): candle builds its CUDA and Metal kernels for u8,
+/// u32, i64 and the floats; for i32 and i16 it has casts, fills and copies (the fork took upstream's #3870 and wrote
+/// Metal's, plans/Candle-Upstream.md D) but no arithmetic, reduction, comparison or index over one ("named symbol not
+/// found"). A launch over no elements is refused on CUDA ("invalid argument") by kernels outside candle-core's own,
+/// which take one since #4229; on Metal it divides by zero inside candle-metal-kernels and poisons the device's command
+/// lock for every later call, a fill or a cast's too ([`launches_over_none`]). An
 /// operation with such an operand, all of its operands on one CUDA or Metal device, runs on candle's CPU over host
 /// copies ([`on_candle_host`]) and its result is moved back: an i32 or i16 tensor on the GPU is rare and small (the
 /// scripts' ids are widened to i64 as they are made, [`layout::candle_ids`]; an index's i32 ids alone are widened, its
@@ -572,21 +572,13 @@ pub(crate) fn lacks_kernels(device: &candle_core::Device) -> bool {
     device.is_cuda() || device.is_metal()
 }
 
-/// Whether `device` is a candle GPU with no i32 or i16 cast or fill, and no fill or cast over no elements: Metal.
-/// candle's CUDA has them since the fork took upstream's #3870 and #4229 (plans/Candle-Upstream.md D), and its Vulkan
-/// casts what it has no kernel for on the host itself.
+/// Whether a fill or a cast of `elements` on `device` would launch a kernel over none where that is not taken: on Metal.
+/// Such a tensor is made or cast on candle's CPU and moved there. candle's CUDA takes one since the fork took upstream's
+/// #4229 (plans/Candle-Upstream.md D).
 #[cfg(any(feature = "cuda", feature = "metal"))]
 #[inline]
-pub(crate) fn lacks_int_casts(device: &candle_core::Device) -> bool {
-    device.is_metal()
-}
-
-/// Whether a tensor of `dtype` and `elements` made on `device` is made on candle's CPU and moved there
-/// ([`lacks_int_casts`]).
-#[cfg(any(feature = "cuda", feature = "metal"))]
-#[inline]
-pub(crate) fn gpu_cannot_make(device: &candle_core::Device, dtype: DType, elements: usize) -> bool {
-    lacks_int_casts(device) && (elements == 0 || matches!(dtype, DType::I32 | DType::I16))
+pub(crate) fn launches_over_none(device: &candle_core::Device, elements: usize) -> bool {
+    elements == 0 && device.is_metal()
 }
 
 /// An operation [`gpu_lacks`] the kernels of, run on candle's CPU over host copies of its operands (`f` gets them in
