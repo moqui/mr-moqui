@@ -117,8 +117,10 @@ Left for the next work:
   second is refused; no shipped caller does it.
 - `lint/apps.json` names the component `mr-three`, so `moqui lint --entities --baseline` refuses to run in a checkout
   without it.
-- Budgets: mr-boss's client suite was raised to 105 s (104.0 measured) with the user's agreement and mr-mantle's
-  regression time is 727.9 s of its 745; a review of the regression suites against acceptance is due.
+- The final run of December 14 (`./moq test-framework`, `./moq test-apps`) found seven failures, all corrected and run
+  again. Budgets: mr-mantle's regression time is 862.8 s (budget raised from 745) and mr-boss's 445.8 s (from 415), with
+  the user's agreement; a review of the regression suites against acceptance is due. mr-pass (25.6 s of 24) and the
+  framework, basic-comms, tools and webroot suites also measured a little over theirs, which were left as they are.
 
 ## 1. Where the model is
 
