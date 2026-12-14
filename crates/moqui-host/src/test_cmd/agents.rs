@@ -131,6 +131,7 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         .join("log/agent-eval")
         .join(format!("{stamp}-{}", file_safe(&label)));
     let mut problems = Vec::new();
+    let missing = fixture.failed_files.clone();
     for component in &components {
         let options = EvalOptions {
             mode: mode.clone(),
@@ -224,6 +225,8 @@ pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Res
         println!("Transcripts: {}", run_dir.display());
     }
     println!("Agent evaluation took {:.1}s", started.elapsed().as_secs_f64());
+    print!("{}", super::report::missing_data(&missing));
+    problems.extend(super::report::run_failure(0, missing.len()).map(|err| err.message().to_string()));
     if !problems.is_empty() {
         return Err(Error::new(problems.join("\n")));
     }

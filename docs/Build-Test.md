@@ -1398,6 +1398,13 @@ binary.
 
 The console has a line per feature, and the failures in full at the end. Any failed feature exits 1.
 
+**A data file that does not load.** When the run loads its database and a file fails, that file's rows are rolled back and
+the load goes on, as `moqui load` does, so one component's broken demo file does not stop the specs of the others. The
+run names each such file with its reason before the specs and again in the summary, saves no snapshot (the next run loads
+again), and exits 1 even when every spec passed. With `--serve` it still serves, and `moqui test-client --serve` names the
+files and does not pass either. With `--workers` each worker then loads its own database. Fix the file: a spec that
+fails in such a run may only be missing its rows. `moqui load` and a server's start log the file and go on.
+
 ### Files and order
 
 A regression spec is `<component>/test/<Name>.spec.js`, and an acceptance spec `<component>/test/acceptance/<Name>.spec.js`, or in a subdirectory of `test/` to group a busy component's specs (mr-mantle

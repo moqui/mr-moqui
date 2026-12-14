@@ -50,11 +50,13 @@ struct Group {
     components: Vec<TestComponent>,
 }
 
-/// Run every group against its own server, in the order of their first components.
+/// Run every group against its own server, in the order of their first components. `missing` gets each data file a server
+/// runs without, with its reason: its specs still run, and the run does not pass.
 pub(super) fn run_served(
     args: &ClientArgs,
     components: &[TestComponent],
     out_dir: &Path,
+    missing: &mut Vec<String>,
     print: &mut dyn FnMut(&str),
 ) -> Vec<report::ComponentSpec> {
     let mut results = Vec::new();
@@ -97,12 +99,22 @@ pub(super) fn run_served(
             }
         };
         match child.ready() {
-            Ok((url, ssh)) => {
+            Ok(Ready {
+                url,
+                ssh,
+                missing: files,
+            }) => {
                 print(&format!(
                     "Server for {names}: {url} (pid {}, log {})",
                     child.process.id(),
                     log.display()
                 ));
+                for file in files {
+                    print(&format!("Data file that did not load on it: {file}"));
+                    if !missing.contains(&file) {
+                        missing.push(file);
+                    }
+                }
                 let ran = Server::parse(&url, true)
                     .and_then(|server| {
                         let ssh = ssh
@@ -190,6 +202,35 @@ fn child_args(server: &SuiteServer, ready_file: &Path, acceptance: bool) -> Vec<
     args
 }
 
+/// What a child wrote to its ready file.
+struct Ready {
+    url: String,
+    /// The address of its SSH listener, when it has one.
+    ssh: Option<String>,
+    /// The data files its database is missing, each `location: reason`.
+    missing: Vec<String>,
+}
+
+impl Ready {
+    /// The URL, then a line `ssh <address>` and a line `missing <file>` for each data file. `None` with no URL yet.
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let mut ready = Self {
+            url: lines.next()?.to_string(),
+            ssh: None,
+            missing: Vec::new(),
+        };
+        for line in lines {
+            if let Some(address) = line.strip_prefix("ssh ") {
+                ready.ssh = Some(address.to_string());
+            } else if let Some(file) = line.strip_prefix("missing ") {
+                ready.missing.push(file.to_string());
+            }
+        }
+        Some(ready)
+    }
+}
+
 /// A started child, the pipe on its standard input, and the files it writes.
 struct ServeChild {
     process: Child,
@@ -261,16 +302,14 @@ fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> R
 }
 
 impl ServeChild {
-    /// The URL from the ready file, once the child writes it, and its SSH listener when it has one (a line `ssh
-    /// <address>`). An error with the end of its output when it exits first or does not start in time.
-    fn ready(&mut self) -> Result<(String, Option<String>), Error> {
+    /// What the child wrote to its ready file, once it serves. An error with the end of its output when it exits first or
+    /// does not start in time.
+    fn ready(&mut self) -> Result<Ready, Error> {
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
             if let Ok(text) = std::fs::read_to_string(&self.ready_file) {
-                let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-                if let Some(url) = lines.next() {
-                    let ssh = lines.find_map(|line| line.strip_prefix("ssh ")).map(str::to_string);
-                    return Ok((url.to_string(), ssh));
+                if let Some(ready) = Ready::parse(&text) {
+                    return Ok(ready);
                 }
             }
             match self.process.try_wait() {
@@ -416,6 +455,17 @@ mod tests {
             &server(&["example"], &[], None),
             &server(&["basic-comms"], &["A"], None)
         ));
+    }
+
+    #[test]
+    fn the_ready_file_gives_the_address_and_the_data_files_left_out() {
+        assert!(Ready::parse("\n").is_none());
+        let plain = Ready::parse("http://127.0.0.1:8\n").unwrap();
+        assert!(plain.url == "http://127.0.0.1:8" && plain.ssh.is_none() && plain.missing.is_empty());
+        let text = "http://h:8\nssh h:9\nmissing a/A.xml: no entity named X\nmissing b.xml: bad\n";
+        let ready = Ready::parse(text).unwrap();
+        assert_eq!(ready.ssh.as_deref(), Some("h:9"));
+        assert_eq!(ready.missing, ["a/A.xml: no entity named X", "b.xml: bad"]);
     }
 
     #[test]

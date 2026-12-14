@@ -993,7 +993,7 @@ fn run_without_database(
     order_by_load(components, &factory);
     let mut results = Vec::new();
     run_component_specs(&factory, components, args, &mut results)?;
-    finish_report(args, log_dir, &results, started, false)
+    finish_report(args, log_dir, &results, &[], started, false)
 }
 
 #[cfg(feature = "embedded-postgres")]
@@ -1051,11 +1051,14 @@ fn run_with_database(
         print_coverage(components, args, &moqui_core::service::coverage::finish())?;
     }
     let log_dir = fixture.log_dir.clone();
+    let missing = fixture.failed_files.clone();
     let serving = args.serve.is_some();
     let fixture = serving.then_some(fixture);
-    finish_report(args, log_dir, &results, started, serving)?;
+    finish_report(args, log_dir, &results, &missing, started, serving)?;
     if let (Some(fixture), Some(address), Some(setup)) = (fixture, args.serve, serve_setup) {
-        return serve::serve(fixture, framework, address, args.ready_file.as_deref(), &setup);
+        serve::serve(fixture, framework, address, args.ready_file.as_deref(), &setup)?;
+        // served all the same, for the client specs that do not need the missing rows; the run still did not pass
+        return report::run_failure(0, missing.len()).map_or(Ok(()), Err);
     }
     Ok(())
 }
@@ -1225,10 +1228,13 @@ fn run_component_specs(
     Ok(())
 }
 
+/// Print the run's report and answer whether it passed. `missing` are the data files its database is missing: they fail
+/// the run, but a run that is `serving` serves first.
 fn finish_report(
     args: &TestArgs,
     log_dir: Option<PathBuf>,
     results: &[report::ComponentSpec],
+    missing: &[moqui_core::entity::load_feed::LoadFailure],
     started: Instant,
     serving: bool,
 ) -> Result<(), Error> {
@@ -1257,13 +1263,15 @@ fn finish_report(
         print!("{text}");
         failed += over;
     }
-    if failed > 0 {
-        if serving {
+    print!("{}", report::missing_data(missing));
+    if serving {
+        if failed > 0 {
             println!("Not serving: the specs did not pass");
+        } else {
+            return Ok(());
         }
-        return Err(Error::new(format!("{failed} test failure(s)")));
     }
-    Ok(())
+    report::run_failure(failed, missing.len()).map_or(Ok(()), Err)
 }
 
 /// A spec that `requires` features this build leaves out: one skipped case that names them.

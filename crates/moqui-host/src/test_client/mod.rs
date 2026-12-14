@@ -333,9 +333,11 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
         |server| server.url.clone(),
     );
     let started = Instant::now();
+    // the data files a server --serve started runs without
+    let mut missing = Vec::new();
     let results = match server {
         Some(server) => run_against(args, server, args.wait, &components, &out_dir, print)?,
-        None => serve::run_served(args, &components, &out_dir, print),
+        None => serve::run_served(args, &components, &out_dir, &mut missing, print),
     };
     if let Some(dir) = &args.junit {
         report::write_junit(dir, &results, ".client")?;
@@ -377,8 +379,11 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
     if out_dir.is_dir() {
         print(&format!("Output: {}", out_dir.display()));
     }
-    if failed > 0 {
-        return Err(Error::new(format!("{failed} test failure(s)")));
+    for file in &missing {
+        print(&format!("Data file that did not load: {file}"));
+    }
+    if let Some(err) = report::run_failure(failed, missing.len()) {
+        return Err(err);
     }
     let skipped = results
         .iter()

@@ -26,6 +26,8 @@ use std::time::Duration;
 
 use moqui_lib::error::Error;
 
+use moqui_core::entity::load_feed::LoadFailure;
+
 use super::TestFixture;
 
 /// What `--serve` takes before the test factory boots: the standard input watch, and the ports the user named.
@@ -189,6 +191,7 @@ fn stdin_is_pipe() -> bool {
 }
 
 /// Removes the scratch runtime when the server is done, however it ends.
+#[derive(Default)]
 struct Scratch(Option<PathBuf>);
 
 impl Drop for Scratch {
@@ -200,6 +203,15 @@ impl Drop for Scratch {
     }
 }
 
+/// The database a run serves: by default the runtime's own.
+#[derive(Default)]
+struct Database {
+    scratch: Scratch,
+    on_scratch: bool,
+    /// The data files it is missing ([`TestFixture::failed_files`]).
+    missing: Vec<LoadFailure>,
+}
+
 /// Serve the fixture's runtime on `address` until stopped.
 pub(super) fn serve(
     fixture: TestFixture,
@@ -209,9 +221,12 @@ pub(super) fn serve(
     setup: &Setup,
 ) -> Result<(), Error> {
     let runtime = fixture.runtime_dir.clone();
-    let on_scratch = fixture.on_scratch;
-    let scratch = Scratch(fixture.close_keeping_runtime());
-    serve_on(&runtime, framework, scratch, on_scratch, address, ready_file, setup)
+    let database = Database {
+        on_scratch: fixture.on_scratch,
+        missing: fixture.failed_files.clone(),
+        scratch: Scratch(fixture.close_keeping_runtime()),
+    };
+    serve_on(&runtime, framework, database, address, ready_file, setup)
 }
 
 /// `--serve --db existing` with no specs to run: the runtime's own database served as it is, with no test factory
@@ -237,14 +252,13 @@ pub(super) fn serve_existing(
         return Err(super::not_loaded(name));
     }
     let _ = crate::logging::attach_files(&runtime, None);
-    serve_on(&runtime, &framework, Scratch(None), false, address, ready_file, setup)
+    serve_on(&runtime, &framework, Database::default(), address, ready_file, setup)
 }
 
 fn serve_on(
     runtime: &Path,
     framework: &Path,
-    scratch: Scratch,
-    on_scratch: bool,
+    database: Database,
     address: std::net::SocketAddr,
     ready_file: Option<&Path>,
     setup: &Setup,
@@ -293,6 +307,14 @@ fn serve_on(
         if let Some(ssh) = server.ssh_address() {
             ready.push_str(&format!("ssh {ssh}\n"));
         }
+        // and each data file the database is missing, for the client run to name and fail by
+        for file in &database.missing {
+            ready.push_str(&format!(
+                "missing {}: {}\n",
+                file.location,
+                super::report::one_line(&file.reason)
+            ));
+        }
         std::fs::write(&partial, ready)
             .and_then(|()| std::fs::rename(&partial, path))
             .map_err(|err| Error::new(format!("could not write {}", path.display())).with_source(err))?;
@@ -307,10 +329,10 @@ fn serve_on(
     if let Some(path) = ready_file {
         let _ = std::fs::remove_file(path);
     }
-    if on_scratch && scratch.0.is_none() {
+    if database.on_scratch && database.scratch.0.is_none() {
         println!("Test runtime kept: {}", runtime.display());
     }
-    drop(scratch);
+    drop(database);
     println!("Stopped");
     Ok(())
 }
