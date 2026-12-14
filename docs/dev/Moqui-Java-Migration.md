@@ -146,6 +146,33 @@ Positive Pay jobs). Reload the data that defines them, or update the names with 
 example `regexp_replace(consume_service_name, '^mantle\.account\.(Nacha|PositivePay|Bai|Ofx)Services\.',
 'mantle.ext.account.\1Services.')`.
 
+## REST paths of dated links
+
+A dated link has an ID for each of its periods, so a Mantle REST path (`/rest/s1/mantle`) that named one by its old key
+(a contact mechanism, or a category and a start) takes that ID. The old key is not accepted in its place: such a call
+finds nothing and changes nothing. The list above each path answers the IDs and takes the old fields as parameters
+(`?contactMechId=...&contactMechPurposeId=...`, `fromDate` too). The ID must be of the parent in the path.
+
+| Moqui Java's path | MR Moqui's |
+|---|---|
+| `parties/{partyId}/contactMechs/{contactMechId}` (DELETE), and `postalAddress`, `telecomNumber` and `other` below it (PATCH) | `parties/{partyId}/contactMechs/{partyContactMechId}`, with a GET |
+| `parties/{partyId}/contactMechs/other` (PATCH) | `parties/{partyId}/contactMechs/{partyContactMechId}/other` |
+| `facilities/{facilityId}/contactMechs/{contactMechId}` (DELETE), and `postalAddress`, `telecomNumber` and `other` below it (PATCH) | `facilities/{facilityId}/contactMechs/{facilityContactMechId}`, with a GET |
+| `facilities/{facilityId}/contactMechs/other` (PATCH) | `facilities/{facilityId}/contactMechs/{facilityContactMechId}/other` |
+| `products/{productId}/categories/{productCategoryId}/{fromDate}` | `products/{productId}/categories/{productCategoryMemberId}` |
+
+A DELETE ended every current purpose of a party's or facility's contact. It now ends the one period named. A contact
+changed by PATCH is a new contact in a new period: the answer has its `partyContactMechId` or `facilityContactMechId`.
+
+New with them:
+
+- `parties/{partyId}/classifications`: GET, POST (starts one and ends the party's other one of its type), and
+  `{partyClassificationApplId}` with GET, PATCH (its dates) and DELETE (ends it now).
+- `workEfforts/{workEffortId}/parties`: GET and POST beside `replace`, and `{workEffortPartyId}` with PATCH and DELETE.
+- `requests/{requestId}/parties`: GET, and `{requestPartyId}` with PATCH (its end and notifications) and DELETE.
+
+A DELETE of a classification, an assignment or a request role that has not begun cancels it at its start.
+
 ## Schema files
 
 The framework's XSDs, in `runtime/components/base/framework/xsd/`, are named `mr-<name>.xsd` with no `-3` suffix, so
