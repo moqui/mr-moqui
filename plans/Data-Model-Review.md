@@ -77,18 +77,39 @@ Done after that review (the rest of December 14), each batch reviewed again befo
   header or line.
 - **Import.** One registry of the sets with their shared helpers, overlap checks against installed rows, and the order
   set's payees and rounding as Java has them. A load reports the data files it could not load, and `moqui test` then fails.
+  Sets for prices, for the files Java kept in its database and for the audit history (run last, with the records' new
+  keys; history of a record that is gone keeps its old key apart). A file's owner comes from the frozen source. The source's
+  time zones must be named, and only UTC is taken.
+- **Money and shipping.** A `PaymentLeg` per captured movement, so captures reconcile one by one; a capture answered late
+  is recorded at its own amount; a discounted group's one capture takes the net total. One net payment settles what two
+  organizations owe each other, with its reversal and a report (R41). `ShipmentPackageLabel` keeps every label issued. The
+  children of orders, invoices and payments have organization filters, a hold its own book.
+- **Policies outside accounting (M4).** One form, with `createdByUserId` and a reason on the row that starts; a save keeps
+  a setting it is not given. A facility belongs to one plan schedule: the one that names it, else its nearest parent's,
+  else the one for the rest. `EventRegistrationOffer`, and `ProjectProfile` for a project's lists and record ids.
 
 Left for the next work:
 
-- Step 4: import sets for prices, for the audit history of the converted entities (F6) and for file bytes (in work).
-- Step 5: a bank leg per captured movement (a further capture is held while the first is reconciled); shipping label
-  replacement; a due-to and due-from settlement service and report (R41); a discount against the shared authorization
-  (R43); organization filters on the order, invoice and payment children, with an organization on `InvoiceHold`;
-  importing gateway responses, shipments and ledger postings outside settlements.
-- Step 6: M4 (in work), then M5; retention dates and the release of protected uses (R38); a verification of imported
-  evidence that makes a file reusable; a test that a client sees the same messages before and after; one review
-  vocabulary for `audience-backfill.sql` and the notes importer; a check of access at a protected read; edit rights on a
-  record for tagging it.
+- Import: gateway responses (so an imported shared payment has its captures), shipments with their labels, and ledger
+  postings outside settlements; converting a source that is not in UTC, which the
+  [import README](data-model-review/import/README.md) describes; a run on a real Java database.
+- M4, part 2: the moved switches of R42 (`AccountingPolicy`, `DocumentPolicy`, `SalesPolicy`, `WarehousePolicy`), the one
+  form on the accounting policies (CustomerCreditPolicy, InvoiceMatchPolicy, BudgetControlPolicy, DunningLevel,
+  SettlementTermLine, BankMatchRule, MaintenanceCostPolicy, TaxAuthorityRate, FixedAssetClass), and
+  `InstancePreference` in place of the three settings tables.
+- M5, all of it: `mantle.approval` and its engine with People's kinds first, then the purchase, sales, finance, order
+  change, return, warranty, marketing, production and work forms, with R39, R40 and R43. A return's credit is approved
+  without regard to `invoiceApprovalRequired` until then.
+- Step 6: retention dates and the release of protected uses (R38); a verification of imported evidence that makes a file
+  reusable; a test that a client sees the same messages before and after; one review vocabulary for
+  `audience-backfill.sql` and the notes importer; a check of access at a protected read; edit rights on a record for
+  tagging it.
+- Security: `PartyContactMech.verifyCode` is written to the audit log in plain text.
+- Smaller: Spanish and Chinese for the labels of the settlement, the label history and the payment dialogs;
+  `InvoiceMatch`'s organization when a bill moves to another buyer; rows for the new children in the BOSS project client
+  filter; a plan run by a user without METHOD_VIEW turns another plan's make suggestions into exceptions until that plan
+  runs; a closed facility is still planned; older writers replace a row's starting reason when it ends (price lists,
+  boms, costs, quality, store feeds, page redirects, routings, work centers, supplier risk, credit, collections).
 - Throughout: the evidence lists of §9 as named acceptance tests in place of the manual `import/AssignmentRestart.py`
   rehearsal.
 - Known limits: a support case moved to a queue whose rules choose the assignee locks the case before the party, so it can
