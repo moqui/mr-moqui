@@ -1197,7 +1197,11 @@ impl EntityFacade {
     /// Java's `checkSetFieldDefaults`: each field of `which` with a `default` whose value is empty (null or `""`, as
     /// `ObjectUtilities.isEmpty`) takes the default's value. The value is the one in `values`, or, when `values` leaves
     /// the field out, the one in `stored`. The default is an expression, evaluated with the `stored` fields and then
-    /// the `values` in the context; a null result leaves the field as it was.
+    /// the `values` in the context; a null result leaves the field as it was. An empty field that a trusted snapshot
+    /// gives is unknown in its source and stays so ([`WriteSwitches::preserve_source_stamps`]): its default would name
+    /// the import's own user or time.
+    ///
+    /// [`WriteSwitches::preserve_source_stamps`]: crate::entity::WriteSwitches::preserve_source_stamps
     fn fill_field_defaults(
         &self,
         entity_name: &str,
@@ -1225,8 +1229,12 @@ impl EntityFacade {
                 })
                 .collect::<Vec<_>>())
         })?;
+        let imported = crate::entity::WriteSwitches::current().preserve_source_stamps;
         let mut out = values.clone();
         for (name, default) in defaults {
+            if imported && values.contains_key(name.as_str()) {
+                continue;
+            }
             let current = out
                 .get(name.as_str())
                 .or_else(|| stored.and_then(|row| row.get(name.as_str())));

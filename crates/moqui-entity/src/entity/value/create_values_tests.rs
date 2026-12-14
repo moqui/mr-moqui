@@ -326,6 +326,35 @@ fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
     }
 }
 
+/// An import never invents who did a thing or when: the source's empty field is not the import's user or time.
+#[test]
+fn a_field_the_source_left_empty_gets_no_default_from_a_trusted_snapshot() {
+    const ALIAS: &str = "moqui.screen.ScreenPathAlias";
+    let facade = crate::testing::open();
+    let create = |id: &str, given: bool| {
+        let mut row = facade.make_value(ALIAS).unwrap();
+        row.set("screenPathAliasId", Value::string(id));
+        if given {
+            row.set("fromDate", Value::Null);
+        }
+        facade.create_values(ALIAS, [row]).unwrap();
+        let saved = facade.find(ALIAS).unwrap().eq("screenPathAliasId", Value::string(id));
+        let saved = saved.use_cache(false).one().unwrap().unwrap();
+        saved.get("fromDate").is_some_and(|date| !date.is_null())
+    };
+    assert!(create("ordinary", true), "an ordinary create fills an empty field");
+    let _import = crate::entity::WriteSwitches {
+        preserve_source_stamps: true,
+        ..Default::default()
+    }
+    .enter();
+    assert!(!create("imported", true));
+    assert!(
+        create("added", false),
+        "a field the import does not know has its default"
+    );
+}
+
 #[test]
 fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
     const STATUS: &str = "moqui.resource.GitCommitStatus";

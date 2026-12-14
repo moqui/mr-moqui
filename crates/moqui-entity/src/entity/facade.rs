@@ -54,7 +54,8 @@ pub struct EntityFlags {
 /// ([`super::load_feed::is_security_check`]); the facade's own flags ([`EntityFacade::shared_flags`]) turn off all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WriteSwitches {
-    /// Trusted snapshot inserts keep source stamps, including unknown dates.
+    /// Trusted snapshot inserts keep source stamps, including unknown dates, and a field the source left empty gets no
+    /// default.
     pub preserve_source_stamps: bool,
     /// An update keeps the row's stored stamp: a trusted snapshot's deferred link completes the original insert. Set
     /// for that update alone, never for a load; an entity with optimistic locking still advances its stamp.
