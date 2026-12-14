@@ -1623,7 +1623,7 @@ pub(crate) async fn overture_read(
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err("Expected a public Overture asset".into());
     }
-    let headers = match (parsed.host_str(), start, end) {
+    let mut headers = match (parsed.host_str(), start, end) {
         (Some(domain), None, None) if domain == hosts[0] && parsed.path().ends_with(".json") => Vec::new(),
         (Some(domain), Some(a), Some(b))
             if domain == hosts[1]
@@ -1636,6 +1636,8 @@ pub(crate) async fn overture_read(
         }
         _ => return Err("Invalid Overture asset or byte range".into()),
     };
+    // The catalog rejects anonymous HTTP clients with no User-Agent (HTTP 403).
+    headers.push(("user-agent".to_string(), "MRMoqui/1.0 (offline maps)".to_string()));
     tauri::async_runtime::spawn_blocking(move || crate::web::request("GET", &url, &headers, None, &hosts))
         .await
         .map_err(|err| format!("Region download stopped: {err}"))?
