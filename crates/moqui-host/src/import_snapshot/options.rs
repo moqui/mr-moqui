@@ -76,6 +76,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
                 | "java-party-points"
                 | "java-party-facts"
                 | "java-facility-links"
+                | "java-party-contacts"
         )
         || source == journal
     {

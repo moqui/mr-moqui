@@ -38,6 +38,15 @@ struct Link {
 
 struct Periods;
 
+pub fn party_contacts(snapshot: &str) -> (Set, impl Mapper) {
+    prepare(snapshot, "java-party-contacts-1", &[Link {
+        entity: "mantle.party.contact.PartyContactMech",
+        table: "party_contact_mech",
+        scope: "party_id contact_mech_id contact_mech_purpose_id",
+        fields: "extension comments allow_solicitation used_since used_until verify_code verify_code_date verify_code_attempts",
+    }])
+}
+
 pub fn facilities(snapshot: &str) -> (Set, impl Mapper) {
     let links = [
         Link {
@@ -190,6 +199,14 @@ impl Mapper for Periods {
             None => return Ok(Outcome::Failed("invalid-period")),
             Some(true) => return Ok(Outcome::Failed("overlapping-periods")),
             Some(false) => {}
+        }
+        // A Java address flag has no organization, marketing purpose, actor or grant time.
+        // Retain refusals. Never turn an unverified grant into a permission for all organizations.
+        if mapping.name == "party_contact_mech" {
+            let flag = &source["allow_solicitation"];
+            if !flag.is_null() && !matches!(flag.as_str(), Some("N" | "")) {
+                return Ok(Outcome::Failed("review-contact-consent"));
+            }
         }
         let digest = Sha256::new().chain_update(&mapping.name).chain_update(key).finalize();
         let id = Value::string(format!("JAVA_PD_{}", hex_encode(&digest[..16])));

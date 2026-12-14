@@ -362,7 +362,6 @@
     "date-in-key mantle.order.return.ReturnParty.fromDate",
     "date-in-key mantle.other.tax.TaxAuthorityParty.fromDate",
     "date-in-key mantle.party.PartyNote.noteDate",
-    "date-in-key mantle.party.contact.PartyContactMech.fromDate",
     "date-in-key mantle.party.supplier.SupplierScorecardCriterion.fromDate",
     "date-in-key mantle.party.supplier.SupplierScorecardPolicy.fromDate",
     "date-in-key mantle.product.ProductAssoc.fromDate",
