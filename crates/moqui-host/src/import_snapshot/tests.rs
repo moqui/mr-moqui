@@ -53,6 +53,7 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-party-facts",
         "java-facility-links",
         "java-party-contacts",
+        "java-store-links",
         "java-catalog-links",
     ] {
         invalid[1] = set.into();

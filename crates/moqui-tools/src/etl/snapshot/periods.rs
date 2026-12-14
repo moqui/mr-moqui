@@ -101,6 +101,54 @@ pub fn facilities(snapshot: &str) -> (Set, impl Mapper) {
     prepare(snapshot, "java-facility-links-1", &links)
 }
 
+pub fn store_links(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.product.store.ProductStoreFacility",
+            table: "product_store_facility",
+            scope: "product_store_id facility_id",
+            fields: "sequence_num",
+        },
+        Link {
+            entity: "mantle.product.store.ProductStoreParty",
+            table: "product_store_party",
+            scope: "product_store_id party_id role_type_id",
+            fields: "sequence_num",
+        },
+        Link {
+            entity: "mantle.product.store.ProductStoreGroupMember",
+            table: "product_store_group_member",
+            scope: "product_store_group_id product_store_id",
+            fields: "sequence_num",
+        },
+        Link {
+            entity: "mantle.product.store.ProductStoreGroupParty",
+            table: "product_store_group_party",
+            scope: "product_store_group_id party_id role_type_id",
+            fields: "",
+        },
+        Link {
+            entity: "mantle.product.feature.ProductFeatureAppl",
+            table: "product_feature_appl",
+            scope: "product_id product_feature_id",
+            fields: "appl_type_enum_id sequence_num amount recurring_amount feature_product_id",
+        },
+        Link {
+            entity: "mantle.product.ProductParty",
+            table: "product_party",
+            scope: "product_id party_id role_type_id",
+            fields: "sequence_num comments other_party_item_name other_party_item_id",
+        },
+        Link {
+            entity: "mantle.product.subscription.ProductSubscriptionResource",
+            table: "product_subscription_resource",
+            scope: "product_id subscription_resource_id",
+            fields: "purchase_from_date purchase_thru_date available_time available_time_uom_id use_count_limit use_time use_time_uom_id use_role_type_id",
+        },
+    ];
+    prepare(snapshot, "java-store-links-1", &links)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()

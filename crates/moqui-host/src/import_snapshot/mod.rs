@@ -113,6 +113,10 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::periods::catalog(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-store-links" => {
+                let (set, mapper) = snapshot::periods::store_links(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-party-contacts" => {
                 let (set, mapper) = snapshot::periods::party_contacts(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)

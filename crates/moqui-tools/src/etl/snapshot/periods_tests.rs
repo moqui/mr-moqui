@@ -35,6 +35,22 @@ fn catalog_periods_preserve_returning_members_and_both_ends_of_each_link() {
     );
 }
 
+#[test]
+fn store_links_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::store_links("store_links"),
+        &[
+            "productStoreFacilityId",
+            "productStorePartyId",
+            "productStoreGroupMemberId",
+            "productStoreGroupPartyId",
+            "productFeatureApplId",
+            "productPartyId",
+            "productSubscriptionResourceId",
+        ],
+    );
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
