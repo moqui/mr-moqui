@@ -546,7 +546,7 @@ along with this software (see the LICENSE.md file). If not, see
                 for (const member of ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
                         .conditionDate('fromDate', 'thruDate', null).orderBy('fromDate').list()) {
                     const user = ec.entity.find('moqui.security.UserAccount').condition('userId', member.userId).useCache(true).disableAuthz().one()
-                    memberList.push({emailAccountId: emailAccountId, userId: member.userId, name: user ? (user.userFullName || user.username) : member.userId,
+                    memberList.push({emailAccountId: emailAccountId, emailAccountUserId: member.emailAccountUserId, userId: member.userId, name: user ? (user.userFullName || user.username) : member.userId,
                         username: user?.username ?? null, permissionEnumId: member.permissionEnumId || 'EapRead',
                         permissionText: PERMISSION[member.permissionEnumId] || PERMISSION.EapRead})
                 }

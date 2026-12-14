@@ -130,6 +130,11 @@ Some Java entities changed key or left the model (plans/Data-Model-Review.md, se
 - `ScreenPathAlias` uses `screenPathAliasId`. The `java-aliases` set keeps each path and its dates, including
   gaps, returns and scheduled redirects. Edit dates by ID. When redirects overlap, the latest active start wins.
   Check the target screen paths for any site-specific route changes before use.
+- `PhoneNumberUser`, `AgentPresenterDirector` and `EmailAccountUser` are specific to MR Moqui and have no Java
+  source tables. For earlier MR data, assign a stable `phoneNumberUserId`, `agentPresenterDirectorId` or
+  `emailAccountUserId` to each original number, session or account with its user and start date. Keep the end date,
+  permission and known grantor. Review overlapping grants before loading. Correct dates or permissions by ID
+  and give each regrant a new ID.
 - `GlAccountTypePartyDefault` is retired: Java's posting defaults screen wrote it and no posting read it. Its table is
   left as it is, unused.
 

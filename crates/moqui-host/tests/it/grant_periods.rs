@@ -27,19 +27,28 @@ use moqui_lib::object::Value;
 
 const MEMBER: &str = "moqui.security.UserGroupMember";
 const PERMISSION: &str = "moqui.security.UserGroupPermission";
+const PHONE: &str = "moqui.call.PhoneNumberUser";
+const DIRECTOR: &str = "moqui.agent.AgentPresenterDirector";
+const MAIL: &str = "moqui.basic.email.EmailAccountUser";
 
 fn row(facade: &EntityFacade, entity: &str, id: &str, start: i64, end: Option<i64>) -> EntityValue {
     let mut value = facade.make_value(entity).unwrap();
-    let key = if entity == MEMBER {
-        value.set("userId", Value::string("PERIOD_SUBJECT"));
-        "userGroupMemberId"
-    } else {
+    let (key, owner) = match entity {
+        MEMBER => ("userGroupMemberId", "userGroupId"),
+        PERMISSION => ("userGroupPermissionId", "userGroupId"),
+        PHONE => ("phoneNumberUserId", "phoneNumber"),
+        DIRECTOR => ("agentPresenterDirectorId", "presenterSessionId"),
+        MAIL => ("emailAccountUserId", "emailAccountId"),
+        _ => panic!("unexpected grant {entity}"),
+    };
+    if entity == PERMISSION {
         // A maximum-width permission plus its group exceeds the NamedLock column.
         value.set("userPermissionId", Value::string("P".repeat(255)));
-        "userGroupPermissionId"
-    };
+    } else {
+        value.set("userId", Value::string("PERIOD_SUBJECT"));
+    }
     value.set(key, Value::string(id));
-    value.set("userGroupId", Value::string("PERIOD_GROUP"));
+    value.set(owner, Value::string("PERIOD_GROUP"));
     value.set("fromDate", Value::I64(start));
     value.set("thruDate", end.map_or(Value::Null, Value::I64));
     value
@@ -68,14 +77,24 @@ fn racing_first_grants_leave_exclusive_correctable_periods() {
     )
     .unwrap();
     facade.set_disable_audit_log(true);
-    facade
-        .check_tables(&["moqui.server.NamedLock", "moqui.security.UserGroup", MEMBER, PERMISSION])
-        .unwrap();
-    let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
-    group.set("userGroupId", Value::string("PERIOD_GROUP"));
-    group.create(&facade).unwrap();
-    for entity in [MEMBER, PERMISSION] {
-        // Different ids and starts so the unique index alone cannot serialize these writes.
+    let owners = [
+        ("moqui.security.UserGroup", "userGroupId"),
+        ("moqui.call.PhoneNumber", "phoneNumber"),
+        ("moqui.agent.AgentPresenterSession", "presenterSessionId"),
+        ("moqui.basic.email.EmailAccount", "emailAccountId"),
+    ];
+    let entities = [MEMBER, PERMISSION, PHONE, DIRECTOR, MAIL];
+    let mut tables = vec!["moqui.server.NamedLock"];
+    tables.extend(owners.map(|(name, _)| name));
+    tables.extend(entities);
+    facade.check_tables(&tables).unwrap();
+    for (name, key) in owners {
+        let mut owner = facade.make_value(name).unwrap();
+        owner.set(key, Value::string("PERIOD_GROUP"));
+        owner.create(&facade).unwrap();
+    }
+    for entity in entities {
+        // Different ids and starts so uniqueness alone cannot serialize these writes.
         let barrier = Barrier::new(2);
         let outcomes = std::thread::scope(|threads| {
             [("A", 1000), ("B", 2000)]

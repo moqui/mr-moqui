@@ -12,30 +12,51 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! User grants occupy half-open intervals of one group and subject. The id names an interval, not the
+//! User grants occupy half-open intervals of one owner and subject. The id names an interval, not the
 //! business match. Lock the latter before reading its intervals, even when none exists yet (R18).
 
 use sha2::{Digest, Sha256};
 
-use super::{EntityFacade, Error, FieldMap, Value};
+use super::{Condition, EntityFacade, Error, FieldMap, Value};
 
 pub(super) struct Grant {
     scope: &'static str,
     id: &'static str,
+    owner: &'static str,
     subject: &'static str,
 }
 
 pub(super) fn grant(entity: &str) -> Option<Grant> {
     match entity {
         "moqui.security.UserGroupMember" => Some(Grant {
+            owner: "userGroupId",
             scope: "UserGroupMember",
             id: "userGroupMemberId",
             subject: "userId",
         }),
         "moqui.security.UserGroupPermission" => Some(Grant {
+            owner: "userGroupId",
             scope: "UserGroupPermission",
             id: "userGroupPermissionId",
             subject: "userPermissionId",
+        }),
+        "moqui.call.PhoneNumberUser" => Some(Grant {
+            owner: "phoneNumber",
+            scope: "PhoneNumberUser",
+            id: "phoneNumberUserId",
+            subject: "userId",
+        }),
+        "moqui.agent.AgentPresenterDirector" => Some(Grant {
+            owner: "presenterSessionId",
+            scope: "AgentPresenterDirector",
+            id: "agentPresenterDirectorId",
+            subject: "userId",
+        }),
+        "moqui.basic.email.EmailAccountUser" => Some(Grant {
+            owner: "emailAccountId",
+            scope: "EmailAccountUser",
+            id: "emailAccountUserId",
+            subject: "userId",
         }),
         _ => None,
     }
@@ -70,10 +91,10 @@ impl Interval {
 }
 
 impl Grant {
-    /// Lock the business match of `group` and `subject` until the transaction ends.
-    fn lock(&self, facade: &EntityFacade, group: &str, subject: &str) -> Result<(), Error> {
-        // Length-prefix the group so free-form ids with embedded delimiters still name distinct pairs.
-        let mut key = format!("{}:{group}{subject}", group.len());
+    /// Lock the business match of `owner` and `subject` until the transaction ends.
+    fn lock(&self, facade: &EntityFacade, owner: &str, subject: &str) -> Result<(), Error> {
+        // Length-prefix the owner so free-form ids with embedded delimiters still name distinct pairs.
+        let mut key = format!("{}:{owner}{subject}", owner.len());
         // A permission alone can occupy all 255 characters of lockKey. Literal keys start with a digit.
         if key.len() > 255 {
             key = format!("h{}", moqui_lib::codec::hex_encode(&Sha256::digest(key.as_bytes())));
@@ -95,14 +116,14 @@ impl Grant {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| Error::new(format!("Missing {name} on {entity}")))
         };
-        let group = required("userGroupId")?;
+        let owner = required(self.owner)?;
         let subject = required(self.subject)?;
         let id = required(self.id)?;
         let period = Interval::read(fields)?;
-        self.lock(facade, group, subject)?;
+        self.lock(facade, owner, subject)?;
         let current = facade
             .find(entity)?
-            .eq("userGroupId", Value::string(group))
+            .eq(self.owner, Value::string(owner))
             .eq(self.subject, Value::string(subject))
             .disable_authz()
             .use_cache(false)
@@ -132,24 +153,31 @@ impl Grant {
 }
 
 impl EntityFacade {
-    /// Lock the grant periods of `group` and `subject` (a user of a `UserGroupMember` or a permission of a
-    /// `UserGroupPermission`, by `entity`'s full name), until the caller's transaction ends, as each write of one of
-    /// their periods does first. Code that reads a period for update and then writes it takes this before its read, so
-    /// it and the write lock in the order every other writer does (named lock, then rows).
+    /// The half-open period containing `at`. Grant starts are required. An open end grants access indefinitely.
+    pub fn grant_in_effect(at: Value) -> Condition {
+        Condition::and(vec![
+            Condition::less_equal("fromDate", at.clone()),
+            Condition::or(vec![Condition::is_null("thruDate"), Condition::greater("thruDate", at)]),
+        ])
+    }
+
+    /// Lock a group, phone number, presenter session or email account and its subject until the
+    /// caller's transaction ends. Take this before reading a grant to change it, matching the
+    /// order of the entity write (named lock, then rows).
     ///
     /// # Errors
     ///
     /// When `entity` is not a grant entity, an id is empty, or there is no transaction.
-    pub fn lock_grant_periods(&self, entity: &str, group: &str, subject: &str) -> Result<(), Error> {
+    pub fn lock_grant_periods(&self, entity: &str, owner: &str, subject: &str) -> Result<(), Error> {
         let Some(grant) = grant(entity) else {
             return Err(Error::new(format!("{entity} has no grant periods")));
         };
-        if group.is_empty() || subject.is_empty() {
+        if owner.is_empty() || subject.is_empty() {
             return Err(Error::new(format!(
-                "Locking {entity} periods needs a group and a {}",
-                grant.subject
+                "Locking {entity} periods needs a {} and a {}",
+                grant.owner, grant.subject
             )));
         }
-        grant.lock(self, group, subject)
+        grant.lock(self, owner, subject)
     }
 }

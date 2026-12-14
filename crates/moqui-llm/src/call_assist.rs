@@ -539,6 +539,7 @@ pub(crate) fn directs(facade: &EntityFacade, session: &EntityValue, participant:
     if presenters.values().is_empty() {
         return Ok(role == "CprMember" && text(participant, "assistDirector") == "Y");
     }
+    let now = moqui_core::user::stamp_value(moqui_core::user::now_millis());
     for presenter in presenters.values() {
         let named = facade
             .find("moqui.agent.AgentPresenterDirector")?
@@ -547,7 +548,7 @@ pub(crate) fn directs(facade: &EntityFacade, session: &EntityValue, participant:
                 Value::string(text(presenter, "presenterSessionId")),
             )
             .eq("userId", Value::string(&user))
-            .condition(moqui_db::sql::Condition::is_null("thruDate"))
+            .condition(EntityFacade::grant_in_effect(now.clone()))
             .disable_authz()
             .count()?;
         if named > 0 {

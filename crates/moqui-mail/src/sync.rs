@@ -1456,10 +1456,7 @@ pub(super) fn account_users(account_id: &str) -> Result<Vec<String>, LibError> {
     for row in facade
         .find("moqui.basic.email.EmailAccountUser")?
         .eq("emailAccountId", Value::string(account_id))
-        .condition(Condition::or(vec![
-            Condition::is_null("thruDate"),
-            Condition::greater("thruDate", now.clone()),
-        ]))
+        .condition(EntityFacade::grant_in_effect(now))
         .list()?
         .values()
     {

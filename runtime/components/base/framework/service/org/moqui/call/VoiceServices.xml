@@ -451,6 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId" required="true"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="phoneNumberUserId"/>
             <parameter name="phoneNumber"/>
             <parameter name="repeated" type="Boolean"/>
             <parameter name="reasonCode"/>
@@ -461,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="revoke" noun="CallerId">
         <description>Stop a user presenting a number. The VoiceAdmin permission.</description>
         <in-parameters>
+            <parameter name="phoneNumberUserId"/>
             <parameter name="phoneNumber" required="true"/>
             <parameter name="userId" required="true"/>
         </in-parameters>

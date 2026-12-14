@@ -311,7 +311,7 @@ feature("a refused recipient is said once, and a From the user may only read say
         // a shared account the client user may read but not send from (a right lowered while a composer is open, COM-UI-021)
         store("moqui.basic.email.EmailAccount", {emailAccountId: ACCOUNT + "_SH", ownerUserId: USER, accountKindEnumId: "EakShared",
             emailAddress: "shared.spec@example.com", accountName: "Spec shared", statusId: "EasActive"})
-        const membership = {emailAccountId: ACCOUNT + "_SH", userId: CLIENT, fromDate: ec.user.nowTimestamp}
+        const membership = {emailAccountUserId: "SPEC_INBOX_SHARED", emailAccountId: ACCOUNT + "_SH", userId: CLIENT, fromDate: ec.user.nowTimestamp}
         store("moqui.basic.email.EmailAccountUser", Object.assign({}, membership, {permissionEnumId: "EapSend"}))
         ec.user.internalLoginUser("basic.comms.inbox.client")
         const fields = {fromValue: "account:" + ACCOUNT + "_SH", toJson: JSON.stringify([{value: "pat@example.org"}]), subject: "Shared draft", body: "<p>Retain this draft.</p>"}

@@ -529,6 +529,15 @@ fn the_presenters_directors_direct_while_it_is_live_and_never_an_agent() {
         "moqui.agent.AgentPresenterDirector",
         &[("presenterSessionId", "CA5-PS"), ("userId", "bob"), ("fromDate", "0")],
     );
+    row(
+        facade,
+        "moqui.agent.AgentPresenterDirector",
+        &[
+            ("presenterSessionId", "CA5-PS"),
+            ("userId", "carl"),
+            ("fromDate", "4102444800000"),
+        ],
+    );
     assert_eq!(
         asked(&heard(facade, "CA5", "bob", "Assist, next slide.")),
         Some(("bob", "next slide.")),
@@ -542,7 +551,7 @@ fn the_presenters_directors_direct_while_it_is_live_and_never_an_agent() {
     assert_eq!(
         heard(facade, "CA5", "carl", "Pip, next slide."),
         Heard::Ignored("notDirector"),
-        "switched on in the people list, but the presenter's directors decide"
+        "a future presenter grant does not direct the call yet"
     );
     set(
         facade,

@@ -860,7 +860,7 @@ along with this software (see the LICENSE.md file). If not, see
             transferred = false
             const me = ec.user.userId
             if (!me) { ec.message.addError('Sign in to change a mail account\'s owner'); return }
-            const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).disableAuthz().one()
+            const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).disableAuthz().one()
             if (row == null || row.ownerUserId !== fromUserId) { ec.message.addError(`Email account ${emailAccountId} is not owned by ${fromUserId}`); return }
             if (fromUserId !== me && !ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE')) {
                 ec.message.addError('EMAIL_ACCOUNT_OWNER_CHANGE is required to change another user\'s mail account'); return }
@@ -875,8 +875,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers').parameter('userIdList', [toUserId])
                     .disableAuthz().call()?.anyExternal !== false) {
                 ec.message.addError(`User ${toUserId} cannot own a mail account: an external user`); return }
-            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).condition('userId', toUserId)
-                    .conditionDate('fromDate', 'thruDate', null).disableAuthz().updateAll({thruDate: ec.user.nowTimestamp})
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, toUserId)
+            const members = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).condition('userId', toUserId)
+                    .conditionDate('fromDate', 'thruDate', null).disableAuthz().list()
+            if (members.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (members.length) {
+                members[0].set('thruDate', ec.user.nowTimestamp)
+                members[0].update()
+            }
             row.ownerUserId = toUserId
             row.update()
             transferred = true
@@ -890,11 +896,15 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="userId" required="true"/>
+            <parameter name="emailAccountUserId"/>
             <parameter name="permissionEnumId" default-value="EapRead"/>
         </in-parameters>
-        <out-parameters><parameter name="fromDate" type="Timestamp"/></out-parameters>
+        <out-parameters><parameter name="fromDate" type="Timestamp"/><parameter name="emailAccountUserId"/></out-parameters>
         <actions><script><![CDATA[
             if (!['EapRead', 'EapSend', 'EapManage'].includes(permissionEnumId)) { ec.message.addError(`Unknown permission ${permissionEnumId}`); return }
+            // Serialize with changes of account kind and ownership, then with direct edits of this user's periods.
+            ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).one()
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, userId)
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
@@ -906,15 +916,23 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(`User ${userId} not found`); return }
             const current = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
                     .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).list()
+            if (current.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (emailAccountUserId && current[0]?.emailAccountUserId !== emailAccountUserId) {
+                ec.message.addError('The mail account grant changed'); return }
             if (current.length) {
-                for (const row of current) { row.set('permissionEnumId', permissionEnumId); row.update() }
-                fromDate = current[0].fromDate
+                const member = current[0]
+                member.set('permissionEnumId', permissionEnumId)
+                member.update()
+                emailAccountUserId = member.emailAccountUserId
+                fromDate = member.fromDate
                 return
             }
             const row = ec.entity.makeValue('moqui.basic.email.EmailAccountUser')
+            row.setSequencedIdPrimary()
             row.setFields({emailAccountId: emailAccountId, userId: userId, fromDate: ec.user.nowTimestamp,
                 permissionEnumId: permissionEnumId}, false, null, null)
             row.create()
+            emailAccountUserId = row.emailAccountUserId
             fromDate = row.fromDate
             // the user's mail change cursor starts again, so a client reads the account it now has
             ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
@@ -926,19 +944,31 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="userId" required="true"/>
+            <parameter name="emailAccountUserId"/>
         </in-parameters>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
             removedCount = 0
+            // Serialize with changes of account kind and ownership, then with direct edits of this user's periods.
+            ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).one()
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, userId)
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
             if (!(access.level >= 1)) { ec.message.addError(`Email account ${emailAccountId} not found`); return }
             if (access.level < 3 && userId !== ec.user.userId) { ec.message.addError(`You may not change who shares email account ${emailAccountId}`); return }
-            removedCount = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
-                    .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: ec.user.nowTimestamp})
+            const current = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
+                    .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).list()
+            if (current.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (!current.length) return
+            const member = current[0]
+            if (emailAccountUserId && member.emailAccountUserId !== emailAccountUserId) {
+                ec.message.addError('The mail account grant changed'); return }
+            member.set('thruDate', ec.user.nowTimestamp)
+            member.update()
+            removedCount = 1
             // the user's mail change cursor starts again, so a client drops the account's mail
-            if (removedCount) ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
+            ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
         ]]></script></actions>
     </service>
 

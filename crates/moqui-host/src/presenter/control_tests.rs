@@ -166,6 +166,7 @@ fn bed() -> Bed {
         &facade,
         "moqui.agent.AgentPresenterDirector",
         &[
+            ("agentPresenterDirectorId", s("P1-DIRECTOR")),
             ("presenterSessionId", s("P1")),
             ("userId", s(DIRECTOR)),
             ("fromDate", stamp(5)),
@@ -354,8 +355,8 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
         bed.facade
             .find("moqui.agent.AgentPresenterDirector")
             .unwrap()
-            .eq("presenterSessionId", s("P1"))
-            .update_all([("thruDate".to_string(), stamp(0))])
+            .eq("agentPresenterDirectorId", s("P1-DIRECTOR"))
+            .update_all([("thruDate".to_string(), stamp(1))])
             .unwrap();
     }
     assert_eq!(

@@ -122,13 +122,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="grant" noun="PresenterDirector" type="rust" location="moqui_host::presenter::direct::grant_presenter_director">
         <description>A host names a signed-in participant of the call who directs the presenter.</description>
         <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="userId" required="true"/></in-parameters>
-        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <out-parameters><parameter name="reasonCode"/><parameter name="agentPresenterDirectorId"/></out-parameters>
     </service>
 
     <service verb="revoke" noun="PresenterDirector" type="rust" location="moqui_host::presenter::direct::revoke_presenter_director">
-        <description>A host takes back a director.</description>
-        <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="userId" required="true"/></in-parameters>
-        <out-parameters><parameter name="reasonCode"/></out-parameters>
+        <description>A host takes back a director. Supply the grant id to leave a later regrant untouched.</description>
+        <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="userId" required="true"/>
+            <parameter name="agentPresenterDirectorId"/></in-parameters>
+        <out-parameters><parameter name="reasonCode"/><parameter name="agentPresenterDirectorId"/></out-parameters>
     </service>
 
     <service verb="drop" noun="PresenterRequest" type="rust" location="moqui_host::presenter::direct::drop_presenter_request">

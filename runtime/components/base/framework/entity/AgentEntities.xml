@@ -989,13 +989,18 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="AgentPresenterDirector" package="moqui.agent" use="transactional" cache="never">
         <description>A user a host named to direct a presenter session (plans/archive/Assist-Presenter.md §2.6); the call's hosts
             direct it without a row.</description>
-        <field name="presenterSessionId" type="id" is-pk="true"/>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
-        <field name="thruDate" type="date-time"/>
-        <field name="grantedByUserId" type="id"/>
+        <field name="agentPresenterDirectorId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.agent.AgentPresenterDirector')"/>
+        <field name="presenterSessionId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="userId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" default="ec.user.nowTimestamp" audit-identity="true" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"/>
+        <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.agent.AgentPresenterSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="PRESENTER_DIR_PERIOD">
+            <index-field name="presenterSessionId"/><index-field name="userId"/><index-field name="fromDate"/>
+        </index>
     </entity>
 
     <entity entity-name="AgentPresenterRequest" package="moqui.agent" use="transactional" cache="never">

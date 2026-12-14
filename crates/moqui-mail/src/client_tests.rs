@@ -287,6 +287,53 @@ fn shared_account(facade: &EntityFacade, smtp_host: &str) -> String {
     account
 }
 
+#[test]
+fn changing_mail_access_preserves_the_grant_and_a_regrant_has_a_new_id() {
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    install();
+    let account = shared_account(&facade, "smtp.example.com");
+    // Revoke and renew at the same effective instant. The old grant cannot address the renewal.
+    ctx.set_effective_time(Some(now()));
+    let pair = [("emailAccountId", text(&account)), ("userId", text("eve"))];
+    let first = out_text(&ok("add#EmailAccountUser", &pair), "emailAccountUserId");
+    assert!(!first.is_empty());
+    let mut change = pair.to_vec();
+    change.push(("emailAccountUserId", text(&first)));
+    change.push(("permissionEnumId", text("EapSend")));
+    assert_eq!(
+        out_text(&ok("add#EmailAccountUser", &change), "emailAccountUserId"),
+        first
+    );
+    change.pop();
+    assert_eq!(out_number(&ok("remove#EmailAccountUser", &change), "removedCount"), 1);
+    let renewal = out_text(&ok("add#EmailAccountUser", &pair), "emailAccountUserId");
+    assert!(!renewal.is_empty() && renewal != first);
+    refused("remove#EmailAccountUser", &change, "grant changed");
+    refused("add#EmailAccountUser", &change, "grant changed");
+    let _authz = ctx.disable_authz();
+    let entity = "moqui.basic.email.EmailAccountUser";
+    let old = find_one(&facade, entity, "emailAccountUserId", &first).unwrap();
+    assert_eq!(old.get("permissionEnumId"), Some(&text("EapSend")));
+    assert_eq!(old.get("fromDate"), old.get("thruDate"));
+    let current = find_one(&facade, entity, "emailAccountUserId", &renewal).unwrap();
+    assert_eq!(current.get("permissionEnumId"), Some(&text("EapRead")));
+    assert!(current.get("thruDate").is_none_or(Value::is_null));
+    // A future member must not receive mail change notices.
+    row(
+        &facade,
+        entity,
+        &[
+            ("emailAccountId", text(&account)),
+            ("userId", text("future")),
+            ("fromDate", stamp(now() + DAY)),
+        ],
+    );
+    let users = super::sync::account_users(&account).unwrap();
+    assert!(users.iter().any(|user| user == "eve"));
+    assert!(!users.iter().any(|user| user == "future"));
+}
+
 /// Who reaches an account, and with what permission; the Internal account is made once.
 #[test]
 fn account_access_by_owner_member_and_stranger() {

@@ -112,12 +112,18 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="PhoneNumberUser" package="moqui.call" use="configuration" cache="never">
         <description>A caller-ID grant: the user may present this number on the calls they place, from fromDate until
             thruDate. Without a grant a user's call goes out with no number of theirs and is refused.</description>
-        <field name="phoneNumber" type="id" is-pk="true"/>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
-        <field name="thruDate" type="date-time"/>
+        <field name="phoneNumberUserId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.call.PhoneNumberUser')"/>
+        <field name="phoneNumber" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="userId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" default="ec.user.nowTimestamp" audit-identity="true" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"/>
+        <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.call.PhoneNumber" short-alias="number"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="PHONENUMUSR_PERIOD">
+            <index-field name="phoneNumber"/><index-field name="userId"/><index-field name="fromDate"/>
+        </index>
         <index name="PHONENUMUSR_USER"><index-field name="userId"/></index>
     </entity>
 

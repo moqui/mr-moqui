@@ -208,10 +208,16 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         const direct = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "filter to west"})
         const dropped = as(HOST, P + "drop#PresenterRequest", {presenterRequestId: direct.presenterRequestId})
         const hostRequest = as(HOST, P + "request#Presenter", {presenterSessionId: id, requestText: "go back"})
-        const revoked = as(HOST, P + "revoke#PresenterDirector", {presenterSessionId: id, userId: MEMBER})
+        const pair = {presenterSessionId: id, userId: MEMBER}
+        const first = as(HOST, P + "grant#PresenterDirector", pair)
+        const revoke = {...pair, agentPresenterDirectorId: first.agentPresenterDirectorId}
+        const revoked = as(HOST, P + "revoke#PresenterDirector", revoke)
         const afterRevoke = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "one more"})
+        const renewal = as(HOST, P + "grant#PresenterDirector", pair)
+        const stale = as(HOST, P + "revoke#PresenterDirector", revoke)
+        const periods = sys(() => Array.from(ec.entity.find("moqui.agent.AgentPresenterDirector").condition(pair).list()))
         const status = requestId => sys(() => ec.entity.find("moqui.agent.AgentPresenterRequest").condition("presenterRequestId", requestId).one().statusId)
-        return {joined, notDirector, asked, memberDecides, decided, again, direct, dropped, hostRequest, revoked, afterRevoke,
+        return {joined, notDirector, asked, memberDecides, decided, again, direct, dropped, hostRequest, revoked, afterRevoke, first, renewal, stale, periods,
             askStatus: status(asked.presenterRequestId), droppedStatus: status(direct.presenterRequestId),
             hostStatus: status(hostRequest.presenterRequestId)}
     },
@@ -228,6 +234,12 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         r.hostStatus == "AgpqQueued"
         r.revoked.errors == ""
         r.afterRevoke.reasonCode == "notFound"
+        r.first.agentPresenterDirectorId && r.renewal.agentPresenterDirectorId
+        r.first.agentPresenterDirectorId != r.renewal.agentPresenterDirectorId
+        r.stale.reasonCode == "staleGrant"
+        r.periods.length == 2 && r.periods.every(row => row.grantedByUserId == HOST)
+        r.periods.some(row => row.agentPresenterDirectorId == r.first.agentPresenterDirectorId && row.thruDate != null)
+        r.periods.some(row => row.agentPresenterDirectorId == r.renewal.agentPresenterDirectorId && row.thruDate == null)
     }
 })
 

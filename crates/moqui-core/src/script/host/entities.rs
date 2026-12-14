@@ -558,13 +558,12 @@ fn make_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(value_of(value)))
 }
 
-/// `ec.entity.lockGrantPeriods(entityName, userGroupId, subjectId)`: lock the grant periods of a group and a user (of
-/// `UserGroupMember`) or a permission (of `UserGroupPermission`) for the transaction, as their writes do first, before
-/// reading one for update ([`EntityFacade::lock_grant_periods`]).
+/// `ec.entity.lockGrantPeriods(entityName, ownerId, subjectId)`: lock the pair before a service
+/// reads its current grant for update ([`EntityFacade::lock_grant_periods`]).
 fn lock_grant_periods(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let (entity, group, subject) = (call.text_or_empty(0), call.text_or_empty(1), call.text_or_empty(2));
+    let (entity, owner, subject) = (call.text_or_empty(0), call.text_or_empty(1), call.text_or_empty(2));
     entity_facade()?
-        .lock_grant_periods(&entity, &group, &subject)
+        .lock_grant_periods(&entity, &owner, &subject)
         .map_err(lib)?;
     Ok(Ret::Undefined)
 }

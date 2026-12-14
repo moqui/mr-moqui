@@ -113,7 +113,7 @@ fn is_director(facade: &EntityFacade, session_id: &str, user_id: &str) -> Result
         .find(DIRECTOR)?
         .eq("presenterSessionId", Value::string(session_id))
         .eq("userId", Value::string(user_id))
-        .condition(moqui_core::entity::Condition::is_null("thruDate"))
+        .condition(EntityFacade::grant_in_effect(now()))
         .use_cache(false)
         .count()?
         > 0)
@@ -150,7 +150,7 @@ pub(crate) fn directors(facade: &EntityFacade, session_id: &str) -> Vec<String> 
         .find(DIRECTOR)
         .and_then(|find| {
             find.eq("presenterSessionId", Value::string(session_id))
-                .condition(moqui_core::entity::Condition::is_null("thruDate"))
+                .condition(EntityFacade::grant_in_effect(now()))
                 .use_cache(false)
                 .list()
         })
@@ -199,56 +199,75 @@ fn notify(facade: &EntityFacade, session_id: &str) {
     }
 }
 
-/// `grant#PresenterDirector`: a host names a user who directs the presenter.
-fn grant_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(session) = session_of(facade, parameters)? else {
+/// Serialize director changes on the presentation, even before it has its first director.
+fn change_director(parameters: &Parameters, facade: &EntityFacade, granting: bool) -> Out {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let session_id = param(parameters, "presenterSessionId");
+    let Some(session) = facade
+        .find(SESSION)?
+        .eq("presenterSessionId", Value::string(&session_id))
+        .for_update(true)
+        .use_cache(false)
+        .one()?
+    else {
         return refuse("notFound", "Presenter not found");
     };
     if !is_host(facade, &session, &me())? {
-        return refuse("notAllowed", "Only a host names directors");
+        return refuse("notAllowed", "Only a host changes directors");
     }
     let user = param(parameters, "userId");
-    let session_id = text(&session, "presenterSessionId");
-    if !in_call(facade, &session, &user)? {
+    if granting && !in_call(facade, &session, &user)? {
         return refuse("notFound", "That person is not in the call");
     }
-    if !is_director(facade, &session_id, &user)? {
-        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    facade.lock_grant_periods(DIRECTOR, &session_id, &user)?;
+    let instant = now();
+    let mut current = facade
+        .find(DIRECTOR)?
+        .eq("presenterSessionId", Value::string(&session_id))
+        .eq("userId", Value::string(&user))
+        .condition(EntityFacade::grant_in_effect(instant.clone()))
+        .use_cache(false)
+        .list()?
+        .into_values();
+    if current.len() > 1 {
+        return refuse("ambiguousGrant", "More than one current director grant");
+    }
+    let key = "agentPresenterDirectorId";
+    let id = if let Some(mut row) = current.pop() {
+        let id = text(&row, key);
+        if !granting {
+            let expected = param(parameters, key);
+            if !expected.is_empty() && expected != id {
+                return refuse("staleGrant", "The director grant changed");
+            }
+            row.set("thruDate", instant);
+            row.update(facade)?;
+        }
+        id
+    } else if granting {
         let mut row = facade.make_value(DIRECTOR)?;
+        row.set_sequenced_id_primary(facade)?;
         row.set("presenterSessionId", Value::string(&session_id));
         row.set("userId", Value::string(&user));
-        row.set("fromDate", now());
+        row.set("fromDate", instant);
         row.set("grantedByUserId", Value::string(me()));
         row.create(facade)?;
-    }
+        text(&row, key)
+    } else {
+        return Ok(BTreeMap::new());
+    };
     notify(facade, &session_id);
-    Ok(BTreeMap::new())
+    Ok(BTreeMap::from([(key.to_string(), Value::string(id))]))
+}
+
+/// `grant#PresenterDirector`: a host names a user who directs the presenter.
+fn grant_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    change_director(parameters, facade, true)
 }
 
 /// `revoke#PresenterDirector`.
 fn revoke_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(session) = session_of(facade, parameters)? else {
-        return refuse("notFound", "Presenter not found");
-    };
-    if !is_host(facade, &session, &me())? {
-        return refuse("notAllowed", "Only a host removes directors");
-    }
-    let session_id = text(&session, "presenterSessionId");
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let rows = facade
-        .find(DIRECTOR)?
-        .eq("presenterSessionId", Value::string(&session_id))
-        .eq("userId", Value::string(param(parameters, "userId")))
-        .condition(moqui_core::entity::Condition::is_null("thruDate"))
-        .use_cache(false)
-        .list()?;
-    for row in rows.values() {
-        let mut row = row.clone();
-        row.set("thruDate", now());
-        row.update(facade)?;
-    }
-    notify(facade, &session_id);
-    Ok(BTreeMap::new())
+    change_director(parameters, facade, false)
 }
 
 /// `ask#Presenter`: a signed-in participant who does not direct asks; a host decides.

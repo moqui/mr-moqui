@@ -1096,15 +1096,20 @@ along with this software (see the LICENSE.md file). If not, see
             EapRead reads the mail and marks it read, EapSend also sends from the account and files its mail (drafts,
             flags, folders, labels, snooze, archive, trash), EapManage also changes the account, its members, identities,
             folders, labels and out-of-office.</description>
-        <field name="emailAccountId" type="id" is-pk="true"/>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
-        <field name="thruDate" type="date-time"/>
-        <field name="permissionEnumId" type="id"/>
+        <field name="emailAccountUserId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.basic.email.EmailAccountUser')"/>
+        <field name="emailAccountId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="userId" type="id" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" default="ec.user.nowTimestamp" audit-identity="true" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"/>
+        <field name="permissionEnumId" type="id" enable-audit-log="true"/>
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="EmailAccountPermission" related="moqui.basic.Enumeration" short-alias="permission">
             <key-map field-name="permissionEnumId"/></relationship>
+        <index name="EMAIL_ACCT_USER_PERIOD">
+            <index-field name="emailAccountId"/><index-field name="userId"/><index-field name="fromDate"/>
+        </index>
         <index name="EMAIL_ACCT_USER"><index-field name="userId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Email Account Permission" enumTypeId="EmailAccountPermission"/>

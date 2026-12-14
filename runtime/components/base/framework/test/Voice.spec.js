@@ -241,17 +241,31 @@ feature("a call goes out from a granted number; the same call from a number not 
         const notEnabled = placeA()
         admin("store#VoiceUserSetting", {userId: A, outboundEnabled: "Y"})
         const notGranted = placeA()
-        admin("grant#CallerId", {phoneNumber: MINE, userId: A})
+        const pair = {phoneNumber: MINE, userId: A}
+        const first = admin("grant#CallerId", pair)
+        const retry = admin("grant#CallerId", pair)
+        const revoke = {...pair, phoneNumberUserId: first.phoneNumberUserId}
+        const revoked = admin("revoke#CallerId", revoke)
+        const renewal = admin("grant#CallerId", pair)
+        const stale = admin("revoke#CallerId", revoke)
+        const periods = sys(() => Array.from(ec.entity.find("moqui.call.PhoneNumberUser").condition(pair).list()))
         const placed = placeA({idempotencyKey: "voice-spec-1"})
         const again = placeA({idempotencyKey: "voice-spec-1"})
         endAll()
         const other = placeA({fromNumber: OTHER})
         const mine = as(A, "find#MyCallerIds")
-        return {notEnabled, notGranted, placed, again, other, mine, row: session(placed.callSessionId), legs: legs(placed.callSessionId)}
+        return {notEnabled, notGranted, first, retry, revoked, renewal, stale, periods, placed, again, other, mine, row: session(placed.callSessionId), legs: legs(placed.callSessionId)}
     },
-    then({notEnabled, notGranted, placed, again, other, mine, row, legs}) {
+    then({notEnabled, notGranted, first, retry, revoked, renewal, stale, periods, placed, again, other, mine, row, legs}) {
         notEnabled.reasonCode == "notAllowed"
         notGranted.reasonCode == "callerIdNotAllowed"
+        first.phoneNumberUserId && retry.phoneNumberUserId == first.phoneNumberUserId && retry.repeated
+        revoked.revokedCount == 1
+        renewal.phoneNumberUserId && renewal.phoneNumberUserId != first.phoneNumberUserId
+        stale.reasonCode == "staleGrant"
+        periods.length == 2 && periods.every(row => row.grantedByUserId == ADMIN)
+        periods.some(row => row.phoneNumberUserId == first.phoneNumberUserId && row.thruDate != null)
+        periods.some(row => row.phoneNumberUserId == renewal.phoneNumberUserId && row.thruDate == null)
         placed.errors == ""
         placed.fromNumber == MINE
         placed.voiceTrunkId == trunkId
