@@ -141,7 +141,8 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="status-flow-field" type="name-field">
                 <xs:annotation><xs:documentation>Check entity-auto status changes against this field on the stored row.
-                    Empty values select Default. Without this attribute any flow can match.</xs:documentation></xs:annotation>
+                    Empty values select Default. Without this attribute any flow can match. The field must be
+                    create-only: the flow is set when the row is made.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="optimistic-lock" type="boolean" default="false"/>
             <xs:attribute name="no-update-stamp" type="boolean" default="false">
@@ -206,7 +207,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sequence-primary-prefix" type="xs:string"/>
             <xs:attribute name="status-flow-field" type="name-field">
                 <xs:annotation><xs:documentation>Check entity-auto status changes against this field on the stored row.
-                    Empty values select Default. Without this attribute any flow can match.</xs:documentation></xs:annotation>
+                    Empty values select Default. Without this attribute any flow can match. The field must be
+                    create-only: the flow is set when the row is made.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="optimistic-lock" default="false" type="boolean"/>
             <xs:attribute name="no-update-stamp" default="false" type="boolean"/>

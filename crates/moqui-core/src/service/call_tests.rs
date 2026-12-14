@@ -2377,7 +2377,7 @@ fn entity_auto_uses_the_stored_status_flow_including_default() {
         r#"<entities>
         <entity entity-name="FlowItem" package="t" status-flow-field="routeId">
             <field name="itemId" type="id" is-pk="true"/>
-            <field name="routeId" type="id"/>
+            <field name="routeId" type="id" create-only="true"/>
             <field name="statusId" type="id"/>
         </entity>
     </entities>"#,
@@ -2412,18 +2412,28 @@ fn entity_auto_uses_the_stored_status_flow_including_default() {
             row.set("routeId", Value::string(flow));
         }
         row.create(&facade).unwrap();
-        let update = |status, route| {
-            let params = BTreeMap::from([
-                ("itemId".into(), Value::string(id)),
-                ("statusId".into(), Value::string(status)),
-                ("routeId".into(), Value::string(route)),
-            ]);
+        let update = |status: Option<&str>, route: Option<&str>| {
+            let mut params = BTreeMap::from([("itemId".into(), Value::string(id))]);
+            if let Some(status) = status {
+                params.insert("statusId".into(), Value::string(status));
+            }
+            if let Some(route) = route {
+                params.insert("routeId".into(), Value::string(route));
+            }
             super::sync_checked("update#t.FlowItem", &params, &super::CallOptions::default())
         };
-        let err = update(denied, if flow.is_some() { "Default" } else { "Special" }).unwrap_err();
+        let other = if flow.is_some() { "Default" } else { "Special" };
+        let err = update(Some(denied), Some(other)).unwrap_err();
         assert!(err.to_string().contains("Status change not allowed"), "{err}");
         ctx.message().clear_errors();
-        let result = update(allowed, flow.unwrap_or("Default")).unwrap();
+        // Nor in two requests: the flow alone cannot be changed, so the next status change is still checked in this one.
+        let err = update(None, Some(other)).unwrap_err();
+        assert!(err.to_string().contains("create-only"), "{err}");
+        ctx.message().clear_errors();
+        let err = update(Some(denied), None).unwrap_err();
+        assert!(err.to_string().contains("Status change not allowed"), "{err}");
+        ctx.message().clear_errors();
+        let result = update(Some(allowed), flow).unwrap();
         assert_eq!(result["oldStatusId"], Value::string("Open"));
     }
 }

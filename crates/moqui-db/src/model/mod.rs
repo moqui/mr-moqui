@@ -1011,16 +1011,23 @@ fn parse_entity(
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None)
     };
+    // The flow is set when the row is made and never changed (plans/Data-Model-Review.md M9): an update that only
+    // changed the flow would pass no status check, and the next status change would be checked in the new flow.
     let status_flow_field = optional_attr(node, "status-flow-field");
     if let Some(name) = &status_flow_field {
         if is_view
             || name == "statusId"
             || !fields.iter().any(|f| f.name == "statusId")
-            || !fields.iter().any(|f| f.name == *name && f.java_type == "String")
+            || !fields
+                .iter()
+                .any(|f| f.name == *name && f.java_type == "String" && f.create_only)
         {
             return Err(located(
                 node,
-                format!("entity {full_name} needs statusId and a separate text field for status-flow-field {name}"),
+                format!(
+                    "entity {full_name} needs statusId and a separate create-only text field for status-flow-field \
+                     {name}"
+                ),
             ));
         }
     }

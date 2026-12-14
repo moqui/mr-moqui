@@ -1383,8 +1383,11 @@ pub fn gate_write(
     }
     // A guarded update must see the affected row count now. Flush older writes in this frame
     // before its conditional SQL and keep holding unrelated subsequent writes.
-    if !sim && op == Op::Update && facade.with_entity(entity_name, |entity, _, _| Ok(entity.optimistic_lock))? {
-        flush_before_sql(facade, &tx)?;
+    let guarded = facade.with_entity(entity_name, |entity, _, _| {
+        Ok(entity.optimistic_lock.then(|| entity.full_name.clone()))
+    })?;
+    if let Some(full_name) = guarded.filter(|_| !sim && op == Op::Update) {
+        tx::flush_before_guarded_update(facade, &tx, &full_name)?;
         return Ok(WriteGate::Proceed);
     }
     let prepared = prepare_handled(facade, entity_name, operation, values, stored)?;

@@ -1784,7 +1784,9 @@ pub fn account_write_refusal(
 /// How an entity-auto write was called, for it and the records nested in it.
 #[derive(Clone, Copy, Default)]
 struct AutoCall {
-    /// Only the data loader hook can supply historical creation fields. Never accept them through a service.
+    /// The data loader's and the ETL loader's write ([`store_entity`]): it can supply historical creation fields, and a
+    /// record of an optimistic-lock entity that names no version is written over the current row. Never through a
+    /// service.
     trusted_load: bool,
     /// A non-generic call made inside the body of a service.
     command: bool,
@@ -2003,16 +2005,19 @@ fn run_entity(
     }
     // A service may issue a command on the current row (post a payment, advance an invoice).
     // It takes a write lock before deciding the transition and carries that version to the SQL predicate.
-    // Never infer a version for a direct edit or a nested input record, or replace a supplied version.
-    if call.command
-        && depth == 0
+    // Never infer a version for a direct edit or a nested input record, or replace a supplied version. A data load or
+    // an ETL run writes what its source says over the row, as its upsert does: a record that names no version takes the
+    // current one, so loading the same data twice stores it twice.
+    if (call.command || call.trusted_load)
+        && (depth == 0 || call.trusted_load)
         && matches!(verb, "update" | "store")
         && !parameters.contains_key("lastUpdatedStamp")
         && !pk_missing(&record, pk_names)
         && facade.with_entity(noun, |entity, _, _| Ok(entity.optimistic_lock))?
-        && facade.transactions_for(noun)?.in_transaction()
+        && (call.trusted_load || facade.transactions_for(noun)?.in_transaction())
     {
-        let mut current = facade.find(noun)?.use_cache(false).for_update(true);
+        let in_transaction = facade.transactions_for(noun)?.in_transaction();
+        let mut current = facade.find(noun)?.use_cache(false).for_update(in_transaction);
         for name in pk_names {
             current = current.eq(name, record.get(name).cloned().unwrap_or(Value::Null));
         }
@@ -2120,10 +2125,12 @@ pub(crate) fn store_entity(
     entity_name: &str,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let request = from_request();
+    // Only the data loader and the ETL loader call this. Their other paths (an upsert, a create-or-update with dummy
+    // foreign keys) write the creation fields the source gives, whoever runs the load, so this path does too: which
+    // path a record takes must not decide whether its history is kept (plans/Data-Model-Review.md D6).
     let call = AutoCall {
-        trusted_load: !request,
-        from_request: request,
+        trusted_load: true,
+        from_request: from_request(),
         ..AutoCall::default()
     };
     run_entity(facade, "store", entity_name, parameters, 0, call)

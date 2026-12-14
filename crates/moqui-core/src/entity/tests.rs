@@ -1174,6 +1174,120 @@ fn an_update_eca_rule_sees_the_stored_value_of_a_field_the_value_did_not_change(
     );
 }
 
+/// A script's value carries the stamp its write wrote, so with optimistic locking it can be created and then updated
+/// twice, as in Java.
+#[test]
+fn a_script_value_carries_the_stamp_it_wrote_to_its_next_update() {
+    crate::script::clear_context_stack();
+    let fixture = ParityFixture::new();
+    let facade = fixture.open(None);
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    crate::script::run_script(
+        r#"const row = ec.entity.makeValue("moqui.test.ParityLocked");
+           row.lockedId = "JS1";
+           row.create();
+           row.note = "first";
+           row.update();
+           row.note = "second";
+           row.update();
+           if (!row.lastUpdatedStamp) throw new Error("the value holds no stamp");"#,
+    )
+    .unwrap();
+    let stored = facade
+        .find("moqui.test.ParityLocked")
+        .unwrap()
+        .eq("lockedId", Value::string("JS1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.get("note"), Some(&Value::string("second")));
+}
+
+/// Optimistic locking checks the version in the UPDATE's condition too: a change made after the update read the stored
+/// row (here by a run-before rule, between that read and the statement) leaves the update matching no row, and it is
+/// refused, not written over the change.
+#[test]
+fn optimistic_lock_refuses_a_row_changed_after_the_update_read_it() {
+    crate::script::clear_context_stack();
+    let fixture = ParityFixture::new();
+    let facade = crate::testing::open_with(
+        &fixture.0,
+        crate::testing::Options {
+            entity_eca: true,
+            ..Default::default()
+        },
+    );
+    super::load_feed::add_eca_rules(
+        &facade,
+        r#"<eecas>
+            <eeca id="TestChangesLockedRow" entity="moqui.test.ParityLocked" on-update="true" run-before="true">
+                <actions><script>
+                    if (entityValue.note === "outer") {
+                        const other = ec.entity.find("moqui.test.ParityLocked").condition("lockedId", entityValue.lockedId)
+                            .useCache(false).one();
+                        other.note = "inner";
+                        other.update();
+                    }
+                </script></actions>
+            </eeca>
+        </eecas>"#,
+    )
+    .unwrap();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let entity = "moqui.test.ParityLocked";
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("lockedId", Value::string("RACE"));
+    row.create(&facade).unwrap();
+    row.set("note", Value::string("outer"));
+    let err = row.update(&facade).unwrap_err();
+    assert!(err.to_string().contains("updated by someone else"), "{err}");
+    let stored = facade
+        .find(entity)
+        .unwrap()
+        .eq("lockedId", Value::string("RACE"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.get("note"), Some(&Value::string("inner")));
+}
+
+/// A data load writes an optimistic-lock entity's record that names no version over the current row, as its upsert
+/// path does for other entities, so the same data loads a second time.
+#[test]
+fn the_same_data_loads_twice_into_an_optimistic_lock_entity() {
+    crate::script::clear_context_stack();
+    let fixture = ParityFixture::new();
+    let facade = fixture.open(None);
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for note in ["once", "twice"] {
+        let xml = format!(
+            r#"<entity-facade-xml><moqui.test.ParityLocked lockedId="LOAD1" note="{note}"/></entity-facade-xml>"#
+        );
+        super::load_feed::load_entity_xml_text(&facade, "xmlText", &xml, &super::load_feed::LoadOptions::default())
+            .unwrap();
+    }
+    let stored = facade
+        .find("moqui.test.ParityLocked")
+        .unwrap()
+        .eq("lockedId", Value::string("LOAD1"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.get("note"), Some(&Value::string("twice")));
+}
+
 #[test]
 fn a_sequence_primary_prefix_is_expanded_with_the_value_fields() {
     let context = crate::context::ExecutionContextFactory::test_context();

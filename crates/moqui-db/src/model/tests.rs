@@ -505,11 +505,23 @@ fn status_flow_field_requires_a_separate_text_column_and_status() {
         <entity entity-name="Wrong" package="t" no-update-stamp="true" status-flow-field="statusId">
             <field name="statusId" type="id" is-pk="true"/>
         </entity>
+        <entity entity-name="Changeable" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="statusId" type="id"/>
+            <field name="flow" type="id"/>
+        </entity>
+        <entity entity-name="Fixed" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="statusId" type="id"/>
+            <field name="flow" type="id" create-only="true"/>
+        </entity>
     </entities>"#,
     )
     .unwrap();
     let model = EntityModel::load(&id_conf(), &[doc]).unwrap();
-    for name in ["t.Missing", "t.NoStatus", "t.Wrong"] {
+    // A flow field that an update can change is refused too: the next status change would be checked in its new flow.
+    for name in ["t.Missing", "t.NoStatus", "t.Wrong", "t.Changeable"] {
         assert!(model.entity(name).is_err(), "{name}");
     }
+    assert!(model.entity("t.Fixed").is_ok());
 }
