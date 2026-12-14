@@ -16,7 +16,27 @@ use super::*;
 
 #[test]
 fn facility_periods_check_the_full_role_or_purpose_across_pages() {
-    let (set, mut mapper) = periods::facilities("facilities");
+    verify_periods(
+        periods::facilities("facilities"),
+        &["facilityGroupMemberId", "facilityContactMechId", "facilityPartyId"],
+    );
+}
+
+#[test]
+fn catalog_periods_preserve_returning_members_and_both_ends_of_each_link() {
+    verify_periods(
+        periods::catalog("catalog"),
+        &[
+            "productCategoryMemberId",
+            "productCategoryRollupId",
+            "productCategoryFeatGrpApplId",
+            "productFeatureGroupApplId",
+        ],
+    );
+}
+
+fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
+    assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let mut tables = Vec::new();
     for m in &set.mappings {
@@ -58,12 +78,8 @@ fn facility_periods_check_the_full_role_or_purpose_across_pages() {
     drop(j);
     let mut j = file.open(&set, "resumed", false);
     run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
-    assert_eq!(sink.rows.len(), 12);
-    for (m, id) in set
-        .mappings
-        .iter()
-        .zip(["facilityGroupMemberId", "facilityContactMechId", "facilityPartyId"])
-    {
+    assert_eq!(sink.rows.len(), ids.len() * 4);
+    for (m, &id) in set.mappings.iter().zip(ids) {
         assert_eq!(j.counts(&m.name).unwrap()["failed"], 4);
         let mut k = vec![Value::string("account"); m.table.key.len() - 2];
         k.extend([Value::string("B"), at(3)]);
@@ -140,4 +156,39 @@ fn party_contacts_preserve_distinct_purposes_and_withdrawals_without_importing_a
     let raw = std::fs::read(&file.0).unwrap();
     let marker = b"private-contact-token";
     assert!(!raw.windows(marker.len()).any(|bytes| bytes == marker));
+}
+
+#[test]
+fn rollups_hold_every_edge_of_a_simultaneous_cycle_but_keep_disjoint_ancestry() {
+    let (mut set, mut mapper) = periods::catalog("ancestry");
+    set.mappings.retain(|m| m.name == "product_category_rollup");
+    let table = &set.mappings[0].table;
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let rows = [
+        ("A", "B", 1, 6),
+        ("B", "C", 4, 9),
+        ("C", "A", 5, 7),
+        ("C", "A", 7, 10),
+        ("C", "B", 9, 10),
+        ("D", "A", 1, 10),
+        ("D", "D", 10, 11),
+        ("E", "E", 1, 1),
+    ]
+    .map(|(child, parent, start, end)| {
+        let mut row: ValueMap = table.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+        row.insert("product_category_id".into(), Value::string(child));
+        row.insert("parent_product_category_id".into(), Value::string(parent));
+        row.insert("from_date".into(), at(start));
+        row.insert("thru_date".into(), at(end));
+        row
+    });
+    let mut source = MemorySource::new(vec![(table.clone(), rows.clone().into())]);
+    let file = File::new();
+    let mut j = file.open(&set, "ancestry", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    for (i, row) in rows.iter().enumerate() {
+        let resolved = j.resolve(&table.name, &table.key(row).unwrap()).unwrap();
+        assert_eq!(resolved.is_some(), matches!(i, 3 | 4 | 5 | 7));
+    }
 }

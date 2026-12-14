@@ -47,6 +47,36 @@ pub fn party_contacts(snapshot: &str) -> (Set, impl Mapper) {
     }])
 }
 
+pub fn catalog(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.product.category.ProductCategoryMember",
+            table: "product_category_member",
+            scope: "product_category_id product_id",
+            fields: "comments sequence_num quantity",
+        },
+        Link {
+            entity: "mantle.product.category.ProductCategoryRollup",
+            table: "product_category_rollup",
+            scope: "product_category_id parent_product_category_id",
+            fields: "sequence_num",
+        },
+        Link {
+            entity: "mantle.product.feature.ProductCategoryFeatGrpAppl",
+            table: "product_category_feat_grp_appl",
+            scope: "product_category_id product_feature_group_id",
+            fields: "appl_type_enum_id",
+        },
+        Link {
+            entity: "mantle.product.feature.ProductFeatureGroupAppl",
+            table: "product_feature_group_appl",
+            scope: "product_feature_group_id product_feature_id",
+            fields: "sequence_num",
+        },
+    ];
+    prepare(snapshot, "java-catalog-links-1", &links)
+}
+
 pub fn facilities(snapshot: &str) -> (Set, impl Mapper) {
     let links = [
         Link {
@@ -128,13 +158,13 @@ impl Mapper for Periods {
             DROP TABLE IF EXISTS temp.link_periods;
             CREATE TEMP TABLE link_periods (
                 mapping TEXT, source_key TEXT, scope TEXT, start INTEGER, finish INTEGER,
-                conflict INTEGER DEFAULT 0, PRIMARY KEY (mapping,source_key)
+                child TEXT, parent TEXT, conflict INTEGER DEFAULT 0, PRIMARY KEY (mapping,source_key)
             );",
         )
         .map_err(db)?;
         for m in mappings {
             let mut insert = tx
-                .prepare("INSERT INTO link_periods(mapping, source_key, scope, start, finish) VALUES (?,?,?,?,?)")
+                .prepare("INSERT INTO link_periods(mapping, source_key, scope, start, finish, child, parent) VALUES (?,?,?,?,?,?,?)")
                 .map_err(db)?;
             let mut cursor = None;
             loop {
@@ -154,8 +184,21 @@ impl Mapper for Periods {
                     if !scope.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) {
                         continue;
                     }
+                    let (child, parent) = if m.name == "product_category_rollup" {
+                        (scope[0].as_str(), scope[1].as_str())
+                    } else {
+                        (None, None)
+                    };
                     insert
-                        .execute(params![m.name, encode(&key)?, encode(scope)?, start, end])
+                        .execute(params![
+                            m.name,
+                            encode(&key)?,
+                            encode(scope)?,
+                            start,
+                            end,
+                            child,
+                            parent
+                        ])
                         .map_err(db)?;
                 }
             }
@@ -176,6 +219,28 @@ impl Mapper for Periods {
         ",
         )
         .map_err(db)?;
+        // Historical imports bypass entity ECAs. Walk each source edge with the intersection of
+        // dates along its path. UNION deduplicates states (including pre-existing cycles) and
+        // all bounds come from the input. Hold every edge of a cycle, never just the last one read.
+        if mappings.iter().any(|m| m.name == "product_category_rollup") {
+            tx.execute_batch(
+                "
+                CREATE INDEX link_children ON link_periods(child) WHERE child IS NOT NULL;
+                WITH RECURSIVE paths(origin, child, parent, low, high) AS (
+                    SELECT rowid, child, parent, start, finish FROM link_periods
+                    WHERE child IS NOT NULL AND start < finish
+                    UNION
+                    SELECT p.origin, p.child, edge.parent, max(p.low, edge.start), min(p.high, edge.finish)
+                    FROM paths p JOIN link_periods edge ON p.parent = edge.child
+                    WHERE p.child <> p.parent AND edge.start < edge.finish
+                      AND p.low < edge.finish AND edge.start < p.high
+                )
+                UPDATE link_periods SET conflict=2 WHERE rowid IN
+                    (SELECT origin FROM paths WHERE child=parent);
+                ",
+            )
+            .map_err(db)?;
+        }
         tx.commit().map_err(db)
     }
 
@@ -188,7 +253,7 @@ impl Mapper for Periods {
     ) -> Result<Outcome, Error> {
         use rusqlite::OptionalExtension;
         let key = encode(&mapping.table.key(source)?)?;
-        let conflict: Option<bool> = journal
+        let conflict: Option<i64> = journal
             .conn
             .prepare_cached("SELECT conflict FROM link_periods WHERE mapping=?1 AND source_key=?2")
             .map_err(db)?
@@ -197,8 +262,9 @@ impl Mapper for Periods {
             .map_err(db)?;
         match conflict {
             None => return Ok(Outcome::Failed("invalid-period")),
-            Some(true) => return Ok(Outcome::Failed("overlapping-periods")),
-            Some(false) => {}
+            Some(2) => return Ok(Outcome::Failed("category-cycle")),
+            Some(0) => {}
+            Some(_) => return Ok(Outcome::Failed("overlapping-periods")),
         }
         // A Java address flag has no organization, marketing purpose, actor or grant time.
         // Retain refusals. Never turn an unverified grant into a permission for all organizations.
