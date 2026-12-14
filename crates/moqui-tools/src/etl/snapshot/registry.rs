@@ -19,8 +19,8 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    classifications, content, events, grants, invoices, marketing, notes, orders, owners, party_points, payments,
-    people, periods, prices, proof, source::SnapshotSource, Mapper, Mapping, Set,
+    classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
+    payments, people, periods, prices, proof, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -146,7 +146,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 26] = [
+pub static SETS: [SetDef; 27] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -302,16 +302,25 @@ pub static SETS: [SetDef; 26] = [
         "payments, applications, account movements and settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
     ),
+    set(
+        "java-files",
+        "java-files-1",
+        "the files kept in the database (dbresource), with their versions",
+        |i| Ok(files::prepare(i.target).into()),
+    ),
     SetDef {
-        options: &[SetOption::ContentIndex],
+        options: &[SetOption::OwnerAsOf, SetOption::ContentIndex],
         ..set(
             "java-content",
-            "java-content-1",
+            "java-content-2",
             "the files attached to records, and their evidence",
             |i| {
-                let (mappings, input, mapper) = content::prepare(i.snapshot, i.target, i.content_index)?;
+                let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
+                let (mappings, index, mapper) =
+                    content::prepare(i.snapshot, i.target, i.target, as_of, i.content_index)?;
+                let input = index.into_iter().chain([as_of.to_string()]);
                 Ok(Prepared {
-                    input,
+                    input: Some(input.collect::<Vec<_>>().join("-")),
                     ..(mappings, mapper).into()
                 })
             },

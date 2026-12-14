@@ -80,7 +80,8 @@ if payments or orders:
                              "acctg_trans_entry", "payment_method_trans"]
 content = sys.argv[2:] == ["--content"]
 if content:
-    sets = {"java-content": ["record_content", "protected_content_use", "party_content"]}
+    stored = ["db_resource", "db_resource_file", "db_resource_file_history"]
+    sets = {"java-files": stored, "java-content": ["record_content", "protected_content_use", "party_content"]}
 prices = sys.argv[2:] == ["--prices"]
 if prices:
     sets = {"java-prices": ["product_price_modify", "product_price_modify_parameter", "product_price"]}
@@ -128,8 +129,7 @@ def artifact(name):
     if prices:
         package = "mantle.product"
     if content:
-        package = {"record_content": "mantle.record", "protected_content_use": "moqui.resource",
-                   "party_content": "mantle.party"}[name]
+        package = {"record_content": "mantle.record", "party_content": "mantle.party"}.get(name, "moqui.resource")
     if invoices:
         package = "mantle.account.invoice"
     if orders:
@@ -163,12 +163,6 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes else ""
 if notes:
     reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
-if content:
-    read = ["mantle.party.Party", "mantle.party.PartyRole", "mantle.facility.Facility", "mantle.account.invoice.Invoice",
-            "mantle.request.Request"]
-    reversal_auth = '<moqui.security.ArtifactGroup artifactGroupId="Parents" description="Check attachment parents"/>'
-    reversal_auth += "".join(f'<moqui.security.ArtifactGroupMember artifactGroupId="Parents" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N" artifactName="{entity}"/>' for entity in read)
-    reversal_auth += '<moqui.security.ArtifactAuthz artifactAuthzId="ParentsView" userGroupId="ImportMapping" artifactGroupId="Parents" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>'
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -372,7 +366,10 @@ if orders:
 if payments or orders:
     src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
 if content:
-    src = ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
+    src = stored + [
+           "party", "party_role", "facility", "product_store", "work_effort", "work_effort_party", "request_party", "asset",
+           "invoice", "payment", "payment_method", "agreement", "request", "communication_event", "asset_maintenance",
+           "invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
            "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"]
 if notes:
     src = [name for name in tables if name != "communication_event_record"] + [
@@ -401,6 +398,8 @@ if content:
     entries = [dict(table=t + "_content", id="SHARED", location="dbresource://proof/" + name,
                     observedAt="2026-01-02T00:00:00Z", sha256=digest, originalHash=original)
                for t, name, original in [("invoice", "sent.pdf", digest), ("facility", "map", None), ("party", "scan", "0" * 64)]]
+    entries.append(dict(table="party_content", id="PROOF_FACE", location="https://old.example/face.png",
+                        observedAt="2026-01-02T00:00:00Z", sha256=digest))
     index_file.write_text(json.dumps(dict(snapshot=snapshot, entries=entries)))
     index_file.chmod(0o600)
 if notes:
@@ -427,9 +426,9 @@ def load(name):
         journal = work / (kind + ".db")
         args = ["import-snapshot", "--set", kind, "--source", config, "--snapshot", snapshot,
                 "--journal", journal, "--operator", "operator", "--page-size", "1"]
-        if content:
+        if kind == "java-content":
             args.extend(["--content-index", index_file])
-        if owners:
+        if owners or kind == "java-content":
             args.extend(["--owner-as-of", "1706745600000"])  # 2024-02-01 UTC, milliseconds
         if name == "resumed":
             run(runtime, "interrupt-" + kind, *args, "--create", "--interrupt-after-page", "1",
@@ -441,7 +440,7 @@ def load(name):
         return check_people(runtime)
     values = execute(runtime, [
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
-        for table in tables
+        for table in tables if not (content and table in stored)
     ])
     if notes:
         events, parties, cases, tasks, orders_found, links, purposes = values
@@ -474,26 +473,45 @@ def load(name):
             FROM content_blob b JOIN content_blob_chunk c USING(storage_key) WHERE b.blob_id='{digest}'""")],
             database="moqui_content")
         assert data == [binary_copy.hex()]
+        # Each file by its path, as the server finds it, with the versions of the logo. A copied slot file is new on each
+        # target, so its ID and its time are the target's own.
+        files, logo = execute(runtime, [report("""WITH RECURSIVE tree(id,path) AS (
+                SELECT resource_id, filename::text FROM db_resource WHERE parent_resource_id IS NULL
+                UNION ALL SELECT n.resource_id, t.path || '/' || n.filename FROM db_resource n JOIN tree t ON n.parent_resource_id=t.id)
+            SELECT json_object_agg(path, encode(f.file_data,'hex')) FROM tree JOIN db_resource_file f ON resource_id=id
+            WHERE path LIKE 'proof/%' OR path LIKE '%PROOF_FACE%'"""), report("""SELECT json_agg(json_build_array(
+                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp) ORDER BY h.version_name)
+            FROM db_resource_file_history h JOIN db_resource n USING(resource_id) WHERE n.filename='logo'""")],
+            database="moqui_content")
+        face = "mantle/content/party/PROOF_ORG/content_PROOF_FACE/face.png"
+        assert files == {"proof/document": b"a story".hex(), "proof/logo": b"new logo".hex(), face: binary_copy.hex()}
+        assert logo == [["01", b"old logo".hex(), "2024-01-03T00:00:00"], ["02", None, "2024-01-03T00:00:00"]]
         attachments, uses, slots = values
-        assert len(attachments) == len(uses) == 5 and len(slots) == 1
-        assert slots[0]["party_content_id"] == "PROOF_LOGO"
+        assert len(attachments) == len(uses) == 5
+        # The source names no user, and the import is not the one who attached these.
+        assert all(row["user_id"] is None for row in attachments + slots)
+        assert [(s["party_content_id"], s["content_location"]) for s in slots] == [
+            ("PROOF_FACE", "dbresource://" + face), ("PROOF_LOGO", "dbresource://proof/logo")]
         assert len({a["record_content_id"] for a in attachments}) == 5
         for a in attachments:
             use, = [u for u in uses if u["content_use_id"] == a["content_use_id"]]
             assert (use["record_entity_name"], use["record_id"], use["blob_id"]) == (
                 a["record_entity_name"], a["record_id"], a["content_hash"])
-            expected = {"PROOF_ORG": "mismatch", "PROOF_WH": "unverified", "PROOF_BILL": "verified",
-                        "PROOF_CASE": "missing"}[a["record_id"]]
-            assert a["imported_evidence_status"] == expected
             shared = a["content_type_enum_id"] == "RqCntDocumentation"
+            # the documentation is a file of the source's own database
+            expected = "unverified" if shared else {"PROOF_ORG": "mismatch", "PROOF_WH": "unverified",
+                                                    "PROOF_BILL": "verified", "PROOF_CASE": "missing"}[a["record_id"]]
+            assert a["imported_evidence_status"] == expected
+            assert a["organization_party_id"] == (None if a["record_id"] == "PROOF_ORG" else "PROOF_ORG")
             assert a["audience_enum_id"] == ("RecExternal" if shared else "RecInternal")
             assert use["audience"] == ("external" if shared else "internal")
             assert use["verified"] == ("Y" if expected == "verified" else "N")
-            assert a["content_hash"] == (None if expected == "missing" else digest)
+            assert a["content_hash"] == (None if expected == "missing" else
+                                         hashlib.sha256(b"a story").hexdigest() if shared else digest)
             assert bool(a["observed_date"]) == (expected != "missing")
             if expected == "verified":
-                assert a["organization_party_id"] == "PROOF_ORG" and use["purpose"] == "invoice-pdf"
-        return values
+                assert use["purpose"] == "invoice-pdf"
+        return values + [files, logo]
     if orders:
         saved = dict(zip(tables, values, strict=True))
         for rows in values:
@@ -757,7 +775,7 @@ subprocess.run([pg / "pg_ctl", "-D", database, "-l", work / "pg.log", "-o",
 try:
     resumed = load("resumed")
     clean = load("clean")
-    assert resumed == clean, [t for t, a, b in zip(tables, resumed, clean) if a != b]
+    assert resumed == clean, [a for a, b in zip(resumed, clean) if a != b]
     for kind, names in sets.items():
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
@@ -767,9 +785,10 @@ try:
                 assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(9,), (9,)]
                 continue
             if content:
-                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (11,)
-                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(11,), (11,)]
-                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(3,), (3,)]
+                written, excluded = (8, []) if kind == "java-files" else (12, [(5,), (5,)])
+                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (written,)
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(written,), (written,)]
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == excluded
                 continue
             if orders:
                 check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))

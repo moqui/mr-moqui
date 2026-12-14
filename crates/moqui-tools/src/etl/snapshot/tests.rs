@@ -76,6 +76,31 @@ impl Installed for Held {
     }
 }
 
+/// A row of `table`, `column=value ...`, the other columns null. An instant is in microseconds.
+fn named(table: &Table, text: &str) -> ValueMap {
+    let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
+    for (name, text) in text.split_whitespace().map(|part| part.split_once('=').unwrap()) {
+        let value = match name {
+            "price" | "min_quantity" | "tax_percentage" | "sequence_num" => Value::Decimal(text.parse().unwrap()),
+            "file_data" => Value::Bytes(text.into()),
+            _ if name.ends_with("_date") || name.ends_with("_stamp") => {
+                Value::Timestamp(jiff::Timestamp::from_microsecond(text.parse().unwrap()).unwrap())
+            }
+            _ => Value::string(text),
+        };
+        assert!(row.insert(name.into(), value).is_some(), "{name}");
+    }
+    row
+}
+
+/// The journal's reason for a row with a key of text, or its state when there is none.
+fn reason(j: &Journal, mapping: &str, key: &[&str]) -> String {
+    let key = encode(&key.iter().map(|part| Value::string(*part)).collect::<Vec<_>>()).unwrap();
+    let sql = "SELECT coalesce(reason,state) FROM outcome WHERE target=? AND mapping=? AND source_key=?";
+    let row = |r: &rusqlite::Row<'_>| r.get(0);
+    j.conn.query_row(sql, params![j.target, mapping, key], row).unwrap()
+}
+
 const SCOPE: &str = "A,'B:C";
 fn key(number: i32) -> Vec<Value> {
     vec![Value::string(SCOPE), Value::I32(number)]
@@ -449,7 +474,7 @@ fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
         let (set, _) = prepared.unwrap();
         assert_eq!(set.snapshot, "frozen");
         assert!(set.revision.starts_with(def.revision), "{}", set.revision);
-        assert_eq!(set.revision.ends_with("-7"), def.name == "java-owners");
+        assert_eq!(set.revision.ends_with("-7"), matches!(def.name, "java-owners" | "java-content"));
         journal::plan(&set).unwrap();
     }
 }
@@ -468,6 +493,12 @@ mod party_points_tests;
 
 #[path = "overlap_tests.rs"]
 mod overlap_tests;
+
+#[path = "content_tests.rs"]
+mod content_tests;
+
+#[path = "files_tests.rs"]
+mod files_tests;
 
 #[path = "prices_tests.rs"]
 mod prices_tests;

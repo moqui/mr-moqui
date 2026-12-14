@@ -14,23 +14,6 @@
 
 use super::*;
 
-/// A row of `table`: `column=value ...`. A column of `numbers` is a decimal and one ending in `_date` an instant.
-fn row(table: &Table, named: &str) -> ValueMap {
-    let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
-    for (name, text) in named.split_whitespace().map(|part| part.split_once('=').unwrap()) {
-        let numbers = ["price", "min_quantity", "tax_percentage", "sequence_num"];
-        let value = if numbers.contains(&name) {
-            Value::Decimal(text.parse().unwrap())
-        } else if name.ends_with("_date") {
-            Value::Timestamp(jiff::Timestamp::from_microsecond(text.parse().unwrap()).unwrap())
-        } else {
-            Value::string(text)
-        };
-        assert!(row.insert(name.into(), value).is_some(), "{name}");
-    }
-    row
-}
-
 /// Organization OWN sells in store WEB and buys from SUP; OTHER is another organization.
 const FACTS: [(&str, &str, &str, &[&str]); 7] = [
     (
@@ -96,23 +79,23 @@ fn source(set: &Set, prices: &[(&str, &str)], rules: &[&str], parameters: &[&str
         .iter()
         .map(|(name, keys, columns, rows)| {
             let table = shared::table(name, keys, columns);
-            let rows = rows.iter().map(|named| row(&table, named)).collect();
+            let rows = rows.iter().map(|text| named(&table, text)).collect();
             (table, rows)
         })
         .collect();
     let [rule, parameter, price] = [0, 1, 2].map(|n| set.mappings[n].table.clone());
-    let named = |table: &Table, rows: &[&str]| rows.iter().map(|named| row(table, named)).collect::<Vec<_>>();
-    tables.push((rule.clone(), named(&rule, rules)));
-    tables.push((parameter.clone(), named(&parameter, parameters)));
+    let all = |table: &Table, rows: &[&str]| rows.iter().map(|text| named(table, text)).collect::<Vec<_>>();
+    tables.push((rule.clone(), all(&rule, rules)));
+    tables.push((parameter.clone(), all(&parameter, parameters)));
     let mut rows = Vec::new();
-    for (id, named) in prices {
-        let mut full = row(&price, &format!("product_price_id={id} {OWN}"));
-        for part in named.split_whitespace() {
+    for (id, text) in prices {
+        let mut full = named(&price, &format!("product_price_id={id} {OWN}"));
+        for part in text.split_whitespace() {
             match part.strip_suffix('-') {
                 Some(empty) => drop(full.insert(empty.into(), Value::Null)),
                 None => {
                     let (name, _) = part.split_once('=').unwrap();
-                    full.insert(name.into(), row(&price, part)[name].clone());
+                    full.insert(name.into(), named(&price, part)[name].clone());
                 }
             }
         }
@@ -120,12 +103,6 @@ fn source(set: &Set, prices: &[(&str, &str)], rules: &[&str], parameters: &[&str
     }
     tables.push((price, rows));
     MemorySource::new(tables)
-}
-
-fn reason(j: &Journal, mapping: &str, key: &[&str]) -> String {
-    let key = encode(&key.iter().map(|part| Value::string(*part)).collect::<Vec<_>>()).unwrap();
-    let sql = "SELECT coalesce(reason,state) FROM outcome WHERE mapping=? AND source_key=?";
-    j.conn.query_row(sql, [mapping, &key], |r| r.get(0)).unwrap()
 }
 
 #[test]
@@ -169,7 +146,7 @@ fn a_price_the_rules_refuse_is_reported_and_the_others_keep_their_ids() {
             "invalid-price-terms",
         ),
     ];
-    let prices = cases.map(|(id, named, _)| (id, named));
+    let prices = cases.map(|(id, text, _)| (id, text));
     let mut source = source(&set, &prices, &[], &[]);
     let file = File::new();
     let mut j = file.open(&set, "target", true);
@@ -189,14 +166,14 @@ fn a_price_the_rules_refuse_is_reported_and_the_others_keep_their_ids() {
 #[test]
 fn prices_overlap_at_one_tier_and_precedence_with_each_other_and_with_the_target() {
     const PRICE: &str = "mantle.product.ProductPrice";
-    let held = |named: &str| {
-        let mut columns = named
+    let held = |text: &str| {
+        let mut columns = text
             .split_whitespace()
             .map(|part| part.split_once('=').unwrap().0)
             .collect::<Vec<_>>();
         columns.extend(["min_quantity", "thru_date"]);
         let table = shared::table(PRICE, "", &columns.join(" "));
-        (PRICE, shared::project_columns(&row(&table, named)))
+        (PRICE, shared::project_columns(&named(&table, text)))
     };
     let target = Held(vec![
         held(&format!("product_price_id=SEED {}", OWN.replace("=P ", "=HELD "))),
@@ -225,7 +202,7 @@ fn prices_overlap_at_one_tier_and_precedence_with_each_other_and_with_the_target
         ),
         ("same", "product_id=SAME", "written"),
     ];
-    let prices = cases.map(|(id, named, _)| (id, named));
+    let prices = cases.map(|(id, text, _)| (id, text));
     let mut frozen = source(&set, &prices, &[], &[]);
     let file = File::new();
     let mut j = file.open(&set, "resumed", true);

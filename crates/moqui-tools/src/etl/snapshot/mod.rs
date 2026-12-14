@@ -18,6 +18,7 @@
 mod classifications;
 mod content;
 mod events;
+mod files;
 mod grants;
 mod invoices;
 mod journal;
@@ -94,6 +95,11 @@ pub trait Mapper {
         Ok(())
     }
 
+    /// How many of a mapping's rows to read at once, at most `limit`. Fewer where a row has no bound on its size.
+    fn page_limit(&self, _mapping: &Mapping, limit: usize) -> usize {
+        limit
+    }
+
     /// Reconcile many-to-one references only after their surviving rows have committed.
     fn finish(&mut self, _mapping: &Mapping, _journal: &mut Journal) -> Result<(), Error> {
         Ok(())
@@ -117,6 +123,10 @@ impl<M: Mapper + ?Sized> Mapper for Box<M> {
         limit: usize,
     ) -> Result<(), Error> {
         (**self).preflight(mappings, source, journal, limit)
+    }
+
+    fn page_limit(&self, mapping: &Mapping, limit: usize) -> usize {
+        (**self).page_limit(mapping, limit)
     }
 
     fn finish(&mut self, mapping: &Mapping, journal: &mut Journal) -> Result<(), Error> {
@@ -174,6 +184,7 @@ pub fn run(
     }
     mapper.preflight(&mappings, source, journal, limit)?;
     for m in &mappings {
+        let limit = mapper.page_limit(m, limit);
         let mut cursor = journal.position(m)?;
         // Walk earlier exceptions once in bounded pages, including failures behind a successful checkpoint.
         // Pending pages are replayed by the ordinary keyset scan, never skipped.

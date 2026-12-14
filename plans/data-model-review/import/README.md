@@ -158,18 +158,29 @@ as `order_amount_conflict`.
 
 ### Record files and evidence
 
-The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the
-party logo in its typed slot and maps the other files by source table and full key.
+The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the party's logo and
+photo in their typed slots and maps the other files by source table and full key.
+
+Run `java-files` first. It copies the files Java kept in its own database (`db_resource`, `db_resource_file` and
+`db_resource_file_history`): the tree, each file's bytes and its versions, with their dates and users. Every file
+keeps its path, so a `dbresource://` location in an imported record opens. The rows get new IDs, since both
+databases number theirs alike, and a file over the size the target keeps in a row becomes a content blob. A
+directory the target has at the same path is the same directory. A file it has there is kept: `java-files`
+takes it as the same one when the bytes are equal and reports `installed-file-differs` when they are not. The
+operator needs create and view access to the three entities.
+
 `java-content` reads the eight Java attachment tables and `party_content`. Load the referenced
-records and users first. The import operator needs view access to those records and party
-roles, plus create and view access to `RecordContent`, `ProtectedContentUse` and `PartyContent`.
+records and users first. The import operator needs create and view access to `RecordContent`,
+`ProtectedContentUse` and `PartyContent`, and to the `DbResource` entities for a supplied slot file.
 Review rows with unknown party types or specialized metadata before proceeding.
 
-Run `import-snapshot --set java-content` with the usual snapshot arguments and optionally
-`--content-index /private/frozen/files.json`. Keep that file private (mode 0600), in the same
-directory as copies of the observed files, named by the SHA-256 of their raw bytes. Keep that
-directory frozen through every restart. The index digest is bound to the journal. For example,
-this entry records the bytes of a file whose original digest was unavailable.
+Run `import-snapshot --set java-content` with the usual snapshot arguments, `--owner-as-of` as for
+`java-owners`, and optionally `--content-index /private/frozen/files.json`. A file's organization comes from its
+record in the frozen source, by the rule the application uses, with a request's roles as of that instant. Keep
+the index private (mode 0600), in the same
+directory as copies of the observed files, named by the SHA-256 of their raw bytes. A copy must be a regular
+file: a link is refused. Keep that directory frozen through every restart. The index digest is bound to the
+journal. For example, this entry records the bytes of a file whose original digest was unavailable.
 
 ```json
 {
@@ -186,13 +197,21 @@ this entry records the bytes of a file whose original digest was unavailable.
 
 Use the source table and first primary key value. For `asset_maintenance_content` include
 `contentDate` with the exact original instant. `location` must match the source. The importer
-never fetches that URL. Where an independently trusted original SHA-256 exists, include
+never fetches that URL. An entry that names no source row stops the run before it writes, with the
+entry's table and key. Where an independently trusted original SHA-256 exists, include
 `originalHash`. Never copy a new observation into that field. An absent file has no `sha256`.
-Omitting the index imports all attachments as missing. With bytes present the importer
+A file that Java kept in its database needs no entry: `java-files` brought its bytes, and the attachment is
+`unverified` as of the instant given. Any other attachment without an entry is imported as missing. With bytes present the importer
 checks the supplied observation, streams the copy into the content store and retains one
 use per row. A matching original hash verifies it. A different original is a mismatch.
 A new observation alone stays unverified. Reconcile every status before enabling reuse.
 Keep the original files and journal when resolving unverifiable records.
+
+A typed party slot (a logo, a photo, an identity document) is read by its location and has no evidence status. A
+supplied file is put at the slot's `dbresource://` location, or at the one the application would give a new
+upload when the old location was elsewhere. Bytes that do not match the original's digest are not put there
+(`slot_file_mismatch`), and a different file at that path is not replaced (`slot_file_differs`). A slot with no
+supplied file keeps its old location.
 
 The map for `invoice_content` supplies the new key for dependent receipt references. Java's
 base schema has no MR expense extension. When importing an extension, resolve the old receipt

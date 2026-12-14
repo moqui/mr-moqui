@@ -115,9 +115,9 @@ db_form_field_ent_opts_cond	framework	2	form_id,field_name,sequence_num,entity_f
 db_form_field_ent_opts_order	framework	2	form_id,field_name,sequence_num,order_sequence_num	0	exclude	-	-	outside java-proof-1
 db_form_field_option	framework	18	form_id,field_name,sequence_num	0	exclude	-	-	outside java-proof-1
 db_form_user_group	framework	1	form_id,user_group_id	0	exclude	-	-	outside java-proof-1
-db_resource	framework	14	resource_id	0	exclude	-	-	outside java-proof-1
-db_resource_file	framework	0	resource_id	0	exclude	-	-	outside java-proof-1
-db_resource_file_history	framework	0	resource_id,version_name	0	exclude	-	-	outside java-proof-1
+db_resource	framework	14	resource_id	0	mapped	-	-	--set java-files
+db_resource_file	framework	0	resource_id	0	mapped	-	-	--set java-files
+db_resource_file_history	framework	0	resource_id,version_name	0	mapped	-	-	--set java-files
 db_view_entity	framework	1	db_view_entity_name	0	exclude	-	-	outside java-proof-1
 db_view_entity_alias	framework	4	db_view_entity_name,field_alias	0	exclude	-	-	outside java-proof-1
 db_view_entity_key_map	framework	1	db_view_entity_name,join_from_alias,entity_alias,field_name	0	exclude	-	-	outside java-proof-1
