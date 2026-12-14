@@ -332,6 +332,25 @@ fn changing_mail_access_preserves_the_grant_and_a_regrant_has_a_new_id() {
     let users = super::sync::account_users(&account).unwrap();
     assert!(users.iter().any(|user| user == "eve"));
     assert!(!users.iter().any(|user| user == "future"));
+    // Removing the account ends every grant, the scheduled one too, which would otherwise start on a removed account.
+    drop(_authz);
+    login("alice");
+    ok("delete#EmailAccount", &[("emailAccountId", text(&account))]);
+    let _authz = ctx.disable_authz();
+    let grants = facade
+        .find(entity)
+        .unwrap()
+        .use_cache(false)
+        .eq("emailAccountId", text(&account))
+        .list()
+        .unwrap();
+    for grant in grants.values() {
+        let end = grant.get("thruDate").cloned().unwrap_or(Value::Null);
+        assert!(!end.is_null(), "{grant:?}");
+        if grant.get("userId") == Some(&text("future")) {
+            assert_eq!(Some(&end), grant.get("fromDate"));
+        }
+    }
 }
 
 /// Who reaches an account, and with what permission; the Internal account is made once.

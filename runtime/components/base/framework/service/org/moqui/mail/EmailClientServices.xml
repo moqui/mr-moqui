@@ -624,8 +624,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (!account.ownerUserId && ec.user.userId) account.set('ownerUserId', ec.user.userId)
             account.update()
             ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
-                    .conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: now})
+            // every grant that has not ended: a current one ends now, a scheduled one at its own start (an empty period),
+            // so none starts on the removed account
+            const cf = ec.entity.conditionFactory
+            for (const grant of ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
+                    .condition(cf.makeCondition([cf.makeCondition('thruDate', 'is-null', null),
+                        cf.makeCondition('thruDate', 'greater', now)], 'or')).forUpdate(true).list())
+                grant.set('thruDate', Number(grant.fromDate) > Number(now) ? grant.fromDate : now).update()
             if (ownedServer) ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer)
                     .updateAll({mailPassword: null, smtpPassword: null, oauthRefreshToken: null})
             const messageCount = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', emailAccountId).count()
