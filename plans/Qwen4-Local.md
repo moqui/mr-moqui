@@ -934,8 +934,42 @@ n-gram table). All on the M1 Pro, llama.cpp e43fe3b, each file whole on Metal an
 - *Speed.* The experts' products are held by unpacking: an expert's 512 x 2,048 takes 61 us against IQ4_XS's 57, and
   its Q5_K attention is slower here than Unsloth's Q8_0. Tried and slower or no faster: 4-wide sign flips, the codebook
   read from constant memory, the segment kernel on wide rows, 8 rows a simdgroup.
-- *Open.* CUDA loads the types but has
-  no products for them, Vulkan has no kernels, and the CPU's dot products are portable loops (QV3).
+- *Open on the Mac.* The CPU's dot products of the grid types are portable loops on arm64 (no NEON form yet).
+
+**On Linux, the same day** (the reference box: 9900X, 60 GB, the 5070 Ti and the 5060 Ti; candle fork `b014f5c1`). The
+fork now has the types on CUDA (IQ4_NL and IQ4_XS too: the matrix-vector product, MMQ and the experts' MMQ, the indexed
+product of a decode step's experts, dequantization; IQ1_M has no MMQ in llama.cpp either, so its rows go through its
+dequantized weights and its experts' prompts through the indexed product), on Vulkan (ggml-vulkan's mat-vecs, tile loads
+and coopmat2 decoders, with the codebooks as shader constants rather than ggml's storage buffer at binding 12), and AVX2
+dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-RCO file, from the catalog's entry
+(`moqui-ml-helper pull`, checked), against llama.cpp e43fe3b on the same file:
+
+| GSQ-RCO IQ3_S, 512-token prompt / decode (tok/s) | Ours | llama.cpp |
+|---|---:|---:|
+| The CPU alone, 12 threads | 69 / 14.3 | 239 / 20.5 |
+| CUDA, the 5070 Ti, the plan's 3 layers' experts on the CPU (13.5 GiB of weights) | 2,056 / 105.6 | 4,053 / 141.2 (`-ncmoe 3`) |
+| CUDA, both cards (ours: the plan's first 2 layers on the 5060 Ti) | 2,200 / 130.0 | 3,582 / 113.7 (`-ngl 99`) |
+| Vulkan, the 5070 Ti, the plan's 1 layer on the CPU | 1,602 / 91.1 | 4,004 / 121.2 (`-ncmoe 1`) |
+| Vulkan, both cards (ours `1:17`, no CPU experts) | decode 83.3 | 2,360 / 91.4 (`-ngl 99`) |
+
+- *Agreement.* `agrees_with_llama_cpp` on the CPU (first step's top 5 within 0.23), `agrees_on_gpu` on CUDA and Vulkan,
+  one card with 18 CPU layers and both cards with none, and `long_context_on_gpu` at 3,000 tokens (the next 32 within
+  0.021 to 0.031 on average) all pass against the Mac's llama.cpp references. No Vulkan op falls back to the CPU.
+- *The kernels are not the gap.* On our engine the same CUDA split placement gives UD-Q4_K_XL 2,184 tok/s for the
+  prompt (GSQ-RCO 2,200), and on Vulkan the new types' products run level with Q4_K's (a 4096 x 2048 weight: one row in
+  6 to 9 us against 7.3, 512 rows in 101 to 114 us against 126; 256 experts' 512 tokens grouped in 594 to 713 us against
+  614). The prompt's distance from llama.cpp is the engine's, as with the 4 bit files.
+- *One 16 GB card.* GSQ-RCO needs 3 layers' experts on the CPU on CUDA and 1 on Vulkan where UD-Q4_K_XL needs 18 to 20:
+  on Vulkan's one card UD-Q4_K_XL gives 179 / 53.9 by the same test.
+- *The engram on Vulkan* (decode_on_gpu, one card, a 512-token prompt and 64 greedy tokens): read cold from disk with no
+  row cache 1,602 / 91.1; with the 256 MB cache (65.9% hits) 1,630 / 92.6; the whole 21.8 GB file in the page cache
+  1,615 / 91.3; a row cache of the whole table 1,517 / 92.2 with 1.2 GB more of RSS. The Q8_0 table on disk with a small
+  cache costs nothing here, and keeps 21.8 GB of RAM free.
+- *The catalog's entry* (the user, the same day: offered for CUDA and Vulkan too, `keeps_up_on` `["metal", "cuda", "vulkan"]`, as tested on 16 GB NVIDIA cards). `chat_on_gpu` at its settings (65536 tokens, fp8, one context) through the session on one card: CUDA's plan keeps 7 layers' experts in RAM (the drafting block loaded), every turn right, decode 90 to 111 tok/s, a 5,259-token prompt in 2.6 s. Vulkan's keeps 5, every reply right, but the prompt takes 11.2 s: a Vulkan prompt runs the experts held in RAM on the CPU, which has no expert-major kernel for the i-quants (CUDA copies them up). And one check fails on Vulkan: the reply after the shared opening and the same prompt run whole differ by a leading space ("Shelf 42 holds bin 297." against " Shelf 42 ..."), a near tie; the path itself agrees with llama.cpp at 3,000 tokens with 5 CPU layers (within 0.026 on average with f16, 0.019 with fp8), and UD-Q4_K_XL passes there.
+- *The CPU.* The AVX2 forms run IQ3_S at 4.7 GB/s a thread (portable 1.8) and IQ4_XS at 15.5 (1.7); the prompt went
+  from 51 to 69 tok/s and decode from 13.3 to 14.3. What is left is the experts: 5.7 of the prompt's 7.5 s, as the
+  i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot
+  products (llama.cpp's own x86 forms are these). Open: an expert-major kernel for the i-quants, and NEON forms.
 
 ### The catalog and the store
 
@@ -958,7 +992,7 @@ n-gram table). All on the M1 Pro, llama.cpp e43fe3b, each file whole on Metal an
 |---|---|---|
 | QV1 | UD-Q6_K_XL and Q8_0: Q8_0 experts on CUDA (MMQ and mat-vec) and in `moe_x86`; the Q8_0 and Q5_1 engrams with `RowCache`; catalog entries; placement measured on the reference box | Both agree with llama.cpp on CUDA, and their decode and prompt are recorded beside UD-Q4_K_XL |
 | QV2 | The store keeps files by hash; the Set up page's size ladder, with the plan's recommendation; the quality check (KL divergence, the Assist eval) on the files in use | Changing variant downloads only the body; the defaults for each machine class are recorded here |
-| QV3 (the CPU and Metal parts done 2026-12-14, IQ1_M with them) | i-quants down to IQ2_XXS (IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S) on CPU, CUDA and Vulkan; IQ4_XS's CUDA decode and MoE paths; Metal with the Metal agent | UD-IQ2_XXS and UD-Q3_K_XL agree with llama.cpp on each device, with speeds recorded |
+| QV3 (done 2026-12-14 on the CPU, CUDA, Vulkan and Metal, IQ1_M with them; GSQ-RCO IQ3_S checked on each, above; open: the CPU's expert-major prompt kernel and NEON forms) | i-quants down to IQ2_XXS (IQ3_XXS, IQ3_S, IQ2_XXS, IQ2_XS, IQ2_S) on CPU, CUDA and Vulkan; IQ4_XS's CUDA decode and MoE paths; Metal with the Metal agent | UD-IQ2_XXS and UD-Q3_K_XL agree with llama.cpp on each device, with speeds recorded |
 | QV4 | The NVFP4 spike, on llama.cpp (above): RedHatAI's, kenwaylabs' and IteraCompute's files against UD-Q4_K_XL, UD-IQ4_NL, UD-Q5_K_XL and UD-Q6_K_XL, by KL divergence against Q8_0, the Assist eval and llama-bench | The numbers are here, and the user has decided whether NVFP4 goes on |
 | QV5 | Quantized checkpoints straight from safetensors, an objective of its own: compressed-tensors (`nvfp4-pack-quantized`, `float-quantized` FP8) and ModelOpt (NVFP4, FP8, MXFP8, `MIXED_PRECISION` with `hf_quant_config.json`), each tensor's scheme from the config's groups and ignore list, with its scales and global scale, held in a `QTensor` with no file written; Qwen4's Hugging Face tensor names mapped (`weights/hf.rs`); the engram read by row from a safetensors file (`EngramTable` over the tensor's offset, at BF16 or FP8). It serves Qwen's own FP8 release (Qwen/Qwen4-35B-A3B-FP8) as well | A published NVFP4 checkpoint and Qwen's FP8 one load as published, and agree with llama.cpp's run of the converted GGUF |
 | QV6 | NVFP4 kernels (if QV4 says go): the type on CPU and CUDA, with Blackwell's FP4 MMA (sm_120a and sm_121a builds) and W4A16 or W4A4 by each tensor's scheme, reading the published layout where that saves a repack; FP8 W8A8 for the formats beside it; Vulkan and Metal for portability | The chosen file runs on the 5070 Ti, agrees within the W4A16 or W4A4 bounds, and its speed against UD-Q4_K_XL is recorded |

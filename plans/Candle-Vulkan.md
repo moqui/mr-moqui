@@ -97,7 +97,8 @@ Our own backend in the fork, shaped like the CUDA work: `candle-core`'s `vulkan`
     - Windows: the LunarG Vulkan SDK (`winget install KhronosGroup.VulkanSDK`), which carries `glslc`
     - elsewhere: set `GLSLC` to the compiler's path.
   - **Variants.** Only the quantization types our models use are generated: the K-quants, Q8_0, IQ4_NL and IQ4_XS,
-    F16, F32 and BF16. By llama.cpp's sizes that is about 20 MB raw and 3 to 4 MB compressed. A GGUF of another type
+    the grid types of Qwen4's 3 bit files (IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS and IQ1_M, added 2026-12-14 with their
+    codebooks as shader constants, [Qwen4-Local](Qwen4-Local.md) §7), F16, F32 and BF16. By llama.cpp's sizes that is about 20 MB raw and 3 to 4 MB compressed. A GGUF of another type
     still runs, its products on the CPU. Adding a type to the generator's list costs only size.
   - `naga` is not an option: its GLSL front end has no subgroup operations, cooperative matrices or integer dot
     products, which the fast kernels use.

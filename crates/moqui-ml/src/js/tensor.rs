@@ -155,6 +155,9 @@ pub(crate) fn storage_of(t: &Tensor) -> (usize, usize) {
             };
             n * t.dtype().size_in_bytes()
         }
+        // a Vulkan storage's whole buffer, as CUDA's
+        #[cfg(feature = "vulkan")]
+        candle_core::Storage::Vulkan(vulkan) => vulkan.byte_len(),
         // on Metal the elements its layout reaches (an expand declares its base, a narrow up to its own end): candle
         // hides a Metal storage's element count, and its buffer's length is no measure of the tensor (candle rounds a
         // buffer up to a power of two and hands out a larger idle one from its pool, which the pool holds anyway)

@@ -1093,7 +1093,7 @@
       "id": "qwen4-35b-a3b-gsq-rco-iq3_s",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (GSQ-RCO IQ3_S)",
-      "description": "Qwen4-35B-A3B at about 3.5 bits, ISTA-DASLab's GSQ-RCO quantization, for a Mac with 32 GB of memory that runs other things beside it: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 5 GB less than the UD-IQ4_NL variant, and a little slower. It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",
+      "description": "Qwen4-35B-A3B at about 3.5 bits, ISTA-DASLab's GSQ-RCO quantization, for a Mac with 32 GB of memory that runs other things beside it: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 5 GB less than the UD-IQ4_NL variant, and a little slower. On a CUDA or Vulkan GPU of 16 GB (tested on NVIDIA cards) all but a few layers' experts fit on the card, where UD-Q4_K_XL keeps about 20 in RAM. It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
@@ -1151,11 +1151,11 @@
         "cs"
       ],
       "devices": ["gpu"],
-      "keeps_up_on": ["metal"],
+      "keeps_up_on": ["metal", "cuda", "vulkan"],
       "working_memory_mb": 3072,
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
-        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
+        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB or a GPU of 16 GB."},
         {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},

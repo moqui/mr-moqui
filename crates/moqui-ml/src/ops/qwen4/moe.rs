@@ -498,6 +498,17 @@ fn grouped_forward([gate, up, down]: [&QMatMul; 3], on_cpu: bool, x: &Tensor, ro
             return Tensor::from_candle(out).op(OP, &[("x", x)]);
         }
     }
+    // The f16 grouped GEMM reads Q8_0 and the K-quants alone: experts of another dtype (IQ1_M, which MMQ has no tile
+    // loader for) go through the product per (token, choice), on the weights here.
+    let gemm_reads = |q: &QTensor| {
+        use candle_core::quantized::GgmlDType::*;
+        matches!(q.dtype(), Q8_0 | Q2K | Q3K | Q4K | Q5K | Q6K)
+    };
+    if ![&gate, &up, &down].into_iter().all(|q| gemm_reads(q)) {
+        let mats = [&gate, &up, &down].map(|q| QMatMul::from_arc(q.clone()).map_err(fail));
+        let [g, u, d] = mats;
+        return stacked_forward([&g?, &u?, &d?], x, routes);
+    }
     let (t, top_k) = routes.ids.dims2().map_err(fail)?;
     let (expert_ids, sorted) = routes
         .ids

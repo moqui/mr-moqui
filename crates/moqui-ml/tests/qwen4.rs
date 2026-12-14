@@ -180,15 +180,27 @@ fn long_reference(tokens: usize) -> serde_json::Value {
     reference
 }
 
-/// The directory of the two shards and their names in it, for a [`ModelSpec`](moqui_ml::session::ModelSpec).
+/// A model's settings with the engram named as its catalog entry names it (`engram`), where its file is not the second
+/// shard by name (GSQ-RCO's, in `ngram`), as `ml/qwen4.js` finds it.
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
+fn with_engram(mut settings: serde_json::Value, files: &[String]) -> serde_json::Value {
+    if !files[1].ends_with("-00002-of-00002.gguf") {
+        settings["engram"] = serde_json::Value::String(files[1].clone());
+    }
+    settings
+}
+
+/// The directory of the two shards and their paths in it (GSQ-RCO's engram is in `ngram`), for a
+/// [`ModelSpec`](moqui_ml::session::ModelSpec).
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn model_files() -> (PathBuf, Vec<String>) {
     let shards = [body(), engram()];
+    let dir = shards[0].parent().unwrap().to_path_buf();
     let names = shards
         .iter()
-        .map(|s| s.file_name().unwrap().to_string_lossy().into_owned())
+        .map(|s| s.strip_prefix(&dir).unwrap().to_string_lossy().into_owned())
         .collect();
-    (shards[0].parent().unwrap().to_path_buf(), names)
+    (dir, names)
 }
 
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
@@ -1872,7 +1884,10 @@ fn chat_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": context, "kv_cache": kv, "mtp_drafts": 2}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": context, "kv_cache": kv, "mtp_drafts": 2}),
+            &files,
+        ),
         dir: model_dir,
         files: files.clone(),
         file_sha256: Vec::new(),
@@ -2149,7 +2164,7 @@ return {{load, info, generate, reset}}
         mode: Mode::Chat,
         script,
         script_sha256: None,
-        settings: json!({"places_itself": true}),
+        settings: with_engram(json!({"places_itself": true}), &files),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
@@ -2232,7 +2247,10 @@ fn serves_sessions_together_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": 8192, "batches": true, "contexts": b, "mtp_drafts": 2}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": 8192, "batches": true, "contexts": b, "mtp_drafts": 2}),
+            &files,
+        ),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
@@ -2347,8 +2365,11 @@ fn long_prompt_beside_a_reply_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
-            "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
+                "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+            &files,
+        ),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
