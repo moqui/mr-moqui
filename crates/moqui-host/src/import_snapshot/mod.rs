@@ -97,6 +97,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
             crypt,
             owner_as_of: options.owner_as_of,
             content_index: copies.zip(index.as_deref()),
+            key_maps: options.key_maps.as_deref(),
         })?;
         run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;
         options.set.verify.map_or(Ok(()), |verify| verify(&facade))

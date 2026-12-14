@@ -226,7 +226,7 @@ elif sys.argv[1] == "inventory":
         "entity_audit_log": (
             "convert",
             "auditHistorySeqId",
-            "ProofChange and ProofDeleted only, preserve original grant identity",
+            "--set java-grants for the grants, then --set java-audit",
         ),
         "user_group": ("exclude", "-", "Reference data supplied by the target seed and the ProofGroup repair"),
     }

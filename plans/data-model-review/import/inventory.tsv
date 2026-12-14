@@ -147,7 +147,7 @@ employment_leave	mantle-udm	0	party_relationship_id,from_date	0	mapped	-	-	--set
 employment_pay_detail	mantle-udm	0	employment_pay_detail_id	0	mapped	-	-	--set java-people
 employment_pay_history	mantle-udm	0	party_relationship_id,pay_date	0	mapped	-	-	--set java-people
 employment_salary	mantle-udm	0	party_relationship_id,from_date	0	exclude	-	-	outside java-proof-1
-entity_audit_log	framework	14	audit_history_seq_id	0	convert	moqui.entity.EntityAuditLog	auditHistorySeqId	ProofChange and ProofDeleted only, preserve original grant identity
+entity_audit_log	framework	14	audit_history_seq_id	0	convert	moqui.entity.EntityAuditLog	auditHistorySeqId	--set java-grants for the grants, then --set java-audit
 entity_filter	framework	27	entity_filter_id	0	exclude	-	-	outside java-proof-1
 entity_filter_set	framework	2	entity_filter_set_id	0	exclude	-	-	outside java-proof-1
 entity_sync	framework	1	entity_sync_id	0	exclude	-	-	outside java-proof-1

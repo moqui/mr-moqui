@@ -19,25 +19,11 @@ use std::path::Path;
 const CONTENT: &str = "record";
 const AS_OF: i64 = 100;
 
-/// A directory of copied files with its index.
-struct Copies(PathBuf);
-
-impl Copies {
-    fn new() -> Self {
-        Self(moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-copies").unwrap())
-    }
-
-    fn add(&self, bytes: &[u8]) -> String {
-        let digest = blob_id(bytes);
-        std::fs::write(self.0.join(&digest), bytes).unwrap();
-        digest
-    }
-}
-
-impl Drop for Copies {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Put a copied file in its directory, under its digest.
+fn add(copies: &Folder, bytes: &[u8]) -> String {
+    let digest = blob_id(bytes);
+    std::fs::write(copies.0.join(&digest), bytes).unwrap();
+    digest
 }
 
 fn entry(table: &str, id: &str, location: &str, sha256: Option<&str>, original: Option<&str>) -> serde_json::Value {
@@ -227,11 +213,11 @@ fn a_files_owner_is_its_records_in_the_source_and_one_conflict_fails_alone() {
 
 #[test]
 fn a_typed_slot_opens_its_supplied_file_and_never_replaces_another() {
-    let (facade, records, copies) = (target(), records(), Copies::new());
+    let (facade, records, copies) = (target(), records(), Folder::new());
     facade
         .write_db_resource("dbresource://old/busy.png", b"installed")
         .unwrap();
-    let logo = copies.add(b"logo");
+    let logo = add(&copies, b"logo");
     let slot = |id, location| entry("party_content", id, location, Some(&logo), None);
     let raw = index(&[
         slot("1", "https://old.example/logo.png?v=2"),
@@ -321,7 +307,7 @@ fn a_stored_file_is_kept_as_an_attachments_bytes_once_java_files_has_run() {
 
 #[test]
 fn an_index_entry_of_no_source_row_stops_the_run_before_it_writes() {
-    let (facade, records, copies) = (target(), records(), Copies::new());
+    let (facade, records, copies) = (target(), records(), Folder::new());
     let raw = index(&[
         entry("invoice_content", "1", "x", None, None),
         entry("invoice_content", "MISTYPED", "x", None, None),
@@ -340,10 +326,10 @@ fn an_index_entry_of_no_source_row_stops_the_run_before_it_writes() {
 #[cfg(unix)]
 #[test]
 fn a_link_in_place_of_a_copied_file_is_not_followed() {
-    let (facade, records, copies, elsewhere) = (target(), records(), Copies::new(), Copies::new());
-    let digest = elsewhere.add(b"outside");
+    let (facade, records, copies, elsewhere) = (target(), records(), Folder::new(), Folder::new());
+    let digest = add(&elsewhere, b"outside");
     std::os::unix::fs::symlink(elsewhere.0.join(&digest), copies.0.join(&digest)).unwrap();
-    let good = copies.add(b"inside");
+    let good = add(&copies, b"inside");
     let raw = index(&[
         entry("invoice_content", "1", "x", Some(&digest), None),
         entry("invoice_content", "2", "x", Some(&good), None),

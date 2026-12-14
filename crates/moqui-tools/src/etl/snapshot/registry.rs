@@ -19,7 +19,7 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
+    audit, classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
     payments, people, periods, prices, proof, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
@@ -30,16 +30,19 @@ pub enum SetOption {
     OwnerAsOf,
     /// The index of the copied files.
     ContentIndex,
+    /// The directory of the other sets' journals, for a set that asks where a row went.
+    KeyMaps,
 }
 
 impl SetOption {
-    pub const ALL: [Self; 2] = [Self::OwnerAsOf, Self::ContentIndex];
+    pub const ALL: [Self; 3] = [Self::OwnerAsOf, Self::ContentIndex, Self::KeyMaps];
 
     #[must_use]
     pub const fn flag(self) -> &'static str {
         match self {
             Self::OwnerAsOf => "--owner-as-of",
             Self::ContentIndex => "--content-index",
+            Self::KeyMaps => "--key-maps",
         }
     }
 
@@ -49,13 +52,14 @@ impl SetOption {
         match self {
             Self::OwnerAsOf => "UNIX_MILLIS",
             Self::ContentIndex => "FILE",
+            Self::KeyMaps => "DIR",
         }
     }
 
     /// Whether a set that takes it needs it.
     #[must_use]
     pub const fn required(self) -> bool {
-        matches!(self, Self::OwnerAsOf)
+        matches!(self, Self::OwnerAsOf | Self::KeyMaps)
     }
 }
 
@@ -73,6 +77,8 @@ pub struct Inputs<'a, 's> {
     pub owner_as_of: Option<i64>,
     /// [`SetOption::ContentIndex`]: the directory of the copied files and the index's bytes.
     pub content_index: Option<(&'s Path, &'s [u8])>,
+    /// [`SetOption::KeyMaps`].
+    pub key_maps: Option<&'s Path>,
 }
 
 /// A set's mappings and mapper, with what its inputs add to its revision: a journal belongs to those too.
@@ -146,7 +152,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 27] = [
+pub static SETS: [SetDef; 28] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -332,4 +338,18 @@ pub static SETS: [SetDef; 27] = [
         "communication events and dated notes, with their audience",
         |_| Ok(notes::prepare().into()),
     ),
+    SetDef {
+        options: &[SetOption::KeyMaps],
+        ..set(
+            "java-audit",
+            "java-audit-1",
+            "the audit log of every other record, after all the sets above",
+            |i| {
+                let key_maps = i
+                    .key_maps
+                    .ok_or_else(|| Error::new("Missing the key maps of the other sets"))?;
+                Ok(audit::prepare(i.target, i.crypt, key_maps)?.into())
+            },
+        )
+    },
 ];

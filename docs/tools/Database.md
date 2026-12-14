@@ -746,6 +746,7 @@ installed row, also one the operator may not view.
 | `java-files` | `db_resource`, `db_resource_file`, `db_resource_file_history` | the users of the versions | a path that is not usable or is taken, `installed-file-differs`, `review-difference-version` |
 | `java-content` (`--owner-as-of`, `--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users, `java-files` | each file's evidence status (`missing`, `unverified`, `mismatch`), `stored_file_not_imported`, `owner_conflict`, `slot_file_differs`, `slot_file_mismatch` |
 | `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |
+| `java-audit` (`--key-maps`) | the other `entity_audit_log` rows | every set above, whole in this target | a row of a set that is not whole or of a record that is held (`blocked`), `source-decryption`, `review-grant-entity-name` |
 
 An order split by seller must add up to Java's grand total, so `java-orders` rounds as Java did: each line to 2
 digits and each part to its currency. Its lead is the seller the live payments were made to, or the refunded ones
@@ -753,6 +754,23 @@ when none is live. `java-owners`, `java-payments` and `java-notes` read the same
 
 `--owner-as-of` is the frozen source's instant (UTC epoch milliseconds) and is part of the journal; keep it on
 resume. `--content-index` names the private index of the copied files; see the rehearsal's record files section.
+
+**The audit log** comes last. `--key-maps` names the directory of the other sets' journals, which say where each record
+went, and each row gets its record's new key, with the old one in `originalKeyJson`. The rows of a record that kept its
+key are not changed. A part or line of an order divided by seller takes its history to the order it is in, and the header's
+stays with the order that kept the id. An old key that names no imported record (it was deleted, say) or more than one
+(a charge two sellers share) is not given to any: its rows have an id made from the old key, `JH...` for none and `JM...`
+for several, which no record has:
+
+```sql
+SELECT pk_primary_value, changed_entity_name, original_key_json, count(*) FROM entity_audit_log
+WHERE pk_primary_value LIKE 'JH%' OR pk_primary_value LIKE 'JM%' GROUP BY 1, 2, 3;
+```
+
+A verification code is never copied: its rows have `_VALUE_NOT_IMPORTED_` where there was a value. An encrypted field's
+copies are opened with the source's key, which the source settings must give, and sealed for their new row. Java kept the
+first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. The other values are
+Java's text, where a date and time is in epoch milliseconds. The grants' rows are imported by `java-grants`.
 
 ### Run the fixture
 

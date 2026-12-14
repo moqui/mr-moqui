@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 pub(super) struct Options {
     pub content_index: Option<PathBuf>,
     pub owner_as_of: Option<i64>,
+    pub key_maps: Option<PathBuf>,
     pub set: &'static SetDef,
     pub snapshot: String,
     pub source: PathBuf,
@@ -66,7 +67,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
     let snapshot = take("--snapshot")?;
     let journal = PathBuf::from(take("--journal")?);
     let operator = take("--operator")?;
-    let (mut owner_as_of, mut content_index) = (None, None);
+    let (mut owner_as_of, mut content_index, mut key_maps) = (None, None, None);
     // an option of another set stays in `flags`, which refuses it below
     for &option in set.options {
         let value = flags.remove(option.flag());
@@ -84,6 +85,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
                 owner_as_of = millis.transpose()?;
             }
             SetOption::ContentIndex => content_index = value.map(PathBuf::from),
+            SetOption::KeyMaps => key_maps = value.map(PathBuf::from),
         }
     }
     let number = |value: &str| value.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(usage);
@@ -95,6 +97,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
     Ok(Options {
         content_index,
         owner_as_of,
+        key_maps,
         set,
         source,
         snapshot,

@@ -41,6 +41,21 @@ impl Drop for File {
     }
 }
 
+/// A directory of this test alone.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        Self(moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-import").unwrap())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The set `name` of the registry at `snapshot`, over what its module prepared.
 fn frozen<M>(name: &str, snapshot: &str, (mappings, mapper): (Vec<Mapping>, M)) -> (Set, M) {
     let def = SETS.iter().find(|def| def.name == name).unwrap();
@@ -452,6 +467,7 @@ fn a_reconciled_seed_resolves_for_dependents_and_a_new_targets_other_id_fails_it
 #[test]
 fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
     let facade = moqui_core::testing::open();
+    let folder = Folder::new();
     let mut names = std::collections::BTreeSet::new();
     for def in &SETS {
         assert!(names.insert(def.name), "{} is listed twice", def.name);
@@ -466,6 +482,7 @@ fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
             crypt: None,
             owner_as_of: def.options.contains(&SetOption::OwnerAsOf).then_some(7),
             content_index: None,
+            key_maps: def.options.contains(&SetOption::KeyMaps).then_some(&folder.0),
         });
         if def.name == "java-proof" {
             assert!(prepared.is_err(), "the rehearsal needs its source's key");
@@ -474,7 +491,10 @@ fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
         let (set, _) = prepared.unwrap();
         assert_eq!(set.snapshot, "frozen");
         assert!(set.revision.starts_with(def.revision), "{}", set.revision);
-        assert_eq!(set.revision.ends_with("-7"), matches!(def.name, "java-owners" | "java-content"));
+        assert_eq!(
+            set.revision.ends_with("-7"),
+            matches!(def.name, "java-owners" | "java-content")
+        );
         journal::plan(&set).unwrap();
     }
 }
@@ -493,6 +513,9 @@ mod party_points_tests;
 
 #[path = "overlap_tests.rs"]
 mod overlap_tests;
+
+#[path = "audit_tests.rs"]
+mod audit_tests;
 
 #[path = "content_tests.rs"]
 mod content_tests;

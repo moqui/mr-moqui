@@ -18,6 +18,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --prices
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --audit
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
@@ -217,6 +218,18 @@ The map for `invoice_content` supplies the new key for dependent receipt referen
 base schema has no MR expense extension. When importing an extension, resolve the old receipt
 against that mapping, check both invoice IDs and bind its own use to the reviewed bytes.
 Do not infer historical approval from a file observed only at migration time.
+
+### Audit history
+
+Run `--set java-audit` after every other set is whole in the target, with `--key-maps` naming the directory that
+holds their journals; its own can be there too. A row whose record's set has no journal there, or is not whole in this
+target, is blocked and names the set. Run that set, then this one again without `--create`. A row of a record that
+another set holds for review waits for it the same way. [Database tools](../../../docs/tools/Database.md) says how each
+row is translated and how to find the history that no imported record matches.
+
+The [fixture](audit-v1.sql) runs over the order fixture: a contact's and a meter's history under their new
+keys, a deleted contact's, a part that went to the other seller, a charge both sellers have, a verification code, and
+a product whose key did not change.
 
 ### Reconciling list templates
 

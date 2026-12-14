@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use moqui_lib::{
     codec::hex_encode,
     error::Error,
-    object::{Value, ValueMap},
+    object::{to_plain_string, Value, ValueMap},
 };
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
@@ -123,6 +123,14 @@ pub(super) fn field<'a>(row: &'a ValueMap, name: &str) -> Option<&'a str> {
 /// [`field`], empty when there is none.
 pub(super) fn text<'a>(row: &'a ValueMap, name: &str) -> &'a str {
     field(row, name).unwrap_or_default()
+}
+
+/// A part of a key as plain text, an instant in milliseconds, as Java writes one.
+pub(super) fn plain(value: &Value) -> String {
+    match value {
+        Value::Timestamp(at) => at.as_nanosecond().div_euclid(1_000_000).to_string(),
+        value => to_plain_string(value),
+    }
 }
 
 /// Whether a key part names something: text that is not blank.

@@ -85,12 +85,20 @@ if content:
 prices = sys.argv[2:] == ["--prices"]
 if prices:
     sets = {"java-prices": ["product_price_modify", "product_price_modify_parameter", "product_price"]}
+audit = sys.argv[2:] == ["--audit"]
+if audit:
+    # Run last in each target, over the key maps of the sets before it.
+    sets = {"java-party-contacts": ["party_contact_mech"], "java-asset-links": sets["java-asset-links"],
+            "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
+                            "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
+                            "shipment_item_source", "order_content"],
+            "java-audit": ["entity_audit_log"]}
 notes = sys.argv[2:] == ["--notes"]
 if notes:
     sets = {"java-notes": ["communication_event", "communication_event_party", "request_comm_event",
                            "work_effort_comm_event", "order_communication_event", "communication_event_record",
                            "communication_event_purpose"]}
-assert prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+assert audit or prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -130,6 +138,9 @@ def artifact(name):
         package = "mantle.product"
     if content:
         package = {"record_content": "mantle.record", "party_content": "mantle.party"}.get(name, "moqui.resource")
+    if audit and not name.startswith("asset_"):
+        package = {"party_contact_mech": "mantle.party.contact", "entity_audit_log": "moqui.entity",
+                   "shipment_item_source": "mantle.shipment"}.get(name, "mantle.order")
     if invoices:
         package = "mantle.account.invoice"
     if orders:
@@ -270,7 +281,12 @@ price_parents = """<entity-facade-xml type="install">
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
 <moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="ProductPriceModify"/>
 </entity-facade-xml>"""
+audit_parents = order_parents.replace("</entity-facade-xml>", """
+<mantle.party.contact.ContactMech contactMechId="PROOF_EMAIL" contactMechTypeEnumId="CmtEmailAddress" infoString="proof@example.org"/>
+<mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_STOCK"/>
+</entity-facade-xml>""")
 fixture, parent_xml = (
+    ("audit", audit_parents) if audit else
     ("prices", price_parents) if prices else
     ("notes", notes_parents) if notes else
     ("content", content_parents) if content else
@@ -358,6 +374,9 @@ if owners:
                     "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
 if invoices:
     src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
+if audit:
+    src = tables + ["party_role", "uom", "product_store", "shipment", "shipment_route_segment", "facility", "asset",
+                    "asset_issuance", "asset_receipt", "invoice", "payment"]
 if payments:
     src.append("order_header")
 if orders:
@@ -386,6 +405,8 @@ here = Path(__file__).parent
 keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
+if audit:
+    sql.append((here / "orders-v1.sql").read_text().strip())
 sql.append((here / f"{fixture}-v1.sql").read_text().strip())
 if payments:
     sql.append((here / "payments-v1.sql").read_text().strip())
@@ -428,6 +449,8 @@ def load(name):
                 "--journal", journal, "--operator", "operator", "--page-size", "1"]
         if kind == "java-content":
             args.extend(["--content-index", index_file])
+        if kind == "java-audit":
+            args.extend(["--key-maps", work])
         if owners or kind == "java-content":
             args.extend(["--owner-as-of", "1706745600000"])  # 2024-02-01 UTC, milliseconds
         if name == "resumed":
@@ -552,6 +575,8 @@ def load(name):
                     assert row["return_customer_party_id"] == ("PROOF_OTHER" if shared else None)
         assert sum(map(len, scoped)) == 17
         return scoped
+    if audit:
+        return check_audit(dict(zip(tables, values, strict=True)))
     if prices:
         # The target's seed has a rule too, with the stamp of its own load.
         rules, parameters, rows = values = [
@@ -663,6 +688,27 @@ def check_orders(data):
     assert all(not data[t] for t in tables if t not in {
         "order_header", "order_part", "order_item", "order_content", "shipment_item_source",
         "payment", "payment_leg", "payment_organization"})
+
+
+def check_audit(data):
+    contact, = [row["party_contact_mech_id"] for row in data["party_contact_mech"] if row["party_id"] == "PROOF_CUSTOMER"]
+    meter, = [row["asset_meter_id"] for row in data["asset_meter"] if row["user_id"] is None]
+    sibling, = [row["order_id"] for row in data["order_header"] if row["lead_order_id"] == "PROOF_SPLIT"]
+    # The target logs its own changes under its own IDs.
+    rows = [row for row in data["entity_audit_log"] if row["audit_history_seq_id"].startswith("JA")]
+    assert len(rows) == 7
+    assert all(row["changed_by_user_id"] == "OLD_USER" and row["changed_date"].startswith("2024-01-03") for row in rows)
+    keys = {(row["changed_entity_name"].split(".")[-1], row["pk_primary_value"], row["pk_secondary_value"]) for row in rows}
+    for key in [("PartyContactMech", contact, None), ("AssetMeter", meter, None), ("OrderHeader", "PROOF_SPLIT", None),
+                ("OrderPart", sibling, "01"), ("Product", "100001", None)]:
+        assert key in keys, key
+    marked = {row["pk_primary_value"][:2]: row for row in rows if row["pk_primary_value"].startswith(("JH", "JM"))}
+    assert json.loads(marked["JH"]["original_key_json"])["secondary"] == "DELETED"
+    assert json.loads(marked["JM"]["original_key_json"])["secondary"] == "0003"
+    codes = [row for row in rows if row["changed_field_name"] == "verifyCode"]
+    assert len(codes) == 2 and all(row["new_value_text"] == "_VALUE_NOT_IMPORTED_" for row in codes)
+    assert not any(code in json.dumps(rows) for code in ("123456", "111111", "222222"))
+    return [rows]
 
 
 def check_order_maps(db, kind, data):
@@ -789,6 +835,11 @@ try:
                 assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (written,)
                 assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(written,), (written,)]
                 assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == excluded
+                continue
+            if audit:
+                if kind == "java-audit":
+                    assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (7,)
+                    assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(7,), (7,)]
                 continue
             if orders:
                 check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))
