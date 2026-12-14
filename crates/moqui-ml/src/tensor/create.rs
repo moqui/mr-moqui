@@ -56,7 +56,7 @@ impl Tensor {
         #[cfg(any(feature = "cuda", feature = "metal"))]
         let shape: Shape = shape.into();
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_cannot_make(d, dtype, shape.elem_count()) {
+        if super::launches_over_none(d, shape.elem_count()) {
             let host = candle_core::Tensor::zeros(shape, dtype.to_candle(), &candle_core::Device::Cpu)?;
             return Ok(Tensor(super::candle_onto(&host, d)?));
         }
@@ -69,7 +69,7 @@ impl Tensor {
         #[cfg(any(feature = "cuda", feature = "metal"))]
         let shape: Shape = shape.into();
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_cannot_make(d, dtype, shape.elem_count()) {
+        if super::launches_over_none(d, shape.elem_count()) {
             let host = candle_core::Tensor::ones(shape, dtype.to_candle(), &candle_core::Device::Cpu)?;
             return Ok(Tensor(super::candle_onto(&host, d)?));
         }
@@ -83,7 +83,7 @@ impl Tensor {
         #[cfg(any(feature = "cuda", feature = "metal"))]
         let shape: Shape = shape.into();
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_cannot_make(d, <T as WithDType>::dtype(), shape.elem_count()) {
+        if super::launches_over_none(d, shape.elem_count()) {
             let host = candle_core::Tensor::full(value, shape, &candle_core::Device::Cpu)?;
             return Ok(Tensor(super::candle_onto(&host, d)?));
         }
@@ -93,7 +93,7 @@ impl Tensor {
     #[inline]
     pub fn zeros_like(&self) -> Result<Tensor> {
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_cannot_make(self.0.device(), self.dtype(), self.elem_count()) {
+        if super::launches_over_none(self.0.device(), self.elem_count()) {
             return super::on_candle_host(&[self], |h| h[0].zeros_like());
         }
         Ok(Tensor(self.0.zeros_like()?))
@@ -102,7 +102,7 @@ impl Tensor {
     #[inline]
     pub fn ones_like(&self) -> Result<Tensor> {
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::gpu_cannot_make(self.0.device(), self.dtype(), self.elem_count()) {
+        if super::launches_over_none(self.0.device(), self.elem_count()) {
             return super::on_candle_host(&[self], |h| h[0].ones_like());
         }
         Ok(Tensor(self.0.ones_like()?))

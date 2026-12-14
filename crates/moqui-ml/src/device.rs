@@ -344,6 +344,19 @@ pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
     candle_gpu_memory(device.as_candle()?)
 }
 
+/// Has `device` give the system back what the tensors dropped so far held there. candle's Metal keeps a dropped
+/// tensor's buffer until it next waits for the GPU, so that an unloaded model's weights stayed allocated (and a mapped
+/// file's map open) for as long as nothing else ran there; the others free theirs or keep a pool that
+/// [`gpu_memory`] knows. A failure is logged.
+pub(crate) fn give_back(device: &Device) {
+    if !device.is_metal() {
+        return;
+    }
+    if let Err(e) = device.synchronize() {
+        tracing::warn!("{} did not free an unloaded model's memory: {e}", device_name(device));
+    }
+}
+
 #[cfg(feature = "cuda")]
 fn cuda_memory(cuda: &candle_core::CudaDevice) -> Option<crate::hardware::Memory> {
     let (free, total) = cuda.cuda_stream().context().mem_get_info().ok()?;

@@ -18,10 +18,11 @@
 //! plans/archive/ML-Burn-Engine.md §2, Weights): its tensors are made on candle and kept as facade tensors. A llama,
 //! Qwen2 or Qwen3 file's tensors are then named as transformers names them (hf.rs).
 //!
-//! On the CPU the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor borrows its
-//! blocks from the map, so they are the file's pages in the page cache, read at their first use, rather than a second
-//! copy in the process's own memory. A GPU's tensors are read from the file and uploaded, so no map holds their pages
-//! in the process once they are there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each
+//! On the CPU and on Metal the file is mapped, not read ([`map_file`], plans/Candle-Upstream.md B): a quantized tensor
+//! borrows its blocks from the map, so they are the file's pages in the page cache, read at their first use, rather than
+//! a second copy in the process's own memory; on a Mac the GPU reads the same pages, its memory being the system's. A
+//! discrete GPU's tensors are read from the file and uploaded, so no map holds their pages in the process once they are
+//! there. Mapping is off with `ml@map-weights` false ([`LoadOptions::map_weights`], each
 //! engine's) and on a system other than Unix (on Windows a mapped file cannot be replaced or removed, which the store
 //! does to a loaded model's files), and a file that cannot be mapped (a filesystem that refuses it) is read instead.
 
@@ -88,15 +89,23 @@ pub(super) fn read(path: &Path, options: &LoadOptions) -> Result<GgufRead> {
     })
 }
 
-/// Whether a load on the CPU maps its GGUF: its engine's `ml@map-weights` (`on`), on Unix alone.
+/// Whether a load maps its GGUF for the tensors it keeps in the system's memory: its engine's `ml@map-weights` (`on`),
+/// on Unix alone.
 pub(crate) fn maps(on: bool) -> bool {
     cfg!(unix) && on
 }
 
-/// `file` mapped for its CPU tensors (`path` names it in the log), or `None` when mapping is off ([`maps`]) or the file
-/// does not map (a filesystem that refuses it; logged): the caller reads it instead. Mapping the file whose header was
-/// read, not its path again, keeps the header and the blocks one file's when another is renamed over it meanwhile.
-pub(crate) fn map_for_cpu(path: &Path, file: &File, on: bool) -> Option<Arc<Mmap>> {
+/// Whether a tensor on `device` can borrow its blocks from a map of the file: the CPU's, and Metal's, whose buffers can
+/// be the file's own pages.
+pub(crate) fn borrows(device: &candle_core::Device) -> bool {
+    device.is_cpu() || device.is_metal()
+}
+
+/// `file` mapped for the tensors that borrow from it ([`borrows`]; `path` names it in the log), or `None` when mapping is
+/// off ([`maps`]) or the file does not map (a filesystem that refuses it; logged): the caller reads it instead. Mapping
+/// the file whose header was read, not its path again, keeps the header and the blocks one file's when another is
+/// renamed over it meanwhile.
+pub(crate) fn map_for(path: &Path, file: &File, on: bool) -> Option<Arc<Mmap>> {
     if !maps(on) {
         return None;
     }
@@ -112,15 +121,15 @@ pub(crate) fn map_for_cpu(path: &Path, file: &File, on: bool) -> Option<Arc<Mmap
     }
 }
 
-/// The bytes of the quantized tensors of the GGUF at `path`: what a load on the CPU leaves mapped ([`map_for_cpu`]),
+/// The bytes of the quantized tensors of the GGUF at `path`: what a load on the CPU leaves mapped ([`map_for`]),
 /// while its f32, f16 and bf16 tensors are dequantized into the process's own memory. Read from its tensor table with
 /// the metadata passed over (moqui-ml-meta's reader). `None` when the header does not read.
 pub(crate) fn quantized_bytes(path: &Path) -> Option<u64> {
     moqui_ml_meta::store::gguf::quantized_bytes(path)
 }
 
-/// `file` mapped read-only, whole: [`Content::tensor_mapped`] and [`TensorInfo::read_mapped`] lend a CPU tensor its
-/// blocks from the map, which the tensor keeps alive.
+/// `file` mapped read-only, whole: [`Content::tensor_mapped`] and [`TensorInfo::read_mapped`] lend a tensor its blocks
+/// from the map, which the tensor keeps alive.
 pub(crate) fn map_file(file: &File) -> std::io::Result<Arc<Mmap>> {
     // SAFETY: a mapped file must not be truncated or written in place while a tensor from it lives (a page past a
     // truncated end faults with SIGBUS). The store never does: a download is written beside the file and renamed into
@@ -130,25 +139,26 @@ pub(crate) fn map_file(file: &File) -> std::io::Result<Arc<Mmap>> {
     unsafe { memmap2::MmapOptions::new().map(file) }.map(Arc::new)
 }
 
-/// Where a GGUF file's tensors are read from: its map for tensors on the CPU, which borrow their blocks from it, or the
-/// file for a GPU's, read and uploaded (read through a map, their pages would stay mapped in the process).
+/// Where a GGUF file's tensors are read from: its map for tensors on the CPU and Metal, which borrow their blocks from
+/// it, or the file for another GPU's, read and uploaded (read through a map, their pages would stay mapped in the
+/// process).
 enum Source {
     Mapped(Arc<Mmap>),
     Read(File),
 }
 
 impl Source {
-    /// The file at `path` and its header, then mapped when `device` is the CPU and mapping is on ([`map_for_cpu`]).
+    /// The file at `path` and its header, then mapped when `device` borrows from a map and mapping is on ([`map_for`]).
     fn open(path: &Path, device: &candle_core::Device, map_weights: bool) -> Result<(Content, Source)> {
         let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
-        if let Some(map) = device.is_cpu().then(|| map_for_cpu(path, &file, map_weights)).flatten() {
+        if let Some(map) = borrows(device).then(|| map_for(path, &file, map_weights)).flatten() {
             return Ok((content, Source::Mapped(map)));
         }
         Ok((content, Source::Read(file)))
     }
 
-    /// The tensor `info` (its data at `offset` in the file) on `device`: borrowed from the map on the CPU.
+    /// The tensor `info` (its data at `offset` in the file) on `device`: borrowed from the map where there is one.
     fn read(&mut self, info: &TensorInfo, offset: u64, device: &candle_core::Device) -> candle_core::Result<QTensor> {
         match self {
             Source::Mapped(map) => info.read_mapped(map, offset, device),

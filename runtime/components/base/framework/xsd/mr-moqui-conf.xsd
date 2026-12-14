@@ -2161,10 +2161,10 @@ along with this software (see the LICENSE.md file). If not, see
                 long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
                 started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="map-weights" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
-                a GGUF's tensors held on the CPU are mapped from their file (its pages in the page cache, read at their
-                first use) rather than copied into the helper's memory; Unix only. false for model files on a network
-                filesystem, where a mapped page may fault when the server goes away. A mapped file must be replaced by
-                writing beside it and renaming, never by copying over it.</xs:documentation></xs:annotation></xs:attribute>
+                a GGUF's tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page
+                cache, read at their first use) rather than copied into the helper's memory; Unix only. false for model
+                files on a network filesystem, where a mapped page may fault when the server goes away. A mapped file
+                must be replaced by writing beside it and renaming, never by copying over it.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

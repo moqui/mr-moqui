@@ -192,8 +192,16 @@ fn macos_command_output_parses() {
         "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               10.\n\
                    Pages active:                            500.\nPages inactive:                           20.\n\
                    Pages speculative:                         5.\n";
-    assert_eq!(parse_vm_stat(vm_stat), Some(35 * 16384));
-    assert_eq!(parse_vm_stat("no header\n"), None);
+    assert_eq!(parse_vm_stat(vm_stat, 0), Some(35 * 16384));
+    assert_eq!(parse_vm_stat("no header\n", 0), None);
+    // mapped weights: with no figure of file pages, all of them come out
+    assert_eq!(parse_vm_stat(vm_stat, 30 * 16384), Some(5 * 16384));
+    assert_eq!(parse_vm_stat(vm_stat, 40 * 16384), Some(0));
+    // 32 file pages, at most 25 of them inactive or speculative: 7 at least are active, not in the figure already
+    let with_files = format!("{vm_stat}File-backed pages:                        32.\n");
+    assert_eq!(parse_vm_stat(&with_files, 0), Some(35 * 16384));
+    assert_eq!(parse_vm_stat(&with_files, 6 * 16384), Some(35 * 16384));
+    assert_eq!(parse_vm_stat(&with_files, 30 * 16384), Some(12 * 16384));
     assert_eq!(
         parse_sysctl("Apple M1 Pro\n8\n34359738368\n"),
         (Some("Apple M1 Pro".to_string()), Some(8), Some(34_359_738_368))

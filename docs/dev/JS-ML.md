@@ -295,9 +295,9 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
   (what went where), `context_length`, `contexts`, `mapped_bytes` (the bytes of its weights borrowed from a map of
-  the body, the experts left in RAM: file pages, which the engine's admission counts held), `mtp`, `meta(key)` (the
-  body's GGUF metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for the context length, its
-  caches allocated then, and `step(contexts, options)`: a step of each of several contexts (as their own `step`,
+  the body, the experts left in RAM or on Metal all of them: file pages, which the engine's admission counts held),
+  `mtp`, `meta(key)` (the body's GGUF metadata), `tokenizer()` (the body's), `context({seed})`: a `Qwen4Context` for
+  the context length, its caches allocated then, and `step(contexts, options)`: a step of each of several contexts (as their own `step`,
   `options` one object for all or an array of one each), the block drafting for all of them a round at a time and the model run once over all of their tokens,
   each one's tokens in order. The contexts must have caches of their own (not snapshots of one another). On two
   16 GB GPUs four contexts stepped together give about 1.6 times the tokens a second of one at a time, eight about 2
