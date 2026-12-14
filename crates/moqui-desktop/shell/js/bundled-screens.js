@@ -26380,22 +26380,23 @@ module.exports = {
             this.post('mailboxJoin', { contactListId: this.params.mailbox }).then(() => { this.loadMailbox(); this.loadData(); this.loadList(true); }, () => {});
         },
         mailboxLeave() {
+            const selected = { contactListId: this.params.mailbox, contactListPartyId: this.mailbox.contactListPartyId };
             this.confirm(t('Leave'), t('Leave this mailbox? Its posts stop coming to you.'), t('Leave'), true).then(() => {
-                this.post('mailboxLeave', { contactListId: this.params.mailbox }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
+                this.post('mailboxLeave', selected).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
             });
         },
         mailboxDelivery(value) {
-            this.post('mailboxDelivery', { contactListId: this.params.mailbox, deliveryEnumId: value }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
+            this.post('mailboxDelivery', { contactListId: this.params.mailbox, contactListPartyId: this.mailbox.contactListPartyId, deliveryEnumId: value }).then(() => { this.loadMailbox(); this.loadData(); }, () => {});
         },
-        mailboxAccept(member) { this.post('mailboxAddMember', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
-        mailboxDecline(member) { this.post('mailboxDecline', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
+        mailboxAccept(member) { this.post('mailboxAddMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
+        mailboxDecline(member) { this.post('mailboxDecline', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {}); },
         mailboxRemove(member) {
             this.confirm(t('Remove'), t('Remove from this mailbox') + ': ' + member.name, t('Remove'), true).then(() => {
-                this.post('mailboxRemoveMember', { contactListId: this.params.mailbox, partyId: member.partyId }).then(() => this.loadMailbox(), () => {});
+                this.post('mailboxRemoveMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId }).then(() => this.loadMailbox(), () => {});
             });
         },
         mailboxSetRole(member, roleTypeId) {
-            this.post('mailboxAddMember', { contactListId: this.params.mailbox, partyId: member.partyId, roleTypeId }).then(() => this.loadMailbox(), () => {});
+            this.post('mailboxAddMember', { contactListId: this.params.mailbox, contactListPartyId: member.contactListPartyId, partyId: member.partyId, roleTypeId }).then(() => this.loadMailbox(), () => {});
         },
         mailboxAddMember() {
             const partyId = this.mailboxDialog.addPartyId;

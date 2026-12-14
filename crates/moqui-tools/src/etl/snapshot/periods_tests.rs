@@ -115,6 +115,14 @@ fn business_roles_retain_period_keys_after_restart() {
     );
 }
 
+#[test]
+fn marketing_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::marketing("marketing"),
+        &["marketingCampaignPartyId", "contactListPartyId"],
+    );
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -622,4 +630,77 @@ fn java_deal_owners_conflict_across_parties_but_concurrent_contacts_are_valid() 
         let found = j.resolve(&table.name, &table.key(&row).unwrap()).unwrap();
         assert_eq!(found.is_some(), row["role_type_id"].as_str() == Some("Contact"));
     }
+}
+
+#[test]
+fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
+    let (mut set, mut mapper) = marketing::prepare("marketing");
+    set.mappings.retain(|m| m.table.name == "contact_list_email");
+    let table = set.mappings[0].table.clone();
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let mut rows = Vec::new();
+    for (list, kind, start, end, category) in [
+        ("a", "CONT_SUB_NOT", 1, 0, "wiki"),
+        ("a", "CONT_UNSUB_VER", 2, 5, "wiki"),
+        ("a", "CONT_UNSUB_VER", 7, 8, "wiki"),
+        ("b", "CONT_SUB_NOT", 2, 5, "wiki"),
+        ("b", "CONT_SUB_NOT", 3, 8, "wiki"),
+        ("c", "CONT_UNSUB_NOT", 3, 8, "wiki"),
+        ("c", "CONT_UNSUB_VER", 3, 8, "other"),
+        ("d", "CONT_EMAIL_TEMPLATE", 1, 4, "wiki"),
+        ("d", "CONT_EMAIL_TEMPLATE", 4, 7, "other"),
+        ("d", "CONT_UNSUB_NOT", 1, 4, ""),
+    ] {
+        let mut row: ValueMap = table.columns.iter().cloned().map(|k| (k, Value::Null)).collect();
+        for (name, value) in [
+            ("contact_list_id", list),
+            ("email_type_enum_id", kind),
+            ("wiki_page_category_id", category),
+            ("email_template_id", kind),
+        ] {
+            row.insert(name.into(), Value::string(value));
+        }
+        row.insert("from_date".into(), at(start));
+        if end != 0 {
+            row.insert("thru_date".into(), at(end));
+        }
+        row.insert("last_updated_stamp".into(), at(55));
+        rows.push(row);
+    }
+    let mut source = MemorySource::new(vec![(table, rows)]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    assert!(run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    drop(j);
+    let mut j = file.open(&set, "target", false);
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(j.counts("contact_list_email").unwrap()["failed"], 4);
+    assert_eq!(sink.rows.len(), 7);
+    for (start, end, flag) in [(1, 2, "N"), (2, 5, "Y"), (5, 7, "N"), (7, 8, "Y"), (8, 0, "N")] {
+        let policy = sink
+            .rows
+            .values()
+            .find(|r| r["contactListId"] == Value::string("a") && r["fromDate"] == at(start))
+            .unwrap();
+        assert_eq!(policy["thruDate"], if end == 0 { Value::Null } else { at(end) });
+        assert_eq!(policy["unsubscribeConfirmationRequired"], Value::string(flag));
+        assert_eq!(policy["noticeEmailTemplateId"], Value::string("CONT_SUB_NOT"));
+        assert_eq!(policy.contains_key("unsubscribeVerifyEmailTemplateId"), flag == "Y");
+    }
+    let category = |start| {
+        sink.rows
+            .values()
+            .find(|r| r["contactListId"] == Value::string("d") && r["fromDate"] == at(start))
+            .unwrap()
+    };
+    let joined = category(1);
+    assert!(joined.contains_key("unsubscribeNoticeEmailTemplateId") && joined.contains_key("outgoingEmailTemplateId"));
+    assert_eq!(joined["wikiPageCategoryId"], Value::string("wiki"));
+    assert_eq!(category(4)["wikiPageCategoryId"], Value::string("other"));
+    let contributions: i64 = j.conn.query_row(
+        "SELECT count(*) FROM contact_policy_source s JOIN etl_key_map k ON k.mapping=s.mapping AND k.source_key=s.owner",
+        [], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(contributions, 10);
 }

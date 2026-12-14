@@ -21,6 +21,7 @@ pub mod grants;
 mod journal;
 pub mod party_points;
 pub mod people;
+pub mod marketing;
 pub mod periods;
 pub mod proof;
 pub mod source;

@@ -340,6 +340,24 @@ pub fn business_roles(snapshot: &str) -> (Set, impl Mapper) {
     prepare(snapshot, "java-business-roles-1", &links)
 }
 
+pub(super) fn marketing(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.marketing.campaign.MarketingCampaignParty",
+            table: "marketing_campaign_party",
+            scope: "marketing_campaign_id party_id role_type_id",
+            fields: "",
+        },
+        Link {
+            entity: "mantle.marketing.contact.ContactListParty",
+            table: "contact_list_party",
+            scope: "contact_list_id party_id",
+            fields: "status_id preferred_contact_mech_id opt_in_verify_code",
+        },
+    ];
+    prepare(snapshot, "java-marketing-1", &links)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -571,6 +589,7 @@ impl Mapper for Periods {
                         &[scope[0].clone(), scope[1].clone(), row["type_enum_id"].clone()][..]
                     } else if (m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian"))
                         || (m.name == "empl_position_party" && scope[2].as_str() == Some("Employee"))
+                        || (m.name == "marketing_campaign_party" && scope[2].as_str() == Some("MarketingOrganization"))
                         || (m.name == "sales_opportunity_party"
                             && matches!(
                                 scope[2].as_str(),

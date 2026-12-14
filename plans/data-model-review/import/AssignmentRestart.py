@@ -33,7 +33,17 @@ sets = {
 }
 people = sys.argv[2:] == ["--people"]
 business = sys.argv[2:] == ["--business-roles"]
-assert people or business or len(sys.argv) == 2
+marketing = sys.argv[2:] == ["--marketing"]
+assert people or business or marketing or len(sys.argv) == 2
+marketing_packages = {
+    "marketing_campaign_party": "mantle.marketing.campaign",
+    "contact_list_party": "mantle.marketing.contact",
+    "market_segment_party": "mantle.marketing.segment",
+    "tracking_code_visit": "mantle.marketing.tracking",
+    "contact_list_policy": "mantle.marketing.contact",
+}
+if marketing:
+    sets = {"java-marketing": list(marketing_packages)}
 role_packages = {
     "gl_account_category_member": "mantle.ledger.account",
     "tax_authority_party": "mantle.other.tax",
@@ -57,6 +67,8 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if marketing:
+        package = marketing_packages[name]
     if business:
         package = role_packages[name]
     if people:
@@ -95,7 +107,18 @@ business_parents = """<entity-facade-xml type="install">
 <mantle.request.requirement.Requirement requirementId="PROOF_REQ"/>
 <mantle.sales.opportunity.SalesOpportunity salesOpportunityId="PROOF_DEAL"/>
 </entity-facade-xml>"""
-parents.write_text(business_parents if business else """<entity-facade-xml type="install">
+marketing_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
+<mantle.marketing.campaign.MarketingCampaign marketingCampaignId="PROOF_CAMPAIGN" organizationPartyId="PROOF_ORG"/>
+<mantle.marketing.contact.ContactList contactListId="PROOF_LIST"/>
+<mantle.marketing.segment.MarketSegment marketSegmentId="PROOF_SEGMENT"/>
+<mantle.marketing.tracking.TrackingCode trackingCodeId="PROOF_CODE"/>
+<moqui.server.Visit visitId="PROOF_VISIT" fromDate="1265184000000"/>
+<moqui.basic.email.EmailTemplate emailTemplateId="PROOF_TEMPLATE" description="Test notification"/>
+<moqui.basic.email.EmailTemplate emailTemplateId="PROOF_VERIFY" description="Test verification"/>
+</entity-facade-xml>"""
+people_parents = """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
 <mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
 <mantle.party.PartyRelationship partyRelationshipId="PROOF_JOB" fromPartyId="PROOF_PARTY" toPartyId="PROOF_ORG" relationshipTypeEnumId="PrtEmployee" fromDate="1265184000000"/>
@@ -107,7 +130,8 @@ parents.write_text(business_parents if business else """<entity-facade-xml type=
 <mantle.humanres.rate.PayGrade payGradeId="PROOF_GRADE"/>
 <moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="PayrollAdjustmentCalc"/>
 <mantle.humanres.employment.PayrollAdjCalcService adjCalcServiceId="PROOF_ADJ" serviceRegisterId="PROOF_REGISTER"/>
-</entity-facade-xml>""" if people else """<entity-facade-xml type="install">
+</entity-facade-xml>"""
+work_parents = """<entity-facade-xml type="install">
 <mantle.work.effort.WorkEffort workEffortId="PROOF_JOB" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
 <mantle.work.effort.WorkEffort workEffortId="PROOF_INSTANCE" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
 <mantle.work.effort.WorkEffort workEffortId="PROOF_OTHER" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
@@ -117,7 +141,14 @@ parents.write_text(business_parents if business else """<entity-facade-xml type=
 <mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_PRODUCT"/>
 <mantle.product.asset.AssetPool assetPoolId="PROOF_POOL" description="Test pool"/>
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
-</entity-facade-xml>""")
+</entity-facade-xml>"""
+fixture, parent_xml = (
+    ("marketing", marketing_parents) if marketing else
+    ("business-roles", business_parents) if business else
+    ("people", people_parents) if people else
+    ("assignments", work_parents)
+)
+parents.write_text(parent_xml)
 
 times = {}
 
@@ -178,6 +209,8 @@ subprocess.run(
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
 src = tables if people or business else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+if marketing:
+    src = [t if t != "contact_list_policy" else "contact_list_email" for t in tables]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -187,7 +220,6 @@ here = Path(__file__).parent
 keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
-fixture = "business-roles" if business else "people" if people else "assignments"
 sql.append((here / f"{fixture}-v1.sql").read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
@@ -222,6 +254,9 @@ def load(name):
         report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if marketing:
+        check_marketing(dict(zip(tables, values, strict=True)))
+        return values
     if business:
         check_roles(dict(zip(tables, values, strict=True)))
         return values
@@ -247,6 +282,20 @@ def load(name):
         entry = saved[pool][0]
         assert entry["asset_pool_id"] == "PROOF_POOL" and entry["from_date"] is None and entry["thru_date"] is None
     return values
+
+
+def check_marketing(rows):
+    assert len(rows["marketing_campaign_party"]) == 1
+    assert len(rows["tracking_code_visit"]) == 2
+    assert len(rows["market_segment_party"]) == 1 and rows["market_segment_party"][0]["from_date"] is None
+    members = sorted(rows["contact_list_party"], key=lambda r: r["from_date"])
+    assert [r["status_id"] for r in members] == ["CLPT_UNSUBSCRIBED", "CLPT_ACCEPTED"]
+    policies = sorted(rows["contact_list_policy"], key=lambda r: r["from_date"])
+    assert [p["unsubscribe_confirmation_required"] for p in policies] == list("NYNYN")
+    assert [p["from_date"][:10] for p in policies] == [f"2024-01-0{day}" for day in range(1, 6)]
+    assert [p["thru_date"] for p in policies] == [p["from_date"] for p in policies[1:]] + [None]
+    assert all(p["notice_email_template_id"] == "PROOF_TEMPLATE" for p in policies)
+    assert [p["unsubscribe_verify_email_template_id"] for p in policies] == [None, "PROOF_VERIFY", None, None, None]
 
 
 def check_roles(rows):
@@ -293,6 +342,14 @@ try:
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
             for table in names:
+                if table == "contact_list_policy":
+                    # The three source keys contribute seven times to five distinct periods.
+                    assert db.execute("""SELECT count(DISTINCT s.source_key), count(*), count(DISTINCT k.target_key)
+                        FROM contact_policy_source s JOIN etl_key_map k ON k.mapping=s.mapping AND k.source_key=s.owner
+                    """).fetchone() == (3, 7, 5)
+                    assert db.execute("""SELECT count(*) FROM outcome WHERE mapping LIKE 'contact_list_email%'
+                        GROUP BY target""").fetchall() == [(6,), (6,)]
+                    continue
                 count = db.execute("SELECT count(*) FROM etl_key_map WHERE mapping=?", (table,)).fetchone()[0]
                 assert count == len(clean[tables.index(table)]), table
                 states = db.execute(
@@ -303,6 +360,6 @@ try:
                 assert [n for _, state, n in states if state == "excluded"] == (
                     [1, 1] if kind == "java-work-links" else []
                 )
-    print(f"PASS {len(sets)} sets, {sum(map(len, clean))} keys, {len(tables)} tables, 2 targets, 2 seed reloads each")
+    print(f"PASS {len(sets)} sets, {sum(map(len, clean))} target rows, {len(tables)} tables, 2 targets, 2 seed reloads each")
 finally:
     subprocess.run([pg / "pg_ctl", "-D", database, "-w", "stop"], check=True)

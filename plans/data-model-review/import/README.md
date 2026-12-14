@@ -15,6 +15,7 @@ PostgreSQL tools installed and the current Mantle checkout present.
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -26,7 +27,23 @@ excluded. The second command uses [People rows](people-v1.sql) with the same res
 It checks all eleven tables, including the undated class skill, the pay detail reference and
 four installed wage periods at Java decimal precision. The [business role fixture](business-roles-v1.sql)
 checks a return to a former case assignee and deal representative, simultaneous case roles,
-tax registrations, ledger percentages and requirement roles. A failed or blocked row fails the test. Keep the temporary directories private.
+tax registrations, ledger percentages and requirement roles. The [marketing fixture](marketing-v1.sql)
+checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
+and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
+
+### Reconciling list templates
+
+`java-marketing` reads Java's `contact_list_email` twice, once for starts and once for ends.
+A period begins at each change where a template binding remains active. When several
+bindings change together, one owns the new ID. The remaining boundary projections are
+excluded. A gap produces no period. Check `contact_policy_source` in the journal for the
+complete mapping, including a binding that spans several policies. Join each contribution's
+`mapping` and `owner` to `etl_key_map.mapping` and `etl_key_map.source_key`, and verify
+the corresponding `outcome` is written on the intended target. Count distinct original
+keys separately from destination periods. The fixture has three keys, five policies and
+seven contributions. Resolve conflicting active categories, overlapping bindings of the
+same type and unsupported template types before enabling mail.
+
 
 ## Retired Java tables with dated keys
 
