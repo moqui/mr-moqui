@@ -138,3 +138,30 @@ feature("a failed action rolls back its claim and a global key cannot move targe
         out.result.applied == true
     }
 })
+
+feature("only a completed receipt is reopened, and it then takes a new result", {
+    when() {
+        const lib = library()
+        const reopenRequest = {...request, callerKey: "reopen"}
+        transaction(() => lib.complete(lib.claim(reopenRequest).row, JSON.stringify({first: true})))
+        const pendingRefused = transaction(() => {
+            const {row} = lib.claim({...request, callerKey: "reopen-pending"})
+            try {
+                lib.reopen(row)
+                return false
+            } catch (error) {
+                return /completed receipt/.test(error.message)
+            }
+        })
+        transaction(() => {
+            const row = lib.previous(reopenRequest, true)
+            lib.reopen(row)
+            lib.complete(row, JSON.stringify({second: true}))
+        })
+        return {pendingRefused, kept: JSON.parse(lib.previous(reopenRequest).resultJson)}
+    },
+    then(out) {
+        out.pendingRefused == true
+        out.kept.second == true
+    }
+})

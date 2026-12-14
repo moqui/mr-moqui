@@ -50,6 +50,9 @@ preserving a globally reserved key. The scoped key hashes a JSON tuple including
 compares each original part on replay. An overlapping insert may need a retry in a new transaction. A result
 with `applied: true` consumes the key. Return safe fields only, using the optional `kept` callback to select them.
 The daily cleanup removes receipts with an elapsed `expireDate`. Keep durable business facts on their own records.
+When a completed result no longer stands (every message a send made was undone, so a resend is a new send), read the
+receipt locked with `previous(request, true)` and pass it to `reopen(row)` in the same transaction: the next completion
+records the new result, and a rollback keeps the old one. Never write the receipt's fields yourself.
 
 For a preview, `confirm(request, domain)` also requires `previewId`, `fingerprint` and `requestHash`. The domain
 provides `authorized()`, `lockPreview(id)`, `recalculate(preview)` and `apply(preview)`. Lock the preview row

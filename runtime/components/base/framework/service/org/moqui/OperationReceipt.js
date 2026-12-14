@@ -67,6 +67,17 @@ function complete(row, resultJson, resultEntityName = null, resultId = null) {
     store(() => row.update())
 }
 
+// A completed receipt of the caller's whose kept result no longer stands (every message a send made was undone), reopened
+// in the caller's transaction so the next completion records the new result; a rollback restores the old answer. Take the
+// row from previous(request, true), locked, so an overlapping retry waits and then sees the new answer.
+function reopen(row) {
+    if (!ec.transaction.isTransactionInPlace()) throw new Error("Reopening an operation needs a transaction")
+    if (row?.getEntityName() !== ENTITY || row.userId !== ec.user.userId || !row.completedDate)
+        throw new Error("The operation must be the caller's completed receipt")
+    row.setFields({resultJson: null, resultEntityName: null, resultId: null, completedDate: null}, true, null, null)
+    store(() => row.update())
+}
+
 // Only applied changes consume a key. A domain refusal can be corrected and retried with the same key.
 function once(request, action, kept = result => result) {
     const {row, duplicate} = claim(request)
@@ -115,4 +126,4 @@ function client(serviceName, clientRef) {
     }
 }
 
-;({identity, previous, claim, complete, once, confirm, current, client})
+;({identity, previous, claim, complete, reopen, once, confirm, current, client})

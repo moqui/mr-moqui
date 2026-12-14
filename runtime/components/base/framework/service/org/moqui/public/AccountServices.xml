@@ -171,7 +171,8 @@
     <actions>
       <script><![CDATA[
             // One bulk delete per table, each on its own: a failing table is named and the rest still clean up.
-            ec.service.cleanupExpiredLocks()
+            try{ec.service.cleanupExpiredLocks()}
+            catch(error){ec.message.clearErrors();ec.logger.error('Expired lock cleanup failed: '+String(error?.message || error).split('\n')[0])}
             const old=ec.artifactExecution.disableAuthz()
             try{for(const name of ['BucketCounter','RegistrationChallenge','SsoHandoff','DelegatedSession']){
                 try{ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.cleanup#ExpiredRows')

@@ -13,6 +13,9 @@
  */
 
 //! Cluster-wide fixed windows. Every reservation checks its limit and adds under the same row lock.
+//! A window is chosen by the clock of the server that reserves (UTC hours and days), not the database's: with clock skew
+//! between members, a reservation near a window's edge can land in the neighbouring window, so a limit can be passed
+//! briefly there. The leases ([`crate::cluster::lock`]) use the database clock, as fencing needs; a limit does not.
 //! Keep voice block lists, replay records and rolling histories separate from these counters.
 
 use std::collections::BTreeMap;

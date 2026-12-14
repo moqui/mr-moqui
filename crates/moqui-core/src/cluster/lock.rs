@@ -182,7 +182,7 @@ impl<'a> Name<'a> {
 
     pub fn release(self, facade: &EntityFacade, token: &str) -> Result<bool, Error> {
         let condition = self.owned(token);
-        if matches!(self.scope, "AcmeOrder" | "MonitorScope" | "ShareZip") {
+        if DELETED_ON_RELEASE.contains(&self.scope) {
             let (stmt, tx) = facade.with_group(ENTITY, |def, dialect, _, tx| {
                 Ok((sql::delete(def, dialect, Some(&condition))?, tx.clone()))
             })?;
@@ -231,10 +231,15 @@ impl<'a> Name<'a> {
     }
 }
 
+/// The scopes whose rows a release deletes, as each key is used once (an order, a scope run, a zip), and that
+/// [`cleanup`] removes when they lapsed without a release. One list, so a scope is never released by delete without
+/// being cleaned up, or released by clearing and kept forever.
+const DELETED_ON_RELEASE: [&str; 3] = ["AcmeOrder", "MonitorScope", "ShareZip"];
+
 /// The maintenance job uses conditional deletes so a renewed or replaced lock is never removed by key alone.
 pub fn cleanup(facade: &EntityFacade) {
     let before = super::db_now(facade).saturating_sub(86_400_000);
-    for scope in ["AcmeOrder", "MonitorScope", "ShareZip"] {
+    for scope in DELETED_ON_RELEASE {
         let condition = Condition::and(vec![
             Condition::equals("lockScope", Value::string(scope)),
             Condition::less("leaseExpireDate", stamp_value(before)),

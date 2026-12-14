@@ -323,9 +323,11 @@ impl GitProvider {
         if options.dry_run {
             return run();
         }
+        // the cluster member's id, as the repository lease names its owner (`lease.rs`)
         let owner =
-            moqui_core::context::ExecutionContext::with_current(|ec| moqui_core::drain::instance_id(ec.factory()))
-                .unwrap_or_else(|| format!("local-{}", std::process::id()));
+            moqui_core::context::ExecutionContext::with_current(|ec| moqui_core::cluster::instance_id(ec.factory()))
+                .flatten()
+                .unwrap_or_else(|| std::process::id().to_string());
         let lease = options.deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(600);
         let name = moqui_core::cluster::lock::Name::new("GitCollect", repository_id);
         let Some(held) = name.claim(entity, &owner, lease)? else {
