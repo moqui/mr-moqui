@@ -260,7 +260,11 @@ impl Mapper for Owners {
                 if evidence.iter().flatten().count() > 1 {
                     return Ok(Outcome::Failed("owner_conflict"));
                 }
-                nullable = true;
+                // Unassigned intake has no organization; a request naming a store, facility or project whose owner is
+                // not an internal organization (or is missing) is reported rather than imported as intake.
+                nullable = ["product_store_id", "facility_id", "root_work_effort_id"]
+                    .iter()
+                    .all(|name| field(name).is_none());
                 evidence.pop().flatten()
             }
             "requirement" => {
@@ -427,7 +431,9 @@ impl Facts<'_> {
             }
             let Some([root,parent,party,facility,kind,purpose])=self.0.query_row("SELECT root_work_effort_id,parent_work_effort_id,
               owner_party_id,facility_id,work_effort_type_enum_id,purpose_enum_id FROM d1_work_effort WHERE work_effort_id=?",
-              [&id],|r|Ok([r.get::<_,Option<String>>(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?])).optional().map_err(db)? else{return Ok(Some(CONFLICT.into()))};
+              [&id],|r|Ok([r.get::<_,Option<String>>(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?])).optional().map_err(db)? else{
+                // a reference to work missing from the source: its owner is unknown, not in conflict
+                return Ok(None)};
             if let Some(root) = root.filter(|r| *r != id) {
                 if expected.as_ref().is_some_and(|want| *want != root) {
                     return Ok(Some(CONFLICT.into()));

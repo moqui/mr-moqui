@@ -92,6 +92,15 @@ fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held(
             project("budget", &[("time_period_id", "missing")]),
             Outcome::Failed("owner_unknown")
         ));
+        // a request naming a store of no internal organization, or work missing from the source, is not intake
+        assert!(matches!(
+            project("request", &[("product_store_id", "NOWHERE")]),
+            Outcome::Failed("owner_unknown")
+        ));
+        assert!(matches!(
+            project("request", &[("root_work_effort_id", "gone")]),
+            Outcome::Failed("owner_unknown")
+        ));
         assert!(matches!(
             project("work_effort", &[("work_effort_id", "bad")]),
             Outcome::Failed("owner_conflict")
@@ -111,6 +120,7 @@ fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held(
             ("work_effort", vec![("work_effort_id", "production")], Some("A")),
             ("work_effort", vec![("work_effort_id", "child")], Some("A")),
             ("request", vec![("root_work_effort_id", "project")], Some("A")),
+            ("request", vec![], None),
             (
                 "request",
                 vec![("request_type_enum_id", "RqtHrCase"), ("facility_id", "WH")],
