@@ -26,11 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::driver::DbDriver;
 use moqui_core::transaction::PoolConfig;
 use moqui_host::db::embedded::{EmbeddedCluster, StartOptions, SuperuserPassword};
-use moqui_host::{load_data, LoadFlags};
+use moqui_host::LoadFlags;
 use moqui_lib::object::{to_plain_string, Value};
 
 /// The fixture: two customers (one wholesale), three orders from the retail org (one cancelled), two invoices, and a
@@ -141,7 +142,7 @@ fn mantle_search_callers_on_the_search_facade() {
         data_types: Some(vec!["all".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &flags);
 
     // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/archive/Sealed-Secrets.md S4)
     let mut options = StartOptions::new(30);

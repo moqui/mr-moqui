@@ -21,11 +21,12 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::entity::EntityFacade;
 use moqui_core::user::hash_password;
 use moqui_host::db::embedded::EmbeddedCluster;
 use moqui_host::db::entity_facade::open_entity_facade;
-use moqui_host::{load_data, start_server, LoadFlags};
+use moqui_host::{start_server, LoadFlags};
 use moqui_lib::object::Value;
 
 #[test]
@@ -110,7 +111,7 @@ fn rest_enum_types_login_and_session_survive_restart() {
         std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base")).unwrap();
     moqui_core::context::layout::link_base_set(&base, &runtime).unwrap();
 
-    let seed = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    let seed = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     assert!(seed.enumeration > 0, "enumeration {}", seed.enumeration);
 
     let demo = base.join("webroot/data/WebrootSecurityDemoData.xml");
@@ -119,7 +120,7 @@ fn rest_enum_types_login_and_session_survive_restart() {
         data_types: Some(vec!["demo".to_string()]),
         ..LoadFlags::default()
     };
-    let demo_report = load_data(&runtime, &framework, &cluster_dir, &demo_flags).unwrap();
+    let demo_report = load_data(&runtime, &framework, &cluster_dir, &demo_flags);
     assert!(demo_report.records > 0, "demo records {}", demo_report.records);
 
     let stored = hash_password("secret").unwrap();
@@ -145,7 +146,7 @@ fn rest_enum_types_login_and_session_survive_restart() {
         location: Some(grant.display().to_string()),
         ..LoadFlags::default()
     };
-    let grant_report = load_data(&runtime, &framework, &cluster_dir, &grant_flags).unwrap();
+    let grant_report = load_data(&runtime, &framework, &cluster_dir, &grant_flags);
     assert!(grant_report.records > 0, "grant records {}", grant_report.records);
 
     // 0 binds an ephemeral cluster port, so a test run beside another server does not need 8444 free.

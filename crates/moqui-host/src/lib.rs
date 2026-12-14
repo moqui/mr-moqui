@@ -1533,6 +1533,8 @@ pub struct LoadFlags {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadReport {
     pub records: u64,
+    /// Each file that failed and why. The file's own transaction rolled back and the load went on with the next.
+    pub failed_files: Vec<moqui_core::entity::load_feed::LoadFailure>,
     /// Startup loaded an empty database, requiring factory reinitialization.
     pub empty_db_loaded: bool,
     pub enumeration: i64,
@@ -1657,7 +1659,7 @@ fn datasource_target(conf: &moqui_core::entity::datasource::DatasourceConf, clus
 /// # Errors
 ///
 /// Returns an error when the build has no embedded Postgres, boot fails, a table cannot be created,
-/// or a data file fails.
+/// or the one file `location` names fails. A file that fails among others is in [`LoadReport::failed_files`].
 pub fn load_data(
     runtime_dir: impl AsRef<std::path::Path>,
     framework_dir: impl AsRef<std::path::Path>,
@@ -2812,7 +2814,7 @@ fn load_in_context(
     };
     let options = load_options(flags);
     let mut records = 0_u64;
-    let mut failed_files = 0_u64;
+    let mut failed_files = Vec::new();
     let load_started = std::time::Instant::now();
     let types = flags
         .data_types
@@ -2865,12 +2867,13 @@ fn load_in_context(
             match load_one(facade, location, &options, &mut failed_files) {
                 Ok(loaded) => records = records.saturating_add(loaded),
                 Err(err) => {
-                    tracing::error!(
-                        "Skipping to next file after error loading {location}: {}",
-                        moqui_core::entity::load_feed::error_chain(&err)
-                    );
+                    let reason = moqui_core::entity::load_feed::error_chain(&err);
+                    tracing::error!("Skipping to next file after error loading {location}: {reason}");
                     report_message_errors(location);
-                    failed_files += 1;
+                    failed_files.push(moqui_core::entity::load_feed::LoadFailure {
+                        location: location.clone(),
+                        reason,
+                    });
                 }
             }
         }
@@ -2885,8 +2888,11 @@ fn load_in_context(
         "Data load of {records} records finished in {:.3} seconds",
         load_started.elapsed().as_secs_f64()
     );
-    if failed_files > 0 {
-        tracing::error!("{failed_files} data files failed to load and were skipped, see the errors above");
+    if !failed_files.is_empty() {
+        tracing::error!(
+            "{} data files failed to load and were skipped, see the errors above",
+            failed_files.len()
+        );
     }
     // Report counts Java does not make, counted in Rust-only bins.
     let report = moqui_core::entity::RustOnlyEntityHits::enter(moqui_core::entity::RustOnlyEntityHits::LOAD_REPORT);
@@ -2898,6 +2904,7 @@ fn load_in_context(
     );
     Ok(LoadReport {
         records,
+        failed_files,
         empty_db_loaded: startup
             && existing == 0
             && flags.location.is_none()
@@ -2986,13 +2993,13 @@ fn load_one(
     facade: &moqui_core::entity::EntityFacade,
     location: &str,
     options: &moqui_core::entity::load_feed::LoadOptions,
-    failed_files: &mut u64,
+    failed_files: &mut Vec<moqui_core::entity::load_feed::LoadFailure>,
 ) -> Result<u64, moqui_lib::error::Error> {
     let started = std::time::Instant::now();
     tracing::info!("Loading entity data from {location}");
     let loaded = moqui_core::entity::load_feed::load_entity_data(facade, location, options)?;
     let records = loaded.records;
-    *failed_files += u64::try_from(loaded.failures.len()).unwrap_or(u64::MAX);
+    failed_files.extend(loaded.failures);
     report_message_errors(location);
     tracing::info!(
         "Loaded {records} records from {location} in {:.2}s",

@@ -312,7 +312,18 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
         build_artifact_index: matches!(mode, DbMode::Snapshot),
         ..crate::LoadFlags::default()
     };
-    crate::load_data(scratch, framework, &cluster, &flags)?;
+    let report = crate::load_data(scratch, framework, &cluster, &flags)?;
+    if !report.failed_files.is_empty() {
+        // specs on a database missing a file's rows would fail somewhere else, and the snapshot would keep it so
+        let failed = report
+            .failed_files
+            .iter()
+            .map(|file| format!("\n  {}: {}", file.location, file.reason));
+        return Err(Error::new(format!(
+            "The test database is missing the data files that failed to load:{}",
+            failed.collect::<String>()
+        )));
+    }
     tracing::warn!("Loaded in {:.1}s", started.elapsed().as_secs_f64());
     if let Some(dump) = dump {
         if let Some(dir) = dump.parent() {

@@ -21,10 +21,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::driver::DbDriver;
 use moqui_core::transaction::PoolConfig;
 use moqui_host::db::entity_facade::open_entity_facade;
-use moqui_host::{load_data, LoadFlags};
+use moqui_host::LoadFlags;
 use moqui_lib::object::Value;
 
 #[cfg(all(unix, feature = "embedded-postgres"))]
@@ -39,7 +40,7 @@ fn framework_seed_and_fixture_load() {
     std::fs::create_dir_all(&cluster_dir).unwrap();
     let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
 
-    let report = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    let report = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     assert!(
         report.test_fts_before_load,
         "TestFts table was missing before the seed load"
@@ -99,7 +100,7 @@ fn framework_seed_and_fixture_load() {
         service_files: vec![service],
         ..LoadFlags::default()
     };
-    let fixture = load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
+    let fixture = load_data(&runtime, &framework, &cluster_dir, &flags);
     assert!(fixture.test_fts_before_load);
     // The plain entity element is the counted record. The entity-auto create and the inline
     // service run, and `load_entity_data` does not add them to the record count.
@@ -183,7 +184,7 @@ fn load_flag_types_selects_data_files() {
         disable_fk_create: true,
         ..LoadFlags::default()
     };
-    let report = load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
+    let report = load_data(&runtime, &framework, &cluster_dir, &flags);
     assert!(report.enumeration > 0, "enumerations are seed");
     assert!(report.security_checks > 0, "entity ECAs stayed on");
     // CurrencyData is seed-initial, so its BTC unit of measure was not loaded.
@@ -201,7 +202,7 @@ fn load_flag_raw_skips_entity_ecas() {
         raw: true,
         ..LoadFlags::default()
     };
-    let report = load_data(&runtime, &framework, &cluster_dir, &flags).unwrap();
+    let report = load_data(&runtime, &framework, &cluster_dir, &flags);
     assert_eq!(report.security_checks, 0, "entity ECAs were disabled");
     assert!(report.enumeration > 0);
     assert!(report.user_group_permission > 0);

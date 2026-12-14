@@ -26,10 +26,22 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use moqui_host::{load_data, start_server, LoadFlags};
+use moqui_host::{start_server, LoadFlags};
 
 #[cfg(feature = "test-client")]
 pub mod cdp;
+
+/// [`moqui_host::load_data`] with every data file in: a file that fails is rolled back and reported, and the load goes
+/// on without it, so a test on what is left would fail somewhere else or pass on less than it says.
+pub fn load_data(runtime: &Path, framework: &Path, cluster_dir: &Path, flags: &LoadFlags) -> moqui_host::LoadReport {
+    let report = moqui_host::load_data(runtime, framework, cluster_dir, flags).unwrap();
+    assert!(
+        report.failed_files.is_empty(),
+        "data files failed to load: {:#?}",
+        report.failed_files
+    );
+    report
+}
 
 /// The fixture screen under the plain `html` root.
 pub const FIXTURE: &str = "/System/Access/ArtifactGroupDetail";
@@ -781,7 +793,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
     let base = std::fs::canonicalize(repo_root().join("runtime/components/base")).unwrap();
     // The seed load reads the data directory of each component too: the default themes, the pagination text, the access to the
     // applications list (webroot) and the System and Tools app groups (tools).
-    let seeded = load_data(runtime, &framework, cluster_dir, &LoadFlags::default()).unwrap();
+    let seeded = load_data(runtime, &framework, cluster_dir, &LoadFlags::default());
     assert!(seeded.enumeration > 0, "enumeration {}", seeded.enumeration);
     let demo = base.join("webroot/data/WebrootSecurityDemoData.xml");
     let demo_flags = LoadFlags {
@@ -789,7 +801,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
         data_types: Some(vec!["demo".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(runtime, &framework, cluster_dir, &demo_flags).unwrap();
+    load_data(runtime, &framework, cluster_dir, &demo_flags);
     // The artifact group the screen shows (SYSTEM_APP, from the tools component's own security data) gets a second
     // authorization and a tarpit to list, and its member says N for the pattern flag the tools data leaves empty.
     // The screens of the browser smoke read entities, so ADMIN gets them as an artifact group that passes its authorization on.
@@ -825,7 +837,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
         location: Some(grant.display().to_string()),
         ..LoadFlags::default()
     };
-    load_data(runtime, &framework, cluster_dir, &grant_flags).unwrap();
+    load_data(runtime, &framework, cluster_dir, &grant_flags);
     drop_telemetry(cluster_dir);
 }
 
@@ -1107,7 +1119,7 @@ fn start_seeded_under(
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
             ..LoadFlags::default()
         };
-        load_data(&runtime, &framework, &cluster_dir, &extra_flags).unwrap();
+        load_data(&runtime, &framework, &cluster_dir, &extra_flags);
     }
 
     // 0 binds an ephemeral cluster port, so a test run beside another server does not need 8444 free; a gate whose

@@ -23,9 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::NotificationMessage;
-use moqui_host::{load_data, start_server, LoadFlags};
+use moqui_host::{start_server, LoadFlags};
 use moqui_lib::object::{basic_convert, Value};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
@@ -130,14 +131,14 @@ fn notws_push_and_one_cluster_invalidation() {
         std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base")).unwrap();
     moqui_core::context::layout::link_base_set(&base, &runtime).unwrap();
 
-    load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     let demo = base.join("webroot/data/WebrootSecurityDemoData.xml");
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(&runtime, &framework, &cluster_dir, &demo_flags).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &demo_flags);
 
     // 0 binds an ephemeral cluster port. Empty would listen on 8444. This does not touch the repo .env.
     moqui_lib::env::set_property("moqui_conf__cluster_member__https_port", "0");
