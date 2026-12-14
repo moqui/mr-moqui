@@ -66,7 +66,10 @@ owner_packages = {
 }
 if owners:
     sets = {"java-owners": list(owner_packages)}
-assert owners or store or people or business or marketing or len(sys.argv) == 2
+invoices = sys.argv[2:] == ["--invoices"]
+if invoices:
+    sets = {"java-invoices": ["invoice", "invoice_organization", "invoice_item", "invoice_party"]}
+assert invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -99,6 +102,8 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if invoices:
+        package = "mantle.account.invoice"
     if owners:
         package = owner_packages[name]
     if store:
@@ -194,6 +199,7 @@ owner_parents = """<entity-facade-xml type="install">
 <mantle.product.asset.Asset assetId="PROOF_ASSET" ownerPartyId="PROOF_ORG" facilityId="PROOF_WH"/>
 </entity-facade-xml>"""
 fixture, parent_xml = (
+    ("invoices", owner_parents) if invoices else
     ("owners", owner_parents) if owners else
     ("store-policies", store_parents) if store else
     ("marketing", marketing_parents) if marketing else
@@ -267,6 +273,8 @@ if marketing:
 if owners:
     src = tables + ["party_role", "facility", "time_period", "product_store", "work_effort_party",
                     "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
+if invoices:
+    src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -312,6 +320,20 @@ def load(name):
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if invoices:
+        headers, books, items, parties = values
+        books.sort(key=lambda r: (r["invoice_id"], r["direction"]))
+        assert [(h["invoice_id"], h["status_id"], h["unpaid_total"]) for h in headers] == [
+            ("PROOF_BILL", "InvoiceFinalized", 42), ("PROOF_SHARED", "InvoiceSent", 60)]
+        assert [(b["invoice_id"], b["organization_party_id"], b["direction"], b["status_id"]) for b in books] == [
+            ("PROOF_BILL", "PROOF_ORG", "payable", "InvoiceReceived"),
+            ("PROOF_SHARED", "PROOF_OTHER", "payable", "InvoiceApproved"),
+            ("PROOF_SHARED", "PROOF_ORG", "receivable", "InvoiceSent")]
+        assert all(b["approved_date"] is None and b["approved_by_user_id"] is None for b in books)
+        assert all(row["invoice_to_party_id"] == ("PROOF_ORG" if row["invoice_id"] == "PROOF_BILL" else "PROOF_OTHER")
+                   for row in items + parties)
+        assert execute(runtime, [report("SELECT count(*) FROM acctg_trans WHERE invoice_id LIKE 'PROOF_%'")]) == [0]
+        return values
     if owners:
         scoped = []
         for table, records in zip(tables, values, strict=True):
@@ -425,6 +447,12 @@ try:
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
             for table in names:
+                if table == "invoice_organization":
+                    for mapping, expected in [("invoice_receivable", 1), ("invoice_payable", 2)]:
+                        assert db.execute("SELECT count(*) FROM etl_key_map WHERE mapping=?", (mapping,)).fetchone()[0] == expected
+                        assert db.execute("""SELECT count(*), count(*) FILTER (WHERE state='written')
+                            FROM outcome WHERE mapping=? GROUP BY target""", (mapping,)).fetchall() == [(2, expected)] * 2
+                    continue
                 if table == "contact_list_policy":
                     # The three source keys contribute seven times to five distinct periods.
                     assert db.execute("""SELECT count(DISTINCT s.source_key), count(*), count(DISTINCT k.target_key)

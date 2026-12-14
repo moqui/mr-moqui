@@ -18,6 +18,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -49,6 +50,23 @@ The [ownership rehearsal](owners-v1.sql) uses a bounded vendor assignment and a 
 successor, two kinds of returns, a confidential request, a stock movement linked to a count
 line and a filing party different from its period owner. Empty mapping tables are checked
 for unexpected outcomes. Compare both sets of full rows and reconcile the source keys.
+
+### Invoice books
+
+Use `--set java-invoices` after loading the parties and other referenced master data.
+The source stays read-only. Check `invoice` once per original invoice. The journal
+projects it again as `invoice_receivable` and `invoice_payable`. Each side either
+identifies the book or has the explicit exclusion `no_book`. Reconcile the two
+projections separately. Never sum amounts over a join to both sides. Only count
+`invoice_item` and `invoice_party` once. A failed header blocks its dependents.
+
+Review unresolved directions, ledger conflicts, overrides and ambiguous status
+history. A credit needs posting evidence of its direction. A private state with
+no shared issue history falls back to finalized. Neither a missing approver nor
+a missing decision time is supplied. Retain the source ledger for the separate
+transaction import. The invoice mapper never posts, creates an application or
+delivers a document. The [invoice fixture](invoices-v1.sql) checks a sent invoice
+with buyer approval, a separate supplier bill and a preserved open balance.
 
 ### Reconciling list templates
 

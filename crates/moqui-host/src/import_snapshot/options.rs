@@ -90,6 +90,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
                 | "java-facility-links"
                 | "java-party-contacts"
                 | "java-store-policies"
+                | "java-invoices"
                 | "java-owners"
                 | "java-marketing"
                 | "java-business-roles"

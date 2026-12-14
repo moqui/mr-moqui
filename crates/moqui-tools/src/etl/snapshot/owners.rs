@@ -23,7 +23,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 struct Owners(i64);
 
-fn table(name: &str, keys: &str, columns: &str) -> Table {
+pub(super) fn table(name: &str, keys: &str, columns: &str) -> Table {
     let key: Vec<_> = keys.split_whitespace().map(String::from).collect();
     let columns = key
         .iter()
@@ -123,6 +123,64 @@ pub(super) fn evidence() -> Vec<Table> {
     ]
 }
 
+// Only pass static schema projections. Bind identifiers and instants, never build SQL from row values.
+pub(super) fn index(
+    inputs: Vec<Table>,
+    source: &mut dyn SnapshotSource,
+    journal: &mut Journal,
+    limit: usize,
+) -> Result<(), Error> {
+    use rusqlite::types::Value as Sql;
+    let tx = journal.conn.transaction().map_err(db)?;
+    for input in inputs {
+        // Every identifier below is a fixed member of the projection. No source values enter SQL.
+        let table = source.table("public", &input.name, &input.columns, &input.key)?;
+        let name = format!("d1_{}", input.name);
+        let columns = input.columns.join(",");
+        let marks = vec!["?"; input.columns.len()].join(",");
+        tx.execute_batch(&format!(
+            "DROP TABLE IF EXISTS temp.{name};
+                CREATE TEMP TABLE {name}({columns});
+                CREATE INDEX {name}_key ON {name}({})",
+            input.key.join(",")
+        ))
+        .map_err(db)?;
+        let mut add = tx
+            .prepare(&format!("INSERT INTO {name} VALUES ({marks})"))
+            .map_err(db)?;
+        let mut cursor = None;
+        loop {
+            let rows = source.page(&table, cursor.as_deref(), limit)?;
+            let Some(last) = rows.last() else { break };
+            let next = table.key(last)?;
+            if cursor.as_ref() == Some(&next) || rows.len() > limit {
+                return Err(Error::new("Ownership evidence page did not advance"));
+            }
+            for row in &rows {
+                // The status timeline never needs other fields' audit values in the temporary database.
+                if input.name == "entity_audit_log"
+                    && (row["changed_field_name"].as_str() != Some("statusId")
+                        || !matches!(
+                            row["changed_entity_name"].as_str(),
+                            Some("Invoice" | "mantle.account.invoice.Invoice")
+                        ))
+                {
+                    continue;
+                }
+                add.execute(rusqlite::params_from_iter(input.columns.iter().map(|key| {
+                    match &row[key] {
+                        Value::Timestamp(at) => Sql::Integer(at.as_microsecond()),
+                        v => v.as_str().map_or(Sql::Null, |id| Sql::Text(id.into())),
+                    }
+                })))
+                .map_err(db)?;
+            }
+            cursor = Some(next);
+        }
+    }
+    tx.commit().map_err(db)
+}
+
 impl Mapper for Owners {
     fn preflight(
         &mut self,
@@ -131,45 +189,7 @@ impl Mapper for Owners {
         journal: &mut Journal,
         limit: usize,
     ) -> Result<(), Error> {
-        use rusqlite::types::Value as Sql;
-        let tx = journal.conn.transaction().map_err(db)?;
-        for input in evidence() {
-            // Every identifier below is a fixed member of evidence(). No source values enter SQL.
-            let table = source.table("public", &input.name, &input.columns, &input.key)?;
-            let name = format!("d1_{}", input.name);
-            let columns = input.columns.join(",");
-            let marks = vec!["?"; input.columns.len()].join(",");
-            tx.execute_batch(&format!(
-                "DROP TABLE IF EXISTS temp.{name};
-                CREATE TEMP TABLE {name}({columns});
-                CREATE INDEX {name}_key ON {name}({})",
-                input.key.join(",")
-            ))
-            .map_err(db)?;
-            let mut add = tx
-                .prepare(&format!("INSERT INTO {name} VALUES ({marks})"))
-                .map_err(db)?;
-            let mut cursor = None;
-            loop {
-                let rows = source.page(&table, cursor.as_deref(), limit)?;
-                let Some(last) = rows.last() else { break };
-                let next = table.key(last)?;
-                if cursor.as_ref() == Some(&next) || rows.len() > limit {
-                    return Err(Error::new("Ownership evidence page did not advance"));
-                }
-                for row in &rows {
-                    add.execute(rusqlite::params_from_iter(input.columns.iter().map(|key| {
-                        match &row[key] {
-                            Value::Timestamp(at) => Sql::Integer(at.as_microsecond()),
-                            v => v.as_str().map_or(Sql::Null, |id| Sql::Text(id.into())),
-                        }
-                    })))
-                    .map_err(db)?;
-                }
-                cursor = Some(next);
-            }
-        }
-        tx.commit().map_err(db)
+        index(evidence(), source, journal, limit)
     }
 
     fn project(

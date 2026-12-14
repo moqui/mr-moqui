@@ -402,3 +402,6 @@ mod periods_tests;
 
 #[path = "owners_tests.rs"]
 mod owners_tests;
+
+#[path = "invoices_tests.rs"]
+mod invoices_tests;
