@@ -284,3 +284,28 @@ fn nested_seed_values_refer_to_deprecated_fields() {
     assert!(data::record(&row, &model, None, &mut |target| hits.push(target)));
     assert_eq!(hits, ["field:app.Grant.roleId"; 2]);
 }
+
+#[test]
+fn shipped_grant_rows_name_their_period() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="UserGroupMember" package="moqui.security">
+        <field name="userGroupMemberId" type="id" is-pk="true"/>
+        <field name="userGroupId" type="id"/>
+        <field name="userId" type="id"/>
+    </entity>"#;
+    let model = model(&conf, xml);
+    let rows = MNode::parse_text(
+        "data.xml",
+        r#"<data>
+            <moqui.security.UserGroupMember userGroupMemberId="SEED_UGM_1" userGroupId="G" userId="U"/>
+            <moqui.security.UserGroupMember userGroupId="G" userId="V"/>
+            <moqui.security.UserGroupMember userGroupMemberId="" userGroupId="G" userId="W"/>
+        </data>"#,
+    )
+    .unwrap();
+    let mut hits = vec![];
+    for row in rows.child_iter() {
+        assert!(data::record(&row, &model, None, &mut |target| hits.push(target)));
+    }
+    assert_eq!(hits, ["grant:moqui.security.UserGroupMember"; 2]);
+}

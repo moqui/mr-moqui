@@ -48,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="ENTAUDLOG_PKPRIM"><index-field name="pkPrimaryValue"/></index>
         <!-- the changes by the second key value: an association's other side ("what was this person on") -->
         <index name="ENTAUDLOG_ENTPKSEC"><index-field name="changedEntityName"/><index-field name="pkSecondaryValue"/></index>
+        <!-- the changes by the rest of the key: a grant period's group, as its key is now the period id (K1, R18) -->
+        <index name="ENTAUDLOG_ENTPKREST"><index-field name="changedEntityName"/><index-field name="pkRestCombinedValue"/></index>
     </entity>
 
     <entity entity-name="SequenceValueItem" package="moqui.entity" use="transactional" cache="never">

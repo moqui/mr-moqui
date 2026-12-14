@@ -27,6 +27,8 @@ function makeUser(userId) {
         // BasicComms is opened by BASIC_COMMS_USERS, not ALL_USERS; IronStone's Comms, when installed, by BOSS_USERS
         for (const group of ["BASIC_COMMS_USERS", "BOSS_USERS"]) {
             if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", group).count() == 0) continue
+            // a rerun on an existing database keeps the open period an earlier run made: a second would overlap it
+            if (ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: group, userId, thruDate: null}).count()) continue
             ec.entity.makeValue("moqui.security.UserGroupMember").setFields({userGroupId: group, userId, fromDate: new Date(Date.now() - 60000)}, true, null, null).createOrUpdate()
         }
     })

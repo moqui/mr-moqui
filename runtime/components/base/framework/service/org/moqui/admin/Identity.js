@@ -67,7 +67,20 @@ function memberships(userIds, proposed) {
     if (userIds.length)
         for (const row of Array.from(find(MEMBER).condition("userId", "in", userIds).list()).map(map))
             byKey.set(memberKey(row), row)
-    for (const row of proposed.memberships || []) if (userIds.includes(row.userId)) byKey.set(memberKey(row), row)
+    const stored = Array.from(byKey.values())
+    for (const row of proposed.memberships || []) {
+        if (!userIds.includes(row.userId)) continue
+        // A proposed row named by the old key (group, user and start, no id) is the stored period it names, so it
+        // replaces that period and is never counted beside it (K1: a service given the old tuple resolves one period).
+        const named = row.userGroupMemberId
+            ? null
+            : stored.find(
+                  other =>
+                      other.userGroupId === row.userGroupId && other.userId === row.userId && ms(other.fromDate) === ms(row.fromDate)
+              )
+        if (named) byKey.set(memberKey(named), {...row, userGroupMemberId: named.userGroupMemberId})
+        else byKey.set(memberKey(row), row)
+    }
     return Array.from(byKey.values())
 }
 // The accounts that may be a path: every user with a stored or proposed ADMIN membership.

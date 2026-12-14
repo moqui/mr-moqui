@@ -592,6 +592,9 @@ function storeGroup(p) {
 // business key. An unknown period id must never fall back to a new grant or another period.
 function memberRow(groupId, userId, memberId, fromDate) {
     if (!groupId || !userId) return null
+    // The pair's lock before its row, the order every grant write takes them in, so this and a sign-in ending the same
+    // membership cannot deadlock.
+    ec.entity.lockGrantPeriods(MEMBER, groupId, userId)
     const findMember = find(MEMBER).condition("userGroupId", groupId).condition("userId", userId).forUpdate(true)
     if (memberId) {
         const row = findMember.condition("userGroupMemberId", memberId).one()

@@ -38,6 +38,14 @@ location-sharing rights.
    primary keys, both group foreign keys and no unvalidated constraints. The first new membership and grant
    IDs were each 900011. The first new login ID was 2000001.
 
+**What the proof's mapper does not cover.** The mapper (`crates/moqui-tools/src/etl/snapshot/proof.rs`) is written
+for this synthetic snapshot: it assigns fixed IDs to the grant rows it knows by their start times, resolves audit
+history only for the one start time the fixture uses, and gives the deleted subject a placeholder. It proves resume,
+journaling, reconciliation and the writer's checks, not a general mapping. The synthetic source also has no
+overlapping Java periods of one group and subject, which Java's date key allowed and the new grant writer refuses. A
+production mapping must look the period up by the whole former key and merge or flag overlapping legacy periods
+before it writes them.
+
 The [release timings](restart.json) include process startup, database startup and shutdown for each command.
 Concurrent tests affected elapsed time. The journal size is its final SQLite file size. The proof measures
 recovery behavior on the synthetic snapshot and does not estimate a production cutover window.

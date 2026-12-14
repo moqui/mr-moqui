@@ -520,6 +520,7 @@ Records by entity name: finds, values, lists, conditions, and the data loader an
 |---|---|
 | `find(entityName)` | A find builder ([EntityFind](#entityfind)) |
 | `makeValue(entityName)` | A new value that is not in the database ([EntityValue](#entityvalue)) |
+| `lockGrantPeriods(entityName, userGroupId, subjectId)` | Locks the grant periods of a group and a user (`moqui.security.UserGroupMember`) or a permission (`moqui.security.UserGroupPermission`) until the transaction ends, as every write of one of their periods does first. Take it before reading a period for update, so the read and the write lock in the writers' order. Needs a transaction |
 | `fastFindOne(entityName, useCache, disableAuthz, ...pkValues)` | The value of the primary key values, in the entity's key order (also as one array); null with fewer values than key fields |
 | `createBulk(values)` | Creates each value, in order |
 | `sequencedIdPrimary(seqName, staggerMax, bankSize)` | The next id of a sequence name, as text. No stagger is 0, no bank size 50 |

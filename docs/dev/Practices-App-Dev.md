@@ -147,7 +147,9 @@ Each component is its own git repository. Commit in each repository that a chang
   End the selected row by its id. Keep the group and user or permission fixed. For an immediate grant before a
   scheduled one, set the new period's end to the next start. The framework's `admin/Identity.js` helper
   `grantWindow(periods, fromDate, thruDate)` takes rows of one group and one user or permission and dates in epoch
-  milliseconds. It returns null when the requested start is already covered.
+  milliseconds. It returns null when the requested start is already covered. `moqui lint --entities` reports a data
+  row with no id (`grant-period-without-id`). A script that reads a period for update and then writes it calls
+  `ec.entity.lockGrantPeriods(entityName, userGroupId, subjectId)` before the read, so it locks in the writers' order.
 - **Reads come from view permissions.** Do not make an app's read capability "holds any of its permissions": another
   app's group is given an edit permission for its own work (Projects' managers hold `RECEIVABLE_EDIT` to bill), and it
   then opens this app's lists, search and links. Give each kind of record a view permission

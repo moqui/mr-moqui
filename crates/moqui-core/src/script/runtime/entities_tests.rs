@@ -645,8 +645,8 @@ fn the_entity_members_keep_their_names_and_lengths() {
          getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \
          getEecaRulesByEntityName/0 getEntityDataDocument/0 getEntityDefinition/1 getEntityGroupName/1 \
-         getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 makeDataLoader/0 \
-         makeDataWriter/0 makeValue/1 runSqlCountConf/3 runSqlStatement/2 runSqlUpdateConf/2 sequencedIdPrimary/1 \
+         getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 lockGrantPeriods/3 \
+         makeDataLoader/0 makeDataWriter/0 makeValue/1 runSqlCountConf/3 runSqlStatement/2 runSqlUpdateConf/2 sequencedIdPrimary/1 \
          startTxCacheDb/1 stopTxCache/0 tempResetSequencedIdPrimary/1 tempSetSequencedIdPrimary/3 \
          testConfConnection/1",
         "condition/1 conditionDate/2 conditionToField/3 copy/0 count/0 deleteAll/0 disableAuthz/0 distinct/1 \

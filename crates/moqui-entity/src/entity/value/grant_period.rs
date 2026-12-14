@@ -70,6 +70,17 @@ impl Interval {
 }
 
 impl Grant {
+    /// Lock the business match of `group` and `subject` until the transaction ends.
+    fn lock(&self, facade: &EntityFacade, group: &str, subject: &str) -> Result<(), Error> {
+        // Length-prefix the group so free-form ids with embedded delimiters still name distinct pairs.
+        let mut key = format!("{}:{group}{subject}", group.len());
+        // A permission alone can occupy all 255 characters of lockKey. Literal keys start with a digit.
+        if key.len() > 255 {
+            key = format!("h{}", moqui_lib::codec::hex_encode(&Sha256::digest(key.as_bytes())));
+        }
+        facade.lock_named_row(self.scope, &key)
+    }
+
     pub(super) fn check(
         &self,
         facade: &EntityFacade,
@@ -88,13 +99,7 @@ impl Grant {
         let subject = required(self.subject)?;
         let id = required(self.id)?;
         let period = Interval::read(fields)?;
-        // Length-prefix the group so free-form ids with embedded delimiters still name distinct pairs.
-        let mut key = format!("{}:{group}{subject}", group.len());
-        // A permission alone can occupy all 255 characters of lockKey. Literal keys start with a digit.
-        if key.len() > 255 {
-            key = format!("h{}", moqui_lib::codec::hex_encode(&Sha256::digest(key.as_bytes())));
-        }
-        facade.lock_named_row(self.scope, &key)?;
+        self.lock(facade, group, subject)?;
         let current = facade
             .find(entity)?
             .eq("userGroupId", Value::string(group))
@@ -123,5 +128,28 @@ impl Grant {
             )));
         }
         Ok(())
+    }
+}
+
+impl EntityFacade {
+    /// Lock the grant periods of `group` and `subject` (a user of a `UserGroupMember` or a permission of a
+    /// `UserGroupPermission`, by `entity`'s full name), until the caller's transaction ends, as each write of one of
+    /// their periods does first. Code that reads a period for update and then writes it takes this before its read, so
+    /// it and the write lock in the order every other writer does (named lock, then rows).
+    ///
+    /// # Errors
+    ///
+    /// When `entity` is not a grant entity, an id is empty, or there is no transaction.
+    pub fn lock_grant_periods(&self, entity: &str, group: &str, subject: &str) -> Result<(), Error> {
+        let Some(grant) = grant(entity) else {
+            return Err(Error::new(format!("{entity} has no grant periods")));
+        };
+        if group.is_empty() || subject.is_empty() {
+            return Err(Error::new(format!(
+                "Locking {entity} periods needs a group and a {}",
+                grant.subject
+            )));
+        }
+        grant.lock(self, group, subject)
     }
 }

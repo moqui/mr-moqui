@@ -47,10 +47,10 @@ pub(super) fn check(factory: &ExecutionContextFactory, model: &EntityModel, repo
         let mut note = |target: String| {
             let number = counts.entry(target.clone()).or_insert(0usize);
             *number += 1;
-            report.errors.insert(format!(
-                "deprecated-reference {target} from {} data #{number}",
-                file.location
-            ));
+            report.errors.insert(match target.strip_prefix("grant:") {
+                Some(entity) => format!("grant-period-without-id {entity} from {} data #{number}", file.location),
+                None => format!("deprecated-reference {target} from {} data #{number}", file.location),
+            });
         };
         if file.kind == ArtifactKind::Entity {
             for entity in root.child_iter() {
@@ -76,6 +76,15 @@ pub(super) fn check(factory: &ExecutionContextFactory, model: &EntityModel, repo
     }
 }
 
+/// The id field of each grant entity, which shipped data must give: a record with none is a new period on every load,
+/// overlapping the one the last load made, and a reload or an override no longer names the same grant (K1, R18).
+const GRANT_PERIOD_IDS: [(&str, &str); 2] = [
+    ("moqui.security.UserGroupMember", "userGroupMemberId"),
+    ("moqui.security.UserGroupPermission", "userGroupPermissionId"),
+];
+
+/// Note what a data record (and each record nested in it) refers to that the rules flag: a deprecated entity or field
+/// (`entity:` and `field:` targets), and a grant period with no id (`grant:`).
 pub(super) fn record(
     node: &MNode,
     model: &EntityModel,
@@ -90,6 +99,16 @@ pub(super) fn record(
     let Ok(entity) = model.entity(target) else { return false };
     if entity.deprecated {
         note(format!("entity:{}", entity.full_name));
+    }
+    if let Some((_, id)) = GRANT_PERIOD_IDS.iter().find(|(name, _)| *name == entity.full_name) {
+        let given = node.attribute(id).is_some_and(|value| !value.is_empty())
+            || node
+                .named_iter(id)
+                .next()
+                .is_some_and(|child| child.text().is_some_and(|text| !text.trim().is_empty()));
+        if !given {
+            note(format!("grant:{}", entity.full_name));
+        }
     }
     for field in entity.fields.iter().filter(|field| field.deprecated) {
         if node.attribute(&field.name).is_some() || node.named_iter(&field.name).next().is_some() {

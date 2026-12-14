@@ -604,6 +604,8 @@ interface EntityDataLoader {
 interface MoquiEntityFacade {
     find<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityFind<N>;
     makeValue<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityValue<N>;
+    /** Lock the grant periods of a group and a user (`UserGroupMember`) or permission (`UserGroupPermission`) for the transaction, as their writes do, before reading one for update. */
+    lockGrantPeriods(entityName: string, userGroupId: string, subjectId: string): void;
     makeDataLoader(): EntityDataLoader;
     getDataDocuments(...args: unknown[]): MoquiMap[];
     /** Flatten a graph to unpersisted values, inheriting keys and skipping read-only relationships. */

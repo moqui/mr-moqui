@@ -472,6 +472,10 @@ feature("the last administration path is refused with a reason", {
         return as("john.doe", () => ({
             none: invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {proposed: {}}),
             allEnded: invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {proposed: {memberships: ending}}),
+            // the same periods named by the old key, with no id: each is the stored period it names, not one more beside it
+            byOldKey: invoke("org.moqui.admin.IdentityServices.check#AdministrationPath", {
+                proposed: {memberships: ending.map(({userGroupMemberId, ...row}) => row)}
+            }),
             factor: invoke(S + "store#Group", {
                 userGroupId: "ADMIN",
                 expectedRevision: groupRevision("ADMIN"),
@@ -482,9 +486,10 @@ feature("the last administration path is refused with a reason", {
             )
         }))
     },
-    then({none, allEnded, factor, nonMember}) {
+    then({none, allEnded, byOldKey, factor, nonMember}) {
         none.allowed == true && none.pathsBefore > 0
         allEnded.allowed == false && allEnded.reasonCode == "ADMINISTRATION_PATH" && allEnded.pathsAfter == 0
+        byOldKey.allowed == false && byOldKey.reasonCode == "ADMINISTRATION_PATH" && byOldKey.pathsAfter == 0
         factor.applied == false && factor.reasonCode == "ADMINISTRATION_PATH" && factor.reason.includes("administrator")
         nonMember.reasonCode == "PRIVILEGED_GROUP"
         rows("moqui.security.UserGroup", {userGroupId: "ADMIN"})[0].requireAuthcFactor != "Y"
