@@ -7,10 +7,13 @@ function grant(p) {
     const row = find('moqui.call.CallBoard', {callSessionId:p.callSessionId, wikiPageId:p.wikiPageId}).one()
     if (!row || row.closedDate) return denied()
     const session = find('moqui.call.CallSession', {callSessionId:p.callSessionId}).one()
-    const leg = find('moqui.call.CallLeg', {callSessionId:p.callSessionId, callLegId:p.callLegId}).one()
-    if (!session || session.statusId === 'CssEnded' || !leg || leg.statusId !== 'ClsAnswered') return denied()
+    // The leg and its participant must be of the call named: a leg of another call of the user's own grants nothing here.
+    // (Compared on the rows, since one() with the whole key leaves out a map's other fields.)
+    const leg = find('moqui.call.CallLeg', {callLegId:p.callLegId}).one()
+    if (!session || session.statusId === 'CssEnded' || !leg || leg.callSessionId !== session.callSessionId ||
+            leg.statusId !== 'ClsAnswered') return denied()
     const actor = find('moqui.call.CallParticipant', {callParticipantId:leg.callParticipantId}).one()
-    if (!actor || actor.admissionStatusId !== 'CasAdmitted') return denied()
+    if (!actor || actor.callSessionId !== session.callSessionId || actor.admissionStatusId !== 'CasAdmitted') return denied()
     let guest = false
     if (p.credential) {
         const identity = call('org.moqui.call.CallServices.get#GuestBoardIdentity', {credential:p.credential})
