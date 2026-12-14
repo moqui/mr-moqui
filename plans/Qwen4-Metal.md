@@ -116,5 +116,5 @@ it and 12 of 18 without.
 - **A draft count that follows the acceptance** (Qwen4-Local §6): without it drafting does not pay here.
 - **Prompt attention past 2,048 positions** runs a token at a time; as tiles over a group's blocks, as on CUDA, it would
   bring the long prompts nearer the short ones' speed.
-- Left out: 128k or more, vision, 3 bit (it needs IQ3_S on the CPU and Metal).
+- Left out: 128k or more, vision. 3 bit runs since 2026-12-14 ([Qwen4-Local](Qwen4-Local.md) §7).
 
