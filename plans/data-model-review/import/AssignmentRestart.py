@@ -362,7 +362,7 @@ if notes:
     src = [name for name in tables if name != "communication_event_record"] + [
         "party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note",
         "party_role", "request", "work_effort", "user_account", "work_effort_party", "party_relationship",
-        "uom","product_store","payment","shipment","shipment_route_segment","facility","asset","asset_issuance","asset_receipt",
+        "uom","product_store","payment","invoice","shipment","shipment_route_segment","facility","asset","asset_issuance","asset_receipt",
         "order_header","order_part","order_item"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
@@ -725,7 +725,7 @@ def check_people(runtime):
 
 
 subprocess.run([pg / "pg_ctl", "-D", database, "-l", work / "pg.log", "-o",
-                f"-h 127.0.0.1 -p {port} -k {work} -c default_transaction_read_only=on", "-w", "start"], check=True)
+                f"-h 127.0.0.1 -p {port} -c unix_socket_directories='' -c default_transaction_read_only=on", "-w", "start"], check=True)
 try:
     resumed = load("resumed")
     clean = load("clean")
