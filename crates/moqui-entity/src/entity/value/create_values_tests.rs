@@ -359,12 +359,10 @@ fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
         other.set("lastUpdatedStamp", Value::I64(123_000));
         facade.create_values(STATUS, [other]).unwrap();
         let mut repaired = read(&format!("{id}-other"));
+        let original = repaired.get("lastUpdatedStamp").cloned();
         repaired.set("state", Value::string("repaired"));
         repaired.update(&facade).unwrap();
-        assert_ne!(
-            read(&format!("{id}-other")).get("lastUpdatedStamp"),
-            Some(&Value::I64(123_000))
-        );
+        assert_ne!(read(&format!("{id}-other")).get("lastUpdatedStamp").cloned(), original);
         let link = crate::entity::WriteSwitches {
             keep_update_stamps: true,
             ..Default::default()
