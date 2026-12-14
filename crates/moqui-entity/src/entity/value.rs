@@ -938,31 +938,60 @@ impl EntityList {
 }
 
 impl EntityFacade {
+    /// Run a single-row write of `entity_name` that entity ECA rules match in a transaction when none is in place, so
+    /// the rules and the write are one unit and a rule's row lock (a guard serializing on its parent) has a transaction
+    /// to hold it. A write with no rule, or inside a transaction, runs as it is.
+    fn with_rule_transaction<T>(
+        &self,
+        entity_name: &str,
+        operations: &[&str],
+        write: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let ruled = crate::hooks::entered()
+            && operations
+                .iter()
+                .any(|operation| !load_feed::match_rules_with(self, entity_name, operation).is_empty());
+        if !ruled {
+            return write();
+        }
+        let tx = self.transactions_for(entity_name)?;
+        if tx.in_transaction() {
+            return write();
+        }
+        tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, write)
+    }
+
     /// Insert `value`, which then holds what the database does (see [`EntityValue::is_field_modified`]).
     pub fn create_value(&self, value: &EntityValue) -> Result<(), Error> {
-        let mut stack = HashSet::new();
-        let stamp = self.insert_record(value, &mut stack)?;
-        value.read.synced(stamp);
-        Ok(())
+        self.with_rule_transaction(&value.entity_name, &["create"], || {
+            let mut stack = HashSet::new();
+            let stamp = self.insert_record(value, &mut stack)?;
+            value.read.synced(stamp);
+            Ok(())
+        })
     }
 
     /// Java's `update`: write the fields of `value` that changed since it was read or written, or every field it
     /// holds when it was not read; then it holds what the database does.
     pub fn update_value(&self, value: &EntityValue) -> Result<(), Error> {
-        let before = value.read_before();
-        let stamp = self.write_update(&value.entity_name, &value.write_fields(), None, before.as_ref())?;
-        value.read.synced(stamp);
-        Ok(())
+        self.with_rule_transaction(&value.entity_name, &["update"], || {
+            let before = value.read_before();
+            let stamp = self.write_update(&value.entity_name, &value.write_fields(), None, before.as_ref())?;
+            value.read.synced(stamp);
+            Ok(())
+        })
     }
 
     pub fn delete_value(&self, value: &EntityValue) -> Result<(), Error> {
-        self.write_delete(&value.entity_name, value.fields()).map(|_| ())
+        self.delete_value_counted(value).map(|_| ())
     }
 
     /// [`Self::delete_value`] with the number of rows the delete removed: 0 when the row was already gone, as when
     /// another transaction deleted it first. A delete the transaction cache holds counts as 1.
     pub fn delete_value_counted(&self, value: &EntityValue) -> Result<u64, Error> {
-        self.write_delete(&value.entity_name, value.fields())
+        self.with_rule_transaction(&value.entity_name, &["delete"], || {
+            self.write_delete(&value.entity_name, value.fields())
+        })
     }
 
     /// Java's `createOrUpdate`: update the row when it is there, as [`Self::update_value`] (a value read from the
@@ -975,6 +1004,12 @@ impl EntityFacade {
     /// first, and the create does not fail when another transaction creates the same key between the look and the
     /// insert ([`Self::create_if_missing`]): the row it created is then updated.
     pub fn create_or_update_value(&self, value: &EntityValue) -> Result<(), Error> {
+        self.with_rule_transaction(&value.entity_name, &["create", "update"], || {
+            self.create_or_update_inner(value)
+        })
+    }
+
+    fn create_or_update_inner(&self, value: &EntityValue) -> Result<(), Error> {
         let before = value.read_before();
         // As Java, fill primary-key defaults first.
         let mut copy = value.clone();
