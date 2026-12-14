@@ -1635,7 +1635,7 @@ pub(crate) async fn overture_read(
                     || (domain == hosts[2]
                         && parsed.path().starts_with("/tiles/")
                         && matches!(parsed.path_segments().and_then(|mut p| p.next_back()),
-                            Some("transportation.pmtiles" | "base.pmtiles")))) =>
+                            Some("transportation.pmtiles" | "base.pmtiles" | "places.pmtiles" | "addresses.pmtiles")))) =>
         {
             vec![("range".to_string(), format!("bytes={a}-{}", b - 1))]
         }
