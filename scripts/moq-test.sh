@@ -1050,6 +1050,26 @@ check "build-js builds a component" 0 'a built' -- env PATH="$JSBIN:$PATH" "$M" 
 check "build-js wrote the component's output" 0 '' -- test -f "$R/runtime/components/addon/js-a/screen/Js/libs/hello.js"
 check "build-js stamps the component apart" 0 '' -- test -f "$R/target/js/js-a/stamp.json"
 lacks "build-js is current after a build" 'built' -- env PATH="$JSBIN:$PATH" "$M" build-js
+# A manifest asset and a license text the manifest does not list are current, so build-js does not rebuild. A license
+# path the manifest lists still has to match its sha256.
+js_component js-assets 'echo "assets built"'
+# Git Bash has perl, which js-state.pl hashes with, and not always shasum.
+HELLO_SHA=$(printf 'hello\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+ASSET_SHA=$(printf 'asset\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+LICENSE_SHA=$(printf 'license\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+js_libs=$R/runtime/components/addon/js-assets/screen/Js/libs
+printf '{"libraries":[{"id":"hello","files":[{"path":"hello.js","sha256":"%s"},{"path":"licenses/kept.txt","sha256":"%s"}]}],"assets":[{"path":"diagram.css","sha256":"%s"}]}\n' \
+    "$HELLO_SHA" "$LICENSE_SHA" "$ASSET_SHA" >"$js_libs/MANIFEST.json"
+mkdir -p "$js_libs/licenses"
+printf 'hello\n' >"$js_libs/hello.js"
+printf 'asset\n' >"$js_libs/diagram.css"
+printf 'license\n' >"$js_libs/licenses/kept.txt"
+printf 'extra\n' >"$js_libs/licenses/extra.txt"
+lacks "an asset and an unlisted license stay current" 'assets built' -- env PATH="$JSBIN:$PATH" "$M" build-js js-assets
+printf 'tampered\n' >"$js_libs/licenses/kept.txt"
+check "a listed license must match its sha256" 1 '' -- \
+    perl "$R/scripts/js-state.pl" check "$R/runtime/components/addon/js-assets/build" "$js_libs" "$R/target/js/js-assets"
+rm -rf "$R/runtime/components/addon/js-assets"
 check "build-js names a component" 0 'a built' -- env PATH="$JSBIN:$PATH" "$M" build-js --force js-a
 check "build-js refuses an unknown component" 1 'no component nope' -- env PATH="$JSBIN:$PATH" "$M" build-js nope
 check "verify-js runs each component" 0 'a verified' -- env PATH="$JSBIN:$PATH" "$M" verify-js js-a
