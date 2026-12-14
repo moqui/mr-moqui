@@ -14,6 +14,7 @@ PostgreSQL tools installed and the current Mantle checkout present.
 ```sh
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -23,7 +24,9 @@ the keys without interruption. The test reloads seeds twice on each target and c
 rows in all ten destination tables. The two work link projections report each other's rows as
 excluded. The second command uses [People rows](people-v1.sql) with the same restart and seed checks.
 It checks all eleven tables, including the undated class skill, the pay detail reference and
-four installed wage periods at Java decimal precision. A failed or blocked row fails the test. Keep the temporary directories private.
+four installed wage periods at Java decimal precision. The [business role fixture](business-roles-v1.sql)
+checks a return to a former case assignee and deal representative, simultaneous case roles,
+tax registrations, ledger percentages and requirement roles. A failed or blocked row fails the test. Keep the temporary directories private.
 
 ## Retired Java tables with dated keys
 

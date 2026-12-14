@@ -101,6 +101,20 @@ fn people_retain_period_keys_after_restart() {
     );
 }
 
+#[test]
+fn business_roles_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::business_roles("business_roles"),
+        &[
+            "glAccountCategoryMemberId",
+            "taxAuthorityPartyId",
+            "requestPartyId",
+            "requirementPartyId",
+            "salesOpportunityPartyId",
+        ],
+    );
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -579,4 +593,33 @@ fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_h
         .find(|r| r.contains_key("emplPositionClassSkillId"))
         .unwrap();
     assert!(!skill.contains_key("fromDate"));
+}
+
+#[test]
+fn java_deal_owners_conflict_across_parties_but_concurrent_contacts_are_valid() {
+    let (mut set, mut mapper) = periods::business_roles("deal");
+    set.mappings.retain(|m| m.name == "sales_opportunity_party");
+    let table = set.mappings[0].table.clone();
+    let mut rows = vec![];
+    for party in ["A", "B"] {
+        for role in ["Contact", "OrgInternal", "SalesRepresentative", "SalesTeam"] {
+            let mut row: ValueMap = table.columns.iter().cloned().map(|key| (key, Value::Null)).collect();
+            row.insert("sales_opportunity_id".into(), Value::string("deal"));
+            row.insert("party_id".into(), Value::string(party));
+            row.insert("role_type_id".into(), Value::string(role));
+            row.insert("from_date".into(), Value::Timestamp(jiff::Timestamp::UNIX_EPOCH));
+            rows.push(row);
+        }
+    }
+    let mut source = MemorySource::new(vec![(table.clone(), rows.clone())]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    run(&set, &mut source, &mut j, &mut mapper, &mut Sink::default(), 1, |_| {
+        Ok(())
+    })
+    .unwrap();
+    for row in rows {
+        let found = j.resolve(&table.name, &table.key(&row).unwrap()).unwrap();
+        assert_eq!(found.is_some(), row["role_type_id"].as_str() == Some("Contact"));
+    }
 }

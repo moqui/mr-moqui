@@ -304,6 +304,42 @@ pub(super) fn people(snapshot: &str) -> (Set, impl Mapper) {
     prepare(snapshot, "java-people-1", &links)
 }
 
+pub fn business_roles(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.ledger.account.GlAccountCategoryMember",
+            table: "gl_account_category_member",
+            scope: "gl_account_id gl_account_category_id",
+            fields: "amount_percentage",
+        },
+        Link {
+            entity: "mantle.other.tax.TaxAuthorityParty",
+            table: "tax_authority_party",
+            scope: "party_id tax_authority_id",
+            fields: "party_tax_id is_exempt is_nexus",
+        },
+        Link {
+            entity: "mantle.request.RequestParty",
+            table: "request_party",
+            scope: "request_id party_id role_type_id",
+            fields: "receive_notifications",
+        },
+        Link {
+            entity: "mantle.request.requirement.RequirementParty",
+            table: "requirement_party",
+            scope: "requirement_id party_id role_type_id",
+            fields: "",
+        },
+        Link {
+            entity: "mantle.sales.opportunity.SalesOpportunityParty",
+            table: "sales_opportunity_party",
+            scope: "sales_opportunity_id party_id role_type_id",
+            fields: "",
+        },
+    ];
+    prepare(snapshot, "java-business-roles-1", &links)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -535,6 +571,11 @@ impl Mapper for Periods {
                         &[scope[0].clone(), scope[1].clone(), row["type_enum_id"].clone()][..]
                     } else if (m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian"))
                         || (m.name == "empl_position_party" && scope[2].as_str() == Some("Employee"))
+                        || (m.name == "sales_opportunity_party"
+                            && matches!(
+                                scope[2].as_str(),
+                                Some("OrgInternal" | "SalesRepresentative" | "SalesTeam")
+                            ))
                     {
                         &[scope[0].clone(), scope[2].clone()][..]
                     } else if m.name == "work_effort_assoc"

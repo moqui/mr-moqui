@@ -137,6 +137,10 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::people::prepare(&options.snapshot, &facade);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-business-roles" => {
+                let (set, mapper) = snapshot::periods::business_roles(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-party-contacts" => {
                 let (set, mapper) = snapshot::periods::party_contacts(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)

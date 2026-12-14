@@ -1,4 +1,4 @@
-"""Check work, asset and payroll mappings against populated tables from the frozen Java schema."""
+"""Check assignment mappings against populated tables from the frozen Java schema."""
 
 import hashlib
 import json
@@ -32,7 +32,17 @@ sets = {
     "java-asset-links": ["asset_party_assignment", "asset_meter", "asset_pool_party", "asset_pool_store"],
 }
 people = sys.argv[2:] == ["--people"]
-assert people or len(sys.argv) == 2
+business = sys.argv[2:] == ["--business-roles"]
+assert people or business or len(sys.argv) == 2
+role_packages = {
+    "gl_account_category_member": "mantle.ledger.account",
+    "tax_authority_party": "mantle.other.tax",
+    "request_party": "mantle.request",
+    "requirement_party": "mantle.request.requirement",
+    "sales_opportunity_party": "mantle.sales.opportunity",
+}
+if business:
+    sets = {"java-business-roles": list(role_packages)}
 if people:
     sets = {"java-people": [
         "empl_position_class_party", "empl_position_party", "employment_benefit", "employment_salary",
@@ -47,6 +57,8 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if business:
+        package = role_packages[name]
     if people:
         area = "position" if name.startswith("empl_") else "rate" if name == "pay_grade_salary" else "employment"
         package = "mantle.humanres." + area
@@ -73,7 +85,17 @@ operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotMeta" userGroupId="ImportMapping" artifactGroupId="ProofMeta" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
 </entity-facade-xml>""")
 parents = work / "parents.xml"
-parents.write_text("""<entity-facade-xml type="install">
+business_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_A" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_B" partyTypeEnumId="PtyPerson"/>
+<mantle.ledger.account.GlAccount glAccountId="PROOF_ACCOUNT" glAccountClassEnumId="GEN_ADMIN_EXPENSE" accountName="Test expense"/>
+<mantle.ledger.account.GlAccountCategory glAccountCategoryId="PROOF_CAT"/>
+<mantle.other.tax.TaxAuthority taxAuthorityId="PROOF_TAX"/>
+<mantle.request.Request requestId="PROOF_CASE"/>
+<mantle.request.requirement.Requirement requirementId="PROOF_REQ"/>
+<mantle.sales.opportunity.SalesOpportunity salesOpportunityId="PROOF_DEAL"/>
+</entity-facade-xml>"""
+parents.write_text(business_parents if business else """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
 <mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
 <mantle.party.PartyRelationship partyRelationshipId="PROOF_JOB" fromPartyId="PROOF_PARTY" toPartyId="PROOF_ORG" relationshipTypeEnumId="PrtEmployee" fromDate="1265184000000"/>
@@ -155,7 +177,7 @@ subprocess.run(
     [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
-src = tables if people else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+src = tables if people or business else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -165,7 +187,8 @@ here = Path(__file__).parent
 keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
-sql.append((here / ("people-v1.sql" if people else "assignments-v1.sql")).read_text().strip())
+fixture = "business-roles" if business else "people" if people else "assignments"
+sql.append((here / f"{fixture}-v1.sql").read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
 result = subprocess.run(
@@ -199,6 +222,9 @@ def load(name):
         report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if business:
+        check_roles(dict(zip(tables, values, strict=True)))
+        return values
     for table, rows in zip(tables, values, strict=True):
         assert len(rows or []) == (2 if table in ("work_effort_party", "work_effort_product") else 1), table
     saved = dict(zip(tables, values, strict=True))
@@ -221,6 +247,19 @@ def load(name):
         entry = saved[pool][0]
         assert entry["asset_pool_id"] == "PROOF_POOL" and entry["from_date"] is None and entry["thru_date"] is None
     return values
+
+
+def check_roles(rows):
+    assert [r["amount_percentage"] for r in rows["gl_account_category_member"]] == [25]
+    assert [r["party_tax_id"] for r in rows["tax_authority_party"]] == ["SYNTHETIC"]
+    assert [r["role_type_id"] for r in rows["requirement_party"]] == ["OrgInternal"]
+    assert len(rows["request_party"]) == 4
+    for table, role in [("request_party", "Assignee"), ("sales_opportunity_party", "SalesRepresentative")]:
+        periods = sorted((r for r in rows[table] if r["role_type_id"] == role), key=lambda r: r["from_date"])
+        assert [r["party_id"] for r in periods] == ["PROOF_A", "PROOF_B", "PROOF_A"]
+        assert periods[0]["thru_date"] == periods[1]["from_date"]
+        assert periods[1]["thru_date"] == periods[2]["from_date"]
+        assert periods[2]["thru_date"] is None
 
 
 def check_people(runtime):
