@@ -20,7 +20,12 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     let mut tables = vec![];
     for table in orders::evidence()
         .into_iter()
-        .filter(|t| !matches!(t.name.as_str(), "order_item" | "order_header" | "order_part"))
+        .filter(|t| {
+            !matches!(
+                t.name.as_str(),
+                "order_item" | "order_header" | "order_part" | "invoice"
+            )
+        })
         .chain(orders::definitions().into_iter().map(|(_, t)| t))
         .filter(|t| t.name != "payment")
         .chain(
@@ -124,13 +129,19 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
                 }
             }
             "order_item_billing" => {
-                for id in ["bill", "stale", "wrong"] {
+                // bill_discount: seller A's share of the order's split discount, billed on A's invoice
+                for (id, invoice, item) in [
+                    ("bill", "bill", "0001"),
+                    ("bill_discount", "bill", "03"),
+                    ("stale", "stale", "0001"),
+                    ("wrong", "wrong", "0001"),
+                ] {
                     add(&[
                         ("order_item_billing_id", id),
-                        ("invoice_id", id),
+                        ("invoice_id", invoice),
                         ("invoice_item_seq_id", "01"),
                         ("order_id", "split"),
-                        ("order_item_seq_id", "0001"),
+                        ("order_item_seq_id", item),
                     ]);
                 }
             }
@@ -179,6 +190,8 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     assert_eq!(other["grandTotal"].as_decimal().unwrap(), 54.into());
     assert_eq!(header("split")["grandTotal"].as_decimal().unwrap(), 36.into());
     assert_eq!(header("split")["organizationPartyId"].as_str(), Some("B"));
+    let discount = &sink.rows[&encode(&[Value::string("bill_discount")]).unwrap()];
+    assert_eq!(discount["orderId"], sibling[0]);
     let charge = &sink.rows[&encode(&[sibling[0].clone(), Value::string("03")]).unwrap()];
     assert_eq!(charge["unitAmount"].as_decimal().unwrap(), (-6).into());
     // each seller's part carries its share of the discount, as its order's total does

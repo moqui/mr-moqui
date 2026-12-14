@@ -60,6 +60,7 @@ pub(super) fn evidence() -> Vec<Table> {
         table("uom","uom_id","fraction_digits"),
         table("product_store","product_store_id","organization_party_id"),
         table("payment","payment_id","order_id order_part_seq_id order_item_seq_id from_party_id to_party_id amount_uom_id refund_for_payment_id"),
+        table("invoice","invoice_id","from_party_id"),
         table("shipment","shipment_id","from_party_id to_party_id"),
         table("shipment_route_segment","shipment_id shipment_route_segment_seq_id","origin_facility_id destination_facility_id"),
         table("facility","facility_id","owner_party_id parent_facility_id"),
@@ -305,6 +306,23 @@ impl Order {
         }
         Ok(())
     }
+    /// The book of a line billed on an invoice the seller issued: a split charge line is the share of the
+    /// issuing seller, any other line its own book.
+    fn billed(&self, item: &str, issuer: &str) -> Check<usize> {
+        match self.locate(item, "") {
+            Err("item_reference_ambiguous") => self
+                .items
+                .get(item)
+                .and_then(|line| {
+                    line.shares
+                        .iter()
+                        .map(|&(i, _)| i)
+                        .find(|&i| self.books[i].owner == issuer)
+                })
+                .ok_or("item_reference_ambiguous"),
+            located => located,
+        }
+    }
     fn locate(&self, item: &str, part: &str) -> Check<usize> {
         if let Some(error) = self.error {
             return Err(error);
@@ -338,6 +356,8 @@ struct Evidence {
     destinations: BTreeMap<String, String>,
     endpoints: BTreeMap<String, (String, String)>,
     routes: BTreeMap<String, (String, String)>,
+    /// Each invoice's issuer, which says which seller a split charge line billed on it belongs to.
+    invoices: BTreeMap<String, String>,
 }
 
 struct Movement {
@@ -423,6 +443,9 @@ impl Orders {
                             if f("role_type_id") == "OrgInternal" {
                                 p.internal.insert(f("party_id"));
                             }
+                        }
+                        "invoice" => {
+                            p.invoices.insert(f("invoice_id"), f("from_party_id"));
                         }
                         "uom" => {
                             if let Some(n) = match &row["fraction_digits"] {
@@ -712,7 +735,18 @@ impl Mapper for Orders {
                 i
             }
             _ => {
-                let i = match order.locate(&item, &part) {
+                let located = if m.name == "order_item_billing" && part.is_empty() {
+                    let issuer = self
+                        .proof
+                        .invoices
+                        .get(&text(source, "invoice_id"))
+                        .cloned()
+                        .unwrap_or_default();
+                    order.billed(&item, &issuer)
+                } else {
+                    order.locate(&item, &part)
+                };
+                let i = match located {
                     Ok(i) => i,
                     Err(reason) => return Ok(Outcome::Failed(reason)),
                 };
@@ -858,7 +892,7 @@ impl Orders {
         let mut seller = None;
         while let Some(r) = rows.next().map_err(db)? {
             let field = |i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default).map_err(db);
-            let Ok(index) = order.locate(&field(1)?, "") else {
+            let Ok(index) = order.billed(&field(1)?, &field(2)?) else {
                 return Ok(Err("seller_billing_unknown"));
             };
             let book = &order.books[index];
