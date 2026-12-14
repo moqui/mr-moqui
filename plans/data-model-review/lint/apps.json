@@ -367,7 +367,6 @@
     "date-in-key mantle.product.ProductAssoc.fromDate",
     "date-in-key mantle.product.ProductCatalogSetting.fromDate",
     "date-in-key mantle.product.ProductParty.fromDate",
-    "date-in-key mantle.product.ProductPriceListParty.fromDate",
     "date-in-key mantle.product.ProductPricingSetting.fromDate",
     "date-in-key mantle.product.ProductVariantSetting.fromDate",
     "date-in-key mantle.product.asset.AssetPartyAssignment.fromDate",
