@@ -58,6 +58,9 @@ pub struct MemberEntity {
     /// Extra join conditions, written in this member's `ON` clause.
     pub entity_condition: Option<EntityConditionDef>,
     pub relationship: Option<String>,
+    /// `filter-through`: the alias of another, required member whose entity filters stand for this member's in the
+    /// view, as an organization record stands for a shared header it joins (`moqui-core` `user::filter`).
+    pub filter_through: Option<String>,
 }
 
 impl MemberEntity {
@@ -270,6 +273,7 @@ pub(super) fn parse_member(node: &MNode) -> Result<MemberEntity, Error> {
             .map(|condition| EntityConditionDef::parse(&condition))
             .transpose()?,
         relationship,
+        filter_through: optional_attr(node, "filter-through"),
     })
 }
 

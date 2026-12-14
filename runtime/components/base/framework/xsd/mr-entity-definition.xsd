@@ -490,6 +490,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="entity-name" type="name-full" use="required"/>
             <xs:attribute name="join-from-alias" type="name-plain" use="optional"/>
             <xs:attribute name="join-optional" type="boolean" default="false"/>
+            <xs:attribute name="filter-through" type="name-plain" use="optional">
+                <xs:annotation><xs:documentation>
+                    The alias of another member of this view whose entity filters stand for this member's: on a find of
+                    the view, an EntityFilter on this member's entity is left out when a filter of the same find applies
+                    to the named member's entity. The named member is required (not join-optional), so every row of
+                    the view passes its filter. For a shared header listed through its organization records (an
+                    organization's book of a shared payment), where the header's own filter names only some of the
+                    organizations whose records join it. A direct find of this member's entity keeps its filters.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="sub-select" default="false">
                 <xs:simpleType><xs:restriction base="xs:token">
                     <xs:enumeration value="true"><xs:annotation><xs:documentation>

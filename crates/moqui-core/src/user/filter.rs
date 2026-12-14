@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use moqui_db::model::EntityDefinition;
+use moqui_db::model::{EntityDefinition, MemberEntity};
 use moqui_db::sql::Condition;
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -110,9 +110,16 @@ fn with_user_context<T>(body: impl FnOnce() -> T) -> T {
 
 fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
     let facade = entity_facade()?;
+    let filters = applicable_filters()?;
+    // the entities a filter of this find names, for a view member filtered through another member (`filter-through`)
+    let filtered: BTreeSet<String> = filters
+        .iter()
+        .filter(|(_, filter)| !text(filter, "filterMap").is_empty())
+        .map(|(_, filter)| text(filter, "entityName"))
+        .collect();
     let mut extra = Vec::new();
-    for (allow_missing, filter) in applicable_filters()? {
-        if let Some(condition) = one_filter(&facade, target, &filter, allow_missing)? {
+    for (allow_missing, filter) in filters {
+        if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered)? {
             extra.push(condition);
         }
     }
@@ -267,6 +274,7 @@ fn one_filter(
     target: &Target<'_>,
     filter: &EntityValue,
     allow_missing: bool,
+    filtered: &BTreeSet<String>,
 ) -> Result<Option<Condition>, Error> {
     let filter_entity = text(filter, "entityName");
     let expression = text(filter, "filterMap");
@@ -285,7 +293,14 @@ fn one_filter(
     let join_or = text(filter, "joinOr") == "Y";
     let comparison = text(filter, "comparisonEnumId");
     target.with(facade, |entity| {
-        conditions_for(entity, &filter_entity, &map, (join_or, &comparison), allow_missing)
+        conditions_for(
+            entity,
+            &filter_entity,
+            &map,
+            (join_or, &comparison),
+            allow_missing,
+            filtered,
+        )
     })
 }
 
@@ -310,12 +325,28 @@ enum Relation<'a> {
     None,
 }
 
+/// Whether a member of a view is filtered through another (`filter-through`): the named member is a required member of
+/// another entity, and a filter of this find (`filtered`) applies to that entity.
+fn filtered_through(entity: &EntityDefinition, member: &MemberEntity, filtered: &BTreeSet<String>) -> bool {
+    member
+        .filter_through
+        .as_deref()
+        .and_then(|alias| entity.member(alias))
+        .is_some_and(|through| {
+            !through.join_optional
+                && through.entity_alias != member.entity_alias
+                && through.entity_name != member.entity_name
+                && filtered.contains(&through.entity_name)
+        })
+}
+
 fn conditions_for(
     entity: &EntityDefinition,
     filter_entity: &str,
     map: &BTreeMap<String, Value>,
     (join_or, comparison): (bool, &str),
     allow_missing: bool,
+    filtered: &BTreeSet<String>,
 ) -> Result<Option<Condition>, moqui_lib::error::Error> {
     let relation = if entity.full_name == filter_entity {
         Relation::Direct
@@ -340,18 +371,28 @@ fn conditions_for(
         let mut fields = BTreeSet::new();
         map_fields(map, &mut fields);
         let mut members: Vec<&str> = Vec::new();
+        let mut through = false;
         for member in &entity.member_entities {
             let alias = member.entity_alias.as_str();
-            if member.entity_name == filter_entity
-                && !members.contains(&alias)
-                && fields
-                    .iter()
-                    .any(|field| !member_aliases(entity, filter_entity, field, Some(alias)).is_empty())
+            if member.entity_name != filter_entity || members.contains(&alias) {
+                continue;
+            }
+            // a member filtered through another is held to that member's filter instead
+            if filtered_through(entity, member, filtered) {
+                through = true;
+                continue;
+            }
+            if fields
+                .iter()
+                .any(|field| !member_aliases(entity, filter_entity, field, Some(alias)).is_empty())
             {
                 members.push(alias);
             }
         }
-        if members.len() > 1 {
+        if through && members.is_empty() {
+            return Ok(None);
+        }
+        if members.len() > 1 || through {
             let mut parts = Vec::new();
             for member in members {
                 if let Some(condition) = map_conditions(
