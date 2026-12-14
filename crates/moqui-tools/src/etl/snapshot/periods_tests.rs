@@ -1,0 +1,82 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use super::*;
+
+#[test]
+fn facility_periods_check_the_full_role_or_purpose_across_pages() {
+    let (set, mut mapper) = periods::facilities("facilities");
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let mut tables = Vec::new();
+    for m in &set.mappings {
+        let rows = [
+            ("A", 1, 8),
+            ("A", 2, 3),
+            ("A", 5, 6),
+            ("A", 8, 10),
+            ("A", 11, 9),
+            ("B", 1, 2),
+            ("B", 2, 2),
+            ("B", 3, 0),
+        ]
+        .map(|(scope, start, end)| {
+            let mut row: ValueMap = m
+                .table
+                .columns
+                .iter()
+                .map(|column| (column.clone(), Value::Null))
+                .collect();
+            for part in &m.table.key {
+                row.insert(part.clone(), Value::string("account"));
+            }
+            row.insert(m.table.key[m.table.key.len() - 2].clone(), Value::string(scope));
+            row.insert("from_date".into(), at(start));
+            if end > 0 {
+                row.insert("thru_date".into(), at(end));
+            }
+            row.insert("last_updated_stamp".into(), at(55));
+            row
+        });
+        tables.push((m.table.clone(), rows.into()));
+    }
+    let mut source = MemorySource::new(tables);
+    let file = File::new();
+    let mut j = file.open(&set, "resumed", true);
+    let mut sink = Sink::default();
+    assert!(run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    drop(j);
+    let mut j = file.open(&set, "resumed", false);
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(sink.rows.len(), 12);
+    for (m, id) in set
+        .mappings
+        .iter()
+        .zip(["facilityGroupMemberId", "facilityContactMechId", "facilityPartyId"])
+    {
+        assert_eq!(j.counts(&m.name).unwrap()["failed"], 4);
+        let mut k = vec![Value::string("account"); m.table.key.len() - 2];
+        k.extend([Value::string("B"), at(3)]);
+        let key = j.resolve(&m.name, &k).unwrap().unwrap();
+        let row = &sink.rows[&encode(&key).unwrap()];
+        assert_eq!(row[id], key[0]);
+        assert_eq!(row["fromDate"], at(3));
+        assert_eq!(row["thruDate"], Value::Null);
+        assert_eq!(row["lastUpdatedStamp"], at(55));
+    }
+    drop(j);
+    let mut j = file.open(&set, "clean", false);
+    let mut clean = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut clean, 8, |_| Ok(())).unwrap();
+    assert_eq!(clean.rows, sink.rows);
+}

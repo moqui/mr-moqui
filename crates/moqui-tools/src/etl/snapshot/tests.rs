@@ -396,3 +396,6 @@ mod classifications_tests;
 
 #[path = "party_points_tests.rs"]
 mod party_points_tests;
+
+#[path = "periods_tests.rs"]
+mod periods_tests;
