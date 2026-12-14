@@ -81,7 +81,12 @@ if payments or orders:
 content = sys.argv[2:] == ["--content"]
 if content:
     sets = {"java-content": ["record_content", "protected_content_use", "party_content"]}
-assert content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+notes = sys.argv[2:] == ["--notes"]
+if notes:
+    sets = {"java-notes": ["communication_event", "communication_event_party", "request_comm_event",
+                           "work_effort_comm_event", "order_communication_event", "communication_event_record",
+                           "communication_event_purpose"]}
+assert notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -114,6 +119,9 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if notes:
+        package = {"request_comm_event": "mantle.request", "order_communication_event": "mantle.order",
+                   "work_effort_comm_event": "mantle.work.effort"}.get(name, "mantle.party.communication")
     if content:
         package = {"record_content": "mantle.record", "protected_content_use": "moqui.resource",
                    "party_content": "mantle.party"}[name]
@@ -147,7 +155,9 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
     <moqui.security.ArtifactGroupMember artifactGroupId="ProofPosting" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
         inheritAuthz="N" artifactName="mantle.ledger.transaction.AcctgTrans"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotLink" userGroupId="ImportMapping" artifactGroupId="ProofPosting"
-        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders else ""
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes else ""
+if notes:
+    reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
 if content:
     read = ["mantle.party.Party", "mantle.party.PartyRole", "mantle.facility.Facility", "mantle.account.invoice.Invoice",
             "mantle.request.Request"]
@@ -245,7 +255,16 @@ content_parents = owner_parents.replace("</entity-facade-xml>", """
 <mantle.account.invoice.Invoice invoiceId="PROOF_BILL" invoiceTypeEnumId="InvoiceSales" fromPartyId="PROOF_ORG"
     toPartyId="PROOF_EXTERNAL" currencyUomId="USD" statusId="InvoiceSent"/>
 </entity-facade-xml>""")
+notes_parents = owner_parents.replace("</entity-facade-xml>", """
+<mantle.request.Request requestId="PROOF_CASE" organizationPartyId="PROOF_ORG"/>
+<mantle.work.effort.WorkEffort workEffortId="PROOF_JOB" workEffortTypeEnumId="WetProject" statusId="WeInPlanning"/>
+<mantle.work.effort.WorkEffort workEffortId="PROOF_TASK" rootWorkEffortId="PROOF_JOB" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
+<mantle.request.Request requestId="PROOF_TASK_REQ" rootWorkEffortId="PROOF_JOB" organizationPartyId="PROOF_ORG"/>
+<mantle.order.OrderHeader orderId="PROOF_EXTERNAL" currencyUomId="USD" statusId="OrderOpen"/>
+<mantle.marketing.campaign.MarketingCampaign marketingCampaignId="PROOF_CAMPAIGN" organizationPartyId="PROOF_ORG"/>
+</entity-facade-xml>""")
 fixture, parent_xml = (
+    ("notes", notes_parents) if notes else
     ("content", content_parents) if content else
     ("orders", order_parents) if orders else
     ("invoices", owner_parents) if invoices else
@@ -339,6 +358,12 @@ if payments or orders:
 if content:
     src = ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
            "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"]
+if notes:
+    src = [name for name in tables if name != "communication_event_record"] + [
+        "party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note",
+        "party_role", "request", "work_effort", "user_account", "work_effort_party", "party_relationship",
+        "uom","product_store","payment","shipment","shipment_route_segment","facility","asset","asset_issuance","asset_receipt",
+        "order_header","order_part","order_item"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -362,6 +387,10 @@ if content:
                for t, name, original in [("invoice", "sent.pdf", digest), ("facility", "map", None), ("party", "scan", "0" * 64)]]
     index_file.write_text(json.dumps(dict(snapshot=snapshot, entries=entries)))
     index_file.chmod(0o600)
+if notes:
+    # Exercise the existing Mantle path with the same cases and MR-only status updates.
+    fill = (here / "audience-backfill.sql").read_text()
+    sql.append((here / "audience-proof.sql").read_text().replace("-- BACKFILL", fill + "\n" + fill))
 sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
 result = subprocess.run(
     [pg / "postgres", "--single", "-j", "-D", database, "postgres"],
@@ -398,6 +427,31 @@ def load(name):
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if notes:
+        events, parties, cases, tasks, orders_found, links, purposes = values
+        assert [len(rows) for rows in values] == [15, 3, 5, 4, 1, 2, 0]
+        by_id = {r["communication_event_id"]: r for r in events}
+        assert len(by_id) == 15 and all(e["audience_enum_id"] for e in events)
+        public = {k for k, row in by_id.items() if row["audience_enum_id"] == "RecExternal"}
+        supplier = orders_found[0]["communication_event_id"]
+        assert public == {"PROOF_VISIBLE", "PROOF_PARTY", "PROOF_TASK_MAIL", "PROOF_REQUEST", supplier}
+        assert by_id[supplier]["note_organization_party_id"] == orders_found[0]["organization_party_id"] == "PROOF_ORG"
+        assert by_id[supplier]["note_order_id"] == "PROOF_EXTERNAL"
+        assert by_id[supplier]["body"] == "Supplier entry"
+        assert by_id["PROOF_HIDDEN"]["audience_review_code"] == "shared"
+        assert by_id["PROOF_REVIEW"]["audience_review_code"]
+        assert by_id["PROOF_NO_CONTACT"]["audience_review_code"] == "project"
+        assert by_id["PROOF_NO_CONTACT"]["root_comm_event_id"] == "PROOF_TASK_MAIL"
+        assert not purposes
+        for rows in (parties, cases, tasks, orders_found, links):
+            assert all(row["communication_event_id"] in by_id for row in rows)
+        note_ids = {k for k, r in by_id.items() if r["is_record_note"] == "Y"}
+        assert len(note_ids) == 6
+        assert any(p["role_type_id"] == "_NA_" and by_id[p["communication_event_id"]]["body"] == "Party entry"
+                   and by_id[p["communication_event_id"]]["from_party_id"] == "PROOF_EXTERNAL" for p in parties)
+        assert any(by_id[c["communication_event_id"]]["body"] == "Request item 01\nCase entry" for c in cases)
+        assert {link["record_id"] for link in links} == {"PROOF_CAMPAIGN", "PROOF_WH"}
+        return [sorted(rows, key=lambda r: json.dumps(r, sort_keys=True)) for rows in values]
     if content:
         # Read back the stored chunks on both targets without using the working file.
         data = execute(runtime, [report(f"""SELECT to_json(encode(string_agg(c.chunk_data, ''::bytea ORDER BY c.chunk_seq),'hex'))
@@ -679,6 +733,11 @@ try:
     for kind, names in sets.items():
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
+            if notes:
+                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (31,)
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(31,), (31,)]
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(9,), (9,)]
+                continue
             if content:
                 assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (11,)
                 assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(11,), (11,)]

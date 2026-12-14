@@ -58,6 +58,7 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-invoices",
         "java-payments",
         "java-content",
+        "java-notes",
         "java-orders",
         "java-marketing",
         "java-business-roles",

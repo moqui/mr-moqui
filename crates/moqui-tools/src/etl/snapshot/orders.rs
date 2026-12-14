@@ -379,13 +379,19 @@ impl Evidence {
 }
 
 #[derive(Default)]
-struct Orders {
+pub(super) struct Orders {
     orders: BTreeMap<String, Order>,
     proof: Evidence,
 }
 
 impl Orders {
-    fn load(source: &mut dyn SnapshotSource, limit: usize) -> Result<Self, Error> {
+    /// A header-only reference has no line evidence to choose among split sellers.
+    pub(super) fn header_scope(&self, id: &str) -> Result<(Value, Value), &'static str> {
+        let order = self.orders.get(id).ok_or("order_unknown")?;
+        let b = &order.books[order.locate("", "")?];
+        Ok((value(&b.owner), value(&b.buyer)))
+    }
+    pub(super) fn load(source: &mut dyn SnapshotSource, limit: usize) -> Result<Self, Error> {
         let mut plan = Self::default();
         let p = &mut plan.proof;
         for t in evidence() {

@@ -155,9 +155,17 @@ impl Target for EntityTarget<'_> {
                 for (field, value) in &input.row {
                     row.set(field, value.clone());
                 }
-                // Reciprocal foreign keys cannot be inserted in dependency order. Both
-                // immutable transaction rows must have been written by this journal first.
-                let link = m.name == "acctg_trans_links" && m.entity == "mantle.ledger.transaction.AcctgTrans";
+                // Only fill forward references between rows already written by this journal.
+                let links: &[&str] = match (m.name.as_str(), m.entity.as_str()) {
+                    ("acctg_trans_links", "mantle.ledger.transaction.AcctgTrans") => {
+                        &["reversedByAcctgTransId", "reverseOfAcctgTransId"]
+                    }
+                    ("communication_event_links", "mantle.party.communication.CommunicationEvent") => {
+                        &["parentCommEventId", "rootCommEventId"]
+                    }
+                    _ => &[],
+                };
+                let link = !links.is_empty();
                 if link || input.replay {
                     let mut lookup = facade.find(&m.entity)?.use_cache(false).for_update(true);
                     for (name, value) in keys.iter().zip(&input.key) {
@@ -169,11 +177,7 @@ impl Target for EntityTarget<'_> {
                         for key in facade.fields_unlike_stored(&m.entity, row.fields(), &existing)? {
                             let saved = existing.get(&key).unwrap_or(&Value::Null);
                             let given = row.get(&key).unwrap_or(&Value::Null);
-                            if link
-                                && matches!(key.as_ref(), "reversedByAcctgTransId" | "reverseOfAcctgTransId")
-                                && saved.is_null()
-                                && !given.is_null()
-                            {
+                            if link && links.contains(&key.as_ref()) && saved.is_null() && !given.is_null() {
                                 existing.set(key, given.clone());
                                 changed = true;
                                 continue;
@@ -190,7 +194,7 @@ impl Target for EntityTarget<'_> {
                         continue;
                     }
                     if link {
-                        return Err(Error::new("Original posting missing during reversal linking"));
+                        return Err(Error::new("Original row missing during reference linking"));
                     }
                 }
                 inserts.push(row);

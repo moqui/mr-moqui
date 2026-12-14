@@ -17,6 +17,7 @@
 
 pub mod classifications;
 pub mod content;
+pub mod notes;
 pub mod events;
 pub mod grants;
 mod journal;

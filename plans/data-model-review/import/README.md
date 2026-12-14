@@ -284,3 +284,21 @@ full type name, then resolve the key through the source map. Apply each pair tog
 a production cost. For a split record resolve the owner from the domain link first and report ambiguous rows for
 review. Keep the adjacent revision, line and part fields. Also rename the type keys in RecordLinkType,
 ConfidentialRecordType and ResourceDriveRecordFolder. A disabled reference-only type confers no read access.
+
+### Notes and event audience
+
+With jobs, readers and writers stopped, run the existing Mantle [audience backfill](audience-backfill.sql)
+in a transaction against the **pre-M2** PostgreSQL schema. Preserve the original work update flags and
+purpose links until the results are reconciled. Review every listed event and its links, especially shared
+case/project messages. Confirm zero empty audiences on events and updates before switching readers.
+Reapplying the script preserves explicit values. The offline conversion checks current project roles and
+contact relationships at cutover. The frozen Java importer uses the event timestamp and flags missing proof. Client membership, participant and record access still
+apply to external events.
+
+For a frozen Java source use `--set java-notes` after loading accounts, parties, requests, work, orders,
+facilities and campaigns. The mapper preserves original event IDs. The six dated note tables get deterministic
+event IDs and separate subject mappings. It rejects ambiguous seller references. The retired internal purpose
+has an excluded outcome because its meaning moved to the event. Review `audienceReviewCode` with each
+event's links. Unknown audiences stay internal. Do not promote a whole thread on one participant's evidence.
+Run `python3 plans/data-model-review/import/AssignmentRestart.py target/debug/moqui --notes` for a
+disposable rehearsal including the existing database backfill, interruption, resumption and seed reloads.
