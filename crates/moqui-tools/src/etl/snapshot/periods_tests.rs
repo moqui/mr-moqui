@@ -51,6 +51,13 @@ fn store_links_retain_period_keys_after_restart() {
     );
 }
 
+#[test]
+fn merchandising_retain_period_keys_after_restart() {
+    let (mut set, mapper) = periods::merchandising("merchandising");
+    set.mappings.retain(|m| m.name != "product_store_product");
+    verify_periods((set, mapper), &["productAssocId", "productStoreCategoryId"]);
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -206,5 +213,73 @@ fn rollups_hold_every_edge_of_a_simultaneous_cycle_but_keep_disjoint_ancestry() 
     for (i, row) in rows.iter().enumerate() {
         let resolved = j.resolve(&table.name, &table.key(row).unwrap()).unwrap();
         assert_eq!(resolved.is_some(), matches!(i, 3 | 4 | 5 | 7));
+    }
+}
+
+#[test]
+fn one_publication_per_java_pair_starts_at_the_original_stamp_or_needs_review() {
+    let (mut set, mut mapper) = periods::merchandising("publication");
+    set.mappings.retain(|m| m.name == "product_store_product");
+    let t = &set.mappings[0].table;
+    assert_eq!(t.key, ["product_store_id", "product_id"]);
+    let stamp = Value::Timestamp(jiff::Timestamp::from_microsecond(1234567).unwrap());
+    let rows = ["A", "B"].map(|product| {
+        ValueMap::from_iter([
+            ("product_store_id".into(), Value::string("store")),
+            ("product_id".into(), Value::string(product)),
+            ("signature_required_enum_id".into(), Value::string("signature")),
+            (
+                "last_updated_stamp".into(),
+                if product == "A" { stamp.clone() } else { Value::Null },
+            ),
+        ])
+    });
+    let source_key = t.key(&rows[0]).unwrap();
+    let mut source = MemorySource::new(vec![(t.clone(), rows.into())]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    assert_eq!(j.counts(&t.name).unwrap()["failed"], 1);
+    let key = j.resolve(&t.name, &source_key).unwrap().unwrap();
+    let row = &sink.rows[&encode(&key).unwrap()];
+    assert_eq!(row["productStoreProductId"], key[0]);
+    assert_eq!(row["fromDate"], stamp);
+    assert_eq!(row["lastUpdatedStamp"], stamp);
+    assert_eq!(row["signatureRequiredEnumId"], Value::string("signature"));
+    assert!(!row.contains_key("publicationKindEnumId"));
+}
+
+#[test]
+fn single_category_roles_and_packaging_are_exclusive_across_targets() {
+    for (name, role) in [
+        ("product_store_category", "PsctBrowseRoot"),
+        ("product_assoc", "PatPackagingFor"),
+    ] {
+        let (mut set, mut mapper) = periods::merchandising("exclusive");
+        set.mappings.retain(|m| m.name == name);
+        let t = &set.mappings[0].table;
+        let rows = [("A", role), ("A", "other"), ("B", role), ("B", "other")].map(|(target, kind)| {
+            let mut row: ValueMap = t.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+            row.insert(t.key[0].clone(), Value::string("owner"));
+            row.insert(t.key[1].clone(), Value::string(target));
+            row.insert(t.key[2].clone(), Value::string(kind));
+            row.insert("from_date".into(), Value::Timestamp(jiff::Timestamp::UNIX_EPOCH));
+            row
+        });
+        let mut source = MemorySource::new(vec![(t.clone(), rows.into())]);
+        let file = File::new();
+        let mut j = file.open(&set, "target", true);
+        let mut sink = Sink::default();
+        run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+        assert_eq!(j.counts(&t.name).unwrap()["failed"], 2);
+        assert_eq!(sink.rows.len(), 2);
+        assert!(sink.rows.values().all(|row| row[if name == "product_assoc" {
+            "productAssocTypeEnumId"
+        } else {
+            "storeCategoryTypeEnumId"
+        }]
+        .as_str()
+            == Some("other")));
     }
 }

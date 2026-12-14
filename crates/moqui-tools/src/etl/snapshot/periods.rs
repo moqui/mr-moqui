@@ -149,6 +149,40 @@ pub fn store_links(snapshot: &str) -> (Set, impl Mapper) {
     prepare(snapshot, "java-store-links-1", &links)
 }
 
+pub fn merchandising(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.product.ProductAssoc",
+            table: "product_assoc",
+            scope: "product_id to_product_id product_assoc_type_enum_id",
+            fields: "sequence_num reason quantity scrap_factor instruction routing_work_effort_id",
+        },
+        Link {
+            entity: "mantle.product.store.ProductStoreCategory",
+            table: "product_store_category",
+            scope: "product_store_id product_category_id store_category_type_enum_id",
+            fields: "sequence_num",
+        },
+    ];
+    let (mut set, mapper) = prepare(snapshot, "java-merchandising-1", &links);
+    // Java had a single configuration row per store/product and no effective dates.
+    let key = vec![String::from("product_store_id"), String::from("product_id")];
+    let mut columns = key.clone();
+    columns.extend(["signature_required_enum_id", "last_updated_stamp"].map(String::from));
+    set.mappings.push(Mapping {
+        name: "product_store_product".into(),
+        entity: "mantle.product.store.ProductStoreProduct".into(),
+        role: "primary".into(),
+        table: Table {
+            name: "product_store_product".into(),
+            schema: "public".into(),
+            key,
+            columns,
+        },
+    });
+    (set, mapper)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -211,6 +245,9 @@ impl Mapper for Periods {
         )
         .map_err(db)?;
         for m in mappings {
+            if m.name == "product_store_product" {
+                continue;
+            }
             let mut insert = tx
                 .prepare("INSERT INTO link_periods(mapping, source_key, scope, start, finish, child, parent) VALUES (?,?,?,?,?,?,?)")
                 .map_err(db)?;
@@ -232,6 +269,30 @@ impl Mapper for Periods {
                     if !scope.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) {
                         continue;
                     }
+                    // The original key retains both endpoints. A pack can have only one
+                    // content product and a store can have only one category in certain roles,
+                    // so compare those schedules across targets.
+                    let exclusive = (m.name == "product_assoc" && scope[2].as_str() == Some("PatPackagingFor"))
+                        || (m.name == "product_store_category"
+                            && matches!(
+                                scope[2].as_str(),
+                                Some(
+                                    "PsctHomePage"
+                                        | "PsctBrowseRoot"
+                                        | "PsctSearch"
+                                        | "PsctPromotions"
+                                        | "PsctNewProducts"
+                                        | "PsctFeatured"
+                                        | "PsctViewAllow"
+                                        | "PsctPurchaseAllow"
+                                        | "PsctAdminAllow"
+                                )
+                            ));
+                    let scope = if exclusive {
+                        &[scope[0].clone(), scope[2].clone()][..]
+                    } else {
+                        scope
+                    };
                     let (child, parent) = if m.name == "product_category_rollup" {
                         (scope[0].as_str(), scope[1].as_str())
                     } else {
@@ -300,7 +361,18 @@ impl Mapper for Periods {
         journal: &Journal,
     ) -> Result<Outcome, Error> {
         use rusqlite::OptionalExtension;
-        let key = encode(&mapping.table.key(source)?)?;
+        let parts = mapping.table.key(source)?;
+        let key = encode(&parts)?;
+        if mapping.name == "product_store_product" {
+            if !parts.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                || !matches!(source["last_updated_stamp"], Value::Timestamp(_))
+            {
+                return Ok(Outcome::Failed("invalid-publication"));
+            }
+            let mut row = project_columns(source);
+            row.insert("fromDate".into(), source["last_updated_stamp"].clone());
+            return Ok(period_row(mapping, key, row));
+        }
         let conflict: Option<i64> = journal
             .conn
             .prepare_cached("SELECT conflict FROM link_periods WHERE mapping=?1 AND source_key=?2")
@@ -322,12 +394,15 @@ impl Mapper for Periods {
                 return Ok(Outcome::Failed("review-contact-consent"));
             }
         }
-        let digest = Sha256::new().chain_update(&mapping.name).chain_update(key).finalize();
-        let id = Value::string(format!("JAVA_PD_{}", hex_encode(&digest[..16])));
-        let mut row = project_columns(source);
-        let short = mapping.entity.rsplit('.').next().unwrap_or_default();
-        let field = format!("{}{}Id", short[..1].to_ascii_lowercase(), &short[1..]);
-        row.insert(field, id.clone());
-        Ok(Outcome::Write { key: vec![id], row })
+        Ok(period_row(mapping, key, project_columns(source)))
     }
+}
+
+fn period_row(mapping: &Mapping, key: String, mut row: ValueMap) -> Outcome {
+    let digest = Sha256::new().chain_update(&mapping.name).chain_update(key).finalize();
+    let id = Value::string(format!("JAVA_PD_{}", hex_encode(&digest[..16])));
+    let short = mapping.entity.rsplit('.').next().unwrap_or_default();
+    let field = format!("{}{}Id", short[..1].to_ascii_lowercase(), &short[1..]);
+    row.insert(field, id.clone());
+    Outcome::Write { key: vec![id], row }
 }
