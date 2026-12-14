@@ -1988,6 +1988,7 @@ fn test_webhook(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 .find(SYSTEM_MESSAGE_ERROR)?
                 .eq("systemMessageId", Value::string(&message_id))
                 .order_by("errorDate", true)
+                .order_by("systemMessageErrorId", true)
                 .limit(1)
                 .list()?
                 .iter()

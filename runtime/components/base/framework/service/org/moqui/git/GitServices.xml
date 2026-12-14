@@ -1291,7 +1291,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const messages = Array.from(find().orderBy('-initDate').orderBy('-systemMessageId').offset(pageIndex * pageSize).limit(pageSize).list())
                 for (const message of messages) {
                     const errors = Array.from(ec.entity.find('moqui.service.message.SystemMessageError').condition('systemMessageId', message.systemMessageId)
-                            .orderBy('-errorDate').disableAuthz().list()).map((error) => ({errorDate: error.errorDate, errorText: error.errorText}))
+                            .orderBy('-errorDate,-systemMessageErrorId').disableAuthz().list()).map((error) => ({errorDate: error.errorDate, errorText: error.errorText}))
                     deliveryList.push({systemMessageId: message.systemMessageId, event: message.docType, statusId: message.statusId,
                         initDate: message.initDate, lastAttemptDate: message.lastAttemptDate, processedDate: message.processedDate,
                         failCount: message.failCount || 0, httpStatus: message.remoteMessageId, messageText: message.messageText, errorList: errors})

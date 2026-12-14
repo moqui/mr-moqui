@@ -120,6 +120,16 @@ Some Java entities changed key or left the model (plans/Data-Model-Review.md, se
 - `UserLoginHistory` is keyed by `userLoginHistoryId`, not `[userId, fromDate]`, on which two logins of a user in one
   millisecond met. Before the first start, rename the table, and after it copy the rows back with ids, as the upgrade
   steps of [Run-Deploy](../Run-Deploy.md) show.
+- `UserPasswordHistory`, `EntitySyncHistory` and `SystemMessageError` now use `userPasswordHistoryId`,
+  `entitySyncHistoryId` and `systemMessageErrorId`. The owner and date remain searchable, and several events can share
+  them. After loading the referenced syncs, statuses and messages, run `import-snapshot --set java-events` with its
+  own journal. Each Java owner and precise timestamp pair maps to a stable id within that table, including when
+  two timestamps round to the same millisecond. Protect both databases as credential stores. Password verifiers and
+  salts stay out of the journal. MR Moqui's `DeployedComponentHistory` uses `deployedComponentHistoryId` and has no
+  Java source table.
+- `ScreenPathAlias` uses `screenPathAliasId`. The `java-aliases` set keeps each path and its dates, including
+  gaps, returns and scheduled redirects. Edit dates by ID. When redirects overlap, the latest active start wins.
+  Check the target screen paths for any site-specific route changes before use.
 - `GlAccountTypePartyDefault` is retired: Java's posting defaults screen wrote it and no posting read it. Its table is
   left as it is, unused.
 

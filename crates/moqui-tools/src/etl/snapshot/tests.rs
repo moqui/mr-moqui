@@ -387,3 +387,6 @@ fn a_reconciled_seed_resolves_for_dependents_but_cannot_change_id_on_a_new_targe
 
 #[path = "grants_tests.rs"]
 mod grants_tests;
+
+#[path = "events_tests.rs"]
+mod events_tests;

@@ -365,8 +365,10 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="AGM"/>
     </view-entity>
     <entity entity-name="EntitySyncHistory" package="moqui.entity.sync" use="nontransactional" cache="never">
-        <field name="entitySyncId" type="id" is-pk="true"/>
-        <field name="startDate" type="date-time" is-pk="true"/>
+        <field name="entitySyncHistoryId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.entity.sync.EntitySyncHistory')"/>
+        <field name="entitySyncId" type="id" not-null="true" create-only="true"/>
+        <field name="startDate" type="date-time" not-null="true" create-only="true"/>
         <field name="finishDate" type="date-time"/>
         <field name="statusId" type="id"/>
         <field name="exclusiveFromTime" type="date-time"/>
@@ -378,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="errorMessage" type="text-long"/>
         <relationship type="one" related="moqui.entity.sync.EntitySync"/>
         <relationship type="one" title="EntitySync" related="moqui.basic.StatusItem"/>
+        <index name="ENTITY_SYNC_HIST_SYNC"><index-field name="entitySyncId"/><index-field name="startDate"/></index>
     </entity>
     <entity entity-name="EntitySyncRemove" package="moqui.entity.sync" use="nontransactional" cache="never">
         <field name="entitySyncRemoveId" type="id" is-pk="true"/>

@@ -97,6 +97,14 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::grants::prepare(&options.snapshot, &facade);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-events" => {
+                let (set, mapper) = snapshot::events::prepare(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
+            "java-aliases" => {
+                let (set, mapper) = snapshot::events::aliases(&options.snapshot);
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-proof" => {
                 let (set, mapper) = snapshot::proof::prepare(&options.snapshot, &facade, crypt)?;
                 snapshot::proof::check_reservations(&facade)?;

@@ -1464,7 +1464,8 @@ fn change_password_stores_argon2_and_rejects_history() {
     let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
-    for millis in 1..=5 {
+    // Two distinct history entries can share a date. Evict just the oldest by id.
+    for millis in [1, 1, 2, 3, 4] {
         let mut row = facade.make_value(PASSWORD_HISTORY).unwrap();
         row.set("userId", Value::string("ada"));
         row.set("fromDate", stamp(millis));
@@ -1486,7 +1487,14 @@ fn change_password_stores_argon2_and_rejects_history() {
         .list()
         .unwrap();
     assert_eq!(history.len(), 5);
-    assert!(history.iter().all(|row| field_millis(row, "fromDate") != Some(1)));
+    assert_eq!(
+        history
+            .iter()
+            .filter(|row| field_millis(row, "fromDate") == Some(1))
+            .count(),
+        1
+    );
+    assert!(history.iter().all(|row| !text(row, "userPasswordHistoryId").is_empty()));
     let current = change_password("ada", "Secret2!").unwrap_err();
     assert!(current.to_string().contains("current"), "{current}");
     let reused = change_password("ada", "Secret1!").unwrap_err();

@@ -505,12 +505,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.Enumeration" short-alias="remote"/>
     </entity>
     <entity entity-name="SystemMessageError" package="moqui.service.message" use="transactional" cache="never">
-        <field name="systemMessageId" type="id" is-pk="true"/>
-        <field name="errorDate" type="date-time" is-pk="true"/>
+        <field name="systemMessageErrorId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.service.message.SystemMessageError')"/>
+        <field name="systemMessageId" type="id" not-null="true" create-only="true"/>
+        <field name="errorDate" type="date-time" not-null="true" create-only="true"/>
         <field name="attemptedStatusId" type="id"/>
         <!-- maybe for future use: <field name="reasonCode" type="text-short"/> -->
         <field name="errorText" type="text-very-long"/>
         <relationship type="one" related="moqui.service.message.SystemMessage"/>
+        <index name="SYS_MSG_ERROR_MSG"><index-field name="systemMessageId"/><index-field name="errorDate"/></index>
     </entity>
     <!--
         one possible approach for web/etc hooks: trigger send to potentially multiple SystemMessageRemote based on change to status for a certain message type

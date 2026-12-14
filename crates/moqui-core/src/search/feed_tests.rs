@@ -305,22 +305,22 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
         &facade,
         "moqui.entity.document.DataDocument",
         &[
-            ("dataDocumentId", "ALIAS"),
-            ("primaryEntityName", "moqui.screen.ScreenPathAlias"),
+            ("dataDocumentId", "TRAIL"),
+            ("primaryEntityName", "moqui.maps.LocationTrailPoint"),
         ],
     );
-    for (seq, path) in [("01", "aliasPath"), ("02", "fromDate"), ("03", "screenPath")] {
+    for (seq, path) in [("01", "shareId"), ("02", "observedDate")] {
         create_row(
             &facade,
             "moqui.entity.document.DataDocumentField",
-            &[("dataDocumentId", "ALIAS"), ("fieldSeqId", seq), ("fieldPath", path)],
+            &[("dataDocumentId", "TRAIL"), ("fieldSeqId", seq), ("fieldPath", path)],
         );
     }
     create_row(
         &facade,
         "moqui.entity.feed.DataFeed",
         &[
-            ("dataFeedId", "ALIAS_FEED"),
+            ("dataFeedId", "TRAIL_FEED"),
             ("dataFeedTypeEnumId", REALTIME_PUSH),
             ("feedReceiveServiceName", "moqui.test.Feed.receive#Documents"),
             ("feedDeleteServiceName", "moqui.test.Feed.delete#Document"),
@@ -329,19 +329,18 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
     create_row(
         &facade,
         "moqui.entity.feed.DataFeedDocument",
-        &[("dataFeedId", "ALIAS_FEED"), ("dataDocumentId", "ALIAS")],
+        &[("dataFeedId", "TRAIL_FEED"), ("dataDocumentId", "TRAIL")],
     );
     let millis = 1_700_000_000_123_i64;
-    facade.begin("moqui.screen.ScreenPathAlias", None).unwrap();
-    let mut alias = facade.make_value("moqui.screen.ScreenPathAlias").unwrap();
-    alias.set("aliasPath", Value::string("/a"));
-    alias.set(
-        "fromDate",
+    facade.begin("moqui.maps.LocationTrailPoint", None).unwrap();
+    let mut point = facade.make_value("moqui.maps.LocationTrailPoint").unwrap();
+    point.set("shareId", Value::string("Trail1"));
+    point.set(
+        "observedDate",
         Value::Timestamp(Timestamp::from_millisecond(millis).unwrap()),
     );
-    alias.set("screenPath", Value::string("apps/a"));
-    alias.create(&facade).unwrap();
-    facade.commit("moqui.screen.ScreenPathAlias").unwrap();
+    point.create(&facade).unwrap();
+    facade.commit("moqui.maps.LocationTrailPoint").unwrap();
     let keys: Vec<String> = facade
         .find(PENDING)
         .unwrap()
@@ -350,12 +349,12 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
         .iter()
         .filter_map(|row| row.get("primaryKey").map(to_plain_string))
         .collect();
-    assert_eq!(keys, vec![format!("/a::{millis}")]);
+    assert_eq!(keys, vec![format!("Trail1::{millis}")]);
 
     // The feed's link off, so the delivery calls no service and its report alone says what each record was.
     let mut link = facade.make_value("moqui.entity.feed.DataFeedDocument").unwrap();
-    link.set("dataFeedId", Value::string("ALIAS_FEED"));
-    link.set("dataDocumentId", Value::string("ALIAS"));
+    link.set("dataFeedId", Value::string("TRAIL_FEED"));
+    link.set("dataDocumentId", Value::string("TRAIL"));
     link.delete(&facade).unwrap();
     let report = process_pending(None, DEFAULT_STUCK_AFTER).unwrap();
     assert_eq!(
@@ -370,8 +369,8 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
         PENDING,
         &[
             ("dataFeedPendingId", "OLD1"),
-            ("dataDocumentId", "ALIAS"),
-            ("primaryKey", &format!("/a::{iso}")),
+            ("dataDocumentId", "TRAIL"),
+            ("primaryKey", &format!("Trail1::{iso}")),
             ("operation", "index"),
         ],
     );

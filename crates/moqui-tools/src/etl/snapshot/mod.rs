@@ -15,6 +15,7 @@
 //! Offline ordered snapshot imports. Register no service or web endpoint for these capabilities.
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
+pub mod events;
 pub mod grants;
 mod journal;
 pub mod proof;

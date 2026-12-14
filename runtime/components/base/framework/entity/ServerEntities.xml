@@ -179,13 +179,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="takenDate" type="date-time"/>
     </entity>
     <entity entity-name="DeployedComponentHistory" package="moqui.server" use="nontransactional" cache="never">
-        <field name="componentName" type="text-medium" is-pk="true"/>
-        <field name="historyDate" type="date-time" is-pk="true"/>
+        <field name="deployedComponentHistoryId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.server.DeployedComponentHistory')"/>
+        <field name="componentName" type="text-medium" not-null="true" create-only="true"/>
+        <field name="historyDate" type="date-time" not-null="true" create-only="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
         <field name="status" type="text-short"/>
         <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
+        <index name="DEPLOY_HIST_COMPONENT"><index-field name="componentName"/><index-field name="historyDate"/></index>
     </entity>
 
     <!-- ========================================================= -->

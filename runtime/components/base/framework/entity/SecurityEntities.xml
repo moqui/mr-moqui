@@ -633,13 +633,16 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="USER_LOGIN_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
     <entity entity-name="UserPasswordHistory" package="moqui.security" use="nontransactional" cache="never">
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
+        <field name="userPasswordHistoryId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.security.UserPasswordHistory')"/>
+        <field name="userId" type="id" not-null="true" create-only="true"/>
+        <field name="fromDate" type="date-time" not-null="true" create-only="true" default="ec.user.nowTimestamp"/>
         <field name="password" type="text-medium"/>
         <field name="passwordSalt" type="text-medium"/>
         <field name="passwordHashType" type="text-short"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>
+        <index name="USER_PWD_HIST_USER"><index-field name="userId"/><index-field name="fromDate"/></index>
     </entity>
     <entity entity-name="UserPermission" package="moqui.security" use="configuration" short-alias="userPermissions">
         <field name="userPermissionId" type="id-long" is-pk="true"/>

@@ -18,10 +18,17 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========================================================= -->
 
     <entity entity-name="ScreenPathAlias" package="moqui.screen" use="configuration" cache="true">
-        <field name="aliasPath" type="text-medium" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
-        <field name="thruDate" type="date-time"/>
+        <description>Each redirect has a stable ID. When periods overlap, the latest effective start wins.</description>
+        <field name="screenPathAliasId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.screen.ScreenPathAlias')"/>
+        <field name="aliasPath" type="text-medium" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" default="ec.user.nowTimestamp"
+                audit-identity="true" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"/>
         <field name="screenPath" type="text-medium"/>
+        <index name="SCREEN_ALIAS_PERIOD" unique="true">
+            <index-field name="aliasPath"/><index-field name="fromDate"/>
+        </index>
     </entity>
     <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration">
         <description>For scheduled screen renders to send by email and/or write to a resource location. Primarily intended for use

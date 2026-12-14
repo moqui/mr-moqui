@@ -2458,8 +2458,13 @@ pub fn change_password(user_id: &str, new_password: &str) -> Result<(), Error> {
     let hashed = hash_password(new_password)?;
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-        remember_history(&facade, &account, user_id)?;
-        trim_history(&facade, user_id)?;
+        // Make room before inserting. The newest password must survive even if two changes share
+        // a timestamp and the new id sorts before the previous one.
+        let limit = usize::try_from(policy::history_limit().max(0)).unwrap_or(0);
+        trim_history(&facade, user_id, limit.saturating_sub(1))?;
+        if limit > 0 {
+            remember_history(&facade, &account, user_id)?;
+        }
         Ok(update_password_fields(&facade, &account, &hashed)?)
     })?;
     Ok(())
@@ -2895,14 +2900,14 @@ fn remember_history(facade: &EntityFacade, account: &EntityValue, user_id: &str)
     Ok(())
 }
 
-fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+fn trim_history(facade: &EntityFacade, user_id: &str, keep: usize) -> Result<(), Error> {
     let rows = facade
         .find(PASSWORD_HISTORY)?
         .eq("userId", Value::string(user_id))
         .order_by("fromDate", false)
+        .order_by("userPasswordHistoryId", false)
         .list()?;
-    let limit = usize::try_from(policy::history_limit().max(0)).unwrap_or(0);
-    let overflow = rows.len().saturating_sub(limit);
+    let overflow = rows.len().saturating_sub(keep);
     for row in rows.iter().take(overflow) {
         row.delete(facade)?;
     }

@@ -465,6 +465,8 @@ fn a_failed_send_puts_the_status_back_and_records_the_error() {
         ],
     );
 
+    let failed_at = super::now_millis();
+    setup.context.set_effective_time(Some(failed_at));
     crate::service::sync(
         "org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage",
         &params(&[("systemMessageId", "SMF1")]),
@@ -490,7 +492,7 @@ fn a_failed_send_puts_the_status_back_and_records_the_error() {
     let text = row.get("errorText").map(to_plain_string).unwrap_or_default();
     assert!(text.contains("Test send of SMF1 failed"), "{text}");
 
-    // A second failure counts again.
+    // A second failure of the same message at the very same instant has its own id.
     crate::service::sync(
         "org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage",
         &params(&[("systemMessageId", "SMF1")]),
@@ -498,6 +500,20 @@ fn a_failed_send_puts_the_status_back_and_records_the_error() {
     .unwrap();
     assert_eq!(message_field(facade, "SMF1", "failCount"), "2");
     assert_eq!(message_field(facade, "SMF1", "statusId"), "SmsgProduced");
+    setup.context.set_effective_time(None);
+    let failures = facade
+        .find("moqui.service.message.SystemMessageError")
+        .unwrap()
+        .eq("systemMessageId", Value::string("SMF1"))
+        .eq("errorDate", super::stamp(failed_at))
+        .list()
+        .unwrap();
+    assert_eq!(failures.len(), 2);
+    let ids: Vec<_> = failures
+        .iter()
+        .map(|r| r.get("systemMessageErrorId").and_then(Value::as_str).unwrap())
+        .collect();
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[test]

@@ -477,9 +477,9 @@ fn csv_rows_check_their_own_key_and_create_or_update() {
     .unwrap();
     assert_eq!(sequenced.records, 1);
 
-    // A multi-field key with `fromDate` missing is an error; the entity-auto store would have filled it.
-    let alias = load("alias.csv", "moqui.screen.ScreenPathAlias\naliasPath,screenPath\na,b\n").unwrap_err();
-    assert!(error_chain(&alias).contains("incomplete primary key"), "{alias}");
+    // An occurrence still requires its timestamp in a composite key.
+    let point = load("trail.csv", "moqui.maps.LocationTrailPoint\nshareId,accuracy\na,1\n").unwrap_err();
+    assert!(error_chain(&point).contains("incomplete primary key"), "{point}");
 
     // A sequenced period id still needs an explicit start in CSV.
     let member = load(

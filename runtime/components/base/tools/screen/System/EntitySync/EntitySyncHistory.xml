@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
         <entity-find-one entity-name="moqui.entity.sync.EntitySync" value-field="entitySync"/>
 
         <entity-find entity-name="moqui.entity.sync.EntitySyncHistory" list="historyList">
-            <search-form-inputs default-order-by="-startDate"/>
+            <search-form-inputs default-order-by="-startDate,-entitySyncHistoryId"/>
             <econdition field-name="entitySyncId"/></entity-find>
     </actions>
     <widgets>
