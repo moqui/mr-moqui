@@ -144,11 +144,11 @@ People writes no legacy `*Note` entity. Notes on an employment or an application
 | Entity | Key now | Differs from the one form |
 |---|---|---|
 | `PeopleApprovalPolicy` | `peopleApprovalPolicyId` | Goes to `ApprovalPolicy` (3.5). `changedByUserId` for `createdByUserId`; the reason is the audit row's (`thruDate_changeReason`, `hr/Approvals.js:1632`), which is the practice D6 asks for. |
-| `LeavePolicy` | `leavePolicyId`, `organizationPartyId`, `leaveTypeEnumId`, dates | In the form. No user field. |
+| `LeavePolicy` | `leavePolicyId`, `organizationPartyId`, `leaveTypeEnumId`, dates | In the form: `createdByUserId` and `changeReason` are why and by whom it started. Its terms are changed in place, audited with their own reason. |
 | `LeaveAccrualRule` | `leaveAccrualRuleId`, dated steps of a policy | A dated child; fine. |
 | `LeavePolicyAssignment` | `leavePolicyAssignmentId` | An employment under a policy for a period, with `openingAmount`: a dated row with a sequenced id already. `assignedByUserId` is `createdByUserId`. |
-| `ReviewTemplate` | `reviewTemplateId`, dated | In the form. |
-| `WorkingSchedule` | `workingScheduleId`, dated | In the form; a copy is a new row (`copiedFromScheduleId`). |
+| `ReviewTemplate` | `reviewTemplateId`, dated | A definition a cycle names, with its author; no reason. |
+| `WorkingSchedule` | `workingScheduleId`, dated | A definition an assignment names; a copy is a new row (`copiedFromScheduleId`); no author or reason, its changes audited. |
 | `PayrollGroup`, `PayrollStructure`, `PayrollComponentTerm`, `PayrollStructureComponent` | sequenced, dated, with a status | Configuration with a publish step (a draft, an approval, published). Not policies; fine. |
 | `PayrollAssignment`, `PayrollTaxProfile` | sequenced, dated per employment | In the form. `assignedByUserId` is `createdByUserId`. |
 | `EmploymentSalary`, `PayGradeSalary` (legacy) | the owner and `fromDate` | The key (2.2). |

@@ -388,19 +388,23 @@ framework's four, `RecordContent`, and `EntityAuditLog`.
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `SupplierScorecardPolicy` | `[organizationPartyId, fromDate]` | The key. `changedByUserId` where the form has `createdByUserId`. |
-| `SupplierScorecardCriterion` | `[organizationPartyId, metricEnumId, fromDate]` | The key; the metric is a narrower scope and becomes a field. `changedByUserId`. |
-| `SupplierScorecardAction` | `[scorecardActionId]` | Key name only; `changedByUserId`. |
-| `SupplierProfile` | `[supplierProfileId]`, dated rows per organization and supplier | In the form already (`mr-mantle/entity/party/SupplierEntities.xml:19-46`). It also holds `approvalStatusId` and the purchase block, which change on their own; each change is a new dated row (`mr-mantle/service/mantle/party/SupplierProfile.js:104-128`), so the status's history is the rows. `changedByUserId`; `selfBillingIndicator` has the suffix Q9 renames (`isSelfBilling`). |
-| `PartySetting` with `PartySettingType`, `PartySettingTypeRole` (legacy) | `[partyId, partySettingTypeId]` | The name-and-value store: about 30 types seeded in entity files and about 37 in data files. `settingValue` is `text-medium`, validated by `validRegexp` or `enumTypeId`. Not only add-on settings: 36 service files of the product name it. Projects keeps JSON objects in the 255 characters: `ProjBillingDefaults` (`mr-boss/service/ironstone/projects/BillingServices.xml:1188`, `:1225-1229`) and `ProjIntake` (`ProjectRequestServices.xml:1056`, "short keys within its 255 characters"); its six other `Proj*` types were not read. |
+| `SupplierScorecardPolicy` | `supplierScorecardPolicyId` | In the form. |
+| `SupplierScorecardCriterion` | `supplierScorecardCriterionId` | In the form; the metric is a scope and a field. |
+| `SupplierScorecardAction` | `[scorecardActionId]` | In the form; key name only. |
+| `SupplierProfile` | `[supplierProfileId]`, dated rows per organization and supplier | In the form. It also holds `approvalStatusId` and the purchase block, which change on their own; each change is a new dated row, so the status's history is the rows. `selfBillingIndicator` has the suffix Q9 renames (`isSelfBilling`). |
+| `PartySetting` with `PartySettingType`, `PartySettingTypeRole` (legacy) | `[partyId, partySettingTypeId]` | The name-and-value store: about 30 types seeded in entity files and about 37 in data files. `settingValue` is `text-medium`, validated by `validRegexp` or `enumTypeId`. Not only add-on settings: 36 service files of the product name it. Projects kept JSON objects in the 255 characters of eight `Proj*` types; they are columns of `ProjectPolicy` now. |
 | `PartyRelationshipSetting` (legacy) | `[partyRelationshipId, partySettingTypeId]` | The same store for one relationship; read first by `get#PartySettingValue` (`PartyServices.xml:1672-1682`). Keep. |
 | `MessageSendingProfile` | `[sendingProfileId]` | A named, dated configuration row, several per organization: not a policy. Its `lastCheckDate` and `lastCheckReady` are section 6's. |
 | `FormPurpose` | `[purposeEnumId]` | A registry by a code-owned name; keep. |
 
-Proposal for the Projects settings: they are typed product settings and belong in a policy row of the work domain
-(the Work read's), which also removes JSON from a 255-character field. `PartySetting.settingValue` keeps its type: its
+The Projects settings are typed: an organization's in `ProjectPolicy`, dated, and a project's lists and named records
+in `ProjectProfile` ([Work](Work.md#policies-and-settings-m4)). `PartySetting.settingValue` keeps its type: its
 relationship to `Enumeration` joins on it (`PartyEnt:1611-1613`), so it cannot be widened without losing that.
 
 ### Approvals and decisions (M5, Q4)
