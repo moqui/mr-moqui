@@ -34,7 +34,10 @@ sets = {
 people = sys.argv[2:] == ["--people"]
 business = sys.argv[2:] == ["--business-roles"]
 marketing = sys.argv[2:] == ["--marketing"]
-assert people or business or marketing or len(sys.argv) == 2
+store = sys.argv[2:] == ["--store-policies"]
+if store:
+    sets = {"java-store-policies": ["product_store_setting", "product_store_email"]}
+assert store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -67,6 +70,8 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if store:
+        package = "mantle.product.store"
     if marketing:
         package = marketing_packages[name]
     if business:
@@ -107,6 +112,10 @@ business_parents = """<entity-facade-xml type="install">
 <mantle.request.requirement.Requirement requirementId="PROOF_REQ"/>
 <mantle.sales.opportunity.SalesOpportunity salesOpportunityId="PROOF_DEAL"/>
 </entity-facade-xml>"""
+store_parents = """<entity-facade-xml type="install">
+<mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
+<moqui.basic.email.EmailTemplate emailTemplateId="PROOF_TEMPLATE" description="Test notification"/>
+</entity-facade-xml>"""
 marketing_parents = """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
 <mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
@@ -143,6 +152,7 @@ work_parents = """<entity-facade-xml type="install">
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
 </entity-facade-xml>"""
 fixture, parent_xml = (
+    ("store-policies", store_parents) if store else
     ("marketing", marketing_parents) if marketing else
     ("business-roles", business_parents) if business else
     ("people", people_parents) if people else
@@ -208,7 +218,7 @@ subprocess.run(
     [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
-src = tables if people or business else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+src = tables if people or business or store else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 if marketing:
     src = [t if t != "contact_list_policy" else "contact_list_email" for t in tables]
 schema = subprocess.check_output([
@@ -254,6 +264,14 @@ def load(name):
         report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if store:
+        settings, emails = [sorted(items, key=lambda r: r["from_date"]) for items in values]
+        assert [row["setting_value"] for row in settings] == ["first", "second"]
+        assert [row["header_image_path"] for row in emails] == ["header1", "header2"]
+        assert all(row["email_template_id"] == "PROOF_TEMPLATE" for row in emails)
+        assert settings[0]["thru_date"] < settings[1]["from_date"]
+        assert emails[0]["thru_date"] == emails[1]["from_date"]
+        return values
     if marketing:
         check_marketing(dict(zip(tables, values, strict=True)))
         return values

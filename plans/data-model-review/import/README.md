@@ -16,6 +16,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java

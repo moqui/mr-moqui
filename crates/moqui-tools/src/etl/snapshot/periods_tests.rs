@@ -123,6 +123,14 @@ fn marketing_retain_period_keys_after_restart() {
     );
 }
 
+#[test]
+fn store_policies_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::store_policies("store_policies"),
+        &["productStoreSettingId", "productStoreEmailId"],
+    );
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());

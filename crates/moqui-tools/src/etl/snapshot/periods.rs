@@ -358,6 +358,24 @@ pub(super) fn marketing(snapshot: &str) -> (Set, impl Mapper) {
     prepare(snapshot, "java-marketing-1", &links)
 }
 
+pub fn store_policies(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.product.store.ProductStoreSetting",
+            table: "product_store_setting",
+            scope: "product_store_id setting_type_enum_id",
+            fields: "setting_value",
+        },
+        Link {
+            entity: "mantle.product.store.ProductStoreEmail",
+            table: "product_store_email",
+            scope: "product_store_id email_type_enum_id",
+            fields: "email_template_id header_image_path detail_link_path web_order_bcc",
+        },
+    ];
+    prepare(snapshot, "java-store-policies-1", &links)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
