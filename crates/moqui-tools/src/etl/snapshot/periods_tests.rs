@@ -58,6 +58,13 @@ fn merchandising_retain_period_keys_after_restart() {
     verify_periods((set, mapper), &["productAssocId", "productStoreCategoryId"]);
 }
 
+#[test]
+fn work_links_retain_period_keys_after_restart() {
+    let (mut set, mapper) = periods::work_links("work_links");
+    set.mappings.truncate(1);
+    verify_periods((set, mapper), &["workEffortAssocId"]);
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -183,8 +190,16 @@ fn party_contacts_preserve_distinct_purposes_and_withdrawals_without_importing_a
 
 #[test]
 fn rollups_hold_every_edge_of_a_simultaneous_cycle_but_keep_disjoint_ancestry() {
-    let (mut set, mut mapper) = periods::catalog("ancestry");
-    set.mappings.retain(|m| m.name == "product_category_rollup");
+    check_cycles(periods::catalog("ancestry"), "product_category_rollup");
+}
+
+#[test]
+fn work_dependencies_reject_only_concurrent_cycles() {
+    check_cycles(periods::work_links("dependencies"), "work_effort_assoc");
+}
+
+fn check_cycles((mut set, mut mapper): (Set, impl Mapper), name: &str) {
+    set.mappings.retain(|m| m.name == name);
     let table = &set.mappings[0].table;
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let rows = [
@@ -199,8 +214,11 @@ fn rollups_hold_every_edge_of_a_simultaneous_cycle_but_keep_disjoint_ancestry() 
     ]
     .map(|(child, parent, start, end)| {
         let mut row: ValueMap = table.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
-        row.insert("product_category_id".into(), Value::string(child));
-        row.insert("parent_product_category_id".into(), Value::string(parent));
+        row.insert(table.key[0].clone(), Value::string(child));
+        row.insert(table.key[1].clone(), Value::string(parent));
+        if name == "work_effort_assoc" {
+            row.insert("work_effort_assoc_type_enum_id".into(), Value::string("WeatDependsOn"));
+        }
         row.insert("from_date".into(), at(start));
         row.insert("thru_date".into(), at(end));
         row
@@ -282,4 +300,55 @@ fn single_category_roles_and_packaging_are_exclusive_across_targets() {
         .as_str()
             == Some("other")));
     }
+}
+
+#[test]
+fn work_links_split_instances_hold_conflicts_and_require_release_evidence() {
+    let (set, mut mapper) = periods::work_links("split");
+    let t = &set.mappings[0].table;
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let instance = "WeatRecurrenceInstance";
+    let rows = [
+        ("A", "B", "WeatRoutingComp", 1),
+        ("D", "E", "WeatDependsOn", 1),
+        ("P", "X", "WeatSprint", 1),
+        ("Q", "X", "WeatSprint", 2),
+        ("S", "I", instance, 1),
+        ("S", "J", instance, 2),
+        ("S", "K", instance, 2),
+        ("T", "Z", instance, 3),
+        ("U", "Z", instance, 4),
+    ]
+    .map(|(owner, target, kind, start)| {
+        let mut row: ValueMap = t.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+        for (field, value) in t.key.iter().zip([owner, target, kind]) {
+            row.insert(field.clone(), Value::string(value));
+        }
+        row.insert("from_date".into(), at(start));
+        row
+    });
+    let mut source = MemorySource::new(vec![(t.clone(), rows.into())]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    assert!(run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    drop(j);
+    let mut j = file.open(&set, "target", false);
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(j.counts(&t.name).unwrap()["failed"], 3);
+    let name = &set.mappings[1].name;
+    assert_eq!(j.counts(name).unwrap()["failed"], 4);
+    assert_eq!(sink.rows.len(), 2);
+    let key = j
+        .resolve(
+            name,
+            &[Value::string("S"), Value::string("I"), Value::string(instance), at(1)],
+        )
+        .unwrap()
+        .unwrap();
+    let row = &sink.rows[&encode(&key).unwrap()];
+    assert_eq!(row["workEffortId"], Value::string("I"));
+    assert_eq!(row["seriesWorkEffortId"], Value::string("S"));
+    assert_eq!(row["recurrenceDate"], at(1));
+    assert!(!row.contains_key("fromDate"));
 }

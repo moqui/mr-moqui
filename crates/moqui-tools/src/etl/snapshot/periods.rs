@@ -183,6 +183,23 @@ pub fn merchandising(snapshot: &str) -> (Set, impl Mapper) {
     (set, mapper)
 }
 
+pub fn work_links(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [Link {
+        entity: "mantle.work.effort.WorkEffortAssoc",
+        table: "work_effort_assoc",
+        scope: "work_effort_id to_work_effort_id work_effort_assoc_type_enum_id",
+        fields: "sequence_num",
+    }];
+    let (mut set, mapper) = prepare(snapshot, "java-work-links-1", &links);
+    set.mappings.push(Mapping {
+        name: "work_effort_recurrence_instance".into(),
+        entity: "mantle.work.effort.WorkEffortRecurrenceInstance".into(),
+        role: "instance".into(),
+        table: set.mappings[0].table.clone(),
+    });
+    (set, mapper)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -245,7 +262,10 @@ impl Mapper for Periods {
         )
         .map_err(db)?;
         for m in mappings {
-            if m.name == "product_store_product" {
+            if matches!(
+                m.name.as_str(),
+                "product_store_product" | "work_effort_recurrence_instance"
+            ) {
                 continue;
             }
             let mut insert = tx
@@ -288,16 +308,40 @@ impl Mapper for Periods {
                                         | "PsctAdminAllow"
                                 )
                             ));
-                    let scope = if exclusive {
+                    let scope = if m.name == "work_effort_assoc"
+                        && matches!(
+                            scope[2].as_str(),
+                            Some("WeatMilestone" | "WeatSprint" | "WeatRelease" | "WeatComponent")
+                        ) {
+                        &[scope[1].clone(), scope[2].clone()][..]
+                    } else if exclusive {
                         &[scope[0].clone(), scope[2].clone()][..]
                     } else {
                         scope
                     };
-                    let (child, parent) = if m.name == "product_category_rollup" {
-                        (scope[0].as_str(), scope[1].as_str())
-                    } else {
-                        (None, None)
-                    };
+                    let (child, parent) =
+                        if m.name == "work_effort_assoc" && key[2].as_str() == Some("WeatRecurrenceInstance") {
+                            // Recurrence IDs identify exceptions, not intervals. Check uniqueness on
+                            // both the instance and the original occurrence, across all source pages.
+                            insert
+                                .execute(params![
+                                    "work_effort_recurrence_instance",
+                                    encode(&key)?,
+                                    encode(scope)?,
+                                    start,
+                                    start,
+                                    scope[1].as_str(),
+                                    scope[0].as_str()
+                                ])
+                                .map_err(db)?;
+                            continue;
+                        } else if m.name == "product_category_rollup"
+                            || (m.name == "work_effort_assoc" && key[2].as_str() == Some("WeatDependsOn"))
+                        {
+                            (scope[0].as_str(), scope[1].as_str())
+                        } else {
+                            (None, None)
+                        };
                     insert
                         .execute(params![
                             m.name,
@@ -328,19 +372,36 @@ impl Mapper for Periods {
         ",
         )
         .map_err(db)?;
+        if mappings.iter().any(|m| m.name == "work_effort_assoc") {
+            tx.execute_batch(
+                "
+                WITH instances AS (
+                    SELECT rowid AS ordinal, count(*) OVER (PARTITION BY child) AS uses,
+                        count(*) OVER (PARTITION BY parent,start) AS replacements
+                    FROM link_periods WHERE mapping='work_effort_recurrence_instance'
+                )
+                UPDATE link_periods SET conflict=3 WHERE rowid IN
+                    (SELECT ordinal FROM instances WHERE uses > 1 OR replacements > 1);
+                ",
+            )
+            .map_err(db)?;
+        }
         // Historical imports bypass entity ECAs. Walk each source edge with the intersection of
         // dates along its path. UNION deduplicates states (including pre-existing cycles) and
         // all bounds come from the input. Hold every edge of a cycle, never just the last one read.
-        if mappings.iter().any(|m| m.name == "product_category_rollup") {
+        if mappings
+            .iter()
+            .any(|m| matches!(m.name.as_str(), "product_category_rollup" | "work_effort_assoc"))
+        {
             tx.execute_batch(
                 "
                 CREATE INDEX link_children ON link_periods(child) WHERE child IS NOT NULL;
-                WITH RECURSIVE paths(origin, child, parent, low, high) AS (
-                    SELECT rowid, child, parent, start, finish FROM link_periods
-                    WHERE child IS NOT NULL AND start < finish
+                WITH RECURSIVE paths(origin, mapping, child, parent, low, high) AS (
+                    SELECT rowid, mapping, child, parent, start, finish FROM link_periods
+                    WHERE mapping IN ('work_effort_assoc','product_category_rollup') AND child IS NOT NULL AND start < finish
                     UNION
-                    SELECT p.origin, p.child, edge.parent, max(p.low, edge.start), min(p.high, edge.finish)
-                    FROM paths p JOIN link_periods edge ON p.parent = edge.child
+                    SELECT p.origin, p.mapping, p.child, edge.parent, max(p.low, edge.start), min(p.high, edge.finish)
+                    FROM paths p JOIN link_periods edge ON p.mapping = edge.mapping AND p.parent = edge.child
                     WHERE p.child <> p.parent AND edge.start < edge.finish
                       AND p.low < edge.finish AND edge.start < p.high
                 )
@@ -373,6 +434,16 @@ impl Mapper for Periods {
             row.insert("fromDate".into(), source["last_updated_stamp"].clone());
             return Ok(period_row(mapping, key, row));
         }
+        if mapping.table.name == "work_effort_assoc" {
+            let instance = parts[2].as_str() == Some("WeatRecurrenceInstance");
+            if instance != (mapping.role == "instance") {
+                return Ok(Outcome::Excluded("other-work-link-role"));
+            }
+            if parts[2].as_str() == Some("WeatRoutingComp") {
+                // Java has neither a release decision nor the operation standards of that decision.
+                return Ok(Outcome::Failed("review-routing-release"));
+            }
+        }
         let conflict: Option<i64> = journal
             .conn
             .prepare_cached("SELECT conflict FROM link_periods WHERE mapping=?1 AND source_key=?2")
@@ -382,9 +453,28 @@ impl Mapper for Periods {
             .map_err(db)?;
         match conflict {
             None => return Ok(Outcome::Failed("invalid-period")),
+            Some(3) => return Ok(Outcome::Failed("duplicate-recurrence-instance")),
+            Some(2) if mapping.name == "work_effort_assoc" => return Ok(Outcome::Failed("dependency-cycle")),
             Some(2) => return Ok(Outcome::Failed("category-cycle")),
             Some(0) => {}
             Some(_) => return Ok(Outcome::Failed("overlapping-periods")),
+        }
+        if mapping.name == "work_effort_recurrence_instance" {
+            if !source["thru_date"].is_null() || !source["sequence_num"].is_null() || parts[0] == parts[1] {
+                return Ok(Outcome::Failed("review-recurrence-instance"));
+            }
+            let row: ValueMap = [
+                ("workEffortId".into(), parts[1].clone()),
+                ("seriesWorkEffortId".into(), parts[0].clone()),
+                ("recurrenceDate".into(), parts[3].clone()),
+                ("lastUpdatedStamp".into(), source["last_updated_stamp"].clone()),
+            ]
+            .into_iter()
+            .collect();
+            return Ok(Outcome::Write {
+                key: vec![parts[1].clone()],
+                row,
+            });
         }
         // A Java address flag has no organization, marketing purpose, actor or grant time.
         // Retain refusals. Never turn an unverified grant into a permission for all organizations.

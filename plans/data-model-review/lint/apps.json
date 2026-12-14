@@ -380,7 +380,6 @@
     "date-in-key mantle.sales.opportunity.SalesLeadSourceBinding.fromDate",
     "date-in-key mantle.sales.opportunity.SalesOpportunityParty.fromDate",
     "date-in-key mantle.work.effort.WorkEffortAssetAssign.fromDate",
-    "date-in-key mantle.work.effort.WorkEffortAssoc.fromDate",
     "date-in-key mantle.work.effort.WorkEffortContactMech.fromDate",
     "date-in-key mantle.work.effort.WorkEffortGitRepository.fromDate",
     "date-in-key mantle.work.effort.WorkEffortNote.noteDate",
