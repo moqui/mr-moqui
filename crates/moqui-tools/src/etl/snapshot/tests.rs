@@ -405,7 +405,7 @@ mod owners_tests;
 
 #[path = "invoices_tests.rs"]
 mod invoices_tests;
-#[path = "payments_tests.rs"]
-mod payments_tests;
 #[path = "orders_tests.rs"]
 mod orders_tests;
+#[path = "payments_tests.rs"]
+mod payments_tests;

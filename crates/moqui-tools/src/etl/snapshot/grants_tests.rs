@@ -189,6 +189,59 @@ fn seed_conflicts_block_only_their_own_chain_and_audits() {
 }
 
 #[test]
+fn a_seed_found_only_on_a_second_target_fails_its_row_and_the_page_goes_on() {
+    let bare = moqui_core::testing::open();
+    let (set, mut mapper) = grants::prepare("two-targets", &bare);
+    let m = &set.mappings[0];
+    let t = &m.table;
+    let rows = vec![period(t, "plain", 1, Some(6)), period(t, "seeded", 1, Some(6))];
+    let source = || {
+        MemorySource::new(vec![
+            (t.clone(), rows.clone()),
+            (set.mappings[1].table.clone(), vec![]),
+            (set.mappings[2].table.clone(), vec![]),
+        ])
+    };
+    let f = File::new();
+    let mut first = f.open(&set, "first", true);
+    run(
+        &set,
+        &mut source(),
+        &mut first,
+        &mut mapper,
+        &mut Sink::default(),
+        4,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(first.counts(&m.name).unwrap()["written"], 2);
+    drop(first);
+    let seeded = moqui_core::testing::open();
+    let mut v = seeded.make_value(&m.entity).unwrap();
+    for (k, val) in proof::project_columns(&period(t, "seeded", 1, Some(6))) {
+        v.set(&k, val);
+    }
+    v.set("userGroupMemberId", Value::string("SEED_seeded"));
+    v.create(&seeded).unwrap();
+    let (_, mut second_mapper) = grants::prepare("two-targets", &seeded);
+    let mut second = f.open(&set, "second", false);
+    let mut sink = Sink::default();
+    run(
+        &set,
+        &mut source(),
+        &mut second,
+        &mut second_mapper,
+        &mut sink,
+        4,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let counts = second.counts(&m.name).unwrap();
+    assert_eq!((counts["failed"], counts["written"]), (1, 1));
+    assert_eq!(sink.rows.len(), 1);
+}
+
+#[test]
 fn java_audit_uses_exact_source_when_unique_and_reports_ambiguous_milliseconds() {
     let facade = moqui_core::testing::open();
     let (set, mut mapper) = grants::prepare("precision", &facade);

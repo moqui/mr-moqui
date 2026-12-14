@@ -17,17 +17,17 @@
 
 pub mod classifications;
 pub mod content;
-pub mod notes;
 pub mod events;
 pub mod grants;
-mod journal;
 pub mod invoices;
-pub mod payments;
+mod journal;
+pub mod marketing;
+pub mod notes;
 pub mod orders;
 pub mod owners;
 pub mod party_points;
+pub mod payments;
 pub mod people;
-pub mod marketing;
 pub mod periods;
 pub mod proof;
 pub mod source;
@@ -232,13 +232,20 @@ fn page(
             }
             Outcome::Reconciled(identity) => {
                 let identity = encode(&identity)?;
-                if let Some(saved) = assigned {
-                    if encode(&saved)? != identity {
-                        return Err(Error::new("Reconciled seed identity changed"));
-                    }
+                // A target whose seed holds this row under another id than the key map's (one target had no matching
+                // seed, this one has) fails the row for review; the rest of the page goes on.
+                if assigned
+                    .as_ref()
+                    .map(|saved| encode(saved))
+                    .transpose()?
+                    .is_some_and(|saved| saved != identity)
+                {
+                    entry.state = "failed";
+                    entry.reason = Some("seed-override-differs".into());
+                } else {
+                    seeds.push((entries.len(), identity));
+                    entry.state = "written";
                 }
-                seeds.push((entries.len(), identity));
-                entry.state = "written";
             }
             Outcome::Blocked { mapping, key } => {
                 entry.state = "blocked";
