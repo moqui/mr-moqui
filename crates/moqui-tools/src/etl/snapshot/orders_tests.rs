@@ -341,3 +341,61 @@ fn charges_reconcile_at_the_currency_scale() {
     assert!(orders::shares(amount("0.005"), &weights, 2).is_err());
     assert!(orders::shares(amount("79228162514264337593543950335"), &weights, 2).is_err());
 }
+
+#[test]
+fn a_line_past_the_decimal_range_fails_only_its_own_order() {
+    let tables = orders::evidence()
+        .into_iter()
+        .map(|table| {
+            let row = |values: &[(&str, Value)]| {
+                let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
+                for (k, v) in values {
+                    row.insert((*k).into(), v.clone());
+                }
+                row
+            };
+            let rows = match table.name.as_str() {
+                "party_role" => vec![row(&[
+                    ("party_id", Value::string("seller")),
+                    ("role_type_id", Value::string("OrgInternal")),
+                ])],
+                "order_header" => ["huge", "plain"]
+                    .map(|id| {
+                        row(&[
+                            ("order_id", Value::string(id)),
+                            ("currency_uom_id", Value::string("USD")),
+                        ])
+                    })
+                    .into(),
+                "order_part" => ["huge", "plain"]
+                    .map(|id| {
+                        row(&[
+                            ("order_id", Value::string(id)),
+                            ("order_part_seq_id", Value::string("01")),
+                            ("vendor_party_id", Value::string("seller")),
+                            ("customer_party_id", Value::string("buyer")),
+                        ])
+                    })
+                    .into(),
+                "order_item" => [("huge", "79228162514264337593543950335"), ("plain", "10")]
+                    .map(|(id, unit)| {
+                        row(&[
+                            ("order_id", Value::string(id)),
+                            ("order_item_seq_id", Value::string("01")),
+                            ("order_part_seq_id", Value::string("01")),
+                            ("item_type_enum_id", Value::string("ItemProduct")),
+                            ("quantity", Value::Decimal(2.into())),
+                            ("unit_amount", Value::Decimal(unit.parse().unwrap())),
+                        ])
+                    })
+                    .into(),
+                _ => vec![],
+            };
+            (table, rows)
+        })
+        .collect();
+    let mut source = MemorySource::new(tables);
+    let plan = orders::Orders::load(&mut source, 10).unwrap();
+    assert_eq!(plan.header_scope("huge").err(), Some("order_amount_overflow"));
+    assert_eq!(plan.header_scope("plain").unwrap().0.as_str(), Some("seller"));
+}

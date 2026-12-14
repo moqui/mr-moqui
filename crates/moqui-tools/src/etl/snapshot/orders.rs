@@ -128,6 +128,8 @@ struct Order {
     /// Each part's total after the order's split: its own lines and the shares of order-level charges its seller's
     /// first part takes. Java's part_total has none of those charges.
     part_totals: BTreeMap<String, Decimal>,
+    /// A line whose amount is past the decimal's range: the order fails as order_amount_overflow.
+    overflow: bool,
     error: Option<&'static str>,
 }
 type Check<T> = Result<T, &'static str>;
@@ -517,17 +519,21 @@ impl Orders {
                         }
                         "order_item" => {
                             let unit = number(&row, "unit_amount").unwrap_or_default();
-                            let qty = number(&row, "quantity")
-                                .unwrap_or(Decimal::ONE)
-                                .checked_sub(number(&row, "quantity_cancelled").unwrap_or_default())
-                                .ok_or_else(|| Error::new("Order quantity exceeds decimal precision"))?;
                             let selected = number(&row, "selected_amount")
                                 .filter(|d| !d.is_zero())
                                 .unwrap_or(Decimal::ONE);
-                            let amount = unit
-                                .checked_mul(qty)
+                            let included = number(&row, "amount_already_included").unwrap_or_default();
+                            // a line past the decimal's range fails its own order, never the projection of the others
+                            let Some((amount, net)) = number(&row, "quantity")
+                                .unwrap_or(Decimal::ONE)
+                                .checked_sub(number(&row, "quantity_cancelled").unwrap_or_default())
+                                .and_then(|qty| unit.checked_mul(qty))
                                 .and_then(|v| v.checked_mul(selected))
-                                .ok_or_else(|| Error::new("Order line exceeds decimal precision"))?;
+                                .and_then(|amount| Some((amount, amount.checked_sub(included)?)))
+                            else {
+                                plan.orders.entry(f("order_id")).or_default().overflow = true;
+                                continue;
+                            };
                             let charge = matches!(
                                 f("item_type_enum_id").as_str(),
                                 "ItemDiscount"
@@ -549,13 +555,10 @@ impl Orders {
                                     | "ItemExpSupplies"
                             ) && amount > Decimal::ZERO
                                 && f("parent_item_seq_id").is_empty();
-                            let included = number(&row, "amount_already_included").unwrap_or_default();
                             let line = Line {
                                 part: f("order_part_seq_id"),
                                 parent: f("parent_item_seq_id"),
-                                amount: amount
-                                    .checked_sub(included)
-                                    .ok_or_else(|| Error::new("Order amount exceeds decimal precision"))?,
+                                amount: net,
                                 eligible,
                                 charge,
                                 basis: amount,
@@ -574,7 +577,11 @@ impl Orders {
             }
         }
         for (id, order) in &mut plan.orders {
-            order.error = order.assign(id, p).err();
+            order.error = if order.overflow {
+                Some("order_amount_overflow")
+            } else {
+                order.assign(id, p).err()
+            };
         }
         Ok(plan)
     }
