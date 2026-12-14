@@ -190,6 +190,22 @@ elif sys.argv[1] == "inventory":
         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.attnum
         WHERE c.contype='p' AND t.relnamespace='public'::regnamespace GROUP BY t.relname""").splitlines()
     )
+    # Retired dated associations (K1, R2). Never treat a populated site table as an empty exclusion.
+    retired = {
+        "asset_standard_cost",
+        "billing_account_party",
+        "empl_class_responsibility",
+        "empl_position_responsibility",
+        "financial_account_party",
+        "gl_account_party",
+        "gl_budget_xref",
+        "market_interest",
+        "party_carrier_account",
+        "product_category_party",
+        "product_work_effort",
+        "subscription_delivery",
+        "tax_authority_assoc",
+    }
     dispositions = {
         "user_group_member": (
             "convert",
@@ -235,6 +251,9 @@ elif sys.argv[1] == "inventory":
         for name, count in counts.items():
             e = entity[name]
             how, key, reason = dispositions.get(name, ("exclude", "-", "outside java-proof-1"))
+            if name in retired:
+                how = "review" if int(count) else "exclude"
+                reason = "K1 retired, review site data before cutover" if int(count) else "K1 retired, empty source"
             writer.writerow(
                 [
                     name,

@@ -6,6 +6,22 @@ uses one read-only repeatable-read connection. The two independent MR targets ru
 the [offline import command](../../../docs/tools/Database.md). No web server, outbound connector or job runner
 participates in the import. Do not point this rehearsal at a live database.
 
+## Retired Java tables with dated keys
+
+The [source inventory](inventory.tsv) records the former keys and counts. Run the inventory on the
+frozen source. For the following tables an empty table is excluded. A populated table needs a site
+decision before cutover. Preserve the source and its dependencies until every affected row is accounted
+for. The clean model has no destination for these rows.
+
+- Product and shipment tables include `product_work_effort`, `asset_standard_cost`, `party_carrier_account`,
+  `product_category_party`, `market_interest` and `subscription_delivery`. The product category master
+  no longer exports a parties detail. Check custom category exports and contact deletion rules.
+- Finance tables include `gl_budget_xref`, `gl_account_party`, `billing_account_party`,
+  `financial_account_party` and `tax_authority_assoc`. Check custom financial account parties links.
+  The tax authority association types are no longer seeded.
+- The position tables `empl_position_responsibility` and `empl_class_responsibility` leave with their
+  responsibility enumerations. Check local extensions that reference these codes.
+
 ## Reproduce
 
 Run from the MR root, on Linux with Docker, PostgreSQL 18's image, Python 3, Java 21 and a release build with

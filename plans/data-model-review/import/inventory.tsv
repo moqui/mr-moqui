@@ -54,7 +54,7 @@ asset_pool_store	mantle-udm	0	asset_pool_id,product_store_id	0	exclude	-	-	outsi
 asset_receipt	mantle-udm	0	asset_receipt_id	0	exclude	-	-	outside java-proof-1
 asset_registration	mantle-udm	0	asset_id,asset_reg_seq_id	0	exclude	-	-	outside java-proof-1
 asset_reservation	mantle-udm	0	asset_reservation_id	0	exclude	-	-	outside java-proof-1
-asset_standard_cost	mantle-udm	0	asset_id,asset_standard_cost_type_enum_id,from_date	0	exclude	-	-	outside java-proof-1
+asset_standard_cost	mantle-udm	0	asset_id,asset_standard_cost_type_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
 asset_type_gl_account	mantle-udm	11	asset_type_gl_account_id	0	exclude	-	-	outside java-proof-1
 auth_flow	moqui-sso	0	auth_flow_id	0	exclude	-	-	outside java-proof-1
 auth_flow_field_map	moqui-sso	0	auth_flow_id,rule_seq_id	0	exclude	-	-	outside java-proof-1
@@ -64,7 +64,7 @@ bank_account_check	mantle-udm	0	payment_method_id,check_number	0	exclude	-	-	out
 bar	framework	0	bar_id	0	exclude	-	-	outside java-proof-1
 benefit_type	mantle-udm	3	benefit_type_id	0	exclude	-	-	outside java-proof-1
 billing_account	mantle-udm	0	billing_account_id	0	exclude	-	-	outside java-proof-1
-billing_account_party	mantle-udm	0	billing_account_id,party_id,role_type_id,from_date	0	exclude	-	-	outside java-proof-1
+billing_account_party	mantle-udm	0	billing_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
 billing_account_term	mantle-udm	0	billing_account_term_id	0	exclude	-	-	outside java-proof-1
 bitcoin_wallet	mantle-udm	0	payment_method_id	0	exclude	-	-	outside java-proof-1
 budget	mantle-udm	0	budget_id	0	exclude	-	-	outside java-proof-1
@@ -129,7 +129,7 @@ email_message	framework	0	email_message_id	0	exclude	-	-	outside java-proof-1
 email_server	framework	2	email_server_id	0	exclude	-	-	outside java-proof-1
 email_template	framework	8	email_template_id	0	exclude	-	-	outside java-proof-1
 email_template_attachment	framework	0	email_template_id,file_name	0	exclude	-	-	outside java-proof-1
-empl_class_responsibility	mantle-udm	0	empl_position_class_id,responsibility_enum_id,from_date	0	exclude	-	-	outside java-proof-1
+empl_class_responsibility	mantle-udm	0	empl_position_class_id,responsibility_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
 empl_position	mantle-udm	0	empl_position_id	0	exclude	-	-	outside java-proof-1
 empl_position_class	mantle-udm	10	empl_position_class_id	0	exclude	-	-	outside java-proof-1
 empl_position_class_dimension	mantle-udm	0	empl_position_class_id,uom_dimension_type_id	0	exclude	-	-	outside java-proof-1
@@ -138,7 +138,7 @@ empl_position_class_pty_cls_tp	mantle-udm	0	empl_position_class_id,classificatio
 empl_position_class_skill	mantle-udm	0	empl_position_class_id,skill_type_enum_id	0	exclude	-	-	outside java-proof-1
 empl_position_class_work_type	mantle-udm	12	empl_position_class_id,work_type_enum_id	0	exclude	-	-	outside java-proof-1
 empl_position_party	mantle-udm	0	empl_position_id,party_id,role_type_id,from_date	0	exclude	-	-	outside java-proof-1
-empl_position_responsibility	mantle-udm	0	empl_position_id,responsibility_enum_id,from_date	0	exclude	-	-	outside java-proof-1
+empl_position_responsibility	mantle-udm	0	empl_position_id,responsibility_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
 employee	mantle-udm	0	party_id	0	exclude	-	-	outside java-proof-1
 employment	mantle-udm	0	party_relationship_id	0	exclude	-	-	outside java-proof-1
 employment_application	mantle-udm	0	employment_application_id	0	exclude	-	-	outside java-proof-1
@@ -178,7 +178,7 @@ facility_party	mantle-udm	0	facility_id,party_id,role_type_id,from_date	0	exclud
 facility_printer	mantle-udm	0	facility_id,printer_purpose_enum_id	0	exclude	-	-	outside java-proof-1
 financial_account	mantle-udm	0	fin_account_id	0	exclude	-	-	outside java-proof-1
 financial_account_auth	mantle-udm	0	fin_account_auth_id	0	exclude	-	-	outside java-proof-1
-financial_account_party	mantle-udm	0	fin_account_id,party_id,role_type_id,from_date	0	exclude	-	-	outside java-proof-1
+financial_account_party	mantle-udm	0	fin_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
 financial_account_reason_gl_account	mantle-udm	8	reason_enum_id,organization_party_id	0	exclude	-	-	outside java-proof-1
 financial_account_trans	mantle-udm	0	fin_account_trans_id	0	exclude	-	-	outside java-proof-1
 financial_account_type	mantle-udm	9	fin_account_type_id	0	exclude	-	-	outside java-proof-1
@@ -209,10 +209,10 @@ gl_account_group	mantle-udm	0	gl_account_group_id	0	exclude	-	-	outside java-pro
 gl_account_group_member	mantle-udm	0	gl_account_id,group_type_enum_id	0	exclude	-	-	outside java-proof-1
 gl_account_org_time_period	mantle-udm	0	gl_account_id,organization_party_id,time_period_id	0	exclude	-	-	outside java-proof-1
 gl_account_organization	mantle-udm	188	gl_account_id,organization_party_id	0	exclude	-	-	outside java-proof-1
-gl_account_party	mantle-udm	0	gl_account_id,party_id,role_type_id,from_date	0	exclude	-	-	outside java-proof-1
+gl_account_party	mantle-udm	0	gl_account_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
 gl_account_type_default	mantle-udm	36	gl_account_type_enum_id,organization_party_id	0	exclude	-	-	outside java-proof-1
 gl_account_type_party_default	mantle-udm	0	organization_party_id,party_id,role_type_id,gl_account_type_enum_id	0	exclude	-	-	outside java-proof-1
-gl_budget_xref	mantle-udm	0	gl_account_id,budget_item_type_enum_id,from_date	0	exclude	-	-	outside java-proof-1
+gl_budget_xref	mantle-udm	0	gl_account_id,budget_item_type_enum_id,from_date	0	exclude	-	-	K1 retired, empty source
 gl_journal	mantle-udm	1	gl_journal_id	0	exclude	-	-	outside java-proof-1
 gl_reconciliation	mantle-udm	0	gl_reconciliation_id	0	exclude	-	-	outside java-proof-1
 gl_reconciliation_entry	mantle-udm	0	gl_reconciliation_id,acctg_trans_id,acctg_trans_entry_seq_id	0	exclude	-	-	outside java-proof-1
@@ -245,7 +245,7 @@ llm_skill_use	framework	0	skill_use_id	0	exclude	-	-	outside java-proof-1
 localized_entity_field	framework	12	entity_name,field_name,pk_value,locale	0	exclude	-	-	outside java-proof-1
 localized_message	framework	107	original,locale	0	exclude	-	-	outside java-proof-1
 lot	mantle-udm	0	lot_id	0	exclude	-	-	outside java-proof-1
-market_interest	mantle-udm	0	product_category_id,market_segment_id,from_date	0	exclude	-	-	outside java-proof-1
+market_interest	mantle-udm	0	product_category_id,market_segment_id,from_date	0	exclude	-	-	K1 retired, empty source
 market_segment	mantle-udm	0	market_segment_id	0	exclude	-	-	outside java-proof-1
 market_segment_classification	mantle-udm	0	market_segment_id,party_classification_id	0	exclude	-	-	outside java-proof-1
 market_segment_dimension	mantle-udm	0	market_segment_id,uom_dimension_type_id	0	exclude	-	-	outside java-proof-1
@@ -287,7 +287,7 @@ party	mantle-udm	9	party_id	0	exclude	-	-	outside java-proof-1
 party_acctg_preference	mantle-udm	1	organization_party_id	0	exclude	-	-	outside java-proof-1
 party_badge	mantle-udm	0	party_badge_id	0	exclude	-	-	outside java-proof-1
 party_badge_scan	mantle-udm	0	party_badge_id,scan_date	0	exclude	-	-	outside java-proof-1
-party_carrier_account	mantle-udm	0	party_id,carrier_party_id,from_date	0	exclude	-	-	outside java-proof-1
+party_carrier_account	mantle-udm	0	party_id,carrier_party_id,from_date	0	exclude	-	-	K1 retired, empty source
 party_classification	mantle-udm	14	party_classification_id	0	exclude	-	-	outside java-proof-1
 party_classification_appl	mantle-udm	0	party_id,party_classification_id,from_date	0	exclude	-	-	outside java-proof-1
 party_contact_mech	mantle-udm	5	party_id,contact_mech_id,contact_mech_purpose_id,from_date	0	exclude	-	-	outside java-proof-1
@@ -348,7 +348,7 @@ product_category_feat_grp_appl	mantle-udm	0	product_category_id,product_feature_
 product_category_gl_account	mantle-udm	0	product_category_id,organization_party_id,gl_account_type_enum_id	0	exclude	-	-	outside java-proof-1
 product_category_ident	mantle-udm	0	product_category_ident_id	0	exclude	-	-	outside java-proof-1
 product_category_member	mantle-udm	0	product_category_id,product_id,from_date	0	exclude	-	-	outside java-proof-1
-product_category_party	mantle-udm	0	product_category_id,party_id,role_type_id,from_date	0	exclude	-	-	outside java-proof-1
+product_category_party	mantle-udm	0	product_category_id,party_id,role_type_id,from_date	0	exclude	-	-	K1 retired, empty source
 product_category_rollup	mantle-udm	0	product_category_id,parent_product_category_id,from_date	0	exclude	-	-	outside java-proof-1
 product_class_content	mantle-udm	0	product_class_enum_id,product_content_type_enum_id	0	exclude	-	-	outside java-proof-1
 product_class_dimension	mantle-udm	0	product_class_enum_id,dimension_type_id	0	exclude	-	-	outside java-proof-1
@@ -409,7 +409,7 @@ product_store_wiki_content	mantle-udm	0	store_wiki_content_id	0	exclude	-	-	outs
 product_store_wiki_space	mantle-udm	0	store_wiki_space_id	0	exclude	-	-	outside java-proof-1
 product_subscription_resource	mantle-udm	0	product_id,subscription_resource_id,from_date	0	exclude	-	-	outside java-proof-1
 product_uom_dimension	mantle-udm	0	product_uom_dimension_id	0	exclude	-	-	outside java-proof-1
-product_work_effort	mantle-udm	0	product_id,work_effort_id,from_date	0	exclude	-	-	outside java-proof-1
+product_work_effort	mantle-udm	0	product_id,work_effort_id,from_date	0	exclude	-	-	K1 retired, empty source
 production_estimate	mantle-udm	0	production_estimate_id	0	exclude	-	-	outside java-proof-1
 production_estimate_asset	mantle-udm	0	production_estimate_id,asset_id	0	exclude	-	-	outside java-proof-1
 production_estimate_work_eff	mantle-udm	0	production_estimate_id,work_effort_id	0	exclude	-	-	outside java-proof-1
@@ -489,7 +489,7 @@ status_type	framework	43	status_type_id	0	exclude	-	-	outside java-proof-1
 subscreens_default	framework	0	screen_location,default_seq_id	0	exclude	-	-	outside java-proof-1
 subscreens_item	framework	0	screen_location,subscreen_name,user_group_id	0	exclude	-	-	outside java-proof-1
 subscription	mantle-udm	0	subscription_id	0	exclude	-	-	outside java-proof-1
-subscription_delivery	mantle-udm	0	subscription_id,date_sent	0	exclude	-	-	outside java-proof-1
+subscription_delivery	mantle-udm	0	subscription_id,date_sent	0	exclude	-	-	K1 retired, empty source
 subscription_resource	mantle-udm	0	subscription_resource_id	0	exclude	-	-	outside java-proof-1
 system_message	framework	0	system_message_id	5	exclude	-	-	outside java-proof-1
 system_message_enum_map	framework	0	system_message_remote_id,enum_id	0	exclude	-	-	outside java-proof-1
@@ -497,7 +497,7 @@ system_message_error	framework	0	system_message_id,error_date	0	exclude	-	-	outs
 system_message_remote	framework	2	system_message_remote_id	1	exclude	-	-	outside java-proof-1
 system_message_type	framework	2	system_message_type_id	0	exclude	-	-	outside java-proof-1
 tax_authority	mantle-udm	2	tax_authority_id	0	exclude	-	-	outside java-proof-1
-tax_authority_assoc	mantle-udm	0	tax_authority_id,to_tax_authority_id,from_date	0	exclude	-	-	outside java-proof-1
+tax_authority_assoc	mantle-udm	0	tax_authority_id,to_tax_authority_id,from_date	0	exclude	-	-	K1 retired, empty source
 tax_authority_category	mantle-udm	0	tax_authority_id,product_category_id	0	exclude	-	-	outside java-proof-1
 tax_authority_gl_account	mantle-udm	0	tax_authority_id,organization_party_id	0	exclude	-	-	outside java-proof-1
 tax_authority_party	mantle-udm	0	party_id,tax_authority_id,from_date	0	exclude	-	-	outside java-proof-1
