@@ -58,7 +58,7 @@ pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
     (
         Set {
             snapshot: snapshot.into(),
-            revision: "java-classifications-1".into(),
+            revision: "java-classifications-2".into(),
             mappings: vec![mapping],
         },
         Classifications,
@@ -155,7 +155,7 @@ impl Mapper for Classifications {
                        lead(start) OVER w AS next_start
                 FROM pca_periods JOIN pca_types USING (class)
                 WHERE start < finish
-                WINDOW w AS (PARTITION BY party,kind ORDER BY start,ordinal)
+                WINDOW w AS (PARTITION BY party, coalesce(kind, 'class:' || class) ORDER BY start,ordinal)
             )
             UPDATE pca_periods SET failure='overlapping-classifications'
             WHERE ordinal IN (SELECT ordinal FROM schedule WHERE start < prior_end OR next_start < finish);
@@ -173,11 +173,11 @@ impl Mapper for Classifications {
         journal: &Journal,
     ) -> Result<Outcome, Error> {
         let key = encode(&mapping.table.key(source)?)?;
-        let (n, failure): (i64, Option<String>) = journal
+        let failure: Option<String> = journal
             .conn
-            .prepare_cached("SELECT ordinal, failure FROM pca_periods WHERE source_key=?1")
+            .prepare_cached("SELECT failure FROM pca_periods WHERE source_key=?1")
             .map_err(db)?
-            .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([&key], |r| r.get(0))
             .map_err(db)?;
         match failure.as_deref() {
             Some("missing-classification") => return Ok(Outcome::Failed("missing-classification")),
@@ -185,11 +185,8 @@ impl Mapper for Classifications {
             Some(_) => return Ok(Outcome::Failed("overlapping-classifications")),
             None => {}
         }
-        // All source rows participate in the ordinal, even those refused. A separate namespace
-        // keeps these IDs disjoint from normal numeric sequences and installed demo data.
-        let id = Value::string(format!("JAVA_PCA_{n}"));
-        let mut row = project_columns(source);
-        row.insert("partyClassificationApplId".into(), id.clone());
-        Ok(Outcome::Write { key: vec![id], row })
+        // The ID is derived from the source key, as the other period mappings' are, so a rehearsal and the cutover
+        // give a period the same ID whatever the source's row order or collation.
+        Ok(super::periods::period_row(mapping, key, project_columns(source)))
     }
 }

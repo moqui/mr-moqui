@@ -24,13 +24,20 @@ fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets(
         key: vec!["party_classification_id".into()],
         columns: vec!["party_classification_id".into(), "classification_type_enum_id".into()],
     };
-    let types = [("A", "customer"), ("B", "customer"), ("C", "industry")].map(|(id, kind)| {
-        classes
-            .columns
-            .iter()
-            .cloned()
-            .zip([Value::string(id), Value::string(kind)])
-            .collect()
+    let types = [
+        ("A", "customer"),
+        ("B", "customer"),
+        ("C", "industry"),
+        ("D", ""),
+        ("E", ""),
+    ]
+    .map(|(id, kind)| {
+        let kind = if kind.is_empty() {
+            Value::Null
+        } else {
+            Value::string(kind)
+        };
+        classes.columns.iter().cloned().zip([Value::string(id), kind]).collect()
     });
     let stamp = |ms| Value::Timestamp(jiff::Timestamp::from_millisecond(ms).unwrap());
     let period = |party, class, start, end: Option<i64>| {
@@ -58,8 +65,14 @@ fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets(
         period("Q", "B", 5, Some(6)),
         period("R", "A", 3, Some(1)),
         period("S", "X", 1, None),
+        // two untyped classes held at once are not one schedule
+        period("T", "D", 1, None),
+        period("T", "E", 1, None),
     ];
-    let mut source = MemorySource::new(vec![(classes, types.into()), (mapping.table.clone(), rows)]);
+    let mut source = MemorySource::new(vec![
+        (classes.clone(), types.clone().into()),
+        (mapping.table.clone(), rows.clone()),
+    ]);
     let file = File::new();
     let mut resumed = Sink::default();
     let mut journal = file.open(&set, "first", true);
@@ -77,7 +90,7 @@ fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets(
     )
     .unwrap();
     assert_eq!(journal.counts(&mapping.name).unwrap()["failed"], 5);
-    assert_eq!(resumed.rows.len(), 4);
+    assert_eq!(resumed.rows.len(), 6);
     assert_eq!(resumed.replays, 1);
     let resolve = |start| {
         journal
@@ -86,6 +99,7 @@ fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets(
             .unwrap()
     };
     assert_ne!(resolve(1), resolve(7));
+    let id = resolve(1);
     let first = &resumed.rows[&encode(&resolve(1)).unwrap()];
     assert_eq!(first["fromDate"], stamp(1));
     assert_eq!(first["thruDate"], stamp(3));
@@ -95,4 +109,26 @@ fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets(
     let mut clean = Sink::default();
     run(&set, &mut source, &mut second, &mut mapper, &mut clean, 3, |_| Ok(())).unwrap();
     assert_eq!(clean.rows, resumed.rows);
+    // a later freeze with a row that sorts first gives every other period the same ID
+    drop(second);
+    let mut earlier = vec![period("O", "A", 1, None)];
+    earlier.extend(rows);
+    let mut later = MemorySource::new(vec![(classes, types.into()), (mapping.table.clone(), earlier)]);
+    let other = File::new();
+    let mut fresh = other.open(&set, "later", true);
+    run(
+        &set,
+        &mut later,
+        &mut fresh,
+        &mut mapper,
+        &mut Sink::default(),
+        4,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let again = fresh
+        .resolve(&mapping.name, &[Value::string("P"), Value::string("A"), stamp(1)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(again, id);
 }
