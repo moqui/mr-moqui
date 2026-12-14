@@ -23,6 +23,7 @@ use moqui_core::{
         blob::BlobStore,
         version::{with_version_author, VersionAuthor},
     },
+    transaction::TransactionAttribute,
 };
 use moqui_lib::{
     error::Error,
@@ -166,7 +167,8 @@ pub(super) fn bytes_at(facade: &EntityFacade, location: &str) -> Result<Option<V
 }
 
 /// Put a new file at a `dbresource://` location of the target, without the rules, the log and the feeds of an ordinary
-/// write, as the rows of an import are written.
+/// write, as the rows of an import are written. Its node and its bytes are one transaction: a node alone would be an
+/// empty file to the next run, and not this one.
 pub(super) fn write_at(
     facade: &EntityFacade,
     location: &str,
@@ -180,13 +182,25 @@ pub(super) fn write_at(
         ..Default::default()
     }
     .enter();
-    with_version_author(Some(author), || facade.write_db_resource(location, bytes))
+    facade
+        .transactions_for(NODES)?
+        .run(TransactionAttribute::ForceNew, None, || {
+            with_version_author(Some(author), || facade.write_db_resource(location, bytes))
+        })
 }
 
 struct Files<'a> {
     facade: &'a EntityFacade,
     tree: Tree,
     places: BTreeMap<String, Place>,
+}
+
+/// Whether a name is one step of a path: `.` and `..` would be another directory to whoever resolves the path, and a
+/// separator more than one step.
+fn is_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(|c: char| matches!(c, '/' | '\\') || c.is_control())
 }
 
 /// A source node's id in the target. The two databases number theirs alike, so the old id can be another node's.
@@ -237,7 +251,7 @@ impl Files<'_> {
                 let place = match &parent {
                     Some(parent) if into.is_none() => Place::Under(parent.clone()),
                     Some(parent) if self.tree.nodes[parent].file => Place::Refused("file-used-as-directory"),
-                    _ if node.name.trim().is_empty() || node.name.contains('/') => Place::Refused("invalid-file-name"),
+                    _ if !is_name(&node.name) => Place::Refused("invalid-file-name"),
                     _ if !names.insert(node.name.as_str()) => Place::Refused("duplicate-path"),
                     _ => match held.get(&(into.clone(), node.name.clone())) {
                         None => Place::Made(node_id(id)?),

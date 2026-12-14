@@ -209,64 +209,112 @@ fn a_files_owner_is_its_records_in_the_source_and_one_conflict_fails_alone() {
     assert!(mail["organizationPartyId"].is_null());
     assert_eq!(mail["scopeFromPartyId"].as_str(), Some("CLIENT"));
     assert_eq!(reason(&j, "request_content", &["2"]), "owner_conflict");
+    // the operator is told how many no organization owns
+    let told = mapper.remarks();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("request_content:") && told[0].contains("1 of 2"),
+        "{told:?}"
+    );
 }
 
-#[test]
-fn a_typed_slot_opens_its_supplied_file_and_never_replaces_another() {
-    let (facade, records, copies) = (target(), records(), Folder::new());
-    facade
-        .write_db_resource("dbresource://old/busy.png", b"installed")
-        .unwrap();
-    let logo = add(&copies, b"logo");
-    let slot = |id, location| entry("party_content", id, location, Some(&logo), None);
-    let raw = index(&[
-        slot("1", "https://old.example/logo.png?v=2"),
-        slot("2", "dbresource://old/face.png"),
-        slot("3", "dbresource://old/busy.png"),
-        entry(
-            "party_content",
-            "4",
-            "file:/old/id.png",
-            Some(&logo),
-            Some(&"0".repeat(64)),
-        ),
-    ]);
-    let (set, mut mapper) = prepared(&facade, &records, Some((&copies.0, &raw)));
-    let rows = [
-        ("1", "https://old.example/logo.png?v=2"),
-        ("2", "dbresource://old/face.png"),
-        ("3", "dbresource://old/busy.png"),
-        ("4", "file:/old/id.png"),
-        ("5", "file:/old/none.png"),
-    ]
-    .map(|(id, location)| {
+/// Where the application keeps the logo of OWN in slot `id`.
+fn place(id: &str, name: &str) -> String {
+    format!("dbresource://mantle/content/party/OWN/content_{id}/{name}")
+}
+
+fn slots(rows: &[(&str, &str)]) -> Vec<String> {
+    let slot = |(id, location): &(&str, &str)| {
         format!(
             "party_content_id={id} party_id=OWN party_content_type_enum_id=PcntLogoImage content_location={location} content_date=5 user_id=JO"
         )
-    });
-    let mut frozen = source(&set, &[("party_content", &rows.each_ref().map(String::as_str))]);
+    };
+    rows.iter().map(slot).collect()
+}
+
+#[test]
+fn a_supplied_slot_file_goes_where_the_application_keeps_one_and_never_replaces_another() {
+    let (facade, records, copies) = (target(), records(), Folder::new());
+    facade.write_db_resource(&place("3", "busy.png"), b"installed").unwrap();
+    facade.write_db_resource("dbresource://wiki/home.md", b"page").unwrap();
+    let logo = add(&copies, b"logo");
+    let rows = [
+        ("../../1", "dbresource://old/x.png".to_string()),
+        ("1", "https://old.example/logo.png?v=2".to_string()),
+        ("2", place("2", "face.png")),
+        ("3", "dbresource://old/busy.png".to_string()),
+        ("4", "file:/old/id.png".to_string()),
+        ("5", "file:/old/none.png".to_string()),
+        // a path of the application's own, or one that leads out of the party's
+        ("6", "dbresource://wiki/home.md".to_string()),
+        ("7", format!("{}/../../../../../wiki/..", place("7", "x"))),
+    ];
+    let rows = rows.each_ref().map(|(id, location)| (*id, location.as_str()));
+    let entries: Vec<_> = rows
+        .iter()
+        .filter(|(id, _)| *id != "5")
+        .map(|(id, location)| {
+            let original = (*id == "4").then(|| "0".repeat(64));
+            entry("party_content", id, location, Some(&logo), original.as_deref())
+        })
+        .collect();
+    let raw = index(&entries);
+    let (set, mut mapper) = prepared(&facade, &records, Some((&copies.0, &raw)));
+    let rows = slots(&rows);
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    let mut frozen = source(&set, &[("party_content", &rows)]);
     let file = File::new();
     let mut j = file.open(&set, "target", true);
     let mut sink = Sink::default();
-    // the file is put in place before its row, so a run again finds it there
-    assert!(run(&set, &mut frozen, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
     run(&set, &mut frozen, &mut j, &mut mapper, &mut sink, 5, |_| Ok(())).unwrap();
-    let place = "dbresource://mantle/content/party/OWN/content_1/logo.png";
-    for (id, location) in [("1", place), ("2", "dbresource://old/face.png")] {
+    for (id, name) in [("1", "logo.png"), ("2", "face.png"), ("6", "home.md"), ("7", "file")] {
         let row = written(&j, &sink, "party_slots", &[Value::string(id)]);
-        assert_eq!(row["contentLocation"].as_str(), Some(location));
-        assert_eq!(facade.read_db_resource_bytes(location).unwrap().unwrap(), b"logo");
-        let versions = facade.db_resource_version_history(location).unwrap();
-        assert_eq!(versions.len(), 1, "an interrupted run writes no second version");
-        assert_eq!(versions[0].user_id.as_deref(), Some("JO"));
+        assert_eq!(row["contentLocation"].as_str(), Some(place(id, name).as_str()));
+        assert_eq!(
+            facade.read_db_resource_bytes(&place(id, name)).unwrap().unwrap(),
+            b"logo"
+        );
     }
+    assert_eq!(reason(&j, "party_slots", &["../../1"]), "slot_key_invalid");
     assert_eq!(reason(&j, "party_slots", &["3"]), "slot_file_differs");
     assert_eq!(reason(&j, "party_slots", &["4"]), "slot_file_mismatch");
-    // no copy was supplied: the slot keeps its location, as before
+    // no copy was supplied: the slot keeps its location
     let none = written(&j, &sink, "party_slots", &[Value::string("5")]);
     assert_eq!(none["contentLocation"].as_str(), Some("file:/old/none.png"));
-    let busy = facade.read_db_resource_bytes("dbresource://old/busy.png").unwrap();
-    assert_eq!(busy.unwrap(), b"installed");
+    let read = |location: &str| facade.read_db_resource_bytes(location).unwrap().unwrap();
+    assert_eq!(read(&place("3", "busy.png")), b"installed");
+    assert_eq!(read("dbresource://wiki/home.md"), b"page");
+}
+
+/// A run stopped between a file's node and its bytes leaves neither, and one stopped after both finds them.
+#[test]
+fn a_slot_file_interrupted_at_any_point_is_whole_after_the_next_run() {
+    let (facade, records, copies) = (target(), records(), Folder::new());
+    let logo = add(&copies, b"logo");
+    let raw = index(&[entry("party_content", "1", "file:/old/logo.png", Some(&logo), None)]);
+    let rows = slots(&[("1", "file:/old/logo.png")]);
+    let (set, mut mapper) = prepared(&facade, &records, Some((&copies.0, &raw)));
+    let mut frozen = source(&set, &[("party_content", &[rows[0].as_str()])]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    {
+        let _stop = moqui_core::testing::FailTable::new("db_resource_file");
+        run(&set, &mut frozen, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+        assert_eq!(reason(&j, "party_slots", &["1"]), "slot_file_not_written");
+    }
+    let location = place("1", "logo.png");
+    assert!(
+        facade.read_db_resource_bytes(&location).unwrap().is_none(),
+        "no empty file is left"
+    );
+    assert!(run(&set, &mut frozen, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    run(&set, &mut frozen, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    assert_eq!(reason(&j, "party_slots", &["1"]), "written");
+    assert_eq!(facade.read_db_resource_bytes(&location).unwrap().unwrap(), b"logo");
+    let versions = facade.db_resource_version_history(&location).unwrap();
+    assert_eq!(versions.len(), 1, "the runs after it write no second version");
+    assert_eq!(versions[0].user_id.as_deref(), Some("JO"));
 }
 
 /// The bytes of an attachment Java kept in its database come from the source, with no entry for it.

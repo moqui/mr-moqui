@@ -153,6 +153,10 @@ fn a_node_with_no_usable_path_fails_alone_and_an_installed_file_is_not_replaced(
         "resource_id=7 filename=good.txt is_file=Y",
         "resource_id=8 filename=good.txt is_file=Y",
         "resource_id=9 filename=folder is_file=N",
+        "resource_id=a filename=.. is_file=N",
+        "resource_id=b filename=. is_file=N",
+        "resource_id=c filename=a\\b is_file=Y",
+        "resource_id=d filename=a\u{7}b is_file=Y",
     ];
     let files = [
         "resource_id=1 version_name=01 file_data=same",
@@ -177,6 +181,10 @@ fn a_node_with_no_usable_path_fails_alone_and_an_installed_file_is_not_replaced(
     for (mapping, key, expected) in [
         ("db_resource", vec!["3"], "path-taken"),
         ("db_resource", vec!["4"], "invalid-file-name"),
+        ("db_resource", vec!["a"], "invalid-file-name"),
+        ("db_resource", vec!["b"], "invalid-file-name"),
+        ("db_resource", vec!["c"], "invalid-file-name"),
+        ("db_resource", vec!["d"], "invalid-file-name"),
         ("db_resource", vec!["6"], "no-path-to-file"),
         ("db_resource", vec!["7"], "written"),
         ("db_resource", vec!["8"], "duplicate-path"),

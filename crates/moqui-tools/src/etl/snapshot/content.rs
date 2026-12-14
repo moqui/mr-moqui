@@ -201,6 +201,8 @@ struct Files<'a> {
     entries: Lookup,
     /// The frozen source's instant, in microseconds.
     as_of: i64,
+    /// By table, how many attachments there are and how many of them no internal organization owns.
+    owned: BTreeMap<String, (u64, u64)>,
 }
 /// The mappings, and the digest of the index for the set's revision when there is one.
 pub(super) fn prepare<'a>(
@@ -249,6 +251,7 @@ pub(super) fn prepare<'a>(
             directory,
             entries,
             as_of,
+            owned: BTreeMap::new(),
         },
     ))
 }
@@ -337,7 +340,7 @@ impl Files<'_> {
         kept.map(drop).map_err(|_| UNVERIFIED)
     }
 
-    /// Put the file of a typed party slot where its location opens it, and return that location. A slot is read by its
+    /// Put the file of a typed party slot where the application keeps one, and return that location. A slot is read by its
     /// location and shows no evidence status, so bytes that are not the original's are not put there.
     fn fill_slot(&self, entry: &Observation, digest: &str, row: &ValueMap) -> Checked<String> {
         if entry.status() == "mismatch" {
@@ -346,14 +349,13 @@ impl Files<'_> {
         if entry.stored {
             return self.stored(entry, digest).map(|_| entry.location.clone());
         }
-        let location = if entry.location.starts_with("dbresource:") {
-            entry.location.clone()
-        } else {
-            // as save#PartyContentFile names it
-            let name = file_name(&entry.location);
-            let (party, id) = (text(row, "partyId"), text(row, "partyContentId"));
-            format!("dbresource://mantle/content/party/{party}/content_{id}/{name}")
-        };
+        // Where save#PartyContentFile puts one. The source's own location says nothing of what else is there.
+        let (party, id) = (text(row, "partyId"), text(row, "partyContentId"));
+        if ![party, id].into_iter().all(is_path_id) {
+            return Err("slot_key_invalid");
+        }
+        let name = file_name(&entry.location);
+        let location = format!("dbresource://mantle/content/party/{party}/content_{id}/{name}");
         match files::bytes_at(self.facade, &location) {
             Ok(None) => {}
             // an interrupted run put it there
@@ -433,6 +435,41 @@ impl Files<'_> {
         Ok(())
     }
 
+    /// Count the attachments of each table that no internal organization owns. A message has two parties and no owner.
+    fn count_owned(
+        &mut self,
+        mappings: &[Mapping],
+        source: &mut dyn SnapshotSource,
+        journal: &Journal,
+        limit: usize,
+    ) -> Result<(), Error> {
+        let mut owned = BTreeMap::new();
+        for src in SOURCES.iter().filter(|s| s.name != "communication_event_content") {
+            let Some(mapping) = mappings.iter().find(|m| m.name == src.name) else {
+                continue;
+            };
+            let parent = format!("{}_id", src.name.trim_end_matches("_content"));
+            let count: &mut (u64, u64) = owned.entry(src.name.to_string()).or_default();
+            let mut pages = Pages::new(&mapping.table, limit);
+            while let Some(page) = pages.next(source)? {
+                for row in &page {
+                    if slot(text(row, "party_content_type_enum_id")) == Some(true) {
+                        continue;
+                    }
+                    let scope = self.scope(src, text(row, &parent), &Facts(&journal.conn, self.as_of))?;
+                    let has = |scope: Vec<(&str, Value)>| {
+                        let mut owner = scope.iter().filter(|(name, _)| *name == "organizationPartyId");
+                        owner.any(|(_, party)| !party.is_null())
+                    };
+                    count.0 += 1;
+                    count.1 += u64::from(!scope.is_ok_and(has));
+                }
+            }
+        }
+        self.owned = owned;
+        Ok(())
+    }
+
     /// Who a file's record belongs to, as `parentScope` of RecordContent.js gives it, from the frozen source: the
     /// target's row can be changed after its own set.
     fn scope(&self, src: &Source, id: &str, facts: &Facts<'_>) -> Result<Checked<Vec<(&'static str, Value)>>, Error> {
@@ -486,6 +523,14 @@ impl Files<'_> {
             .map(|(name, party)| (name, party.map_or(Value::Null, Value::string)))
             .collect()))
     }
+}
+
+/// Whether an id can be a directory of a content path, `safe` of RecordContent.js.
+fn is_path_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// The last name of a location, as `pathFor` of RecordContent.js keeps one.
@@ -555,7 +600,17 @@ impl Mapper for Files<'_> {
             table("asset_maintenance", "asset_maintenance_id", "asset_id"),
             table("party", "party_id", "owner_party_id"),
         ]);
-        owners::index(evidence, source, journal, limit)
+        owners::index(evidence, source, journal, limit)?;
+        self.count_owned(mappings, source, journal, limit)
+    }
+
+    fn remarks(&self) -> Vec<String> {
+        let unowned = self.owned.iter().filter(|(_, (_, unowned))| *unowned > 0);
+        unowned
+            .map(|(table, (all, unowned))| {
+                format!("{table}: no internal organization owns the record of {unowned} of {all} attachments")
+            })
+            .collect()
     }
 
     fn project(&mut self, m: &Mapping, source: &ValueMap, _: Option<&[Value]>, j: &Journal) -> Result<Outcome, Error> {
