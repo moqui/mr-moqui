@@ -63,41 +63,39 @@ Steps 4 to 6 were implemented in part and reviewed, and the review's defects wer
   fixtures broke the new rules (a mixed-seller order, an issued unit with no owner, a raw receipt, a header in a book's
   status) and code the rules left behind (summary views a filter closed or split, an order change with no organization).
 
+Done after that review (the rest of December 14), each batch reviewed again before it landed:
+
+- **Identity.** One overlap guard (`PeriodGuard.guard`) and one test of a period in effect (`EntityLib.active`). The
+  party merge moves the eleven party-keyed entities it left behind, refuses a real conflict in its preview, and passes
+  on no staff authority unchecked. Contacts, classifications, work and request parties have REST paths by period id.
+  Posting reads categories, parents and accounts as of the transaction's date. A membership that starts or ends takes
+  effect in a context that stays open.
+- **Ownership.** A shared payment's writes are authorized by a scoped token. Invoice Reconciliation counts an
+  application in its seller's book. Paying a received bill follows R39 on every path: money about to move may be refused,
+  money already taken is always recorded. Both cash postings of a payment between two organizations come before its
+  applications. The summary views have the aliases the organization filters need, and a project client reads no order
+  header or line.
+- **Import.** One registry of the sets with their shared helpers, overlap checks against installed rows, and the order
+  set's payees and rounding as Java has them. A load reports the data files it could not load, and `moqui test` then fails.
+
 Left for the next work:
 
-- Step 4: the party merge of eleven party-keyed rows. Ten are periods whose `partyId` is create-only (ProductParty,
-  ProductStoreParty, ProductStoreGroupParty, RequirementParty, AssetPartyAssignment, AssetPoolParty, EmplPositionParty,
-  EmplPositionClassParty, ReturnParty, TaxAuthorityParty); their guard takes a merge exception, as RequestPartyPeriods
-  does. ProductPriceListParty has `partyId` in its key, so its row is deleted and made again. `WorkEffortParty` is moved
-  by the merge, but its guard does not tolerate the past two duplicates share;
-  REST paths by period ID for party contacts, classifications and work and request parties; GL posting as of the
-  invoice date; a price import set; translation of the Java audit history of the converted entities (F6); a grant
-  that starts or ends without a write taking effect in a long-lived context, such as an agent run or a job (a web
-  request has a context of its own and reads the dates again); import overlap checks against installed rows.
+- Step 4: import sets for prices, for the audit history of the converted entities (F6) and for file bytes (in work).
 - Step 5: a bank leg per captured movement (a further capture is held while the first is reconciled); shipping label
-  replacement; a due-to and due-from settlement service and report; a discount against the shared authorization;
-  organization filters on the order, invoice and payment children, with an organization on `InvoiceHold`; the BOSS
-  project client filter on order headers and items; Invoice Reconciliation's payment section; a token in place of
-  GroupPayment's call-stack check; an approver on a payable approved for payment; importing gateway responses,
-  shipments and ledger postings outside settlements.
-- Step 6: M4, then M5; retention dates and the release of protected uses; a verification of imported evidence that
-  makes a file reusable; a test that a client sees the same messages before and after; importing typed party file
-  bytes and Java's stored file bytes; resolving a file's owner from the frozen source rather than the target.
-- Throughout: one overlap guard (PeriodGuard) in place of the thirteen older ones; the importer's shared helpers and one
-  registry of its sets; one `[start, end)` predicate; the evidence lists of §9 as named acceptance tests in place of the
-  manual `import/AssignmentRestart.py` rehearsal.
-- The review's smaller findings not yet fixed: the order importer counts declined or void payments as payees and
-  compares Java's rounded grand total with an unrounded sum; the content importer ignores index entries that match no
-  row and opens files by path after its link check; `audience-backfill.sql` and the notes importer use two review
-  vocabularies; a protected read checks no permission
-  of its own; tagging a record checks its organization, not edit rights on it.
-- Views with an invoice or payment member and no party alias (InvoiceItemSalesSummary, InvoiceItemIssuanceSummary,
-  InvoiceOrgItemSalesSummary, SettlementInvoiceItems, AcctgTransAndEntrySummary) are closed by the organization filters, as they were before;
-  other aggregate views given organization aliases by 58a55586 may need `default-select="false"` where an alias does not
-  follow the grouped record.
-- A data file loads in one transaction, so a row an entity rule refuses rolls the whole file back, as in Moqui Java, and
-  nothing of it is indexed. That is as designed. What is missing is the report: `LoadReport` counts no failed files, so a
-  test that loads data does not see it.
+  replacement; a due-to and due-from settlement service and report (R41); a discount against the shared authorization
+  (R43); organization filters on the order, invoice and payment children, with an organization on `InvoiceHold`;
+  importing gateway responses, shipments and ledger postings outside settlements.
+- Step 6: M4 (in work), then M5; retention dates and the release of protected uses (R38); a verification of imported
+  evidence that makes a file reusable; a test that a client sees the same messages before and after; one review
+  vocabulary for `audience-backfill.sql` and the notes importer; a check of access at a protected read; edit rights on a
+  record for tagging it.
+- Throughout: the evidence lists of §9 as named acceptance tests in place of the manual `import/AssignmentRestart.py`
+  rehearsal.
+- Known limits: a support case moved to a queue whose rules choose the assignee locks the case before the party, so it can
+  deadlock with a merge of that party. Two captures of bills in one transaction lose the first charge's record when the
+  second is refused; no shipped caller does it.
+- `lint/apps.json` names the component `mr-three`, so `moqui lint --entities --baseline` refuses to run in a checkout
+  without it.
 - Budgets: mr-boss's client suite was raised to 105 s (104.0 measured) with the user's agreement and mr-mantle's
   regression time is 727.9 s of its 745; a review of the regression suites against acceptance is due.
 
