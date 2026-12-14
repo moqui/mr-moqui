@@ -77,7 +77,7 @@ pub fn prepare<'a>(
     ))
 }
 
-fn project_columns(source: &ValueMap) -> ValueMap {
+pub(super) fn project_columns(source: &ValueMap) -> ValueMap {
     source
         .iter()
         .map(|(name, value)| {

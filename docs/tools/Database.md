@@ -678,6 +678,24 @@ The [clean import rehearsal](../../plans/data-model-review/import/README.md) use
 with a disposable Java PostgreSQL source, two independent targets and a shared ID map. The smaller
 `fixture` set below exercises the command with two related tables.
 
+### Import Java grant periods
+
+Use `--set java-grants` with a separate private journal and the same offline setup as the fixture. Load the
+target groups first. The reader needs the standard `public.user_group_member`, `public.user_group_permission`
+and `public.entity_audit_log` tables. Review extensions first. An extra grant column could change access and
+stops preflight. The importer excludes unrelated audit rows and never creates a user or group.
+
+Within one group and user or one group and permission, overlapping periods combine into the exact time
+they cover. Endpoints are exclusive. Touching periods, gaps and immediately cancelled periods stay separate.
+An exact match to an installed grant keeps its ID and stamp. A conflicting override fails its row and blocks
+dependent keys while other grants proceed. Correct the disposable target and resume with the same snapshot.
+
+The journal's `grant_source` table keeps all original end dates and stamps alongside the complete source
+keys and their surviving keys. Compare the source count with written outcomes and the number of distinct
+target keys with the surviving periods. The earliest start supplies the combined row's stamp. Each original
+audit key still refers to its own start. When several starts match Java's millisecond audit time, the audit
+row fails for review. A missing historical subject gets a stable historical ID and no live grant.
+
 ### Run the fixture
 
 1. On a separate PostgreSQL source, create the two fixture tables and rows below. Give a read-only account

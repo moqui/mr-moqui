@@ -114,7 +114,7 @@ Other conf properties are environment variables with underscore names.
 ";
 
 const IMPORT_SNAPSHOT: &str = "\
-moqui import-snapshot --set fixture|java-proof --source FILE --snapshot ID --journal FILE --operator USER
+moqui import-snapshot --set fixture|java-proof|java-grants --source FILE --snapshot ID --journal FILE --operator USER
     [--create] [--page-size N] [--interrupt-after-page N]
 
 The java-proof set accepts only the disposable source in plans/data-model-review/import.\nUse a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set

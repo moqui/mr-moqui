@@ -15,6 +15,7 @@
 //! Offline ordered snapshot imports. Register no service or web endpoint for these capabilities.
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
+pub mod grants;
 mod journal;
 pub mod proof;
 pub mod source;
@@ -65,6 +66,22 @@ pub enum Outcome {
 /// A mapper is trusted product code. The set manifest binds each named mapping to its input key and output role.
 /// Bump the manifest revision for every transformation change.
 pub trait Mapper {
+    /// Inspect a frozen projection before the first write, including when resuming after a page.
+    fn preflight(
+        &mut self,
+        _mappings: &[Mapping],
+        _source: &mut dyn SnapshotSource,
+        _journal: &mut Journal,
+        _limit: usize,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Reconcile many-to-one references only after their surviving rows have committed.
+    fn finish(&mut self, _mapping: &Mapping, _journal: &mut Journal) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn project(
         &mut self,
         mapping: &Mapping,
@@ -112,6 +129,7 @@ pub fn run(
         let table = &m.table;
         m.table = source.table(&table.schema, &table.name, &table.columns, &table.key)?;
     }
+    mapper.preflight(&mappings, source, journal, limit)?;
     for m in &mappings {
         let mut cursor = journal.position(m)?;
         // Walk earlier exceptions once in bounded pages, including failures behind a successful checkpoint.
@@ -151,6 +169,7 @@ pub fn run(
             page(m, rows, journal, mapper, target, Some(encode(&next)?), &mut after_write)?;
             cursor = Some(next);
         }
+        mapper.finish(m, journal)?;
     }
     Ok(())
 }

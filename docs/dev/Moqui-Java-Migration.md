@@ -104,12 +104,16 @@ DROP TABLE IF EXISTS artifact_hit_bin;
 The old `clean_ArtifactData_daily` and `clean_ElasticSearch*Messages_daily` job registrations are paused at start;
 their past runs stay.
 
-**The steps here are for a Java database that MR Moqui starts on as it is.** That works for trials today. It will not
-be how a deployment moves: before 0.1.0 many more entities change key, which the startup table check cannot do to a
-table that is there. The plan is to import a snapshot of the Java database into a new one, with every row accounted
-for ([Data-Model-Review](../../plans/Data-Model-Review.md#7-framework-support), F5 and F10). The import is not built
-yet, and this section is rewritten when it is. It will read Postgres and MySQL. A site on another database will copy
-its snapshot to a Postgres staging database first.
+**Use a fresh target for changed keys.** The startup table check cannot replace a primary key. Freeze a Java
+snapshot, seed an isolated MR database and use the [offline import sets](../tools/Database.md#offline-snapshot-import)
+for the tables they cover. Keep the original database and the private key map. A full deployment conversion
+still needs the remaining mappings and reconciliation. Stage other source dialects on PostgreSQL.
+
+For `UserGroupMember` and `UserGroupPermission`, the new keys are `userGroupMemberId` and
+`userGroupPermissionId`. The `java-grants` set maps each old group, subject and exact start to a period ID.
+Use that ID for corrections and removals. Preserve separate scheduled periods and returns after a gap.
+Look up each imported audit row by its original key through the journal. A historical subject with no
+matching grant retains its own identity without granting access.
 
 Some Java entities changed key or left the model (plans/Data-Model-Review.md, section 11):
 

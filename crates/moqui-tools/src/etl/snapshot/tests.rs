@@ -384,3 +384,6 @@ fn a_reconciled_seed_resolves_for_dependents_but_cannot_change_id_on_a_new_targe
     .is_err());
     assert!(journal.resolve("seed", &key(1)).unwrap().is_none());
 }
+
+#[path = "grants_tests.rs"]
+mod grants_tests;
