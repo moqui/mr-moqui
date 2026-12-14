@@ -52,6 +52,11 @@ pub(crate) struct AuthzCache {
     /// The earliest start or end still to come among the user's memberships when the groups were read: a membership
     /// begins or ends then with no write to move the generation ([`AuthzCache::pass_boundary`]).
     pub(crate) groups_until: Option<Value>,
+    /// How many of those this session has passed. A read that one passed under is of memberships from before it, so it is
+    /// not kept ([`super::authz`] `cached`).
+    pub(crate) boundaries_passed: u64,
+    /// The count of membership writes when their dates were last noted ([`super::authz`] `note_written_boundaries`).
+    pub(crate) memberships_read: Option<u64>,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
@@ -71,7 +76,7 @@ pub(crate) struct AuthzCache {
 }
 
 impl AuthzCache {
-    /// Keep the earliest of `dates`, each a start or end still to come, and the one noted before.
+    /// Keep the earliest of `dates`, each a start or end of a membership, and the one noted before.
     pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
         for date in dates {
             let later = self
@@ -95,6 +100,7 @@ impl AuthzCache {
             return;
         }
         self.groups_until = None;
+        self.boundaries_passed += 1;
         self.groups = None;
         self.checks = None;
         self.unnarrowed = None;
