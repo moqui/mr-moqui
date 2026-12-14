@@ -344,7 +344,7 @@ fn persistent_row_failures_outlive_the_ui_limit() {
 }
 
 #[test]
-fn a_reconciled_seed_resolves_for_dependents_but_cannot_change_id_on_a_new_target() {
+fn a_reconciled_seed_resolves_for_dependents_and_a_new_targets_other_id_fails_its_row() {
     struct Seed(&'static str);
     impl Mapper for Seed {
         fn project(&mut self, _: &Mapping, _: &ValueMap, _: Option<&[Value]>, _: &Journal) -> Result<Outcome, Error> {
@@ -372,16 +372,18 @@ fn a_reconciled_seed_resolves_for_dependents_but_cannot_change_id_on_a_new_targe
     assert!(sink.rows.is_empty());
     drop(journal);
     let mut journal = file.open(&set, "two", false);
-    assert!(run(
+    run(
         &set,
         &mut source,
         &mut journal,
         &mut Seed("different"),
         &mut sink,
         1,
-        interrupt
+        |_| Ok(()),
     )
-    .is_err());
+    .unwrap();
+    // the row fails for review on this target, so its dependents here are blocked
+    assert_eq!(journal.counts("seed").unwrap()["failed"], 1);
     assert!(journal.resolve("seed", &key(1)).unwrap().is_none());
 }
 
