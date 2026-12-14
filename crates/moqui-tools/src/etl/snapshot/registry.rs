@@ -270,7 +270,7 @@ pub static SETS: [SetDef; 25] = [
     ),
     set(
         "java-orders",
-        "java-orders-2",
+        "java-orders-3",
         "orders by seller, with their parts, items, billing and shipment lines",
         |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
     ),
@@ -278,7 +278,7 @@ pub static SETS: [SetDef; 25] = [
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-1-seller-2",
+            "java-owners-1-seller-3",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -292,7 +292,7 @@ pub static SETS: [SetDef; 25] = [
     },
     set(
         "java-payments",
-        "java-payments-1-seller-2",
+        "java-payments-1-seller-3",
         "payments, applications, account movements and settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
     ),
@@ -313,7 +313,7 @@ pub static SETS: [SetDef; 25] = [
     },
     set(
         "java-notes",
-        "java-notes-2",
+        "java-notes-3",
         "communication events and dated notes, with their audience",
         |_| Ok(notes::prepare().into()),
     ),

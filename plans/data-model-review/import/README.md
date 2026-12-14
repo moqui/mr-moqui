@@ -125,7 +125,8 @@ A declined, void or cancelled payment does not say who collected, and neither do
 failed. A payment refunded in full (by refund payments, or with Java's retired `PmntRefunded`) counts
 only when the order has no live payment. The sellers' totals are Java's: each line is quantity by
 selected amount by unit amount to 2 digits, a half away from zero, and each part is the sum of its lines
-to the digits of the currency. Java's cancel already takes its quantity off the line, and an amount
+to the digits of the currency: those its `uom` row gives, else the ISO currency's, since Java's own
+data gives none. Java's cancel already takes its quantity off the line, and an amount
 already included in the price stays in it. The sum must equal Java's grand total, or the order is held
 as `order_amount_conflict`.
 

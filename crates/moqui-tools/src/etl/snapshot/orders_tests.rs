@@ -614,3 +614,41 @@ fn seller_totals_round_as_java_rounded_the_order() {
         ["A 9.88 4.46", "A 20 15", "order_amount_conflict", "A 21 6"]
     );
 }
+
+/// Java's own currency data gives no fraction digits, and Java then rounds to the ISO currency's: none for the yen and
+/// the won, two for the dollar, three for the dinar. An order-level charge is shared at the same digits.
+#[test]
+fn a_currency_with_no_digits_given_rounds_to_its_iso_digits() {
+    let mut rows: Vec<String> = ["A", "B"]
+        .map(|party| format!("party_role party_id={party} role_type_id=OrgInternal"))
+        .into();
+    let ids = ["BHD", "JPY", "KRW", "USD"];
+    rows.extend(["BHD", "JPY", "USD"].map(|currency| format!("uom uom_id={currency}")));
+    for (id, total, lines, charge) in [
+        ("BHD", "5.44", ["3.335", "2.105"], "-0.01"),
+        ("JPY", "26", ["20.6", "5.5"], "-1"),
+        // the won is not among the source's units at all
+        ("KRW", "27", ["20.6", "5.5"], "0"),
+        ("USD", "99.99", ["60", "40"], "-0.01"),
+    ] {
+        rows.push(format!(
+            "order_header order_id={id} currency_uom_id={id} grand_total={total}"
+        ));
+        for ((part, seller), amount) in [("01", "A"), ("02", "B")].into_iter().zip(lines) {
+            rows.push(format!(
+                "order_part order_id={id} order_part_seq_id={part} vendor_party_id={seller} customer_party_id=buyer"
+            ));
+            rows.push(format!(
+                "order_item order_id={id} order_item_seq_id=i{part} order_part_seq_id={part} item_type_enum_id=ItemProduct unit_amount={amount}"
+            ));
+        }
+        rows.push(format!(
+            "order_item order_id={id} order_item_seq_id=off item_type_enum_id=ItemDiscount unit_amount={charge}"
+        ));
+    }
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(
+        order_outcomes(&rows, &ids),
+        ["A 3.334 2.106", "A 20 6", "A 21 6", "A 59.99 40"]
+    );
+}

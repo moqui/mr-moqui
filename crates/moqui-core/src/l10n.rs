@@ -553,9 +553,10 @@ fn iso_currency(code: &str) -> Option<(&'static str, usize)> {
     })
 }
 
-/// ISO 4217 minor units of the currencies that do not have two, for a code with no symbol of ours: Java's
-/// `Currency.getDefaultFractionDigits`.
-fn iso_minor_digits(code: &str) -> usize {
+/// The ISO 4217 minor units of a currency, two for a code not listed: Java's `Currency.getDefaultFractionDigits`, which
+/// its `roundCurrency` goes by when the currency's `Uom` gives no `fractionDigits`.
+#[must_use]
+pub fn iso_minor_digits(code: &str) -> usize {
     match code {
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "UYI" | "VND"

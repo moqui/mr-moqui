@@ -19,6 +19,7 @@ use super::{
     shared::{digest, project_columns, table, text, Pages},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
+use moqui_core::l10n::iso_minor_digits;
 use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
@@ -303,9 +304,8 @@ impl Order {
                 self.books[i].subtotal = sum([self.books[i].subtotal, line.amount].into_iter())?;
             }
         }
-        // Java's update#OrderPartTotal rounds each part to the currency, and the order is the sum of its parts. A
-        // currency with no digits given has two there too.
-        let digits = proof.digits.get(&self.currency).copied().unwrap_or(2);
+        // Java's update#OrderPartTotal rounds each part to the currency, and the order is the sum of its parts.
+        let digits = proof.currency_digits(&self.currency)?;
         for ((i, part), total) in parts {
             let total = half_up(total, digits);
             self.books[i].total = sum([self.books[i].total, total].into_iter())?;
@@ -315,7 +315,6 @@ impl Order {
             if !line.charge || !line.parent.is_empty() {
                 return Err("order_line_ambiguous");
             }
-            let digits = *proof.digits.get(&self.currency).ok_or("currency_precision_unknown")?;
             for (i, amount) in shares(line.amount, &weights, digits)?.into_iter().enumerate() {
                 if !weights[i].is_zero() {
                     line.shares.push((i, amount));
@@ -405,6 +404,15 @@ struct Movement {
 }
 
 impl Evidence {
+    /// The digits of a currency as Java's `roundCurrency` has them: its `Uom`'s, which Java's own data leaves empty, else
+    /// the ISO currency's.
+    fn currency_digits(&self, currency: &str) -> Check<u32> {
+        match self.digits.get(currency) {
+            Some(digits) => Ok(*digits),
+            None => u32::try_from(iso_minor_digits(currency)).map_err(|_| "currency_precision_unknown"),
+        }
+    }
+
     fn facility<'a>(&'a self, mut id: &'a str) -> Check<Option<&'a String>> {
         let mut seen = BTreeSet::new();
         while !id.is_empty() {
