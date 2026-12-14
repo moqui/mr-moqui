@@ -179,7 +179,8 @@ fn a_retry_behind_the_checkpoint_unblocks_only_after_the_parent_is_durable() {
     let mut journal = file.open(&set, "a", false);
     run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
     assert_eq!(sink.rows.len(), 11);
-    assert_eq!(sink.replays, 1);
+    // The failed parent was written as a replay in the interrupted run (it had a reserved key), and again here.
+    assert_eq!(sink.replays, 2);
     assert_eq!(journal.resolve("parent", &key(1)).unwrap().unwrap(), reserved);
     let child = journal.resolve("child", &key(1)).unwrap().unwrap();
     assert_eq!(sink.rows[&encode(&child).unwrap()]["parentKey"], Value::List(reserved));
@@ -195,6 +196,54 @@ fn a_retry_behind_the_checkpoint_unblocks_only_after_the_parent_is_durable() {
         journal.counts("child").unwrap(),
         BTreeMap::from([("written".into(), 4)])
     );
+}
+
+/// A target whose batch commits and still reports a failure (a lost reply), and that then refuses a one-row write of a
+/// key it holds unless it is a replay, as a database refuses a duplicate key.
+#[derive(Default)]
+struct LostReply {
+    rows: BTreeMap<String, ValueMap>,
+    lose_batches: bool,
+}
+
+impl Target for LostReply {
+    fn write(&mut self, _: &Mapping, rows: &[Write]) -> Result<(), Error> {
+        for write in rows {
+            let key = encode(&write.key)?;
+            if self.rows.contains_key(&key) && !write.replay {
+                return Err(Error::new("duplicate key"));
+            }
+            self.rows.insert(key, write.row.clone());
+        }
+        if self.lose_batches && rows.len() > 1 {
+            return Err(Error::new("connection lost after commit"));
+        }
+        Ok(())
+    }
+}
+
+/// Rows of a batch that committed while it reported a failure end failed (their one-row retries meet the duplicate
+/// key), and the next run replays them against the stored rows instead of inserting them again.
+#[test]
+fn rows_of_a_batch_that_committed_without_a_reply_are_replayed_on_resume() {
+    let (set, mut source) = fixture(&["parent"], 2);
+    let file = File::new();
+    let mut journal = file.open(&set, "a", true);
+    let mut mapper = Project::default();
+    let mut target = LostReply {
+        lose_batches: true,
+        ..Default::default()
+    };
+    run(&set, &mut source, &mut journal, &mut mapper, &mut target, 2, |_| Ok(())).unwrap();
+    assert_eq!(journal.counts("parent").unwrap()["failed"], 2);
+    assert_eq!(target.rows.len(), 2);
+    target.lose_batches = false;
+    run(&set, &mut source, &mut journal, &mut mapper, &mut target, 2, |_| Ok(())).unwrap();
+    assert_eq!(
+        journal.counts("parent").unwrap(),
+        BTreeMap::from([("written".into(), 2)])
+    );
+    assert_eq!((target.rows.len(), mapper.allocated), (2, 2));
 }
 
 #[test]

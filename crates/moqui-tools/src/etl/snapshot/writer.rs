@@ -161,11 +161,12 @@ impl Target for EntityTarget<'_> {
                         lookup = lookup.eq(name, value.clone());
                     }
                     if let Some(existing) = lookup.one()? {
-                        for (key, v) in row.fields() {
-                            let saved = existing.get(key).unwrap_or(&Value::Null);
-                            if saved != v
-                                && !(m.entity == "moqui.entity.EntityAuditLog"
-                                    && same_copy(facade, &input.row, key, saved, v)?)
+                        // Compared as the insert stored them: converted to the fields' types, a number by value.
+                        for key in facade.fields_unlike_stored(&m.entity, row.fields(), &existing)? {
+                            let saved = existing.get(&key).unwrap_or(&Value::Null);
+                            let given = row.get(&key).unwrap_or(&Value::Null);
+                            if !(m.entity == "moqui.entity.EntityAuditLog"
+                                && same_copy(facade, &input.row, &key, saved, given)?)
                             {
                                 return Err(Error::new("An interrupted write conflicts with the target row"));
                             }

@@ -184,7 +184,19 @@ fn page(
                     }
                 }
                 indices.push(entries.len());
-                let replay=assigned.is_some() && journal.conn.query_row("SELECT EXISTS(SELECT 1 FROM outcome WHERE target=?1 AND mapping=?2 AND source_key=?3 AND state='pending')",params![journal.target,m.name,entry.key],|r|r.get::<_,bool>(0)).map_err(db)?;
+                // A row with a reserved key and an earlier attempt may be in the target already: an interrupted write
+                // (`pending`), or one that committed while it reported a failure, whose one-row retry then failed on
+                // the duplicate key (`failed`). The write looks it up first and compares it, so a replay is idempotent.
+                let replay = assigned.is_some()
+                    && journal
+                        .conn
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM outcome WHERE target=?1 AND mapping=?2 AND source_key=?3
+                                AND state IN ('pending','failed'))",
+                            params![journal.target, m.name, entry.key],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .map_err(db)?;
                 writes.push(Write { key, row, replay });
             }
             Outcome::Reconciled(identity) => {
