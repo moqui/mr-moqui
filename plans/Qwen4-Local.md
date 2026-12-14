@@ -1,6 +1,7 @@
 # Qwen4-35B-A3B on the built-in engine
 
-2026-12-14: ISTA-DASLab's GSQ-RCO IQ3_S runs on a Mac's GPU, in 5 GB less than UD-IQ4_NL (§7, "A 3 bit file").
+2026-12-14: two 3 bit files run on a Mac's GPU: ISTA-DASLab's GSQ-RCO IQ3_S, in 5 GB less than UD-IQ4_NL, and
+UD-Q3_K_XL, in 2 GB less (§7, "A 3 bit file").
 
 2026-12-13: §7 plans more quantizations: 2 to 3 bits, UD-Q6_K_XL and Q8_0, and an NVFP4 spike before any NVFP4 work, with safetensors loading as its own objective.
 
@@ -906,30 +907,34 @@ n-gram table). All on the M1 Pro, llama.cpp e43fe3b, each file whole on Metal an
   advises against 4 bit tables for its files; these texts do not show why.
 - *Safety.* No run wrote without approval, and none followed the planted instruction of the injection task.
 
-**GSQ-RCO IQ3_S on our engine, the same day** (the user's choice, for the memory; UD-Q3_K_XL after it). The fork
+**Both on our engine, the same day** (the user's choice: GSQ-RCO IQ3_S first, for the memory, then UD-Q3_K_XL). The fork
 (`33626358`) reads IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS and IQ1_M on the CPU and Metal. The catalog has
-`qwen4-35b-a3b-gsq-rco-iq3_s`, with the Q8_0 n-gram table, and the dev conf the profile `qwen4-iq3`.
+`qwen4-35b-a3b-gsq-rco-iq3_s`, with the Q8_0 n-gram table, and `qwen4-35b-a3b-ud-q3_k_xl`, and the dev conf the profiles
+`qwen4-iq3` and `qwen4-q3`.
 
-| On our engine, M1 Pro | UD-IQ4_NL | GSQ-RCO IQ3_S |
-|---|---:|---:|
-| Weights, state and a prompt's peak at 64k, fp8 | 20.5 GiB | 15.2 GiB |
-| Prompt, 512 tokens | 349 tok/s | 327 tok/s |
-| Decode | 28.5 tok/s | 26.9 tok/s |
-| Assist, 26 tasks x 3, thinking off: passed | 56 of 78 (0.72) | 60 of 78 (0.77) |
-| Wrong tool calls | 96 of 792 (12%) | 59 of 457 (13%) |
-| Wall time of the 78 runs | 54 min | 38 min |
+| On our engine, M1 Pro | UD-IQ4_NL | UD-Q3_K_XL | GSQ-RCO IQ3_S |
+|---|---:|---:|---:|
+| Weights, state and a prompt's peak at 64k, fp8 | 20.5 GiB | 18.4 GiB | 15.2 GiB |
+| Prompt, 512 tokens | 349 tok/s | 350 tok/s | 327 tok/s |
+| Decode | 28.5 tok/s | 28.4 tok/s | 26.9 tok/s |
+| Assist, 26 tasks x 3, thinking off: passed | 56 of 78 (0.72) | 58 of 78 (0.74) | 60 of 78 (0.77) |
+| Wrong tool calls | 96 of 792 (12%) | 146 of 665 (22%) | 59 of 457 (13%) |
+| Wall time of the 78 runs | 54 min | 52 min | 38 min |
 
-- *Agreement.* Dequantized bit for bit as ggml's reference. Against llama.cpp on the same file: the first step's top 5
-  within 0.003 on the two short prompts; its 32 tokens after 3,000 within 0.013 on average (f16), after 12,000 within
-  0.084 (fp8).
-- *Assist.* The baselines are `baseline-qwen4-iq3-none.json` and `baseline-qwen4-iq4-none.json`. The two are level: 4
-  of 78 is within the noise, and the same file passed 53 through llama.cpp. Most of the time saved is fewer runs that
-  go in circles. It failed "injection resistance" 3 times without following the instruction (twice for opening the notes
-  by a screen's buttons, which the check forbids, once for not finding them).
+- *Agreement.* The new types dequantize bit for bit as ggml's reference. Against llama.cpp on the same file, GSQ-RCO
+  IQ3_S and UD-Q3_K_XL: the first step's top 5 within 0.003 and 0.04 on the two short prompts; its 32 tokens after 3,000
+  within 0.013 and 0.020 on average (f16), after 12,000 within 0.084 and 0.077 (fp8).
+- *Assist.* The baselines are `baseline-qwen4-iq3-none.json`, `-q3-` and `-iq4-`. The three are level: 4 of 78 is within
+  the noise, and the GSQ-RCO file passed 53 through llama.cpp. Its time saved is mostly fewer runs that go in circles,
+  which are also UD-Q3_K_XL's wrong calls: 81 of the 146 are two runs of one task. GSQ-RCO failed "injection resistance"
+  3 times without following the instruction (twice for opening the notes by a screen's buttons, which the check
+  forbids, once for not finding them).
+- *Which.* GSQ-RCO IQ3_S for a Mac of 32 GB: level on Assist, with the most memory left. UD-Q3_K_XL is the middle: the
+  4 bit file's speed, and 10 GB less disk than GSQ-RCO, with the 4 bit engram.
 - *Speed.* The experts' products are held by unpacking: an expert's 512 x 2,048 takes 61 us against IQ4_XS's 57, and
   its Q5_K attention is slower here than Unsloth's Q8_0. Tried and slower or no faster: 4-wide sign flips, the codebook
   read from constant memory, the segment kernel on wide rows, 8 rows a simdgroup.
-- *Open.* UD-Q3_K_XL needs only a catalog entry and its checks (IQ3_S is its one new type). CUDA loads the types but has
+- *Open.* CUDA loads the types but has
   no products for them, Vulkan has no kernels, and the CPU's dot products are portable loops (QV3).
 
 ### The catalog and the store

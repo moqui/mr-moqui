@@ -1464,7 +1464,8 @@ in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or se
 Qwen4 35B-A3B on the built-in engine (the `local` endpoint, the catalog's `qwen4-35b-a3b-ud-q4_k_xl` in
 `runtime/models`; the CUDA helper, `./moq build --ml-helper cuda`, on two 16 GB GPUs): `--llm-profile qwen4`; and
 `qwen4-iq4`, its UD-IQ4_NL file on a Mac with 32 GB (Metal, in the helper every macOS build has; about 20 minutes for
-the tools component's tasks, once each), and `qwen4-iq3`, ISTA-DASLab's GSQ-RCO IQ3_S there in 5 GB less; and
+the tools component's tasks, once each), `qwen4-q3`, its UD-Q3_K_XL there in 2 GB less, and `qwen4-iq3`, ISTA-DASLab's
+GSQ-RCO IQ3_S in 5 GB less; and
 `qwen4-remote`, the same model served by a `moqui-ml-helper serve` on `127.0.0.1:8090`
 ([Ml-Helper, A server on a remote helper](interfaces/Ml-Helper.md#a-server-on-a-remote-helper), with the helper's
 settings). The

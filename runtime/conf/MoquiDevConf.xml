@@ -188,6 +188,15 @@
             <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
+        <!-- The same at 3 to 4 bits, between the two: the catalog's qwen4-35b-a3b-ud-q3_k_xl. -->
+        <model id="qwen4-q3" endpoint="local" name="qwen4-35b-a3b-ud-q3_k_xl" tier="balanced" context-window="65536"
+                max-output="8000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- The same Qwen4 on a remote helper on this machine: moqui-ml-helper serve listening on 127.0.0.1:8090 and
             offering qwen4-35b-a3b-ud-q4_k_xl, an endpoint of the chat-completions protocol (docs/interfaces/Ml-Helper.md,
             "A server on a remote helper", with the helper's settings and the eval's command); the live agent evals'

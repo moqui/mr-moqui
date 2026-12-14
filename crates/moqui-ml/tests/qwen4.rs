@@ -366,6 +366,38 @@ const UD_IQ4_NL: [Reference; 2] = [
     },
 ];
 
+/// The same on UD-Q3_K_XL, on the same Metal and llama.cpp.
+const UD_Q3_K_XL: [Reference; 2] = [
+    Reference {
+        name: "The capital of France is",
+        prompt: &[760, 6511, 314, 9338, 369],
+        generated: &[11751, 13, 561, 6511, 314, 9338, 369, 524, 53347, 13, 14833, 11],
+        top: [
+            (11751, -1.2826),
+            (1259, -2.2183),
+            (3750, -2.5307),
+            (31586, -2.891),
+            (7172, -3.0844),
+        ],
+        ties: &[],
+    },
+    Reference {
+        name: "def fibonacci(n): ...",
+        prompt: &[
+            727, 73111, 1393, 1590, 198, 262, 4071, 5423, 279, 307, 7324, 76938, 1324, 71483, 198,
+        ],
+        generated: &[262, 413, 307, 2564, 220, 16, 25, 198, 285, 460, 307, 198],
+        top: [
+            (262, -0.0067),
+            (1031, -5.1844),
+            (695, -8.4373),
+            (5690, -8.5408),
+            (256, -9.0857),
+        ],
+        ties: &[],
+    },
+];
+
 /// The same on ISTA-DASLab's GSQ-RCO IQ3_S with its Q8_0 engram, on the same Metal and llama.cpp.
 const GSQ_RCO_IQ3_S: [Reference; 2] = [
     Reference {
@@ -404,6 +436,7 @@ fn references() -> &'static [Reference; 2] {
     match quant().as_str() {
         "UD-Q4_K_XL" => &UD_Q4_K_XL,
         "UD-IQ4_NL" => &UD_IQ4_NL,
+        "UD-Q3_K_XL" => &UD_Q3_K_XL,
         "GSQ-RCO-IQ3_S" => &GSQ_RCO_IQ3_S,
         other => panic!("no llama.cpp reference for {other}"),
     }
