@@ -224,23 +224,17 @@ impl Mapper for Owners {
                 None
             }
             "request" => {
-                let mut evidence = vec![
-                    facts.role("request", field("request_id"))?,
-                    facts.store(field("product_store_id"))?,
-                    facts.facility(field("facility_id"))?,
-                    facts.work(field("root_work_effort_id"))?,
-                ];
-                evidence.sort();
-                evidence.dedup();
-                if evidence.iter().flatten().count() > 1 {
-                    return Ok(Outcome::Failed("owner_conflict"));
-                }
                 // Unassigned intake has no organization; a request naming a store, facility or project whose owner is
                 // not an internal organization (or is missing) is reported rather than imported as intake.
                 nullable = ["product_store_id", "facility_id", "root_work_effort_id"]
                     .iter()
                     .all(|name| field(name).is_none());
-                evidence.pop().flatten()
+                facts.request(
+                    field("request_id"),
+                    field("product_store_id"),
+                    field("facility_id"),
+                    field("root_work_effort_id"),
+                )?
             }
             "requirement" => {
                 let role = facts.role("requirement", field("requirement_id"))?;
@@ -325,11 +319,12 @@ impl Mapper for Owners {
 }
 
 // No source party ID can contain a NUL. Never store this marker in an entity or diagnostic.
-const CONFLICT: &str = "\0";
-struct Facts<'a>(&'a Connection, i64);
-type Owner = Result<Option<String>, Error>;
+pub(super) const CONFLICT: &str = "\0";
+/// The tables of [`evidence`] in a journal, as of an instant in microseconds.
+pub(super) struct Facts<'a>(pub(super) &'a Connection, pub(super) i64);
+pub(super) type Owner = Result<Option<String>, Error>;
 impl Facts<'_> {
-    fn lookup(&self, sql: &str, id: Option<&str>) -> Owner {
+    pub(super) fn lookup(&self, sql: &str, id: Option<&str>) -> Owner {
         let Some(id) = id else { return Ok(None) };
         Ok(self
             .0
@@ -338,7 +333,7 @@ impl Facts<'_> {
             .map_err(db)?
             .flatten())
     }
-    fn internal(&self, id: Option<&str>) -> Owner {
+    pub(super) fn internal(&self, id: Option<&str>) -> Owner {
         self.lookup(
             "SELECT party_id FROM d1_party_role WHERE party_id=? AND role_type_id='OrgInternal'",
             id,
@@ -361,6 +356,29 @@ impl Facts<'_> {
             )?;
         }
         Ok(None)
+    }
+    /// The one organization a request's own role, store, facility and project agree on.
+    pub(super) fn request(
+        &self,
+        id: Option<&str>,
+        store: Option<&str>,
+        facility: Option<&str>,
+        work: Option<&str>,
+    ) -> Owner {
+        let mut owners = vec![
+            self.role("request", id)?,
+            self.store(store)?,
+            self.facility(facility)?,
+            self.work(work)?,
+        ];
+        owners.retain(Option::is_some);
+        owners.sort();
+        owners.dedup();
+        Ok(if owners.len() > 1 {
+            Some(CONFLICT.into())
+        } else {
+            owners.pop().flatten()
+        })
     }
     fn period(&self, id: Option<&str>) -> Owner {
         self.internal(

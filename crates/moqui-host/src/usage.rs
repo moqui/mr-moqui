@@ -149,7 +149,8 @@ Supply the operator password on stdin through a private pipe. Start no other wri
 Grant direct create and view access to the mapped entities. See docs/tools/Database.md.
 
 The private source JSON file (mode 0600) names snapshot, db_type, host, port, database, user,
-password and optional ssl_mode and ssl_root_cert. Use the frozen dump's identity as ID.
+password, time_zone and server_time_zone (Java's, which must both be UTC) and optional
+ssl_mode and ssl_root_cert. Use the frozen dump's identity as ID.
 Create the journal outside both databases with --create once. Omit --create to resume or
 reuse that map on a new target. Pages hold 1 to 4096 rows (default 512). The interruption
 option stops a restart exercise after a target write, before its checkpoint.

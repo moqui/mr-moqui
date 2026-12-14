@@ -15,9 +15,11 @@
 //! Offline ordered snapshot imports. Register no service or web endpoint for these capabilities.
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
+mod audit;
 mod classifications;
 mod content;
 mod events;
+mod files;
 mod grants;
 mod invoices;
 mod journal;
@@ -30,11 +32,14 @@ mod party_points;
 mod payments;
 mod people;
 mod periods;
+mod prices;
 mod proof;
 mod registry;
+mod sequences;
 mod shared;
 pub mod source;
 mod writer;
+mod zone;
 
 use moqui_lib::{
     error::Error,
@@ -47,6 +52,7 @@ use journal::{db, decode, encode};
 pub use registry::{Inputs, Prepared, SetDef, SetOption, SETS};
 use source::{SnapshotSource, Table, MAX_PAGE_SIZE};
 pub use writer::{audit_secret, java_secret, EntityTarget};
+pub use zone::check_time_zone;
 
 #[derive(Clone, Debug)]
 pub struct Mapping {
@@ -93,6 +99,16 @@ pub trait Mapper {
         Ok(())
     }
 
+    /// How many of a mapping's rows to read at once, at most `limit`. Fewer where a row has no bound on its size.
+    fn page_limit(&self, _mapping: &Mapping, limit: usize) -> usize {
+        limit
+    }
+
+    /// What the operator is told of the whole source after a run, beside the counts of the outcomes.
+    fn remarks(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Reconcile many-to-one references only after their surviving rows have committed.
     fn finish(&mut self, _mapping: &Mapping, _journal: &mut Journal) -> Result<(), Error> {
         Ok(())
@@ -116,6 +132,14 @@ impl<M: Mapper + ?Sized> Mapper for Box<M> {
         limit: usize,
     ) -> Result<(), Error> {
         (**self).preflight(mappings, source, journal, limit)
+    }
+
+    fn remarks(&self) -> Vec<String> {
+        (**self).remarks()
+    }
+
+    fn page_limit(&self, mapping: &Mapping, limit: usize) -> usize {
+        (**self).page_limit(mapping, limit)
     }
 
     fn finish(&mut self, mapping: &Mapping, journal: &mut Journal) -> Result<(), Error> {
@@ -173,6 +197,7 @@ pub fn run(
     }
     mapper.preflight(&mappings, source, journal, limit)?;
     for m in &mappings {
+        let limit = mapper.page_limit(m, limit);
         let mut cursor = journal.position(m)?;
         // Walk earlier exceptions once in bounded pages, including failures behind a successful checkpoint.
         // Pending pages are replayed by the ordinary keyset scan, never skipped.

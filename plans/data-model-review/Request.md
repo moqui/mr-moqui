@@ -82,7 +82,7 @@ policies). One event is keyed by its time:
 | `ServiceRoute`, `ServiceAssignmentRule`, `ServiceKnowledgeSource` | sequenced ids, the scope as fields | The same form (a source by the longest `pagePathPrefix`, `SupEnt:575-576`). | As is. |
 | `ServiceLevelTarget` | `[serviceLevelTargetId]`, with `serviceLevelPolicyId` and `priorityBandEnumId` | One target per band of a policy row (`targetOf` takes the first, `req/Sla.js:163`). | `[serviceLevelPolicyId, priorityBandEnumId]` would be the honest key; left, since a sequenced id is safe. Its own `fromDate` and `thruDate` repeat its policy row's ("dated with it") and can go. |
 | `ServiceAssignmentCursor` | `[rootRuleId]` | An extension keyed by a rule's first row. | The key is an `assignmentRuleId` under another name: see K3. |
-| `PlanSchedule` | `[organizationPartyId]` | "The organization's one plan schedule" (`RqmtEnt:306`), while `PlanningRun` is per organization and facility set. A second schedule for another plant is a key change. | `planScheduleId`, `organizationPartyId` a field. |
+| `PlanSchedule` | `[planScheduleId]`, once `[organizationPartyId]` | `PlanningRun` is per organization and facility set, so a second schedule for another plant was a key change. | Done (#6): `organizationPartyId` a field. A facility is the schedule's that names it, else of the one that names its nearest parent, else of the one that names none (the rest), so it is in one whatever is moved. `PlanningRunFacility` has every facility a run netted and the run that took it over, so it is in one current plan. |
 
 ### Key names shared with an unrelated entity (K3)
 
@@ -264,6 +264,10 @@ needs a way to write with no user party (three run for an anonymous sender).
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 All have a sequenced id, `organizationPartyId` or a narrower owner as a field, and `fromDate` and `thruDate`. The
 row in effect is found one way: the rows in effect at a date, newest `fromDate` first (`currentRows`, `Cases:56-63`);
 a save ends the rows it replaces and creates the next (`startRow`, `Cases:68-78`); a draft has no `fromDate`. Read
@@ -274,9 +278,9 @@ time (`req/Sla.js:158`, `:1129`), `ServiceQueue` (`:170`), `ServiceAssignmentRul
 
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `ServicePolicy` | `[servicePolicyId]` | No `changeReason`, no `createdByUserId`. Holds three approval switches (below). A case keeps the row it was opened under (`CaseProfile.servicePolicyId`). |
+| `ServicePolicy` | `[servicePolicyId]` | In the form. Holds three approval switches (below), which a save keeps. A case keeps the row it was opened under (`CaseProfile.servicePolicyId`). |
 | `ServiceQueue` | `[serviceQueueId]`, per `requestCategoryId` | No `organizationPartyId` (the category's `ownerPartyId`, `Cases:105-110`); `offeredTypeEnumIds` a list. |
-| `ServiceRequestType` | `[serviceRequestTypeId]` | See "an organization's view" below. No `changeReason`. |
+| `ServiceRequestType` | `[serviceRequestTypeId]` | In the form. See "an organization's view" below. |
 | `ServiceRoute` | `[serviceRouteId]` | `lastErrorText`, `lastErrorDate` on the settings row (section 6). |
 | `ServiceAssignmentRule` | `[assignmentRuleId]`, chain `previousRuleId`, `rootRuleId` | The chain: a change of a published rule is a new row naming the one it replaces (`req/Assignment.js:660-670`); `rootRuleId` is the first row's id, by which the cursor is kept (`:410-419`). `eligiblePartyIds` a list. Conditions are rows copied onto each new row (`SupEnt:98-100`). |
 | `ServiceTeamParticipation` | `[participationId]`, per team and member | Key name. A dated row beside a dated `PartyRelationship` (`PrtServiceTeam`); a candidate for `PartyRelationshipSetting`-style extension, not proposed. |
@@ -285,7 +289,7 @@ time (`req/Sla.js:158`, `:1129`), `ServiceQueue` (`:170`), `ServiceAssignmentRul
 | `ServiceKnowledgeSource` | `[serviceKnowledgeSourceId]` | In the form. |
 | `SupportAppSetting` | `[supportAppSettingId]` | Three lists and nothing else. |
 | `CaseStatusMapping`, `CaseTransition` | sequenced ids, per workflow | Not an organization's: see the status flow below. |
-| `PlanSchedule` | `[organizationPartyId]`, undated | The key (K2); `changedByUserId` for `createdByUserId`; run state on the settings row (section 6); `active` for `disabled`. |
+| `PlanSchedule` | `[planScheduleId]`, undated | Not a dated policy: a schedule changed in place and audit-logged, several for an organization (#6), its facilities `PlanScheduleFacility` rows. `runAsUserId` is the user whose permissions its runs have. Run state on the settings row (section 6); `active` for `disabled`. |
 
 A `previous*Id` chain is on two of the thirteen. The others find the prior row by the owner and dates. Proposed: the
 one form keeps the chain optional, named `previous<Entity>Id`, and `root<Entity>Id` only where something is kept by
@@ -506,7 +510,7 @@ The rule for `Request.organizationPartyId`:
 | `SupportAppSetting.typeEnumIds`, `ServiceQueue.offeredTypeEnumIds`, `FeedbackDeliveryPolicy.requestTypeEnumIds` | `text-medium` | `req/SupportPortal.js:239`; `Cases:522`, `req/CaseRelations.js:532`, `:646`, `req/Channels.js:211`; `req/CaseFeedback.js:370` | Enumeration values read as a whole: stay, as `text-long` |
 | `FeedbackDeliveryPolicy.requestCategoryIds` | `text-medium` | `req/CaseFeedback.js:371` | `FeedbackDeliveryPolicyQueue [feedbackDeliveryPolicyId, requestCategoryId]` |
 | `ServiceAssignmentRule.eligiblePartyIds` | `text-medium` | `req/Assignment.js:259` | `ServiceAssignmentRuleParty [assignmentRuleId, partyId]`, copied with the rule's row as its conditions are. A party merge does not find the ids today. |
-| `PlanSchedule.facilityIds` | `text-medium` | `SupplyPlanning.js:129` | `PlanScheduleFacility [planScheduleId, facilityId]`, as `PlanningRunFacility` is |
+| `PlanSchedule.facilityIds` | was `text-medium` | `SupplyPlanning.js` | Done: `PlanScheduleFacility [planScheduleId, facilityId]`, as `PlanningRunFacility` is |
 | `PlanningRun.facilitySetKey` | `text-medium` | The identity of a run's facility set: the sorted ids joined, found by equality (`SupplyPlanning.js:718-723`, `:1258`) | A lookup key cut at 255 characters makes two sets equal. A hash of the sorted ids (`facilitySetHash`), the set itself in `PlanningRunFacility`. |
 | `PlanningRun.productScope` | `text-long` | written `SupplyPlanning.js:724`; readers not read | A snapshot of a run's input: stays |
 | `Request.changeSavedByUserIds` | `text-long` | `OrderChanges.js:601` | Goes with the approval (section 3) |

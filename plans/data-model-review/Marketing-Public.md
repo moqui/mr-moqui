@@ -277,11 +277,15 @@ visibility is a site's. That is a design point for the record registry, not a re
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `MarketingPolicy` | `[marketingPolicyId]`, dated per organization | In the form. `testAddresses` and `trackingDomains` are text lists of values, which is right. |
-| `ContactListPolicy` | `[contactListId, fromDate]` | The key; `changedByUserId` where the form has `createdByUserId`; no `changeReason`. |
-| `MarketSegmentFilter`, `MarketingPageSpace` | owner and `fromDate` | The key; `changedByUserId`. |
+| `MarketingPolicy` | `[marketingPolicyId]`, dated per organization | In the form; `changeReason` was `explanation`. `testAddresses` and `trackingDomains` are text lists of values, which is right. |
+| `ContactListPolicy` | `contactListPolicyId` | In the form, for a list. |
+| `MarketSegmentFilter`, `MarketingPageSpace` | sequenced | In the form, for a segment and an organization. |
 | `ForumPolicy` | `[siteId, policyRevision]`, `config` (`text-long`), `createdAt` | A revision per site, named by `ForumCategory.policyRevision` and `PublicSite.policyRevision`: a stable key. `config` is JSON in a bounded column without the suffix: `configJson`, `text-very-long`. Whether it holds record ids was not checked (`forum/ForumCore.js:1212`, `forum/ForumModeration.js:1141`). |
 | `ForumRetentionPolicy`, `ForumMailSettings` | `[siteId]` | One undated row per site, an extension of the site. Fine as that; the audit log has its history. |
 | `SmithySite`, and the limits on `SmithyGroup`, `SmithyAccount` | `[siteId]`, with inheritance by empty field | Typed columns with stated defaults: the good form. |

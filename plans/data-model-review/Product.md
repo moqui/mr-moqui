@@ -174,12 +174,17 @@ The domain has no `*Note` entity; nothing to convert. (BOSS shows notes on an as
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `ProductCatalogSetting`, `ProductVariantSetting`, `ProductPricingSetting` | `[organizationPartyId, fromDate]` | The key; no user field (`changeReason` only). `ProductCatalogSetting.idPolicy` is a code (`internal`, `manual`, `product/CatalogSettings.js:165`); `requiredFields` and `copyFields` are lists of field names, fine as text. |
-| `ProductIdentifierPolicy` | `productIdentifierPolicyId` | `enabled` for `disabled` (Q9); `changeReason` is `text-medium`; three codes ([6](#6-fields)). |
-| `ProductStoreSetting` | `[productStoreId, settingTypeEnumId, fromDate]` | A name and a value by an enumeration, validated by type in code (`settingTypes`, `product/StoreAdmin.js:995-998`); the checkout policy is a set of these rows (`product/StoreCheckout.js:205-222`). The store's `PartySetting`: keep as name and value, with the sequenced id. |
-| `FixedAssetClass`, `ProductStoreShippingRate`, `ProductStoreFeed` | sequenced | `previousRateId` chain on the rate; no user field. |
+| `ProductCatalogSetting`, `ProductVariantSetting`, `ProductPricingSetting` | sequenced | In the form. `ProductCatalogSetting.idPolicy` is a code (`internal`, `manual`, `product/CatalogSettings.js`); `requiredFields` and `copyFields` are lists of field names, fine as text. |
+| `ProductIdentifierPolicy` | `productIdentifierPolicyId` | In the form; `enabled` for `disabled` (Q9); three codes ([6](#6-fields)). |
+| `ProductStoreSetting` | `productStoreSettingId` | In the form, as a name and a value by an enumeration, validated by type in code (`settingTypes`, `product/StoreAdmin.js`); the checkout policy is a set of these rows. The store's `PartySetting`. A setting keeps the reason it started for; why it ended is the audit log's, which the store's History shows. |
+| `FixedAssetClass`, `ProductStoreFeed` | sequenced | No author; `FixedAssetClass` no reason either. |
+| `ProductStoreShippingRate` | `shippingRateId` | In the form, with a `previousRateId` chain. A rate keeps the reason it started for; why it ended is the audit log's, which the store's History shows. |
 
 ### Approvals and decisions (M5, Q4)
 

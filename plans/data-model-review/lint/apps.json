@@ -237,7 +237,6 @@
     "bounded-id-list mantle.order.return.ReturnPolicy.allowedResponseEnumIds",
     "bounded-id-list mantle.party.FormPurpose.accessEnumIds",
     "bounded-id-list mantle.party.UserInvitation.bundleGroupIds",
-    "bounded-id-list mantle.request.requirement.PlanSchedule.facilityIds",
     "bounded-id-list mantle.request.support.FeedbackDeliveryPolicy.requestCategoryIds",
     "bounded-id-list mantle.request.support.FeedbackDeliveryPolicy.requestTypeEnumIds",
     "bounded-id-list mantle.request.support.ServiceAssignmentRule.eligiblePartyIds",

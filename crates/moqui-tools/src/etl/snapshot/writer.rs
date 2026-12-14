@@ -16,12 +16,12 @@
 //! Only product mappings can invoke it. No switches on regular ETL services change.
 
 use moqui_core::context::ExecutionContext;
-use moqui_core::entity::{crypto, field_rw, EntityFacade, WriteSwitches};
+use moqui_core::entity::{crypto, field_rw, EntityFacade, EntityValue, WriteSwitches};
 use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::object::{Value, ValueMap};
 
-use super::{Mapping, Target, Write};
+use super::{sequences::SEQUENCE, shared::number, Mapping, Target, Write};
 
 /// A mapping field explicitly marked as encrypted must decrypt. Returning an error lets the mapping
 /// quarantine just this row. Never pass undeciphered data to the target encryption layer.
@@ -166,12 +166,22 @@ impl Target for EntityTarget<'_> {
                     _ => &[],
                 };
                 let link = !links.is_empty();
-                if link || input.replay {
+                // A sequence is only ever raised: the target can have given out ids of its own.
+                let raise = m.entity == SEQUENCE;
+                if link || raise || input.replay {
                     let mut lookup = facade.find(&m.entity)?.use_cache(false).for_update(true);
                     for (name, value) in keys.iter().zip(&input.key) {
                         lookup = lookup.eq(name, value.clone());
                     }
                     if let Some(mut existing) = lookup.one()? {
+                        if raise {
+                            let last = |row: &EntityValue| row.get("seqNum").and_then(number);
+                            if last(&existing) < last(&row) {
+                                existing.set("seqNum", row.get("seqNum").cloned().unwrap_or(Value::Null));
+                                existing.update(facade)?;
+                            }
+                            continue;
+                        }
                         let mut changed = false;
                         // Compared as the insert stored them: converted to the fields' types, a number by value.
                         for key in facade.fields_unlike_stored(&m.entity, row.fields(), &existing)? {

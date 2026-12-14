@@ -19,8 +19,8 @@ use moqui_lib::error::Error;
 use std::path::Path;
 
 use super::{
-    classifications, content, events, grants, invoices, marketing, notes, orders, owners, party_points, payments,
-    people, periods, proof, source::SnapshotSource, Mapper, Mapping, Set,
+    audit, classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
+    payments, people, periods, prices, proof, sequences, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -30,16 +30,19 @@ pub enum SetOption {
     OwnerAsOf,
     /// The index of the copied files.
     ContentIndex,
+    /// The directory of the other sets' journals, for a set that asks where a row went.
+    KeyMaps,
 }
 
 impl SetOption {
-    pub const ALL: [Self; 2] = [Self::OwnerAsOf, Self::ContentIndex];
+    pub const ALL: [Self; 3] = [Self::OwnerAsOf, Self::ContentIndex, Self::KeyMaps];
 
     #[must_use]
     pub const fn flag(self) -> &'static str {
         match self {
             Self::OwnerAsOf => "--owner-as-of",
             Self::ContentIndex => "--content-index",
+            Self::KeyMaps => "--key-maps",
         }
     }
 
@@ -49,13 +52,14 @@ impl SetOption {
         match self {
             Self::OwnerAsOf => "UNIX_MILLIS",
             Self::ContentIndex => "FILE",
+            Self::KeyMaps => "DIR",
         }
     }
 
     /// Whether a set that takes it needs it.
     #[must_use]
     pub const fn required(self) -> bool {
-        matches!(self, Self::OwnerAsOf)
+        matches!(self, Self::OwnerAsOf | Self::KeyMaps)
     }
 }
 
@@ -73,6 +77,8 @@ pub struct Inputs<'a, 's> {
     pub owner_as_of: Option<i64>,
     /// [`SetOption::ContentIndex`]: the directory of the copied files and the index's bytes.
     pub content_index: Option<(&'s Path, &'s [u8])>,
+    /// [`SetOption::KeyMaps`].
+    pub key_maps: Option<&'s Path>,
 }
 
 /// A set's mappings and mapper, with what its inputs add to its revision: a journal belongs to those too.
@@ -146,7 +152,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 25] = [
+pub static SETS: [SetDef; 29] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -160,6 +166,12 @@ pub static SETS: [SetDef; 25] = [
             },
         )
     },
+    set(
+        "java-sequences",
+        "java-sequences-1",
+        "the last id of each sequence, before anything else writes",
+        |i| Ok(sequences::prepare(i.target).into()),
+    ),
     set(
         "java-grants",
         "java-grants-1",
@@ -227,6 +239,12 @@ pub static SETS: [SetDef; 25] = [
         |i| Ok(periods::store_policies(i.target).into()),
     ),
     set(
+        "java-prices",
+        "java-prices-1",
+        "product prices and the registered price rules",
+        |i| Ok(prices::prepare(i.target).into()),
+    ),
+    set(
         "java-work-links",
         "java-work-links-2",
         "work effort associations and recurrence exceptions",
@@ -240,7 +258,7 @@ pub static SETS: [SetDef; 25] = [
     ),
     set(
         "java-asset-links",
-        "java-asset-links-2",
+        "java-asset-links-3",
         "asset assignments, pools and meter readings",
         |i| Ok(periods::asset_links(i.target).into()),
     ),
@@ -270,7 +288,7 @@ pub static SETS: [SetDef; 25] = [
     ),
     set(
         "java-orders",
-        "java-orders-3",
+        "java-orders-4",
         "orders by seller, with their parts, items, billing and shipment lines",
         |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
     ),
@@ -278,7 +296,7 @@ pub static SETS: [SetDef; 25] = [
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-1-seller-3",
+            "java-owners-1-seller-4",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -292,20 +310,29 @@ pub static SETS: [SetDef; 25] = [
     },
     set(
         "java-payments",
-        "java-payments-1-seller-3",
+        "java-payments-1-seller-4",
         "payments, applications, account movements and settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
     ),
+    set(
+        "java-files",
+        "java-files-2",
+        "the files kept in the database (dbresource), with their versions",
+        |i| Ok(files::prepare(i.target).into()),
+    ),
     SetDef {
-        options: &[SetOption::ContentIndex],
+        options: &[SetOption::OwnerAsOf, SetOption::ContentIndex],
         ..set(
             "java-content",
-            "java-content-1",
+            "java-content-3",
             "the files attached to records, and their evidence",
             |i| {
-                let (mappings, input, mapper) = content::prepare(i.snapshot, i.target, i.content_index)?;
+                let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
+                let (mappings, index, mapper) =
+                    content::prepare(i.snapshot, i.target, i.target, as_of, i.content_index)?;
+                let input = index.into_iter().chain([as_of.to_string()]);
                 Ok(Prepared {
-                    input,
+                    input: Some(input.collect::<Vec<_>>().join("-")),
                     ..(mappings, mapper).into()
                 })
             },
@@ -317,4 +344,18 @@ pub static SETS: [SetDef; 25] = [
         "communication events and dated notes, with their audience",
         |_| Ok(notes::prepare().into()),
     ),
+    SetDef {
+        options: &[SetOption::KeyMaps],
+        ..set(
+            "java-audit",
+            "java-audit-2",
+            "the audit log of every other record, after all the sets above",
+            |i| {
+                let key_maps = i
+                    .key_maps
+                    .ok_or_else(|| Error::new("Missing the key maps of the other sets"))?;
+                Ok(audit::prepare(i.target, i.crypt, key_maps)?.into())
+            },
+        )
+    },
 ];

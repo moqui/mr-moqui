@@ -152,7 +152,7 @@ impl EntityFacade {
             Some(node) if node.is_file => DbResourceInfo {
                 exists: true,
                 is_file: true,
-                bytes: self.read_bytes(&node.id)?,
+                bytes: self.db_resource_file_bytes(&node.id)?,
                 children: Vec::new(),
             },
             Some(_) => DbResourceInfo {
@@ -201,7 +201,7 @@ impl EntityFacade {
         self.ensure_db_tables()?;
         let parts = db_parts(location)?;
         match self.node_at(&parts)? {
-            Some(node) if node.is_file => Ok(Some(self.read_bytes(&node.id)?)),
+            Some(node) if node.is_file => Ok(Some(self.db_resource_file_bytes(&node.id)?)),
             _ => Ok(None),
         }
     }
@@ -827,7 +827,14 @@ impl EntityFacade {
         Ok(children)
     }
 
-    fn read_bytes(&self, resource_id: &str) -> Result<Vec<u8>, Error> {
+    /// The size in bytes over which a file's content is a content blob and not in its row.
+    #[must_use]
+    pub fn db_resource_blob_threshold(&self) -> u64 {
+        blob_threshold()
+    }
+
+    /// The bytes of the file with this `resourceId`, empty when there are none.
+    pub fn db_resource_file_bytes(&self, resource_id: &str) -> Result<Vec<u8>, Error> {
         let row = self.find(DB_FILE)?.eq("resourceId", Value::string(resource_id)).one()?;
         let Some(row) = row else {
             return Ok(Vec::new());

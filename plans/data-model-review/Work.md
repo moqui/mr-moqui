@@ -81,7 +81,7 @@ Not checked: demo and test data for a repeated natural key (10 data files and 94
 | `WorkEffortProcessPolicy` (new) | `[workEffortId, fromDate]` | `[workEffortId]`: an extension, `fromDate` a field | No writer ends a row and starts another: one create per template (`work/MaintenanceProcedures.js:921`) and per execution (`work/WorkProcesses.js:306`), every other write an update in place by the key (`work/MaintenanceProcedures.js:214`, `:886`, `:1379`, `:1389`, `:1436`). The reader takes the latest (`:87`). Its effectivity is `effectiveFromDate` and `effectiveThruDate`, fields already. |
 | `WorkEffortNote` (legacy) | `[workEffortId, noteDate]` | Converted (M2) | Marble updates by key (`MyAccount/User/Task/TaskDetail.xml:56`, `Calendar/EventDetail.xml:39`, `SimpleScreens/Manufacturing/Run/EditRun.xml:56`). |
 
-`ProductionAllocationPolicy`, `ResourceBookingPolicy`, `EventRegistrationPolicy`, `WorkCenterRate`,
+`ProductionAllocationPolicy`, `ResourceBookingPolicy`, `EventRegistrationOffer`, `WorkCenterRate`,
 `WorkCenterCapacity` and `WorkCenterAlternate` have a sequenced id and dates as fields already.
 Replace the `expectedFromDate` edit guard on `ProductionAllocationPolicy` (`ledger/ProductionCostServices.xml`)
 with the loaded id and `lastUpdatedStamp`. Recheck the schedule under the scope lock. Keep the booking
@@ -95,7 +95,7 @@ decision's `expectedFromDate` and `expectedThruDate` as the span reviewed (`work
 | `WorkEffortSetting` | `[workEffortId, settingTypeEnumId]` | Yes: one value of a setting for a project (`EffortEntities.xml:1011-1017`). | Keep. |
 | `WorkEffortSkillStandard`, `WorkEffortAssetNeeded` (legacy) | `[workEffortId, skillTypeEnumId]`, `[workEffortId, assetProductId]` | Yes: one requirement of a skill or an equipment model per step; a release captures them by that key (`work/Routings.js:406-418`). | Keep. |
 | `WorkEffortReminder` | `[workEffortId, partyId, reminderSeqId]` | A line under a party of an event. | Keep. |
-| `EventRegistrationTerms` | `[registrationPolicyId, termsRevision]` | Yes: the words of one revision, written once. | Keep. |
+| `EventRegistrationTerms` | `[eventRegistrationOfferId, termsRevision]` | Yes: the words of one revision, written once. | Keep. |
 | `WorkEffortGitCommit` | `[workEffortId, repositoryId, commitId]` | Yes. | Keep. |
 | `MethodReleaseItem` | `[methodReleaseDecisionId, itemSeqId]`, `itemSeqId` an integer | A line of a decision. | Keep; the integer is `itemSeq` by the naming rule. |
 
@@ -205,22 +205,28 @@ them as the owners of their events (`entity/humanres/AbilityEntities.xml:268`,
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `ProductionPolicy` | three parts with the date | The key; `_NA_` scope; no user field (the audit log has it); every field audit-logged and `changeReason` `text-long`. |
-| `ProductionReason` | three parts with the date | The key. A code list, not a policy: one row per code and version. |
+| `ProductionPolicy` | `productionPolicyId` | In the form, with `facilityId` as the scope; every field audit-logged. |
+| `ProductionReason` | `productionReasonId` | In the form. A code list, not a policy: one row per code and version. |
 | `ProductionAllocationPolicy` | `productionAllocationPolicyId` | In form: organization, dates, `changeReason`, `createdByUserId`. |
-| `MaintenancePolicy` | `[organizationPartyId, fromDate]` | The key; `changedByUserId`; `comments` for the reason; no concurrency token. |
-| `MaintenanceTeamDefaults` | `[teamPartyId, fromDate]` | The key; `changedByUserId`; `comments`. |
-| `MaintenanceScheduleTerm` | `[maintenanceScheduleId, fromDate]` | The key; `changedByUserId`. A draft's terms are changed in place, dated only from activation (`Estimate...Entities.xml:246`). |
+| `MaintenancePolicy` | `maintenancePolicyId` | In the form. A planned policy is changed in place; its fields are audit-logged. |
+| `MaintenanceTeamDefaults` | `maintenanceTeamDefaultsId` | In the form, for a team; its organization is a field. |
+| `MaintenanceScheduleTerm` | `maintenanceScheduleTermId` | In the form, for a plan. A draft's terms are changed in place, dated only from activation; its fields are audit-logged. |
 | `ResourceBookingPolicy` | `resourceBookingPolicyId` | In form; the owner is one of `assetId` and `facilityId`; `revision`. |
-| `EventRegistrationPolicy` | `registrationPolicyId` | Not a policy: one occurrence's offer, with a status, `policyRevision`, `termsRevision` and published and closed stamps. The name misleads; `EventRegistrationOffer` says what it is (the description and its status type already call it an offer: `Measurement...Entities.xml:135`, `:199`). |
-| `WorkEffortSetting` | `[workEffortId, settingTypeEnumId]` | Name and value, typed by an enumeration whose `optionValue` names the organization's `PartySetting` it falls back to (`EffortEntities.xml:1012-1014`). Stays; its values hold record ids ([6](#6-fields)). |
-| `WorkEffortProcessPolicy`, `WorkEffortStepPolicy` | `[workEffortId, fromDate]` | Facts of a process and its steps, not an organization's settings: above. |
+| `EventRegistrationOffer` | `eventRegistrationOfferId` | Not a policy, so it is named an offer (#5): one occurrence's, with a status, `offerRevision`, `termsRevision` and published and closed stamps. |
+| `WorkEffortSetting` | `[workEffortId, settingTypeEnumId]` | Name and value, a scalar, typed by an enumeration whose `optionValue` names the `ProjectPolicy` setting it falls back to. |
+| `ProjectPolicy` | `projectPolicyId` | In the form: an organization's Projects settings. |
+| `ProjectProfile` | `[workEffortId]` | Not dated: an extension of the project (K5) with the settings that are lists or name a record (#29): the modules, the work item and request types offered, the intake mail account, the triage assignee, the default request type, the documentation space and the Estimate milestone. An empty field falls back on the `ProjectPolicy` column of the same name. |
+| `WorkEffortProcessPolicy`, `WorkEffortStepPolicy` | `[workEffortId]`, `workEffortStepPolicyId` | Facts of a process and its steps, not an organization's settings: above. |
 
-How the row in effect is found: each file filters in script with its own copy of the test (`current(row, at)` in
-`work/ProductionPolicy.js:18`, `currentAt` in `work/MaintenanceDispatch.js:107`, `openAt` in
-`work/MaintenanceMaterials.js:59`, `active` in `work/Routings.js:17`), as the order read found for its policies.
+How the row in effect is found: by the one date test, `EntityLib.active`. `work/ProductionPolicy.js` then reads from
+the organization down to the facility, since a narrower row sets only some values, and does not use
+`EntityLib.rowInEffect`.
 
 ### Approvals and decisions (M5, Q4)
 
@@ -288,7 +294,7 @@ Exercise a new requirement while a release waits and a requester who also has su
 | `WorkEffortProcessPolicy` | `operationKey` `text-medium` | No (`WE_PROC_POL_OPKEY`) | `work/WorkProcesses.js:247-248`, `:268-271`, `:306` | **Yes** |
 | `WorkEffortCheck`, `WorkEffortExecutionAmendment` | `operationKey`, `operationHash` `text-medium` | No | `work/ProcessChecks.js:212-217`, `:246`, `:595` | **Yes**, unless the step's lock covers it (one `forUpdate` in the file; not traced) |
 | `MaintenanceOccurrence` | `obligationKey` `text-short`; also `operationKey` | Yes on `[maintenanceScheduleId, obligationKey]` | The index: a planner's and the job's generation make one row (`Estimate...Entities.xml:295-298`) | No |
-| `EventReservation` | `requestKey` `text-short`, `requestHash` | Yes on `[registrationPolicyId, requestKey]` | `work/EventRegistrationPlaces.js:305-311` and the index | No |
+| `EventReservation` | `requestKey` `text-short`, `requestHash` | Yes on `[eventRegistrationOfferId, requestKey]` | `work/EventRegistrationPlaces.js:305-311` and the index | No |
 | `EventRegistrationAction` | `operationKey` `text-short` | Yes on `[registrationId, operationKey]` | The index | No |
 | `EventAttendance` | `operationKey` `text-short` | Its key is `registrationId` | Written once at the first check-in (`work/EventCheckIn.js:344-368`) | No |
 
@@ -390,7 +396,7 @@ uses one shared invoice with separate records for vendor and client (R1). Reconc
 |---|---|---|
 | `WorkEffort.methodPredecessorIds` (`text-long`) | Split on commas and walked for cycles (`work/Routings.js:237-239`, `:342-349`) | Rows: `WorkEffortAssoc` `WeatDependsOn` between two operations already says this, with `lagDays`; else a join keyed `[workEffortId, predecessorWorkEffortId]`. |
 | `WorkEffortAssoc.predecessorWorkEffortIds` (`text-long`) | The released copy (`work/Routings.js:433`), read with the standards (`:93`) | A join under `RoutingOperationStandard`. |
-| `WorkEffortSetting.settingValue` | One value per setting type; five types hold a record id (`WstTriageParty`, `WstApproverParty`, `WstEstimateMilestone`, `WstIntakeAccount`, `WstDocsWikiSpace`) and two a comma list of enumeration ids (`EffortEntities.xml:1024-1065`) | The party ids are invisible to a party merge. A typed column where the product's code reads it (the rule of M4): the approver and the triage assignee are roles on the project (`WorkEffortParty`) already in spirit. A decision. |
+| `WorkEffortSetting.settingValue` | One scalar per setting type, and `WstApproverParty` | The record ids and the comma lists are fields of `ProjectProfile`. The approver of a milestone's gate goes to the approval model (M5). |
 | `WorkEffort.productionStartOverrideChecks` (`text-short`) | A list of two codes | Stays; codes the code owns. |
 | `WorkEffortRecurrence.exdates`, `rdates` | iCalendar values kept as they came | Stay. |
 
@@ -492,7 +498,7 @@ Most of the `WorkEffortParty` files only find by fields and do not change; the w
 - The unused list missed `ProductionEstimate` and its joins, `WorkEffortEmplPosition`, `TimesheetParty` and
   `WorkEffortContactMech`: each is named once outside its definition (a data document, the contact delete check, one
   read), so the count by name was not zero.
-- `EventRegistrationPolicy` is counted among the 33 policies; it is an offer with a lifecycle.
+- `EventRegistrationPolicy` was counted among the 33 policies; it is an offer with a lifecycle, now `EventRegistrationOffer`.
 - M5's list for this domain was four entities and three sets of columns; the read found fourteen forms.
 
 Not reached, beside the items marked "not checked" above: `Measurement` and `MeasurementType` (legacy, in use, no

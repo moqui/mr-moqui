@@ -80,13 +80,25 @@ if payments or orders:
                              "acctg_trans_entry", "payment_method_trans"]
 content = sys.argv[2:] == ["--content"]
 if content:
-    sets = {"java-content": ["record_content", "protected_content_use", "party_content"]}
+    stored = ["db_resource", "db_resource_file", "db_resource_file_history"]
+    sets = {"java-files": stored, "java-content": ["record_content", "protected_content_use", "party_content"]}
+prices = sys.argv[2:] == ["--prices"]
+if prices:
+    sets = {"java-prices": ["product_price_modify", "product_price_modify_parameter", "product_price"]}
+audit = sys.argv[2:] == ["--audit"]
+if audit:
+    # Run last in each target, over the key maps of the sets before it.
+    sets = {"java-sequences": ["sequence_value_item"], "java-party-contacts": ["party_contact_mech"], "java-asset-links": sets["java-asset-links"],
+            "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
+                            "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
+                            "shipment_item_source", "order_content"],
+            "java-audit": ["entity_audit_log"]}
 notes = sys.argv[2:] == ["--notes"]
 if notes:
     sets = {"java-notes": ["communication_event", "communication_event_party", "request_comm_event",
                            "work_effort_comm_event", "order_communication_event", "communication_event_record",
                            "communication_event_purpose"]}
-assert notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+assert audit or prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -122,9 +134,14 @@ def artifact(name):
     if notes:
         package = {"request_comm_event": "mantle.request", "order_communication_event": "mantle.order",
                    "work_effort_comm_event": "mantle.work.effort"}.get(name, "mantle.party.communication")
+    if prices:
+        package = "mantle.product"
     if content:
-        package = {"record_content": "mantle.record", "protected_content_use": "moqui.resource",
-                   "party_content": "mantle.party"}[name]
+        package = {"record_content": "mantle.record", "party_content": "mantle.party"}.get(name, "moqui.resource")
+    if audit and not name.startswith("asset_"):
+        package = {"party_contact_mech": "mantle.party.contact", "entity_audit_log": "moqui.entity",
+                   "sequence_value_item": "moqui.entity",
+                   "shipment_item_source": "mantle.shipment"}.get(name, "mantle.order")
     if invoices:
         package = "mantle.account.invoice"
     if orders:
@@ -158,12 +175,12 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes else ""
 if notes:
     reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
-if content:
-    read = ["mantle.party.Party", "mantle.party.PartyRole", "mantle.facility.Facility", "mantle.account.invoice.Invoice",
-            "mantle.request.Request"]
-    reversal_auth = '<moqui.security.ArtifactGroup artifactGroupId="Parents" description="Check attachment parents"/>'
-    reversal_auth += "".join(f'<moqui.security.ArtifactGroupMember artifactGroupId="Parents" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N" artifactName="{entity}"/>' for entity in read)
-    reversal_auth += '<moqui.security.ArtifactAuthz artifactAuthzId="ParentsView" userGroupId="ImportMapping" artifactGroupId="Parents" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>'
+if audit:
+    reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofRaise" description="Raise the sequences"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ProofRaise" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
+        inheritAuthz="N" artifactName="moqui.entity.SequenceValueItem"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SequenceRaise" userGroupId="ImportMapping" artifactGroupId="ProofRaise"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>"""
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -263,7 +280,23 @@ notes_parents = owner_parents.replace("</entity-facade-xml>", """
 <mantle.order.OrderHeader orderId="PROOF_EXTERNAL" currencyUomId="USD" statusId="OrderOpen"/>
 <mantle.marketing.campaign.MarketingCampaign marketingCampaignId="PROOF_CAMPAIGN" organizationPartyId="PROOF_ORG"/>
 </entity-facade-xml>""")
+price_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_SUPPLIER" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_CUSTOMER" partyTypeEnumId="PtyPerson"/>
+<mantle.product.Product productId="PROOF_PRODUCT" productName="Priced item"/>
+<mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
+<moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="ProductPriceModify"/>
+</entity-facade-xml>"""
+audit_parents = order_parents.replace("</entity-facade-xml>", """
+<mantle.party.contact.ContactMech contactMechId="PROOF_EMAIL" contactMechTypeEnumId="CmtEmailAddress" infoString="proof@example.org"/>
+<mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_STOCK"/>
+<moqui.entity.SequenceValueItem seqName="PROOF_AHEAD" seqNum="500000"/>
+<moqui.entity.SequenceValueItem seqName="PROOF_BEHIND" seqNum="100050"/>
+</entity-facade-xml>""")
 fixture, parent_xml = (
+    ("audit", audit_parents) if audit else
+    ("prices", price_parents) if prices else
     ("notes", notes_parents) if notes else
     ("content", content_parents) if content else
     ("orders", order_parents) if orders else
@@ -340,14 +373,19 @@ subprocess.run(
     [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
-src = tables if people or business or store else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+src = tables if people or business or store or prices else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 if marketing:
     src = [t if t != "contact_list_policy" else "contact_list_email" for t in tables]
+if prices:
+    src = tables + ["party_role", "product_store", "agreement", "agreement_item", "enumeration", "uom", "tax_authority"]
 if owners:
     src = tables + ["party_role", "facility", "time_period", "product_store", "work_effort_party",
                     "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
 if invoices:
     src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
+if audit:
+    src = tables + ["party_role", "uom", "product_store", "shipment", "shipment_route_segment", "facility", "asset",
+                    "asset_issuance", "asset_receipt", "invoice", "payment"]
 if payments:
     src.append("order_header")
 if orders:
@@ -356,13 +394,16 @@ if orders:
 if payments or orders:
     src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
 if content:
-    src = ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
+    src = stored + [
+           "party", "party_role", "facility", "product_store", "work_effort", "work_effort_party", "request_party", "asset",
+           "invoice", "payment", "payment_method", "agreement", "request", "communication_event", "asset_maintenance",
+           "invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content",
            "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"]
 if notes:
     src = [name for name in tables if name != "communication_event_record"] + [
         "party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note",
         "party_role", "request", "work_effort", "user_account", "work_effort_party", "party_relationship",
-        "uom","product_store","payment","shipment","shipment_route_segment","facility","asset","asset_issuance","asset_receipt",
+        "uom","product_store","payment","invoice","shipment","shipment_route_segment","facility","asset","asset_issuance","asset_receipt",
         "order_header","order_part","order_item"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
@@ -373,6 +414,8 @@ here = Path(__file__).parent
 keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
+if audit:
+    sql.append((here / "orders-v1.sql").read_text().strip())
 sql.append((here / f"{fixture}-v1.sql").read_text().strip())
 if payments:
     sql.append((here / "payments-v1.sql").read_text().strip())
@@ -385,6 +428,8 @@ if content:
     entries = [dict(table=t + "_content", id="SHARED", location="dbresource://proof/" + name,
                     observedAt="2026-01-02T00:00:00Z", sha256=digest, originalHash=original)
                for t, name, original in [("invoice", "sent.pdf", digest), ("facility", "map", None), ("party", "scan", "0" * 64)]]
+    entries.append(dict(table="party_content", id="PROOF_FACE", location="https://old.example/face.png",
+                        observedAt="2026-01-02T00:00:00Z", sha256=digest))
     index_file.write_text(json.dumps(dict(snapshot=snapshot, entries=entries)))
     index_file.chmod(0o600)
 if notes:
@@ -402,7 +447,8 @@ with socket.socket() as sock:
     port = sock.getsockname()[1]
 config = work / "source.json"
 config.write_text(json.dumps(dict(snapshot=snapshot, db_type="postgres", host="127.0.0.1", port=port,
-                                  database="postgres", user="snapshot_reader", password=dbpass)))
+                                  database="postgres", user="snapshot_reader", password=dbpass,
+                                  time_zone="UTC", server_time_zone="UTC")))
 
 
 def load(name):
@@ -411,9 +457,11 @@ def load(name):
         journal = work / (kind + ".db")
         args = ["import-snapshot", "--set", kind, "--source", config, "--snapshot", snapshot,
                 "--journal", journal, "--operator", "operator", "--page-size", "1"]
-        if content:
+        if kind == "java-content":
             args.extend(["--content-index", index_file])
-        if owners:
+        if kind == "java-audit":
+            args.extend(["--key-maps", work])
+        if owners or kind == "java-content":
             args.extend(["--owner-as-of", "1706745600000"])  # 2024-02-01 UTC, milliseconds
         if name == "resumed":
             run(runtime, "interrupt-" + kind, *args, "--create", "--interrupt-after-page", "1",
@@ -425,7 +473,7 @@ def load(name):
         return check_people(runtime)
     values = execute(runtime, [
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
-        for table in tables
+        for table in tables if not (content and table in stored)
     ])
     if notes:
         events, parties, cases, tasks, orders_found, links, purposes = values
@@ -458,26 +506,45 @@ def load(name):
             FROM content_blob b JOIN content_blob_chunk c USING(storage_key) WHERE b.blob_id='{digest}'""")],
             database="moqui_content")
         assert data == [binary_copy.hex()]
+        # Each file by its path, as the server finds it, with the versions of the logo. A copied slot file is new on each
+        # target, so its ID and its time are the target's own.
+        files, logo = execute(runtime, [report("""WITH RECURSIVE tree(id,path) AS (
+                SELECT resource_id, filename::text FROM db_resource WHERE parent_resource_id IS NULL
+                UNION ALL SELECT n.resource_id, t.path || '/' || n.filename FROM db_resource n JOIN tree t ON n.parent_resource_id=t.id)
+            SELECT json_object_agg(path, encode(f.file_data,'hex')) FROM tree JOIN db_resource_file f ON resource_id=id
+            WHERE path LIKE 'proof/%' OR path LIKE '%PROOF_FACE%'"""), report("""SELECT json_agg(json_build_array(
+                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp) ORDER BY h.version_name)
+            FROM db_resource_file_history h JOIN db_resource n USING(resource_id) WHERE n.filename='logo'""")],
+            database="moqui_content")
+        face = "mantle/content/party/PROOF_ORG/content_PROOF_FACE/face.png"
+        assert files == {"proof/document": b"a story".hex(), "proof/logo": b"new logo".hex(), face: binary_copy.hex()}
+        assert logo == [["01", b"old logo".hex(), "2024-01-03T00:00:00"], ["02", None, "2024-01-03T00:00:00"]]
         attachments, uses, slots = values
-        assert len(attachments) == len(uses) == 5 and len(slots) == 1
-        assert slots[0]["party_content_id"] == "PROOF_LOGO"
+        assert len(attachments) == len(uses) == 5
+        # The source names no user, and the import is not the one who attached these.
+        assert all(row["user_id"] is None for row in attachments + slots)
+        assert [(s["party_content_id"], s["content_location"]) for s in slots] == [
+            ("PROOF_FACE", "dbresource://" + face), ("PROOF_LOGO", "dbresource://proof/logo")]
         assert len({a["record_content_id"] for a in attachments}) == 5
         for a in attachments:
             use, = [u for u in uses if u["content_use_id"] == a["content_use_id"]]
             assert (use["record_entity_name"], use["record_id"], use["blob_id"]) == (
                 a["record_entity_name"], a["record_id"], a["content_hash"])
-            expected = {"PROOF_ORG": "mismatch", "PROOF_WH": "unverified", "PROOF_BILL": "verified",
-                        "PROOF_CASE": "missing"}[a["record_id"]]
-            assert a["imported_evidence_status"] == expected
             shared = a["content_type_enum_id"] == "RqCntDocumentation"
+            # the documentation is a file of the source's own database
+            expected = "unverified" if shared else {"PROOF_ORG": "mismatch", "PROOF_WH": "unverified",
+                                                    "PROOF_BILL": "verified", "PROOF_CASE": "missing"}[a["record_id"]]
+            assert a["imported_evidence_status"] == expected
+            assert a["organization_party_id"] == (None if a["record_id"] == "PROOF_ORG" else "PROOF_ORG")
             assert a["audience_enum_id"] == ("RecExternal" if shared else "RecInternal")
             assert use["audience"] == ("external" if shared else "internal")
             assert use["verified"] == ("Y" if expected == "verified" else "N")
-            assert a["content_hash"] == (None if expected == "missing" else digest)
+            assert a["content_hash"] == (None if expected == "missing" else
+                                         hashlib.sha256(b"a story").hexdigest() if shared else digest)
             assert bool(a["observed_date"]) == (expected != "missing")
             if expected == "verified":
-                assert a["organization_party_id"] == "PROOF_ORG" and use["purpose"] == "invoice-pdf"
-        return values
+                assert use["purpose"] == "invoice-pdf"
+        return values + [files, logo]
     if orders:
         saved = dict(zip(tables, values, strict=True))
         for rows in values:
@@ -518,6 +585,20 @@ def load(name):
                     assert row["return_customer_party_id"] == ("PROOF_OTHER" if shared else None)
         assert sum(map(len, scoped)) == 17
         return scoped
+    if audit:
+        return check_audit(dict(zip(tables, values, strict=True)))
+    if prices:
+        # The target's seed has a rule too, with the stamp of its own load.
+        rules, parameters, rows = values = [
+            [r for r in rows if r[key].startswith("PROOF_")]
+            for key, rows in zip(["price_modify_id", "price_modify_id", "product_price_id"], values, strict=True)]
+        assert [r["service_register_id"] for r in rules] == ["PROOF_REGISTER"]
+        assert [r["parameter_value"] for r in parameters] == ["10"]
+        own = {r["product_price_id"]: r for r in rows}
+        assert {key: row["price"] for key, row in own.items()} == {
+            "PROOF_FIRST": 10.5, "PROOF_NEXT": 11, "PROOF_TIER": 9.25, "PROOF_OWN": 8, "PROOF_BOUGHT": 4}
+        assert own["PROOF_FIRST"]["thru_date"] == own["PROOF_NEXT"]["from_date"]
+        return values
     if store:
         settings, emails = [sorted(items, key=lambda r: r["from_date"]) for items in values]
         assert [row["setting_value"] for row in settings] == ["first", "second"]
@@ -617,6 +698,30 @@ def check_orders(data):
     assert all(not data[t] for t in tables if t not in {
         "order_header", "order_part", "order_item", "order_content", "shipment_item_source",
         "payment", "payment_leg", "payment_organization"})
+
+
+def check_audit(data):
+    contact, = [row["party_contact_mech_id"] for row in data["party_contact_mech"] if row["party_id"] == "PROOF_CUSTOMER"]
+    meter, = [row["asset_meter_id"] for row in data["asset_meter"] if row["user_id"] is None]
+    sibling, = [row["order_id"] for row in data["order_header"] if row["lead_order_id"] == "PROOF_SPLIT"]
+    # The target logs its own changes under its own IDs.
+    rows = [row for row in data["entity_audit_log"] if row["audit_history_seq_id"].startswith("JA")]
+    assert len(rows) == 8
+    last = {row["seq_name"]: row["seq_num"] for row in data["sequence_value_item"] if row["seq_name"].startswith("PROOF_")}
+    assert last == {"PROOF_AHEAD": 500000, "PROOF_BEHIND": 200000, "PROOF_NEW": 150000}
+    assert all(row["changed_by_user_id"] == "OLD_USER" and row["changed_date"].startswith("2024-01-03") for row in rows)
+    keys = {(row["changed_entity_name"].split(".")[-1], row["pk_primary_value"], row["pk_secondary_value"]) for row in rows}
+    for key in [("PartyContactMech", contact, None), ("AssetMeter", meter, None), ("OrderHeader", "PROOF_SPLIT", None),
+                ("OrderPart", sibling, "01"), ("Product", "PROOF_STOCK", None)]:
+        assert key in keys, key
+    marked = sorted((row["pk_primary_value"][:2], key["primary"], key["secondary"]) for row in rows
+                    if row["pk_primary_value"].startswith(("JH", "JM")) and (key := json.loads(row["original_key_json"])))
+    # a product Java deleted: the target can give its ID to a new one
+    assert marked == [("JH", "100001", None), ("JH", "PROOF_CUSTOMER", "DELETED"), ("JM", "PROOF_SPLIT", "0003")]
+    codes = [row for row in rows if row["changed_field_name"] == "verifyCode"]
+    assert len(codes) == 2 and all(row["new_value_text"] == "_VALUE_NOT_IMPORTED_" for row in codes)
+    assert not any(code in json.dumps(rows) for code in ("123456", "111111", "222222"))
+    return [rows]
 
 
 def check_order_maps(db, kind, data):
@@ -725,11 +830,11 @@ def check_people(runtime):
 
 
 subprocess.run([pg / "pg_ctl", "-D", database, "-l", work / "pg.log", "-o",
-                f"-h 127.0.0.1 -p {port} -k {work} -c default_transaction_read_only=on", "-w", "start"], check=True)
+                f"-h 127.0.0.1 -p {port} -c unix_socket_directories='' -c default_transaction_read_only=on", "-w", "start"], check=True)
 try:
     resumed = load("resumed")
     clean = load("clean")
-    assert resumed == clean, [t for t, a, b in zip(tables, resumed, clean) if a != b]
+    assert resumed == clean, [a for a, b in zip(resumed, clean) if a != b]
     for kind, names in sets.items():
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
@@ -739,9 +844,15 @@ try:
                 assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(9,), (9,)]
                 continue
             if content:
-                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (11,)
-                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(11,), (11,)]
-                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == [(3,), (3,)]
+                written, excluded = (8, []) if kind == "java-files" else (12, [(5,), (5,)])
+                assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (written,)
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(written,), (written,)]
+                assert db.execute("SELECT count(*) FROM outcome WHERE state='excluded' GROUP BY target").fetchall() == excluded
+                continue
+            if audit:
+                if kind == "java-audit":
+                    assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (8,)
+                    assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(8,), (8,)]
                 continue
             if orders:
                 check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))

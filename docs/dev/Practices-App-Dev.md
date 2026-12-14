@@ -201,8 +201,16 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   its caller may write; it checks permissions. Status rules are `StatusFlowTransition` data that `update#` checks.
 - **A change reason is the audit row's.** Pass `<field>_changeReason` with an entity-auto `create#`, `update#` or
   `store#` (implicit or declared) and the audit row of that field (`enable-audit-log`) records it; no `changeReason`
-  field of the app's own. A message staged until someone commits it is `SmsgStaged` (the framework's, with Consuming
+  field of the app's own. A dated policy is the exception (the next point). A message staged until someone commits it is `SmsgStaged` (the framework's, with Consuming
   and Cancelled), so no consume job takes it.
+- **A dated policy has one form.** A sequenced id; `organizationPartyId` and any narrower scope as fields; `fromDate`,
+  `thruDate`, `changeReason` (`text-long`) and `createdByUserId` (`create-only="true"`, filled by the engine: do not set
+  it). A change ends the row in effect and starts the next. Its reason is kept on the row that starts; to end a row,
+  write `thruDate` with `thruDate_changeReason` and leave `changeReason` alone. Audit every field of a row that may be
+  changed in place (a draft, a correction), since the audit log alone says who changed it. Choose the row with
+  `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
+  (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
+  record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows

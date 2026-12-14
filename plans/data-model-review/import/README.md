@@ -8,15 +8,18 @@ participates in the import. Do not point this rehearsal at a live database.
 
 ## Assignment restart test
 
-After freezing the Java schema, run the following command from the framework root with the local
-PostgreSQL tools installed and the current Mantle checkout present.
+Run these from the framework root with the local PostgreSQL tools installed and the current Mantle checkout
+present. `JavaSchema.py` makes the empty Java schema from the entity definitions of a Java checkout.
 
 ```sh
+python3 plans/data-model-review/import/JavaSchema.py ../moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --prices
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --audit
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
@@ -37,6 +40,19 @@ tax registrations, ledger percentages and requirement roles. The [marketing fixt
 checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
 and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
 
+### The source's time zone
+
+Java's date and time columns keep no zone. Java writes them in its `database-time-zone`, and its server prints part of
+the audit log's keys in its own default zone. The import reads both as UTC, so the source settings must name both
+(`time_zone`, `server_time_zone`) and only UTC is taken. Java logs them at its start, as `Database time zone is ...` and
+`Default locale ..., time zone ...`. A zone Java does not know becomes GMT there, which is UTC here. Each set first
+compares audited dates of keys with their columns, and stops before it writes when they differ as a zone would make
+them. It prints how many it compared; with none, the settings are all there is to go by.
+
+A source in another zone waits for the cutover step. It takes a reader that converts the columns without a zone
+alone, the reverse conversion of the page and lookup keys, `printed()` in audit.rs in the server's zone, and a rule for
+the hour that repeats in autumn, where one column value is two instants.
+
 ### Rows already in the target
 
 The dated sets (contacts, facility, catalog, store, work, asset, People, business role, marketing and classification
@@ -46,6 +62,31 @@ ids the set makes are left out, so a resume passes over its own rows. Grants and
 row that is exactly the source's as the same one, and so do the party contacts: Java and MR both install the payroll
 tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
+
+### Prices
+
+Run `--set java-prices` after the parties and their roles, products, stores, agreements and the registered services, and
+before the orders, whose lines name prices. A price keeps its ID. The [fixture](prices-v1.sql) has a price that follows
+another, a quantity tier, one customer's price in a store and a supplier's price.
+
+The price rules (`PricePolicy.js`) run in the importer against the frozen source, since the writer runs without them. A
+price they refuse is reported and never changed, so each stays for a person to decide:
+
+- `review-public-price`: no vendor and no customer. Java took such a price for every seller. MR's rules want the
+  organization that sells at it. Correct the source copy: set the vendor where one organization sells the product, or
+  make a price for each that does, freeze it again and import with a new journal. Or leave it out, and enter the
+  price in the Catalog for the organization that needs it. An order line that names the price is held until then.
+- `review-price-parties`: a vendor that is not an internal organization with no internal customer, or a customer with no
+  vendor. `review-price-supplier`: the vendor of a purchase price has no Supplier role.
+- `review-price-organization`: the store, the agreement or its item is another organization's, or is missing.
+- `invalid-price-dates`: no start, or an end that is not after it, as a price ended when it began.
+- `invalid-price-terms`: a type, purpose, currency, unit, amount or tax that the rules refuse.
+- An organization's `allowedPurposeIds` policy is not checked, since Java has none. Review such prices after the import.
+- `overlapping-prices` and `overlaps-installed-period`: two prices of one product, type, currency and tier could hold at
+  once at the same precedence. Precedence is how many of store, vendor, customer, purpose, quantity unit, term unit,
+  agreement and agreement item a price names. One that a price leaves empty matches any.
+
+A rule or price the target installed is taken as the same one when every field is, else it is `installed-row-differs`.
 
 ### Transaction ownership
 
@@ -76,7 +117,8 @@ projections separately. Never sum amounts over a join to both sides. Only count
 Review unresolved directions, ledger conflicts, overrides and ambiguous status
 history. A credit needs posting evidence of its direction. A private state with
 no shared issue history falls back to finalized. Neither a missing approver nor
-a missing decision time is supplied. Retain the source ledger for the separate
+a missing decision time is supplied. The one status history Java kept, approvals and payments too, stays on the shared
+invoice (`entity_audit_log` of `Invoice.statusId` by the invoice's ID) and not on either book. Retain the source ledger for the separate
 transaction import. The invoice mapper never posts, creates an application or
 delivers a document. The [invoice fixture](invoices-v1.sql) checks a sent invoice
 with buyer approval, a separate supplier bill and a preserved open balance.
@@ -133,18 +175,29 @@ as `order_amount_conflict`.
 
 ### Record files and evidence
 
-The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the
-party logo in its typed slot and maps the other files by source table and full key.
+The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the party's logo and
+photo in their typed slots and maps the other files by source table and full key.
+
+Run `java-files` first. It copies the files Java kept in its own database (`db_resource`, `db_resource_file` and
+`db_resource_file_history`): the tree, each file's bytes and its versions, with their dates and users. Every file
+keeps its path, so a `dbresource://` location in an imported record opens. The rows get new IDs, since both
+databases number theirs alike, and a file over the size the target keeps in a row becomes a content blob. A
+directory the target has at the same path is the same directory. A file it has there is kept: `java-files`
+takes it as the same one when the bytes are equal and reports `installed-file-differs` when they are not. The
+operator needs create and view access to the three entities.
+
 `java-content` reads the eight Java attachment tables and `party_content`. Load the referenced
-records and users first. The import operator needs view access to those records and party
-roles, plus create and view access to `RecordContent`, `ProtectedContentUse` and `PartyContent`.
+records and users first. The import operator needs create and view access to `RecordContent`,
+`ProtectedContentUse` and `PartyContent`, and to the `DbResource` entities for a supplied slot file.
 Review rows with unknown party types or specialized metadata before proceeding.
 
-Run `import-snapshot --set java-content` with the usual snapshot arguments and optionally
-`--content-index /private/frozen/files.json`. Keep that file private (mode 0600), in the same
-directory as copies of the observed files, named by the SHA-256 of their raw bytes. Keep that
-directory frozen through every restart. The index digest is bound to the journal. For example,
-this entry records the bytes of a file whose original digest was unavailable.
+Run `import-snapshot --set java-content` with the usual snapshot arguments, `--owner-as-of` as for
+`java-owners`, and optionally `--content-index /private/frozen/files.json`. A file's organization comes from its
+record in the frozen source, by the rule the application uses, with a request's roles as of that instant. Keep
+the index private (mode 0600), in the same
+directory as copies of the observed files, named by the SHA-256 of their raw bytes. A copy must be a regular
+file: a link is refused. Keep that directory frozen through every restart. The index digest is bound to the
+journal. For example, this entry records the bytes of a file whose original digest was unavailable.
 
 ```json
 {
@@ -161,18 +214,40 @@ this entry records the bytes of a file whose original digest was unavailable.
 
 Use the source table and first primary key value. For `asset_maintenance_content` include
 `contentDate` with the exact original instant. `location` must match the source. The importer
-never fetches that URL. Where an independently trusted original SHA-256 exists, include
+never fetches that URL. An entry that names no source row stops the run before it writes, with the
+entry's table and key. Where an independently trusted original SHA-256 exists, include
 `originalHash`. Never copy a new observation into that field. An absent file has no `sha256`.
-Omitting the index imports all attachments as missing. With bytes present the importer
+A file that Java kept in its database needs no entry: `java-files` brought its bytes, and the attachment is
+`unverified` as of the instant given. Any other attachment without an entry is imported as missing. With bytes present the importer
 checks the supplied observation, streams the copy into the content store and retains one
 use per row. A matching original hash verifies it. A different original is a mismatch.
 A new observation alone stays unverified. Reconcile every status before enabling reuse.
 Keep the original files and journal when resolving unverifiable records.
 
+A typed party slot (a logo, a photo, an identity document) is read by its location and has no evidence status. A
+supplied file is put where the application keeps one, under the party and the slot, and the slot points there
+(`slot_key_invalid` when their IDs cannot be a path). Bytes that do not match the original's digest are not put there
+(`slot_file_mismatch`), and a different file at that path is not replaced (`slot_file_differs`). A slot with no
+supplied file keeps its old location.
+
 The map for `invoice_content` supplies the new key for dependent receipt references. Java's
 base schema has no MR expense extension. When importing an extension, resolve the old receipt
 against that mapping, check both invoice IDs and bind its own use to the reviewed bytes.
 Do not infer historical approval from a file observed only at migration time.
+
+### Audit history
+
+Run `--set java-audit` after every other set is whole in the target, with `--key-maps` naming the directory that
+holds their journals; its own can be there too. A row whose record's set has no journal there, or is not whole in this
+target, is blocked and names the set. Run that set, then this one again without `--create`. A row of a record that
+another set holds for review waits for it the same way, and so does one whose record is in the source and not yet in the
+target. Run `java-sequences` before anything else writes in the target: both systems number from 100000, so a new
+record could get the ID of one Java deleted. `java-audit` refuses a target whose sequences are behind. [Database tools](../../../docs/tools/Database.md) says how each
+row is translated and how to find the history that no imported record matches.
+
+The [fixture](audit-v1.sql) runs over the order fixture: a contact's and a meter's history under their new
+keys, a deleted contact's and product's, a part that went to the other seller, a charge both sellers have, a verification code, and
+a product whose key did not change.
 
 ### Reconciling list templates
 

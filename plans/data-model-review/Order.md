@@ -154,22 +154,24 @@ merge code goes with them.
 
 ### Policies and settings (M4)
 
+As built (December 14): the organization is a field, the author is `createdByUserId`, filled by the engine, and
+`changeReason` says why a row started. Ending a row leaves its reason alone: why it ended is the change reason of
+`thruDate` in the audit log, which also has who changed a row that is edited in place.
+
 | Entity | Key now | Differs from the one form |
 |---|---|---|
-| `SalesPolicy` | `salesPolicyId` | `changedByUserId` for `createdByUserId`. |
-| `PurchasePolicy` | `[organizationPartyId, fromDate]` | The key; `changedByUserId`. |
-| `WarehousePolicy` | five parts | The key; `_NA_` scopes; no user field; three families in one row. |
-| `ReturnPolicy` | `returnPolicyId` | A draft is a row with no `fromDate` (`order/ReturnPolicies.js:178-185`); `previousPolicyId` chain; `changeReason` is `text-medium`; no user field; two lists in text ([6](#6-fields)). |
-| `ReturnReasonPolicy` | `returnReasonPolicyId` | It is an organization's view of an enumeration (M9): label, visibility, dates. M9 dropped the shared entity for such views, so it stays whole. Read at `order/CustomerReturns.js:85`, `:156`, `order/ReturnPolicies.js:246`, `:525`; written at `:391-394`. |
-| `PutawayRule`, `CountSchedule` | sequenced | `previous*Id` chain; no user field; `CountSchedule.blindIndicator` is a Q9 rename. |
+| `SalesPolicy` | `salesPolicyId` | In the form. |
+| `PurchasePolicy` | `purchasePolicyId` | In the form. A correction changes a row in place (`PolicyPeriods.js`). |
+| `WarehousePolicy` | `warehousePolicyId` | In the form, with the facility, the product and `policyType` as scopes; three families in one entity. |
+| `ReturnPolicy` | `returnPolicyId` | In the form. A draft is a row with no `fromDate`, changed in place; `previousPolicyId` chain; two lists in text ([6](#6-fields)). |
+| `ReturnReasonPolicy` | `returnReasonPolicyId` | In the form. It is an organization's view of an enumeration (M9): label, visibility, dates. M9 dropped the shared entity for such views, so it stays whole. |
+| `PutawayRule`, `CountSchedule` | sequenced | In the form, with a `previous*Id` chain; a putaway rule still to come is changed in place; `CountSchedule.blindIndicator` is a Q9 rename. |
 | `SalesApprovalPolicy`, `PurchaseApprovalPolicy` | sequenced | Go to `ApprovalPolicy` (M5). |
 
-How the row in effect is found: every reader loads the owner's rows and filters in script, each file with its own
-copy of the test. `order/SalesApprovals.js:107` and `:160-166` (latest `fromDate` in effect);
-`order/PurchasePolicy.js:131-141`; `facility/WarehousePolicy.js:83` and `:172-180`; `facility/CountSchedule.js:30`;
-`facility/Putaway.js:62`, `:289`; `sales/SalesSettings.js:53`; `order/ReturnPolicies.js:131-139` (the one that uses
-`conditionDate`), with the most specific policy chosen by rank (`:149-177`: category 4, customer group 2, store 1).
-The one form wants one helper: the owner's row in effect at a time, by `(owner, scope, fromDate)` index.
+How the row in effect is found: `EntityLib.active` is the one date test and `EntityLib.rowInEffect` the one choice:
+the most specific row by rank, then the one that started last. The sales, purchase, supplier and return policies use
+it (`order/ReturnPolicies.js` `rankOf`: category 4, customer group 2, store 1). `facility/WarehousePolicy.js` reads
+scope by scope, since a narrower row there sets only some values, and putaway rules and count schedules all apply.
 
 `ProductStoreShippingRate` is `mantle.product.store`'s; its one use here is the rating branch at
 `shipment/CarrierServices.xml:1053`. Left to the product read.

@@ -115,9 +115,9 @@ db_form_field_ent_opts_cond	framework	2	form_id,field_name,sequence_num,entity_f
 db_form_field_ent_opts_order	framework	2	form_id,field_name,sequence_num,order_sequence_num	0	exclude	-	-	outside java-proof-1
 db_form_field_option	framework	18	form_id,field_name,sequence_num	0	exclude	-	-	outside java-proof-1
 db_form_user_group	framework	1	form_id,user_group_id	0	exclude	-	-	outside java-proof-1
-db_resource	framework	14	resource_id	0	exclude	-	-	outside java-proof-1
-db_resource_file	framework	0	resource_id	0	exclude	-	-	outside java-proof-1
-db_resource_file_history	framework	0	resource_id,version_name	0	exclude	-	-	outside java-proof-1
+db_resource	framework	14	resource_id	0	mapped	-	-	--set java-files
+db_resource_file	framework	0	resource_id	0	mapped	-	-	--set java-files
+db_resource_file_history	framework	0	resource_id,version_name	0	mapped	-	-	--set java-files
 db_view_entity	framework	1	db_view_entity_name	0	exclude	-	-	outside java-proof-1
 db_view_entity_alias	framework	4	db_view_entity_name,field_alias	0	exclude	-	-	outside java-proof-1
 db_view_entity_key_map	framework	1	db_view_entity_name,join_from_alias,entity_alias,field_name	0	exclude	-	-	outside java-proof-1
@@ -147,7 +147,7 @@ employment_leave	mantle-udm	0	party_relationship_id,from_date	0	mapped	-	-	--set
 employment_pay_detail	mantle-udm	0	employment_pay_detail_id	0	mapped	-	-	--set java-people
 employment_pay_history	mantle-udm	0	party_relationship_id,pay_date	0	mapped	-	-	--set java-people
 employment_salary	mantle-udm	0	party_relationship_id,from_date	0	exclude	-	-	outside java-proof-1
-entity_audit_log	framework	14	audit_history_seq_id	0	convert	moqui.entity.EntityAuditLog	auditHistorySeqId	ProofChange and ProofDeleted only, preserve original grant identity
+entity_audit_log	framework	14	audit_history_seq_id	0	convert	moqui.entity.EntityAuditLog	auditHistorySeqId	--set java-grants for the grants, then --set java-audit
 entity_filter	framework	27	entity_filter_id	0	exclude	-	-	outside java-proof-1
 entity_filter_set	framework	2	entity_filter_set_id	0	exclude	-	-	outside java-proof-1
 entity_sync	framework	1	entity_sync_id	0	exclude	-	-	outside java-proof-1
@@ -380,9 +380,9 @@ product_parameter_product	mantle-udm	0	product_parameter_id,product_id	0	exclude
 product_parameter_set	mantle-udm	0	product_parameter_set_id	0	exclude	-	-	outside java-proof-1
 product_parameter_value	mantle-udm	0	product_parameter_value_id	0	exclude	-	-	outside java-proof-1
 product_party	mantle-udm	0	product_id,party_id,role_type_id,from_date	0	mapped	-	-	--set java-store-links
-product_price	mantle-udm	0	product_price_id	0	exclude	-	-	outside java-proof-1
-product_price_modify	mantle-udm	1	price_modify_id	0	exclude	-	-	outside java-proof-1
-product_price_modify_parameter	mantle-udm	0	price_modify_id,parameter_name	0	exclude	-	-	outside java-proof-1
+product_price	mantle-udm	0	product_price_id	0	mapped	-	-	--set java-prices
+product_price_modify	mantle-udm	1	price_modify_id	0	mapped	-	-	--set java-prices
+product_price_modify_parameter	mantle-udm	0	price_modify_id,parameter_name	0	mapped	-	-	--set java-prices
 product_review	mantle-udm	0	product_review_id	0	mapped	-	-	--set java-owners
 product_store	mantle-udm	0	product_store_id	1	exclude	-	-	outside java-proof-1
 product_store_approve	mantle-udm	0	store_approve_id	0	exclude	-	-	outside java-proof-1
@@ -454,7 +454,7 @@ screen_scheduled_lock	framework	0	screen_scheduled_id	0	exclude	-	-	outside java
 screen_theme	framework	4	screen_theme_id	0	exclude	-	-	outside java-proof-1
 screen_theme_icon	framework	0	screen_theme_id,text_pattern	0	exclude	-	-	outside java-proof-1
 screen_theme_resource	framework	42	screen_theme_id,sequence_num	0	exclude	-	-	outside java-proof-1
-sequence_value_item	framework	5	seq_name	0	exclude	-	-	outside java-proof-1
+sequence_value_item	framework	5	seq_name	0	mapped	-	-	--set java-sequences
 service_job	framework	21	job_name	0	exclude	-	-	outside java-proof-1
 service_job_parameter	framework	16	job_name,parameter_name	0	exclude	-	-	outside java-proof-1
 service_job_run	framework	0	job_run_id	0	exclude	-	-	outside java-proof-1

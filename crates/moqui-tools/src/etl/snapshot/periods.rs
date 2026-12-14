@@ -18,7 +18,9 @@
 use super::{
     journal::{db, encode},
     overlap::{bounds, conflict, disjoint, Installed, Period, Schedule, INSTALLED, INSTALLED_REASON, OVERLAP},
-    shared::{camel, field, id_field, is_id, period_id, period_row, primary, project_columns, table, Pages},
+    shared::{
+        camel, field, id_field, is_id, period_id, period_row, primary, project_columns, same_value, table, Pages,
+    },
     source::SnapshotSource,
     Journal, Mapper, Mapping, Outcome,
 };
@@ -655,7 +657,10 @@ impl Periods<'_> {
                 {
                     return Ok(());
                 }
-                if installed.iter().all(|(name, value)| *name == id || value == &row[name]) {
+                if installed
+                    .iter()
+                    .all(|(name, value)| *name == id || same_value(value, &row[name]))
+                {
                     same = Some(installed[&id].clone());
                 } else {
                     others = true;

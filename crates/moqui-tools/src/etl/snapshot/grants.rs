@@ -20,7 +20,7 @@ use super::{
     db, decode, encode,
     overlap::disjoint,
     shared::{digest, is_id, primary, project_columns, stamp, table, Pages},
-    Journal, Mapper, Mapping, Outcome, SnapshotSource,
+    Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use jiff::Timestamp;
 use moqui_core::entity::{audit_identity, EntityFacade};
@@ -30,9 +30,9 @@ use moqui_lib::{
 };
 use rusqlite::params;
 
-const MEMBER: &str = "moqui.security.UserGroupMember";
-const PERMISSION: &str = "moqui.security.UserGroupPermission";
-const AUDIT: &str = "moqui.entity.EntityAuditLog";
+pub(super) const MEMBER: &str = "moqui.security.UserGroupMember";
+pub(super) const PERMISSION: &str = "moqui.security.UserGroupPermission";
+pub(super) const AUDIT: &str = "moqui.entity.EntityAuditLog";
 
 struct Grants<'a>(&'a EntityFacade);
 
@@ -50,15 +50,19 @@ pub(super) fn prepare(facade: &EntityFacade) -> (Vec<Mapping>, impl Mapper + '_)
             "user_group_id user_permission_id from_date",
             "thru_date last_updated_stamp",
         ),
-        (
-            AUDIT,
-            "entity_audit_log",
-            "audit_history_seq_id",
-            "changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text change_reason changed_date changed_by_user_id changed_in_visit_id artifact_stack last_updated_stamp",
-        ),
     ]
     .map(|(entity, name, keys, columns)| primary(entity, table(name, keys, columns)));
-    (mappings.into(), Grants(facade))
+    let audit = primary(AUDIT, audit_table());
+    (mappings.into_iter().chain([audit]).collect(), Grants(facade))
+}
+
+/// Java's audit log, which `java-audit` reads for every other entity.
+pub(super) fn audit_table() -> Table {
+    table(
+        "entity_audit_log",
+        "audit_history_seq_id",
+        "changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text change_reason changed_date changed_by_user_id changed_in_visit_id artifact_stack last_updated_stamp",
+    )
 }
 
 fn grant_fields(entity: &str) -> (&'static str, &'static str) {
@@ -71,7 +75,7 @@ fn grant_fields(entity: &str) -> (&'static str, &'static str) {
 
 // A separate namespace from numeric sequences and installed seeds. Hash the typed
 // key, including the entity, so both targets agree independently of page size.
-fn identity(prefix: &str, entity: &str, key: &str) -> Value {
+pub(super) fn identity(prefix: &str, entity: &str, key: &str) -> Value {
     Value::string(format!("{prefix}{:.36}", digest(&[entity, "\0", key])))
 }
 
