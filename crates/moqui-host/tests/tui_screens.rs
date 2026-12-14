@@ -367,9 +367,14 @@ fn drive_tools(link: &HostLink) {
                 .unwrap_or_default()
         })
         .collect();
+    // The list shows a group's name, the drop-down "name [ID]". One the user has already is refused, its grant
+    // overlapping the open one.
     let at = choices
         .iter()
-        .position(|choice| !choice.value.is_empty() && !taken.iter().any(|text| text.contains(&choice.value)))
+        .position(|choice| {
+            let shows = |name: &String| choice.label == format!("{name} [{}]", choice.value);
+            !choice.value.is_empty() && !taken.iter().any(shows)
+        })
         .expect("a group the user is not in");
     for _ in 0..at {
         view.on_key(&press(Key::Down));
