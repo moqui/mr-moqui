@@ -1600,7 +1600,7 @@ pub(crate) async fn sim_call_log(
     sim_command(app, webview, nonce, args, crate::sim::call_log).await
 }
 
-/// Download public Overture catalog JSON or a bounded range of a regional Parquet file.
+/// Download public Overture catalog JSON or bounded ranges of geographic data.
 /// Only the signed app shell can request this. Never forward account headers or cookies.
 #[tauri::command]
 pub(crate) async fn overture_read(
@@ -1618,6 +1618,7 @@ pub(crate) async fn overture_read(
     let hosts = [
         "stac.overturemaps.org".to_string(),
         "overturemaps-us-west-2.s3.us-west-2.amazonaws.com".to_string(),
+        "overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com".to_string(),
     ];
     let parsed = crate::web::allowed_url(&url, &hosts)?;
     if parsed.query().is_some() || parsed.fragment().is_some() {
@@ -1626,11 +1627,15 @@ pub(crate) async fn overture_read(
     let mut headers = match (parsed.host_str(), start, end) {
         (Some(domain), None, None) if domain == hosts[0] && parsed.path().ends_with(".json") => Vec::new(),
         (Some(domain), Some(a), Some(b))
-            if domain == hosts[1]
-                && parsed.path().starts_with("/release/")
-                && parsed.path().ends_with(".parquet")
-                && b > a
-                && b - a <= 2_097_152 =>
+            if b > a
+                && b - a <= 2_097_152
+                && ((domain == hosts[1]
+                    && parsed.path().starts_with("/release/")
+                    && parsed.path().ends_with(".parquet"))
+                    || (domain == hosts[2]
+                        && parsed.path().starts_with("/tiles/")
+                        && matches!(parsed.path_segments().and_then(|mut p| p.next_back()),
+                            Some("transportation.pmtiles" | "base.pmtiles")))) =>
         {
             vec![("range".to_string(), format!("bytes={a}-{}", b - 1))]
         }
