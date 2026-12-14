@@ -40,7 +40,11 @@ function as(userId, name, parameters) {
     ec.message.clearErrors()
     return Object.assign({errors}, out)
 }
-const make = (entity, fields) => sys(() => ec.entity.makeValue(entity).setAll(fields).createOrUpdate())
+const make = (entity, fields) => sys(() => {
+    const row = ec.entity.makeValue(entity).setAll(fields)
+    if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
+    row.createOrUpdate()
+})
 // a write in a transaction of its own, as the writer's own would be: its error as text, empty when it went through
 function tried(run) {
     let error = ""

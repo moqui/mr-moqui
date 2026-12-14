@@ -1958,6 +1958,7 @@ fn value_set_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
             Ok(entity
                 .fields
                 .iter()
+                .filter(|field| !field.is_creation_stamp())
                 .map(|field| (field.name.clone(), field.is_pk))
                 .collect::<Vec<_>>())
         })

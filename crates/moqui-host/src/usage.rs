@@ -39,7 +39,7 @@ Data
   models           list|fetch|verify|remove|hardware        The built-in engine's models, and this machine's hardware
 
 Check
-  lint             [file | --screens | --groovy <dir> ...]  Lint services, screens, or leftover Groovy
+  lint             [file | --screens | --entities | --groovy ...]  Lint services, screens, entities or leftover Groovy
   convert          --groovy [--write] <dir> ...             Mechanical Groovy rewrites
   types            [--out dir]                              TypeScript declarations from the loaded definitions
   check-js-module  <file>                                    Initialize a component library in standalone QuickJS
@@ -226,8 +226,8 @@ A physical or incremental archive is restored with the cluster stopped. See plan
 ";
 
 const LINT: &str = "\
-moqui lint [file | --screens [report-file] | --groovy [--all] <dir> ...]
-    Lint services, screens, or leftover Groovy.
+moqui lint [file | --screens [report-file] | --entities [options] | --groovy [--all] <dir> ...]
+    Lint services, screens, entities or leftover Groovy.
 
   moqui lint
   moqui lint service/org/moqui/impl/BasicServices.xml
@@ -249,6 +249,15 @@ Forms:
   moqui lint --screens --qvt-static [report-file]
       Compatibility report for server-static qvt. Writes the report to the file or to stdout.
       Does not fail the process.
+
+  moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE | --compare FILE]
+      Check merged definitions for the loaded component set without opening a database.
+      With no option every proven violation exits 1. Review suggestions never fail the command.
+      --write-baseline records known violations. Review and commit each set's file, remove resolved
+      entries and use --baseline to fail on new violations, including uses of deprecated names.
+      --snapshot records table definitions for postgres, mysql8 and mysql. Use --compare with the
+      previous release's snapshot to fail on storage incompatibilities. Check live catalogs and
+      older writers separately. Both write modes require a new path.
 
   moqui lint --groovy <dir> ...
       Report Groovy idioms and run-time hazards left under those directories. At least one directory.
@@ -1324,7 +1333,7 @@ pub fn command_usage(command: &str) -> Error {
         "load" => "moqui load [name=value ...]",
         "save-db" => "moqui save-db <cluster-dir> <dump-file>",
         "load-save" => "moqui load-save <cluster-dir> <dump-file>",
-        "lint" => "moqui lint [file | --screens | --groovy <dir> ...]",
+        "lint" => "moqui lint [file | --screens | --entities | --groovy <dir> ...]",
         "convert" => "moqui convert --groovy [--write] <dir> ...",
         "types" => "moqui types [--out dir]",
         "autodoc" => "moqui autodoc [--out DIR] [--kinds k,...] [--components c,...] [--packages p,...] [--include-source] [--templates DIR] [--clean]",

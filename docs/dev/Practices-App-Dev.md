@@ -47,6 +47,21 @@ Each component is its own git repository. Commit in each repository that a chang
 | `plan/`, `docs/` | In mr-boss: research, design and implementation plans per app, the style guide; reference notes for built apps. |
 | `hemp/` | The component's HEMP set (plans/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, data statements and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
 
+### Entity lifecycle
+
+- Mark a retired entity or field `deprecated="true"`. Keep existing reads, writes and exports working. For
+  discovery, use `ec.entity.getAllEntityNames(null, true)` and `<auto-fields-entity exclude-deprecated="true">`.
+  Application forms keep all fields by default. The opt-in exclusion keeps primary keys.
+- Use `runtime="true"` for state that only exists while the system runs, such as leases and sessions. It needs
+  no migration. Its keys must still work across versions during a rolling upgrade. Pending deliveries, scheduled
+  work and durable user history need migration.
+- Use `rebuilt="true"` only when the entire table can be reconstructed from another source. This exempts the
+  table from migration and key checks. Use one mark at most out of `runtime` and `rebuilt`. The marks never drop
+  tables or skip backup data. In the framework, rebuild the four DevArtifact tables together from component files
+  with the devkit's full index rebuild. Recreate WikiPageLink from page text with `WikiServices.index#WikiPageLinks`
+  for each page. Reimport OverturePlace and OvertureAddress with the OvertureImport job for each region, theme
+  and source release.
+
 ### Languages and render modes
 
 - **Services are XML Actions first.** A service's implementation is inline XML Actions in its definition; JavaScript is
@@ -183,6 +198,17 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
   rather than keeping a field for it.
+- **Audit identity.** On an association with a sequenced period id, mark each public business identifier
+  `audit-identity="true"` to keep its value on the audit rows of a change. Use `enable-audit-log` separately
+  for the fields whose changes trigger those rows. Each audit row carries the original entity name and named
+  key fields in `originalKeyJson` (`format` of `named-v1`, `entity`, `fields`) and, when declared,
+  `businessIdentityJson` (`format` of `business-v1`, `fields`). Values use the same plain text as the
+  positional key columns, with null for an empty business field and epoch milliseconds for a timestamp.
+  A delete takes the business values from the stored row. Keep historical positions for earlier rows and
+  manual writers. Before translating an audit row's key in a migration, call
+  `moqui_core::entity::audit_identity::preserve_original_key` to retain the original name and positions
+  (`positional-v1`, `entity`, `primary`, `secondary`, `rest`) without guessing the names of deleted fields.
+  Use the business rows for effective dates and the shared change id for attribution.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system

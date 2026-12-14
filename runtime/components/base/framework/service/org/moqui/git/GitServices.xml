@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             when empty. An empty credential keeps the one stored; it is kept encrypted and never returned. A new or
             re-enabled mirror is pushed soon. A change of where the credential goes (the url's scheme, host or port, its
             user or username, hostKeyFingerprint) needs the credential again in the same call, or clearCredential. Who
-            gives the credential (or makes the mirror) is createdByUserId: a push of a mirror whose giver no longer has
+            gives the credential (or makes the mirror) is credentialUserId. A push of a mirror whose giver no longer has
             the delete right pauses it (enabled N) without using the credential, unless it was stored with
             authorization disabled (storedAuthzDisabled). Needs the delete right on the repository (as its webhooks
             do), or authorization disabled.</description>
@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="mirrorList" type="List"><description>Maps: mirrorId, repositoryId, url, username,
                 hostKeyFingerprint, refPattern, deleteRefs, enabled, hasCredential, lastPushDate, lastResult, lastError,
-                nextAttemptDate, attemptCount, createdByUserId, createdDate</description></parameter>
+                nextAttemptDate, attemptCount, createdByUserId, credentialUserId, createdDate</description></parameter>
         </out-parameters>
     </service>
     <service verb="push" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::push_mirror_now">

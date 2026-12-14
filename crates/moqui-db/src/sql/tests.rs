@@ -2030,3 +2030,23 @@ fn foreign_key_and_index_names_are_unique() {
 fn billing_from() -> Value {
     moqui_lib::object::basic_convert(&Value::string("2026-01-01"), "Timestamp").value
 }
+
+#[test]
+fn rate_columns_keep_twelve_decimal_places() {
+    let (model, dialects) = framework();
+    let field = crate::model::FieldDefinition {
+        field_type: "number-rate".to_string(),
+        ..Default::default()
+    };
+    assert_eq!(model.dictionary_type("number-rate").unwrap().java_type, "BigDecimal");
+    for (name, expected) in [
+        ("postgres", "NUMERIC(28,12)"),
+        ("mysql8", "DECIMAL(28,12)"),
+        ("mysql", "DECIMAL(28,12)"),
+        ("oracle", "NUMBER(28,12)"),
+        ("sqlite", "NUMERIC"),
+    ] {
+        let dialect = dialects.get(name).unwrap();
+        assert_eq!(super::field_sql_type(&model, dialect, &field).unwrap(), expected);
+    }
+}

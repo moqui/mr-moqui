@@ -371,6 +371,20 @@ fn an_audited_update_finds_the_row_by_a_numeric_date_time_key() {
         .list()
         .unwrap();
     assert_eq!(audits.len(), 1);
+    let row = audits.iter().next().unwrap();
+    assert_eq!(row.get("pkPrimaryValue").and_then(Value::as_str), Some("AUDIT_GROUP"));
+    assert_eq!(row.get("pkSecondaryValue").and_then(Value::as_str), Some("AUDIT_PERM"));
+    assert_eq!(
+        crate::entity::audit_identity::original_key(row.fields()).unwrap(),
+        crate::entity::audit_identity::OriginalKey::Named {
+            entity: "moqui.security.UserGroupPermission".into(),
+            fields: std::collections::BTreeMap::from([
+                ("userGroupId".into(), "AUDIT_GROUP".into()),
+                ("userPermissionId".into(), "AUDIT_PERM".into()),
+                ("fromDate".into(), "0".into()),
+            ]),
+        }
+    );
     assert!(audits
         .iter()
         .all(|row| row.get("oldValueText").is_none_or(Value::is_null)

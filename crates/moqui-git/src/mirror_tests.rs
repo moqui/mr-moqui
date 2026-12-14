@@ -809,7 +809,7 @@ fn mirrors_and_fetches_are_the_administrators() {
 
     let stored = ok(
         &fixture,
-        ADMIN,
+        WRITER,
         &git("store#GitRepositoryMirror"),
         &[
             ("repositoryId", s("src")),
@@ -818,7 +818,18 @@ fn mirrors_and_fetches_are_the_administrators() {
         ],
     );
     let mirror_id = get(&stored, "mirrorId").to_string();
-    assert_eq!(field(&mirror(&fixture, &mirror_id), "createdByUserId"), ADMIN);
+    ok(
+        &fixture,
+        ADMIN,
+        &git("store#GitRepositoryMirror"),
+        &[
+            ("repositoryId", s("src")),
+            ("mirrorId", s(&mirror_id)),
+            ("credential", s("rotated")),
+        ],
+    );
+    assert_eq!(field(&mirror(&fixture, &mirror_id), "createdByUserId"), WRITER);
+    assert_eq!(field(&mirror(&fixture, &mirror_id), "credentialUserId"), ADMIN);
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();

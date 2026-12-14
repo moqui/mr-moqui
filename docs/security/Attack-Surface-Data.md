@@ -204,6 +204,13 @@ Fields that hold a bank or tax identifier or a token and are neither encrypted n
 
 ### Where a decrypted value goes
 
+The entity audit writer stores primary keys by name in `EntityAuditLog.originalKeyJson` and copies fields
+marked `audit-identity="true"` into `businessIdentityJson`. Both columns hold plain text visible to readers
+of those audit rows. Use public identifiers only. The parser refuses encrypted business identifiers and the
+writer refuses an encrypted key or business identifier before constructing an audit row. Neither column
+contains a snapshot of other fields (`moqui-entity/src/entity/audit_identity.rs`,
+`identity_uses_the_complete_row_and_preserves_nulls`).
+
 The entity facade encrypts at each write and decrypts a `v2` value when its field is read, not when its row is read (`crates/moqui-entity/src/entity/field_rw.rs` `seal_read`, `open_sealed`; `value.rs` `EntityValue::get`, plans/archive/Sealed-Secrets.md §3.5). A find leaves each `v2` value as stored, bound to the entity and primary key it was read under, so a find that never reads an encrypted field decrypts nothing, and a value whose key fields a caller changes still opens under the key it was read with. What a read opened stays with that copy of the value: a clone, and each value the cache serves, opens again. A value in a format of Moqui Java is decrypted at the row read, until the rewrap moves it. A find that selects an encrypted field and not its primary key reads the key as well and drops it after taking it for the value; a view reads its member's key through an alias of it or of the field it is joined on (`FieldAlias::encrypt_key`), and a distinct or aggregate find of an encrypted field is refused. A write of a value read and not changed keeps a field's stored text: it opens under the row's key, so it is not encrypted again.
 
 | Place | Form |

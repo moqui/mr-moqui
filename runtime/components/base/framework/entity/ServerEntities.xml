@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="visitorId" type="id" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="HttpSession" package="moqui.server" cache="true" use="nontransactional">
+    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="visitId" type="id"/>
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.server.Visitor"/>
         <index name="HTTP_SESSION_USER"><index-field name="userId"/></index>
     </entity>
-    <entity entity-name="ClusterMessage" package="moqui.server" cache="never" use="nontransactional">
+    <entity entity-name="ClusterMessage" package="moqui.server" runtime="true" cache="never" use="nontransactional">
         <description>A cluster topic message too large for a Postgres NOTIFY payload (moqui_conf__cluster_member__transport=notify). The
             NOTIFY carries its id; every member reads the row, and rows past the liveness window are deleted.</description>
         <field name="messageId" type="id" is-pk="true"/>
@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="payload" type="text-very-long"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="ClusterMember" package="moqui.server" cache="never" use="nontransactional">
+    <entity entity-name="ClusterMember" package="moqui.server" runtime="true" cache="never" use="nontransactional">
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="clusterBaseUrl" type="text-medium"/>
         <field name="heartbeat" type="date-time"/>
@@ -1252,7 +1252,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="SetUpBy" related="moqui.security.UserAccount">
             <key-map field-name="setUpByUserId" related="userId"/></relationship>
     </entity>
-    <entity entity-name="AcmeChallenge" package="moqui.server" use="transactional" cache="never">
+    <entity entity-name="AcmeChallenge" package="moqui.server" runtime="true" use="transactional" cache="never">
         <description>The TLS-ALPN-01 challenge an order of hostName has open: the SHA-256 of its key authorization
             (hex), until expireDate. A row so that any member of a cluster answers it: a handshake that offers ALPN
             acme-tls/1 for the name gets a certificate made from it, and every other acme-tls/1 handshake is
@@ -1278,7 +1278,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notAfter" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.AcmeName"/>
     </entity>
-    <entity entity-name="AcmeOrderLock" package="moqui.server" use="transactional" cache="never">
+    <entity entity-name="AcmeOrderLock" package="moqui.server" runtime="true" use="transactional" cache="never">
         <description>The member of a cluster ordering hostName now, as ServiceJobRunLock is for a job: taken with the row
             locked, and taken over once leaseExpireDate has passed (by the clock of the member that looks, so members'
             clocks must agree within minutes of the 15-minute lease), so two members never order one name at once. A

@@ -7,7 +7,7 @@
     <field name="verifiedAt" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="RegistrationChallenge" package="moqui.security.public">
+  <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true">
     <field name="challengeId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="tokenHash" type="text-medium"/>
@@ -23,7 +23,7 @@
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="DelegatedSession" package="moqui.security.public">
+  <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true">
     <field name="delegationId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="visitId" type="id"/>
@@ -39,7 +39,7 @@
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="SsoHandoff" package="moqui.security.public">
+  <entity entity-name="SsoHandoff" package="moqui.security.public" runtime="true">
     <field name="handoffId" type="id" is-pk="true"/>
     <field name="clientId" type="id"/>
     <field name="siteId" type="id"/>
@@ -54,7 +54,7 @@
     <field name="consumedAt" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="AccountAttempt" package="moqui.security.public">
+  <entity entity-name="AccountAttempt" package="moqui.security.public" runtime="true">
     <field name="bucketId" type="id-long" is-pk="true"/>
     <field name="attemptCount" type="number-integer"/>
     <field name="expiresAt" type="date-time"/>

@@ -33,6 +33,7 @@ pub mod autodoc;
 pub mod check;
 pub mod deploy;
 pub mod eca;
+pub mod entity_lint;
 pub mod groovy_convert;
 pub mod hemp;
 pub mod index;

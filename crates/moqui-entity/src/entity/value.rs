@@ -40,6 +40,12 @@ use create_values::convert_fields;
 /// copy of a map shares its names, as Java's entity values share interned field names.
 pub type FieldMap = BTreeMap<Arc<str>, Value>;
 
+/// Columns to set and, on a guarded update, the version required in the WHERE clause.
+struct UpdateColumns {
+    names: Vec<String>,
+    expected_stamp: Option<Value>,
+}
+
 /// A field name as [`EntityValue::set`] takes it: text, copied once, or a name already shared, which is not copied.
 pub trait IntoFieldName {
     fn name_str(&self) -> &str;
@@ -1097,6 +1103,7 @@ impl EntityFacade {
             Ok(entity
                 .fields
                 .iter()
+                .filter(|field| !field.is_creation_stamp())
                 .filter(|field| match which {
                     DefaultFields::All => true,
                     DefaultFields::Pk => field.is_pk,
@@ -1161,12 +1168,20 @@ impl EntityFacade {
         before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
     ) -> Result<(), Error> {
         self.reject_view(entity_name, "update")?;
-        let (has_defaults, reads_row) = self.with_entity(entity_name, |entity, _, _| {
-            Ok((has_field_defaults(entity), update_reads_row(entity)))
+        let (has_defaults, reads_row, guarded) = self.with_entity(entity_name, |entity, _, _| {
+            Ok((
+                has_field_defaults(entity),
+                update_reads_row(entity),
+                entity.optimistic_lock,
+            ))
         })?;
         let rules = load_feed::match_rules_with(self, entity_name, "update");
         // A value read and not set since has nothing to write, unless a default or a run-before rule sets a field.
         let untouched = before.is_some_and(BTreeMap::is_empty) && !has_defaults && rules.is_empty();
+        // Do this before filling missing fields from the current row. Its stamp is not the caller's version.
+        if guarded && !untouched && values.get(STAMP).is_none_or(Value::is_null) {
+            return Err(Error::new(format!("{STAMP} is required to update {entity_name}")));
+        }
         let reads_row = !untouched && (reads_row || load_feed::feed_wants_old(self, entity_name));
         // The fields the caller set, for the ECA rules ([`EntityValue::is_field_given`]): each one set since a
         // value was read, else each one it holds; not a default, nor a stored field the update fills in below.
@@ -1233,6 +1248,7 @@ impl EntityFacade {
             }
             // As Java, a row that is not there leaves the value compared with itself: only what a run-before rule sets
             // is written.
+            None if guarded && reads_row => return Err(Error::new(self.missing_update(entity_name, &plain))),
             None if reads_row => Some(plain.clone()),
             None => None,
         };
@@ -1262,13 +1278,17 @@ impl EntityFacade {
         stored: Option<&FieldMap>,
         plain: &mut FieldMap,
         modified: Option<&BTreeSet<Arc<str>>>,
-    ) -> Result<Option<Vec<String>>, Error> {
-        let (mut columns, kept_stamp, create_only, optimistic_lock, has_stamp) =
-            self.with_entity(entity_name, |entity, _, _| {
+    ) -> Result<Option<UpdateColumns>, Error> {
+        let (mut columns, kept_stamp, create_only, lock_digits, has_stamp) =
+            self.with_entity(entity_name, |entity, dialect, _| {
                 let mut columns = Vec::new();
                 let mut kept_stamp = false;
                 let mut create_only = Vec::new();
-                for field in entity.fields.iter().filter(|field| !field.is_pk) {
+                for field in entity
+                    .fields
+                    .iter()
+                    .filter(|field| !field.is_pk && !field.is_creation_stamp())
+                {
                     let Some(value) = plain.get(field.name.as_str()) else {
                         continue;
                     };
@@ -1295,10 +1315,26 @@ impl EntityFacade {
                     columns,
                     kept_stamp,
                     create_only,
-                    entity.optimistic_lock,
+                    entity.optimistic_lock.then(|| dialect.timestamp_digits().unwrap_or(3)),
                     entity.field(STAMP).is_some(),
                 ))
             })?;
+        let expected = match lock_digits {
+            Some(_) if stored.is_some() => {
+                let Some(previous @ Value::Timestamp(_)) = stored.and_then(|row| row.get(STAMP)) else {
+                    return Err(Error::new(format!(
+                        "{entity_name} has no stored {STAMP} for optimistic locking"
+                    )));
+                };
+                if plain.get(STAMP) != Some(previous) {
+                    return Err(Error::new(format!(
+                        "{entity_name} was updated by someone else. Refresh before saving."
+                    )));
+                }
+                Some(previous.clone())
+            }
+            _ => None,
+        };
         if columns.is_empty() || (columns.len() == 1 && kept_stamp) {
             return Ok(None);
         }
@@ -1310,27 +1346,26 @@ impl EntityFacade {
                 full_name()?
             )));
         }
-        if optimistic_lock {
-            let present = |value: Option<&Value>| value.filter(|value| !value.is_null()).cloned();
-            if let (Some(mine), Some(theirs)) = (
-                present(plain.get(STAMP)),
-                present(stored.and_then(|row| row.get(STAMP))),
-            ) {
-                if !same_field_value(&mine, &theirs) {
-                    return Err(Error::new(format!(
-                        "This record was updated by someone else at {} which was after the version you loaded at {}. \
-                         Not updating to avoid overwriting data.",
-                        moqui_lib::object::to_plain_string(&theirs),
-                        moqui_lib::object::to_plain_string(&mine)
-                    )));
+        if has_stamp && !kept_stamp {
+            let mut stamp = self.write_stamp(entity_name);
+            if let (Some(digits), Some(Value::Timestamp(previous)), Value::Timestamp(now)) =
+                (lock_digits, &expected, &mut stamp)
+            {
+                // Advance at least one database tick, even on a second save in the same transaction.
+                let tick = 10_i64.pow(u32::from(3_u8.saturating_sub(digits)));
+                let next = previous.as_millisecond() + tick;
+                if now.as_millisecond() < next {
+                    *now = jiff::Timestamp::from_millisecond(next)
+                        .map_err(|_| Error::new(format!("Cannot advance {entity_name}.{STAMP}")))?;
                 }
             }
-        }
-        if has_stamp && !kept_stamp {
-            plain.insert(Arc::from(STAMP), self.write_stamp(entity_name));
+            plain.insert(Arc::from(STAMP), stamp);
             columns.push(STAMP.to_string());
         }
-        Ok(Some(columns))
+        Ok(Some(UpdateColumns {
+            names: columns,
+            expected_stamp: expected,
+        }))
     }
 
     /// The first step of [`Self::create_or_update_value`]: one `UPDATE` by primary key, for a row that is probably
@@ -1385,8 +1420,15 @@ impl EntityFacade {
         Ok(if updated > 0 { Probe::Updated } else { Probe::Missing })
     }
 
+    // A key-only delete has no creation history. Keep stamps from a row read, never invent them.
+    fn delete_fields(&self, name: &str, fields: FieldMap) -> Result<FieldMap, Error> {
+        self.with_entity(name, |entity, _, _| {
+            Ok(convert_fields(entity, fields, None::<fn() -> Value>))
+        })
+    }
+
     fn write_delete(&self, entity_name: &str, values: &FieldMap) -> Result<u64, Error> {
-        let plain = self.normalize_values(entity_name, values.clone(), false)?;
+        let plain = self.delete_fields(entity_name, values.clone())?;
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
             if entity.create_only {
@@ -1585,7 +1627,7 @@ impl EntityFacade {
         let sets_field = self.with_entity(entity_name, |entity, _, _| {
             Ok(present_columns(entity, fields, true, true)
                 .into_iter()
-                .any(|column| column != STAMP))
+                .any(|column| column != STAMP && !entity.field(column).is_some_and(|f| f.is_creation_stamp())))
         })?;
         if sets_field {
             return Ok(Some(UnreadUpsert::Upsert));
@@ -1677,7 +1719,11 @@ impl EntityFacade {
             (crate::hooks::get().run_eca)(self, entity_name, seal_operation, true, &rules, &mut plain, None, given)?;
             // A run-before rule may have set fields (`entityValue` or `set-results`): convert them as a write would.
             if plain != before {
-                plain = self.normalize_values(entity_name, std::mem::take(&mut plain), operation == "update")?;
+                plain = if operation == "delete" {
+                    self.delete_fields(entity_name, plain)?
+                } else {
+                    self.normalize_values(entity_name, plain, operation == "update")?
+                };
                 // What it set is written, as Java's rule sets it on the value; the stamp stays the update's to set.
                 if let Some(modified) = modified.as_mut() {
                     for (name, value) in &plain {
@@ -1688,13 +1734,13 @@ impl EntityFacade {
                 }
             }
         }
-        let write_columns = if operation == "update" {
+        let (write_columns, expected_stamp) = if operation == "update" {
             match self.update_columns(entity_name, stored.as_ref(), &mut plain, modified.as_ref())? {
-                Some(columns) => Some(columns),
+                Some(columns) => (Some(columns.names), columns.expected_stamp),
                 None => return Ok(0),
             }
         } else {
-            None
+            (None, None)
         };
         // The cache, the transaction frame and the data feed share these, and a write with no column filter or
         // encrypted field binds from them too.
@@ -1777,8 +1823,8 @@ impl EntityFacade {
         if gate == WriteGate::Proceed {
             // Java's `checkTableRuntime` before each write, when the group adds missing tables at runtime.
             self.check_table_runtime(entity_name);
-            // A create that may write nothing is audited once it has inserted.
-            let prepared = if if_missing {
+            // A conditional write must match before it can leave an audit trail.
+            let prepared = if if_missing || expected_stamp.is_some() {
                 let facade = self.clone();
                 self.with_entity(entity_name, |entity, _, _| {
                     field_rw::seal_unaudited(&facade, entity, plain)
@@ -1800,6 +1846,9 @@ impl EntityFacade {
                 key.push_str(&dialect.name);
                 key.push('|');
                 key.push_str(if if_missing { "create-if-missing" } else { operation });
+                if expected_stamp.is_some() {
+                    key.push_str("-guarded");
+                }
                 key.push('|');
                 for column in &columns {
                     key.push_str(column);
@@ -1811,6 +1860,7 @@ impl EntityFacade {
                 } else if operation == "update" {
                     let mut params = bind_columns(&columns, &prepared);
                     params.extend(pk_params(entity, &prepared)?);
+                    params.extend(expected_stamp.iter().cloned());
                     params
                 } else {
                     bind_columns(&columns, &prepared)
@@ -1821,6 +1871,10 @@ impl EntityFacade {
                         Ok(delete(entity, dialect, Some(&condition))?.sql)
                     } else if operation == "update" {
                         let condition = pk_condition(entity, &prepared)?;
+                        let condition = match &expected_stamp {
+                            Some(stamp) => Condition::and(vec![condition, Condition::equals(STAMP, stamp.clone())]),
+                            None => condition,
+                        };
                         Ok(update(entity, dialect, &columns, Some(&condition))?.sql)
                     } else if operation == "upsert" {
                         insert_or_update(entity, dialect, &columns)
@@ -1840,7 +1894,11 @@ impl EntityFacade {
             // A data load sends its writes without waiting; an update that then finds no row fails the file later. Its
             // creates and upserts may go out several rows to a statement. A MySQL update runs now, as it can count no
             // row for one that is there ([`Self::unchanged_on_mysql`]).
-            let deferred = !probe && !if_missing && operation != "delete" && !(mysql && operation == "update");
+            let deferred = expected_stamp.is_none()
+                && !probe
+                && !if_missing
+                && operation != "delete"
+                && !(mysql && operation == "update");
             affected = if deferred && pipelining(&tx) {
                 if operation == "update" {
                     let zero_rows = Some(self.missing_update(entity_name, &cache_values));
@@ -1858,17 +1916,26 @@ impl EntityFacade {
                 }
                 (crate::hooks::get().set_hit_detail)("update");
             } else if operation == "update" && affected == 0 {
+                if expected_stamp.is_some() {
+                    return Err(Error::new(format!(
+                        "{entity_name} was updated by someone else. Refresh before saving."
+                    )));
+                }
                 if !(mysql && self.unchanged_on_mysql(entity_name, &cache_values)?) {
                     return Err(Error::new(self.missing_update(entity_name, &cache_values)));
                 }
                 affected = 1;
+            } else if expected_stamp.is_some() {
+                self.with_entity(entity_name, |entity, _, _| {
+                    field_rw::audit_write(self, entity, "update", &cache_values, stored.as_ref())
+                })?;
             } else if if_missing {
                 if affected == 0 {
                     (crate::hooks::get().set_hit_detail)(RustOnlyEntityHits::CREATE_CONFLICT);
                     return Ok(0);
                 }
                 self.with_entity(entity_name, |entity, _, _| {
-                    field_rw::audit_write(self, entity, "create", &cache_values)
+                    field_rw::audit_write(self, entity, "create", &cache_values, None)
                 })?;
             }
         }
@@ -2022,11 +2089,15 @@ impl EntityFacade {
         update: bool,
     ) -> Result<FieldMap, Error> {
         self.with_entity(entity_name, |entity, _, _| {
-            Ok(convert_fields(
-                entity,
-                values,
-                (!update).then_some(|| self.write_stamp(entity_name)),
-            ))
+            let mut fields = convert_fields(entity, values, (!update).then_some(|| self.write_stamp(entity_name)));
+            if update {
+                for name in ["createdDate", "createdByUserId"] {
+                    if entity.field(name).is_some_and(|f| f.is_creation_stamp()) {
+                        fields.remove(name);
+                    }
+                }
+            }
+            Ok(fields)
         })
     }
 

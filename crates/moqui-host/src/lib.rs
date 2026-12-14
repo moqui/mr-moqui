@@ -66,16 +66,15 @@ use moqui_channels as _;
 mod acme;
 #[cfg(feature = "presenter")]
 pub mod browser_worker;
+pub mod chromium;
 #[cfg(feature = "presenter")]
 pub mod presenter;
-pub mod chromium;
 // The database drivers (crates/moqui-drivers), at their old path.
 pub use moqui_drivers as db;
 #[cfg(feature = "git")]
 mod ci_run;
 mod conf_cmd;
 // `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
-mod models_cmd;
 mod detach;
 mod devtools_cmd;
 #[cfg(feature = "tui")]
@@ -87,6 +86,7 @@ pub mod edge_link;
 #[cfg(all(feature = "axum", not(feature = "edge")))]
 #[path = "edge_link_off.rs"]
 mod edge_link;
+mod models_cmd;
 #[cfg(feature = "vault")]
 mod vault_cmd;
 #[cfg(not(feature = "vault"))]
@@ -148,9 +148,9 @@ mod chat_media;
 mod monitor;
 // A file's audio for a transcript (plans/archive/Machine-Learning.md §2.9): WAV and Ogg Opus in process, the rest
 // through the media helper; in every build.
-mod speech_audio;
 #[cfg(feature = "pdf")]
 pub mod pdf;
+mod speech_audio;
 // The PASS authority over gRPC (plans/archive/Edge-Node.md §5.5): direct on the gRPC listener and on the edge link, and the
 // sender of scripts' calls to one; with gRPC but no edge feature, an off stub for the listener.
 #[cfg(feature = "edge")]
@@ -228,9 +228,9 @@ mod guard_share;
 #[cfg(feature = "axum")]
 mod http;
 #[cfg(feature = "axum")]
-mod shed;
-#[cfg(feature = "axum")]
 pub mod in_process;
+#[cfg(feature = "axum")]
+mod shed;
 // the listener registry (plans/archive/Runtime-Config.md §3.1), where a server boots: the boot starts and stops its listeners
 // through it
 #[cfg(all(feature = "axum", feature = "code"))]
@@ -1267,6 +1267,10 @@ where
             let flags = parse_load_args(rest)?;
             REFUSE_UNSEALED_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
             dispatch_load(&flags)?;
+            Ok(None)
+        }
+        [command, flag, rest @ ..] if command == "lint" && flag == "--entities" => {
+            devtools_cmd::dispatch_entity_lint(rest)?;
             Ok(None)
         }
         [command, flag, dirs @ ..] if command == "lint" && flag == "--groovy" && !dirs.is_empty() => {

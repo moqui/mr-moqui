@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     (moqui_core::devtools::index) on dev instances: built in the background at startup, each file's rows replaced when
     a reload reads it again, so a restart keeps the index and a file whose hash is unchanged is not read again. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
-    <entity entity-name="DevArtifactFile" package="moqui.devtools" use="nontransactional" cache="never">
+    <entity entity-name="DevArtifactFile" package="moqui.devtools" rebuilt="true" use="nontransactional" cache="never">
         <description>A file the index has read: its hash, so an unchanged file is not read again, and whether its rows are
             stale because it no longer parses.</description>
         <field name="filePath" type="text-medium" is-pk="true"/>
@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stale" type="text-indicator"/>
         <field name="problem" type="text-long"/>
     </entity>
-    <entity entity-name="DevArtifact" package="moqui.devtools" use="nontransactional" cache="never">
+    <entity entity-name="DevArtifact" package="moqui.devtools" rebuilt="true" use="nontransactional" cache="never">
         <description>One artifact: an entity, field, service, screen, transition, form, anchor, ECA rule, REST resource,
             extension, script and the rest, with the file and line that define it.</description>
         <field name="artifactId" type="text-medium" is-pk="true"><description>entity:mantle.order.OrderHeader,
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DEV_ARTIFACT_COMP"><index-field name="component"/></index>
         <index name="DEV_ARTIFACT_PARENT"><index-field name="parentArtifactId"/></index>
     </entity>
-    <entity entity-name="DevArtifactRef" package="moqui.devtools" use="nontransactional" cache="never">
+    <entity entity-name="DevArtifactRef" package="moqui.devtools" rebuilt="true" use="nontransactional" cache="never">
         <description>One reference from an artifact to another: where it is made and how it refers. An extension's target
             (an extend-entity's entity, a screen-extend's base screen and its named anchors, an ECA rule's service or
             entity) is a reference too, so an extension whose target is gone is an unresolved reference.</description>
@@ -90,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- the screen paths and directory subscreens an update walks again -->
         <index name="DEV_AREF_KIND"><index-field name="toKind"/></index>
     </entity>
-    <entity entity-name="DevArtifactBinding" package="moqui.devtools" use="nontransactional" cache="never">
+    <entity entity-name="DevArtifactBinding" package="moqui.devtools" rebuilt="true" use="nontransactional" cache="never">
         <description>One value flowing into or out of a call's parameter: a service-call's field-map and the like, where it
             is written and what gives the value.</description>
         <field name="filePath" type="text-medium" is-pk="true"/>

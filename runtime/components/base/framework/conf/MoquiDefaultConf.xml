@@ -2161,6 +2161,7 @@
 
         <dictionary-type type="number-integer" java-type="Long" default-sql-type="NUMERIC(20,0)"/>
         <dictionary-type type="number-decimal" java-type="BigDecimal" default-sql-type="NUMERIC(26,6)"/>
+        <dictionary-type type="number-rate" java-type="BigDecimal" default-sql-type="NUMERIC(28,12)"/>
         <dictionary-type type="number-float" java-type="Double" default-sql-type="DOUBLE"/>
 
         <dictionary-type type="currency-amount" java-type="BigDecimal" default-sql-type="NUMERIC(24,4)"/>
@@ -2204,6 +2205,7 @@
                 default-startup-add-missing="true" default-runtime-add-missing="false">
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(30,12)"/>
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
             <database-type type="currency-precise" sql-type="DECIMAL(25,5)"/>
@@ -2217,6 +2219,7 @@
                 default-startup-add-missing="true" default-runtime-add-missing="false">
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(30,12)"/>
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
             <database-type type="currency-precise" sql-type="DECIMAL(25,5)"/>
@@ -2246,6 +2249,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2293,6 +2297,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2331,6 +2336,7 @@
 
             <database-type type="number-integer" sql-type="DECIMAL(20,0)"/>
             <database-type type="number-decimal" sql-type="DECIMAL(26,6)"/>
+            <database-type type="number-rate" sql-type="DECIMAL(28,12)"/>
             <database-type type="number-float" sql-type="DECIMAL(32,12)"/>
 
             <database-type type="currency-amount" sql-type="DECIMAL(24,4)"/>
@@ -2367,6 +2373,7 @@
 
             <database-type type="number-integer" sql-type="NUMBER(20,0)"/>
             <database-type type="number-decimal" sql-type="NUMBER(26,6)"/>
+            <database-type type="number-rate" sql-type="NUMBER(28,12)"/>
             <database-type type="number-float" sql-type="NUMBER(32,12)"/>
 
             <database-type type="currency-amount" sql-type="NUMBER(24,4)"/>
@@ -2435,6 +2442,7 @@
 
             <database-type type="number-integer" sql-type="INTEGER"/>
             <database-type type="number-decimal" sql-type="NUMERIC"/>
+            <database-type type="number-rate" sql-type="NUMERIC"/>
             <database-type type="number-float" sql-type="REAL"/>
 
             <database-type type="currency-amount" sql-type="NUMERIC"/>

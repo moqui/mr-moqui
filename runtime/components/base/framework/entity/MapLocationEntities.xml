@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- An owner's lock row: create#Share locks it while it counts the owner's active shares against
         location@max-active-shares. No foreign key names it, so no audience insert's key check waits on it, whatever the
         database. Made on first use. -->
-    <entity entity-name="LocationShareOwner" package="moqui.maps" use="transactional" cache="never">
+    <entity entity-name="LocationShareOwner" package="moqui.maps" runtime="true" use="transactional" cache="never">
         <field name="ownerUserId" type="id" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A share's latest position, one row a share, replaced by each report and deleted when the share ends. accuracy
         is in metres as the device gives it (at least 1000 for an approximate share), heading in degrees from north,
         speed in metres a second; an approximate share has neither. Never cached, never audited, never in a log. -->
-    <entity entity-name="LocationLatest" package="moqui.maps" use="transactional" cache="never">
+    <entity entity-name="LocationLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
         <field name="shareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
         age (never the position) shown to the owner. An exact share's row holds no coordinates (its times only), an
         approximate one's only the cell it holds. Deleted when the share ends or its owner turns takeXmppLocation off.
         Never cached, never audited, never in a log. -->
-    <entity entity-name="LocationXmppLatest" package="moqui.maps" use="transactional" cache="never">
+    <entity entity-name="LocationXmppLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
         <field name="shareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>

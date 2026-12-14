@@ -674,3 +674,39 @@ fn the_entity_members_keep_their_names_and_lengths() {
     .join(" | ");
     assert_eq!(moqui_lib::object::to_plain_string(&got), expected);
 }
+
+#[test]
+fn deprecated_metadata_remains_available_to_existing_scripts() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("moqui-deprecated-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Archived.xml"),
+        r#"<entities>
+            <entity entity-name="Archived" package="moqui.test" deprecated="true">
+                <field name="archiveId" type="id" is-pk="true"/>
+                <field name="oldLabel" type="text-medium" deprecated="true"/>
+            </entity>
+        </entities>"#,
+    )
+    .unwrap();
+    clear_context_stack();
+    let context = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open_groups_with_components("content", std::slice::from_ref(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    context.factory().set_entity(facade);
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    holds("ec.entity.getAllEntityNames('moqui.test.Archived').includes('moqui.test.Archived')");
+    holds("!ec.entity.getAllEntityNames(null, true).includes('moqui.test.Archived')");
+    holds("ec.entity.getAllEntitiesInfo(null, 'moqui.test.Archived', false, false)[0].deprecated");
+    holds("ec.entity.getEntityDefinition('moqui.test.Archived').entityInfo.deprecated");
+    holds("ec.entity.getEntityDefinition('moqui.test.Archived').getFieldInfo('oldLabel').deprecated");
+    holds("!ec.entity.getEntityDefinition('moqui.test.Archived').getFieldInfo('archiveId').deprecated");
+    holds("ec.entity.getAllEntityRelatedFields('moqui.test.Archived').every(field => field.deprecated)");
+    holds("ec.entity.getEntityDefinition('moqui.server.HttpSession').entityInfo.runtime");
+    holds("ec.entity.getEntityDefinition('moqui.devtools.DevArtifact').entityInfo.rebuilt");
+}

@@ -9,6 +9,15 @@ ${md.nav(up, rootHref)}
 
 - **${entity.isView ? "View entity" : "Entity"}:** ${md.code(name)}
 - **Defined in:** ${md.defined(component, location, line)}
+<#if entity.deprecated>
+- **Deprecated.** Kept for existing callers.
+</#if>
+<#if entity.runtime>
+- **Runtime state.** Keys stay compatible during rolling upgrades.
+</#if>
+<#if entity.rebuilt>
+- **Rebuilt from source.** A replacement table may use a new name.
+</#if>
 <#if !entity.isView>
 - **Table:** ${md.code(entity.table)}<#if entity.group> · **Group:** ${md.plain(entity.group)}</#if> · **Cache:** ${md.plain(entity.cache)}<#if entity.audit> · **Audit log:** ${md.plain(entity.audit)}</#if>
 </#if>
@@ -24,7 +33,7 @@ ${description}
 ## Fields
 
 ${md.table(withOrigin ? ["Field", "Type", "PK", "Not null", "Default", "Description", "From"] : ["Field", "Type", "PK", "Not null", "Default", "Description"],
-    entity.fields.map((field) => [md.code(field.name), md.code(field.type), md.yes(field.pk), md.yes(field.notNull), md.code(field.default), field.description]
+    entity.fields.map((field) => [md.code(field.name), md.code(field.type), md.yes(field.pk), md.yes(field.notNull), md.code(field.default), (field.deprecated ? "Deprecated. " : "") + field.description]
         .concat(withOrigin ? [md.plain(field.extension)] : [])))}
 <#if entity.relationships.length>
 ## Relationships

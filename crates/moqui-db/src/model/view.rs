@@ -142,6 +142,7 @@ pub struct FieldAlias {
     pub encrypt_key: Vec<String>,
     /// The member field's `ai-opt-out`, once the view is completed.
     pub ai_opt_out: bool,
+    pub deprecated: bool,
     pub enable_localization: bool,
     pub from_alias_all: bool,
     /// Full name of the member entity a column alias reads. Set when the view is completed.
@@ -564,6 +565,7 @@ impl EntityModel {
                 alias.encrypt = source.encrypt;
                 alias.blind_index = source.blind_index;
                 alias.is_blind_index = source.is_blind_index;
+                alias.deprecated = source.deprecated;
                 alias.ai_opt_out = source.ai_opt_out;
                 alias.enable_localization = source.enable_localization;
                 alias.member_entity = Some(member.full_name.clone());
@@ -759,5 +761,6 @@ pub(super) struct SourceField {
     pub blind_index: bool,
     pub is_blind_index: bool,
     pub ai_opt_out: bool,
+    pub deprecated: bool,
     pub enable_localization: bool,
 }

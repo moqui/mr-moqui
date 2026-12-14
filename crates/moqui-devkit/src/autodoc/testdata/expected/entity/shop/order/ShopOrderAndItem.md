@@ -4,6 +4,7 @@ Up: [shop.order](README.md) · [All artifacts](../../../README.md)
 
 - **View entity:** `shop.order.ShopOrderAndItem`
 - **Defined in:** `component://autodoc-shop/entity/ShopEntities.xml` line 28 (autodoc-shop)
+- **Deprecated.** Kept for existing callers.
 - **Primary key:** `orderId`
 
 Orders with their items.

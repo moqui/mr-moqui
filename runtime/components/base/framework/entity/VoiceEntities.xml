@@ -197,7 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="alertedDate" type="date-time"/>
     </entity>
 
-    <entity entity-name="CallLimitLock" package="moqui.call" use="transactional" cache="never">
+    <entity entity-name="CallLimitLock" package="moqui.call" runtime="true" use="transactional" cache="never">
         <description>The row placing a phone call, a forward, a transfer to a number or an added number locks (lockKey
             all) before it counts the calls at once and in a day against the VoicePolicy and VoiceUserSetting limits, held
             until its transaction ends, so calls placed at once cannot pass a limit together. The count is the call rows
@@ -209,7 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="SipNode" package="moqui.call" use="nontransactional" cache="never">
+    <entity entity-name="SipNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
         <description>A server whose SIP engine is up: its instance id (the cluster's), the SIP and SIP-over-TLS addresses
             it listens on, its RTP port range, and the last time it said it was up (every 20 seconds, as a CallMediaNode).
             A phone call goes to a node that is both a live SipNode and a live CallMediaNode.</description>
@@ -361,7 +361,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.SipDevice" short-alias="device"/>
     </entity>
 
-    <entity entity-name="SipRegistration" package="moqui.call" use="nontransactional" cache="never">
+    <entity entity-name="SipRegistration" package="moqui.call" runtime="true" use="nontransactional" cache="never">
         <description>A binding of a registered device (RFC 3261 §10, RFC 5626), as the SIP engine of instanceId holds it:
             the Contact URI, the flow it came over (transport, the source address and port as rport gives them; a call to
             the phone goes back over it), its Call-ID and CSeq, its Outbound instance (+sip.instance) and reg-id when it uses

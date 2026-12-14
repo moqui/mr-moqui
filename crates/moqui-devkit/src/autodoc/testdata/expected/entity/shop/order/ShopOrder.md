@@ -19,7 +19,7 @@ One per checkout; its items are ShopOrderItem records.
 | `statusId` | `id` |  |  |  |  |  |
 | `placedDate` | `date-time` |  | yes |  |  |  |
 | `grandTotal` | `currency-amount` |  |  | `0` |  |  |
-| `siteNote` | `text-medium` |  |  |  | A note the site keeps. | autodoc-site |
+| `siteNote` | `text-medium` |  |  |  | Deprecated. A note the site keeps. | autodoc-site |
 | `lastUpdatedStamp` | `date-time` |  |  |  |  |  |
 
 ## Relationships

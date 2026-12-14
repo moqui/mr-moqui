@@ -140,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A place of a run. placeId is internal (the run and the row's place in it); gersId with the run's release is the
         external reference, which a later release may change (GERS stability varies). Search reads the places of active
         runs only. -->
-    <entity entity-name="OverturePlace" package="moqui.maps" use="transactional" cache="never">
+    <entity entity-name="OverturePlace" package="moqui.maps" rebuilt="true" use="transactional" cache="never">
         <field name="placeId" type="id-long" is-pk="true"/>
         <field name="importId" type="id"/>
         <field name="gersId" type="text-short"/>
@@ -173,7 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
         source wrote them. positionKind is what the point stands for when its source says (an entrance, a building or
         parcel centre, a road position): Overture's schema 2.0 says none, so it is empty and a match says the kind is not
         stated. Nothing links to a row across runs, and no record, Geo or point is written from one. -->
-    <entity entity-name="OvertureAddress" package="moqui.maps" use="transactional" cache="never">
+    <entity entity-name="OvertureAddress" package="moqui.maps" rebuilt="true" use="transactional" cache="never">
         <field name="addressId" type="id-long" is-pk="true"/>
         <field name="importId" type="id"/>
         <field name="gersId" type="text-short"/>

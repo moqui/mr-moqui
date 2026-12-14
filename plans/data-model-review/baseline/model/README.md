@@ -18,7 +18,7 @@ and `../moqui`. The tracked checksums cover these three generated JSON files.
 |---|---|---:|---:|---:|---:|
 | framework.json | MR base and dev | 663 | 63 | 7,442 | 437 |
 | apps.json | MR base, addon, dev and test | 1,529 | 424 | 18,240 | 1,097 |
-| java.json | Java framework, base-component and component | 575 | 331 | 4,941 | 108 |
+| java.json | Java framework, base and add-on components | 575 | 331 | 4,941 | 108 |
 
 The exporter runs `moqui autodoc` and [a custom template](Entity.fancy) against the linked
 model. Each file contains `entities` by full name, `sourceFiles` with SHA-256 hashes of the

@@ -172,7 +172,9 @@ function ensureRoom(p) {
     room = ec.entity.makeValue(ROOM)
     room.setSequencedIdPrimary()
     room.setFields({ roomTypeEnumId: 'CrtPrivate', roomName, topic: kind === 'direct' ? L('iMessage') : L('iMessage group'),
-      visibilityEnumId: 'CrvMembers', createdByUserId: owner.userId, createdDate: now, lastEventSeq: 0, lastEventDate: now }, true, null, null)
+      visibilityEnumId: 'CrvMembers', lastEventSeq: 0, lastEventDate: now }, true, null, null)
+    // An inbound worker creates the room on behalf of the bridge owner.
+    room.set('createdByUserId', owner.userId)
     room.create()
     // a mapping whose room is gone ends, and the chat gets a new room
     if (mapping) {

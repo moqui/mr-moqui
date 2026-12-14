@@ -63,6 +63,7 @@ const transcripts = (userId, verb, parameters) => as(userId, "org.moqui.call.Cal
 const make = (entityName, fields) => sys(() => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
+    if (fields.createdDate != null) row.set("createdDate", fields.createdDate)
     row.create()
     return row
 })

@@ -235,7 +235,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="CallConnection" package="moqui.call" use="transactional" cache="never">
+    <entity entity-name="CallConnection" package="moqui.call" runtime="true" use="transactional" cache="never">
         <description>A leg's signaling socket. Binding a socket to a leg (bind#Connection) claims the leg's next generation
             and fences the older connection (CcsReplaced): the media node refuses frames of an older generation. The host
             refreshes lastHeartbeatDate while the socket is open; a closed (CcsClosed) or silent connection with no newer
@@ -359,7 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_GUEST_LINK"><index-field name="callLinkId"/><index-field name="revokedDate"/></index>
     </entity>
 
-    <entity entity-name="CallMediaNode" package="moqui.call" use="nontransactional" cache="never">
+    <entity entity-name="CallMediaNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
         <description>A server holding call media: its instance id (the cluster's), the address browsers send media to, and
             the last time it said it was up (the host refreshes it while its media socket is open). A call's media node
             whose heartbeat is older than the grace period is lost: its calls end with CerMediaNodeLost.</description>
@@ -694,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CALL_CAPT_NOTICE_SES"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
     </entity>
 
-    <entity entity-name="CallAssistNamed" package="moqui.call" use="transactional" cache="never">
+    <entity entity-name="CallAssistNamed" package="moqui.call" runtime="true" use="transactional" cache="never">
         <description>Assist in calls (plans/archive/Machine-Learning.md §2.8): a leg whose person said their assistant's name alone,
             answered "Yes?", and until when that leg's next words are the request (hear#CallAssist, call_assist.rs). One
             member hears a call (CallCaptions.assistNodeId); kept here, not in its memory, so a member that takes the

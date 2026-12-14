@@ -30,6 +30,7 @@ function sys(run) {
 const make = (entityName, fields) => sys(() => {
     const row = ec.entity.makeValue(entityName)
     row.setFields(fields, true, null, null)
+    if (fields.createdDate != null) row.set("createdDate", fields.createdDate)
     row.create()
 })
 const username = userId => userId.toLowerCase().replace(/_/g, ".")

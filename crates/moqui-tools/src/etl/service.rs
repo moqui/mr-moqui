@@ -947,7 +947,12 @@ pub fn match_fields(columns: &[String], fields: &[String]) -> Vec<(String, Optio
 fn target_fields(facade: &EntityFacade, kind: TargetKind, name: &str) -> Result<Vec<String>, LibError> {
     match kind {
         TargetKind::Entity => facade.with_entity(name, |entity, _, _| {
-            Ok(entity.fields.iter().map(|field| field.name.clone()).collect())
+            Ok(entity
+                .fields
+                .iter()
+                .filter(|field| field.is_pk || !field.deprecated)
+                .map(|field| field.name.clone())
+                .collect())
         }),
         TargetKind::Service => match moqui_core::service::info::service_definition_info(name) {
             Some(info) => Ok(match info.get("inParameterNames") {

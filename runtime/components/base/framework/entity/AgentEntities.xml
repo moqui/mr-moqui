@@ -1027,7 +1027,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGPR_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
-    <entity entity-name="BrowserWorker" package="moqui.agent" use="nontransactional" cache="never">
+    <entity entity-name="BrowserWorker" package="moqui.agent" runtime="true" use="nontransactional" cache="never">
         <description>A browser worker a node holds a link to (plans/archive/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
             is: the node refreshes it while the link is up; one whose heartbeat is older than a minute is gone.</description>
         <field name="workerId" type="text-medium" is-pk="true"/>

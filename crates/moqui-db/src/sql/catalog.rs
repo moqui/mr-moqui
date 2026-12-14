@@ -29,7 +29,7 @@ pub struct SchemaCatalogSql {
     /// `table_name`, `column_name`, `column_type`; a table with no columns has one row with null column.
     pub columns: &'static str,
     /// `table_name`, `index_name`, `is_unique`, `is_primary`, `is_valid`, `is_constraint` (the index behind a primary
-    /// key, unique or exclusion constraint), `column_names` (comma separated, in index order; an expression is left out).
+    /// key, unique or exclusion constraint), `column_names` (comma separated, in key order, with placeholders for expressions).
     pub indexes: &'static str,
     /// `table_name`, `constraint_name`, `referenced_table`, `is_valid`, `column_names` (comma separated, in key order).
     pub foreign_keys: &'static str,
@@ -46,8 +46,10 @@ pub const POSTGRES_INDEXES: &str = "SELECT t.relname AS table_name, i.relname AS
      x.indisunique AS is_unique, x.indisprimary AS is_primary, x.indisvalid AS is_valid, \
      EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid AND k.conrelid = x.indrelid \
      AND k.contype IN ('p', 'u', 'x')) AS is_constraint, \
-     (SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) \
-     JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum) AS column_names \
+     (SELECT string_agg(coalesce(a.attname::text, '<expression>'), ',' ORDER BY k.ord) \
+     FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) \
+     LEFT JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum \
+     WHERE k.ord <= x.indnkeyatts) || CASE WHEN x.indpred IS NULL THEN '' ELSE ',<partial>' END AS column_names \
      FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid \
      JOIN pg_namespace n ON n.oid = t.relnamespace \
      WHERE n.nspname = current_schema() AND t.relkind IN ('r', 'p')";
@@ -72,7 +74,8 @@ pub const MYSQL_COLUMNS: &str = "SELECT c.TABLE_NAME AS table_name, c.COLUMN_NAM
 pub const MYSQL_INDEXES: &str = "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, \
      MIN(NON_UNIQUE) = 0 AS is_unique, INDEX_NAME = 'PRIMARY' AS is_primary, 1 AS is_valid, \
      INDEX_NAME = 'PRIMARY' OR MIN(NON_UNIQUE) = 0 AS is_constraint, \
-     GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS column_names \
+     GROUP_CONCAT(CASE WHEN SUB_PART IS NOT NULL THEN '<prefix>' ELSE COALESCE(COLUMN_NAME, '<expression>') END \
+     ORDER BY SEQ_IN_INDEX SEPARATOR ',') AS column_names \
      FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = database() \
      GROUP BY TABLE_NAME, INDEX_NAME";
 

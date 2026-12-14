@@ -228,8 +228,26 @@ pub(super) fn convert_fields(
         values.retain(|name, _| entity.field(name).is_some());
     }
     if let Some(stamp) = stamp {
-        if entity.field(STAMP).is_some() && values.get(STAMP).is_none_or(Value::is_null) {
-            values.insert(Arc::from(STAMP), stamp());
+        // A trusted loader can pass an explicit null for unknown history. Request binding omits
+        // provenance entirely. Only a missing creation field gets the current time or user.
+        let created =
+            entity.field("createdDate").is_some_and(|f| f.is_creation_stamp()) && !values.contains_key("createdDate");
+        let updated = entity.has_field(STAMP) && values.get(STAMP).is_none_or(Value::is_null);
+        if created || updated {
+            let time = stamp();
+            if created {
+                values.insert(Arc::from("createdDate"), time.clone());
+            }
+            if updated {
+                values.insert(Arc::from(STAMP), time);
+            }
+        }
+        if entity.field("createdByUserId").is_some_and(|f| f.is_creation_stamp())
+            && !values.contains_key("createdByUserId")
+        {
+            if let Some(user) = (crate::hooks::get().user_id)().filter(|id| !id.is_empty()) {
+                values.insert(Arc::from("createdByUserId"), Value::string(user));
+            }
         }
     }
     values

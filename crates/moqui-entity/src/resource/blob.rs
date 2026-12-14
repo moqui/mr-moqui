@@ -561,8 +561,10 @@ impl BlobWriter {
         }
         let store = self.store.clone();
         let _guard = guard();
-        if let Some(existing) = store.stat(&id)? {
-            store.freshen(&id)?;
+        // Collection may have removed an old blob since the initial lookup. Only discard this
+        // upload if the existing row was freshened and we can read its current storage key.
+        let existing = if store.freshen(&id)? { store.stat(&id)? } else { None };
+        if let Some(existing) = existing {
             self.discard();
             return Ok(existing);
         }

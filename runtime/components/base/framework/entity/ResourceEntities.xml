@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="GmmRebase" enumTypeId="GitMergeMethod" enumCode="rebase" sequenceNum="4" description="Rebase"/>
         </seed-data>
     </entity>
-    <entity entity-name="GitLease" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitLease" package="moqui.resource" runtime="true" use="nontransactional" cache="never">
         <description>A lease one cluster member holds on a named git resource until leaseUntil, renewed while held
             (docs/interfaces/Git-Hosting.md, Shared storage in a cluster): repository:[repositoryId] for the writers
             of a repository on shared storage and for a fork against a delete, fetch-due for the pass of mirror
@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="leaseUntil" type="date-time"/>
         <field name="takenDate" type="date-time"/>
     </entity>
-    <entity entity-name="GitReviewRefusal" package="moqui.resource" use="nontransactional" cache="never">
+    <entity entity-name="GitReviewRefusal" package="moqui.resource" runtime="true" use="nontransactional" cache="never">
         <description>A push for review or a proposal of an account with no push right that was refused, counted by the
             hour on every cluster member against git-server review-max-refused (plans/Dogfood.md DG13). Written by a
             statement of its own, committed at once, so a refusal whose request rolls back still counts; an account's
@@ -345,11 +345,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deleteRefs" type="text-indicator"><description>Y: refs of the mirror the patterns cover that are gone
             here are deleted there</description></field>
         <field name="enabled" type="text-indicator"><description>N: not pushed</description></field>
-        <field name="createdByUserId" type="id"><description>Who stored it, or last gave its credential: told when its
+        <field name="createdByUserId" type="id"/>
+        <field name="credentialUserId" type="id"><description>Who stored it, or last gave its credential: told when its
             pushes start to fail (notification topic GitMirrorFailure). Its pushes are held to this user's delete right
             on the repository: one who lost it pauses the mirror (enabled N) instead of using the credential.</description></field>
         <field name="storedAuthzDisabled" type="text-indicator"><description>Y when it (or its credential) was stored
-            with authorization disabled, by the application: its pushes are not held to createdByUserId's right</description></field>
+            with authorization disabled, by the application: its pushes are not held to credentialUserId's right</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="lastPushDate" type="date-time"><description>When a push last worked</description></field>
         <field name="lastResult" type="text-long"><description>What the last push did, or failed</description></field>
@@ -554,6 +555,26 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chunkCount" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <index name="CONTENT_BLOB_KEY"><index-field name="storageKey"/></index>
+    </entity>
+    <entity entity-name="ProtectedContentUse" package="moqui.resource" cache="never">
+        <description>One relying action's immutable version, independent of its working file. Release that use only
+            after retention. An absent retainUntilDate means indefinite retention. Imported bytes carry an observation
+            date and their original digest when known. Only verified versions may be reused.</description>
+        <field name="contentUseId" type="id" is-pk="true"/>
+        <field name="recordEntityName" type="text-medium" create-only="true" not-null="true"/>
+        <field name="recordId" type="id" create-only="true" not-null="true"/>
+        <field name="purpose" type="text-short" create-only="true" not-null="true"/>
+        <field name="audience" type="text-short" create-only="true" not-null="true"/>
+        <field name="retainUntilDate" type="date-time" create-only="true"/>
+        <field name="blobId" type="id-long" create-only="true"><description>SHA-256 of the raw bytes in lowercase
+            hex, absent when imported bytes are missing.</description></field>
+        <field name="originalHash" type="id-long" create-only="true"/>
+        <field name="observedDate" type="date-time" create-only="true"/>
+        <field name="verified" type="text-indicator" create-only="true" not-null="true"/>
+        <field name="createdDate" type="date-time" create-only="true"/>
+        <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
+        <index name="PROT_USE_BLOB"><index-field name="blobId"/></index>
+        <index name="PROT_USE_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
     <entity entity-name="ContentBlobChunk" package="moqui.resource" group="content" use="nontransactional" cache="never">
         <field name="storageKey" type="id-long" is-pk="true"/>
@@ -871,7 +892,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
-    <entity entity-name="WikiPageLink" package="moqui.resource.wiki" use="nontransactional" cache="never">
+    <entity entity-name="WikiPageLink" package="moqui.resource.wiki" rebuilt="true" use="nontransactional" cache="never">
         <description>A link in a page's text to another wiki page, indexed by update#WikiPage from the page's markdown (or
             HTML) each time its text is written: the target as written (linkTarget), the space and path it names
             (toWikiSpaceId, toPagePath; a relative path from the page's own place), and toWikiPageId when a page is there by

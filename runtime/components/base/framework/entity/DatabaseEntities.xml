@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"/>
         <field name="userId" type="id"/>
         <field name="instanceId" type="id-long"/>
-        <field name="createdDate" type="date-time" default="ec.user.nowTimestamp"/>
+        <field name="createdDate" type="date-time"/>
         <field name="startTime" type="date-time"/>
         <field name="endTime" type="date-time"/>
         <field name="lockTimeoutMs" type="number-integer"/>
@@ -127,7 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DB_AUDIT_RUN"><index-field name="runId"/></index>
     </entity>
 
-    <entity entity-name="SqlRunToken" package="moqui.database" use="transactional" cache="never">
+    <entity entity-name="SqlRunToken" package="moqui.database" runtime="true" use="transactional" cache="never">
         <description>The one-time confirmation of a SQL run with changes allowed (§8.2), issued by classify#Sql and
             spent by run#Sql or explain#Sql on any instance: a delete that must remove exactly this row. tokenHash is the
             SHA-256 of the token (the token itself is only the client's); textHash the SHA-256 of the script it confirms.

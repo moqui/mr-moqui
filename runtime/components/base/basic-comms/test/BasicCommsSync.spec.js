@@ -738,12 +738,15 @@ feature("the jobs clean up: an upload left past its hours, and a clientRef past 
             const upload = ec.entity.find("moqui.basic.client.ClientUpload").condition("uploadId", "sync-up-1").one()
             upload.set("lastChunkDate", old)
             upload.update()
-            const ref = ec.entity.find("moqui.basic.client.ClientRequestRef").condition("clientRef", "sync-read-1").one()
-            ref.set("createdDate", old)
-            ref.update()
         })
         const uploads = sys(() => call(SYNC + "clean#ClientUploads", {hours: 24}))
-        const refs = sys(() => call(SYNC + "clean#ClientRequests", {days: 2}))
+        let refs
+        ec.user.setEffectiveTime(Date.now() + 3 * 86400000)
+        try {
+            refs = sys(() => call(SYNC + "clean#ClientRequests", {days: 2}))
+        } finally {
+            ec.user.setEffectiveTime(null)
+        }
         const status = attempt(SYNC + "get#UploadStatus", {uploadId: "sync-up-1"})
         const kept = attempt(SYNC + "get#UploadStatus", {uploadId: "sync-up-2"})
         const left = sys(() =>

@@ -188,11 +188,12 @@ along with this software (see the LICENSE.md file). If not, see
                     reviewTopic: pushed && reviewTopic ? String(reviewTopic) : null,
                     targetRef: target, statusId: isImported ? importedStatus : (draft ? 'GmrDraft' : 'GmrOpen'), authorUserId: author,
                     importedByUserId: isImported ? me : null,
-                    createdDate: created, lastUpdatedDate: created, mergeableEnumId: importedStatus === 'GmrMerged' ? 'GmaMerged' : 'GmaUnchecked', hiddenDate: hidden ? now : null,
+                    lastUpdatedDate: created, mergeableEnumId: importedStatus === 'GmrMerged' ? 'GmaMerged' : 'GmaUnchecked', hiddenDate: hidden ? now : null,
                     mergedDate: isImported && importedStatus === 'GmrMerged' ? (mergedDate || closedDate || created) : null,
                     closedDate: isImported && (importedStatus === 'GmrMerged' || importedStatus === 'GmrClosed')
                         ? (closedDate || mergedDate || created) : null,
                     mergeMethodEnumId: mergeMethodEnumId || null, deleteSourceBranch: deleteSourceBranch && !pushed ? 'Y' : 'N'}, true, null, null)
+                if (isImported) mr.set("createdDate", created)
                 mr.create()
                 // a repository that has held a hidden merge request reads commits by id through its refs only, from then on
                 const noteHidden = () => ec.entity.find('moqui.resource.GitRepository').condition('repositoryId', repositoryId)

@@ -101,6 +101,11 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     // the replay keys of signed requests: a generic delete would let a captured message through again (SEC-DAT-90)
     "signaturereplay",
     "sqlruntoken",
+    // A protected version is read through its relying record, never by blob id, storage key or use id alone.
+    "protectedcontentuse",
+    "contentblob",
+    "contentblobchunk",
+    "contentblobupload",
     "databaseconnection",
     "databasejob",
     "databasejobstatement",

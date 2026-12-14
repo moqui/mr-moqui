@@ -176,7 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="ChatComposerSuggestion" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatComposerSuggestion" package="moqui.chat" runtime="true" use="transactional" cache="never">
         <description>The suggested drafts a member sees above the room's composer (docs/tools/Comms.md "Composer
             suggestions"): up to 3 short texts that an app sets (ChatSuggestServices.set#ComposerSuggestions). A tap puts the
             text in the composer and sends nothing; the member edits it or sends it as it is. A tap (use#ComposerSuggestion) or
@@ -421,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
-    <entity entity-name="ChatLinkPreview" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatLinkPreview" package="moqui.chat" runtime="true" use="transactional" cache="never">
         <description>The preview of a link (get#LinkPreview), kept a day, or an hour for a link that could not be read
             (failed Y), so a link posted again is not fetched again. Text only: no image is kept or loaded.</description>
         <field name="urlHash" type="id-long" is-pk="true"><description>The SHA-256 of the URL, hex</description></field>
@@ -1148,7 +1148,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
     </entity>
-    <entity entity-name="ChatCommandMore" package="moqui.chat" use="transactional" cache="never">
+    <entity entity-name="ChatCommandMore" package="moqui.chat" runtime="true" use="transactional" cache="never">
         <description>The rest of the last chat command answer in a room that was cut to fit its network, which the room's
             next more gives: one row per room, replaced by the next answer, taken by more, ignored after expireDate (30
             minutes) or for another user.</description>

@@ -228,7 +228,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="AGM" name="artifactTypeEnumId"/>
         <alias entity-alias="AGM" name="nameIsPattern"/>
     </view-entity>
-    <entity entity-name="ArtifactTarpitLock" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="ArtifactTarpitLock" package="moqui.security" runtime="true" use="transactional" cache="never">
         <description>Deny access to the artifact for the user until releaseDateTime is reached.</description>
         <field name="artifactTarpitLockId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -425,7 +425,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="permissionThruDate" entity-alias="UGP" field="thruDate"/>
     </view-entity>
 
-    <entity entity-name="SignatureReplay" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="SignatureReplay" package="moqui.security" runtime="true" use="transactional" cache="never">
         <description>The replay keys of signed requests (a system message's HMAC, a chat bridge webhook's signature),
             seen by every cluster member: a key is taken by the insert of its hash (service/replay_store.rs,
             SEC-DAT-90). Only that code writes the rows.</description>
@@ -466,7 +466,7 @@ along with this software (see the LICENSE.md file). If not, see
             tokens had a scope (a description and no deviceName), which is git's too.</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
-    <entity entity-name="UserAppCode" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="UserAppCode" package="moqui.security" runtime="true" use="transactional" cache="never">
         <description>The single-use code of an installed app's SSO sign-in (org.moqui.sso.AuthServices.issue#AppCode,
             RFC 8252): handed to the app by its redirect URI once the provider signed the browser in, and taken once,
             for a minute, with the PKCE verifier of codeChallenge, for a device key (exchange#AppCode).</description>
@@ -1182,7 +1182,7 @@ along with this software (see the LICENSE.md file). If not, see
                 each server's counts every half minute or so; advisory, not part of the wrap), so the Keys screen warns
                 well before the nonce limit of a random 96-bit nonce (plans/archive/Sealed-Secrets.md §6).</description></field>
     </entity>
-    <entity entity-name="SecretKeyringAck" package="moqui.security" use="configuration" cache="never">
+    <entity entity-name="SecretKeyringAck" package="moqui.security" runtime="true" use="configuration" cache="never">
         <description>A member's load of a pending keyring version (plans/archive/Sealed-Secrets.md §3.4): written by the member's
             heartbeat once the version opens there, so a cluster's rotation makes it active only when every live member
             holds it, and dropped once it is active. A row of keyId keyring-protocol.2 is a member's mark, written at each

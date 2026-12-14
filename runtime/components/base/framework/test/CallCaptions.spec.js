@@ -233,6 +233,7 @@ feature("a kept caption goes after calls/captions@retention-days, and a recordin
             const row = ec.entity.makeValue("moqui.call.CallTranscript")
             row.setFields(Object.assign({callSessionId: theCall.callSessionId, statusId: "CtsDone"}, fields), true, null, null)
             row.setSequencedIdPrimary()
+            row.set("createdDate", fields.createdDate)
             row.create()
             return row.callTranscriptId
         })

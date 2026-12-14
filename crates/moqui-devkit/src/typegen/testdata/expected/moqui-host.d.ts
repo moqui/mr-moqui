@@ -624,6 +624,17 @@ interface MoquiEntityFacade {
     /** Each value created, in order. */
     createBulk(values: Iterable<EntityValue>): void;
     getEntityGroupName(entityName: string): string | null;
+    /** Names for discovery. Existing callers see deprecated entities unless they opt out. */
+    getAllEntityNames(filterRegexp?: string | null, excludeDeprecated?: boolean): string[];
+    getAllEntitiesInfo(orderByField?: string | null, filterRegexp?: string | null, masterEntitiesOnly?: boolean,
+        excludeViewEntities?: boolean): (MoquiMap & { fullEntityName: string; entityName: string; package: string;
+        tableName: string; isView: string; encryptedFields: string[]; deprecated: boolean; rebuilt: boolean; runtime: boolean })[];
+    getAllEntityRelatedFields(entityName: string, orderByField?: string | null, dbViewEntityName?: string | null):
+        (MoquiMap & { entityName: string; fieldName: string; type: string; inDbView: boolean; deprecated: boolean })[];
+    getEntityDefinition(entityName: string): (MoquiMap & {
+        entityInfo: MoquiMap & { deprecated: boolean; rebuilt: boolean; runtime: boolean };
+        getFieldInfo(fieldName: string): (MoquiMap & { name: string; type: string; isPk: boolean; deprecated: boolean }) | null;
+    }) | null;
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
     readonly conditionFactory: {
         /** A condition joined to another: `makeCondition(left, "or", right)`. */

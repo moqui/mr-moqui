@@ -41,7 +41,8 @@ def java_project(work, java):
     project = work / "project"
     project.mkdir()
     (project / "framework").symlink_to(java / "framework")
-    for group in ("base-component", "component"):
+    for directory in sorted((java / "runtime").glob("*component")):
+        group = directory.name
         for source in (java / "runtime" / group).iterdir():
             if not source.is_dir():
                 continue

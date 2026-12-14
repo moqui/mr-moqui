@@ -310,7 +310,8 @@ impl<'a> FieldEnums<'a> {
 
 fn field_schema(field_type: &str) -> moqui_lib::object::ValueMap {
     let json_type = match field_type {
-        "number-integer" | "number-float" | "number-decimal" | "currency-amount" | "currency-precise" => "number",
+        "number-integer" | "number-float" | "number-decimal" | "number-rate" | "currency-amount"
+        | "currency-precise" => "number",
         _ => "string",
     };
     let mut map = IndexMap::default();

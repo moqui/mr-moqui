@@ -121,8 +121,10 @@ function ensureRoom(p) {
     room.setSequencedIdPrimary()
     const topic = kind === 'direct' ? L('GroupMe direct messages')
       : kind === 'topic' ? ec.resource.expand(L('GroupMe Topic in ${group}'), '', { group: parentName || name }) : L('GroupMe group')
-    room.setFields({ roomTypeEnumId: 'CrtPrivate', roomName, topic, visibilityEnumId: 'CrvMembers', createdByUserId: owner.userId,
-      createdDate: now, lastEventSeq: 0, lastEventDate: now }, true, null, null)
+    room.setFields({ roomTypeEnumId: 'CrtPrivate', roomName, topic, visibilityEnumId: 'CrvMembers',
+      lastEventSeq: 0, lastEventDate: now }, true, null, null)
+    // An inbound worker creates the room on behalf of the bridge owner.
+    room.set('createdByUserId', owner.userId)
     room.create()
     // a mapping whose room is gone ends, and the group gets a new room
     if (mapping) {

@@ -802,6 +802,37 @@ fn gc_options(dry_run: bool) -> super::gc::GcOptions {
 }
 
 #[test]
+fn protected_version_survives_removal_of_an_unreachable_git_object() {
+    use moqui_core::resource::protected::{protect, read_verified, Evidence, Reliance};
+    let fixture = fixture("protected");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "proofs", "db", None, None);
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let resources = fixture.context.factory().resource();
+    let path = "git://proofs/proof.txt";
+    resources.write_bytes(path, b"superseded").unwrap();
+    let store = super::db::DbStore::new(fixture.entity.clone(), "proofs", super::db::object_cache());
+    let issued = store.write(Kind::Blob, b"issued").unwrap();
+    let (_, reviewed) = store.find(&issued).unwrap().unwrap();
+    let use_ = Reliance {
+        record_entity_name: "moqui.test.Action".into(),
+        record_id: "A".into(),
+        purpose: "decision".into(),
+        audience: "reviewers".into(),
+        retain_until: None,
+    };
+    let version = protect(&fixture.entity, &use_, Evidence::Current(&reviewed), |_, _| Ok(true)).unwrap();
+    store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
+    let outcome = provider.gc(Some("proofs"), &gc_options(false)).unwrap();
+    assert_eq!(outcome[0].1.as_ref().unwrap().deleted, 1);
+    assert!(!rows_of(&fixture.entity, "proofs").contains_key(&issued.to_string()));
+    assert_eq!(
+        read_verified(&fixture.entity, &version.use_id, |_, _| Ok(true)).unwrap(),
+        b"issued"
+    );
+}
+
+#[test]
 fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
     let fixture = fixture("gc");
     let _entered = fixture.context.enter();

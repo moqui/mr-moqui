@@ -682,10 +682,12 @@ feature(
                 externalUserId: "7700123",
                 displayName: "Lee on GroupMe"
             })
-            return {made, out: people(A)}
+            const creator = sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", made.chatRoomId).one().createdByUserId)
+            return {made, creator, out: people(A)}
         },
-        then({made, out}) {
+        then({made, creator, out}) {
             made.created
+            creator == A
             const lee = personOf(out, made.chatRoomId)
             lee != null
             keys(lee) == "ext:" + GROUPME_USER

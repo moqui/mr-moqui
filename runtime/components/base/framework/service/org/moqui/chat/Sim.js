@@ -384,8 +384,6 @@ function ensureRoom(p) {
                 : ec.resource.expand("Texts with ${theirs} on this phone", "", {theirs})
             ).slice(0, 255),
             visibilityEnumId: "CrvMembers",
-            createdByUserId: owner,
-            createdDate: now,
             lastEventSeq: 0,
             // dated by the text that makes it: an import's rooms stay in their own order, below newer rooms
             lastEventDate: originAt
@@ -394,6 +392,8 @@ function ensureRoom(p) {
         null,
         null
     )
+    // An inbound worker creates the room on behalf of the bridge owner.
+    room.set("createdByUserId", owner)
     room.create()
     // a mapping whose room is gone ends, and the thread gets a new room
     if (mapping) {

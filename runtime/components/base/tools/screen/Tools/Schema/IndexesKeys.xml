@@ -67,6 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
                     table.columnTypes?.length ? 'type ' + table.columnTypes.map((type) => type.column + ' ' + type.actual + ' (model ' + type.expected + ')').join(', ') : '']
                     .filter(Boolean).join('; '),
                 indexes: [table.missingIndexes?.length ? 'missing ' + names(table.missingIndexes) : '',
+                    table.changedIndexes?.length ? 'changed ' + table.changedIndexes.map((item) => item.primary ? 'primary key' : item.name).join(', ') : '',
                     table.invalidIndexes?.length ? 'invalid ' + names(table.invalidIndexes) : '',
                     table.extraIndexes?.length ? 'extra ' + names(table.extraIndexes) : ''].filter(Boolean).join('; '),
                 keys: [table.missingForeignKeys?.length ? 'missing ' + names(table.missingForeignKeys) : '',

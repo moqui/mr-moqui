@@ -1802,8 +1802,12 @@ fn a_stamp_set_on_a_found_value_is_kept_without_a_row_read() {
 #[test]
 fn optimistic_lock_refuses_an_update_of_a_stale_value() {
     let fixture = ParityFixture::new();
-    let facade = fixture.open(None);
+    let tape = Arc::default();
+    let facade = fixture.open(Some(Arc::clone(&tape)));
     let entity = "moqui.test.ParityLocked";
+    let tx = facade.transactions_for(entity).unwrap();
+    assert!(tx.begin(None).unwrap());
+    tx.set_cache_mode(crate::transaction::CacheMode::Hold).unwrap();
     let mut row = facade.make_value(entity).unwrap();
     row.set("lockedId", Value::string("L1"));
     row.create(&facade).unwrap();
@@ -1818,13 +1822,54 @@ fn optimistic_lock_refuses_an_update_of_a_stale_value() {
             .unwrap()
     };
     let (mut first, mut second) = (read(), read());
-    std::thread::sleep(Duration::from_millis(5));
     first.set("note", Value::string("first"));
     first.update(&facade).unwrap();
+    // One transaction, one clock tick. A guarded update still advances the stamp and checks it
+    // in SQL immediately, even if the transaction would normally hold writes until commit.
+    let writes = tape_writes(&tape);
+    let (_, condition) = writes.last().unwrap().split_once(" WHERE ").unwrap();
+    assert!(
+        condition.contains("locked_id") && condition.contains("last_updated_stamp"),
+        "{condition}"
+    );
+    assert_ne!(read().get("lastUpdatedStamp"), second.get("lastUpdatedStamp"));
     second.set("note", Value::string("second"));
     let err = second.update(&facade).unwrap_err();
     assert!(err.to_string().contains("updated by someone else"), "{err}");
     assert_eq!(read().get("note"), Some(&Value::string("first")));
+    assert!(tx.transaction_cache_active());
+    tx.commit().unwrap();
+}
+
+#[test]
+fn optimistic_lock_requires_a_version_from_the_caller() {
+    let fixture = ParityFixture::new();
+    let facade = fixture.open(None);
+    let entity = "moqui.test.ParityLocked";
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("lockedId", Value::string("L1"));
+    row.create(&facade).unwrap();
+    let mut patch = facade.make_value(entity).unwrap();
+    patch.set("lockedId", Value::string("L1"));
+    patch.set("note", Value::string("unguarded"));
+    assert!(patch
+        .update(&facade)
+        .unwrap_err()
+        .to_string()
+        .contains("lastUpdatedStamp is required"));
+    patch.set("lastUpdatedStamp", Value::Null);
+    assert!(patch
+        .create_or_update(&facade)
+        .unwrap_err()
+        .to_string()
+        .contains("lastUpdatedStamp is required"));
+    let updated = facade
+        .find(entity)
+        .unwrap()
+        .eq("lockedId", Value::string("L1"))
+        .update_all([("note".to_string(), Value::string("bulk"))])
+        .unwrap();
+    assert_eq!(updated, 1);
 }
 
 fn test_entity_read(facade: &EntityFacade, test_id: &str) -> super::EntityValue {

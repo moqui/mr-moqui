@@ -23,7 +23,7 @@
 //! is asked before each push. A failure is kept on the row (`lastError`, the credential taken out) and the first of a
 //! run of failures is a notification (topic `GitMirrorFailure`) to the user who stored the mirror. A mirror is kept
 //! by who administers the repository (the delete right, [`RIGHT`]), and its credential rides on the right of who gave
-//! it: a push of a mirror whose `createdByUserId` no longer has it pauses the mirror instead of using the credential.
+//! it: a push of a mirror whose `credentialUserId` no longer has it pauses the mirror instead of using the credential.
 //! The push holds the mirror's lease and checks it again right before it records its outcome.
 
 use moqui_core::context::Error;
@@ -531,14 +531,19 @@ fn enabled() -> Condition {
     ])
 }
 
-/// Why a mirror's credential is not to be used now: the user who gave it (`createdByUserId`) no longer has [`RIGHT`]
+/// Mirrors stored before credential ownership was separated recorded it in the creation field.
+fn credential_owner(row: &EntityValue) -> Option<String> {
+    text(row.get("credentialUserId")).or_else(|| text(row.get("createdByUserId")))
+}
+
+/// Why a mirror's credential is not to be used now: the user who gave it (`credentialUserId`) no longer has [`RIGHT`]
 /// on the repository, decided as that user. Not for a mirror stored with authorization disabled (the application's,
 /// `storedAuthzDisabled`) or with no user.
 fn creator_without_right(row: &EntityValue, repository_id: &str) -> Option<String> {
     if text(row.get("storedAuthzDisabled")).as_deref() == Some("Y") {
         return None;
     }
-    let creator = text(row.get("createdByUserId"))?;
+    let creator = credential_owner(row)?;
     let may = moqui_core::user::as_user(&creator, || crate::server::permitted(repository_id, RIGHT)).unwrap_or(false);
     (!may).then(|| {
         format!(
@@ -554,7 +559,7 @@ fn lease_name(mirror_id: &str) -> String {
 
 /// Tell the user who stored the mirror that its pushes fail (topic [`FAILURE_TOPIC`], kept and shown as an alert).
 fn notify_failure(row: &EntityValue, error: &str) {
-    let Some(user_id) = text(row.get("createdByUserId")) else {
+    let Some(user_id) = credential_owner(row) else {
         return;
     };
     let repository_id = text(row.get("repositoryId")).unwrap_or_default();

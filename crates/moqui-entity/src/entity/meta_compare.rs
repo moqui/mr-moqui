@@ -14,7 +14,7 @@
 
 //! The schema comparison (plans/archive/Tools-Database.md 5.1): each entity's table against the database's catalog, as
 //! the table check would make it. Missing tables; missing, extra and differently typed columns; missing, extra and
-//! invalid indexes; missing and extra foreign keys; and, on Postgres, foreign keys whose columns no index leads with.
+//! invalid indexes; ordered primary key and index differences; missing and extra foreign keys; and, on Postgres, foreign keys whose columns no index leads with.
 //! The catalog is read in three queries per database (`moqui_db::sql::catalog`), not per table, and names are compared
 //! as the DDL builders make them. It reads only: what to do about a difference is the caller's.
 
@@ -62,6 +62,8 @@ pub struct TableDiff {
     /// Columns no field names.
     pub extra_columns: Vec<String>,
     pub column_types: Vec<ColumnTypeDiff>,
+    /// Report these separately. The table check must not try to create an index over an existing name.
+    pub changed_indexes: Vec<IndexChange>,
     pub missing_indexes: Vec<IndexDiff>,
     /// Indexes the table check would not make, and not behind a primary key or unique constraint, or (MySQL) the
     /// index InnoDB makes for a foreign key.
@@ -84,6 +86,7 @@ impl TableDiff {
             && self.missing_columns.is_empty()
             && self.extra_columns.is_empty()
             && self.column_types.is_empty()
+            && self.changed_indexes.is_empty()
             && self.missing_indexes.is_empty()
             && self.extra_indexes.is_empty()
             && self.invalid_indexes.is_empty()
@@ -135,6 +138,17 @@ pub struct IndexDiff {
     pub ddl: Vec<String>,
 }
 
+/// A changed primary key (including a missing one) or a same-name index with a different definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexChange {
+    pub name: String,
+    pub primary: bool,
+    pub expected_columns: Vec<String>,
+    pub actual_columns: Vec<String>,
+    pub expected_unique: bool,
+    pub actual_unique: bool,
+}
+
 /// A foreign key a `type="one"` relationship asks for that the table does not have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForeignKeyDiff {
@@ -150,7 +164,7 @@ pub struct ForeignKeyDiff {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogIndex {
     pub name: String,
-    /// In index order; an expression is left out.
+    /// In key order, with markers for expressions, prefix keys and partial indexes.
     pub columns: Vec<String>,
     pub unique: bool,
     pub primary: bool,
@@ -438,15 +452,49 @@ fn expected_indexes(entity: &EntityDefinition, dialect: &Dialect) -> Vec<Expecte
     expected
 }
 
+fn same_order(expected: &[String], actual: &[String]) -> bool {
+    expected.len() == actual.len() && expected.iter().zip(actual).all(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
 fn diff_indexes(entity: &EntityDefinition, dialect: &Dialect, table: &CatalogTable, diff: &mut TableDiff) {
     let expected = expected_indexes(entity, dialect);
-    let have: HashSet<String> = table
+    let have: HashMap<String, &CatalogIndex> = table
         .indexes
         .iter()
-        .map(|index| index.name.to_ascii_lowercase())
+        .map(|index| (index.name.to_ascii_lowercase(), index))
         .collect();
+    let pk: Vec<_> = entity
+        .pk_field_names()
+        .into_iter()
+        .map(|f| column_of(entity, dialect, f))
+        .collect();
+    let primary = table.indexes.iter().find(|index| index.primary);
+    if !pk.is_empty() || primary.is_some() {
+        let actual = primary.map_or(&[][..], |index| index.columns.as_slice());
+        if !same_order(&pk, actual) {
+            diff.changed_indexes.push(IndexChange {
+                name: primary.map_or_else(String::new, |index| index.name.clone()),
+                primary: true,
+                expected_unique: !pk.is_empty(),
+                actual_unique: primary.is_some_and(|index| index.unique),
+                expected_columns: pk,
+                actual_columns: actual.to_vec(),
+            });
+        }
+    }
     for index in &expected {
-        if !have.contains(&index.name.to_ascii_lowercase()) {
+        if let Some(actual) = have.get(&index.name.to_ascii_lowercase()) {
+            if index.unique != actual.unique || !same_order(&index.columns, &actual.columns) {
+                diff.changed_indexes.push(IndexChange {
+                    name: index.name.clone(),
+                    primary: false,
+                    expected_columns: index.columns.clone(),
+                    actual_columns: actual.columns.clone(),
+                    expected_unique: index.unique,
+                    actual_unique: actual.unique,
+                });
+            }
+        } else {
             diff.missing_indexes.push(IndexDiff {
                 name: index.name.clone(),
                 columns: index.columns.clone(),
@@ -656,6 +704,17 @@ impl TableDiff {
             ])
         });
         map.insert("columnTypes".to_string(), Value::List(types.collect()));
+        let changes = self.changed_indexes.iter().map(|index| {
+            entries([
+                ("name", Value::string(&index.name)),
+                ("primary", Value::Bool(index.primary)),
+                ("expectedColumns", strings(&index.expected_columns)),
+                ("actualColumns", strings(&index.actual_columns)),
+                ("expectedUnique", Value::Bool(index.expected_unique)),
+                ("actualUnique", Value::Bool(index.actual_unique)),
+            ])
+        });
+        map.insert("changedIndexes".to_string(), Value::List(changes.collect()));
         let missing = self.missing_indexes.iter().map(|index| {
             entries([
                 ("name", Value::string(&index.name)),

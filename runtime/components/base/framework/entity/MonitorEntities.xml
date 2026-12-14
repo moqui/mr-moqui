@@ -49,7 +49,7 @@
         <field name="lastTraceId" type="text-short"/>
     </entity>
     <!-- Regressions and incidents (plans/archive/Monitoring.md, Later: Regressions and incidents). -->
-    <entity entity-name="MonitorScopeLock" package="moqui.monitor" use="nontransactional" cache="never">
+    <entity entity-name="MonitorScopeLock" package="moqui.monitor" runtime="true" use="nontransactional" cache="never">
         <description>A lease on a scope (the regression detector, an incident's recovery), so one server works on it at a
             time. A claim is a conditional update of claimToken and claimedUntil.</description>
         <field name="scopeKey" type="text-medium" is-pk="true"/>
@@ -273,7 +273,7 @@
         <field name="changedByUserId" type="id"/>
         <field name="changedDate" type="date-time"/>
     </entity>
-    <entity entity-name="InstanceDrain" package="moqui.monitor" use="configuration" cache="true">
+    <entity entity-name="InstanceDrain" package="moqui.monitor" runtime="true" use="configuration" cache="true">
         <description>Whether an instance is drained (isolate-instance): it answers /health with 503 and draining, and
             still serves the requests that reach it.</description>
         <field name="instanceId" type="text-medium" is-pk="true"/>

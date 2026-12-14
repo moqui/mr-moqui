@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.edge.EdgeServices; the link is crates/moqui-host/src/edge_link/. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
-    <entity entity-name="EdgePairingCode" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgePairingCode" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>A one-use pairing code an edge node's operator made (System › Edge Clients), good until expireDate
             (an hour by default). Only its hash is kept (codeHash, as other single-use codes). Pairing sets usedDate and
             the pairedNodeId it paired; a used or expired code pairs nothing. forNodeId, when set, is the one local node
@@ -282,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="EdgeReplicaValue" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeReplicaValue" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On an edge node, the copy of one record of a local node's replicated set (the edge replicate conf):
             its entity, its primary key and the set's fields of it, as JSON, so the edge node's schema holds none of the
             business entities. pkHash is the SHA-256 (hex) of the canonical key JSON, by which a value is found;
@@ -300,7 +300,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.edge.EdgeClient"/>
     </entity>
 
-    <entity entity-name="EdgeReplicaCursor" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeReplicaCursor" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On an edge node, how far a local node's replicated set has been applied: the local node's epoch
             (each full resync starts one) and the sequence of the last batch applied, written in the transaction that
             applied it. A batch that does not follow the cursor (this database was lost, or the local node restarted)
@@ -379,7 +379,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EDGE_PORT_NODE"><index-field name="pairedNodeId"/></index>
     </entity>
 
-    <entity entity-name="EdgeSenderLock" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeSenderLock" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On a local node whose cluster members each link to the edge node (plans/archive/Edge-Node2.md §4.4, "Work
             from the pool to the edge node"), the member that sends replication and keeps the link's own rows
             (CallMediaNode, SipNode) and the phone numbers' fallbacks: lockName replicate. On a node that takes links
@@ -394,7 +394,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="claimedDate" type="date-time"/>
     </entity>
 
-    <entity entity-name="EdgeMemberLinks" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeMemberLinks" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On a node that takes links, in an edge cluster (plans/archive/Edge-Node2.md §4.6): the local members each
             edge member holds links of, by pairing (linksJson, an object of pairing to member ids), one row per edge
             member. It is written as a link is admitted (in the transaction that locks the pairing's row), and every

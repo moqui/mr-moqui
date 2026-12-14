@@ -101,7 +101,9 @@ function ensureBotRoom(p) {
   room = ec.entity.makeValue(ROOM)
   room.setSequencedIdPrimary()
   room.setFields({ roomTypeEnumId: 'CrtPrivate', roomName, topic: L('Your JMP account: commands to JMP\'s bot and its answers'),
-    visibilityEnumId: 'CrvMembers', createdByUserId: owner.userId, createdDate: now, lastEventSeq: 0, lastEventDate: now }, true, null, null)
+    visibilityEnumId: 'CrvMembers', lastEventSeq: 0, lastEventDate: now }, true, null, null)
+  // An inbound worker creates the room on behalf of the bridge owner.
+  room.set('createdByUserId', owner.userId)
   room.create()
   if (mapping) {
     mapping.setFields({ thruDate: now }, true, null, null)

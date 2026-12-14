@@ -17,6 +17,20 @@
 use super::{agreement_server, AgreementServer};
 
 #[test]
+fn entity_lint_rejects_incomplete_or_mixed_modes_before_boot() {
+    for args in [
+        vec!["--baseline"],
+        vec!["--snapshot", "--compare"],
+        vec!["--write-baseline", "findings.json", "--compare", "release.json"],
+        vec!["--other", "file"],
+    ] {
+        let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+        let err = super::dispatch_entity_lint(&args).expect_err("invalid mode");
+        assert!(err.to_string().contains("--entities"), "{err}");
+    }
+}
+
+#[test]
 fn the_token_goes_only_to_a_configured_server_the_remote_is_on() {
     let team = Some("https://team.example.com");
     let on =

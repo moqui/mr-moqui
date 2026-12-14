@@ -551,12 +551,14 @@ feature(
                     .call()
             )
             const id = deliveryOf(anaRoom, sent.eventSeq).chatBridgeDeliveryId
-            sys(() =>
-                ec.entity
-                    .find(DELIVERY)
-                    .condition("chatBridgeDeliveryId", id)
-                    .updateAll({createdDate: new Date(Date.now() - 73 * HOUR), nextAttemptDate: null})
-            )
+            // The phone worker uses wall time. Reinsert the test delivery as a historical row.
+            sys(() => {
+                const delivery = ec.entity.find(DELIVERY).condition("chatBridgeDeliveryId", id).one()
+                delivery.delete()
+                delivery.set("createdDate", new Date(Date.now() - 73 * HOUR))
+                delivery.set("nextAttemptDate", null)
+                delivery.create()
+            })
             sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.run#BridgeDeliveries").call())
             const unreachable = deliveryOf(anaRoom, sent.eventSeq)
             const late = post(

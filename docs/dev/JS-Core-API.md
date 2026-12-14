@@ -846,11 +846,11 @@ These serve the Tools screens and generic services.
 |---|---|
 | `isEntityDefined(entityName)` | Whether the entity exists |
 | `getEntityDefinition(entityName)` | The definition (below), or null |
-| `getAllEntityNames(filterRegexp)` | The entity names |
+| `getAllEntityNames(filterRegexp, excludeDeprecated)` | All entity names matching the optional filter. Pass true as the second argument to hide deprecated entities. |
 | `getAllEntityNamesWithMaster()` | The entities that have a master definition, sorted |
-| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity: `entityName`, `package`, `isView`, `fullEntityName`, `tableName` and `encryptedFields` (the names of its `encrypt="true"` fields) |
+| `getAllEntitiesInfo(orderByField, filterRegexp, masterEntitiesOnly, excludeViewEntities)` | A row for each entity: `entityName`, `package`, `isView`, `fullEntityName`, `tableName`, `deprecated`, `rebuilt`, `runtime` and `encryptedFields` (the names of its `encrypt="true"` fields) |
 | `getAllEntityInfo(levels, excludeViewEntities)` | A row for each package down a number of name levels (2) |
-| `getAllEntityRelatedFields(entityName, orderByField, dbViewEntityName)` | The fields of an entity and of each related entity, with whether a data view has them |
+| `getAllEntityRelatedFields(entityName, orderByField, dbViewEntityName)` | Fields of an entity and each related entity. Each row has `inDbView` for existing assignments and `deprecated` for retired entities or non-key fields. |
 | `getDatasourceGroupNames()` | The entity group names |
 | `clearEntityDefinitionFromCache(entityName)` | The definitions built from rows (data views) are read again on their next use |
 | `createAllAutoReverseManyRelationships()` | Nothing: the reverse relationships load with the definitions |
@@ -866,14 +866,15 @@ These serve the Tools screens and generic services.
 | `findOneXml(...)` | A generated `<entity-find-one>` in one call; generated code only |
 
 An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `tableName`, `groupName`,
-`pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`) with these methods:
+`pkFieldNames`, `allFieldNames`, `prettyName`, `entityInfo`). Its `entityInfo` includes the boolean flags
+`deprecated`, `rebuilt` and `runtime`. Deprecated fields stay in all field lists.
 
 | Member | |
 |---|---|
 | `getFullEntityName()`, `getPkFieldNames()`, `getAllFieldNames()` | The names |
 | `getFieldNames(pks, nonPks)` | The key fields, the others, or both |
 | `isField(name)`, `isPkField(name)` | Whether the name is a field, a key field |
-| `getFieldInfo(name)` | `{name, type, columnName, isPk, fieldNode, ...}` of a field, or null |
+| `getFieldInfo(name)` | `{name, type, columnName, isPk, deprecated, fieldNode, ...}` of a field, or null |
 | `getColumnName(name)` | The column of a field |
 | `getPrettyName(title, baseName)` | The entity's name in words |
 | `getPrimaryKeys(values)` | The key fields of a map or value that have a value |

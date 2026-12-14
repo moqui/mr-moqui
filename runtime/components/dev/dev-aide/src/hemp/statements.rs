@@ -787,6 +787,7 @@ pub(crate) const FIELD_TYPES: &[&str] = &[
     "number-integer",
     "number-float",
     "number-decimal",
+    "number-rate",
     "currency-amount",
     "currency-precise",
     "binary-very-long",

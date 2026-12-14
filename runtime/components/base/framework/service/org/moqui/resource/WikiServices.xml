@@ -1044,10 +1044,16 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="!spaceAccess.canUpdate"><return error="true" message="You may not add pages to this space"/></if>
                     <entity-delete-by-condition entity-name="moqui.resource.wiki.WikiPageAlias">
                         <econdition field-name="wikiSpaceId"/><econdition field-name="aliasPath" from="pagePath || null"/></entity-delete-by-condition>
-                    <service-call name="create#moqui.resource.wiki.WikiPage" out-map="createdOut"
-                            in-map="{wikiSpaceId:wikiSpaceId, pagePath:(pagePath || null), parentWikiPageId:newParentId, createdByUserId:historyUserId}"/>
-                    <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="wikiPage" cache="false">
-                        <field-map field-name="wikiPageId" from="createdOut.wikiPageId"/></entity-find-one>
+                    <!-- historyUserId was resolved from the authenticated user or the trusted system call above.
+                        Ordinary create service inputs cannot set the creator. -->
+                    <script><![CDATA[
+                        const page = ec.entity.makeValue("moqui.resource.wiki.WikiPage")
+                        page.setSequencedIdPrimary()
+                        page.setAll({wikiSpaceId, pagePath: pagePath || null, parentWikiPageId: newParentId})
+                        page.set("createdByUserId", historyUserId)
+                        page.create()
+                        wikiPage = ec.entity.find("moqui.resource.wiki.WikiPage").condition("wikiPageId", page.wikiPageId).one()
+                    ]]></script>
                     <set field="createdRecord" from="true"/>
                 </if>
                 <set field="wikiPageId" from="wikiPage?.wikiPageId"/>
@@ -1976,9 +1982,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (pagePath) ec.entity.find('moqui.resource.wiki.WikiPageAlias').condition('wikiSpaceId', wikiSpaceId).condition('aliasPath', pagePath).deleteAll()
             const page = ec.entity.makeValue('moqui.resource.wiki.WikiPage')
             page.setFields({wikiSpaceId: wikiSpaceId, pagePath: pagePath || null, parentWikiPageId: parentWikiPageId || null,
-                sequenceNum: basePage?.sequenceNum ?? null, createdByUserId: (basePage ? basePage.createdByUserId : ec.user.userId) || null,
+                sequenceNum: basePage?.sequenceNum ?? null,
                 publishedVersionName: published, restrictView: basePage?.restrictView || null, restrictUpdate: basePage?.restrictUpdate || null}, true, null, null)
             page.setSequencedIdPrimary()
+            // This copies history as well as the page. Keep the author recorded on the source.
+            if (basePage) page.set('createdByUserId', basePage.createdByUserId ?? null)
             page.create()
             wikiPageId = page.wikiPageId
             if (basePage == null) return

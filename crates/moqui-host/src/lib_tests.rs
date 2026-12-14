@@ -534,6 +534,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-instance/src/provision.rs", 1),
         ("crates/moqui-instance/src/rotate/mod.rs", 1),
         ("crates/moqui-lib/src/docker/spec.rs", 4),
+        // The entity linter compares the audit-hmac configuration flags, never a MAC or its key.
+        ("crates/moqui-devkit/src/entity_lint/rules.rs", 1),
         // public digests: a static file's, an ACME challenge's, a pinned certificate's; a DAV lock token
         ("crates/moqui-core/src/screen/static_files.rs", 1),
         ("crates/moqui-dav/src/dav/locks.rs", 1),

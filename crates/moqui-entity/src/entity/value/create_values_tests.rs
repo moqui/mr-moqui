@@ -265,3 +265,63 @@ fn grouped_number_text_is_the_number_on_a_create_and_an_update() {
         Value::I64(1_800)
     );
 }
+
+#[test]
+fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
+    const STATUS: &str = "moqui.resource.GitCommitStatus";
+    let facade = crate::testing::open();
+    let make = |id: &str| {
+        let mut record = facade.make_value(STATUS).unwrap();
+        record.set("commitStatusId", Value::string(id));
+        record.set("state", Value::string("started"));
+        record
+    };
+    let read = |id: &str| {
+        facade
+            .find(STATUS)
+            .unwrap()
+            .eq("commitStatusId", Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let mut history = make("unknown");
+    history.set("createdDate", Value::Null);
+    history.set("createdByUserId", Value::Null);
+    let mut trusted = make("known");
+    trusted.set("createdDate", Value::I64(123_000));
+    trusted.set("createdByUserId", Value::string("original"));
+    facade.create_values(STATUS, [make("bulk"), history, trusted]).unwrap();
+    make("direct").create(&facade).unwrap();
+    make("store").create_or_update(&facade).unwrap();
+    for id in ["direct", "store", "bulk", "known", "unknown"] {
+        let before = read(id);
+        let stamp = |row: &EntityValue, name: &str| row.get(name).cloned().unwrap_or(Value::Null);
+        let created = stamp(&before, "createdDate");
+        let creator = stamp(&before, "createdByUserId");
+        match id {
+            "known" => {
+                assert_eq!(
+                    created,
+                    moqui_lib::object::basic_convert(&Value::I64(123_000), "Timestamp").value
+                );
+                assert_eq!(creator, Value::string("original"));
+            }
+            "unknown" => assert!(created.is_null() && creator.is_null()),
+            _ => {
+                assert!(!created.is_null() && creator.is_null());
+                assert_eq!(created, stamp(&before, "lastUpdatedStamp"));
+            }
+        }
+        for (index, mut edit) in [make(id), before].into_iter().enumerate() {
+            edit.set("createdDate", Value::I64(500_000));
+            edit.set("createdByUserId", Value::string("replacement"));
+            edit.set("state", Value::string(index.to_string()));
+            edit.create_or_update(&facade).unwrap();
+            let after = read(id);
+            assert_eq!(after.get("state"), Some(&Value::string(index.to_string())));
+            assert_eq!(stamp(&after, "createdDate"), created);
+            assert_eq!(stamp(&after, "createdByUserId"), creator);
+        }
+    }
+}

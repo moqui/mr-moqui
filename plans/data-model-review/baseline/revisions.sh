@@ -7,9 +7,9 @@ binary=${1:-target/release/moqui}
 "$binary" version
 sha256sum < "$binary"
 sha256sum rust-toolchain.toml Cargo.lock .cargo/config.toml runtime/components/components.xml runtime/conf/MoquiDevConf.xml
-for repo in . runtime/components/{addon,test}/* ../moqui ../moqui/runtime ../moqui/runtime/{base-component,component}/*; do
+for repo in . runtime/components/{addon,test}/* ../moqui ../moqui/runtime ../moqui/runtime/*component/*; do
     if [[ -e "$repo/.git" ]]; then
-        printf '%s  %s\n' "$(git -C "$repo" rev-parse HEAD)" "$repo"
+        printf '%s  %s\n' "$(git -C "$repo" rev-parse HEAD)" "${repo/#..\/moqui\/runtime\//java-runtime:}"
         git -C "$repo" status --porcelain --untracked-files=all -- "*.xml"
     fi
 done

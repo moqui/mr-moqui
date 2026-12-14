@@ -5,7 +5,8 @@ the model. Run from the MR root with the sibling Java checkout, the maximal rele
 The revision list records an existing edit to Java's moqui-cups PrintServices.xml. It is outside the entity inputs.
 The release binary, raw exports, databases and logs stay under the ignored `target/data-model/` on the capture machine.
 
-1. Run `bash plans/data-model-review/baseline/revisions.sh` and compare the output with the revision list.
+1. Run `bash plans/data-model-review/baseline/revisions.sh` and compare the output with the revision list. The prefix
+   `java-runtime:` identifies repositories relative to the sibling Java runtime.
    The first digest is the binary itself. When testing older writers, retain a copy of the binary and its original
    component files. A rebuilt binary can differ in digest even at the same revision.
 2. Follow [Merged model baseline](model/README.md) for the three linked JSON files and SQL type dictionaries.

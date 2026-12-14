@@ -170,6 +170,31 @@ fn a_concurrent_index_job_runs_is_cancelled_through_the_backend_and_runs_again()
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
+    // Reuse the isolated catalog. Only key columns participate in uniqueness, and an
+    // expression or predicate must not look like a plain index on the remaining columns.
+    sql(&facade, "CREATE TABLE compare_keys (a int, b text)");
+    sql(
+        &facade,
+        "CREATE UNIQUE INDEX compare_include ON compare_keys (a) INCLUDE (b)",
+    );
+    sql(
+        &facade,
+        "CREATE UNIQUE INDEX compare_expr ON compare_keys (a, lower(b))",
+    );
+    sql(
+        &facade,
+        "CREATE INDEX compare_partial ON compare_keys (a) WHERE b IS NOT NULL",
+    );
+    let catalog = moqui_db::sql::catalog::POSTGRES_INDEXES;
+    let query =
+        format!("SELECT index_name, column_names FROM ({catalog}) q WHERE table_name = 'compare_keys' ORDER BY 1");
+    let keys: Vec<_> = sql(&facade, &query)
+        .records
+        .iter()
+        .map(|row| to_plain_string(&row[1]))
+        .collect();
+    assert_eq!(keys, ["a,<expression>", "a", "a,<partial>"]);
+
     let indexes = indexes_of(&facade, "enumeration");
     assert!(indexes.len() >= 2, "{indexes:?}");
     let (one, two) = (indexes[0].clone(), indexes[1].clone());

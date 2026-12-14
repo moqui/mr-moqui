@@ -101,7 +101,7 @@ fn yes_no(parameters: &Parameters, key: &str) -> Result<Option<&'static str>, St
 /// of the URL, its path too, of `username` or of the host key) needs the credential again in the same call, or
 /// `clearCredential`: a user who may edit the mirror does not send the stored credential to a host, or a repository on
 /// the same host, of their own. Who
-/// gives a credential (or makes the mirror) is its `createdByUserId`, whose right its pushes are held to unless it was
+/// gives a credential (or makes the mirror) is its `credentialUserId`, whose right its pushes are held to unless it was
 /// given with authorization disabled (`storedAuthzDisabled`). A new or re-enabled mirror is pushed soon (its
 /// `nextAttemptDate` is now). Out: `mirrorId`.
 fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -243,7 +243,7 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the credential rides on the right of who gave it: checked again at each push (crate::mirror)
     if creating || given {
         row.set(
-            "createdByUserId",
+            "credentialUserId",
             moqui_core::user::current_user_id()
                 .ok()
                 .flatten()
@@ -322,6 +322,7 @@ fn find_mirrors(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 "nextAttemptDate",
                 "attemptCount",
                 "createdByUserId",
+                "credentialUserId",
                 "storedAuthzDisabled",
                 "createdDate",
             ] {

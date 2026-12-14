@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="list" text="Entity List" link-type="hidden-form"/>
             <container-dialog id="FindValueDialog" button-text="Find Options" width="800">
                 <form-single name="FindEntityValue" transition="find" dynamic="true">
-                    <auto-fields-entity entity-name="${aen}" field-type="find"/>
+                    <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" field-type="find"/>
                     <field name="aen"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
                 </form-single>
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="entityDetail" parameter-map="{selectedEntity:aen}" text="Entity Detail"/>
             <container-dialog id="CreateValueDialog" button-text="New Value">
                 <form-single name="CreateEntityValue" transition="create" dynamic="true">
-                    <auto-fields-entity entity-name="${aen}" field-type="edit"/>
+                    <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" field-type="edit"/>
                     <field name="aen"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
                 </form-single>
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                     confirmation="Are you sure?" parameter-map="entityValue.getPrimaryKeys()"/></conditional-field>
                 <default-field title=""><display text=" "/></default-field>
             </field>
-            <auto-fields-entity entity-name="${aen}" field-type="find-display"/>
+            <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" field-type="find-display"/>
             <field name="lastUpdatedStamp"><default-field title="Last Updated"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
 
             <columns>

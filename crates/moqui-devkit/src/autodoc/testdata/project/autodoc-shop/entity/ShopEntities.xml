@@ -25,7 +25,7 @@
         <field name="quantity" type="number-decimal"/>
         <relationship type="one" related="shop.order.ShopOrder"/>
     </entity>
-    <view-entity entity-name="ShopOrderAndItem" package="shop.order">
+    <view-entity entity-name="ShopOrderAndItem" package="shop.order" deprecated="true">
         <description>Orders with their items.</description>
         <member-entity entity-alias="ORD" entity-name="shop.order.ShopOrder"/>
         <member-entity entity-alias="ITM" entity-name="shop.order.ShopOrderItem" join-from-alias="ORD">

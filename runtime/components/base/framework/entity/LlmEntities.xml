@@ -283,7 +283,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_CALL_CLIENT_DATE"><index-field name="clientId"/><index-field name="startDate"/></index>
     </entity>
 
-    <entity entity-name="LlmQuotaReservation" package="moqui.llm" use="transactional" cache="never">
+    <entity entity-name="LlmQuotaReservation" package="moqui.llm" runtime="true" use="transactional" cache="never">
         <description>What a model call admitted against the quotas may use at most (its prompt and its output limit, and
             their cost), counted with the finished calls until the call's LlmCall row is written, then deleted. One left
             past expiresDate (a node that stopped mid-call) no longer counts and is deleted at a later admission.
@@ -299,7 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expiresDate"/></index>
         <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expiresDate"/></index>
     </entity>
-    <entity entity-name="LlmQuotaLock" package="moqui.llm" use="transactional" cache="never">
+    <entity entity-name="LlmQuotaLock" package="moqui.llm" runtime="true" use="transactional" cache="never">
         <description>The row an admission locks (user:userId, client:clientId), so admissions of one user or client on
             any node check and reserve one at a time.</description>
         <field name="lockKey" type="text-medium" is-pk="true"/>

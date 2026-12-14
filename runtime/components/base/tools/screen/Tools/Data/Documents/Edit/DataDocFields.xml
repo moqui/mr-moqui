@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <if condition="curEd == null"><break/></if>
                                     <set field="curEd" from="curEd.getRelationshipInfo(relName)?.relatedEd"/>
                                 </iterate>
-                                <set field="childFields" from="curEd?.getAllFieldNames()"/>
+                                <set field="childFields" from="curEd?.getAllFieldNames().filter(name => curEd.isPkField(name) || !curEd.getFieldInfo(name)?.deprecated)"/>
                             </actions>
                         </tree-sub-node>
                         <tree-sub-node node-name="RelationshipNode" list="childRelationships">
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <actions>
                             <entity-find-one entity-name="moqui.entity.document.DataDocument" value-field="dataDocument" cache="true"/>
                             <set field="primaryEd" from="ec.entity.getEntityDefinition(dataDocument.primaryEntityName)"/>
-                            <set field="topLevelFields" from="primaryEd.getAllFieldNames()"/>
+                            <set field="topLevelFields" from="primaryEd.getAllFieldNames().filter(name => primaryEd.isPkField(name) || !primaryEd.getFieldInfo(name)?.deprecated)"/>
                         </actions>
                     </tree-sub-node>
                     <tree-sub-node node-name="RelationshipNode" list="topLevelRelationships">

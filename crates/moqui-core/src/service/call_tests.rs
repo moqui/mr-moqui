@@ -1969,11 +1969,11 @@ fn a_status_change_not_allowed_names_the_statuses() {
         ]
     };
     assert_eq!(
-        super::status_transition_message(&values(Value::string("Open"))),
+        super::status_check::status_transition_message(&values(Value::string("Open"))),
         "Status change not allowed from Open to Done"
     );
     assert_eq!(
-        super::status_transition_message(&values(Value::Null)),
+        super::status_check::status_transition_message(&values(Value::Null)),
         "Status change not allowed from TsOpen to Done"
     );
 }
@@ -2369,4 +2369,168 @@ fn a_thread_state_target_that_faulted_is_marked_a_fault() {
     assert_eq!(entry("elsewhere:X").get("fault"), None);
     assert_eq!(failed.len(), 3, "{failed:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn entity_auto_uses_the_stored_status_flow_including_default() {
+    let extra = write_fixture(
+        "status-flow",
+        r#"<entities>
+        <entity entity-name="FlowItem" package="t" status-flow-field="routeId">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="routeId" type="id"/>
+            <field name="statusId" type="id"/>
+        </entity>
+    </entities>"#,
+    );
+    let text = std::fs::read_to_string(crate::testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    let conf = moqui_lib::node::MNode::parse_text("moqui-conf", &text).unwrap();
+    conf.first_named("entity-facade")
+        .unwrap()
+        .append("load-entity")
+        .set_attribute("location", extra.display().to_string());
+    let facade = crate::testing::open_with_conf(&conf);
+    std::fs::remove_file(extra).unwrap();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for (flow, to) in [("Default", "Closed"), ("Special", "Reviewed")] {
+        let mut transition = facade.make_value("moqui.basic.StatusFlowTransition").unwrap();
+        transition.set("statusFlowId", Value::string(flow));
+        transition.set("statusId", Value::string("Open"));
+        transition.set("toStatusId", Value::string(to));
+        transition.create(&facade).unwrap();
+    }
+    for (id, flow, allowed, denied) in [
+        ("1", None, "Closed", "Reviewed"),
+        ("2", Some("Special"), "Reviewed", "Closed"),
+    ] {
+        let mut row = facade.make_value("t.FlowItem").unwrap();
+        row.set("itemId", Value::string(id));
+        row.set("statusId", Value::string("Open"));
+        if let Some(flow) = flow {
+            row.set("routeId", Value::string(flow));
+        }
+        row.create(&facade).unwrap();
+        let update = |status, route| {
+            let params = BTreeMap::from([
+                ("itemId".into(), Value::string(id)),
+                ("statusId".into(), Value::string(status)),
+                ("routeId".into(), Value::string(route)),
+            ]);
+            super::sync_checked("update#t.FlowItem", &params, &super::CallOptions::default())
+        };
+        let err = update(denied, if flow.is_some() { "Default" } else { "Special" }).unwrap_err();
+        assert!(err.to_string().contains("Status change not allowed"), "{err}");
+        ctx.message().clear_errors();
+        let result = update(allowed, flow.unwrap_or("Default")).unwrap();
+        assert_eq!(result["oldStatusId"], Value::string("Open"));
+    }
+}
+
+#[test]
+fn entity_auto_ignores_spoofed_creation_stamps() {
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let params = BTreeMap::from([
+        ("commitStatusId".into(), Value::string("new")),
+        ("createdDate".into(), Value::I64(123_000)),
+        ("createdByUserId".into(), Value::string("spoofed")),
+    ]);
+    sync("create#moqui.resource.GitCommitStatus", &params).unwrap();
+    let row = facade
+        .find("moqui.resource.GitCommitStatus")
+        .unwrap()
+        .eq("commitStatusId", Value::string("new"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(row.get("createdDate").is_some_and(|v| !v.is_null()));
+    assert_eq!(row.get("createdDate"), row.get("lastUpdatedStamp"));
+    assert_ne!(row.get("createdByUserId"), Some(&Value::string("spoofed")));
+
+    let mut imported = params;
+    let name = "moqui.resource.GitCommitStatus";
+    imported.insert("commitStatusId".into(), Value::string("historical"));
+    imported.insert("createdByUserId".into(), Value::string("author"));
+    super::store_entity(&facade, name, &imported).unwrap();
+    imported.insert("createdDate".into(), Value::I64(456_000));
+    imported.insert("createdByUserId".into(), Value::string("replacement"));
+    super::store_entity(&facade, name, &imported).unwrap();
+    let row = facade
+        .find(name)
+        .unwrap()
+        .eq("commitStatusId", Value::string("historical"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get("createdByUserId"), Some(&Value::string("author")));
+    assert_eq!(
+        row.get("createdDate"),
+        Some(&Value::Timestamp(jiff::Timestamp::from_millisecond(123_000).unwrap()))
+    );
+}
+
+#[test]
+fn guarded_command_locks_current_row_but_direct_edits_require_the_callers_stamp() {
+    let extra = write_fixture(
+        "guarded-command",
+        r#"<entities><entity entity-name="GuardedItem" package="t" optimistic-lock="true">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="label" type="text-medium"/>
+        </entity></entities>"#,
+    );
+    let service = write_fixture(
+        "command-action",
+        r#"<services>
+        <service verb="advance" noun="GuardedItem"><actions>
+            <service-call name="update#t.GuardedItem" in-map="{itemId:'abc',label:'advanced'}"/>
+        </actions></service>
+    </services>"#,
+    );
+    let text = std::fs::read_to_string(crate::testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    let conf = moqui_lib::node::MNode::parse_text("moqui-conf", &text).unwrap();
+    conf.first_named("entity-facade")
+        .unwrap()
+        .append("load-entity")
+        .set_attribute("location", extra.display().to_string());
+    let facade = crate::testing::open_with_conf(&conf);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    crate::service::lint(std::slice::from_ref(&service)).unwrap();
+    let mut params = BTreeMap::from([
+        ("itemId".into(), Value::string("abc")),
+        ("label".into(), Value::string("old")),
+    ]);
+    sync("create#t.GuardedItem", &params).unwrap();
+    let read = || {
+        facade
+            .find("t.GuardedItem")
+            .unwrap()
+            .eq("itemId", Value::string("abc"))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let original = read().get("lastUpdatedStamp").unwrap().clone();
+    sync("advance#GuardedItem", &BTreeMap::new()).unwrap();
+    assert_eq!(read().get("label"), Some(&Value::string("advanced")));
+    let update = |params: &BTreeMap<String, Value>| {
+        super::sync_checked("update#t.GuardedItem", params, &super::CallOptions::default())
+    };
+    let err = update(&params).unwrap_err();
+    assert!(err.to_string().contains("lastUpdatedStamp is required"), "{err}");
+    ctx.message().clear_errors();
+    params.insert("lastUpdatedStamp".into(), original);
+    let err = update(&params).unwrap_err();
+    assert!(err.to_string().contains("updated by someone else"), "{err}");
+    assert_eq!(read().get("label"), Some(&Value::string("advanced")));
+    std::fs::remove_file(extra).unwrap();
+    std::fs::remove_file(service).unwrap();
 }

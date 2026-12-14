@@ -45,6 +45,10 @@ Data › Grid (`Data/Grid.xml`, `Grid.qvue`) is a Tabulator grid. Its `tui` rend
 a record form. The grid keeps no state on the server: each call (`get#DataGridColumns`, `get#DataGridRows`, …) takes
 the source spec and runs the source again.
 
+Entity selectors and new grid layouts omit deprecated entities and non-key fields by default. Saved entity
+layouts keep their named columns, filters and sort fields. The grid services still accept explicit column names.
+The same access controls and secret-field exclusions apply. Deprecation leaves stored values and full backups intact.
+
 **Sources:**
 
 | Source | Read | Saves |
@@ -494,7 +498,9 @@ both whatever calls them.
 ## Schema
 
 - **Entities and Entity** (`Schema/Entities.xml`, `Schema/Entity.xml`): the entity list with table sizes, and one
-  entity's fields with its table's differences.
+  entity's fields with its table's differences. Use **Include deprecated** to find retired entities and **Include
+  deprecated fields** on one entity to see its retired fields. The detail also identifies runtime state and tables
+  rebuilt from source.
 - **Check Tables** runs the framework's table check and shows the DDL it ran.
 - **Indexes and keys** (`Schema/IndexesKeys.xml`, `compare#Schema`): the model against the database. It shows:
   - missing tables;
