@@ -29,7 +29,7 @@ struct Event {
     table: &'static str,
     entity: &'static str,
     identity: &'static str,
-    key: [&'static str; 2],
+    key: &'static [&'static str],
     fields: &'static str,
 }
 
@@ -38,7 +38,7 @@ const EVENTS: [Event; 3] = [
         table: "user_password_history",
         entity: "moqui.security.UserPasswordHistory",
         identity: "userPasswordHistoryId",
-        key: ["user_id", "from_date"],
+        key: &["user_id", "from_date"],
         // The old password verifier and its salt travel only in the write, never in the journal.
         fields: "password password_salt password_hash_type last_updated_stamp",
     },
@@ -46,7 +46,7 @@ const EVENTS: [Event; 3] = [
         table: "entity_sync_history",
         entity: "moqui.entity.sync.EntitySyncHistory",
         identity: "entitySyncHistoryId",
-        key: ["entity_sync_id", "start_date"],
+        key: &["entity_sync_id", "start_date"],
         fields: "finish_date status_id exclusive_from_time inclusive_thru_time records_stored to_remove_deleted
                  to_remove_already_deleted running_time_millis error_message last_updated_stamp",
     },
@@ -54,7 +54,7 @@ const EVENTS: [Event; 3] = [
         table: "system_message_error",
         entity: "moqui.service.message.SystemMessageError",
         identity: "systemMessageErrorId",
-        key: ["system_message_id", "error_date"],
+        key: &["system_message_id", "error_date"],
         fields: "attempted_status_id error_text last_updated_stamp",
     },
 ];
@@ -69,10 +69,31 @@ pub fn aliases(snapshot: &str) -> (Set, impl Mapper) {
         table: "screen_path_alias",
         entity: "moqui.screen.ScreenPathAlias",
         identity: "screenPathAliasId",
-        key: ["alias_path", "from_date"],
+        key: &["alias_path", "from_date"],
         fields: "thru_date screen_path last_updated_stamp",
     }];
     prepare_rows(snapshot, "java-aliases-1", &ALIASES)
+}
+
+/// Load badge scans after badges, facilities and time entries, and measurements after parties and units.
+pub fn party_facts(snapshot: &str) -> (Set, impl Mapper) {
+    const FACTS: [Event; 2] = [
+        Event {
+            table: "party_badge_scan",
+            entity: "mantle.party.PartyBadgeScan",
+            identity: "partyBadgeScanId",
+            key: &["party_badge_id", "scan_date"],
+            fields: "scan_value scan_purpose_enum_id scan_result_enum_id facility_id time_entry_id last_updated_stamp",
+        },
+        Event {
+            table: "party_dimension",
+            entity: "mantle.party.PartyDimension",
+            identity: "partyDimensionId",
+            key: &["party_id", "uom_dimension_type_id", "dimension_date"],
+            fields: "value uom_id last_updated_stamp",
+        },
+    ];
+    prepare_rows(snapshot, "java-party-facts-1", &FACTS)
 }
 
 fn prepare_rows(snapshot: &str, revision: &str, rows: &'static [Event]) -> (Set, Events) {
@@ -85,10 +106,11 @@ fn prepare_rows(snapshot: &str, revision: &str, rows: &'static [Event]) -> (Set,
             table: Table {
                 name: event.table.into(),
                 schema: "public".into(),
-                key: event.key.map(String::from).into(),
+                key: event.key.iter().copied().map(String::from).collect(),
                 columns: event
                     .key
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .chain(event.fields.split_whitespace())
                     .map(String::from)
                     .collect(),
@@ -119,8 +141,13 @@ impl Mapper for Events {
             .find(|event| event.entity == mapping.entity)
             .ok_or_else(|| Error::new("Unexpected Java event mapping"))?;
         let key = mapping.table.key(source)?;
-        if !matches!(key.as_slice(), [Value::String(parent), Value::Timestamp(_)] if event.table == "screen_path_alias" || !parent.trim().is_empty())
-        {
+        let Some((Value::Timestamp(_), owners)) = key.split_last() else {
+            return Ok(Outcome::Failed("invalid-event-key"));
+        };
+        if !owners.iter().all(|owner| {
+            matches!(owner, Value::String(parent)
+            if event.table == "screen_path_alias" || !parent.trim().is_empty())
+        }) {
             return Ok(Outcome::Failed("invalid-event-key"));
         }
         // Include the table and the exact timestamp, even if the target rounds the date to milliseconds.

@@ -139,3 +139,61 @@ fn redirects_keep_gaps_and_independent_keys_when_their_path_returns() {
         assert_eq!(row["thruDate"], end);
     }
 }
+
+#[test]
+fn scans_keep_their_time_entry_and_dimensions_keep_both_parts_of_the_scope() {
+    let (set, mut mapper) = events::party_facts("measurements");
+    let at = Value::Timestamp(jiff::Timestamp::from_microsecond(1234).unwrap());
+    let owner = Value::string("A");
+    let mut source = MemorySource::new(vec![
+        (
+            set.mappings[0].table.clone(),
+            vec![[
+                ("party_badge_id".into(), owner.clone()),
+                ("scan_date".into(), at.clone()),
+                ("time_entry_id".into(), Value::string("clock-in")),
+            ]
+            .into_iter()
+            .collect()],
+        ),
+        (
+            set.mappings[1].table.clone(),
+            ["Height", "Width"]
+                .map(|kind| {
+                    [
+                        ("party_id".into(), owner.clone()),
+                        ("dimension_date".into(), at.clone()),
+                        ("uom_dimension_type_id".into(), Value::string(kind)),
+                        ("uom_id".into(), Value::string("LEN_cm")),
+                        ("value".into(), Value::Decimal("120.25".parse().unwrap())),
+                    ]
+                    .into_iter()
+                    .collect()
+                })
+                .into(),
+        ),
+    ]);
+    let file = File::new();
+    let mut journal = file.open(&set, "facts", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    assert_eq!(sink.rows.len(), 3);
+    let scan = journal
+        .resolve("party_badge_scan", &[owner.clone(), at.clone()])
+        .unwrap()
+        .unwrap();
+    let row = &sink.rows[&encode(&scan).unwrap()];
+    assert_eq!(row["partyBadgeScanId"], scan[0]);
+    assert_eq!(row["timeEntryId"], Value::string("clock-in"));
+    for kind in ["Height", "Width"] {
+        let key = journal
+            .resolve("party_dimension", &[owner.clone(), Value::string(kind), at.clone()])
+            .unwrap()
+            .unwrap();
+        let row = &sink.rows[&encode(&key).unwrap()];
+        assert_eq!(row["partyDimensionId"], key[0]);
+        assert_eq!(row["uomDimensionTypeId"], Value::string(kind));
+        assert_eq!(row["dimensionDate"], at);
+        assert_eq!(row["value"], Value::Decimal("120.25".parse().unwrap()));
+    }
+}

@@ -50,6 +50,7 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-events",
         "java-aliases",
         "java-party-points",
+        "java-party-facts",
     ] {
         invalid[1] = set.into();
         assert_eq!(parse(&invalid).unwrap().set, set);
