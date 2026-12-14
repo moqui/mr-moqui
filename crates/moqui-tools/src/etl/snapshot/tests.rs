@@ -390,3 +390,6 @@ mod grants_tests;
 
 #[path = "events_tests.rs"]
 mod events_tests;
+
+#[path = "classifications_tests.rs"]
+mod classifications_tests;

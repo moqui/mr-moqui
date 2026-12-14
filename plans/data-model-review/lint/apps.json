@@ -374,7 +374,6 @@
     "date-in-key mantle.other.tax.TaxAuthorityAssoc.fromDate",
     "date-in-key mantle.other.tax.TaxAuthorityParty.fromDate",
     "date-in-key mantle.party.PartyBadgeScan.scanDate",
-    "date-in-key mantle.party.PartyClassificationAppl.fromDate",
     "date-in-key mantle.party.PartyDimension.dimensionDate",
     "date-in-key mantle.party.PartyGeoPoint.fromDate",
     "date-in-key mantle.party.PartyNote.noteDate",

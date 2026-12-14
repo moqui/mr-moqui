@@ -46,6 +46,7 @@ fn closed_registry_and_explicit_journal_creation() {
     for set in [
         "java-proof",
         "java-grants",
+        "java-classifications",
         "java-events",
         "java-aliases",
     ] {
