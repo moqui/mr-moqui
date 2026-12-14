@@ -17,7 +17,11 @@
 //! two boundaries. Exactly one input owns each emitted period. Keep every contributing key.
 
 use super::{
-    db, encode, periods, proof::project_columns, Journal, Mapper, Mapping, Outcome, Set, SnapshotSource, Table,
+    db, encode,
+    overlap::{self, bounds, Installed, Period, Schedule},
+    periods,
+    shared::{is_id, period_id, period_row, project_columns, table, Pages},
+    Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
     error::Error,
@@ -32,8 +36,8 @@ const VISIT: &str = "tracking_code_visit";
 const MEMBER: &str = "market_segment_party";
 const POLICY: &str = "mantle.marketing.contact.ContactListPolicy";
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
-    let (mut set, links) = periods::marketing(snapshot);
+pub(super) fn prepare(target: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
+    let (mut mappings, links) = periods::marketing(target);
     for (name, entity, keys, fields) in [
         (
             MEMBER,
@@ -60,35 +64,23 @@ pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
             "thru_date email_template_id wiki_page_category_id",
         ),
     ] {
-        let key: Vec<_> = keys.split_whitespace().map(String::from).collect();
-        let columns = key
-            .iter()
-            .cloned()
-            .chain(
-                fields
-                    .split_whitespace()
-                    .chain(["last_updated_stamp"])
-                    .map(String::from),
-            )
-            .collect();
-        let table = Table {
-            name: if name == END { EMAIL } else { name }.into(),
-            schema: "public".into(),
-            key,
-            columns,
-        };
-        set.mappings.push(Mapping {
+        mappings.push(Mapping {
             name: name.into(),
             entity: entity.into(),
             role: if name == END { "end" } else { "primary" }.into(),
-            table,
+            table: table(
+                if name == END { EMAIL } else { name },
+                keys,
+                &format!("{fields} last_updated_stamp"),
+            ),
         });
     }
-    (set, Marketing { links })
+    (mappings, Marketing { links, target })
 }
 
-struct Marketing<P> {
+struct Marketing<'a, P> {
     links: P,
+    target: &'a dyn Installed,
 }
 
 fn slot(code: &Value) -> Option<&'static str> {
@@ -99,10 +91,6 @@ fn slot(code: &Value) -> Option<&'static str> {
         "CONT_EMAIL_TEMPLATE" => Some("outgoingEmailTemplateId"),
         _ => None,
     }
-}
-
-fn valid(id: &Value) -> bool {
-    id.as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
 struct Binding {
@@ -207,7 +195,7 @@ fn calendar(tx: &rusqlite::Transaction<'_>, list: &str, table: &Table, rows: &[V
         );
         for b in &live {
             row.insert(b.field.into(), b.template.clone());
-            if valid(&b.category) {
+            if is_id(&b.category) {
                 row.insert("wikiPageCategoryId".into(), b.category.clone());
             }
         }
@@ -218,8 +206,20 @@ fn calendar(tx: &rusqlite::Transaction<'_>, list: &str, table: &Table, rows: &[V
             .map_err(db)?;
         return Ok(());
     }
+    let schedule = Schedule::opened(tx);
     for (start, mapping, owner, row, live) in changes {
         let id = encode(&[Value::string(list), Value::Timestamp(start)])?;
+        schedule.make(EMAIL, &period_id(EMAIL, &id))?;
+        if let Some((start, finish)) = bounds(&row["fromDate"], &row["thruDate"]) {
+            schedule.add(&Period {
+                source: Some((mapping, &owner.key)),
+                pool: EMAIL,
+                scope: &[Value::string(list)],
+                start,
+                finish,
+                edge: None,
+            })?;
+        }
         // Only exact non-null scalars go through the journal key codec.
         let names = row
             .keys()
@@ -248,7 +248,7 @@ fn calendar(tx: &rusqlite::Transaction<'_>, list: &str, table: &Table, rows: &[V
     Ok(())
 }
 
-impl<P: Mapper> Mapper for Marketing<P> {
+impl<P: Mapper> Mapper for Marketing<'_, P> {
     fn preflight(
         &mut self,
         mappings: &[Mapping],
@@ -258,7 +258,12 @@ impl<P: Mapper> Mapper for Marketing<P> {
     ) -> Result<(), Error> {
         let dated = mappings
             .iter()
-            .filter(|m| matches!(m.name.as_str(), "marketing_campaign_party" | "contact_list_party"))
+            .filter(|m| {
+                matches!(
+                    m.name.as_str(),
+                    "marketing_campaign_party" | "contact_list_party" | MEMBER
+                )
+            })
             .cloned()
             .collect::<Vec<_>>();
         self.links.preflight(&dated, source, journal, limit)?;
@@ -277,11 +282,8 @@ impl<P: Mapper> Mapper for Marketing<P> {
         ).map_err(db)?;
         let mut list = String::new();
         let mut group = Vec::new();
-        let mut cursor = None;
-        loop {
-            let page = source.page(&email.table, cursor.as_deref(), limit)?;
-            let Some(last) = page.last() else { break };
-            cursor = Some(email.table.key(last)?);
+        let mut pages = Pages::new(&email.table, limit);
+        while let Some(page) = pages.next(source)? {
             for row in page {
                 let next = row["contact_list_id"].as_str().unwrap_or_default();
                 if next != list && !group.is_empty() {
@@ -295,6 +297,25 @@ impl<P: Mapper> Mapper for Marketing<P> {
         if !group.is_empty() {
             calendar(&tx, &list, &email.table, &group)?;
         }
+        let schedule = Schedule::opened(&tx);
+        let fields = ["contactListPolicyId", "contactListId", "fromDate", "thruDate"].map(String::from);
+        self.target.rows(POLICY, &fields, None, &mut |row| {
+            let Some((start, finish)) = bounds(&row["fromDate"], &row["thruDate"]) else {
+                return Ok(());
+            };
+            if !is_id(&row["contactListId"]) || schedule.made(EMAIL, &row["contactListPolicyId"])? {
+                return Ok(());
+            }
+            schedule.add(&Period {
+                source: None,
+                pool: EMAIL,
+                scope: &[row["contactListId"].clone()],
+                start,
+                finish,
+                edge: None,
+            })
+        })?;
+        schedule.mark_overlaps()?;
         tx.commit().map_err(db)
     }
 
@@ -310,13 +331,17 @@ impl<P: Mapper> Mapper for Marketing<P> {
         match m.name.as_str() {
             MEMBER | VISIT => {
                 if !(if m.name == MEMBER {
-                    key.iter().all(valid)
+                    key.iter().all(is_id)
                 } else {
-                    key[..2].iter().all(valid) && matches!(key[2], Value::Timestamp(_))
+                    key[..2].iter().all(is_id) && matches!(key[2], Value::Timestamp(_))
                 }) {
                     return Ok(Outcome::Failed("invalid-marketing-key"));
                 }
-                Ok(periods::period_row(m, encode(&key)?, project_columns(row)))
+                let key = encode(&key)?;
+                if overlap::held(journal, &m.name, &key)? {
+                    return Ok(Outcome::Failed(overlap::INSTALLED_REASON));
+                }
+                Ok(period_row(m, &key, project_columns(row)))
             }
             EMAIL | END => {
                 let Some(list) = key[0].as_str().filter(|v| !v.trim().is_empty()) else {
@@ -336,11 +361,12 @@ impl<P: Mapper> Mapper for Marketing<P> {
                         _ => "invalid-template-period",
                     }));
                 }
+                let source_key = encode(&key)?;
                 let result = journal
                     .conn
                     .query_row(
                         "SELECT identity,names,vals FROM policy_changes WHERE mapping=? AND owner=?",
-                        params![m.name, encode(&key)?],
+                        params![m.name, source_key],
                         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
                     )
                     .optional()
@@ -348,6 +374,9 @@ impl<P: Mapper> Mapper for Marketing<P> {
                 let Some((id, names, vals)) = result else {
                     return Ok(Outcome::Excluded("no-separate-policy-at-boundary"));
                 };
+                if overlap::held(journal, &m.name, &source_key)? {
+                    return Ok(Outcome::Failed(overlap::INSTALLED_REASON));
+                }
                 let mut values = super::decode(&vals)?.into_iter();
                 let mut row = ValueMap::default();
                 for name in names.split_whitespace() {
@@ -365,7 +394,7 @@ impl<P: Mapper> Mapper for Marketing<P> {
                 // Use one namespace for both kinds of boundary.
                 let mut policy = m.clone();
                 policy.name = EMAIL.into();
-                Ok(periods::period_row(&policy, id, row))
+                Ok(period_row(&policy, &id, row))
             }
             _ => self.links.project(m, row, assigned, journal),
         }

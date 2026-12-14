@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn a_transfer_has_two_legs_and_an_application_is_not_multiplied() {
-    let (set, mut mapper) = payments::prepare("transfer");
+    let (set, mut mapper) = frozen("java-payments", "transfer", payments::prepare());
     let mut tables = vec![];
     for t in payments::evidence()
         .into_iter()

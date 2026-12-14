@@ -14,75 +14,62 @@
 
 //! Import Java party classifications after parties and the classification catalog (Party.md §7).
 //! Classifications are exclusive by type. Inspect the whole frozen schedule before the first write:
-//! conflicts can cross both page and classification boundaries in the source's primary-key order.
+//! conflicts can cross both page and classification boundaries in the source's primary-key order, and
+//! a source row can overlap one the target holds.
 
 use super::{
     journal::{db, encode},
-    proof::project_columns,
-    source::{SnapshotSource, Table},
-    Journal, Mapper, Mapping, Outcome, Set,
+    overlap::{bounds, conflict, Installed, Period, Schedule, INSTALLED, INSTALLED_REASON},
+    shared::{field, is_id, period_id, period_row, primary, project_columns, table, Pages},
+    source::SnapshotSource,
+    Journal, Mapper, Mapping, Outcome,
 };
 use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
 };
-use rusqlite::params;
+use std::collections::BTreeMap;
 
 const TABLE: &str = "party_classification_appl";
 
-struct Classifications;
+struct Classifications<'a> {
+    target: &'a dyn Installed,
+    /// The source's classes and their types. A class with no type is a schedule of its own.
+    types: Types,
+}
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
-    let table = Table {
-        name: TABLE.into(),
-        schema: "public".into(),
-        key: ["party_id", "party_classification_id", "from_date"]
-            .map(String::from)
-            .into(),
-        columns: [
-            "party_id",
-            "party_classification_id",
-            "from_date",
-            "thru_date",
-            "last_updated_stamp",
-        ]
-        .map(String::from)
-        .into(),
-    };
-    let mapping = Mapping {
-        name: TABLE.into(),
-        entity: "mantle.party.PartyClassificationAppl".into(),
-        role: "primary".into(),
-        table,
-    };
+type Types = BTreeMap<String, Option<String>>;
+
+pub(super) fn prepare(target: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
+    let appl = table(
+        TABLE,
+        "party_id party_classification_id from_date",
+        "thru_date last_updated_stamp",
+    );
     (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-classifications-2".into(),
-            mappings: vec![mapping],
+        vec![primary("mantle.party.PartyClassificationAppl", appl)],
+        Classifications {
+            target,
+            types: Types::new(),
         },
-        Classifications,
     )
 }
 
-fn scan(
-    source: &mut dyn SnapshotSource,
-    table: &Table,
-    limit: usize,
-    mut visit: impl FnMut(&ValueMap) -> Result<(), Error>,
-) -> Result<(), Error> {
-    let mut cursor = None;
-    loop {
-        let rows = source.page(table, cursor.as_deref(), limit)?;
-        let Some(last) = rows.last() else { return Ok(()) };
-        cursor = Some(table.key(last)?);
-        for row in rows {
-            visit(&row)?;
-        }
-    }
+/// What holds one classification at a time: the party with the type, or with the class when it has no type.
+fn scope(types: &Types, party: &Value, class: &Value) -> Option<Vec<Value>> {
+    let kind = types.get(class.as_str()?)?;
+    Some(match kind {
+        Some(kind) => vec![party.clone(), Value::string(kind)],
+        None => vec![party.clone(), Value::string("class"), class.clone()],
+    })
 }
 
-impl Mapper for Classifications {
+/// A period whose end is not before its start. An empty one is a set-and-remove at one instant, kept as history.
+fn period(row: &ValueMap) -> Option<(i64, i64)> {
+    bounds(&row["from_date"], &row["thru_date"]).filter(|(a, b)| !row["from_date"].is_null() && a <= b)
+}
+
+impl Mapper for Classifications<'_> {
     fn preflight(
         &mut self,
         mappings: &[Mapping],
@@ -93,75 +80,78 @@ impl Mapper for Classifications {
         let [mapping] = mappings else {
             return Err(Error::new("Expected the party classification mapping"));
         };
-        let classes = source.table(
-            "public",
+        let classes = table(
             "party_classification",
-            &["party_classification_id".into(), "classification_type_enum_id".into()],
-            &["party_classification_id".into()],
-        )?;
+            "party_classification_id",
+            "classification_type_enum_id",
+        );
+        let classes = source.table("public", &classes.name, &classes.columns, &classes.key)?;
+        self.types.clear();
+        let mut pages = Pages::new(&classes, limit);
+        while let Some(page) = pages.next(source)? {
+            for row in page {
+                if let Some(class) = field(&row, "party_classification_id") {
+                    let kind = field(&row, "classification_type_enum_id").map(String::from);
+                    self.types.insert(class.into(), kind);
+                }
+            }
+        }
         let tx = journal.conn.transaction().map_err(db)?;
-        tx.execute_batch(
-            "
-            DROP TABLE IF EXISTS temp.pca_types;
-            DROP TABLE IF EXISTS temp.pca_periods;
-            CREATE TEMP TABLE pca_types (class TEXT PRIMARY KEY, kind TEXT);
-            CREATE TEMP TABLE pca_periods (
-                ordinal INTEGER PRIMARY KEY, source_key TEXT UNIQUE, party TEXT, class TEXT,
-                start INTEGER, finish INTEGER, failure TEXT
-            );",
-        )
-        .map_err(db)?;
-        scan(source, &classes, limit, |row| {
-            tx.prepare_cached("INSERT INTO pca_types VALUES (?1,?2)")
-                .map_err(db)?
-                .execute(params![
-                    row["party_classification_id"].as_str(),
-                    row["classification_type_enum_id"].as_str()
-                ])
-                .map_err(db)?;
-            Ok(())
-        })?;
-        scan(source, &mapping.table, limit, |row| {
-            let key = encode(&mapping.table.key(row)?)?;
-            let (start, finish, failure) = match (&row["from_date"], &row["thru_date"]) {
-                (Value::Timestamp(a), Value::Timestamp(b)) if a <= b => (a.as_microsecond(), b.as_microsecond(), None),
-                (Value::Timestamp(a), Value::Null) => (a.as_microsecond(), i64::MAX, None),
-                _ => (0, 0, Some("invalid-period")),
+        let schedule = Schedule::open(&tx)?;
+        let mut pages = Pages::new(&mapping.table, limit);
+        while let Some(page) = pages.next(source)? {
+            for row in page {
+                let key = encode(&mapping.table.key(&row)?)?;
+                schedule.make(TABLE, &period_id(&mapping.name, &key))?;
+                let scope = scope(&self.types, &row["party_id"], &row["party_classification_id"]);
+                if let (Some(scope), Some((start, finish))) = (scope, period(&row)) {
+                    schedule.add(&Period {
+                        source: Some((&mapping.name, &key)),
+                        pool: TABLE,
+                        scope: &scope,
+                        start,
+                        finish,
+                        edge: None,
+                    })?;
+                }
+            }
+        }
+        // the target's own catalog says the types of the classes it holds
+        let mut types = Types::new();
+        let fields = ["partyClassificationId", "classificationTypeEnumId"].map(String::from);
+        self.target
+            .rows("mantle.party.PartyClassification", &fields, None, &mut |row| {
+                if let Some(class) = field(&row, "partyClassificationId") {
+                    types.insert(class.into(), field(&row, "classificationTypeEnumId").map(String::from));
+                }
+                Ok(())
+            })?;
+        let fields = [
+            "partyClassificationApplId",
+            "partyId",
+            "partyClassificationId",
+            "fromDate",
+            "thruDate",
+        ]
+        .map(String::from);
+        self.target.rows(&mapping.entity, &fields, None, &mut |row| {
+            let scope = scope(&types, &row["partyId"], &row["partyClassificationId"]);
+            let (Some(scope), Some((start, finish))) = (scope, bounds(&row["fromDate"], &row["thruDate"])) else {
+                return Ok(());
             };
-            tx.prepare_cached(
-                "INSERT INTO pca_periods(source_key,party,class,start,finish,failure) VALUES (?1,?2,?3,?4,?5,?6)",
-            )
-            .map_err(db)?
-            .execute(params![
-                key,
-                row["party_id"].as_str(),
-                row["party_classification_id"].as_str(),
+            if !is_id(&row["partyId"]) || schedule.made(TABLE, &row["partyClassificationApplId"])? {
+                return Ok(());
+            }
+            schedule.add(&Period {
+                source: None,
+                pool: TABLE,
+                scope: &scope,
                 start,
                 finish,
-                failure
-            ])
-            .map_err(db)?;
-            Ok(())
+                edge: None,
+            })
         })?;
-        // The largest preceding end catches nested periods too. Empty periods are historical
-        // set-and-remove events at one instant. Preserve them without blocking adjacent periods.
-        tx.execute_batch(
-            "
-            UPDATE pca_periods SET failure='missing-classification'
-            WHERE class NOT IN (SELECT class FROM pca_types);
-            WITH schedule AS (
-                SELECT ordinal, start, finish,
-                       max(finish) OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_end,
-                       lead(start) OVER w AS next_start
-                FROM pca_periods JOIN pca_types USING (class)
-                WHERE start < finish
-                WINDOW w AS (PARTITION BY party, coalesce(kind, 'class:' || class) ORDER BY start,ordinal)
-            )
-            UPDATE pca_periods SET failure='overlapping-classifications'
-            WHERE ordinal IN (SELECT ordinal FROM schedule WHERE start < prior_end OR next_start < finish);
-        ",
-        )
-        .map_err(db)?;
+        schedule.mark_overlaps()?;
         tx.commit().map_err(db)
     }
 
@@ -172,21 +162,16 @@ impl Mapper for Classifications {
         _assigned: Option<&[Value]>,
         journal: &Journal,
     ) -> Result<Outcome, Error> {
-        let key = encode(&mapping.table.key(source)?)?;
-        let failure: Option<String> = journal
-            .conn
-            .prepare_cached("SELECT failure FROM pca_periods WHERE source_key=?1")
-            .map_err(db)?
-            .query_row([&key], |r| r.get(0))
-            .map_err(db)?;
-        match failure.as_deref() {
-            Some("missing-classification") => return Ok(Outcome::Failed("missing-classification")),
-            Some("invalid-period") => return Ok(Outcome::Failed("invalid-period")),
-            Some(_) => return Ok(Outcome::Failed("overlapping-classifications")),
-            None => {}
+        if field(source, "party_classification_id").is_none_or(|class| !self.types.contains_key(class)) {
+            return Ok(Outcome::Failed("missing-classification"));
         }
-        // The ID is derived from the source key, as the other period mappings' are, so a rehearsal and the cutover
-        // give a period the same ID whatever the source's row order or collation.
-        Ok(super::periods::period_row(mapping, key, project_columns(source)))
+        let key = encode(&mapping.table.key(source)?)?;
+        match conflict(journal, &mapping.name, &key)? {
+            None => return Ok(Outcome::Failed("invalid-period")),
+            Some(0) => {}
+            Some(INSTALLED) => return Ok(Outcome::Failed(INSTALLED_REASON)),
+            Some(_) => return Ok(Outcome::Failed("overlapping-classifications")),
+        }
+        Ok(period_row(mapping, &key, project_columns(source)))
     }
 }

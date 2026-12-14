@@ -15,21 +15,22 @@
 //! Java event histories (plans/Data-Model-Review.md K1). Import after the referenced syncs,
 //! statuses and messages. Accounts may be external. Deployment history has no Java source.
 
-use super::{journal::encode, proof::project_columns, source::Table, Journal, Mapper, Mapping, Outcome, Set};
+use super::{
+    journal::encode,
+    shared::{id_field, java_id, primary, project_columns, table},
+    Journal, Mapper, Mapping, Outcome,
+};
 use moqui_lib::{
-    codec::hex_encode,
     error::Error,
     object::{Value, ValueMap},
 };
-use sha2::{Digest, Sha256};
 
 struct Events(&'static [Event]);
 
 struct Event {
     table: &'static str,
     entity: &'static str,
-    identity: &'static str,
-    key: &'static [&'static str],
+    key: &'static str,
     fields: &'static str,
 }
 
@@ -37,94 +38,65 @@ const EVENTS: [Event; 3] = [
     Event {
         table: "user_password_history",
         entity: "moqui.security.UserPasswordHistory",
-        identity: "userPasswordHistoryId",
-        key: &["user_id", "from_date"],
+        key: "user_id from_date",
         // The old password verifier and its salt travel only in the write, never in the journal.
         fields: "password password_salt password_hash_type last_updated_stamp",
     },
     Event {
         table: "entity_sync_history",
         entity: "moqui.entity.sync.EntitySyncHistory",
-        identity: "entitySyncHistoryId",
-        key: &["entity_sync_id", "start_date"],
+        key: "entity_sync_id start_date",
         fields: "finish_date status_id exclusive_from_time inclusive_thru_time records_stored to_remove_deleted
                  to_remove_already_deleted running_time_millis error_message last_updated_stamp",
     },
     Event {
         table: "system_message_error",
         entity: "moqui.service.message.SystemMessageError",
-        identity: "systemMessageErrorId",
-        key: &["system_message_id", "error_date"],
+        key: "system_message_id error_date",
         fields: "attempted_status_id error_text last_updated_stamp",
     },
 ];
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
-    prepare_rows(snapshot, "java-events-1", &EVENTS)
+pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
+    prepare_rows(&EVENTS)
 }
 
 /// Screen aliases keep overlapping periods. Resolution chooses the latest effective start.
-pub fn aliases(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn aliases() -> (Vec<Mapping>, impl Mapper) {
     const ALIASES: [Event; 1] = [Event {
         table: "screen_path_alias",
         entity: "moqui.screen.ScreenPathAlias",
-        identity: "screenPathAliasId",
-        key: &["alias_path", "from_date"],
+        key: "alias_path from_date",
         fields: "thru_date screen_path last_updated_stamp",
     }];
-    prepare_rows(snapshot, "java-aliases-1", &ALIASES)
+    prepare_rows(&ALIASES)
 }
 
 /// Load badge scans after badges, facilities and time entries, and measurements after parties and units.
-pub fn party_facts(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn party_facts() -> (Vec<Mapping>, impl Mapper) {
     const FACTS: [Event; 2] = [
         Event {
             table: "party_badge_scan",
             entity: "mantle.party.PartyBadgeScan",
-            identity: "partyBadgeScanId",
-            key: &["party_badge_id", "scan_date"],
+            key: "party_badge_id scan_date",
             fields: "scan_value scan_purpose_enum_id scan_result_enum_id facility_id time_entry_id last_updated_stamp",
         },
         Event {
             table: "party_dimension",
             entity: "mantle.party.PartyDimension",
-            identity: "partyDimensionId",
-            key: &["party_id", "uom_dimension_type_id", "dimension_date"],
+            key: "party_id uom_dimension_type_id dimension_date",
             fields: "value uom_id last_updated_stamp",
         },
     ];
-    prepare_rows(snapshot, "java-party-facts-1", &FACTS)
+    prepare_rows(&FACTS)
 }
 
-fn prepare_rows(snapshot: &str, revision: &str, rows: &'static [Event]) -> (Set, Events) {
+fn prepare_rows(rows: &'static [Event]) -> (Vec<Mapping>, Events) {
     let mappings = rows
         .iter()
-        .map(|event| Mapping {
-            name: event.table.into(),
-            entity: event.entity.into(),
-            role: "primary".into(),
-            table: Table {
-                name: event.table.into(),
-                schema: "public".into(),
-                key: event.key.iter().copied().map(String::from).collect(),
-                columns: event
-                    .key
-                    .iter()
-                    .copied()
-                    .chain(event.fields.split_whitespace())
-                    .map(String::from)
-                    .collect(),
-            },
-        })
+        .map(|event| primary(event.entity, table(event.table, event.key, event.fields)))
         .collect();
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: revision.into(),
-            mappings,
-        },
-        Events(rows),
-    )
+    (mappings, Events(rows))
 }
 
 impl Mapper for Events {
@@ -151,14 +123,9 @@ impl Mapper for Events {
             return Ok(Outcome::Failed("invalid-event-key"));
         }
         // Include the table and the exact timestamp, even if the target rounds the date to milliseconds.
-        // 128 bits of SHA-256 plus a reserved prefix fit the 40-character id, outside the numeric sequence.
-        let digest = Sha256::new()
-            .chain_update(event.table)
-            .chain_update(encode(&key)?)
-            .finalize();
-        let id = Value::string(format!("JAVA_EV_{}", hex_encode(&digest[..16])));
+        let id = java_id("EV", &[event.table, &encode(&key)?]);
         let mut row = project_columns(source);
-        row.insert(event.identity.into(), id.clone());
+        row.insert(id_field(event.entity), id.clone());
         Ok(Outcome::Write { key: vec![id], row })
     }
 }

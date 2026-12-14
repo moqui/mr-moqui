@@ -16,7 +16,11 @@ use super::*;
 
 #[test]
 fn classifications_keep_history_and_refuse_cross_page_conflicts_on_both_targets() {
-    let (set, mut mapper) = classifications::prepare("party-snapshot");
+    let (set, mut mapper) = frozen(
+        "java-classifications",
+        "party-snapshot",
+        classifications::prepare(&NOTHING),
+    );
     let mapping = &set.mappings[0];
     let classes = Table {
         schema: "public".into(),

@@ -14,7 +14,11 @@
 
 //! Command list and per-command help for the `moqui` binary. Plain text, no color.
 
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+
 use moqui_lib::error::Error;
+use moqui_tools::etl::snapshot::SetOption;
 
 const OVERVIEW: &str = "\
 moqui: the Moqui server
@@ -113,11 +117,33 @@ Environment
 Other conf properties are environment variables with underscore names.
 ";
 
-const IMPORT_SNAPSHOT: &str = "\
-moqui import-snapshot --set fixture|java-proof|java-grants|java-classifications|java-events|java-aliases|java-party-points|java-party-facts|java-facility-links|java-party-contacts|java-store-policies|java-owners|java-invoices|java-payments|java-orders|java-content|java-notes|java-marketing|java-business-roles|java-people|java-asset-links|java-work-assignments|java-work-links|java-merchandising|java-store-links|java-catalog-links --source FILE --snapshot ID --journal FILE --operator USER
-    [--owner-as-of UNIX_MILLIS] [--content-index FILE] [--create] [--page-size N] [--interrupt-after-page N]
+/// An import set's option as a usage line writes it.
+fn import_option(option: SetOption) -> String {
+    format!("{} {}", option.flag(), option.takes())
+}
 
-The java-proof set accepts only the disposable source in plans/data-model-review/import.\nUse a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set
+/// The sets and their options come from the list the command itself reads ([`crate::import_sets`]).
+static IMPORT_SNAPSHOT: LazyLock<String> = LazyLock::new(|| {
+    let options: String = SetOption::ALL
+        .map(|option| format!("[{}] ", import_option(option)))
+        .concat();
+    let mut sets = String::new();
+    for set in crate::import_sets::sets() {
+        let _ = write!(sets, "  {:<23}{}", set.name, set.covers);
+        for &option in set.options {
+            let needed = if option.required() { "needs" } else { "takes" };
+            let _ = write!(sets, " ({needed} {})", import_option(option));
+        }
+        sets.push('\n');
+    }
+    format!(
+        "\
+moqui import-snapshot --set SET --source FILE --snapshot ID --journal FILE --operator USER
+    {options}[--create] [--page-size N] [--interrupt-after-page N]
+
+The sets, the Java ones in the order to run them:
+{sets}
+Use a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set
 moqui_conf__user_facade__login__history_store=false on this disposable dev or test runtime.
 Supply the operator password on stdin through a private pipe. Start no other writer.
 Grant direct create and view access to the mapped entities. See docs/tools/Database.md.
@@ -127,7 +153,9 @@ password and optional ssl_mode and ssl_root_cert. Use the frozen dump's identity
 Create the journal outside both databases with --create once. Omit --create to resume or
 reuse that map on a new target. Pages hold 1 to 4096 rows (default 512). The interruption
 option stops a restart exercise after a target write, before its checkpoint.
-";
+"
+    )
+});
 
 const SERVE: &str = "\
 moqui serve [options]
@@ -1042,7 +1070,7 @@ pub fn overview() -> &'static str {
 pub fn command_help(name: &str) -> Option<&'static str> {
     match name {
         "load" => Some(LOAD),
-        "import-snapshot" => Some(IMPORT_SNAPSHOT),
+        "import-snapshot" => Some(IMPORT_SNAPSHOT.as_str()),
         "serve" => Some(SERVE),
         "tui" => Some(TUI),
         "term" => Some(TERM),
@@ -1350,9 +1378,7 @@ pub fn unknown_command(name: &str) -> Error {
 pub fn command_usage(command: &str) -> Error {
     let synopsis = match command {
         "load" => "moqui load [name=value ...]",
-        "import-snapshot" => {
-            "moqui import-snapshot --set NAME --source FILE --snapshot ID --journal FILE --operator USER [--owner-as-of UNIX_MILLIS] [--content-index FILE] [--create] [--page-size N] [--interrupt-after-page N]"
-        }
+        "import-snapshot" => IMPORT_SNAPSHOT.split("\n\n").next().unwrap_or_default(),
         "save-db" => "moqui save-db <cluster-dir> <dump-file>",
         "load-save" => "moqui load-save <cluster-dir> <dump-file>",
         "lint" => "moqui lint [file | --screens | --entities | --groovy <dir> ...]",

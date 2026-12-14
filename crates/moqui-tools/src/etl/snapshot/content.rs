@@ -14,7 +14,11 @@
 
 //! One mapping per legacy table keeps distinct IDs even when the Java sequences collided.
 //! Evidence files are addressed by an offline manifest. Never dereference a source URL.
-use super::{encode, owners::table, proof::project_columns, Journal, Mapper, Mapping, Outcome, Set};
+use super::{
+    encode,
+    shared::{java_id, project_columns, table, text},
+    Journal, Mapper, Mapping, Outcome,
+};
 use jiff::Timestamp;
 use moqui_core::{
     entity::EntityFacade,
@@ -184,11 +188,12 @@ struct Files<'a> {
     directory: PathBuf,
     entries: Lookup,
 }
-pub fn prepare<'a>(
+/// The mappings, and the digest of the index for the set's revision when there is one.
+pub(super) fn prepare<'a>(
     snapshot: &str,
     facade: &'a EntityFacade,
     manifest: Option<(&Path, &[u8])>,
-) -> Result<(Set, impl Mapper + 'a), Error> {
+) -> Result<(Vec<Mapping>, Option<String>, impl Mapper + 'a), Error> {
     let mut mappings = vec![];
     for src in SOURCES {
         let columns = if src.columns == PLAIN {
@@ -214,21 +219,14 @@ pub fn prepare<'a>(
             });
         }
     }
-    let (directory, entries, revision) = if let Some((dir, raw)) = manifest {
-        (
-            dir.into(),
-            observations(snapshot, raw)?,
-            format!("java-content-1-{}", blob_id(raw)),
-        )
+    let (directory, entries, index) = if let Some((dir, raw)) = manifest {
+        (dir.into(), observations(snapshot, raw)?, Some(blob_id(raw)))
     } else {
-        (PathBuf::new(), Lookup::new(), "java-content-1".into())
+        (PathBuf::new(), Lookup::new(), None)
     };
     Ok((
-        Set {
-            snapshot: snapshot.into(),
-            revision,
-            mappings,
-        },
+        mappings,
+        index,
         Files {
             facade,
             directory,
@@ -256,8 +254,7 @@ fn slot(kind: &str) -> Option<bool> {
     }
 }
 fn identifier(name: &str, key: &str) -> Value {
-    let id = blob_id(format!("{name}:{key}").as_bytes());
-    Value::string(format!("JAVA_RC_{}", &id[..32]))
+    java_id("RC", &[name, ":", key])
 }
 fn store(facade: &EntityFacade, directory: &Path, digest: &str) -> Result<(), Error> {
     let path = directory.join(digest);
@@ -278,9 +275,6 @@ fn store(facade: &EntityFacade, directory: &Path, digest: &str) -> Result<(), Er
         size,
     )?;
     Ok(())
-}
-fn text<'a>(row: &'a ValueMap, k: &str) -> &'a str {
-    row.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
 impl Mapper for Files<'_> {
@@ -479,7 +473,10 @@ mod tests {
         assert!(read(vec![invalid]).is_err());
         assert!(observations("B", br#"{"snapshot":"A","entries":[]}"#).is_err());
         assert_ne!(identifier("party_content", "1"), identifier("invoice_content", "1"));
-        assert_eq!(identifier("invoice_content", "1").as_str(), Some("JAVA_RC_ff5b6be077d9c781f0a05136a022072f"));
+        assert_eq!(
+            identifier("invoice_content", "1").as_str(),
+            Some("JAVA_RC_ff5b6be077d9c781f0a05136a022072f")
+        );
         assert_eq!(slot("PcntLogoImage"), Some(true));
         assert_eq!(slot("PcntUserDefined"), Some(false));
         assert_eq!(slot("custom"), None);

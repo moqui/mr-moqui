@@ -17,7 +17,10 @@
 //! interval and stamp even when several former keys resolve to one grant.
 
 use super::{
-    db, decode, encode, proof::project_columns, Journal, Mapper, Mapping, Outcome, Set, SnapshotSource, Table,
+    db, decode, encode,
+    overlap::disjoint,
+    shared::{digest, is_id, primary, project_columns, stamp, table, Pages},
+    Journal, Mapper, Mapping, Outcome, SnapshotSource,
 };
 use jiff::Timestamp;
 use moqui_core::entity::{audit_identity, EntityFacade};
@@ -26,7 +29,6 @@ use moqui_lib::{
     object::{Value, ValueMap},
 };
 use rusqlite::params;
-use sha2::{Digest, Sha256};
 
 const MEMBER: &str = "moqui.security.UserGroupMember";
 const PERMISSION: &str = "moqui.security.UserGroupPermission";
@@ -34,34 +36,29 @@ const AUDIT: &str = "moqui.entity.EntityAuditLog";
 
 struct Grants<'a>(&'a EntityFacade);
 
-pub fn prepare<'a>(snapshot: &str, facade: &'a EntityFacade) -> (Set, impl Mapper + 'a) {
-    let mapping = |name: &str, entity: &str, columns: &str, n: usize| {
-        let columns: Vec<_> = columns.split_whitespace().map(String::from).collect();
-        Mapping {
-            name: name.into(),
-            entity: entity.into(),
-            role: "primary".into(),
-            table: Table {
-                schema: "public".into(),
-                name: name.into(),
-                key: columns[..n].to_vec(),
-                columns,
-            },
-        }
-    };
-    let mappings = vec![
-        mapping("user_group_member", MEMBER, "user_group_id user_id from_date thru_date last_updated_stamp", 3),
-        mapping("user_group_permission", PERMISSION, "user_group_id user_permission_id from_date thru_date last_updated_stamp", 3),
-        mapping("entity_audit_log", AUDIT, "audit_history_seq_id changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text change_reason changed_date changed_by_user_id changed_in_visit_id artifact_stack last_updated_stamp", 1),
-    ];
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-grants-1".into(),
-            mappings,
-        },
-        Grants(facade),
-    )
+pub(super) fn prepare(facade: &EntityFacade) -> (Vec<Mapping>, impl Mapper + '_) {
+    let mappings = [
+        (
+            MEMBER,
+            "user_group_member",
+            "user_group_id user_id from_date",
+            "thru_date last_updated_stamp",
+        ),
+        (
+            PERMISSION,
+            "user_group_permission",
+            "user_group_id user_permission_id from_date",
+            "thru_date last_updated_stamp",
+        ),
+        (
+            AUDIT,
+            "entity_audit_log",
+            "audit_history_seq_id",
+            "changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text change_reason changed_date changed_by_user_id changed_in_visit_id artifact_stack last_updated_stamp",
+        ),
+    ]
+    .map(|(entity, name, keys, columns)| primary(entity, table(name, keys, columns)));
+    (mappings.into(), Grants(facade))
 }
 
 fn grant_fields(entity: &str) -> (&'static str, &'static str) {
@@ -75,16 +72,7 @@ fn grant_fields(entity: &str) -> (&'static str, &'static str) {
 // A separate namespace from numeric sequences and installed seeds. Hash the typed
 // key, including the entity, so both targets agree independently of page size.
 fn identity(prefix: &str, entity: &str, key: &str) -> Value {
-    let hash = Sha256::digest(format!("{entity}\0{key}").as_bytes());
-    Value::string(format!("{prefix}{:.36}", moqui_lib::codec::hex_encode(&hash)))
-}
-
-fn stamp(v: &Value) -> Option<Timestamp> {
-    if let Value::Timestamp(t) = v {
-        Some(*t)
-    } else {
-        None
-    }
+    Value::string(format!("{prefix}{:.36}", digest(&[entity, "\0", key])))
 }
 
 struct Chain {
@@ -104,7 +92,6 @@ fn index_periods(
     if actual.columns.len() != m.table.columns.len() || actual.columns.iter().any(|c| !m.table.columns.contains(c)) {
         return Err(Error::new(format!("Unmapped grant attributes on {}", m.name)));
     }
-    let mut cursor = None;
     let mut chain: Option<Chain> = None;
     let mut insert = tx
         .prepare("INSERT INTO grant_source(mapping,source_key,canonical,original_end,source_stamp,audit_key,combined_end) VALUES(?,?,?,?,?,?,?)")
@@ -112,17 +99,13 @@ fn index_periods(
     let mut update = tx
         .prepare("UPDATE grant_source SET combined_end=? WHERE mapping=? AND source_key=?")
         .map_err(db)?;
-    loop {
-        let rows = source.page(&m.table, cursor.as_deref(), limit)?;
-        if rows.is_empty() {
-            break;
-        }
-        for row in rows {
+    let mut pages = Pages::new(&m.table, limit);
+    while let Some(page) = pages.next(source)? {
+        for row in page {
             let key = m.table.key(&row)?;
             let original = encode(&key)?;
             let scope = [key[0].clone(), key[1].clone()];
             let start = stamp(&key[2]);
-            cursor = Some(key);
             let end = stamp(&row["thru_date"]);
             let updated = stamp(&row["last_updated_stamp"]);
             // Java serializes Timestamp.getTime() in the audit key. Keep the precise
@@ -136,7 +119,7 @@ fn index_periods(
                 .transpose()?;
             let valid = start.is_some_and(|s| end.is_none_or(|e| e >= s))
                 && (row["thru_date"].is_null() || end.is_some())
-                && scope.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()));
+                && scope.iter().all(is_id);
             let mut canonical = None;
             if valid && start == end {
                 // An immediate cancellation has its own identity and does not split a live chain.
@@ -307,13 +290,6 @@ impl Mapper for Grants<'_> {
         .map_err(db)?;
         tx.commit().map_err(db)
     }
-}
-
-pub(super) fn disjoint(a: &Value, b: &Value, c: &Value, d: &Value) -> bool {
-    a == b
-        || c == d
-        || stamp(b).zip(stamp(c)).is_some_and(|(end, start)| end <= start)
-        || stamp(d).zip(stamp(a)).is_some_and(|(end, start)| end <= start)
 }
 
 fn audit(mut row: ValueMap, j: &Journal) -> Result<Outcome, Error> {

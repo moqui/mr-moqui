@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn java_events_keep_each_precise_source_key_and_replay_without_journaling_payloads() {
-    let (set, mut mapper) = events::prepare("events");
+    let (set, mut mapper) = frozen("java-events", "events", events::prepare());
     let stamp = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let user = Value::string(SCOPE);
     let source_rows = [
@@ -110,7 +110,7 @@ fn java_events_keep_each_precise_source_key_and_replay_without_journaling_payloa
 
 #[test]
 fn redirects_keep_gaps_and_independent_keys_when_their_path_returns() {
-    let (set, mut mapper) = events::aliases("redirects");
+    let (set, mut mapper) = frozen("java-aliases", "redirects", events::aliases());
     let table = &set.mappings[0].table;
     let stamp = |ms| Value::Timestamp(jiff::Timestamp::from_millisecond(ms).unwrap());
     let paths = [
@@ -146,7 +146,7 @@ fn redirects_keep_gaps_and_independent_keys_when_their_path_returns() {
 
 #[test]
 fn scans_keep_their_time_entry_and_dimensions_keep_both_parts_of_the_scope() {
-    let (set, mut mapper) = events::party_facts("measurements");
+    let (set, mut mapper) = frozen("java-party-facts", "measurements", events::party_facts());
     let at = Value::Timestamp(jiff::Timestamp::from_microsecond(1234).unwrap());
     let owner = Value::string("A");
     let mut source = MemorySource::new(vec![

@@ -15,7 +15,11 @@
 //! Closed migration rehearsal for the disposable Java dataset. No general grant or account loader.
 //! The operator reserves the numeric import interval on *each* clean target before opening it.
 
-use super::{java_secret, source::Table, Journal, Mapper, Mapping, Outcome, Set};
+use super::{
+    java_secret,
+    shared::{primary, project_columns, table},
+    Journal, Mapper, Mapping, Outcome,
+};
 use moqui_core::entity::{audit_identity, crypto::CryptConfig, EntityFacade};
 use moqui_lib::{
     error::Error,
@@ -34,70 +38,51 @@ struct Proof<'a> {
     next_login: Option<i64>,
 }
 
-pub fn prepare<'a>(
-    snapshot: &str,
-    facade: &'a EntityFacade,
+pub(super) fn prepare(
+    facade: &EntityFacade,
     crypt: Option<CryptConfig>,
-) -> Result<(Set, impl Mapper + 'a), Error> {
+) -> Result<(Vec<Mapping>, impl Mapper + '_), Error> {
     let crypt = crypt.ok_or_else(|| Error::new("The Java rehearsal needs a private source encryption key"))?;
-    let map = |table: &str, entity: &str, fields: &str, key_parts: usize| {
-        let columns: Vec<_> = fields.split_whitespace().map(String::from).collect();
-        Mapping {
-            name: table.into(),
-            entity: entity.into(),
-            role: "primary".into(),
-            table: Table {
-                name: table.into(),
-                schema: "public".into(),
-                key: columns[..key_parts].to_vec(),
-                columns,
-            },
-        }
-    };
-    let mappings=vec![
-        map("user_group_member",MEMBER,"user_group_id user_id from_date thru_date last_updated_stamp",3),
-        map("user_group_permission",PERMISSION,"user_group_id user_permission_id from_date thru_date last_updated_stamp",3),
-        map("entity_audit_log",AUDIT,"audit_history_seq_id changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text changed_date last_updated_stamp",1),
-        map("user_authc_factor",FACTOR,"factor_id user_id factor_type_enum_id from_date thru_date factor_option needs_validation last_updated_stamp",1),
+    let mappings = [
+        (
+            MEMBER,
+            "user_group_member",
+            "user_group_id user_id from_date",
+            "thru_date last_updated_stamp",
+        ),
+        (
+            PERMISSION,
+            "user_group_permission",
+            "user_group_id user_permission_id from_date",
+            "thru_date last_updated_stamp",
+        ),
+        (
+            AUDIT,
+            "entity_audit_log",
+            "audit_history_seq_id",
+            "changed_entity_name changed_field_name pk_primary_value pk_secondary_value pk_rest_combined_value old_value_text new_value_text changed_date last_updated_stamp",
+        ),
+        (
+            FACTOR,
+            "user_authc_factor",
+            "factor_id",
+            "user_id factor_type_enum_id from_date thru_date factor_option needs_validation last_updated_stamp",
+        ),
         // Never request access to password_used, even for the rehearsal.
-        map("user_login_history",LOGIN,"user_id from_date thru_date visit_id successful_login last_updated_stamp",2),
-    ];
-    let set = Set {
-        snapshot: snapshot.into(),
-        revision: "java-proof-1".into(),
-        mappings,
+        (
+            LOGIN,
+            "user_login_history",
+            "user_id from_date",
+            "thru_date visit_id successful_login last_updated_stamp",
+        ),
+    ]
+    .map(|(entity, name, keys, columns)| primary(entity, table(name, keys, columns)));
+    let proof = Proof {
+        facade,
+        crypt,
+        next_login: None,
     };
-    Ok((
-        set,
-        Proof {
-            facade,
-            crypt,
-            next_login: None,
-        },
-    ))
-}
-
-pub(super) fn project_columns(source: &ValueMap) -> ValueMap {
-    source
-        .iter()
-        .map(|(name, value)| {
-            let mut upper = false;
-            let name = name
-                .chars()
-                .filter_map(|c| {
-                    if c == '_' {
-                        upper = true;
-                        None
-                    } else if std::mem::take(&mut upper) {
-                        Some(c.to_ascii_uppercase())
-                    } else {
-                        Some(c)
-                    }
-                })
-                .collect();
-            (name, value.clone())
-        })
-        .collect()
+    Ok((mappings.into(), proof))
 }
 
 fn write(mut row: ValueMap, field: &str, id: Value) -> Outcome {
@@ -238,7 +223,7 @@ impl Proof<'_> {
 }
 
 /// Check the seed reservations even when the map originated on another target.
-pub fn check_reservations(facade: &EntityFacade) -> Result<(), Error> {
+pub(super) fn check_reservations(facade: &EntityFacade) -> Result<(), Error> {
     for (entity, minimum) in [(MEMBER, 900_010), (PERMISSION, 900_010), (LOGIN, 2_000_000)] {
         let saved = facade
             .find("moqui.entity.SequenceValueItem")?
@@ -259,7 +244,7 @@ pub fn check_reservations(facade: &EntityFacade) -> Result<(), Error> {
 
 /// Verify decryption through the ordinary field reader with the new primary key. Check that the
 /// first normal allocation on the target follows the import and all reserved seed ranges.
-pub fn verify(facade: &EntityFacade) -> Result<(), Error> {
+pub(super) fn verify(facade: &EntityFacade) -> Result<(), Error> {
     let row = facade
         .find(FACTOR)?
         .use_cache(false)

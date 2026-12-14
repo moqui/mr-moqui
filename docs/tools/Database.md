@@ -704,6 +704,18 @@ A row that fails, or is blocked by a failed row it depends on, keeps a reason in
 those before enabling writers. The [import rehearsal](../../plans/data-model-review/import/README.md) runs most of
 them against synthetic Java rows, with an interruption and a second clean target.
 
+The sets are one list in the code (`crates/moqui-tools/src/etl/snapshot/registry.rs`): each one's name, what it reads,
+the options it takes, its mapping revision and the function that prepares it. `moqui help import-snapshot` prints it.
+A journal belongs to the revision, so a journal made by another revision of a set is refused.
+
+**Rows the target already holds.** The writer runs with the entity rules off, so a set of dated rows compares its whole
+schedule before the first write, in the source and with the rows installed in the target, by what holds one period at a
+time (a party and role in a facility, a store's category in a role such as its browse root, a party's classifications of
+one type). A source row over an installed one fails as `overlaps-installed-period` and the others go on. An installed
+booking of exclusive equipment, an installed link that would close a cycle and an installed recurrence exception count
+as the source's own do, with the same reasons. The ids a set makes are left out, so a resume does not meet its own rows.
+Correct the target or the source and resume. The check reads every installed row, also one the operator may not view.
+
 | Set | Java tables | Load first | Reasons to review |
 |---|---|---|---|
 | `java-grants` | `user_group_member`, `user_group_permission`, their `entity_audit_log` rows | groups, permissions | `conflicting-seed-override`, `missing-seed-override`, `seed-override-differs` |
@@ -724,9 +736,9 @@ them against synthetic Java rows, with an interruption and a second clean target
 | `java-people` | People's dated tables, among them `employment_leave`, `employment_pay_history`, `employment_pay_detail`, `empl_position_class_skill`, `payroll_garnish_min_wage` | employments, geographies, payroll period types | `conflicting-wage-table`, `missing-wage-table` |
 | `java-business-roles` | `request_party`, `requirement_party`, `sales_opportunity_party`, `gl_account_category_member`, `tax_authority_party` | requests, requirements, deals, accounts, tax authorities | overlapping roles |
 | `java-marketing` | `contact_list_party`, `marketing_campaign_party`, `market_segment_party`, `contact_list_email`, `tracking_code_visit` | lists, campaigns, segments, templates, tracking codes | `invalid-template-period`, `overlapping-template-bindings`, `conflicting-template-categories` |
+| `java-invoices` | `invoice`, `invoice_item`, `invoice_party` and each side's book | parties, master data | `no_book`, `invoice_history_conflict` |
 | `java-orders` | the order header, parts, items and children, `order_item_billing`, `shipment_item_source`, `order_content` | parties, stores, products, facilities, invoices | `order_scope_conflict`, `order_amount_conflict`, `order_amount_overflow`, `item_reference_ambiguous`, `not_order_linked` |
 | `java-owners` (`--owner-as-of`) | requests, requirements, work efforts, returns, budgets, tax statements, counts, asset issuances, receipts and details, subscriptions, product reviews | everything they name, `java-orders` | `owner_unknown`, `owner_conflict`, `inventory_facility_conflict` |
-| `java-invoices` | `invoice`, `invoice_item`, `invoice_party` and each side's book | parties, master data | `no_book`, `invoice_history_conflict` |
 | `java-payments` | `payment`, `payment_application`, `payment_method_trans`, the settlement `acctg_trans` and entries | accounts, methods, invoices, `java-orders` | `seller_billing_unknown`, `seller_billing_conflict` |
 | `java-content` (`--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users | each file's evidence status (`missing`, `unverified`, `mismatch`) |
 | `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |

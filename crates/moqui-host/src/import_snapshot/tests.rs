@@ -43,42 +43,46 @@ fn closed_registry_and_explicit_journal_creation() {
     ] {
         assert!(parse(&arguments(extra)).is_err(), "{extra}");
     }
-    let mut invalid = arguments("");
-    for set in [
-        "java-proof",
-        "java-grants",
-        "java-classifications",
-        "java-events",
-        "java-aliases",
-        "java-party-points",
-        "java-party-facts",
-        "java-facility-links",
-        "java-party-contacts",
-        "java-store-policies",
-        "java-invoices",
-        "java-payments",
-        "java-content",
-        "java-notes",
-        "java-orders",
-        "java-marketing",
-        "java-business-roles",
-        "java-people",
-        "java-asset-links",
-        "java-work-assignments",
-        "java-work-links",
-        "java-merchandising",
-        "java-store-links",
-        "java-catalog-links",
-    ] {
-        invalid[1] = set.into();
-        assert_eq!(parse(&invalid).unwrap().set, set);
+    let mut args = arguments("");
+    for set in crate::import_sets::sets() {
+        args.truncate(10);
+        args[1] = set.name.into();
+        let needs = set.options.iter().any(|option| option.required());
+        assert_eq!(parse(&args).is_err(), needs, "{}", set.name);
+        // each option is taken by the sets that list it, and by no other
+        for option in SetOption::ALL.into_iter().filter(|option| !option.required()) {
+            let mut args = args.clone();
+            args.extend([option.flag().into(), "1".into()]);
+            assert_eq!(
+                parse(&args).is_ok(),
+                set.options.contains(&option) && !needs,
+                "{}",
+                set.name
+            );
+        }
+        for option in set.options.iter().filter(|option| option.required()) {
+            args.extend([option.flag().into(), "1706745600000".into()]);
+        }
+        assert_eq!(parse(&args).unwrap().set.name, set.name);
     }
-    invalid[1] = "java-owners".into();
-    assert!(parse(&invalid).is_err());
-    invalid.extend(["--owner-as-of".into(), "1706745600000".into()]);
-    assert_eq!(parse(&invalid).unwrap().owner_as_of, Some(1_706_745_600_000_000));
-    invalid[1] = "script".into();
-    assert!(parse(&invalid).is_err());
+    args.truncate(10);
+    args[1] = "java-owners".into();
+    args.extend(["--owner-as-of".into(), "1706745600000".into()]);
+    assert_eq!(parse(&args).unwrap().owner_as_of, Some(1_706_745_600_000_000));
+    args[11] = "yesterday".into();
+    assert!(parse(&args).is_err());
+    args.truncate(10);
+    args[1] = "script".into();
+    assert!(parse(&args).is_err());
+    let help = crate::usage::command_help("import-snapshot").unwrap();
+    for set in crate::import_sets::sets() {
+        assert!(
+            help.contains(&format!("\n  {:<23}{}", set.name, set.covers)),
+            "{}",
+            set.name
+        );
+    }
+    assert!(help.contains("(needs --owner-as-of UNIX_MILLIS)") && help.contains("(takes --content-index FILE)"));
 }
 
 #[test]

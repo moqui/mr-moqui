@@ -16,17 +16,15 @@
 //! by the original payment and its physical direction, even for a transfer within a book.
 use super::{
     db, encode,
-    owners::{index, table},
-    proof::project_columns,
-    Journal, Mapper, Mapping, Outcome, Set, SnapshotSource, Table,
+    owners::index,
+    shared::{field, java_id, project_columns, table},
+    Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
-    codec::hex_encode,
     error::Error,
     object::{Value, ValueMap},
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 
 const HEADER: &str = "mantle.account.payment.Payment";
 const SIDE: &str = "mantle.account.payment.PaymentOrganization";
@@ -36,7 +34,7 @@ const OUT: &str = "outgoing";
 const IN: &str = "incoming";
 struct Payments;
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
     let payment=table("payment","payment_id",
         "payment_type_enum_id from_party_id to_party_id payment_instrument_enum_id payment_method_id to_payment_method_id payment_gateway_config_id order_id order_part_seq_id order_item_seq_id status_id effective_date settlement_date due_date payment_auth_code payment_ref_num comments memo dist_group_enum_id amount amount_uom_id applied_total unapplied_total for_invoice_id refund_for_payment_id fin_account_id fin_account_auth_id fin_account_trans_id override_gl_account_id override_org_party_id party_relationship_id time_period_id original_currency_amount original_currency_uom_id present_flag swiped_flag process_attempt needs_nsf_retry visit_id acctg_trans_result_enum_id reconcile_status_id payment_method_file_id last_updated_stamp");
     let application=table("payment_application","payment_application_id",
@@ -82,14 +80,7 @@ pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
         table,
     })
     .collect();
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-payments-1".into(),
-            mappings,
-        },
-        Payments,
-    )
+    (mappings, Payments)
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -101,9 +92,6 @@ pub(super) fn evidence() -> Vec<Table> {
         table("invoice","invoice_id","from_party_id to_party_id override_org_party_id"),
         table("acctg_trans","acctg_trans_id","organization_party_id payment_id payment_application_id invoice_id to_payment_id to_invoice_id acctg_trans_type_enum_id reversed_by_acctg_trans_id reverse_of_acctg_trans_id"),
     ]
-}
-fn field<'a>(row: &'a ValueMap, key: &str) -> Option<&'a str> {
-    row.get(key).and_then(Value::as_str)
 }
 fn dependency(j: &Journal, name: &str, id: &Value) -> Result<Option<Outcome>, Error> {
     if id.is_null() || j.resolve(name, std::slice::from_ref(id))?.is_some() {
@@ -317,8 +305,7 @@ fn project_payment(m: &Mapping, source: &ValueMap, j: &Journal) -> Result<Outcom
         }
         row.insert("acctgTransId".into(), value);
     }
-    let hash = Sha256::digest(encode(&[id.clone(), Value::string(m.role.clone())])?);
-    let leg = Value::string(format!("JAVA_PL_{}", hex_encode(&hash[..16])));
+    let leg = java_id("PL", &[&encode(&[id.clone(), Value::string(m.role.clone())])?]);
     row.insert("paymentLegId".into(), leg.clone());
     row.insert("legRole".into(), Value::string(m.role.clone()));
     row.insert("amount".into(), source["amount"].clone());

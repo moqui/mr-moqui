@@ -104,6 +104,7 @@ mod lan;
 mod embedded_checksum;
 mod embedded_files;
 mod embedded_programs;
+mod import_sets;
 #[cfg(feature = "embedded-postgres")]
 mod import_snapshot;
 mod install;

@@ -16,9 +16,9 @@
 //! The commercial amounts and all applications stay on their original identities.
 use super::{
     db,
-    owners::{index, table},
-    proof::project_columns,
-    Journal, Mapper, Mapping, Outcome, Set, SnapshotSource, Table,
+    owners::index,
+    shared::{field, project_columns, table},
+    Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
     error::Error,
@@ -41,7 +41,7 @@ const PRIVATE_AP: &[&str] = &[
 ];
 struct Invoices;
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
     let header = table("invoice","invoice_id",
         "invoice_type_enum_id from_party_id to_party_id status_id billing_account_id invoice_date due_date settlement_term_id paid_date invoice_message reference_number other_party_order_id description currency_uom_id override_org_party_id product_store_id party_relationship_id time_period_id acctg_trans_result_enum_id system_message_remote_id external_id origin_id invoice_total applied_payments_total unpaid_total last_updated_stamp");
     let item=table("invoice_item","invoice_id invoice_item_seq_id",
@@ -66,14 +66,7 @@ pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
         table,
     })
     .collect();
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-invoices-1".into(),
-            mappings,
-        },
-        Invoices,
-    )
+    (mappings, Invoices)
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -95,10 +88,6 @@ pub(super) fn evidence() -> Vec<Table> {
             "changed_entity_name changed_field_name pk_primary_value changed_date new_value_text",
         ),
     ]
-}
-
-fn field<'a>(source: &'a ValueMap, name: &str) -> Option<&'a str> {
-    source.get(name).and_then(Value::as_str)
 }
 
 struct Books<'a> {

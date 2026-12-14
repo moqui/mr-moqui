@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held() {
-    let (set, mut owner) = owners::prepare("org-proof", 100);
+    let (set, mut owner) = frozen("java-owners", "org-proof", owners::prepare(100));
     let file = File::new();
     let data = owners::evidence()
         .into_iter()

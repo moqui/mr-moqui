@@ -48,7 +48,7 @@ fn audit(id: &str, entity: &str, subject: &str, start: i64) -> ValueMap {
 #[test]
 fn chained_grants_reconcile_across_pages_and_preserve_each_audit_subject() {
     let facade = moqui_core::testing::open();
-    let (set, mut mapper) = grants::prepare("overlap", &facade);
+    let (set, mut mapper) = frozen("java-grants", "overlap", grants::prepare(&facade));
     let members = &set.mappings[0];
     let permissions = &set.mappings[1];
     let t = &members.table;
@@ -156,13 +156,13 @@ fn chained_grants_reconcile_across_pages_and_preserve_each_audit_subject() {
 #[test]
 fn seed_conflicts_block_only_their_own_chain_and_audits() {
     let facade = moqui_core::testing::open();
-    let (set, mut mapper) = grants::prepare("seeds", &facade);
+    let (set, mut mapper) = frozen("java-grants", "seeds", grants::prepare(&facade));
     let m = &set.mappings[0];
     let t = &m.table;
     let mut rows = vec![];
     for (who, end) in [("bad", 6), ("good", 7)] {
         let mut v = facade.make_value(&m.entity).unwrap();
-        for (k, val) in proof::project_columns(&period(t, who, 1, Some(end))) {
+        for (k, val) in shared::project_columns(&period(t, who, 1, Some(end))) {
             v.set(&k, val);
         }
         v.set("userGroupMemberId", Value::string(format!("SEED_{who}")));
@@ -192,7 +192,7 @@ fn seed_conflicts_block_only_their_own_chain_and_audits() {
 #[test]
 fn a_seed_found_only_on_a_second_target_fails_its_row_and_the_page_goes_on() {
     let bare = moqui_core::testing::open();
-    let (set, mut mapper) = grants::prepare("two-targets", &bare);
+    let (set, mut mapper) = frozen("java-grants", "two-targets", grants::prepare(&bare));
     let m = &set.mappings[0];
     let t = &m.table;
     let rows = vec![period(t, "plain", 1, Some(6)), period(t, "seeded", 1, Some(6))];
@@ -219,12 +219,12 @@ fn a_seed_found_only_on_a_second_target_fails_its_row_and_the_page_goes_on() {
     drop(first);
     let seeded = moqui_core::testing::open();
     let mut v = seeded.make_value(&m.entity).unwrap();
-    for (k, val) in proof::project_columns(&period(t, "seeded", 1, Some(6))) {
+    for (k, val) in shared::project_columns(&period(t, "seeded", 1, Some(6))) {
         v.set(&k, val);
     }
     v.set("userGroupMemberId", Value::string("SEED_seeded"));
     v.create(&seeded).unwrap();
-    let (_, mut second_mapper) = grants::prepare("two-targets", &seeded);
+    let (_, mut second_mapper) = frozen("java-grants", "two-targets", grants::prepare(&seeded));
     let mut second = f.open(&set, "second", false);
     let mut sink = Sink::default();
     run(
@@ -245,7 +245,7 @@ fn a_seed_found_only_on_a_second_target_fails_its_row_and_the_page_goes_on() {
 #[test]
 fn java_audit_uses_exact_source_when_unique_and_reports_ambiguous_milliseconds() {
     let facade = moqui_core::testing::open();
-    let (set, mut mapper) = grants::prepare("precision", &facade);
+    let (set, mut mapper) = frozen("java-grants", "precision", grants::prepare(&facade));
     let m = &set.mappings[0];
     let us = |n| Value::Timestamp(jiff::Timestamp::from_microsecond(n).unwrap());
     let rows = [1001, 2000, 2002].map(|n| {

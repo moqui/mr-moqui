@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn invoice_approval_is_local_and_a_conflicting_book_blocks_dependents() {
-    let (set, mut mapper) = invoices::prepare("bills");
+    let (set, mut mapper) = frozen("java-invoices", "bills", invoices::prepare());
     let mut tables = vec![];
     for table in invoices::evidence().into_iter().filter(|t| t.name != "invoice").chain(
         set.mappings

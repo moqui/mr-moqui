@@ -15,46 +15,23 @@
 //! Preserve every Java party location, including returns to an earlier point. The map adapter
 //! always allocates new points, but the Java source key permits additional periods for a pair.
 
-use super::{journal::encode, proof::project_columns, source::Table, Journal, Mapper, Mapping, Outcome, Set};
+use super::{
+    journal::encode,
+    shared::{id_field, java_id, primary, project_columns, table},
+    Journal, Mapper, Mapping, Outcome,
+};
 use moqui_lib::{
-    codec::hex_encode,
     error::Error,
     object::{Value, ValueMap},
 };
-use sha2::{Digest, Sha256};
 
 struct PartyPoints;
 
 const TABLE: &str = "party_geo_point";
 
-pub fn prepare(snapshot: &str) -> (Set, impl Mapper) {
-    let mapping = Mapping {
-        name: TABLE.into(),
-        entity: "mantle.party.PartyGeoPoint".into(),
-        role: "primary".into(),
-        table: Table {
-            name: TABLE.into(),
-            schema: "public".into(),
-            key: ["party_id", "geo_point_id", "from_date"].map(String::from).into(),
-            columns: [
-                "party_id",
-                "geo_point_id",
-                "from_date",
-                "thru_date",
-                "last_updated_stamp",
-            ]
-            .map(String::from)
-            .into(),
-        },
-    };
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-party-points-1".into(),
-            mappings: vec![mapping],
-        },
-        PartyPoints,
-    )
+pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
+    let points = table(TABLE, "party_id geo_point_id from_date", "thru_date last_updated_stamp");
+    (vec![primary("mantle.party.PartyGeoPoint", points)], PartyPoints)
 }
 
 impl Mapper for PartyPoints {
@@ -71,10 +48,9 @@ impl Mapper for PartyPoints {
             (Value::Timestamp(_), Value::Null) => {}
             _ => return Ok(Outcome::Failed("invalid-period")),
         }
-        let digest = Sha256::new().chain_update(TABLE).chain_update(encode(&key)?).finalize();
-        let id = Value::string(format!("JAVA_GP_{}", hex_encode(&digest[..16])));
+        let id = java_id("GP", &[TABLE, &encode(&key)?]);
         let mut row = project_columns(source);
-        row.insert("partyGeoPointId".into(), id.clone());
+        row.insert(id_field(&mapping.entity), id.clone());
         Ok(Outcome::Write { key: vec![id], row })
     }
 }

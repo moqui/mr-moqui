@@ -14,7 +14,6 @@
 
 //! Offline operator command. There is no service, job or HTTP endpoint for the snapshot writer.
 
-mod fixture;
 mod options;
 
 use std::fs::File;
@@ -29,7 +28,7 @@ use moqui_lib::object::Value;
 use moqui_tools::etl::snapshot::{
     self,
     source::{Reader, SnapshotSource},
-    EntityTarget, Journal, Mapper, Set,
+    EntityTarget, Inputs, Journal, Mapper, Set,
 };
 use options::Options;
 use zeroize::Zeroize;
@@ -88,126 +87,19 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         let connection = Reader::open(&source);
         source.password.zeroize();
         let mut reader = connection?;
-        match options.set.as_str() {
-            "fixture" => {
-                let (set, mapper) = fixture::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-grants" => {
-                let (set, mapper) = snapshot::grants::prepare(&options.snapshot, &facade);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-events" => {
-                let (set, mapper) = snapshot::events::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-party-facts" => {
-                let (set, mapper) = snapshot::events::party_facts(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-facility-links" => {
-                let (set, mapper) = snapshot::periods::facilities(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-catalog-links" => {
-                let (set, mapper) = snapshot::periods::catalog(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-store-links" => {
-                let (set, mapper) = snapshot::periods::store_links(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-merchandising" => {
-                let (set, mapper) = snapshot::periods::merchandising(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-work-links" => {
-                let (set, mapper) = snapshot::periods::work_links(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-work-assignments" => {
-                let (set, mapper) = snapshot::periods::work_assignments(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-asset-links" => {
-                let (set, mapper) = snapshot::periods::asset_links(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-people" => {
-                let (set, mapper) = snapshot::people::prepare(&options.snapshot, &facade);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-business-roles" => {
-                let (set, mapper) = snapshot::periods::business_roles(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-marketing" => {
-                let (set, mapper) = snapshot::marketing::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-invoices" => {
-                let (set, mapper) = snapshot::invoices::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-notes" => {
-                let (set, mapper) = snapshot::notes::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-content" => {
-                let index = options.content_index.as_deref().map(options::read_index).transpose()?;
-                let manifest = options
-                    .content_index
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .zip(index.as_deref());
-                let (set, mapper) = snapshot::content::prepare(&options.snapshot, &facade, manifest)?;
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-orders" => {
-                let (set, mapper) = snapshot::orders::prepare(&options.snapshot, &mut reader, options.page_size)?;
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-payments" => {
-                let (set, mapper) = snapshot::payments::prepare(&options.snapshot);
-                let (set, mapper) = snapshot::orders::routed(set, mapper, &mut reader, options.page_size)?;
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-owners" => {
-                let (set, mapper) = snapshot::owners::prepare(
-                    &options.snapshot,
-                    options.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?,
-                );
-                let (set, mapper) = snapshot::orders::routed(set, mapper, &mut reader, options.page_size)?;
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-store-policies" => {
-                let (set, mapper) = snapshot::periods::store_policies(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-party-contacts" => {
-                let (set, mapper) = snapshot::periods::party_contacts(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-party-points" => {
-                let (set, mapper) = snapshot::party_points::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-classifications" => {
-                let (set, mapper) = snapshot::classifications::prepare(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-aliases" => {
-                let (set, mapper) = snapshot::events::aliases(&options.snapshot);
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
-            }
-            "java-proof" => {
-                let (set, mapper) = snapshot::proof::prepare(&options.snapshot, &facade, crypt)?;
-                snapshot::proof::check_reservations(&facade)?;
-                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;
-                snapshot::proof::verify(&facade)
-            }
-            _ => Err(crate::usage::command_usage("import-snapshot")),
-        }
+        let index = options.content_index.as_deref().map(options::read_index).transpose()?;
+        let copies = options.content_index.as_deref().and_then(Path::parent);
+        let (set, mapper) = options.set.prepare(Inputs {
+            snapshot: &options.snapshot,
+            target: &facade,
+            source: &mut reader,
+            page_size: options.page_size,
+            crypt,
+            owner_as_of: options.owner_as_of,
+            content_index: copies.zip(index.as_deref()),
+        })?;
+        run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;
+        options.set.verify.map_or(Ok(()), |verify| verify(&facade))
     })();
     drop(factory);
     drop(db);

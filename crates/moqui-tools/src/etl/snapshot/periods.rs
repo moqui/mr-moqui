@@ -17,17 +17,15 @@
 
 use super::{
     journal::{db, encode},
-    proof::project_columns,
-    source::{SnapshotSource, Table},
-    Journal, Mapper, Mapping, Outcome, Set,
+    overlap::{bounds, conflict, Installed, Period, Schedule, INSTALLED, INSTALLED_REASON, OVERLAP},
+    shared::{camel, field, id_field, is_id, period_id, period_row, primary, project_columns, table, Pages},
+    source::SnapshotSource,
+    Journal, Mapper, Mapping, Outcome,
 };
 use moqui_lib::{
-    codec::hex_encode,
     error::Error,
     object::{Value, ValueMap},
 };
-use rusqlite::params;
-use sha2::{Digest, Sha256};
 
 struct Link {
     entity: &'static str,
@@ -36,10 +34,13 @@ struct Link {
     fields: &'static str,
 }
 
-struct Periods;
+/// The dated links of a set, checked against each other and the rows `target` holds.
+pub(super) struct Periods<'a> {
+    target: &'a dyn Installed,
+}
 
-pub fn party_contacts(snapshot: &str) -> (Set, impl Mapper) {
-    prepare(snapshot, "java-party-contacts-1", &[Link {
+pub(super) fn party_contacts(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
+    prepare(target, &[Link {
         entity: "mantle.party.contact.PartyContactMech",
         table: "party_contact_mech",
         scope: "party_id contact_mech_id contact_mech_purpose_id",
@@ -47,7 +48,7 @@ pub fn party_contacts(snapshot: &str) -> (Set, impl Mapper) {
     }])
 }
 
-pub fn catalog(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn catalog(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.product.category.ProductCategoryMember",
@@ -74,10 +75,10 @@ pub fn catalog(snapshot: &str) -> (Set, impl Mapper) {
             fields: "sequence_num",
         },
     ];
-    prepare(snapshot, "java-catalog-links-1", &links)
+    prepare(target, &links)
 }
 
-pub fn facilities(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn facilities(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.facility.FacilityGroupMember",
@@ -98,10 +99,10 @@ pub fn facilities(snapshot: &str) -> (Set, impl Mapper) {
             fields: "",
         },
     ];
-    prepare(snapshot, "java-facility-links-1", &links)
+    prepare(target, &links)
 }
 
-pub fn store_links(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn store_links(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.product.store.ProductStoreFacility",
@@ -146,10 +147,10 @@ pub fn store_links(snapshot: &str) -> (Set, impl Mapper) {
             fields: "purchase_from_date purchase_thru_date available_time available_time_uom_id use_count_limit use_time use_time_uom_id use_role_type_id",
         },
     ];
-    prepare(snapshot, "java-store-links-1", &links)
+    prepare(target, &links)
 }
 
-pub fn merchandising(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn merchandising(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.product.ProductAssoc",
@@ -164,43 +165,37 @@ pub fn merchandising(snapshot: &str) -> (Set, impl Mapper) {
             fields: "sequence_num",
         },
     ];
-    let (mut set, mapper) = prepare(snapshot, "java-merchandising-1", &links);
+    let (mut mappings, mapper) = prepare(target, &links);
     // Java had a single configuration row per store/product and no effective dates.
-    let key = vec![String::from("product_store_id"), String::from("product_id")];
-    let mut columns = key.clone();
-    columns.extend(["signature_required_enum_id", "last_updated_stamp"].map(String::from));
-    set.mappings.push(Mapping {
-        name: "product_store_product".into(),
-        entity: "mantle.product.store.ProductStoreProduct".into(),
-        role: "primary".into(),
-        table: Table {
-            name: "product_store_product".into(),
-            schema: "public".into(),
-            key,
-            columns,
-        },
-    });
-    (set, mapper)
+    mappings.push(primary(
+        "mantle.product.store.ProductStoreProduct",
+        table(
+            "product_store_product",
+            "product_store_id product_id",
+            "signature_required_enum_id last_updated_stamp",
+        ),
+    ));
+    (mappings, mapper)
 }
 
-pub fn work_links(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn work_links(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [Link {
         entity: "mantle.work.effort.WorkEffortAssoc",
         table: "work_effort_assoc",
         scope: "work_effort_id to_work_effort_id work_effort_assoc_type_enum_id",
         fields: "sequence_num",
     }];
-    let (mut set, mapper) = prepare(snapshot, "java-work-links-1", &links);
-    set.mappings.push(Mapping {
+    let (mut mappings, mapper) = prepare(target, &links);
+    mappings.push(Mapping {
         name: "work_effort_recurrence_instance".into(),
         entity: "mantle.work.effort.WorkEffortRecurrenceInstance".into(),
         role: "instance".into(),
-        table: set.mappings[0].table.clone(),
+        table: mappings[0].table.clone(),
     });
-    (set, mapper)
+    (mappings, mapper)
 }
 
-pub fn work_assignments(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn work_assignments(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.work.effort.WorkEffortParty",
@@ -227,36 +222,44 @@ pub fn work_assignments(snapshot: &str) -> (Set, impl Mapper) {
             fields: "extension comments",
         },
     ];
-    prepare(snapshot, "java-work-assignments-1", &links)
+    prepare(target, &links)
 }
 
-pub fn asset_links(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn asset_links(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [Link {
         entity: "mantle.product.asset.AssetPartyAssignment",
         table: "asset_party_assignment",
         scope: "asset_id party_id role_type_id",
         fields: "allocated_date status_id comments",
     }];
-    let (mut set, mapper) = prepare(snapshot, "java-asset-links-1", &links);
+    let (mut mappings, mapper) = prepare(target, &links);
     // The Java pool links were undated. Preserve both open bounds. A meter reading is an event.
-    for (table, entity, keys, fields) in [
-        ("asset_pool_party", "mantle.product.asset.AssetPoolParty", "asset_pool_id party_id", "role_type_id"),
-        ("asset_pool_store", "mantle.product.asset.AssetPoolStore", "asset_pool_id product_store_id", ""),
-        ("asset_meter", "mantle.product.maintenance.AssetMeter", "asset_id reading_date",
-            "product_meter_type_id product_meter_id meter_value reading_reason_enum_id asset_maintenance_id work_effort_id user_id")
+    for (name, entity, keys, fields) in [
+        (
+            "asset_pool_party",
+            "mantle.product.asset.AssetPoolParty",
+            "asset_pool_id party_id",
+            "role_type_id last_updated_stamp",
+        ),
+        (
+            "asset_pool_store",
+            "mantle.product.asset.AssetPoolStore",
+            "asset_pool_id product_store_id",
+            "last_updated_stamp",
+        ),
+        (
+            "asset_meter",
+            "mantle.product.maintenance.AssetMeter",
+            "asset_id reading_date",
+            "product_meter_type_id product_meter_id meter_value reading_reason_enum_id asset_maintenance_id work_effort_id user_id last_updated_stamp",
+        ),
     ] {
-        let key:Vec<_>=keys.split_whitespace().map(String::from).collect();
-        let mut columns=key.clone();
-        columns.extend(fields.split_whitespace().chain(["last_updated_stamp"]).map(String::from));
-        set.mappings.push(Mapping {
-            name:table.into(), entity:entity.into(), role:"primary".into(),
-            table:Table{name:table.into(),schema:"public".into(),key,columns}
-        });
+        mappings.push(primary(entity, table(name, keys, fields)));
     }
-    (set, mapper)
+    (mappings, mapper)
 }
 
-pub(super) fn people(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn people(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.humanres.position.EmplPositionClassParty",
@@ -301,10 +304,10 @@ pub(super) fn people(snapshot: &str) -> (Set, impl Mapper) {
             fields: "minimum_wage range_low range_high",
         },
     ];
-    prepare(snapshot, "java-people-1", &links)
+    prepare(target, &links)
 }
 
-pub fn business_roles(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn business_roles(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.ledger.account.GlAccountCategoryMember",
@@ -337,10 +340,10 @@ pub fn business_roles(snapshot: &str) -> (Set, impl Mapper) {
             fields: "",
         },
     ];
-    prepare(snapshot, "java-business-roles-1", &links)
+    prepare(target, &links)
 }
 
-pub(super) fn marketing(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn marketing(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.marketing.campaign.MarketingCampaignParty",
@@ -355,10 +358,10 @@ pub(super) fn marketing(snapshot: &str) -> (Set, impl Mapper) {
             fields: "status_id preferred_contact_mech_id opt_in_verify_code",
         },
     ];
-    prepare(snapshot, "java-marketing-1", &links)
+    prepare(target, &links)
 }
 
-pub fn store_policies(snapshot: &str) -> (Set, impl Mapper) {
+pub(super) fn store_policies(target: &dyn Installed) -> (Vec<Mapping>, Periods<'_>) {
     let links = [
         Link {
             entity: "mantle.product.store.ProductStoreSetting",
@@ -373,50 +376,19 @@ pub fn store_policies(snapshot: &str) -> (Set, impl Mapper) {
             fields: "email_template_id header_image_path detail_link_path web_order_bcc",
         },
     ];
-    prepare(snapshot, "java-store-policies-1", &links)
+    prepare(target, &links)
 }
 
-fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
+fn prepare<'a>(target: &'a dyn Installed, links: &[Link]) -> (Vec<Mapping>, Periods<'a>) {
     let mappings = links
         .iter()
         .map(|link| {
-            let key: Vec<_> = link
-                .scope
-                .split_whitespace()
-                .chain(["from_date"])
-                .map(String::from)
-                .collect();
-            let columns = key
-                .iter()
-                .cloned()
-                .chain(
-                    ["thru_date", "last_updated_stamp"]
-                        .into_iter()
-                        .chain(link.fields.split_whitespace())
-                        .map(String::from),
-                )
-                .collect();
-            Mapping {
-                name: link.table.into(),
-                entity: link.entity.into(),
-                role: "primary".into(),
-                table: Table {
-                    name: link.table.into(),
-                    schema: "public".into(),
-                    key,
-                    columns,
-                },
-            }
+            let keys = format!("{} from_date", link.scope);
+            let columns = format!("thru_date last_updated_stamp {}", link.fields);
+            primary(link.entity, table(link.table, &keys, &columns))
         })
         .collect();
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: revision.into(),
-            mappings,
-        },
-        Periods,
-    )
+    (mappings, Periods { target })
 }
 
 const WORK_COLUMNS: [&str; 9] = [
@@ -475,7 +447,234 @@ fn reservation(work: &ValueMap, start: i64, end: i64) -> Result<Option<(&'static
     Ok(None)
 }
 
-impl Mapper for Periods {
+/// Java's rows for one meeting moved out of its series. Read with the links of `work_effort_assoc`.
+const INSTANCE: &str = "work_effort_recurrence_instance";
+/// The schedules of shared equipment: one production run, shipment or meeting at a time.
+const EQUIPMENT: &str = "exclusive_asset";
+
+/// How the rows of a mapping are dated.
+#[derive(Clone, Copy, PartialEq)]
+enum Dates {
+    /// By `from_date`, the last part of the key, and `thru_date`.
+    Period,
+    /// Not at all: Java had one row, which was and is in effect.
+    Undated,
+    /// Not at all, and the row is taken as in effect since its last update.
+    Updated,
+}
+
+/// `None` for a mapping with no schedule: a meter reading is an event.
+fn dates(name: &str) -> Option<Dates> {
+    match name {
+        "asset_meter" => None,
+        "product_store_product" => Some(Dates::Updated),
+        "asset_pool_party" | "asset_pool_store" | "empl_position_class_skill" | "market_segment_party" => {
+            Some(Dates::Undated)
+        }
+        _ => Some(Dates::Period),
+    }
+}
+
+impl Dates {
+    /// The source row's period in microseconds, or `None` when its dates are not a period.
+    fn of(self, row: &ValueMap) -> Option<(i64, i64)> {
+        let start = match self {
+            Self::Undated => return Some((i64::MIN, i64::MAX)),
+            Self::Updated => &row["last_updated_stamp"],
+            Self::Period => &row["from_date"],
+        };
+        let end = if self == Self::Period {
+            &row["thru_date"]
+        } else {
+            &Value::Null
+        };
+        bounds(start, end).filter(|(a, b)| !start.is_null() && a <= b)
+    }
+}
+
+/// What of `scope`, the Java key without its date, holds one period at a time. The original key retains both
+/// endpoints, so a role that only one row may have is compared across the others. `kind` is a work effort product's type.
+fn exclusive_scope(name: &str, scope: &[Value], kind: Option<&Value>) -> Vec<Value> {
+    let role = scope.last().and_then(Value::as_str);
+    match (name, role) {
+        ("work_effort_product", _) => scope.iter().chain(kind.filter(|k| !k.is_null())).cloned().collect(),
+        // a pack has one content product, a store one category in each of these roles
+        ("product_assoc", Some("PatPackagingFor"))
+        | (
+            "product_store_category",
+            Some(
+                "PsctHomePage" | "PsctBrowseRoot" | "PsctSearch" | "PsctPromotions" | "PsctNewProducts"
+                | "PsctFeatured" | "PsctViewAllow" | "PsctPurchaseAllow" | "PsctAdminAllow",
+            ),
+        )
+        | ("asset_party_assignment", Some("Custodian"))
+        | ("empl_position_party", Some("Employee"))
+        | ("marketing_campaign_party", Some("MarketingOrganization"))
+        | ("sales_opportunity_party", Some("OrgInternal" | "SalesRepresentative" | "SalesTeam")) => {
+            vec![scope[0].clone(), scope[2].clone()]
+        }
+        ("work_effort_assoc", Some("WeatMilestone" | "WeatSprint" | "WeatRelease" | "WeatComponent")) => {
+            vec![scope[1].clone(), scope[2].clone()]
+        }
+        _ => scope.to_vec(),
+    }
+}
+
+/// Child and parent of a link that may not lead back to itself.
+fn ancestry<'a>(name: &str, scope: &'a [Value]) -> Option<(&'a str, &'a str)> {
+    if name == "product_category_rollup" || (name == "work_effort_assoc" && scope[2].as_str() == Some("WeatDependsOn"))
+    {
+        scope[0].as_str().zip(scope[1].as_str())
+    } else {
+        None
+    }
+}
+
+impl Periods<'_> {
+    /// Put one source row in the schedule. `work` is the work effort of an equipment assignment, if the source has it.
+    fn add_source(
+        schedule: &Schedule<'_>,
+        m: &Mapping,
+        dates: Dates,
+        row: &ValueMap,
+        work: Option<Option<ValueMap>>,
+    ) -> Result<(), Error> {
+        let parts = m.table.key(row)?;
+        let key = encode(&parts)?;
+        schedule.make(&m.name, &period_id(&m.name, &key))?;
+        let scope = if dates == Dates::Period {
+            &parts[..parts.len() - 1]
+        } else {
+            &parts[..]
+        };
+        let Some((start, finish)) = dates.of(row).filter(|_| scope.iter().all(is_id)) else {
+            return Ok(());
+        };
+        let put = |mapping: &str, scope: &[Value], start: i64, finish: i64, edge: Option<(&str, &str)>| {
+            schedule.add(&Period {
+                source: Some((mapping, &key)),
+                pool: mapping,
+                scope,
+                start,
+                finish,
+                edge,
+            })
+        };
+        if let Some(work) = work {
+            // A denied request has no reservation and does not block reapplication.
+            if field(row, "status_id") == Some("WeaaRequestDenied") {
+                return put(&m.name, scope, start, start, None);
+            }
+            let Some(work) = work else {
+                return Ok(());
+            };
+            match reservation(&work, start, finish) {
+                Ok(Some((kind, a, b))) => put(EQUIPMENT, &[Value::string(kind), scope[1].clone()], a, b, None)?,
+                Err(()) => put("unverified_asset", scope, start, finish, None)?,
+                Ok(None) => {}
+            }
+        }
+        if m.name == "work_effort_assoc" && scope[2].as_str() == Some("WeatRecurrenceInstance") {
+            // Recurrence IDs identify exceptions, not intervals. Check uniqueness on
+            // both the instance and the original occurrence, across all source pages.
+            schedule.make(INSTANCE, &scope[1])?;
+            return put(INSTANCE, scope, start, start, scope[1].as_str().zip(scope[0].as_str()));
+        }
+        let exclusive = exclusive_scope(&m.name, scope, row.get("type_enum_id"));
+        put(&m.name, &exclusive, start, finish, ancestry(&m.name, scope))
+    }
+
+    /// Put the rows the target holds in the schedule of `m`, but those this set made in an earlier run.
+    fn add_installed(&self, schedule: &Schedule<'_>, m: &Mapping, dates: Dates) -> Result<(), Error> {
+        let parts = match dates {
+            Dates::Period => &m.table.key[..m.table.key.len() - 1],
+            _ => &m.table.key[..],
+        };
+        let id = id_field(&m.entity);
+        let booking = m.name == "work_effort_asset_assign";
+        let mut fields: Vec<_> = parts.iter().map(|part| camel(part)).collect();
+        fields.extend([id.clone(), "fromDate".into(), "thruDate".into()]);
+        if booking {
+            fields.push("statusId".into());
+        } else if m.name == "work_effort_product" {
+            fields.push("typeEnumId".into());
+        }
+        self.target.rows(&m.entity, &fields, None, &mut |row| {
+            let scope: Vec<_> = fields[..parts.len()].iter().map(|field| row[field].clone()).collect();
+            let Some((start, finish)) = bounds(&row["fromDate"], &row["thruDate"]) else {
+                return Ok(());
+            };
+            if !scope.iter().all(is_id)
+                || schedule.made(&m.name, &row[&id])?
+                || (booking && field(&row, "statusId") == Some("WeaaRequestDenied"))
+            {
+                return Ok(());
+            }
+            let put = |pool: &str, scope: &[Value], start: i64, finish: i64, edge: Option<(&str, &str)>| {
+                schedule.add(&Period {
+                    source: None,
+                    pool,
+                    scope,
+                    start,
+                    finish,
+                    edge,
+                })
+            };
+            if booking {
+                let work = self.installed_work(&scope[0])?;
+                if let Some(Ok(Some((kind, a, b)))) = work.map(|work| reservation(&work, start, finish)) {
+                    put(EQUIPMENT, &[Value::string(kind), scope[1].clone()], a, b, None)?;
+                }
+            }
+            let exclusive = exclusive_scope(&m.name, &scope, row.get("typeEnumId"));
+            put(&m.name, &exclusive, start, finish, ancestry(&m.name, &scope))
+        })
+    }
+
+    /// A work effort of the target, under the source's column names.
+    fn installed_work(&self, id: &Value) -> Result<Option<ValueMap>, Error> {
+        let fields = WORK_COLUMNS.map(camel);
+        let mut found = None;
+        self.target.rows(
+            "mantle.work.effort.WorkEffort",
+            &fields,
+            Some(("workEffortId", id)),
+            &mut |row| {
+                let columns = WORK_COLUMNS.iter().zip(&fields);
+                found = Some(
+                    columns
+                        .map(|(name, field)| ((*name).into(), row[field].clone()))
+                        .collect(),
+                );
+                Ok(())
+            },
+        )?;
+        Ok(found)
+    }
+
+    fn add_installed_instances(&self, schedule: &Schedule<'_>, m: &Mapping) -> Result<(), Error> {
+        let fields = ["seriesWorkEffortId", "workEffortId", "recurrenceDate"].map(String::from);
+        self.target.rows(&m.entity, &fields, None, &mut |row| {
+            let scope = [row["seriesWorkEffortId"].clone(), row["workEffortId"].clone()];
+            let Some((at, _)) = bounds(&row["recurrenceDate"], &Value::Null) else {
+                return Ok(());
+            };
+            if !scope.iter().all(is_id) || schedule.made(INSTANCE, &scope[1])? {
+                return Ok(());
+            }
+            schedule.add(&Period {
+                source: None,
+                pool: INSTANCE,
+                scope: &scope,
+                start: at,
+                finish: at,
+                edge: scope[1].as_str().zip(scope[0].as_str()),
+            })
+        })
+    }
+}
+
+impl Mapper for Periods<'_> {
     fn preflight(
         &mut self,
         mappings: &[Mapping],
@@ -484,26 +683,13 @@ impl Mapper for Periods {
         limit: usize,
     ) -> Result<(), Error> {
         let tx = journal.conn.transaction().map_err(db)?;
-        tx.execute_batch(
-            "
-            DROP TABLE IF EXISTS temp.link_periods;
-            CREATE TEMP TABLE link_periods (
-                mapping TEXT, source_key TEXT, scope TEXT, start INTEGER, finish INTEGER,
-                child TEXT, parent TEXT, conflict INTEGER DEFAULT 0, PRIMARY KEY (mapping,source_key)
-            );",
-        )
-        .map_err(db)?;
+        let schedule = Schedule::open(&tx)?;
         for m in mappings {
-            if matches!(
-                m.name.as_str(),
-                "product_store_product"
-                    | "work_effort_recurrence_instance"
-                    | "asset_pool_party"
-                    | "asset_pool_store"
-                    | "asset_meter"
-            ) {
+            if m.name == INSTANCE {
+                self.add_installed_instances(&schedule, m)?;
                 continue;
             }
+            let Some(dates) = dates(&m.name) else { continue };
             let work = if m.name == "work_effort_asset_assign" {
                 Some(source.table(
                     "public",
@@ -514,193 +700,47 @@ impl Mapper for Periods {
             } else {
                 None
             };
-            let mut insert = tx
-                .prepare("INSERT INTO link_periods(mapping, source_key, scope, start, finish, child, parent) VALUES (?,?,?,?,?,?,?)")
-                .map_err(db)?;
-            let mut cursor = None;
-            loop {
-                let page = source.page(&m.table, cursor.as_deref(), limit)?;
-                let Some(last) = page.last() else { break };
-                cursor = Some(m.table.key(last)?);
+            let mut pages = Pages::new(&m.table, limit);
+            while let Some(page) = pages.next(source)? {
                 for row in page {
-                    let key = m.table.key(&row)?;
-                    let (start, end) = match (&row["from_date"], &row["thru_date"]) {
-                        (Value::Timestamp(a), Value::Timestamp(b)) if a <= b => {
-                            (a.as_microsecond(), b.as_microsecond())
-                        }
-                        (Value::Timestamp(a), Value::Null) => (a.as_microsecond(), i64::MAX),
-                        _ => continue,
+                    let work = match &work {
+                        Some(table) => Some(source.lookup(table, &m.table.key(&row)?[..1])?),
+                        None => None,
                     };
-                    let scope = &key[..key.len() - 1];
-                    if !scope.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) {
-                        continue;
-                    }
-                    // The original key retains both endpoints. A pack can have only one
-                    // content product and a store can have only one category in certain roles,
-                    // so compare those schedules across targets.
-                    let exclusive = (m.name == "product_assoc" && scope[2].as_str() == Some("PatPackagingFor"))
-                        || (m.name == "product_store_category"
-                            && matches!(
-                                scope[2].as_str(),
-                                Some(
-                                    "PsctHomePage"
-                                        | "PsctBrowseRoot"
-                                        | "PsctSearch"
-                                        | "PsctPromotions"
-                                        | "PsctNewProducts"
-                                        | "PsctFeatured"
-                                        | "PsctViewAllow"
-                                        | "PsctPurchaseAllow"
-                                        | "PsctAdminAllow"
-                                )
-                            ));
-                    if let Some(table) = &work {
-                        // A denied request has no reservation and does not block reapplication.
-                        if row["status_id"].as_str() == Some("WeaaRequestDenied") {
-                            insert
-                                .execute(params![
-                                    m.name,
-                                    encode(&key)?,
-                                    encode(scope)?,
-                                    start,
-                                    start,
-                                    None::<String>,
-                                    None::<String>
-                                ])
-                                .map_err(db)?;
-                            continue;
-                        }
-                        let Some(parent) = source.lookup(table, &key[..1])? else {
-                            continue;
-                        };
-                        match reservation(&parent, start, end) {
-                            Ok(Some((kind, a, b))) => {
-                                insert
-                                    .execute(params![
-                                        "exclusive_asset",
-                                        encode(&key)?,
-                                        encode(&[Value::string(kind), scope[1].clone()])?,
-                                        a,
-                                        b,
-                                        None::<String>,
-                                        None::<String>
-                                    ])
-                                    .map_err(db)?;
-                            }
-                            Err(()) => {
-                                insert
-                                    .execute(params![
-                                        "unverified_asset",
-                                        encode(&key)?,
-                                        encode(scope)?,
-                                        start,
-                                        end,
-                                        None::<String>,
-                                        None::<String>
-                                    ])
-                                    .map_err(db)?;
-                            }
-                            Ok(None) => {}
-                        }
-                    }
-                    let scope = if m.name == "work_effort_product" && !row["type_enum_id"].is_null() {
-                        &[scope[0].clone(), scope[1].clone(), row["type_enum_id"].clone()][..]
-                    } else if (m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian"))
-                        || (m.name == "empl_position_party" && scope[2].as_str() == Some("Employee"))
-                        || (m.name == "marketing_campaign_party" && scope[2].as_str() == Some("MarketingOrganization"))
-                        || (m.name == "sales_opportunity_party"
-                            && matches!(
-                                scope[2].as_str(),
-                                Some("OrgInternal" | "SalesRepresentative" | "SalesTeam")
-                            ))
-                    {
-                        &[scope[0].clone(), scope[2].clone()][..]
-                    } else if m.name == "work_effort_assoc"
-                        && matches!(
-                            scope[2].as_str(),
-                            Some("WeatMilestone" | "WeatSprint" | "WeatRelease" | "WeatComponent")
-                        )
-                    {
-                        &[scope[1].clone(), scope[2].clone()][..]
-                    } else if exclusive {
-                        &[scope[0].clone(), scope[2].clone()][..]
-                    } else {
-                        scope
-                    };
-                    let (child, parent) =
-                        if m.name == "work_effort_assoc" && key[2].as_str() == Some("WeatRecurrenceInstance") {
-                            // Recurrence IDs identify exceptions, not intervals. Check uniqueness on
-                            // both the instance and the original occurrence, across all source pages.
-                            insert
-                                .execute(params![
-                                    "work_effort_recurrence_instance",
-                                    encode(&key)?,
-                                    encode(scope)?,
-                                    start,
-                                    start,
-                                    scope[1].as_str(),
-                                    scope[0].as_str()
-                                ])
-                                .map_err(db)?;
-                            continue;
-                        } else if m.name == "product_category_rollup"
-                            || (m.name == "work_effort_assoc" && key[2].as_str() == Some("WeatDependsOn"))
-                        {
-                            (scope[0].as_str(), scope[1].as_str())
-                        } else {
-                            (None, None)
-                        };
-                    insert
-                        .execute(params![
-                            m.name,
-                            encode(&key)?,
-                            encode(scope)?,
-                            start,
-                            end,
-                            child,
-                            parent
-                        ])
-                        .map_err(db)?;
+                    Self::add_source(&schedule, m, dates, &row, work)?;
                 }
             }
+            // an installed wage table that is the same as the source's is the seed, which People reconciles itself
+            if m.name != super::people::WAGE {
+                self.add_installed(&schedule, m, dates)?;
+            }
         }
-        // An interval intersects an earlier one iff any earlier end exceeds its start.
-        // The next start is sufficient in the opposite direction. Skip empty cancellations.
-        tx.execute_batch(
+        schedule.mark_overlaps()?;
+        tx.execute_batch(&format!(
             "
-            WITH schedule AS (
-                SELECT rowid AS ordinal, start, finish,
-                       max(finish) OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_end,
-                       lead(start) OVER w AS next_start
-                FROM link_periods WHERE start < finish
-                WINDOW w AS (PARTITION BY mapping,scope ORDER BY start,rowid)
-            )
-            UPDATE link_periods SET conflict=1
-            WHERE rowid IN (SELECT ordinal FROM schedule WHERE start < prior_end OR next_start < finish);
-            UPDATE link_periods SET conflict=4 WHERE mapping='work_effort_asset_assign'
-                AND source_key IN (SELECT source_key FROM link_periods WHERE mapping='exclusive_asset' AND conflict=1);
+            UPDATE link_periods SET conflict=4 WHERE mapping='work_effort_asset_assign' AND source_key IN
+                (SELECT source_key FROM link_periods WHERE mapping='{EQUIPMENT}' AND conflict IN ({OVERLAP},{INSTALLED}));
             UPDATE link_periods SET conflict=5 WHERE mapping='work_effort_asset_assign'
-                AND source_key IN (SELECT source_key FROM link_periods WHERE mapping='unverified_asset');
-        ",
-        )
+                AND source_key IN (SELECT source_key FROM link_periods WHERE mapping='unverified_asset');"
+        ))
         .map_err(db)?;
         if mappings.iter().any(|m| m.name == "work_effort_assoc") {
-            tx.execute_batch(
+            tx.execute_batch(&format!(
                 "
                 WITH instances AS (
                     SELECT rowid AS ordinal, count(*) OVER (PARTITION BY child) AS uses,
                         count(*) OVER (PARTITION BY parent,start) AS replacements
-                    FROM link_periods WHERE mapping='work_effort_recurrence_instance'
+                    FROM link_periods WHERE pool='{INSTANCE}'
                 )
                 UPDATE link_periods SET conflict=3 WHERE rowid IN
-                    (SELECT ordinal FROM instances WHERE uses > 1 OR replacements > 1);
-                ",
-            )
+                    (SELECT ordinal FROM instances WHERE uses > 1 OR replacements > 1);"
+            ))
             .map_err(db)?;
         }
         // Historical imports bypass entity ECAs. Walk each source edge with the intersection of
-        // dates along its path. UNION deduplicates states (including pre-existing cycles) and
-        // all bounds come from the input. Hold every edge of a cycle, never just the last one read.
+        // dates along its path, through the target's own links too. UNION deduplicates states (including
+        // pre-existing cycles) and all bounds come from the input. Hold every edge of a cycle, never just the last one
+        // read.
         if mappings
             .iter()
             .any(|m| matches!(m.name.as_str(), "product_category_rollup" | "work_effort_assoc"))
@@ -708,12 +748,12 @@ impl Mapper for Periods {
             tx.execute_batch(
                 "
                 CREATE INDEX link_children ON link_periods(child) WHERE child IS NOT NULL;
-                WITH RECURSIVE paths(origin, mapping, child, parent, low, high) AS (
-                    SELECT rowid, mapping, child, parent, start, finish FROM link_periods
+                WITH RECURSIVE paths(origin, pool, child, parent, low, high) AS (
+                    SELECT rowid, pool, child, parent, start, finish FROM link_periods
                     WHERE mapping IN ('work_effort_assoc','product_category_rollup') AND child IS NOT NULL AND start < finish
                     UNION
-                    SELECT p.origin, p.mapping, p.child, edge.parent, max(p.low, edge.start), min(p.high, edge.finish)
-                    FROM paths p JOIN link_periods edge ON p.mapping = edge.mapping AND p.parent = edge.child
+                    SELECT p.origin, p.pool, p.child, edge.parent, max(p.low, edge.start), min(p.high, edge.finish)
+                    FROM paths p JOIN link_periods edge ON p.pool = edge.pool AND p.parent = edge.child
                     WHERE p.child <> p.parent AND edge.start < edge.finish
                       AND p.low < edge.finish AND edge.start < p.high
                 )
@@ -733,34 +773,39 @@ impl Mapper for Periods {
         _assigned: Option<&[Value]>,
         journal: &Journal,
     ) -> Result<Outcome, Error> {
-        use rusqlite::OptionalExtension;
         let parts = mapping.table.key(source)?;
         let key = encode(&parts)?;
-        if matches!(
-            mapping.name.as_str(),
-            "asset_meter" | "asset_pool_party" | "asset_pool_store"
-        ) {
-            let valid = parts[0].as_str().is_some_and(|s| !s.trim().is_empty())
-                && if mapping.name == "asset_meter" {
-                    matches!(parts[1], Value::Timestamp(_))
+        let found = conflict(journal, &mapping.name, &key)?;
+        let held = found == Some(INSTALLED);
+        match dates(&mapping.name) {
+            None => {
+                return Ok(if is_id(&parts[0]) && matches!(parts[1], Value::Timestamp(_)) {
+                    period_row(mapping, &key, project_columns(source))
                 } else {
-                    parts[1].as_str().is_some_and(|s| !s.trim().is_empty())
-                };
-            return Ok(if valid {
-                period_row(mapping, key, project_columns(source))
-            } else {
-                Outcome::Failed("invalid-asset-link")
-            });
-        }
-        if mapping.name == "product_store_product" {
-            if !parts.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-                || !matches!(source["last_updated_stamp"], Value::Timestamp(_))
-            {
-                return Ok(Outcome::Failed("invalid-publication"));
+                    Outcome::Failed("invalid-asset-link")
+                });
             }
-            let mut row = project_columns(source);
-            row.insert("fromDate".into(), source["last_updated_stamp"].clone());
-            return Ok(period_row(mapping, key, row));
+            Some(Dates::Undated) => {
+                return Ok(if !parts.iter().all(is_id) {
+                    Outcome::Failed("invalid-asset-link")
+                } else if held {
+                    Outcome::Failed(INSTALLED_REASON)
+                } else {
+                    period_row(mapping, &key, project_columns(source))
+                });
+            }
+            Some(Dates::Updated) => {
+                if !parts.iter().all(is_id) || !matches!(source["last_updated_stamp"], Value::Timestamp(_)) {
+                    return Ok(Outcome::Failed("invalid-publication"));
+                }
+                if held {
+                    return Ok(Outcome::Failed(INSTALLED_REASON));
+                }
+                let mut row = project_columns(source);
+                row.insert("fromDate".into(), source["last_updated_stamp"].clone());
+                return Ok(period_row(mapping, &key, row));
+            }
+            Some(Dates::Period) => {}
         }
         if mapping.table.name == "work_effort_assoc" {
             let instance = parts[2].as_str() == Some("WeatRecurrenceInstance");
@@ -772,24 +817,18 @@ impl Mapper for Periods {
                 return Ok(Outcome::Failed("review-routing-release"));
             }
         }
-        let conflict: Option<i64> = journal
-            .conn
-            .prepare_cached("SELECT conflict FROM link_periods WHERE mapping=?1 AND source_key=?2")
-            .map_err(db)?
-            .query_row(params![mapping.name, key], |r| r.get(0))
-            .optional()
-            .map_err(db)?;
-        match conflict {
+        match found {
             None => return Ok(Outcome::Failed("invalid-period")),
-            Some(4) => return Ok(Outcome::Failed("exclusive-asset-booking")),
+            Some(INSTALLED) => return Ok(Outcome::Failed(INSTALLED_REASON)),
             Some(5) => return Ok(Outcome::Failed("review-event-schedule")),
+            Some(4) => return Ok(Outcome::Failed("exclusive-asset-booking")),
             Some(3) => return Ok(Outcome::Failed("duplicate-recurrence-instance")),
             Some(2) if mapping.name == "work_effort_assoc" => return Ok(Outcome::Failed("dependency-cycle")),
             Some(2) => return Ok(Outcome::Failed("category-cycle")),
             Some(0) => {}
             Some(_) => return Ok(Outcome::Failed("overlapping-periods")),
         }
-        if mapping.name == "work_effort_recurrence_instance" {
+        if mapping.name == INSTANCE {
             if !source["thru_date"].is_null() || !source["sequence_num"].is_null() || parts[0] == parts[1] {
                 return Ok(Outcome::Failed("review-recurrence-instance"));
             }
@@ -814,15 +853,6 @@ impl Mapper for Periods {
                 return Ok(Outcome::Failed("review-contact-consent"));
             }
         }
-        Ok(period_row(mapping, key, project_columns(source)))
+        Ok(period_row(mapping, &key, project_columns(source)))
     }
-}
-
-pub(super) fn period_row(mapping: &Mapping, key: String, mut row: ValueMap) -> Outcome {
-    let digest = Sha256::new().chain_update(&mapping.name).chain_update(key).finalize();
-    let id = Value::string(format!("JAVA_PD_{}", hex_encode(&digest[..16])));
-    let short = mapping.entity.rsplit('.').next().unwrap_or_default();
-    let field = format!("{}{}Id", short[..1].to_ascii_lowercase(), &short[1..]);
-    row.insert(field, id.clone());
-    Outcome::Write { key: vec![id], row }
 }

@@ -37,6 +37,15 @@ tax registrations, ledger percentages and requirement roles. The [marketing fixt
 checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
 and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
 
+### Rows already in the target
+
+The dated sets (contacts, facility, catalog, store, work, asset, People, business role, marketing and classification
+links) compare each source period with the rows the target holds as well as with each other, since the writer runs with
+the entity rules off. A source row over an installed one fails as `overlaps-installed-period` and the rest goes on. The
+ids the set makes are left out, so a resume passes over its own rows. Grants and wage tables still take an installed
+row that is exactly the source's as the same one. Review these with the other failures: a seed or a row loaded by hand
+has to give way, or the source row does.
+
 ### Transaction ownership
 
 Use `--set java-owners --owner-as-of UNIX_MILLIS` with the instant of the frozen source.

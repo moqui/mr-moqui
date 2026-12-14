@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn party_points_preserve_return_visits_and_simultaneous_points_on_replay() {
-    let (set, mut mapper) = party_points::prepare("locations");
+    let (set, mut mapper) = frozen("java-party-points", "locations", party_points::prepare());
     let mapping = &set.mappings[0];
     let stamp = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let visit = |point, start, end: Option<i64>| {

@@ -12,14 +12,30 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A fixed, low-risk pair for exercising the operator entry point against a disposable source.
-//! Only the fixture namespace is imported. No manifest can choose arbitrary destination fields.
+//! The sets `moqui import-snapshot` takes: the reviewed ones (`moqui_tools::etl::snapshot::SETS`) and the command's
+//! own fixture, a fixed, low-risk pair for exercising the operator entry point against a disposable source. The
+//! command, its option check and its help read them here.
 
 use moqui_lib::error::Error;
 use moqui_lib::object::{Value, ValueMap};
-use moqui_tools::etl::snapshot::{source::Table, Journal, Mapper, Mapping, Outcome, Set};
+use moqui_tools::etl::snapshot::{source::Table, Journal, Mapper, Mapping, Outcome, SetDef, SETS};
 
-pub(super) fn prepare(snapshot: &str) -> (Set, Fixture) {
+static FIXTURE: SetDef = SetDef {
+    name: "fixture",
+    covers: "two small tables, to try the command",
+    options: &[],
+    revision: "fixture-1",
+    prepare: |_| Ok((mappings(), Fixture).into()),
+    verify: None,
+};
+
+/// Every set, in the order to run them.
+pub(crate) fn sets() -> impl Iterator<Item = &'static SetDef> {
+    std::iter::once(&FIXTURE).chain(&SETS)
+}
+
+/// Only the fixture namespace is imported. No manifest can choose arbitrary destination fields.
+fn mappings() -> Vec<Mapping> {
     let mapping = |name: &str, entity: &str, columns: &[&str], key: &[&str]| Mapping {
         name: name.into(),
         entity: entity.into(),
@@ -31,30 +47,23 @@ pub(super) fn prepare(snapshot: &str) -> (Set, Fixture) {
             key: key.iter().map(|&s| s.into()).collect(),
         },
     };
-    (
-        Set {
-            snapshot: snapshot.into(),
-            revision: "fixture-1".into(),
-            mappings: vec![
-                mapping(
-                    "kind",
-                    "moqui.basic.EnumerationType",
-                    &["kind", "description"],
-                    &["kind"],
-                ),
-                mapping(
-                    "item",
-                    "moqui.basic.Enumeration",
-                    &["kind", "item", "description"],
-                    &["kind", "item"],
-                ),
-            ],
-        },
-        Fixture,
-    )
+    vec![
+        mapping(
+            "kind",
+            "moqui.basic.EnumerationType",
+            &["kind", "description"],
+            &["kind"],
+        ),
+        mapping(
+            "item",
+            "moqui.basic.Enumeration",
+            &["kind", "item", "description"],
+            &["kind", "item"],
+        ),
+    ]
 }
 
-pub(super) struct Fixture;
+struct Fixture;
 
 impl Mapper for Fixture {
     fn project(

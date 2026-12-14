@@ -15,14 +15,15 @@
 //! Reconstruct orders from seller evidence and preserve the original part and line keys.
 //! The receiving seller retains the order ID. An order for one vendor is never combined
 //! with another order, even if every shipment and payment reference matches.
-use super::{owners::table, proof::project_columns, Journal, Mapper, Mapping, Outcome, Set, SnapshotSource, Table};
+use super::{
+    shared::{digest, project_columns, table, text, Pages},
+    Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
+};
 use moqui_lib::{
-    codec::hex_encode,
     error::Error,
     object::{Value, ValueMap},
 };
 use rust_decimal::Decimal;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 const HEADER: &str = "mantle.order.OrderHeader";
@@ -73,9 +74,6 @@ pub(super) fn evidence() -> Vec<Table> {
     ]
 }
 
-fn text(v: &ValueMap, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned()
-}
 fn number(v: &ValueMap, k: &str) -> Option<Decimal> {
     v.get(k).and_then(Value::as_decimal)
 }
@@ -87,12 +85,7 @@ fn value(s: &str) -> Value {
     }
 }
 fn order_id(id: &str, seller: &str) -> String {
-    let hash = Sha256::new()
-        .chain_update(id.as_bytes())
-        .chain_update([0])
-        .chain_update(seller.as_bytes())
-        .finalize();
-    format!("JAVA_SO_{}", hex_encode(&hash[..16]))
+    format!("JAVA_SO_{:.32}", digest(&[id, "\0", seller]))
 }
 
 #[derive(Default)]
@@ -430,16 +423,10 @@ impl Orders {
         let p = &mut plan.proof;
         for t in evidence() {
             let t = source.table("public", &t.name, &t.columns, &t.key)?;
-            let mut cursor = None;
-            loop {
-                let rows = source.page(&t, cursor.as_deref(), limit)?;
-                let Some(last) = rows.last() else { break };
-                let next = t.key(last)?;
-                if rows.len() > limit || cursor.as_ref() == Some(&next) {
-                    return Err(Error::new("Order projection did not advance"));
-                }
-                for row in rows {
-                    let f = |k| text(&row, k);
+            let mut pages = Pages::new(&t, limit);
+            while let Some(page) = pages.next(source)? {
+                for row in page {
+                    let f = |k| text(&row, k).to_owned();
                     match t.name.as_str() {
                         "party_role" => {
                             if f("role_type_id") == "OrgInternal" {
@@ -573,7 +560,6 @@ impl Orders {
                         _ => unreachable!(),
                     }
                 }
-                cursor = Some(next);
             }
         }
         for (id, order) in &mut plan.orders {
@@ -588,10 +574,10 @@ impl Orders {
 
     fn source(&self, source: &ValueMap, row: &mut ValueMap, part: &str, vendor: &str) -> Check<()> {
         let shipment = text(source, "shipment_id");
-        let Some((from, to)) = self.proof.endpoints.get(&shipment) else {
+        let Some((from, to)) = self.proof.endpoints.get(shipment) else {
             return Err("shipment_unknown");
         };
-        let route = self.proof.routes.get(&shipment);
+        let route = self.proof.routes.get(shipment);
         let org = |party: &String| self.proof.internal.get(party).cloned().unwrap_or_default();
         let operator = |facility: Option<&String>, fallback: &String| -> Check<String> {
             if let Some(id) = facility.filter(|s| !s.is_empty()) {
@@ -603,7 +589,7 @@ impl Orders {
         let receipt = operator(route.map(|p| &p.1), to)?;
         let owner = self
             .proof
-            .stock_owner(&text(source, "shipment_item_source_id"), &shipment)?
+            .stock_owner(text(source, "shipment_item_source_id"), shipment)?
             .cloned()
             .or_else(|| self.proof.internal.get(vendor).cloned())
             .unwrap_or_else(|| {
@@ -625,7 +611,7 @@ impl Orders {
     }
 }
 
-pub fn prepare(snapshot: &str, source: &mut dyn SnapshotSource, limit: usize) -> Result<(Set, impl Mapper), Error> {
+pub(super) fn prepare(source: &mut dyn SnapshotSource, limit: usize) -> Result<(Vec<Mapping>, Orders), Error> {
     let plan = Orders::load(source, limit)?;
     let mut mappings = vec![];
     let width = plan
@@ -651,14 +637,7 @@ pub fn prepare(snapshot: &str, source: &mut dyn SnapshotSource, limit: usize) ->
             });
         }
     }
-    Ok((
-        Set {
-            snapshot: snapshot.into(),
-            revision: "java-orders-1".into(),
-            mappings,
-        },
-        plan,
-    ))
+    Ok((mappings, plan))
 }
 fn stamp(row: &mut ValueMap, b: &Book) {
     row.insert("organizationPartyId".into(), value(&b.owner));
@@ -677,7 +656,7 @@ impl Mapper for Orders {
         let id = text(source, "order_id");
         let part = text(source, "order_part_seq_id");
         let item = text(source, "order_item_seq_id");
-        let Some(order) = self.orders.get(&id) else {
+        let Some(order) = self.orders.get(id) else {
             return Ok(if id.is_empty() {
                 Outcome::Excluded("not_order_linked")
             } else {
@@ -702,7 +681,7 @@ impl Mapper for Orders {
                     row.insert("remainingSubTotal".into(), Value::Decimal(book.subtotal));
                 }
                 if slot > 0 {
-                    row.insert("leadOrderId".into(), value(&id));
+                    row.insert("leadOrderId".into(), value(id));
                     for field in [
                         "displayId",
                         "externalId",
@@ -726,7 +705,7 @@ impl Mapper for Orders {
                 slot
             }
             ITEM => {
-                let line = &order.items[&item];
+                let line = &order.items[item];
                 let Some(&(i, amount)) = line.shares.get(slot) else {
                     return Ok(Outcome::Excluded("no_allocation"));
                 };
@@ -746,12 +725,12 @@ impl Mapper for Orders {
                     let issuer = self
                         .proof
                         .invoices
-                        .get(&text(source, "invoice_id"))
+                        .get(text(source, "invoice_id"))
                         .cloned()
                         .unwrap_or_default();
-                    order.billed(&item, &issuer)
+                    order.billed(item, &issuer)
                 } else {
-                    order.locate(&item, &part)
+                    order.locate(item, part)
                 };
                 let i = match located {
                     Ok(i) => i,
@@ -761,11 +740,11 @@ impl Mapper for Orders {
                     stamp(&mut row, &order.books[i]);
                 }
                 if m.name == "order_part" && order.books.len() > 1 {
-                    let total = order.part_totals.get(&part).copied().unwrap_or_default();
+                    let total = order.part_totals.get(part).copied().unwrap_or_default();
                     row.insert("partTotal".into(), Value::Decimal(total));
                 }
                 if m.name == "shipment_item_source" {
-                    let p = match order.items.get(&item) {
+                    let p = match order.items.get(item) {
                         Some(line) if !line.part.is_empty() => &line.part,
                         _ if order.parts.len() == 1 => &order.books[i].part,
                         _ => return Ok(Outcome::Failed("shipment_part_unknown")),
@@ -786,7 +765,7 @@ impl Mapper for Orders {
             } else {
                 format!("order_header_seller_{}", index + 1)
             };
-            let parent = vec![value(&id)];
+            let parent = vec![value(id)];
             if journal.resolve(&name, &parent)?.is_none() {
                 return Ok(Outcome::Blocked {
                     mapping: name,
@@ -810,12 +789,11 @@ struct Routed<M> {
     plan: Orders,
     payments: bool,
 }
-pub fn routed<M: Mapper>(
-    mut set: Set,
-    base: M,
+pub(super) fn routed<M: Mapper>(
+    (mut mappings, base): (Vec<Mapping>, M),
     source: &mut dyn SnapshotSource,
     limit: usize,
-) -> Result<(Set, impl Mapper), Error> {
+) -> Result<(Vec<Mapping>, impl Mapper), Error> {
     let header = table("order_header", "order_id", "");
     let t = source.table("public", &header.name, &header.columns, &header.key)?;
     let plan = if source.count(&t)? == 0 {
@@ -823,24 +801,22 @@ pub fn routed<M: Mapper>(
     } else {
         Orders::load(source, limit)?
     };
-    let payments = set.mappings.iter().any(|m| m.name == "payment");
+    let payments = mappings.iter().any(|m| m.name == "payment");
     if payments {
-        let side = set
-            .mappings
+        let side = mappings
             .iter()
             .find(|m| m.name == "payment_in")
             .ok_or_else(|| Error::new("Missing payment receipt mapping"))?
             .clone();
         for slot in 1..plan.orders.values().map(|o| o.books.len()).max().unwrap_or_default() {
-            set.mappings.push(Mapping {
+            mappings.push(Mapping {
                 name: format!("payment_seller_{}", slot + 1),
                 role: slot.to_string(),
                 ..side.clone()
             });
         }
     }
-    set.revision.push_str("-seller-1");
-    Ok((set, Routed { base, plan, payments }))
+    Ok((mappings, Routed { base, plan, payments }))
 }
 
 impl Orders {
@@ -849,7 +825,7 @@ impl Orders {
         if id.is_empty() {
             return Ok(());
         }
-        let order = self.orders.get(&id).ok_or("order_unknown")?;
+        let order = self.orders.get(id).ok_or("order_unknown")?;
         if let Some(reason) = order.error {
             return Err(reason);
         }
@@ -861,7 +837,7 @@ impl Orders {
             }
             return Ok(());
         }
-        let index = order.locate(&item, &part)?;
+        let index = order.locate(item, part)?;
         row.insert("orderId".into(), value(&order.books[index].id));
         Ok(())
     }
@@ -987,7 +963,7 @@ impl<M: Mapper> Mapper for Routed<M> {
             while let Some(r) = apps.next().map_err(super::db)? {
                 let app = Value::string(r.get::<_, String>(0).map_err(super::db)?);
                 let invoice: String = r.get(1).map_err(super::db)?;
-                if let Ok(Some((b, i))) = self.plan.billing(j, &text(source, "payment_id"), &invoice)? {
+                if let Ok(Some((b, i))) = self.plan.billing(j, text(source, "payment_id"), &invoice)? {
                     if i != slot {
                         continue;
                     }
@@ -1022,7 +998,7 @@ impl<M: Mapper> Mapper for Routed<M> {
             {
                 match self
                     .plan
-                    .billing(j, &text(source, "payment_id"), &text(source, "invoice_id"))?
+                    .billing(j, text(source, "payment_id"), text(source, "invoice_id"))?
                 {
                     Ok(Some((b, _))) => {
                         row.insert("sellerOrderId".into(), value(&b.id));

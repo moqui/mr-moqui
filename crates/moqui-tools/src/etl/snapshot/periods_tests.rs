@@ -17,7 +17,7 @@ use super::*;
 #[test]
 fn facility_periods_check_the_full_role_or_purpose_across_pages() {
     verify_periods(
-        periods::facilities("facilities"),
+        frozen("java-facility-links", "facilities", periods::facilities(&NOTHING)),
         &["facilityGroupMemberId", "facilityContactMechId", "facilityPartyId"],
     );
 }
@@ -25,7 +25,7 @@ fn facility_periods_check_the_full_role_or_purpose_across_pages() {
 #[test]
 fn catalog_periods_preserve_returning_members_and_both_ends_of_each_link() {
     verify_periods(
-        periods::catalog("catalog"),
+        frozen("java-catalog-links", "catalog", periods::catalog(&NOTHING)),
         &[
             "productCategoryMemberId",
             "productCategoryRollupId",
@@ -38,7 +38,7 @@ fn catalog_periods_preserve_returning_members_and_both_ends_of_each_link() {
 #[test]
 fn store_links_retain_period_keys_after_restart() {
     verify_periods(
-        periods::store_links("store_links"),
+        frozen("java-store-links", "store_links", periods::store_links(&NOTHING)),
         &[
             "productStoreFacilityId",
             "productStorePartyId",
@@ -53,14 +53,14 @@ fn store_links_retain_period_keys_after_restart() {
 
 #[test]
 fn merchandising_retain_period_keys_after_restart() {
-    let (mut set, mapper) = periods::merchandising("merchandising");
+    let (mut set, mapper) = frozen("java-merchandising", "merchandising", periods::merchandising(&NOTHING));
     set.mappings.retain(|m| m.name != "product_store_product");
     verify_periods((set, mapper), &["productAssocId", "productStoreCategoryId"]);
 }
 
 #[test]
 fn work_links_retain_period_keys_after_restart() {
-    let (mut set, mapper) = periods::work_links("work_links");
+    let (mut set, mapper) = frozen("java-work-links", "work_links", periods::work_links(&NOTHING));
     set.mappings.truncate(1);
     verify_periods((set, mapper), &["workEffortAssocId"]);
 }
@@ -68,7 +68,11 @@ fn work_links_retain_period_keys_after_restart() {
 #[test]
 fn work_assignments_retain_period_keys_after_restart() {
     verify_periods(
-        periods::work_assignments("work_assignments"),
+        frozen(
+            "java-work-assignments",
+            "work_assignments",
+            periods::work_assignments(&NOTHING),
+        ),
         &[
             "workEffortPartyId",
             "workEffortProductId",
@@ -80,7 +84,7 @@ fn work_assignments_retain_period_keys_after_restart() {
 
 #[test]
 fn asset_links_retain_period_keys_after_restart() {
-    let (mut set, mapper) = periods::asset_links("asset_links");
+    let (mut set, mapper) = frozen("java-asset-links", "asset_links", periods::asset_links(&NOTHING));
     set.mappings.truncate(1);
     verify_periods((set, mapper), &["assetPartyAssignmentId"]);
 }
@@ -88,7 +92,7 @@ fn asset_links_retain_period_keys_after_restart() {
 #[test]
 fn people_retain_period_keys_after_restart() {
     verify_periods(
-        periods::people("people"),
+        frozen("java-people", "people", periods::people(&NOTHING)),
         &[
             "emplPositionClassPartyId",
             "emplPositionPartyId",
@@ -104,7 +108,11 @@ fn people_retain_period_keys_after_restart() {
 #[test]
 fn business_roles_retain_period_keys_after_restart() {
     verify_periods(
-        periods::business_roles("business_roles"),
+        frozen(
+            "java-business-roles",
+            "business_roles",
+            periods::business_roles(&NOTHING),
+        ),
         &[
             "glAccountCategoryMemberId",
             "taxAuthorityPartyId",
@@ -118,7 +126,7 @@ fn business_roles_retain_period_keys_after_restart() {
 #[test]
 fn marketing_retain_period_keys_after_restart() {
     verify_periods(
-        periods::marketing("marketing"),
+        frozen("java-marketing", "marketing", periods::marketing(&NOTHING)),
         &["marketingCampaignPartyId", "contactListPartyId"],
     );
 }
@@ -126,7 +134,11 @@ fn marketing_retain_period_keys_after_restart() {
 #[test]
 fn store_policies_retain_period_keys_after_restart() {
     verify_periods(
-        periods::store_policies("store_policies"),
+        frozen(
+            "java-store-policies",
+            "store_policies",
+            periods::store_policies(&NOTHING),
+        ),
         &["productStoreSettingId", "productStoreEmailId"],
     );
 }
@@ -201,7 +213,7 @@ fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
 
 #[test]
 fn party_contacts_preserve_distinct_purposes_and_withdrawals_without_importing_ambiguous_grants() {
-    let (set, mut mapper) = periods::party_contacts("contacts");
+    let (set, mut mapper) = frozen("java-party-contacts", "contacts", periods::party_contacts(&NOTHING));
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let table = &set.mappings[0].table;
     assert_eq!(
@@ -262,12 +274,18 @@ fn party_contacts_preserve_distinct_purposes_and_withdrawals_without_importing_a
 
 #[test]
 fn rollups_hold_every_edge_of_a_simultaneous_cycle_but_keep_disjoint_ancestry() {
-    check_cycles(periods::catalog("ancestry"), "product_category_rollup");
+    check_cycles(
+        frozen("java-catalog-links", "ancestry", periods::catalog(&NOTHING)),
+        "product_category_rollup",
+    );
 }
 
 #[test]
 fn work_dependencies_reject_only_concurrent_cycles() {
-    check_cycles(periods::work_links("dependencies"), "work_effort_assoc");
+    check_cycles(
+        frozen("java-work-links", "dependencies", periods::work_links(&NOTHING)),
+        "work_effort_assoc",
+    );
 }
 
 fn check_cycles((mut set, mut mapper): (Set, impl Mapper), name: &str) {
@@ -308,7 +326,7 @@ fn check_cycles((mut set, mut mapper): (Set, impl Mapper), name: &str) {
 
 #[test]
 fn one_publication_per_java_pair_starts_at_the_original_stamp_or_needs_review() {
-    let (mut set, mut mapper) = periods::merchandising("publication");
+    let (mut set, mut mapper) = frozen("java-merchandising", "publication", periods::merchandising(&NOTHING));
     set.mappings.retain(|m| m.name == "product_store_product");
     let t = &set.mappings[0].table;
     assert_eq!(t.key, ["product_store_id", "product_id"]);
@@ -346,7 +364,7 @@ fn single_category_roles_and_packaging_are_exclusive_across_targets() {
         ("product_store_category", "PsctBrowseRoot"),
         ("product_assoc", "PatPackagingFor"),
     ] {
-        let (mut set, mut mapper) = periods::merchandising("exclusive");
+        let (mut set, mut mapper) = frozen("java-merchandising", "exclusive", periods::merchandising(&NOTHING));
         set.mappings.retain(|m| m.name == name);
         let t = &set.mappings[0].table;
         let rows = [("A", role), ("A", "other"), ("B", role), ("B", "other")].map(|(target, kind)| {
@@ -376,7 +394,7 @@ fn single_category_roles_and_packaging_are_exclusive_across_targets() {
 
 #[test]
 fn work_links_split_instances_hold_conflicts_and_require_release_evidence() {
-    let (set, mut mapper) = periods::work_links("split");
+    let (set, mut mapper) = frozen("java-work-links", "split", periods::work_links(&NOTHING));
     let t = &set.mappings[0].table;
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
     let instance = "WeatRecurrenceInstance";
@@ -425,7 +443,7 @@ fn work_links_split_instances_hold_conflicts_and_require_release_evidence() {
     assert!(!row.contains_key("fromDate"));
 }
 
-fn work_parents(items: &[(&str, &str)]) -> (Table, Vec<ValueMap>) {
+pub(super) fn work_parents(items: &[(&str, &str)]) -> (Table, Vec<ValueMap>) {
     let columns = "work_effort_id purpose_enum_id status_id work_effort_type_enum_id actual_start_date actual_completion_date estimated_start_date estimated_completion_date recur_start_cron";
     let t = Table {
         name: "work_effort".into(),
@@ -448,7 +466,7 @@ fn work_parents(items: &[(&str, &str)]) -> (Table, Vec<ValueMap>) {
 
 #[test]
 fn assets_keep_undated_qualifications_and_original_meter_keys() {
-    let (mut set, mut mapper) = periods::asset_links("qualifications");
+    let (mut set, mut mapper) = frozen("java-asset-links", "qualifications", periods::asset_links(&NOTHING));
     set.mappings.remove(0);
     let at = Value::Timestamp(jiff::Timestamp::UNIX_EPOCH);
     let mut source = MemorySource::new(
@@ -489,7 +507,7 @@ fn assets_keep_undated_qualifications_and_original_meter_keys() {
 
 #[test]
 fn check_exclusive_equipment_by_job_and_meeting_time_without_combining_product_roles() {
-    let (mut set, mut mapper) = periods::work_assignments("overlaps");
+    let (mut set, mut mapper) = frozen("java-work-assignments", "overlaps", periods::work_assignments(&NOTHING));
     set.mappings
         .retain(|m| matches!(m.name.as_str(), "work_effort_product" | "work_effort_asset_assign"));
     let product = &set.mappings[0].table;
@@ -548,8 +566,7 @@ fn check_exclusive_equipment_by_job_and_meeting_time_without_combining_product_r
 
 #[test]
 fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_headers() {
-    let facade = moqui_core::testing::open();
-    let (mut set, mut mapper) = people::prepare("pay", &facade);
+    let (mut set, mut mapper) = frozen("java-people", "pay", people::prepare(&NOTHING));
     set.mappings.retain(|m| {
         matches!(
             m.name.as_str(),
@@ -616,7 +633,7 @@ fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_h
 
 #[test]
 fn java_deal_owners_conflict_across_parties_but_concurrent_contacts_are_valid() {
-    let (mut set, mut mapper) = periods::business_roles("deal");
+    let (mut set, mut mapper) = frozen("java-business-roles", "deal", periods::business_roles(&NOTHING));
     set.mappings.retain(|m| m.name == "sales_opportunity_party");
     let table = set.mappings[0].table.clone();
     let mut rows = vec![];
@@ -645,7 +662,7 @@ fn java_deal_owners_conflict_across_parties_but_concurrent_contacts_are_valid() 
 
 #[test]
 fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
-    let (mut set, mut mapper) = marketing::prepare("marketing");
+    let (mut set, mut mapper) = frozen("java-marketing", "marketing", marketing::prepare(&NOTHING));
     set.mappings.retain(|m| m.table.name == "contact_list_email");
     let table = set.mappings[0].table.clone();
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());

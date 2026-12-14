@@ -15,21 +15,24 @@
 //! Offline ordered snapshot imports. Register no service or web endpoint for these capabilities.
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
-pub mod classifications;
-pub mod content;
-pub mod events;
-pub mod grants;
-pub mod invoices;
+mod classifications;
+mod content;
+mod events;
+mod grants;
+mod invoices;
 mod journal;
-pub mod marketing;
-pub mod notes;
-pub mod orders;
-pub mod owners;
-pub mod party_points;
-pub mod payments;
-pub mod people;
-pub mod periods;
-pub mod proof;
+mod marketing;
+mod notes;
+mod orders;
+mod overlap;
+mod owners;
+mod party_points;
+mod payments;
+mod people;
+mod periods;
+mod proof;
+mod registry;
+mod shared;
 pub mod source;
 mod writer;
 
@@ -41,6 +44,7 @@ use rusqlite::params;
 
 pub use journal::Journal;
 use journal::{db, decode, encode};
+pub use registry::{Inputs, Prepared, SetDef, SetOption, SETS};
 use source::{SnapshotSource, Table, MAX_PAGE_SIZE};
 pub use writer::{audit_secret, java_secret, EntityTarget};
 
@@ -76,7 +80,7 @@ pub enum Outcome {
 }
 
 /// A mapper is trusted product code. The set manifest binds each named mapping to its input key and output role.
-/// Bump the manifest revision for every transformation change.
+/// Bump the set's revision in the registry for every transformation change.
 pub trait Mapper {
     /// Inspect a frozen projection before the first write, including when resuming after a page.
     fn preflight(
@@ -101,6 +105,32 @@ pub trait Mapper {
         assigned: Option<&[Value]>,
         journal: &Journal,
     ) -> Result<Outcome, Error>;
+}
+
+impl<M: Mapper + ?Sized> Mapper for Box<M> {
+    fn preflight(
+        &mut self,
+        mappings: &[Mapping],
+        source: &mut dyn SnapshotSource,
+        journal: &mut Journal,
+        limit: usize,
+    ) -> Result<(), Error> {
+        (**self).preflight(mappings, source, journal, limit)
+    }
+
+    fn finish(&mut self, mapping: &Mapping, journal: &mut Journal) -> Result<(), Error> {
+        (**self).finish(mapping, journal)
+    }
+
+    fn project(
+        &mut self,
+        mapping: &Mapping,
+        source: &ValueMap,
+        assigned: Option<&[Value]>,
+        journal: &Journal,
+    ) -> Result<Outcome, Error> {
+        (**self).project(mapping, source, assigned, journal)
+    }
 }
 
 pub struct Write {

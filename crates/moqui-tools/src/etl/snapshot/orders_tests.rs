@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
-    let (payments, base) = payments::prepare("seller");
+    let payments = payments::prepare();
     let mut tables = vec![];
     for table in orders::evidence()
         .into_iter()
@@ -30,7 +30,7 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         .filter(|t| t.name != "payment")
         .chain(
             payments
-                .mappings
+                .0
                 .iter()
                 .filter(|m| m.role == "primary")
                 .map(|m| m.table.clone()),
@@ -41,12 +41,12 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
                 .filter(|t| matches!(t.name.as_str(), "payment_method" | "payment_method_file")),
         )
         .chain([
-            owners::table(
+            shared::table(
                 "invoice",
                 "invoice_id",
                 "from_party_id to_party_id override_org_party_id invoice_type_enum_id currency_uom_id",
             ),
-            owners::table("invoice_item", "invoice_id invoice_item_seq_id", ""),
+            shared::table("invoice_item", "invoice_id invoice_item_seq_id", ""),
         ])
     {
         let mut rows = vec![];
@@ -170,7 +170,7 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         tables.push((table, rows));
     }
     let mut source = MemorySource::new(tables);
-    let (set, mut mapper) = orders::prepare("seller", &mut source, 1).unwrap();
+    let (set, mut mapper) = frozen("java-orders", "seller", orders::prepare(&mut source, 1).unwrap());
     let file = File::new();
     let mut sink = Sink::default();
     let mut j = file.open(&set, "seller", true);
@@ -202,7 +202,11 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     assert_eq!(part(&sibling[0], "01").as_decimal().unwrap(), 54.into());
     assert_eq!(part(&Value::string("split"), "02").as_decimal().unwrap(), 36.into());
 
-    let (set, mut mapper) = orders::routed(payments, base, &mut source, 1).unwrap();
+    let (set, mut mapper) = frozen(
+        "java-payments",
+        "seller",
+        orders::routed(payments, &mut source, 1).unwrap(),
+    );
     let ledger = File::new();
     let mut j = ledger.open(&set, "payment", true);
     let mut sink = Sink::default();
@@ -311,7 +315,7 @@ fn shipment_sources_use_movement_facilities_and_require_one_part() {
         tables.push((table, rows));
     }
     let mut source = MemorySource::new(tables);
-    let (set, mut mapper) = orders::prepare("shipping", &mut source, 1).unwrap();
+    let (set, mut mapper) = frozen("java-orders", "shipping", orders::prepare(&mut source, 1).unwrap());
     let file = File::new();
     let mut sink = Sink::default();
     let mut j = file.open(&set, "shipping", true);

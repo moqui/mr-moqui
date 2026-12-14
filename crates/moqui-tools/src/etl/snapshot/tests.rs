@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use super::overlap::Installed;
 use super::source::MemorySource;
 use super::*;
 
@@ -37,6 +38,41 @@ impl File {
 impl Drop for File {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The set `name` of the registry at `snapshot`, over what its module prepared.
+fn frozen<M>(name: &str, snapshot: &str, (mappings, mapper): (Vec<Mapping>, M)) -> (Set, M) {
+    let def = SETS.iter().find(|def| def.name == name).unwrap();
+    let set = Set {
+        snapshot: snapshot.into(),
+        revision: def.revision.into(),
+        mappings,
+    };
+    (set, mapper)
+}
+
+/// The rows a target holds, by entity, where the test facade has no such entity.
+struct Held(Vec<(&'static str, ValueMap)>);
+
+/// A target with no dated rows.
+static NOTHING: Held = Held(Vec::new());
+
+impl Installed for Held {
+    fn rows(
+        &self,
+        entity: &str,
+        fields: &[String],
+        by: Option<(&str, &Value)>,
+        visit: &mut dyn FnMut(ValueMap) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        for (name, row) in &self.0 {
+            let value = |field: &str| row.get(field).cloned().unwrap_or(Value::Null);
+            if *name == entity && by.is_none_or(|(field, wanted)| value(field) == *wanted) {
+                visit(fields.iter().map(|field| (field.clone(), value(field))).collect())?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -387,6 +423,37 @@ fn a_reconciled_seed_resolves_for_dependents_and_a_new_targets_other_id_fails_it
     assert!(journal.resolve("seed", &key(1)).unwrap().is_none());
 }
 
+/// Each entry prepares from its inputs alone, and a name and a revision say which set a journal is of.
+#[test]
+fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
+    let facade = moqui_core::testing::open();
+    let mut names = std::collections::BTreeSet::new();
+    for def in &SETS {
+        assert!(names.insert(def.name), "{} is listed twice", def.name);
+        assert!(def.revision.starts_with(def.name), "{}", def.revision);
+        assert!(!def.covers.is_empty());
+        let mut source = MemorySource::new(orders::evidence().into_iter().map(|t| (t, vec![])).collect());
+        let prepared = def.prepare(Inputs {
+            snapshot: "frozen",
+            target: &facade,
+            source: &mut source,
+            page_size: 8,
+            crypt: None,
+            owner_as_of: def.options.contains(&SetOption::OwnerAsOf).then_some(7),
+            content_index: None,
+        });
+        if def.name == "java-proof" {
+            assert!(prepared.is_err(), "the rehearsal needs its source's key");
+            continue;
+        }
+        let (set, _) = prepared.unwrap();
+        assert_eq!(set.snapshot, "frozen");
+        assert!(set.revision.starts_with(def.revision), "{}", set.revision);
+        assert_eq!(set.revision.ends_with("-7"), def.name == "java-owners");
+        journal::plan(&set).unwrap();
+    }
+}
+
 #[path = "grants_tests.rs"]
 mod grants_tests;
 
@@ -398,6 +465,9 @@ mod classifications_tests;
 
 #[path = "party_points_tests.rs"]
 mod party_points_tests;
+
+#[path = "overlap_tests.rs"]
+mod overlap_tests;
 
 #[path = "periods_tests.rs"]
 mod periods_tests;
