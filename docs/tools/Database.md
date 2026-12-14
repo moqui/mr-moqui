@@ -726,7 +726,7 @@ installed row, also one the operator may not view.
 | `java-party-facts` | `party_badge_scan`, `party_dimension` | parties, badges | |
 | `java-party-points` | `party_geo_point` | parties, geo points | |
 | `java-classifications` | `party_classification_appl` | parties, `party_classification` | `missing-classification`, `invalid-period`, `overlapping-classifications` |
-| `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified), `missing-installed-contact` |
+| `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified), `missing-installed-contact`, `seed-override-differs` (the installed row a first target matched is not the one here) |
 | `java-facility-links` | `facility_contact_mech`, `facility_group_member`, `facility_party` | facilities, groups, parties | overlapping schedules |
 | `java-catalog-links` | `product_category_member`, `product_category_rollup`, `product_feature_group_appl`, `product_category_feat_grp_appl` | categories, products, features | overlapping periods, ancestry cycles |
 | `java-store-links` | `product_store_party`, `product_store_facility`, `product_store_group_member`, `product_store_group_party`, `product_party`, `product_feature_appl`, `product_subscription_resource` | stores, store groups, products, parties | overlapping periods |
