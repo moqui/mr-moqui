@@ -182,9 +182,9 @@ As built (December 14): the organization is a field, the author is `createdByUse
 |---|---|---|
 | `ProductCatalogSetting`, `ProductVariantSetting`, `ProductPricingSetting` | sequenced | In the form. `ProductCatalogSetting.idPolicy` is a code (`internal`, `manual`, `product/CatalogSettings.js`); `requiredFields` and `copyFields` are lists of field names, fine as text. |
 | `ProductIdentifierPolicy` | `productIdentifierPolicyId` | In the form; `enabled` for `disabled` (Q9); three codes ([6](#6-fields)). |
-| `ProductStoreSetting` | `productStoreSettingId` | In the form, as a name and a value by an enumeration, validated by type in code (`settingTypes`, `product/StoreAdmin.js`); the checkout policy is a set of these rows. The store's `PartySetting`. An ended setting still takes the reason it ended for, which the store's History shows. |
+| `ProductStoreSetting` | `productStoreSettingId` | In the form, as a name and a value by an enumeration, validated by type in code (`settingTypes`, `product/StoreAdmin.js`); the checkout policy is a set of these rows. The store's `PartySetting`. A setting keeps the reason it started for; why it ended is the audit log's, which the store's History shows. |
 | `FixedAssetClass`, `ProductStoreFeed` | sequenced | No author; `FixedAssetClass` no reason either. |
-| `ProductStoreShippingRate` | `shippingRateId` | In the form, with a `previousRateId` chain. An ended rate takes the reason it ended for. |
+| `ProductStoreShippingRate` | `shippingRateId` | In the form, with a `previousRateId` chain. A rate keeps the reason it started for; why it ended is the audit log's, which the store's History shows. |
 
 ### Approvals and decisions (M5, Q4)
 

@@ -208,8 +208,9 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   it). A change ends the row in effect and starts the next. Its reason is kept on the row that starts; to end a row,
   write `thruDate` with `thruDate_changeReason` and leave `changeReason` alone. Audit every field of a row that may be
   changed in place (a draft, a correction), since the audit log alone says who changed it. Choose the row with
-  `EntityLib.rowInEffect(rows, date, rank)`. A setting that is a list or names a record is a typed field, not a
-  `PartySetting` or `WorkEffortSetting` value.
+  `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
+  (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
+  record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
   write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
