@@ -94,6 +94,7 @@ fun findWebView(view: View?): WebView? {
 }
 
 class MainActivity : TauriActivity() {
+  private val shellExtension = ShellExtension(this)
   private val networkWatch = NetworkWatch { findWebView(window?.decorView) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -296,6 +297,7 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    shellExtension.attach(webView)
     val main = Handler(Looper.getMainLooper())
     val callback = object : OnBackPressedCallback(true) {
       // Tauri's back, past this callback
