@@ -300,8 +300,7 @@ impl Mapper for Notes {
                 }
             }
         } else if m.entity == CE {
-            let digest = blob_id(format!("{}:{}", m.name, encode(&key)?).as_bytes());
-            let id = Value::string(format!("JAVA_CE_{}", &digest[..32]));
+            let id = note_id(&m.name, &encode(&key)?);
             let mut body = row.get("noteText").and_then(Value::as_str).unwrap_or("").to_owned();
             if let Some(seq) = row
                 .get("requestItemSeqId")
@@ -390,6 +389,12 @@ impl Mapper for Notes {
     }
 }
 
+/// The event a dated note becomes.
+fn note_id(name: &str, key: &str) -> Value {
+    let digest = blob_id(format!("{name}:{key}").as_bytes());
+    Value::string(format!("JAVA_CE_{}", &digest[..32]))
+}
+
 /// Whether a converted note's audience is uncertain, so it is imported internal and reported (M2): a note of a record a
 /// customer or client may see (a work effort, order, party or request) without Java's internal flag. Request notes
 /// have no flag at all. Facility and campaign notes have no outside audience.
@@ -401,6 +406,14 @@ fn note_needs_review(table: &str, internal: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_note_keeps_its_event_id_between_a_rehearsal_and_the_cutover() {
+        assert_eq!(
+            note_id("party_note", r#"["P"]"#).as_str(),
+            Some("JAVA_CE_2e963d0db3994974126b232c6d554f8c")
+        );
+    }
+
     #[test]
     fn a_note_with_no_audience_flag_on_a_record_with_outside_readers_is_reported() {
         assert!(super::note_needs_review("request_note", None));

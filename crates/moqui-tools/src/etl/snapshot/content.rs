@@ -479,6 +479,7 @@ mod tests {
         assert!(read(vec![invalid]).is_err());
         assert!(observations("B", br#"{"snapshot":"A","entries":[]}"#).is_err());
         assert_ne!(identifier("party_content", "1"), identifier("invoice_content", "1"));
+        assert_eq!(identifier("invoice_content", "1").as_str(), Some("JAVA_RC_ff5b6be077d9c781f0a05136a022072f"));
         assert_eq!(slot("PcntLogoImage"), Some(true));
         assert_eq!(slot("PcntUserDefined"), Some(false));
         assert_eq!(slot("custom"), None);

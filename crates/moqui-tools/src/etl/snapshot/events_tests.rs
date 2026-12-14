@@ -82,6 +82,10 @@ fn java_events_keep_each_precise_source_key_and_replay_without_journaling_payloa
             let key = journal.resolve(name, &[user.clone(), stamp(us)]).unwrap().unwrap();
             let identity = key[0].as_str().unwrap();
             assert!(identity.starts_with("JAVA_EV_") && identity.len() <= 40);
+            // a rehearsal and the cutover give a row the same ID, so its hash input never changes
+            if (name, us) == ("user_password_history", 1001) {
+                assert_eq!(identity, "JAVA_EV_b3905b0f0d231a7e0ea57297ef68ff6f");
+            }
             let row = &resumed.rows[&encode(&key).unwrap()];
             assert_eq!(row[id], key[0]);
             assert_eq!(row["lastUpdatedStamp"], stamp(9001));

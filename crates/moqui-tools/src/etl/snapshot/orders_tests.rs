@@ -184,6 +184,7 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         .resolve("order_header_seller_2", &[Value::string("split")])
         .unwrap()
         .unwrap();
+    assert_eq!(sibling[0].as_str(), Some("JAVA_SO_ee23f136449b457e4230fbbecfd40b2e"));
     let other = header(sibling[0].as_str().unwrap());
     assert_eq!(other["leadOrderId"].as_str(), Some("split"));
     assert!(other["displayId"].is_null());

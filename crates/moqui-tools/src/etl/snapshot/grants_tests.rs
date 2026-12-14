@@ -96,6 +96,7 @@ fn chained_grants_reconcile_across_pages_and_preserve_each_audit_subject() {
         .unwrap()
         .unwrap()
     };
+    assert_eq!(member(1)[0].as_str(), Some("JG68d695db30db265d3d18246d24c20db905b4"));
     assert_eq!(member(1), member(8));
     assert_ne!(member(8), member(10));
     assert_ne!(member(10), member(13));

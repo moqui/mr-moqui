@@ -109,8 +109,12 @@ fn a_transfer_has_two_legs_and_an_application_is_not_multiplied() {
     assert_eq!(j.counts("payment").unwrap()["failed"], 1);
     assert_eq!(j.counts("payment_application").unwrap()["blocked"], 1);
     let get = |key: &[&str]| &sink.rows[&encode(&key.iter().map(|v| Value::string(*v)).collect::<Vec<_>>()).unwrap()];
-    for (bank, role) in [("bank1", "outgoing"), ("bank2", "incoming")] {
+    for (bank, role, leg_id) in [
+        ("bank1", "outgoing", "JAVA_PL_acdd08a0dcafa03b48a052a53438f876"),
+        ("bank2", "incoming", "JAVA_PL_ba6825bd33e33acac6d71f94ba8b3509"),
+    ] {
         let id = get(&[bank, "line"])["paymentLegId"].as_str().unwrap();
+        assert_eq!(id, leg_id);
         let leg = get(&[id]);
         assert_eq!(leg["legRole"].as_str(), Some(role));
         assert_eq!(leg.contains_key("paymentMethodFileId"), role == "outgoing");

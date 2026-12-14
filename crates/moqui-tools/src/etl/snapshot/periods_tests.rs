@@ -183,6 +183,9 @@ fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
         let mut k = vec![Value::string("account"); m.table.key.len() - 2];
         k.extend([Value::string("B"), at(3)]);
         let key = j.resolve(&m.name, &k).unwrap().unwrap();
+        if m.name == "product_assoc" {
+            assert_eq!(key[0].as_str(), Some("JAVA_PD_72b2a7ad95a0f2379fec2bbc85b8dc26"));
+        }
         let row = &sink.rows[&encode(&key).unwrap()];
         assert_eq!(row[id], key[0]);
         assert_eq!(row["fromDate"], at(3));
