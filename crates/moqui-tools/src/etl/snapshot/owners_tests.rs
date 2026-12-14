@@ -1,0 +1,137 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use super::*;
+
+#[test]
+fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held() {
+    let (set, mut owner) = owners::prepare("org-proof", 100);
+    let file = File::new();
+    let data = owners::evidence()
+        .into_iter()
+        .map(|table| {
+            let rows: Vec<Vec<&str>> = match table.name.as_str() {
+                "party_role" => vec![vec!["A", "OrgInternal"], vec!["B", "OrgInternal"]],
+                "facility" => vec![vec!["ROOM", "", "WH"], vec!["WH", "A", ""]],
+                "time_period" => vec![vec!["FY", "B"]],
+                "product_store" => vec![vec!["SHOP", "B"]],
+                "work_effort" => vec![
+                    vec!["bad", "project", "other", "", "", "WetTask", ""],
+                    vec!["child", "project", "", "person", "", "WetTask", ""],
+                    vec!["other", "", "", "B", "", "WetProject", ""],
+                    vec!["production", "", "", "", "ROOM", "WetTask", "WepProductionRun"],
+                    vec!["project", "", "", "person", "", "WetProject", ""],
+                ],
+                "work_effort_party" => vec![
+                    vec!["project", "A", "Vendor", "start", "end"],
+                    vec!["project", "B", "Vendor", "end", ""],
+                ],
+                "requirement_party" => vec![
+                    vec!["req", "A", "OrgInternal", "date", ""],
+                    vec!["req", "B", "OrgInternal", "date", ""],
+                ],
+                "return_header" => vec![vec!["R", "A", "B"]],
+                "physical_inventory" => vec![vec!["PI", "ROOM"]],
+                "physical_inventory_count" => vec![vec!["line", "PI", "ROOM"]],
+                "asset_issuance" => vec![vec!["move", "SERIAL", "WH"]],
+                "asset" => vec![vec!["SERIAL", "customer", "WH"]],
+                _ => vec![],
+            };
+            let values = rows
+                .into_iter()
+                .map(|row| {
+                    assert_eq!(row.len(), table.columns.len());
+                    table
+                        .columns
+                        .iter()
+                        .cloned()
+                        .zip(row.into_iter().map(|v| match v {
+                            "" => Value::Null,
+                            "start" | "date" => Value::Timestamp(jiff::Timestamp::from_microsecond(100).unwrap()),
+                            "end" => Value::Timestamp(jiff::Timestamp::from_microsecond(101).unwrap()),
+                            _ => Value::string(v),
+                        }))
+                        .collect()
+                })
+                .collect();
+            (table, values)
+        })
+        .collect();
+    let mut source = MemorySource::new(data);
+    for first in [true, false] {
+        let mut journal = file.open(&set, "out", first);
+        owner.preflight(&set.mappings, &mut source, &mut journal, 1).unwrap();
+        let mut project = |name: &str, fields: &[(&str, &str)]| {
+            let m = set.mappings.iter().find(|m| m.name == name).unwrap();
+            let mut row: ValueMap = m.table.key.iter().map(|k| (k.clone(), Value::string("id"))).collect();
+            for (k, v) in fields {
+                row.insert((*k).into(), Value::string(*v));
+            }
+            owner.project(m, &row, None, &journal).unwrap()
+        };
+        assert!(matches!(
+            project("request", &[("product_store_id", "SHOP"), ("facility_id", "WH")]),
+            Outcome::Failed("owner_conflict")
+        ));
+        assert!(matches!(
+            project("requirement", &[("requirement_id", "req")]),
+            Outcome::Failed("owner_conflict")
+        ));
+        assert!(matches!(
+            project("budget", &[("time_period_id", "missing")]),
+            Outcome::Failed("owner_unknown")
+        ));
+        assert!(matches!(
+            project("work_effort", &[("work_effort_id", "bad")]),
+            Outcome::Failed("owner_conflict")
+        ));
+        assert!(matches!(
+            project(
+                "asset_detail",
+                &[
+                    ("asset_id", "SERIAL"),
+                    ("asset_issuance_id", "move"),
+                    ("physical_inventory_count_id", "line")
+                ]
+            ),
+            Outcome::Failed("owner_conflict")
+        ));
+        for (name, values, want) in [
+            ("work_effort", vec![("work_effort_id", "production")], Some("A")),
+            ("work_effort", vec![("work_effort_id", "child")], Some("A")),
+            ("request", vec![("root_work_effort_id", "project")], Some("A")),
+            (
+                "request",
+                vec![("request_type_enum_id", "RqtHrCase"), ("facility_id", "WH")],
+                None,
+            ),
+            (
+                "tax_statement",
+                vec![("time_period_id", "FY"), ("party_id", "A")],
+                Some("B"),
+            ),
+            ("asset_detail", vec![("asset_id", "SERIAL")], Some("A")),
+            ("return_item", vec![("return_id", "R")], None),
+        ] {
+            let Outcome::Write { row, .. } = project(name, &values) else {
+                panic!("missing {name}")
+            };
+            assert_eq!(row["organizationPartyId"].as_str(), want);
+            if name == "return_item" {
+                assert_eq!(row["returnVendorPartyId"].as_str(), Some("A"));
+                assert_eq!(row["returnCustomerPartyId"].as_str(), Some("B"));
+            }
+        }
+    }
+}

@@ -145,6 +145,13 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::marketing::prepare(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-owners" => {
+                let (set, mapper) = snapshot::owners::prepare(
+                    &options.snapshot,
+                    options.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?,
+                );
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-store-policies" => {
                 let (set, mapper) = snapshot::periods::store_policies(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)

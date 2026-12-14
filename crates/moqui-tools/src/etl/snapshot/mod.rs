@@ -19,6 +19,7 @@ pub mod classifications;
 pub mod events;
 pub mod grants;
 mod journal;
+pub mod owners;
 pub mod party_points;
 pub mod people;
 pub mod marketing;

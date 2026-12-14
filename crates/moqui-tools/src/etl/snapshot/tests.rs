@@ -399,3 +399,6 @@ mod party_points_tests;
 
 #[path = "periods_tests.rs"]
 mod periods_tests;
+
+#[path = "owners_tests.rs"]
+mod owners_tests;

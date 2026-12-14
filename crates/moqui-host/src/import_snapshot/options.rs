@@ -26,6 +26,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 pub(super) struct Options {
+    pub owner_as_of: Option<i64>,
     pub set: String,
     pub snapshot: String,
     pub source: PathBuf,
@@ -60,6 +61,17 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
     let snapshot = take("--snapshot")?;
     let journal = PathBuf::from(take("--journal")?);
     let operator = take("--operator")?;
+    let owner_as_of = if set == "java-owners" {
+        Some(
+            take("--owner-as-of")?
+                .parse::<i64>()
+                .ok()
+                .and_then(|ms| ms.checked_mul(1000))
+                .ok_or_else(usage)?,
+        )
+    } else {
+        None
+    };
     let number = |value: &str| value.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(usage);
     let page_size = number(flags.remove("--page-size").unwrap_or("512"))?;
     let interrupt_after = flags.remove("--interrupt-after-page").map(number).transpose()?;
@@ -78,6 +90,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
                 | "java-facility-links"
                 | "java-party-contacts"
                 | "java-store-policies"
+                | "java-owners"
                 | "java-marketing"
                 | "java-business-roles"
                 | "java-people"
@@ -93,6 +106,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
         return Err(usage());
     }
     Ok(Options {
+        owner_as_of,
         set,
         source,
         snapshot,

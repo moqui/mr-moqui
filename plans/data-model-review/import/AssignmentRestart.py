@@ -37,7 +37,36 @@ marketing = sys.argv[2:] == ["--marketing"]
 store = sys.argv[2:] == ["--store-policies"]
 if store:
     sets = {"java-store-policies": ["product_store_setting", "product_store_email"]}
-assert store or people or business or marketing or len(sys.argv) == 2
+owners = sys.argv[2:] == ["--owners"]
+owner_packages = {
+    "budget": "mantle.other.budget",
+    "budget_item": "mantle.other.budget",
+    "budget_item_detail": "mantle.other.budget",
+    "budget_party": "mantle.other.budget",
+    "budget_review": "mantle.other.budget",
+    "budget_revision": "mantle.other.budget",
+    "budget_revision_impact": "mantle.other.budget",
+    "budget_scenario_application": "mantle.other.budget",
+    "tax_statement": "mantle.other.tax",
+    "return_header": "mantle.order.return",
+    "return_contact_mech": "mantle.order.return",
+    "return_item": "mantle.order.return",
+    "return_item_billing": "mantle.order.return",
+    "return_system_message": "mantle.order.return",
+    "request": "mantle.request",
+    "requirement": "mantle.request.requirement",
+    "work_effort": "mantle.work.effort",
+    "asset_receipt": "mantle.product.receipt",
+    "asset_issuance": "mantle.product.issuance",
+    "asset_detail": "mantle.product.asset",
+    "physical_inventory": "mantle.product.asset",
+    "physical_inventory_count": "mantle.product.asset",
+    "product_review": "mantle.product",
+    "subscription": "mantle.product.subscription",
+}
+if owners:
+    sets = {"java-owners": list(owner_packages)}
+assert owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -70,6 +99,8 @@ def artifact(name):
     package = "mantle.work.effort" if name.startswith("work_") else (
         "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
     )
+    if owners:
+        package = owner_packages[name]
     if store:
         package = "mantle.product.store"
     if marketing:
@@ -151,7 +182,19 @@ work_parents = """<entity-facade-xml type="install">
 <mantle.product.asset.AssetPool assetPoolId="PROOF_POOL" description="Test pool"/>
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
 </entity-facade-xml>"""
+owner_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_OTHER" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_EXTERNAL" partyTypeEnumId="PtyPerson"/>
+<mantle.party.PartyRole partyId="PROOF_ORG" roleTypeId="OrgInternal"/>
+<mantle.party.PartyRole partyId="PROOF_OTHER" roleTypeId="OrgInternal"/>
+<mantle.facility.Facility facilityId="PROOF_WH" ownerPartyId="PROOF_ORG"/>
+<mantle.party.time.TimePeriod timePeriodId="PROOF_FY" partyId="PROOF_ORG" timePeriodTypeId="FiscalYear" fromDate="2024-01-01" thruDate="2024-12-31"/>
+<mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
+<mantle.product.asset.Asset assetId="PROOF_ASSET" ownerPartyId="PROOF_ORG" facilityId="PROOF_WH"/>
+</entity-facade-xml>"""
 fixture, parent_xml = (
+    ("owners", owner_parents) if owners else
     ("store-policies", store_parents) if store else
     ("marketing", marketing_parents) if marketing else
     ("business-roles", business_parents) if business else
@@ -221,6 +264,9 @@ subprocess.run(
 src = tables if people or business or store else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 if marketing:
     src = [t if t != "contact_list_policy" else "contact_list_email" for t in tables]
+if owners:
+    src = tables + ["party_role", "facility", "time_period", "product_store", "work_effort_party",
+                    "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
 ], text=True)
@@ -252,6 +298,8 @@ def load(name):
         journal = work / (kind + ".db")
         args = ["import-snapshot", "--set", kind, "--source", config, "--snapshot", snapshot,
                 "--journal", journal, "--operator", "operator", "--page-size", "1"]
+        if owners:
+            args.extend(["--owner-as-of", "1706745600000"])  # 2024-02-01 UTC, milliseconds
         if name == "resumed":
             run(runtime, "interrupt-" + kind, *args, "--create", "--interrupt-after-page", "1",
                 expect="Requested interruption")
@@ -261,9 +309,26 @@ def load(name):
     if people:
         return check_people(runtime)
     values = execute(runtime, [
-        report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
+        report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if owners:
+        scoped = []
+        for table, records in zip(tables, values, strict=True):
+            pk = keys[table].split(",")[0]
+            rows = [r for r in records or [] if str(r[pk]).startswith("PROOF_")]
+            scoped.append(rows)
+            for row in rows:
+                shared = row.get("return_id") == "PROOF_SHARED"
+                private = row.get("request_id") == "PROOF_HR"
+                assert row["organization_party_id"] == (None if shared or private else "PROOF_ORG"), table
+                if table == "return_header":
+                    assert row["intercompany"] == ("Y" if shared else "N")
+                if table == "return_item":
+                    assert row["return_vendor_party_id"] == "PROOF_ORG"
+                    assert row["return_customer_party_id"] == ("PROOF_OTHER" if shared else None)
+        assert sum(map(len, scoped)) == 17
+        return scoped
     if store:
         settings, emails = [sorted(items, key=lambda r: r["from_date"]) for items in values]
         assert [row["setting_value"] for row in settings] == ["first", "second"]
@@ -331,7 +396,7 @@ def check_roles(rows):
 
 def check_people(runtime):
     values = execute(runtime, [
-        report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
+        report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
     for table, rows in zip(tables, values, strict=True):
@@ -373,6 +438,9 @@ try:
                 states = db.execute(
                     "SELECT target, state, count(*) FROM outcome WHERE mapping=? GROUP BY target, state", (table,)
                 ).fetchall()
+                if owners and not count:
+                    assert not states
+                    continue
                 assert len({target for target, _, _ in states}) == 2
                 assert sorted(n for _, state, n in states if state == "written") == [count, count]
                 assert [n for _, state, n in states if state == "excluded"] == (

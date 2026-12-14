@@ -17,6 +17,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -31,6 +32,23 @@ checks a return to a former case assignee and deal representative, simultaneous 
 tax registrations, ledger percentages and requirement roles. The [marketing fixture](marketing-v1.sql)
 checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
 and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
+
+### Transaction ownership
+
+Use `--set java-owners --owner-as-of UNIX_MILLIS` with the instant of the frozen source.
+The cutoff is part of the journal revision. Each restart rebuilds temporary indexes from
+that source. Active role evidence includes the start and excludes the end. Review
+`owner_unknown`, `owner_conflict` and `inventory_facility_conflict` before enabling any
+readers. Reconcile unresolved parents and their children together. Preserve personal
+tasks, events, unassigned intake and confidential cases without assigning a default
+organization. A return between two internal parties has two participants and no sole
+owner. Reconcile the dated assignment sets separately. Load referenced parties, external
+ids, periods, facilities, stores, assets and other keys before dependent documents.
+
+The [ownership rehearsal](owners-v1.sql) uses a bounded vendor assignment and a scheduled
+successor, two kinds of returns, a confidential request, a stock movement linked to a count
+line and a filing party different from its period owner. Empty mapping tables are checked
+for unexpected outcomes. Compare both sets of full rows and reconcile the source keys.
 
 ### Reconciling list templates
 

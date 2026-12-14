@@ -67,6 +67,10 @@ fn closed_registry_and_explicit_journal_creation() {
         invalid[1] = set.into();
         assert_eq!(parse(&invalid).unwrap().set, set);
     }
+    invalid[1] = "java-owners".into();
+    assert!(parse(&invalid).is_err());
+    invalid.extend(["--owner-as-of".into(), "1706745600000".into()]);
+    assert_eq!(parse(&invalid).unwrap().owner_as_of, Some(1_706_745_600_000_000));
     invalid[1] = "script".into();
     assert!(parse(&invalid).is_err());
 }
