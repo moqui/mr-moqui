@@ -469,6 +469,9 @@ mod party_points_tests;
 #[path = "overlap_tests.rs"]
 mod overlap_tests;
 
+#[path = "prices_tests.rs"]
+mod prices_tests;
+
 #[path = "periods_tests.rs"]
 mod periods_tests;
 

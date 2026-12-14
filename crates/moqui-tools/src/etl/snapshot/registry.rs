@@ -20,7 +20,7 @@ use std::path::Path;
 
 use super::{
     classifications, content, events, grants, invoices, marketing, notes, orders, owners, party_points, payments,
-    people, periods, proof, source::SnapshotSource, Mapper, Mapping, Set,
+    people, periods, prices, proof, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -146,7 +146,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 25] = [
+pub static SETS: [SetDef; 26] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -225,6 +225,12 @@ pub static SETS: [SetDef; 25] = [
         "java-store-policies-2",
         "store settings and email templates",
         |i| Ok(periods::store_policies(i.target).into()),
+    ),
+    set(
+        "java-prices",
+        "java-prices-1",
+        "product prices and the registered price rules",
+        |i| Ok(prices::prepare(i.target).into()),
     ),
     set(
         "java-work-links",

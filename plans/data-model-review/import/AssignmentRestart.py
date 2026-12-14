@@ -81,12 +81,15 @@ if payments or orders:
 content = sys.argv[2:] == ["--content"]
 if content:
     sets = {"java-content": ["record_content", "protected_content_use", "party_content"]}
+prices = sys.argv[2:] == ["--prices"]
+if prices:
+    sets = {"java-prices": ["product_price_modify", "product_price_modify_parameter", "product_price"]}
 notes = sys.argv[2:] == ["--notes"]
 if notes:
     sets = {"java-notes": ["communication_event", "communication_event_party", "request_comm_event",
                            "work_effort_comm_event", "order_communication_event", "communication_event_record",
                            "communication_event_purpose"]}
-assert notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+assert prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -122,6 +125,8 @@ def artifact(name):
     if notes:
         package = {"request_comm_event": "mantle.request", "order_communication_event": "mantle.order",
                    "work_effort_comm_event": "mantle.work.effort"}.get(name, "mantle.party.communication")
+    if prices:
+        package = "mantle.product"
     if content:
         package = {"record_content": "mantle.record", "protected_content_use": "moqui.resource",
                    "party_content": "mantle.party"}[name]
@@ -263,7 +268,16 @@ notes_parents = owner_parents.replace("</entity-facade-xml>", """
 <mantle.order.OrderHeader orderId="PROOF_EXTERNAL" currencyUomId="USD" statusId="OrderOpen"/>
 <mantle.marketing.campaign.MarketingCampaign marketingCampaignId="PROOF_CAMPAIGN" organizationPartyId="PROOF_ORG"/>
 </entity-facade-xml>""")
+price_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_ORG" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_SUPPLIER" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_CUSTOMER" partyTypeEnumId="PtyPerson"/>
+<mantle.product.Product productId="PROOF_PRODUCT" productName="Priced item"/>
+<mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
+<moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="ProductPriceModify"/>
+</entity-facade-xml>"""
 fixture, parent_xml = (
+    ("prices", price_parents) if prices else
     ("notes", notes_parents) if notes else
     ("content", content_parents) if content else
     ("orders", order_parents) if orders else
@@ -340,9 +354,11 @@ subprocess.run(
     [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
     input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
 )
-src = tables if people or business or store else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+src = tables if people or business or store or prices else ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
 if marketing:
     src = [t if t != "contact_list_policy" else "contact_list_email" for t in tables]
+if prices:
+    src = tables + ["party_role", "product_store", "agreement", "agreement_item", "enumeration", "uom", "tax_authority"]
 if owners:
     src = tables + ["party_role", "facility", "time_period", "product_store", "work_effort_party",
                     "request_party", "requirement_party", "asset", "order_header", "order_item", "order_part", "shipment_route_segment"]
@@ -518,6 +534,18 @@ def load(name):
                     assert row["return_customer_party_id"] == ("PROOF_OTHER" if shared else None)
         assert sum(map(len, scoped)) == 17
         return scoped
+    if prices:
+        # The target's seed has a rule too, with the stamp of its own load.
+        rules, parameters, rows = values = [
+            [r for r in rows if r[key].startswith("PROOF_")]
+            for key, rows in zip(["price_modify_id", "price_modify_id", "product_price_id"], values, strict=True)]
+        assert [r["service_register_id"] for r in rules] == ["PROOF_REGISTER"]
+        assert [r["parameter_value"] for r in parameters] == ["10"]
+        own = {r["product_price_id"]: r for r in rows}
+        assert {key: row["price"] for key, row in own.items()} == {
+            "PROOF_FIRST": 10.5, "PROOF_NEXT": 11, "PROOF_TIER": 9.25, "PROOF_OWN": 8, "PROOF_BOUGHT": 4}
+        assert own["PROOF_FIRST"]["thru_date"] == own["PROOF_NEXT"]["from_date"]
+        return values
     if store:
         settings, emails = [sorted(items, key=lambda r: r["from_date"]) for items in values]
         assert [row["setting_value"] for row in settings] == ["first", "second"]

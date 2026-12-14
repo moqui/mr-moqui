@@ -732,6 +732,7 @@ installed row, also one the operator may not view.
 | `java-store-links` | `product_store_party`, `product_store_facility`, `product_store_group_member`, `product_store_group_party`, `product_party`, `product_feature_appl`, `product_subscription_resource` | stores, store groups, products, parties | overlapping periods |
 | `java-merchandising` | `product_assoc`, `product_store_category`, `product_store_product` | stores, categories, products | overlapping periods |
 | `java-store-policies` | `product_store_setting`, `product_store_email` | stores, email templates | |
+| `java-prices` | `product_price`, `product_price_modify`, `product_price_modify_parameter` | products, stores, parties and roles, agreements, registered services | `review-public-price` and the other [prices the rules refuse](../../plans/data-model-review/import/README.md#prices), `overlapping-prices` |
 | `java-work-links` | `work_effort_assoc` (recurrence exceptions to `WorkEffortRecurrenceInstance`) | work efforts | conflicting dependencies |
 | `java-work-assignments` | `work_effort_party`, `work_effort_asset_assign`, `work_effort_contact_mech`, `work_effort_product` | work efforts, parties, assets | overlapping periods |
 | `java-asset-links` | `asset_party_assignment`, `asset_pool_party`, `asset_pool_store`, `asset_meter` | assets, parties | |

@@ -30,6 +30,7 @@ mod party_points;
 mod payments;
 mod people;
 mod periods;
+mod prices;
 mod proof;
 mod registry;
 mod shared;

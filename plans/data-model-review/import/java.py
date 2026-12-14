@@ -253,6 +253,7 @@ elif sys.argv[1] == "inventory":
         "java-owners": ["request", "requirement", "work_effort", "return_header", "return_item", "return_item_billing", "return_contact_mech", "return_system_message", "budget", "budget_item", "budget_item_detail", "budget_party", "budget_review", "budget_revision", "budget_revision_impact", "budget_scenario_application", "tax_statement", "physical_inventory", "physical_inventory_count", "asset_issuance", "asset_receipt", "asset_detail", "subscription", "product_review"],
         "java-invoices": ["invoice", "invoice_item", "invoice_party"],
         "java-payments": ["payment", "payment_application", "payment_method_trans", "acctg_trans", "acctg_trans_entry"],
+        "java-prices": ["product_price", "product_price_modify", "product_price_modify_parameter"],
         "java-content": ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content", "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"],
         "java-notes": ["party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note"],
     }

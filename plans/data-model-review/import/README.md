@@ -17,6 +17,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --marketing
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --store-policies
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --prices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
@@ -46,6 +47,30 @@ ids the set makes are left out, so a resume passes over its own rows. Grants and
 row that is exactly the source's as the same one, and so do the party contacts: Java and MR both install the payroll
 tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
+
+### Prices
+
+Run `--set java-prices` after the parties and their roles, products, stores, agreements and the registered services, and
+before the orders, whose lines name prices. A price keeps its ID. The [fixture](prices-v1.sql) has a price that follows
+another, a quantity tier, one customer's price in a store and a supplier's price.
+
+The price rules (`PricePolicy.js`) run in the importer against the frozen source, since the writer runs without them. A
+price they refuse is reported and never changed, so each stays for a person to decide:
+
+- `review-public-price`: no vendor and no customer. Java took such a price for every seller. MR's rules want the
+  organization that sells at it. Correct the source copy: set the vendor where one organization sells the product, or
+  make a price for each that does, freeze it again and import with a new journal. Or leave it out, and enter the
+  price in the Catalog for the organization that needs it. An order line that names the price is held until then.
+- `review-price-parties`: a vendor that is not an internal organization with no internal customer, or a customer with no
+  vendor. `review-price-supplier`: the vendor of a purchase price has no Supplier role.
+- `review-price-organization`: the store, the agreement or its item is another organization's, or is missing.
+- `invalid-price-dates`: no start, or an end that is not after it, as a price ended when it began.
+- `invalid-price-terms`: a type, purpose, currency, unit, amount or tax that the rules refuse.
+- `overlapping-prices` and `overlaps-installed-period`: two prices of one product, type, currency and tier could hold at
+  once at the same precedence. Precedence is how many of store, vendor, customer, purpose, quantity unit, term unit,
+  agreement and agreement item a price names. One that a price leaves empty matches any.
+
+A rule or price the target installed is taken as the same one when every field is, else it is `installed-row-differs`.
 
 ### Transaction ownership
 

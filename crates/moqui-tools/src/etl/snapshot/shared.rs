@@ -21,6 +21,7 @@ use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
 };
+use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 
 use super::{source::SnapshotSource, Mapping, Outcome, Table};
@@ -127,6 +128,20 @@ pub(super) fn text<'a>(row: &'a ValueMap, name: &str) -> &'a str {
 /// Whether a key part names something: text that is not blank.
 pub(super) fn is_id(value: &Value) -> bool {
     value.as_str().is_some_and(|id| !id.trim().is_empty())
+}
+
+/// Whether two values say the same, a number by value whatever its type and scale.
+pub(super) fn same_value(a: &Value, b: &Value) -> bool {
+    a == b || number(a).zip(number(b)).is_some_and(|(a, b)| a == b)
+}
+
+/// A number as a decimal: Java's integers are `numeric` columns, which read as decimals, and the target's are integers.
+pub(super) fn number(value: &Value) -> Option<Decimal> {
+    match value {
+        Value::I32(n) => Some((*n).into()),
+        Value::I64(n) => Some((*n).into()),
+        value => value.as_decimal(),
+    }
 }
 
 pub(super) fn stamp(value: &Value) -> Option<Timestamp> {
