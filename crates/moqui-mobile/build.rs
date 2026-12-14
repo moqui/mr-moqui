@@ -108,6 +108,7 @@ const COMMANDS: &[&str] = &[
     "location_share_stop",
     "location_share_status",
     "web_request",
+    "overture_read",
     "media_session",
     "fullscreen_orientation",
     "call_status",

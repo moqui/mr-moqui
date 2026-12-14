@@ -489,6 +489,7 @@
         // download (WorkManager; wifiOnly waits for Wi-Fi), its cancel, a delete and the states; never a path. A
         // package's files are read at /__moqui-app/maps/<packageId>/<path> on this origin.
         packages: Object.freeze({
+            overture: (url, start, end) => shellAsk("overture_read", { url, start: start ?? null, end: end ?? null }),
             list: () => shellAsk("packages_list"),
             download: (packageId, revision, wifiOnly) => shellAsk("packages_download", { packageId: String(packageId || ""),
                 revision: Number(revision), wifiOnly: wifiOnly === true }),
