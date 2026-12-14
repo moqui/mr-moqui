@@ -327,7 +327,7 @@ fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
 }
 
 #[test]
-fn deferred_snapshot_links_keep_historical_stamps_until_a_normal_update() {
+fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
     const STATUS: &str = "moqui.resource.GitCommitStatus";
     let facade = crate::testing::open();
     let read = |id: &str| {
@@ -352,8 +352,27 @@ fn deferred_snapshot_links_keep_historical_stamps_until_a_normal_update() {
         facade.create_values(STATUS, [record]).unwrap();
         let mut loaded = read(id);
         let before = loaded.get("lastUpdatedStamp").cloned();
+        // an ordinary update in the import's scope advances the stamp; only the link's own update keeps it
+        let mut other = facade.make_value(STATUS).unwrap();
+        other.set("commitStatusId", Value::string(format!("{id}-other")));
+        other.set("state", Value::string("original"));
+        other.set("lastUpdatedStamp", Value::I64(123_000));
+        facade.create_values(STATUS, [other]).unwrap();
+        let mut repaired = read(&format!("{id}-other"));
+        repaired.set("state", Value::string("repaired"));
+        repaired.update(&facade).unwrap();
+        assert_ne!(
+            read(&format!("{id}-other")).get("lastUpdatedStamp"),
+            Some(&Value::I64(123_000))
+        );
+        let link = crate::entity::WriteSwitches {
+            keep_update_stamps: true,
+            ..Default::default()
+        }
+        .enter();
         loaded.set("state", Value::string("linked"));
         loaded.update(&facade).unwrap();
+        drop(link);
         drop(guard);
         let mut linked = read(id);
         assert_eq!(linked.get("state"), Some(&Value::string("linked")));

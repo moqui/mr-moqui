@@ -1443,7 +1443,7 @@ impl EntityFacade {
         }
         // A trusted snapshot resolves cyclic references after both rows exist. This
         // completes the original insert. Never suppress an optimistic version advance.
-        let historical = lock_digits.is_none() && crate::entity::WriteSwitches::current().preserve_source_stamps;
+        let historical = lock_digits.is_none() && crate::entity::WriteSwitches::current().keep_update_stamps;
         if has_stamp && !kept_stamp && !historical {
             let mut stamp = self.write_stamp(entity_name);
             if let (Some(digits), Some(Value::Timestamp(previous)), Value::Timestamp(now)) =

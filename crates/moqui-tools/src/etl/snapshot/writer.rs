@@ -189,6 +189,12 @@ impl Target for EntityTarget<'_> {
                             }
                         }
                         if changed {
+                            // the link completes the original insert, so the row keeps its source stamp
+                            let _link = WriteSwitches {
+                                keep_update_stamps: true,
+                                ..Default::default()
+                            }
+                            .enter();
                             existing.update(facade)?;
                         }
                         continue;
