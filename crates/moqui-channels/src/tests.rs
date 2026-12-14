@@ -1462,14 +1462,14 @@ fn the_pair_room_keeps_only_the_users_the_number_reaches() {
         0,
         "a text does not bring back a user the number no longer reaches"
     );
-    // granted again, he is back at the pair's next text
+    // granted again from now, a period of its own after the revoked one, he is back at the pair's next text
     row(
         &bed.facade,
         "moqui.call.PhoneNumberUser",
         &[
             ("phoneNumber", text(OURS)),
             ("userId", text("bob")),
-            ("fromDate", Value::I64(now() - 1_000)),
+            ("fromDate", Value::I64(now())),
         ],
     );
     bed.text_in(THEIRS, "Hello again", json!([]));

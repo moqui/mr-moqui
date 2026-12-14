@@ -838,7 +838,8 @@ fn the_account_kind_changes_between_personal_and_shared() {
         &[
             ("emailAccountId", text(&account)),
             ("userId", text("bob")),
-            ("fromDate", stamp(now() - 1000)),
+            // granted again after the removal above, from now: a period of its own
+            ("fromDate", stamp(now())),
             ("permissionEnumId", text("EapManage")),
         ],
     );
