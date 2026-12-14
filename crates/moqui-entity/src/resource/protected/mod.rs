@@ -192,6 +192,25 @@ pub fn read_verified(
     Ok(bytes)
 }
 
+/// The bytes observed for an imported use, verified or not: for showing an imported file with its evidence status,
+/// never for reusing it (a decision, copy or send reads [`read_verified`]). A use with no bytes (an absent original)
+/// fails, as do bytes that no longer match the observed digest.
+pub fn read_observed(
+    facade: &EntityFacade,
+    use_id: &str,
+    allowed: impl FnOnce(Operation, &Reliance) -> Result<bool, Error>,
+) -> Result<Vec<u8>, Error> {
+    let row = resolve(facade, use_id, Operation::Read, allowed)?;
+    let id = required(&row, "blobId")?;
+    let bytes = BlobStore::new(facade.clone())
+        .read(&id)?
+        .ok_or_else(|| Error::new("Missing protected content"))?;
+    if blob_id(&bytes) != id {
+        return Err(Error::new("Protected content failed SHA-256 verification"));
+    }
+    Ok(bytes)
+}
+
 /// End only this use. Blob collection considers every remaining relationship before deleting any bytes.
 pub fn release(
     facade: &EntityFacade,

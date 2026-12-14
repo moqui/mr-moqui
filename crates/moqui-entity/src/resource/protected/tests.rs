@@ -100,6 +100,7 @@ fn import_distinguishes_missing_unverified_mismatched_and_verified_bytes() {
         assert_eq!(version.sha256, raw.map(blob_id));
         assert_eq!(version.verified, verified);
         assert_eq!(read_verified(&facade, &version.use_id, allowed).is_ok(), verified);
+        assert_eq!(read_observed(&facade, &version.use_id, allowed).ok().as_deref(), raw);
         let row = resolve(&facade, &version.use_id, Operation::Read, allowed).unwrap();
         assert_eq!(row.get("observedDate"), Some(&Value::Timestamp(Timestamp::UNIX_EPOCH)));
         assert_eq!(required(&row, "originalHash").ok().as_deref(), prior);

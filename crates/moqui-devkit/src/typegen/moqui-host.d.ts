@@ -815,11 +815,17 @@ interface MoquiResourceFacade {
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
-    /** The digest of text's UTF-8 bytes, lower-case hex (sha256 by default). */
+    /** The SHA-256 of the bytes, lower-case hex. */
     digestBytes(bytes: Uint8Array): string;
+    /** Keep the exact bytes a business action relies on, as a use of that action; its id and SHA-256. */
     protectContent(bytes: Uint8Array, use: MoquiProtectedUse): { contentUseId: string; contentHash: string };
+    /** The verified original bytes of this use; a missing, mismatched or unverified version throws. */
     readProtectedContent(contentUseId: string, use: MoquiProtectedUse): Uint8Array;
+    /** The bytes observed for an imported use, verified or not, to show with its status; never for reuse. */
+    readObservedContent(contentUseId: string, use: MoquiProtectedUse): Uint8Array;
+    /** Release only this use after its retention date; shared bytes stay while another use holds them. */
     releaseProtectedContent(contentUseId: string, use: MoquiProtectedUse): void;
+    /** The digest of text's UTF-8 bytes, lower-case hex (sha256 by default). */
     digestText(text: string | null, algorithm?: "sha256" | "sha1" | null): string;
     /** HMAC-SHA256 of message with key (both UTF-8), lower-case hex or unpadded base64url; throws without a key. */
     hmac(key: string, message: string | null, encoding?: "hex" | "base64url" | null): string;

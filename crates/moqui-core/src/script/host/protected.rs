@@ -22,6 +22,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "digestBytes", [Value], None, leaf, digest_bytes),
     method!("tools", "protectContent", [Value, Value], protect),
     method!("tools", "readProtectedContent", [Text, Value], read),
+    method!("tools", "readObservedContent", [Text, Value], read_observed),
     method!("tools", "releaseProtectedContent", [Text, Value], release),
 ];
 
@@ -93,6 +94,15 @@ fn protect(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn read(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let reliance = relying(call)?;
     let data = protected::read_verified(&entity_facade()?, &call.text_or_empty(0), |_, r| {
+        Ok(matches_use(&reliance, r))
+    })
+    .map_err(HostError::Lib)?;
+    Ok(Value::Bytes(data).into())
+}
+
+fn read_observed(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let reliance = relying(call)?;
+    let data = protected::read_observed(&entity_facade()?, &call.text_or_empty(0), |_, r| {
         Ok(matches_use(&reliance, r))
     })
     .map_err(HostError::Lib)?;
