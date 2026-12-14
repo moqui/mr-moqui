@@ -8,10 +8,11 @@ participates in the import. Do not point this rehearsal at a live database.
 
 ## Assignment restart test
 
-After freezing the Java schema, run the following command from the framework root with the local
-PostgreSQL tools installed and the current Mantle checkout present.
+Run these from the framework root with the local PostgreSQL tools installed and the current Mantle checkout
+present. `JavaSchema.py` makes the empty Java schema from the entity definitions of a Java checkout.
 
 ```sh
+python3 plans/data-model-review/import/JavaSchema.py ../moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --people
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --business-roles
@@ -38,6 +39,19 @@ checks a return to a former case assignee and deal representative, simultaneous 
 tax registrations, ledger percentages and requirement roles. The [marketing fixture](marketing-v1.sql)
 checks reentry, two visits in one millisecond, an undated segment member, campaign ownership
 and unsubscribe verification even without a template. A failed or blocked row fails the test. Keep the temporary directories private.
+
+### The source's time zone
+
+Java's date and time columns keep no zone. Java writes them in its `database-time-zone`, and its server prints part of
+the audit log's keys in its own default zone. The import reads both as UTC, so the source settings must name both
+(`time_zone`, `server_time_zone`) and only UTC is taken. Java logs them at its start, as `Database time zone is ...` and
+`Default locale ..., time zone ...`. A zone Java does not know becomes GMT there, which is UTC here. Each set first
+compares audited dates of keys with their columns, and stops before it writes when they differ as a zone would make
+them. It prints how many it compared; with none, the settings are all there is to go by.
+
+A source in another zone waits for the cutover step. It takes a reader that converts the columns without a zone
+alone, the reverse conversion of the page and lookup keys, `printed()` in audit.rs in the server's zone, and a rule for
+the hour that repeats in autumn, where one column value is two instants.
 
 ### Rows already in the target
 
@@ -67,6 +81,7 @@ price they refuse is reported and never changed, so each stays for a person to d
 - `review-price-organization`: the store, the agreement or its item is another organization's, or is missing.
 - `invalid-price-dates`: no start, or an end that is not after it, as a price ended when it began.
 - `invalid-price-terms`: a type, purpose, currency, unit, amount or tax that the rules refuse.
+- An organization's `allowedPurposeIds` policy is not checked, since Java has none. Review such prices after the import.
 - `overlapping-prices` and `overlaps-installed-period`: two prices of one product, type, currency and tier could hold at
   once at the same precedence. Precedence is how many of store, vendor, customer, purpose, quantity unit, term unit,
   agreement and agreement item a price names. One that a price leaves empty matches any.
@@ -102,7 +117,8 @@ projections separately. Never sum amounts over a join to both sides. Only count
 Review unresolved directions, ledger conflicts, overrides and ambiguous status
 history. A credit needs posting evidence of its direction. A private state with
 no shared issue history falls back to finalized. Neither a missing approver nor
-a missing decision time is supplied. Retain the source ledger for the separate
+a missing decision time is supplied. The one status history Java kept, approvals and payments too, stays on the shared
+invoice (`entity_audit_log` of `Invoice.statusId` by the invoice's ID) and not on either book. Retain the source ledger for the separate
 transaction import. The invoice mapper never posts, creates an application or
 delivers a document. The [invoice fixture](invoices-v1.sql) checks a sent invoice
 with buyer approval, a separate supplier bill and a preserved open balance.
@@ -209,8 +225,8 @@ A new observation alone stays unverified. Reconcile every status before enabling
 Keep the original files and journal when resolving unverifiable records.
 
 A typed party slot (a logo, a photo, an identity document) is read by its location and has no evidence status. A
-supplied file is put at the slot's `dbresource://` location, or at the one the application would give a new
-upload when the old location was elsewhere. Bytes that do not match the original's digest are not put there
+supplied file is put where the application keeps one, under the party and the slot, and the slot points there
+(`slot_key_invalid` when their IDs cannot be a path). Bytes that do not match the original's digest are not put there
 (`slot_file_mismatch`), and a different file at that path is not replaced (`slot_file_differs`). A slot with no
 supplied file keeps its old location.
 
@@ -224,11 +240,13 @@ Do not infer historical approval from a file observed only at migration time.
 Run `--set java-audit` after every other set is whole in the target, with `--key-maps` naming the directory that
 holds their journals; its own can be there too. A row whose record's set has no journal there, or is not whole in this
 target, is blocked and names the set. Run that set, then this one again without `--create`. A row of a record that
-another set holds for review waits for it the same way. [Database tools](../../../docs/tools/Database.md) says how each
+another set holds for review waits for it the same way, and so does one whose record is in the source and not yet in the
+target. Run `java-sequences` before anything else writes in the target: both systems number from 100000, so a new
+record could get the ID of one Java deleted. `java-audit` refuses a target whose sequences are behind. [Database tools](../../../docs/tools/Database.md) says how each
 row is translated and how to find the history that no imported record matches.
 
 The [fixture](audit-v1.sql) runs over the order fixture: a contact's and a meter's history under their new
-keys, a deleted contact's, a part that went to the other seller, a charge both sellers have, a verification code, and
+keys, a deleted contact's and product's, a part that went to the other seller, a charge both sellers have, a verification code, and
 a product whose key did not change.
 
 ### Reconciling list templates

@@ -16,6 +16,7 @@ use super::*;
 use moqui_core::entity::{
     crypto::{encrypt, CryptConfig},
     field_rw::{open_audit_copy, AuditSide, AUDIT_TOO_LONG},
+    EntityFacade,
 };
 
 const MILLIS: i64 = 1_704_164_645_600;
@@ -75,6 +76,9 @@ fn others() -> [(Set, Tables); 3] {
         format!("party_id={party} contact_mech_id=C contact_mech_purpose_id=Email from_date={micros}")
     };
     let meters = shared::table("asset_meter", "asset_id reading_date", "");
+    let leaves = shared::table("employment_leave", "party_relationship_id from_date", "");
+    let mut leave = named(&leaves, "party_relationship_id=JOB");
+    leave.insert("from_date".into(), Value::Date("2024-01-02".parse().unwrap()));
     let header = shared::table("order_header", "order_id", "");
     let item = shared::table("order_item", "order_id order_item_seq_id", "");
     let at = MILLIS * 1000;
@@ -96,14 +100,23 @@ fn others() -> [(Set, Tables); 3] {
             )],
         ),
         (
-            set("assets", vec![mapping("asset_meter", "x.AssetMeter", &meters)]),
-            vec![fill(
-                meters,
-                &[
-                    format!("asset_id=A reading_date={at}"),
-                    "asset_id=A reading_date=1704164646000000".into(),
+            set(
+                "assets",
+                vec![
+                    mapping("asset_meter", "x.AssetMeter", &meters),
+                    mapping("employment_leave", "x.EmploymentLeave", &leaves),
                 ],
-            )],
+            ),
+            vec![
+                fill(
+                    meters,
+                    &[
+                        format!("asset_id=A reading_date={at}"),
+                        "asset_id=A reading_date=1704164646000000".into(),
+                    ],
+                ),
+                (leaves, vec![leave]),
+            ],
         ),
         (
             set(
@@ -140,6 +153,7 @@ fn went() -> Went {
         ("party_contact_mech", "TWICE", Ok(vec!["TWO"])),
         ("asset_meter", "A 1704164645600", Ok(vec!["METER"])),
         ("asset_meter", "A", Ok(vec!["LATER"])),
+        ("employment_leave", "JOB", Ok(vec!["LEAVE"])),
         ("order_header", "SPLIT", Ok(vec!["SPLIT"])),
         ("order_header", "WHOLE", Ok(vec!["WHOLE"])),
         ("order_header_seller_2", "SPLIT", Ok(vec!["SECOND"])),
@@ -203,21 +217,54 @@ fn source(set: &Set, changes: &[Change<'_>]) -> MemorySource {
         .collect();
     let mut tables: Vec<_> = others().into_iter().flat_map(|(_, tables)| tables).collect();
     tables.push((table, rows));
+    let sequences = shared::table("sequence_value_item", "seq_name", "seq_num last_updated_stamp");
+    tables.push((sequences, vec![]));
+    // the source still has a server that the target does not
+    let servers = shared::table("email_server", "email_server_id", "");
+    let late = named(&servers, "email_server_id=LATE");
+    tables.push((servers, vec![late]));
     MemorySource::new(tables)
 }
 
+const SERVER: &str = "moqui.basic.email.EmailServer";
+/// A key value with quotes, which Java's log does not escape.
+const QUOTED: &str = "it's, locale:'x'";
+
+/// A target with one mail server and one translated field.
+fn target() -> EntityFacade {
+    let facade = moqui_core::testing::open();
+    let create = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    create(SERVER, &[("emailServerId", "KEPT")]);
+    let translated = [
+        ("entityName", "E"),
+        ("fieldName", "f"),
+        ("pkValue", QUOTED),
+        ("locale", "de"),
+    ];
+    create("moqui.basic.LocalizedEntityField", &translated);
+    facade
+}
+
 const CONTACT: &str = "mantle.party.contact.PartyContactMech";
+const LEAVE: &str = "mantle.humanres.employment.EmploymentLeave";
 const ITEM: &str = "mantle.order.OrderItem";
 
 #[test]
 fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_marked() {
-    let facade = moqui_core::testing::open();
+    let facade = target();
     let folder = Folder::new();
     record(&folder, "", "resumed");
     record(&folder, "", "clean");
     std::fs::write(folder.0.join("files.json"), "not a journal").unwrap();
     let meter = "mantle.product.maintenance.AssetMeter";
     let rest = "contactMechPurposeId:'Email',fromDate:'1704164645600'";
+    let quoted = format!("pkValue:'{QUOTED}',locale:'de'");
     let changes: Vec<Change<'_>> = vec![
         ("01", CONTACT, "verifyCode", ["P", "C", rest], ["", "123456"]),
         ("02", CONTACT, "verifyCode", ["GONE", "C", rest], ["1", "2"]),
@@ -249,13 +296,7 @@ fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_mark
         ("10", ITEM, "quantity", ["SPLIT", "03", ""], ["1", "2"]),
         ("11", ITEM, "quantity", ["SPLIT", "99", ""], ["1", "2"]),
         ("12", ITEM, "quantity", ["WHOLE", "99", ""], ["1", "2"]),
-        (
-            "13",
-            "mantle.product.Product",
-            "productName",
-            ["100", "", ""],
-            ["a", "b"],
-        ),
+        ("13", SERVER, "smtpHost", ["KEPT", "", ""], ["a", "b"]),
         (
             "14",
             "moqui.security.UserGroupMember",
@@ -269,6 +310,25 @@ fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_mark
             "thruDate",
             ["G", "U", "fromDate:'1'"],
             ["", "2"],
+        ),
+        // Java prints a date as a date
+        ("16", LEAVE, "leaveApproved", ["JOB", "2024-01-02", ""], ["N", "Y"]),
+        // a deleted record of a table that kept its keys, one no set has brought yet, and an entity the target lacks
+        ("17", SERVER, "smtpHost", ["100000", "", ""], ["a", "b"]),
+        ("18", SERVER, "smtpHost", ["LATE", "", ""], ["a", "b"]),
+        (
+            "19",
+            "moqui.example.Example",
+            "statusId",
+            ["100000", "", ""],
+            ["a", "b"],
+        ),
+        (
+            "20",
+            "moqui.basic.LocalizedEntityField",
+            "localized",
+            ["E", "f", &quoted],
+            ["a", "b"],
         ),
     ];
     let prepare = || audit::prepare(&facade, None, &folder.0).unwrap();
@@ -312,7 +372,16 @@ fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_mark
     for (id, side) in [("01", "newValueText"), ("02", "oldValueText"), ("02", "newValueText")] {
         assert_eq!(saved(id)[side], Value::string("_VALUE_NOT_IMPORTED_"));
     }
-    for (id, mark) in [("02", "JH"), ("03", "JM"), ("10", "JM"), ("11", "JH")] {
+    for (id, mark) in [
+        ("02", "JH"),
+        ("03", "JM"),
+        ("10", "JM"),
+        ("11", "JH"),
+        // also a line deleted from an order that was not divided: its next line can get that number
+        ("12", "JH"),
+        ("17", "JH"),
+        ("19", "JH"),
+    ] {
         let [first, second, rest] = key(id);
         assert!(first.starts_with(mark) && first.len() == 38, "{id} {first}");
         assert!(second.is_empty() && rest.is_empty());
@@ -330,12 +399,12 @@ fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_mark
         ("07", ["SPLIT", "", ""]),
         ("08", ["SPLIT", "01", ""]),
         ("09", ["SECOND", "02", ""]),
-        // a line deleted from an order that was not divided
-        ("12", ["WHOLE", "99", ""]),
-        ("13", ["100", "", ""]),
+        ("13", ["KEPT", "", ""]),
+        ("16", ["LEAVE", "", ""]),
+        ("20", ["E", "f", &quoted]),
     ] {
         assert_eq!(key(id), expected, "{id}");
-        let moved = matches!(id, "05" | "06" | "09");
+        let moved = matches!(id, "05" | "06" | "09" | "16");
         assert_eq!(saved(id).contains_key("originalKeyJson"), moved, "{id}");
         assert_eq!(
             saved(id)["changedDate"],
@@ -343,6 +412,7 @@ fn history_follows_its_record_to_the_new_key_and_an_old_key_of_no_record_is_mark
         );
     }
     assert!(reason(&j, "entity_audit_log", &["04"]).starts_with("[\"party_contact_mech\""));
+    assert!(reason(&j, "entity_audit_log", &["18"]).starts_with("[\"email_server\""));
     assert_eq!(reason(&j, "entity_audit_log", &["14"]), "in-java-grants");
     assert_eq!(reason(&j, "entity_audit_log", &["15"]), "review-grant-entity-name");
     drop(j);
@@ -403,8 +473,7 @@ fn history_waits_for_the_set_that_moved_its_record() {
 
 #[test]
 fn a_secrets_history_is_sealed_for_its_new_row_and_one_that_does_not_open_fails_alone() {
-    const SERVER: &str = "moqui.basic.email.EmailServer";
-    let facade = moqui_core::testing::open();
+    let facade = target();
     let config = || CryptConfig {
         pass: "isolated-snapshot-test".into(),
         salt: "20201202".into(),
@@ -416,9 +485,9 @@ fn a_secrets_history_is_sealed_for_its_new_row_and_one_that_does_not_open_fails_
     let old = encrypt("private", &config()).unwrap();
     let cut = "A".repeat(4000);
     let changes: [Change<'_>; 3] = [
-        ("1", SERVER, "mailPassword", ["S", "", ""], [&old, &cut]),
-        ("2", SERVER, "mailPassword", ["S", "", ""], ["", "broken"]),
-        ("3", SERVER, "smtpHost", ["S", "", ""], ["", "host"]),
+        ("1", SERVER, "mailPassword", ["KEPT", "", ""], [&old, &cut]),
+        ("2", SERVER, "mailPassword", ["KEPT", "", ""], ["", "broken"]),
+        ("3", SERVER, "smtpHost", ["KEPT", "", ""], ["", "host"]),
     ];
     let attempt = |crypt: Option<CryptConfig>| {
         let (set, mut mapper) = frozen(
@@ -460,7 +529,7 @@ fn a_secrets_history_is_sealed_for_its_new_row_and_one_that_does_not_open_fails_
 /// A new set says whether its rows keep their keys, or history would stay with a key nothing has.
 #[test]
 fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
-    const KEPT: &str = "entity_audit_log user_group_member user_group_permission
+    const KEPT: &str = "sequence_value_item entity_audit_log user_group_member user_group_permission
         product_price_modify product_price_modify_parameter product_price employment_pay_detail
         invoice invoice_item invoice_party order_item_billing shipment_item_source order_content
         work_effort budget budget_item budget_item_detail budget_party budget_review budget_revision

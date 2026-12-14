@@ -20,7 +20,7 @@ use std::path::Path;
 
 use super::{
     audit, classifications, content, events, files, grants, invoices, marketing, notes, orders, owners, party_points,
-    payments, people, periods, prices, proof, source::SnapshotSource, Mapper, Mapping, Set,
+    payments, people, periods, prices, proof, sequences, source::SnapshotSource, Mapper, Mapping, Set,
 };
 
 /// An option of the command that only some sets take.
@@ -152,7 +152,7 @@ const fn set(name: &'static str, revision: &'static str, covers: &'static str, p
 }
 
 /// In the order to run them: each refers to what the target or a set above it holds.
-pub static SETS: [SetDef; 28] = [
+pub static SETS: [SetDef; 29] = [
     SetDef {
         verify: Some(proof::verify),
         ..set(
@@ -166,6 +166,12 @@ pub static SETS: [SetDef; 28] = [
             },
         )
     },
+    set(
+        "java-sequences",
+        "java-sequences-1",
+        "the last id of each sequence, before anything else writes",
+        |i| Ok(sequences::prepare(i.target).into()),
+    ),
     set(
         "java-grants",
         "java-grants-1",
@@ -310,7 +316,7 @@ pub static SETS: [SetDef; 28] = [
     ),
     set(
         "java-files",
-        "java-files-1",
+        "java-files-2",
         "the files kept in the database (dbresource), with their versions",
         |i| Ok(files::prepare(i.target).into()),
     ),
@@ -318,7 +324,7 @@ pub static SETS: [SetDef; 28] = [
         options: &[SetOption::OwnerAsOf, SetOption::ContentIndex],
         ..set(
             "java-content",
-            "java-content-2",
+            "java-content-3",
             "the files attached to records, and their evidence",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -342,7 +348,7 @@ pub static SETS: [SetDef; 28] = [
         options: &[SetOption::KeyMaps],
         ..set(
             "java-audit",
-            "java-audit-1",
+            "java-audit-2",
             "the audit log of every other record, after all the sets above",
             |i| {
                 let key_maps = i

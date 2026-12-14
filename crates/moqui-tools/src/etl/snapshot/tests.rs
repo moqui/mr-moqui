@@ -96,7 +96,7 @@ fn named(table: &Table, text: &str) -> ValueMap {
     let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
     for (name, text) in text.split_whitespace().map(|part| part.split_once('=').unwrap()) {
         let value = match name {
-            "price" | "min_quantity" | "tax_percentage" | "sequence_num" => Value::Decimal(text.parse().unwrap()),
+            "price" | "min_quantity" | "tax_percentage" | "sequence_num" | "seq_num" => Value::Decimal(text.parse().unwrap()),
             "file_data" => Value::Bytes(text.into()),
             _ if name.ends_with("_date") || name.ends_with("_stamp") => {
                 Value::Timestamp(jiff::Timestamp::from_microsecond(text.parse().unwrap()).unwrap())
@@ -522,6 +522,12 @@ mod content_tests;
 
 #[path = "files_tests.rs"]
 mod files_tests;
+
+#[path = "sequences_tests.rs"]
+mod sequences_tests;
+
+#[path = "zone_tests.rs"]
+mod zone_tests;
 
 #[path = "prices_tests.rs"]
 mod prices_tests;

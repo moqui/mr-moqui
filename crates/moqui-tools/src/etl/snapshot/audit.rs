@@ -13,9 +13,9 @@
  */
 
 //! Java's audit log, run last: each row with the new identity of the record it is of, from the key maps the other sets
-//! recorded (F6). A record that kept its key keeps its rows as they are. An old key that names no imported row, or more
-//! than one, stays in `originalKeyJson` under an id no record has, so its history is never shown as another record's
-//! (K1). The change's time, its user and its values are the source's.
+//! recorded (F6). A record that kept its key and is in the target keeps its rows as they are. An old key that names no
+//! record of the target, or more than one, stays in `originalKeyJson` under an id no record has, so its history is never
+//! shown as another record's (K1): a new record can get the id of a deleted one. The change's time, its user and its values are the source's.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,8 +24,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use jiff::tz::TimeZone;
-use moqui_core::entity::{audit_identity, crypto::CryptConfig, field_rw, EntityFacade};
+use jiff::{civil::DateTime, tz::TimeZone, Timestamp};
+use moqui_core::{
+    context::ExecutionContext,
+    entity::{audit_identity, crypto::CryptConfig, field_rw, EntityFacade},
+};
 use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
@@ -35,8 +38,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use super::{
     audit_secret, db, decode, encode,
     grants::{self, identity, AUDIT, MEMBER, PERMISSION},
-    java_secret,
-    shared::{camel, field, plain, primary, project_columns, text},
+    java_secret, sequences,
+    shared::{camel, field, number, plain, primary, project_columns, table, text, Pages},
     Journal, Mapper, Mapping, Outcome, SnapshotSource,
 };
 
@@ -199,8 +202,6 @@ struct Audit<'a> {
     journals: Vec<PathBuf>,
     /// By table, of the sets this target has whole.
     routes: BTreeMap<String, Vec<Route>>,
-    /// The orders of more than one seller, whose lines went to several orders.
-    split: BTreeSet<String>,
 }
 
 pub(super) fn prepare<'a>(
@@ -215,7 +216,6 @@ pub(super) fn prepare<'a>(
             crypt,
             journals: journals(key_maps)?,
             routes: BTreeMap::new(),
-            split: BTreeSet::new(),
         },
     ))
 }
@@ -241,16 +241,21 @@ fn journals(directory: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(found)
 }
 
-/// `PartyContactMech` as `party_contact_mech`.
-fn table_of(entity: &str) -> String {
-    let mut table = String::new();
-    for c in entity.rsplit('.').next().unwrap_or_default().chars() {
-        if c.is_ascii_uppercase() && !table.is_empty() {
-            table.push('_');
+/// The table of an entity, `party_contact_mech` of `mantle.party.contact.PartyContactMech`.
+pub(super) fn table_of(entity: &str) -> String {
+    snake(entity.rsplit('.').next().unwrap_or_default())
+}
+
+/// `partyId` as `party_id`.
+fn snake(name: &str) -> String {
+    let mut column = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !column.is_empty() {
+            column.push('_');
         }
-        table.push(c.to_ascii_lowercase());
+        column.push(c.to_ascii_lowercase());
     }
-    table
+    column
 }
 
 /// Whether a mapping of `table` says where its rows went: not one for a link, an evidence row or a later pass.
@@ -262,17 +267,29 @@ fn is_route(table: &str, mapping: &str) -> bool {
         || (table != "order_header" && mapping.strip_prefix(table).is_some_and(|rest| rest.starts_with("_seller_")))
 }
 
-/// The first two parts of a key were written as Java prints the value: an instant as `2024-01-02 03:04:05.6`.
+/// The first two parts of a key were written as Java prints the value (`toString`): an instant as
+/// `2024-01-02 03:04:05.6`.
 fn printed(value: &Value) -> String {
     let Value::Timestamp(at) = value else {
-        return plain(value);
+        return rested(value);
     };
-    // the reader takes the source's times as UTC, so this is the text of the column in any zone
+    // the import takes only a source whose server ran in UTC
     let at = TimeZone::UTC.to_datetime(*at);
     let fraction = format!("{:09}", at.subsec_nanosecond());
     let fraction = fraction.trim_end_matches('0');
     let fraction = if fraction.is_empty() { "0" } else { fraction };
     format!("{}.{fraction}", at.strftime("%Y-%m-%d %H:%M:%S"))
+}
+
+/// A further part of a key, as Java's `getFieldStringForFile` wrote it: an instant in milliseconds, a date as
+/// `2024-01-02`, a time to the second, and a number in full. No table of [`MOVED`] has a number in its key, which Java
+/// would have grouped (`1,234`).
+fn rested(value: &Value) -> String {
+    match value {
+        Value::Date(date) => date.to_string(),
+        Value::Time(time) => time.strftime("%H:%M:%S").to_string(),
+        value => plain(value),
+    }
 }
 
 /// The rest of a key of more than two parts, `roleTypeId:'Assignee',fromDate:'1704164645600'`.
@@ -281,8 +298,39 @@ fn rest(names: &[String], key: &[Value]) -> Option<String> {
     if parts.is_empty() {
         return None;
     }
-    let parts = parts.iter().map(|(name, value)| format!("{name}:'{}'", plain(value)));
+    let parts = parts.iter().map(|(name, value)| format!("{name}:'{}'", rested(value)));
     Some(parts.collect::<Vec<_>>().join(","))
+}
+
+/// A part of a key back from its text, as a value of the field's type. `None` when it is not one.
+fn parsed(text: &str, kind: &str) -> Option<Value> {
+    let whole = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+    Some(match kind {
+        "String" => Value::string(text),
+        "Timestamp" if whole(text) => Value::Timestamp(Timestamp::from_millisecond(text.parse().ok()?).ok()?),
+        "Timestamp" => Value::Timestamp(TimeZone::UTC.to_timestamp(text.parse::<DateTime>().ok()?).ok()?),
+        "Date" => Value::Date(text.parse().ok()?),
+        "Time" => Value::Time(text.parse().ok()?),
+        "Long" | "Integer" => Value::I64(text.replace([',', '.', ' ', '\u{a0}', '\u{202f}'], "").parse().ok()?),
+        "BigDecimal" => Value::Decimal(text.parse().ok()?),
+        _ => return None,
+    })
+}
+
+/// The parts of `a:'1',b:'2'`, which does not escape its quotes: each name begins where the model says the next is.
+fn split_rest<'a>(rest: &'a str, names: &[String]) -> Option<Vec<&'a str>> {
+    let mut left = rest;
+    let mut parts = Vec::with_capacity(names.len());
+    for (at, name) in names.iter().enumerate() {
+        left = left.strip_prefix(name.as_str())?.strip_prefix(":'")?;
+        let (part, after) = match names.get(at + 1) {
+            Some(next) => left.split_at(left.find(&format!("',{next}:'"))?),
+            None => (left.strip_suffix('\'')?, ""),
+        };
+        parts.push(part);
+        left = after.strip_prefix("',").unwrap_or_default();
+    }
+    Some(parts)
 }
 
 /// A mapping as a journal's manifest lists it (`journal::plan`).
@@ -336,8 +384,7 @@ impl Audit<'_> {
             }
         }
         for (mapping, _, table, _, key, entity, _) in planned {
-            let header = table == "order_header" && mapping.starts_with("order_header_seller_");
-            if !moved(&table) || !(header || is_route(&table, &mapping)) {
+            if !moved(&table) || !is_route(&table, &mapping) {
                 continue;
             }
             let routes = self.routes.entry(table.clone()).or_default();
@@ -357,10 +404,6 @@ impl Audit<'_> {
                 let state: String = row.get(1).map_err(unreadable)?;
                 let target_key: Option<String> = row.get(2).map_err(unreadable)?;
                 let parts = decode(&source_key)?;
-                if header {
-                    self.split.insert(plain(&parts[0]));
-                    continue;
-                }
                 let (first, second) = (printed(&parts[0]), parts.get(1).map(printed));
                 let rest = rest(&names, &parts);
                 add.execute(params![
@@ -368,9 +411,7 @@ impl Audit<'_> {
                 ])
                 .map_err(db)?;
             }
-            if !header {
-                routes.push(Route { mapping, entity, names });
-            }
+            routes.push(Route { mapping, entity, names });
         }
         Ok(())
     }
@@ -423,6 +464,100 @@ impl Audit<'_> {
         })
     }
 
+    /// Look each record of the other tables up in the target, once, and one that is not there in the source.
+    fn index_kept(&self, source: &mut dyn SnapshotSource, journal: &Journal, limit: usize) -> Result<(), Error> {
+        let log = table(
+            "entity_audit_log",
+            "audit_history_seq_id",
+            "changed_entity_name pk_primary_value pk_secondary_value pk_rest_combined_value",
+        );
+        let log = source.table("public", &log.name, &log.columns, &log.key)?;
+        let mut first = journal
+            .conn
+            .prepare("INSERT OR IGNORE INTO audit_records VALUES (?,?,?,?,'')")
+            .map_err(db)?;
+        let mut found = journal
+            .conn
+            .prepare("UPDATE audit_records SET state=? WHERE tbl=? AND first=? AND second=? AND rest=?")
+            .map_err(db)?;
+        let mut pages = Pages::new(&log, limit);
+        while let Some(page) = pages.next(source)? {
+            for row in page {
+                let named = text(&row, "changed_entity_name");
+                let tbl = table_of(named);
+                if MOVED.iter().any(|(_, tables)| tables.contains(&tbl.as_str())) {
+                    continue;
+                }
+                let key =
+                    ["pk_primary_value", "pk_secondary_value", "pk_rest_combined_value"].map(|part| text(&row, part));
+                if first.execute(params![tbl, key[0], key[1], key[2]]).map_err(db)? == 0 {
+                    continue;
+                }
+                let state = self.whereabouts(named, &tbl, key, source)?;
+                found.execute(params![state, tbl, key[0], key[1], key[2]]).map_err(db)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the record of an audited key that did not change is: `here` in the target, still to `come` from the
+    /// source, or `gone` from both.
+    fn whereabouts(
+        &self,
+        named: &str,
+        tbl: &str,
+        key: [&str; 3],
+        source: &mut dyn SnapshotSource,
+    ) -> Result<&'static str, Error> {
+        let fields = self.facade.with_entity(named, |def, _, _| {
+            let keys = def.fields.iter().filter(|field| field.is_pk);
+            let keys = keys.map(|field| (field.name.clone(), field.java_type.clone()));
+            Ok((!def.is_view).then(|| keys.collect::<Vec<_>>()))
+        });
+        // an entity the target does not have gets no new records either
+        let Ok(Some(fields)) = fields else {
+            return Ok("gone");
+        };
+        let mut texts = vec![key[0]];
+        texts.extend(fields.get(1).map(|_| key[1]));
+        let names: Vec<String> = fields.iter().skip(2).map(|(name, _)| name.clone()).collect();
+        match split_rest(key[2], &names) {
+            Some(rest) if fields.len() > 2 => texts.extend(rest),
+            _ if fields.len() > 2 || !key[2].is_empty() => return Ok("gone"),
+            _ => {}
+        }
+        if fields.len() < 2 && !key[1].is_empty() {
+            return Ok("gone");
+        }
+        let values = texts.iter().zip(&fields).map(|(text, (_, kind))| {
+            let kind = kind.rsplit('.').next().unwrap_or_default();
+            parsed(text, kind).filter(|value| value.as_str() != Some(""))
+        });
+        let Some(values) = values.collect::<Option<Vec<_>>>() else {
+            return Ok("gone");
+        };
+        {
+            // a record the operator may not view is there all the same
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            let mut find = self.facade.find(named)?.use_cache(false);
+            for ((name, _), value) in fields.iter().zip(&values) {
+                find = find.eq(name, value.clone());
+            }
+            if find.one()?.is_some() {
+                return Ok("here");
+            }
+        }
+        let columns: Vec<String> = fields.iter().map(|(name, _)| snake(name)).collect();
+        let Ok(old) = source.table("public", tbl, &columns, &columns) else {
+            return Ok("gone");
+        };
+        let numbers = values
+            .into_iter()
+            .map(|value| number(&value).map_or(value, Value::Decimal));
+        let found = source.lookup(&old, &numbers.collect::<Vec<_>>())?;
+        Ok(if found.is_some() { "come" } else { "gone" })
+    }
+
     /// Seal a copy of an encrypted field under the target's key, bound to the row it is in.
     fn reseal(&self, row: &mut ValueMap, side: field_rw::AuditSide) -> Result<(), &'static str> {
         let column = side.column();
@@ -464,10 +599,11 @@ impl Mapper for Audit<'_> {
         _: &[Mapping],
         source: &mut dyn SnapshotSource,
         journal: &mut Journal,
-        _: usize,
+        limit: usize,
     ) -> Result<(), Error> {
+        // the marks below keep old history off a new record, and this keeps its other traces off too
+        sequences::check(self.facade, source, limit)?;
         self.routes.clear();
-        self.split.clear();
         let journal: &Journal = journal;
         journal
             .conn
@@ -477,7 +613,11 @@ impl Mapper for Audit<'_> {
                     tbl TEXT, first TEXT, second TEXT, rest TEXT,
                     mapping TEXT, source_key TEXT, target_key TEXT, state TEXT
                 );
-                CREATE INDEX temp.audit_key ON audit_keys(tbl,first,second,rest);",
+                CREATE INDEX temp.audit_key ON audit_keys(tbl,first,second,rest);
+                DROP TABLE IF EXISTS temp.audit_records;
+                CREATE TEMP TABLE audit_records (
+                    tbl TEXT, first TEXT, second TEXT, rest TEXT, state TEXT, PRIMARY KEY (tbl,first,second,rest)
+                ) WITHOUT ROWID;",
             )
             .map_err(db)?;
         let tx = journal.conn.unchecked_transaction().map_err(db)?;
@@ -495,6 +635,7 @@ impl Mapper for Audit<'_> {
                 self.read(&path, source, journal, &mut add)?;
             }
         }
+        self.index_kept(source, journal, limit)?;
         tx.commit().map_err(db)
     }
 
@@ -522,14 +663,13 @@ impl Mapper for Audit<'_> {
             Value::string(full.as_ref().unwrap_or(&named)),
         );
         let sets = MOVED.iter().find(|(_, tables)| tables.contains(&table.as_str()));
+        let old = audit_identity::original_key_json(
+            &project_columns(source)
+                .into_iter()
+                .map(|(name, value)| (name.as_str().into(), value))
+                .collect(),
+        )?;
         if let Some((set, _)) = sets {
-            let old = audit_identity::original_key_json(
-                &project_columns(source)
-                    .into_iter()
-                    .map(|(name, value)| (name.as_str().into(), value))
-                    .collect(),
-            )?;
-            let whole_order = *set == "java-orders" && !self.split.contains(text(&row, "pkPrimaryValue"));
             match self.find(&table, &row, journal)? {
                 Found::Waiting(Some((mapping, key))) => {
                     return Ok(Outcome::Blocked {
@@ -543,8 +683,6 @@ impl Mapper for Audit<'_> {
                         key: vec![Value::string(&table)],
                     })
                 }
-                // a line deleted before the snapshot was still of this order
-                Found::Nowhere if whole_order => {}
                 Found::Nowhere => unresolved(&mut row, "JH", &named, &old),
                 Found::Several => unresolved(&mut row, "JM", &named, &old),
                 Found::One {
@@ -574,6 +712,25 @@ impl Mapper for Audit<'_> {
                         }
                     }
                 }
+            }
+        } else {
+            let key = ["pkPrimaryValue", "pkSecondaryValue", "pkRestCombinedValue"].map(|part| text(&row, part));
+            let state: String = journal
+                .conn
+                .prepare_cached("SELECT state FROM audit_records WHERE tbl=? AND first=? AND second=? AND rest=?")
+                .map_err(db)?
+                .query_row(params![table, key[0], key[1], key[2]], |r| r.get(0))
+                .map_err(db)?;
+            match state.as_str() {
+                "here" => {}
+                "come" => {
+                    let key = key.into_iter().filter(|part| !part.is_empty()).map(Value::string);
+                    return Ok(Outcome::Blocked {
+                        mapping: table,
+                        key: key.collect(),
+                    });
+                }
+                _ => unresolved(&mut row, "JH", &named, &old),
             }
         }
         let id = identity("JA", AUDIT, &encode(&m.table.key(source)?)?);

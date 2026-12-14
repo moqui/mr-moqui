@@ -23,7 +23,7 @@ use super::*;
 /// Fixtures supply complete tables, in ascending key order. Validate the order once, including
 /// duplicate and absent key parts, then binary search for each checkpoint or dependent key.
 pub struct MemorySource {
-    data: Vec<(Table, Vec<ValueMap>)>,
+    pub data: Vec<(Table, Vec<ValueMap>)>,
     verified: BTreeSet<Table>,
 }
 

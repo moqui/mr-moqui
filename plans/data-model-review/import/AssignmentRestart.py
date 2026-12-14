@@ -88,7 +88,7 @@ if prices:
 audit = sys.argv[2:] == ["--audit"]
 if audit:
     # Run last in each target, over the key maps of the sets before it.
-    sets = {"java-party-contacts": ["party_contact_mech"], "java-asset-links": sets["java-asset-links"],
+    sets = {"java-sequences": ["sequence_value_item"], "java-party-contacts": ["party_contact_mech"], "java-asset-links": sets["java-asset-links"],
             "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
                             "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
                             "shipment_item_source", "order_content"],
@@ -140,6 +140,7 @@ def artifact(name):
         package = {"record_content": "mantle.record", "party_content": "mantle.party"}.get(name, "moqui.resource")
     if audit and not name.startswith("asset_"):
         package = {"party_contact_mech": "mantle.party.contact", "entity_audit_log": "moqui.entity",
+                   "sequence_value_item": "moqui.entity",
                    "shipment_item_source": "mantle.shipment"}.get(name, "mantle.order")
     if invoices:
         package = "mantle.account.invoice"
@@ -174,6 +175,9 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
         authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes else ""
 if notes:
     reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
+if audit:
+    reversal_auth = """<moqui.security.ArtifactAuthz artifactAuthzId="SequenceRaise" userGroupId="ImportMapping"
+        artifactGroupId="ProofMeta" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>"""
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -284,6 +288,8 @@ price_parents = """<entity-facade-xml type="install">
 audit_parents = order_parents.replace("</entity-facade-xml>", """
 <mantle.party.contact.ContactMech contactMechId="PROOF_EMAIL" contactMechTypeEnumId="CmtEmailAddress" infoString="proof@example.org"/>
 <mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_STOCK"/>
+<moqui.entity.SequenceValueItem seqName="PROOF_AHEAD" seqNum="500000"/>
+<moqui.entity.SequenceValueItem seqName="PROOF_BEHIND" seqNum="100050"/>
 </entity-facade-xml>""")
 fixture, parent_xml = (
     ("audit", audit_parents) if audit else
@@ -438,7 +444,8 @@ with socket.socket() as sock:
     port = sock.getsockname()[1]
 config = work / "source.json"
 config.write_text(json.dumps(dict(snapshot=snapshot, db_type="postgres", host="127.0.0.1", port=port,
-                                  database="postgres", user="snapshot_reader", password=dbpass)))
+                                  database="postgres", user="snapshot_reader", password=dbpass,
+                                  time_zone="UTC", server_time_zone="UTC")))
 
 
 def load(name):
@@ -696,15 +703,18 @@ def check_audit(data):
     sibling, = [row["order_id"] for row in data["order_header"] if row["lead_order_id"] == "PROOF_SPLIT"]
     # The target logs its own changes under its own IDs.
     rows = [row for row in data["entity_audit_log"] if row["audit_history_seq_id"].startswith("JA")]
-    assert len(rows) == 7
+    assert len(rows) == 8
+    last = {row["seq_name"]: row["seq_num"] for row in data["sequence_value_item"] if row["seq_name"].startswith("PROOF_")}
+    assert last == {"PROOF_AHEAD": 500000, "PROOF_BEHIND": 200000, "PROOF_NEW": 150000}
     assert all(row["changed_by_user_id"] == "OLD_USER" and row["changed_date"].startswith("2024-01-03") for row in rows)
     keys = {(row["changed_entity_name"].split(".")[-1], row["pk_primary_value"], row["pk_secondary_value"]) for row in rows}
     for key in [("PartyContactMech", contact, None), ("AssetMeter", meter, None), ("OrderHeader", "PROOF_SPLIT", None),
-                ("OrderPart", sibling, "01"), ("Product", "100001", None)]:
+                ("OrderPart", sibling, "01"), ("Product", "PROOF_STOCK", None)]:
         assert key in keys, key
-    marked = {row["pk_primary_value"][:2]: row for row in rows if row["pk_primary_value"].startswith(("JH", "JM"))}
-    assert json.loads(marked["JH"]["original_key_json"])["secondary"] == "DELETED"
-    assert json.loads(marked["JM"]["original_key_json"])["secondary"] == "0003"
+    marked = sorted((row["pk_primary_value"][:2], key["primary"], key["secondary"]) for row in rows
+                    if row["pk_primary_value"].startswith(("JH", "JM")) and (key := json.loads(row["original_key_json"])))
+    # a product Java deleted: the target can give its ID to a new one
+    assert marked == [("JH", "100001", None), ("JH", "PROOF_CUSTOMER", "DELETED"), ("JM", "PROOF_SPLIT", "0003")]
     codes = [row for row in rows if row["changed_field_name"] == "verifyCode"]
     assert len(codes) == 2 and all(row["new_value_text"] == "_VALUE_NOT_IMPORTED_" for row in codes)
     assert not any(code in json.dumps(rows) for code in ("123456", "111111", "222222"))
@@ -838,8 +848,8 @@ try:
                 continue
             if audit:
                 if kind == "java-audit":
-                    assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (7,)
-                    assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(7,), (7,)]
+                    assert db.execute("SELECT count(*) FROM etl_key_map").fetchone() == (8,)
+                    assert db.execute("SELECT count(*) FROM outcome WHERE state='written' GROUP BY target").fetchall() == [(8,), (8,)]
                 continue
             if orders:
                 check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))

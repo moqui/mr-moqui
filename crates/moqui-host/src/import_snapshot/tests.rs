@@ -88,10 +88,25 @@ fn closed_registry_and_explicit_journal_creation() {
 #[test]
 fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
     let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"/tmp/sock","port":5434,
-        "database":"snap","user":"reader","password":"private","crypt":{"pass":"secret","salt":"12345678","iterations":10,"algorithm":"PBE"}}"#;
+        "time_zone":"UTC","server_time_zone":"Etc/UTC","database":"snap","user":"reader","password":"private","crypt":{"pass":"secret","salt":"12345678","iterations":10,"algorithm":"PBE"}}"#;
     let (conf, crypt) = decode(text, "frozen").unwrap();
     assert_eq!(conf.port, "5434");
     assert_eq!(crypt.unwrap().iterations, 10);
+    // each zone is asked for, and one that is not UTC is named
+    for (name, other) in [("time_zone", "US/Pacific"), ("server_time_zone", "Europe/London")] {
+        let given = if name == "time_zone" {
+            "\"time_zone\":\"UTC\","
+        } else {
+            "\"server_time_zone\":\"Etc/UTC\","
+        };
+        let refused = |text: String| decode(&text, "frozen").map(drop).unwrap_err().message().to_string();
+        assert!(refused(text.replace(given, "")).contains(name));
+        let said = refused(text.replace(given, &format!("\"{name}\":\"{other}\",")));
+        assert!(
+            said.contains(name) && said.contains(other) && !said.contains("private"),
+            "{said}"
+        );
+    }
     for invalid in [
         text.replace("frozen", "other"),
         text.replace("iterations", "extra"),

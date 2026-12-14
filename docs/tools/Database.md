@@ -720,6 +720,7 @@ installed row, also one the operator may not view.
 
 | Set | Java tables | Load first | Reasons to review |
 |---|---|---|---|
+| `java-sequences` | `sequence_value_item` | | `invalid-sequence` |
 | `java-grants` | `user_group_member`, `user_group_permission`, their `entity_audit_log` rows | groups, permissions | `conflicting-seed-override`, `missing-seed-override`, `seed-override-differs` |
 | `java-events` | `user_password_history`, `entity_sync_history`, `system_message_error` | accounts, syncs, messages | |
 | `java-aliases` | `screen_path_alias` | | overlapping redirects (the latest start wins) |
@@ -744,7 +745,7 @@ installed row, also one the operator may not view.
 | `java-owners` (`--owner-as-of`) | requests, requirements, work efforts, returns, budgets, tax statements, counts, asset issuances, receipts and details, subscriptions, product reviews | everything they name, `java-orders` | `owner_unknown`, `owner_conflict`, `inventory_facility_conflict` |
 | `java-payments` | `payment`, `payment_application`, `payment_method_trans`, the settlement `acctg_trans` and entries | accounts, methods, invoices, `java-orders` | `seller_billing_unknown`, `seller_billing_conflict` |
 | `java-files` | `db_resource`, `db_resource_file`, `db_resource_file_history` | the users of the versions | a path that is not usable or is taken, `installed-file-differs`, `review-difference-version` |
-| `java-content` (`--owner-as-of`, `--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users, `java-files` | each file's evidence status (`missing`, `unverified`, `mismatch`), `stored_file_not_imported`, `owner_conflict`, `slot_file_differs`, `slot_file_mismatch` |
+| `java-content` (`--owner-as-of`, `--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users, `java-files` | each file's evidence status (`missing`, `unverified`, `mismatch`), `stored_file_not_imported`, `owner_conflict`, `slot_file_differs`, `slot_file_mismatch`, `slot_key_invalid` |
 | `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |
 | `java-audit` (`--key-maps`) | the other `entity_audit_log` rows | every set above, whole in this target | a row of a set that is not whole or of a record that is held (`blocked`), `source-decryption`, `review-grant-entity-name` |
 
@@ -757,10 +758,12 @@ resume. `--content-index` names the private index of the copied files; see the r
 
 **The audit log** comes last. `--key-maps` names the directory of the other sets' journals, which say where each record
 went, and each row gets its record's new key, with the old one in `originalKeyJson`. The rows of a record that kept its
-key are not changed. A part or line of an order divided by seller takes its history to the order it is in, and the header's
-stays with the order that kept the id. An old key that names no imported record (it was deleted, say) or more than one
-(a charge two sellers share) is not given to any: its rows have an id made from the old key, `JH...` for none and `JM...`
-for several, which no record has:
+key and is in the target are not changed. A part or line of an order divided by seller takes its history to the order it
+is in, and the header's stays with the order that kept the id. An old key that names no record of the target (Java
+deleted it, say) or more than one (a charge two sellers share) is not given to any, in any table, since a new record can
+get a deleted one's id: its rows have an id made from the old key, `JH...` for none and `JM...` for several, which no
+record has. `java-sequences` also raises each sequence of the target past Java's. Run it first, with update access to
+`SequenceValueItem`; `java-audit` stops when one is behind:
 
 ```sql
 SELECT pk_primary_value, changed_entity_name, original_key_json, count(*) FROM entity_audit_log
@@ -810,11 +813,13 @@ Java's text, where a date and time is in epoch milliseconds. The grants' rows ar
 3. Save the source settings privately outside both databases, with mode `0600` on Unix. Replace the example
    values with the frozen source's identity and credentials. The identity should bind to an independently
    verified dump digest. The CLI checks it against the settings and journal. It reads the live frozen database
-   and does not calculate a dump digest itself. The optional TLS fields are `ssl_mode` and `ssl_root_cert`.
+   and does not calculate a dump digest itself. `time_zone` and `server_time_zone` are Java's, and only UTC is taken
+   ([the source's time zone](../../plans/data-model-review/import/README.md#the-sources-time-zone)). The optional TLS fields are `ssl_mode` and `ssl_root_cert`.
 
    ```json
    {"snapshot":"fixture-001","db_type":"postgres","host":"127.0.0.1","port":5432,
-    "database":"fixture","user":"snapshot_reader","password":"replace-with-source-password"}
+    "database":"fixture","user":"snapshot_reader","password":"replace-with-source-password",
+    "time_zone":"UTC","server_time_zone":"UTC"}
    ```
 
 4. Supply the **target operator** password through a private pipe. Keep the journal in a private directory.

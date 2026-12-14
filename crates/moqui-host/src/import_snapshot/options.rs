@@ -26,6 +26,18 @@ use moqui_tools::etl::snapshot::{source::MAX_PAGE_SIZE, SetDef, SetOption};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+/// UTC and its other names in the time zone database.
+const UTC: [&str; 8] = [
+    "UTC",
+    "Etc/UTC",
+    "Etc/UCT",
+    "Etc/Universal",
+    "Etc/Zulu",
+    "UCT",
+    "Universal",
+    "Zulu",
+];
+
 pub(super) struct Options {
     pub content_index: Option<PathBuf>,
     pub owner_as_of: Option<i64>,
@@ -168,6 +180,24 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
         };
     if read(&mut settings, "snapshot", true)? != snapshot {
         return Err(Error::new("Source snapshot identity mismatch"));
+    }
+    for (name, what) in [
+        ("time_zone", "its database's dates and times"),
+        ("server_time_zone", "its server"),
+    ] {
+        let zone = read(&mut settings, name, false)?;
+        if zone.trim().is_empty() {
+            return Err(Error::new(format!(
+                "The source settings must give {name}, the zone of {what}. Java logs both at its start: \
+                 \"Database time zone is\" and \"Default locale ..., time zone\""
+            )));
+        }
+        if !UTC.contains(&zone.trim()) {
+            return Err(Error::new(format!(
+                "The source's {name} is {zone}. Its columns keep no zone and the import reads them as UTC, so every \
+                 date and time would be wrong by that zone's offset. Only a source in UTC can be imported now"
+            )));
+        }
     }
     let conf = ConfDb {
         db_type: read(&mut settings, "db_type", true)?,

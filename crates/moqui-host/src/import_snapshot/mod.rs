@@ -87,6 +87,10 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         let connection = Reader::open(&source);
         source.password.zeroize();
         let mut reader = connection?;
+        match snapshot::check_time_zone(&mut reader, options.page_size)? {
+            0 => println!("time zone: the source has no audited date to compare with its column"),
+            agreed => println!("time zone: {agreed} audited dates of keys agree with their columns in UTC"),
+        }
         let index = options.content_index.as_deref().map(options::read_index).transpose()?;
         let copies = options.content_index.as_deref().and_then(Path::parent);
         let (set, mapper) = options.set.prepare(Inputs {
@@ -219,6 +223,9 @@ fn run_set(
             Ok(())
         },
     )?;
+    for remark in mapper.remarks() {
+        println!("{remark}");
+    }
     let mut unresolved = false;
     for mapping in &set.mappings {
         let t = &mapping.table;

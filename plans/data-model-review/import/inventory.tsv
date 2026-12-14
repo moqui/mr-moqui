@@ -454,7 +454,7 @@ screen_scheduled_lock	framework	0	screen_scheduled_id	0	exclude	-	-	outside java
 screen_theme	framework	4	screen_theme_id	0	exclude	-	-	outside java-proof-1
 screen_theme_icon	framework	0	screen_theme_id,text_pattern	0	exclude	-	-	outside java-proof-1
 screen_theme_resource	framework	42	screen_theme_id,sequence_num	0	exclude	-	-	outside java-proof-1
-sequence_value_item	framework	5	seq_name	0	exclude	-	-	outside java-proof-1
+sequence_value_item	framework	5	seq_name	0	mapped	-	-	--set java-sequences
 service_job	framework	21	job_name	0	exclude	-	-	outside java-proof-1
 service_job_parameter	framework	16	job_name,parameter_name	0	exclude	-	-	outside java-proof-1
 service_job_run	framework	0	job_run_id	0	exclude	-	-	outside java-proof-1

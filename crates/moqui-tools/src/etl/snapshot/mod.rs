@@ -35,9 +35,11 @@ mod periods;
 mod prices;
 mod proof;
 mod registry;
+mod sequences;
 mod shared;
 pub mod source;
 mod writer;
+mod zone;
 
 use moqui_lib::{
     error::Error,
@@ -50,6 +52,7 @@ use journal::{db, decode, encode};
 pub use registry::{Inputs, Prepared, SetDef, SetOption, SETS};
 use source::{SnapshotSource, Table, MAX_PAGE_SIZE};
 pub use writer::{audit_secret, java_secret, EntityTarget};
+pub use zone::check_time_zone;
 
 #[derive(Clone, Debug)]
 pub struct Mapping {
@@ -101,6 +104,11 @@ pub trait Mapper {
         limit
     }
 
+    /// What the operator is told of the whole source after a run, beside the counts of the outcomes.
+    fn remarks(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Reconcile many-to-one references only after their surviving rows have committed.
     fn finish(&mut self, _mapping: &Mapping, _journal: &mut Journal) -> Result<(), Error> {
         Ok(())
@@ -124,6 +132,10 @@ impl<M: Mapper + ?Sized> Mapper for Box<M> {
         limit: usize,
     ) -> Result<(), Error> {
         (**self).preflight(mappings, source, journal, limit)
+    }
+
+    fn remarks(&self) -> Vec<String> {
+        (**self).remarks()
     }
 
     fn page_limit(&self, mapping: &Mapping, limit: usize) -> usize {

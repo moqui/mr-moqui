@@ -15,4 +15,6 @@ VALUES ('100001','mantle.party.contact.PartyContactMech','verifyCode','PROOF_CUS
        ('100004','mantle.order.OrderHeader','statusId','PROOF_SPLIT',NULL,NULL,'OrderOpen','OrderPlaced','2024-01-03','OLD_USER','2024-01-03'),
        ('100005','mantle.order.OrderPart','statusId','PROOF_SPLIT','01',NULL,'OrderOpen','OrderPlaced','2024-01-03','OLD_USER','2024-01-03'),
        ('100006','mantle.order.OrderItem','unitAmount','PROOF_SPLIT','0003',NULL,'-5','-10','2024-01-03','OLD_USER','2024-01-03'),
-       ('100007','mantle.product.Product','productName','100001',NULL,NULL,'Old','New','2024-01-03','OLD_USER','2024-01-03');
+       ('100007','mantle.product.Product','productName','100001',NULL,NULL,'Old','New','2024-01-03','OLD_USER','2024-01-03'),
+       ('100008','mantle.product.Product','productName','PROOF_STOCK',NULL,NULL,'Old','New','2024-01-03','OLD_USER','2024-01-03');
+INSERT INTO sequence_value_item (seq_name,seq_num) VALUES ('PROOF_AHEAD',200000), ('PROOF_BEHIND',200000), ('PROOF_NEW',150000);
