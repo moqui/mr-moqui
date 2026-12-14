@@ -396,4 +396,16 @@ fn the_facade_gives_the_rows_of_an_entity_by_field() {
         read(Some(("userId", &Value::string("b")))),
         [row("userGroupMemberId=M2 fromDate=7000 thruDate=-")]
     );
+    // a set looks up a row of another entity for each row it reads, beside the cursor of the first
+    let fields = ["userId".to_string()];
+    let mut beside = 0;
+    facade
+        .rows(MEMBER, &fields, None, &mut |row| {
+            facade.rows(MEMBER, &fields, Some(("userId", &row["userId"])), &mut |_| {
+                beside += 1;
+                Ok(())
+            })
+        })
+        .unwrap();
+    assert_eq!(beside, 2);
 }

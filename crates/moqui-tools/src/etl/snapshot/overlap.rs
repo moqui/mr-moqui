@@ -17,7 +17,11 @@
 //! and install data, or rows loaded by hand). A collision in the source holds both rows for review; one with an
 //! installed row holds the source row, and the rest goes on.
 
-use moqui_core::{context::ExecutionContext, entity::EntityFacade, transaction::TransactionAttribute};
+use moqui_core::{
+    context::ExecutionContext,
+    entity::{EntityFacade, EntityValue},
+    transaction::TransactionAttribute,
+};
 use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
@@ -65,16 +69,18 @@ impl Installed for EntityFacade {
                 for field in fields {
                     find = find.select_field(field);
                 }
+                let named = |saved: &EntityValue| -> ValueMap {
+                    let value = |field: &String| saved.get(field).cloned().unwrap_or(Value::Null);
+                    fields.iter().map(|field| (field.clone(), value(field))).collect()
+                };
+                // few rows, and asked for while an entity's rows are read: a transaction has one cursor at a time
                 if let Some((field, value)) = by {
-                    find = find.eq(field, value.clone());
+                    let rows = find.eq(field, value.clone()).list()?;
+                    return rows.iter().try_for_each(|saved| visit(named(saved)));
                 }
                 let mut rows = find.iterator()?;
                 while let Some(saved) = rows.next_value()? {
-                    let row = fields
-                        .iter()
-                        .map(|field| (field.clone(), saved.get(field).cloned().unwrap_or(Value::Null)))
-                        .collect();
-                    visit(row)?;
+                    visit(named(&saved))?;
                 }
                 rows.close()
             })

@@ -425,6 +425,10 @@ impl DbConnection for MemConn {
     }
 
     fn open_stream(&mut self, sql: &str, params: &[Value]) -> Result<(), Error> {
+        // one stream on a connection, as Postgres and SQLite have
+        if self.stream.is_some() {
+            return Err(Error::new("a stream is already open"));
+        }
         let rows = self.apply(sql, params)?.1;
         self.stream = Some(rows.into());
         Ok(())
