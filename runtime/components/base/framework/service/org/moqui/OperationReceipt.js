@@ -60,10 +60,10 @@ function claim(request) {
     return {row, duplicate: false}
 }
 
-function complete(row, resultJson, resultEntityName = null, resultId = null) {
+function complete(row, resultJson, resultRecordEntityName = null, resultRecordId = null) {
     if (row.getEntityName() !== ENTITY || row.userId !== ec.user.userId || row.completedDate)
         throw new Error("The operation must be the caller's pending receipt")
-    row.setFields({resultJson, resultEntityName, resultId, completedDate: ec.user.nowTimestamp}, true, null, null)
+    row.setFields({resultJson, resultRecordEntityName, resultRecordId, completedDate: ec.user.nowTimestamp}, true, null, null)
     store(() => row.update())
 }
 
@@ -74,7 +74,7 @@ function reopen(row) {
     if (!ec.transaction.isTransactionInPlace()) throw new Error("Reopening an operation needs a transaction")
     if (row?.getEntityName() !== ENTITY || row.userId !== ec.user.userId || !row.completedDate)
         throw new Error("The operation must be the caller's completed receipt")
-    row.setFields({resultJson: null, resultEntityName: null, resultId: null, completedDate: null}, true, null, null)
+    row.setFields({resultJson: null, resultRecordEntityName: null, resultRecordId: null, completedDate: null}, true, null, null)
     store(() => row.update())
 }
 

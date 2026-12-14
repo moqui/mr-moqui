@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="scopeKey" type="text-medium" create-only="true"/>
         <field name="userId" type="id" create-only="true" not-null="true"/>
         <field name="requestHash" type="text-medium" create-only="true"/>
-        <field name="resultEntityName" type="text-medium"/>
-        <field name="resultId" type="id"/>
+        <field name="resultRecordEntityName" type="text-medium"/>
+        <field name="resultRecordId" type="id"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="createdDate" type="date-time" create-only="true"/>
         <field name="completedDate" type="date-time"/>

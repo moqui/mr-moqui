@@ -276,3 +276,11 @@ Use the [verification record](verification.md) for the reconciled counts and per
 After the grant changes, run `python3 plans/data-model-review/import/measure.py` from the repository root
 with all application components installed. The script reuses the [baseline workload runner](../baseline/workloads/README.md)
 and supplies an ID for each synthetic membership. A row count or result hash difference stops the comparison.
+
+### Record references
+
+Use [record-references.tsv](record-references.tsv) to find paired columns during a type or key migration. Match the
+full type name, then resolve the key through the source map. Apply each pair together, including both sources of
+a production cost. For a split record resolve the owner from the domain link first and report ambiguous rows for
+review. Keep the adjacent revision, line and part fields. Also rename the type keys in RecordLinkType,
+ConfidentialRecordType and ResourceDriveRecordFolder. A disabled reference-only type confers no read access.

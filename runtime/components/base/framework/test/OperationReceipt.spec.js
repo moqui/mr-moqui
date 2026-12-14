@@ -76,8 +76,8 @@ feature("a fresh confirmation checks the preview, a replay checks access and the
         out.otherSite.resultId == "item-2"
         out.replay.repeated == true
         out.replay.resultId == out.first.resultId
-        out.saved.resultId == out.first.resultId
-        out.saved.resultEntityName == "t.Result"
+        out.saved.resultRecordId == out.first.resultId
+        out.saved.resultRecordEntityName == "t.Result"
         out.saved.completedDate != null
         out.saved.expireDate == null
     }
