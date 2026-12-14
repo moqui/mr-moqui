@@ -149,8 +149,13 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                 let (set, mapper) = snapshot::invoices::prepare(&options.snapshot);
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
+            "java-orders" => {
+                let (set, mapper) = snapshot::orders::prepare(&options.snapshot, &mut reader, options.page_size)?;
+                run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
+            }
             "java-payments" => {
                 let (set, mapper) = snapshot::payments::prepare(&options.snapshot);
+                let (set, mapper) = snapshot::orders::routed(set, mapper, &mut reader, options.page_size)?;
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
             "java-owners" => {
@@ -158,6 +163,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
                     &options.snapshot,
                     options.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?,
                 );
+                let (set, mapper) = snapshot::orders::routed(set, mapper, &mut reader, options.page_size)?;
                 run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)
             }
             "java-store-policies" => {

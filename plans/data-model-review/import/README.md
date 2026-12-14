@@ -20,6 +20,7 @@ python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --owners
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --invoices
 python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --payments
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui --orders
 ```
 
 The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
@@ -90,6 +91,25 @@ Source stamps are preserved even when unknown. Reconcile both directions in
 Check the two invoice books against the original and base amounts. The rehearsal
 expects USD 60 outstanding in the seller's books and EUR 54 in the buyer's books
 at the historical 0.9 rate. A restart must yield the same rows without reposting.
+
+### Seller orders
+
+The [order fixture](orders-v1.sql) runs `java-orders` before `java-payments`. Seller B
+keeps the original order number and the shared authorization. Seller A receives its own
+order and the payment for its part. A USD 10 discount reduces the two sellers' totals
+to USD 36 and USD 54 respectively. The shipment keeps both item sources. The test checks
+the keys, exclusions and destination rows after restart and on a separate clean import.
+
+For a populated source, run all three of `java-orders`, `java-owners` and `java-payments`
+against the same frozen snapshot. Rebuild the owner and payment journals for the seller
+mapping revision. Reconcile missing counterpart rows before enabling writers. The order
+set covers order-linked shipment lines. It reports transfer-only and return-only sources
+as `not_order_linked`, outside this projection. The sets leave ambiguous ownership,
+part or billing evidence for review. Multiple sellers need one customer and currency,
+and the collecting party must own an order. Without a shared payment the first part
+determines the lead. Unassigned charges use the eligible product value by seller, with
+ties in remainder order starting at the lead. A seller receiving an application
+through another seller gains a receivable book without a second movement.
 
 ### Reconciling list templates
 

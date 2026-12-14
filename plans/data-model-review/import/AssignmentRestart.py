@@ -66,14 +66,19 @@ owner_packages = {
 }
 if owners:
     sets = {"java-owners": list(owner_packages)}
+orders = sys.argv[2:] == ["--orders"]
 payments = sys.argv[2:] == ["--payments"]
 invoices = payments or sys.argv[2:] == ["--invoices"]
 if invoices:
     sets = {"java-invoices": ["invoice", "invoice_organization", "invoice_item", "invoice_party"]}
-if payments:
+if orders:
+    sets = {"java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
+                            "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
+                            "shipment_item_source", "order_content"]}
+if payments or orders:
     sets["java-payments"] = ["payment", "payment_application", "payment_organization", "payment_leg", "acctg_trans",
                              "acctg_trans_entry", "payment_method_trans"]
-assert invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+assert orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign_party": "mantle.marketing.campaign",
     "contact_list_party": "mantle.marketing.contact",
@@ -108,7 +113,9 @@ def artifact(name):
     )
     if invoices:
         package = "mantle.account.invoice"
-    if payments and name in sets["java-payments"]:
+    if orders:
+        package = "mantle.shipment" if name == "shipment_item_source" else "mantle.order"
+    if (payments or orders) and name in sets["java-payments"]:
         package = "mantle.ledger.transaction" if name.startswith("acctg_") else (
             "mantle.account.method" if name == "payment_method_trans" else "mantle.account.payment")
     if owners:
@@ -134,7 +141,7 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
     <moqui.security.ArtifactGroupMember artifactGroupId="ProofPosting" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
         inheritAuthz="N" artifactName="mantle.ledger.transaction.AcctgTrans"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotLink" userGroupId="ImportMapping" artifactGroupId="ProofPosting"
-        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments else ""
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders else ""
 operator.write_text(f"""<entity-facade-xml type="install">
     <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
         currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
@@ -211,7 +218,18 @@ owner_parents = """<entity-facade-xml type="install">
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
 <mantle.product.asset.Asset assetId="PROOF_ASSET" ownerPartyId="PROOF_ORG" facilityId="PROOF_WH"/>
 </entity-facade-xml>"""
+order_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_A" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_B" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.Party partyId="PROOF_CUSTOMER" partyTypeEnumId="PtyPerson"/>
+<mantle.party.PartyRole partyId="PROOF_A" roleTypeId="OrgInternal"/>
+<mantle.party.PartyRole partyId="PROOF_B" roleTypeId="OrgInternal"/>
+<mantle.product.Product productId="PROOF_STOCK" productName="Shipped product"/>
+<mantle.shipment.Shipment shipmentId="PROOF_SHIP" fromPartyId="PROOF_B" toPartyId="PROOF_CUSTOMER"/>
+<mantle.shipment.ShipmentItem shipmentId="PROOF_SHIP" productId="PROOF_STOCK" quantity="2"/>
+</entity-facade-xml>"""
 fixture, parent_xml = (
+    ("orders", order_parents) if orders else
     ("invoices", owner_parents) if invoices else
     ("owners", owner_parents) if owners else
     ("store-policies", store_parents) if store else
@@ -294,6 +312,11 @@ if owners:
 if invoices:
     src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
 if payments:
+    src.append("order_header")
+if orders:
+    src = sets["java-orders"] + ["party_role", "uom", "product_store", "shipment", "shipment_route_segment", "facility",
+                                 "asset", "asset_issuance", "asset_receipt", "invoice", "invoice_item", "acctg_trans"]
+if payments or orders:
     src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
 schema = subprocess.check_output([
     pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
@@ -342,6 +365,12 @@ def load(name):
         report(f"SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (SELECT * FROM {table} ORDER BY 1) t")
         for table in tables
     ])
+    if orders:
+        saved = dict(zip(tables, values, strict=True))
+        for rows in values:
+            rows.sort(key=lambda row: json.dumps(row, sort_keys=True))
+        check_orders(saved)
+        return values
     if invoices:
         headers, books, items, parties = values[:4]
         books.sort(key=lambda r: (r["invoice_id"], r["direction"]))
@@ -428,6 +457,100 @@ def check_marketing(rows):
     assert [p["unsubscribe_verify_email_template_id"] for p in policies] == [None, "PROOF_VERIFY", None, None, None]
 
 
+def check_orders(data):
+    headers = {r["order_id"]: r for r in data["order_header"]}
+    single = headers.pop("PROOF_SINGLE")
+    assert single["lead_order_id"] is None and single["organization_party_id"] == "PROOF_A"
+    lead = headers.pop("PROOF_SPLIT")
+    sibling, = headers.values()
+    assert (lead["organization_party_id"], lead["lead_order_id"], lead["display_id"], lead["external_id"]) == (
+        "PROOF_B", None, "Customer number", "UP-2")
+    assert sibling["lead_order_id"] == lead["order_id"] and sibling["order_id"].startswith("JAVA_SO_")
+    assert sibling["display_id"] is None and sibling["external_id"] is None
+    assert len(data["shipment_item_source"]) == 2
+    assert len(data["order_item"]) == 4 and len(data["order_part"]) == 3
+    assert len(data["payment"]) == len(data["payment_organization"]) == len(data["payment_leg"]) == 2
+    for order, org, seq, unit, discount, pay, amount in [
+        (sibling, "PROOF_A", "01", 60, -6, "PROOF_PART", 10),
+        (lead, "PROOF_B", "02", 40, -4, "PROOF_SHARED", 30),
+    ]:
+        oid = order["order_id"]
+        assert (order["organization_party_id"], order["grand_total"], order["remaining_sub_total"]) == (org, unit + discount, unit)
+        part, = [r for r in data["order_part"] if r["order_id"] == oid]
+        assert (part["organization_party_id"], part["vendor_party_id"], part["order_part_seq_id"], part["part_total"]) == (
+            org, org, seq, unit + discount)
+        lines = [r for r in data["order_item"] if r["order_id"] == oid]
+        assert {(r["order_item_seq_id"], r["unit_amount"]) for r in lines} == {("00" + seq, unit), ("0003", discount)}
+        assert all(r["order_part_seq_id"] == seq and r["organization_party_id"] == org for r in lines)
+        source, = [r for r in data["shipment_item_source"] if r["order_id"] == oid]
+        assert (source["shipment_id"], source["order_part_seq_id"], source["order_item_seq_id"], source["quantity"]) == (
+            "PROOF_SHIP", seq, "00" + seq, 1)
+        assert (source["vendor_party_id"], source["stock_owner_party_id"], source["dispatch_organization_party_id"],
+                source["receipt_organization_party_id"]) == (org, org, "PROOF_B", None)
+        payment, = [r for r in data["payment"] if r["payment_id"] == pay]
+        assert (payment["order_id"], payment["to_party_id"], payment["amount"]) == (oid, org, amount)
+        if pay == "PROOF_SHARED":
+            assert (payment["status_id"], payment["payment_ref_num"], payment["order_part_seq_id"],
+                    payment["is_group_payment"]) == ("PmntAuthorized", "ORIGINAL", None, "Y")
+        else:
+            assert payment["order_part_seq_id"] == seq and payment["is_group_payment"] is None
+        book, = [r for r in data["payment_organization"] if r["payment_id"] == pay]
+        leg, = [r for r in data["payment_leg"] if r["payment_id"] == pay]
+        assert (book["organization_party_id"], book["direction"]) == (org, "receivable")
+        assert (leg["organization_party_id"], leg["leg_role"], leg["amount"]) == (org, "incoming", amount)
+    document, = data["order_content"]
+    assert (document["organization_party_id"], document["order_id"], document["order_item_seq_id"]) == (
+        "PROOF_A", sibling["order_id"], "0001")
+    assert all(not data[t] for t in tables if t not in {
+        "order_header", "order_part", "order_item", "order_content", "shipment_item_source",
+        "payment", "payment_leg", "payment_organization"})
+
+
+def check_order_maps(db, kind, data):
+    # A seller slot reads the same old keys, including those it explicitly excludes.
+    oid = "PROOF_SPLIT"
+    sibling, = [r["order_id"] for r in data["order_header"] if r["lead_order_id"] == oid]
+    expected, exclusions = {}, {}
+    if kind == "java-orders":
+        expected = {
+            ("order_header", (oid,)): (oid,),
+            ("order_header", ("PROOF_SINGLE",)): ("PROOF_SINGLE",),
+            ("order_header_seller_2", (oid,)): (sibling,),
+            ("order_part", ("PROOF_SINGLE", "01")): ("PROOF_SINGLE", "01"),
+            ("order_content", ("PROOF_DOCUMENT",)): ("PROOF_DOCUMENT",),
+            ("order_item", (oid, "0003")): (oid, "0003"),
+            ("order_item_seller_2", (oid, "0003")): (sibling, "0003"),
+        }
+        exclusions["order_header_seller_2", ("PROOF_SINGLE",)] = "no_sibling"
+        for seq, seller, source in [("01", sibling, "PROOF_SRC_A"), ("02", oid, "PROOF_SRC_B")]:
+            expected["order_part", (oid, seq)] = (seller, seq)
+            expected["order_item", (oid, "00" + seq)] = (seller, "00" + seq)
+            expected["shipment_item_source", (source,)] = (source,)
+            exclusions["order_item_seller_2", (oid, "00" + seq)] = "no_allocation"
+    else:
+        for row in data["payment_leg"]:
+            payment = row["payment_id"]
+            expected["payment", (payment,)] = (payment,)
+            expected["payment_in", (payment,)] = (payment, row["organization_party_id"], "receivable")
+            expected["leg_in", (payment,)] = (row["payment_leg_id"],)
+            exclusions["payment_seller_2", (payment,)] = "no_seller_application"
+            for name in ["payment_out", "leg_out"]:
+                exclusions[name, (payment,)] = "no_movement"
+
+    def key(encoded):
+        return tuple(v["Text"] for v in json.loads(encoded))
+
+    keys = {(m, key(old)): key(new) for m, old, new in db.execute("SELECT mapping,source_key,target_key FROM etl_key_map")}
+    assert keys == expected, (kind, keys)
+    targets = db.execute("SELECT target FROM etl_set_run").fetchall()
+    assert len(targets) == 2
+    for target in targets:
+        records = db.execute("SELECT mapping,source_key,state,reason FROM outcome WHERE target=?", target)
+        outcomes = {(m, key(old)): (state, reason) for m, old, state, reason in records}
+        assert outcomes == ({k: ("written", None) for k in expected} |
+                            {k: ("excluded", reason) for k, reason in exclusions.items()}), (kind, outcomes)
+
+
 def check_payments(values):
     payments, apps, books, legs, posts, entries, statements = values
     assert len(payments) == 1 and payments[0]["applied_total"] == 40
@@ -497,6 +620,9 @@ try:
     for kind, names in sets.items():
         with sqlite3.connect(work / (kind + ".db")) as db:
             assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
+            if orders:
+                check_order_maps(db, kind, dict(zip(tables, clean, strict=True)))
+                continue
             for table in names:
                 if table in ("payment_organization", "payment_leg"):
                     for role in ("in", "out"):
