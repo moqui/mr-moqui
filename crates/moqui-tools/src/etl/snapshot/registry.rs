@@ -134,12 +134,7 @@ impl SetDef {
 }
 
 /// A set with no options and no check after it.
-const fn set(
-    name: &'static str,
-    revision: &'static str,
-    covers: &'static str,
-    prepare: Prepare,
-) -> SetDef {
+const fn set(name: &'static str, revision: &'static str, covers: &'static str, prepare: Prepare) -> SetDef {
     SetDef {
         name,
         covers,
@@ -275,7 +270,7 @@ pub static SETS: [SetDef; 25] = [
     ),
     set(
         "java-orders",
-        "java-orders-1",
+        "java-orders-2",
         "orders by seller, with their parts, items, billing and shipment lines",
         |i| Ok(orders::prepare(i.source, i.page_size)?.into()),
     ),
@@ -283,7 +278,7 @@ pub static SETS: [SetDef; 25] = [
         options: &[SetOption::OwnerAsOf],
         ..set(
             "java-owners",
-            "java-owners-1-seller-1",
+            "java-owners-1-seller-2",
             "the organization of work, requests, returns, budgets, stock and other records",
             |i| {
                 let as_of = i.owner_as_of.ok_or_else(|| Error::new("Missing owner cutoff"))?;
@@ -297,7 +292,7 @@ pub static SETS: [SetDef; 25] = [
     },
     set(
         "java-payments",
-        "java-payments-1-seller-1",
+        "java-payments-1-seller-2",
         "payments, applications, account movements and settlement postings",
         |i| Ok(orders::routed(payments::prepare(), i.source, i.page_size)?.into()),
     ),
@@ -318,7 +313,7 @@ pub static SETS: [SetDef; 25] = [
     },
     set(
         "java-notes",
-        "java-notes-1",
+        "java-notes-2",
         "communication events and dated notes, with their audience",
         |_| Ok(notes::prepare().into()),
     ),

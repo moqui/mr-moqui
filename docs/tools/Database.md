@@ -743,6 +743,10 @@ Correct the target or the source and resume. The check reads every installed row
 | `java-content` (`--content-index`) | `invoice_content`, `payment_content`, `payment_method_content`, `agreement_content`, `request_content`, `facility_content`, `communication_event_content`, `asset_maintenance_content`, `party_content` | the records and users | each file's evidence status (`missing`, `unverified`, `mismatch`) |
 | `java-notes` | `party_note`, `order_note`, `request_note`, `work_effort_note`, `facility_note`, `marketing_campaign_note`, and the audience of existing events | accounts, parties, requests, work, orders, facilities, campaigns | each event's `audienceReviewCode` |
 
+An order split by seller must add up to Java's grand total, so `java-orders` rounds as Java did: each line to 2
+digits and each part to its currency. Its lead is the seller the live payments were made to, or the refunded ones
+when none is live. `java-owners`, `java-payments` and `java-notes` read the same split.
+
 `--owner-as-of` is the frozen source's instant (UTC epoch milliseconds) and is part of the journal; keep it on
 resume. `--content-index` names the private index of the copied files; see the rehearsal's record files section.
 

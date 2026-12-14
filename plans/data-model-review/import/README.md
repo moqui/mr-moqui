@@ -121,6 +121,14 @@ determines the lead. Unassigned charges use the eligible product value by seller
 ties in remainder order starting at the lead. A seller receiving an application
 through another seller gains a receivable book without a second movement.
 
+A declined, void or cancelled payment does not say who collected, and neither does a refund that
+failed. A payment refunded in full (by refund payments, or with Java's retired `PmntRefunded`) counts
+only when the order has no live payment. The sellers' totals are Java's: each line is quantity by
+selected amount by unit amount to 2 digits, a half away from zero, and each part is the sum of its lines
+to the digits of the currency. Java's cancel already takes its quantity off the line, and an amount
+already included in the price stays in it. The sum must equal Java's grand total, or the order is held
+as `order_amount_conflict`.
+
 ### Record files and evidence
 
 The [content fixture](content-v1.sql) uses the same source ID on four tables. It keeps the

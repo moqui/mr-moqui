@@ -23,7 +23,7 @@ use moqui_lib::{
     error::Error,
     object::{Value, ValueMap},
 };
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::{BTreeMap, BTreeSet};
 
 const HEADER: &str = "mantle.order.OrderHeader";
@@ -60,7 +60,7 @@ pub(super) fn evidence() -> Vec<Table> {
         table("party_role","party_id role_type_id",""),
         table("uom","uom_id","fraction_digits"),
         table("product_store","product_store_id","organization_party_id"),
-        table("payment","payment_id","order_id order_part_seq_id order_item_seq_id from_party_id to_party_id amount_uom_id refund_for_payment_id"),
+        table("payment","payment_id","order_id order_part_seq_id order_item_seq_id from_party_id to_party_id amount_uom_id refund_for_payment_id status_id amount"),
         table("invoice","invoice_id","from_party_id"),
         table("shipment","shipment_id","from_party_id to_party_id"),
         table("shipment_route_segment","shipment_id shipment_route_segment_seq_id","origin_facility_id destination_facility_id"),
@@ -70,7 +70,7 @@ pub(super) fn evidence() -> Vec<Table> {
         table("asset_receipt","asset_receipt_id","asset_id shipment_id shipment_item_source_id"),
         table("order_header","order_id","currency_uom_id product_store_id grand_total"),
         table("order_part","order_id order_part_seq_id","vendor_party_id customer_party_id parent_part_seq_id"),
-        table("order_item","order_id order_item_seq_id","order_part_seq_id parent_item_seq_id item_type_enum_id quantity quantity_cancelled selected_amount unit_amount amount_already_included"),
+        table("order_item","order_id order_item_seq_id","order_part_seq_id parent_item_seq_id item_type_enum_id quantity selected_amount unit_amount"),
     ]
 }
 
@@ -104,9 +104,15 @@ struct Line {
     amount: Decimal,
     eligible: bool,
     charge: bool,
-    basis: Decimal,
     // Original line key, once for each target order. A part-specific allocation always wins.
     shares: Vec<(usize, Decimal)>,
+}
+/// A payment for a whole order, as evidence of who collected for it.
+struct Collected {
+    id: String,
+    payee: (String, String, String),
+    refunded: bool,
+    amount: Option<Decimal>,
 }
 #[derive(Default)]
 struct Order {
@@ -115,6 +121,8 @@ struct Order {
     total: Option<Decimal>,
     parts: BTreeMap<String, (String, String, String)>,
     items: BTreeMap<String, Line>,
+    collected: Vec<Collected>,
+    /// Payee, payer and currency of the payments that say who collected ([`Order::settle_payees`]).
     payees: BTreeSet<(String, String, String)>,
     books: Vec<Book>,
     part_book: BTreeMap<String, usize>,
@@ -156,7 +164,33 @@ pub(super) fn shares(amount: Decimal, weights: &[Decimal], digits: u32) -> Check
     let divisor = if amount.is_sign_negative() { -scale } else { scale };
     Ok(whole.into_iter().map(|v| v / divisor).collect())
 }
+/// Java's `setScale` and `roundCurrency`: a half goes away from zero.
+fn half_up(amount: Decimal, digits: u32) -> Decimal {
+    amount.round_dp_with_strategy(digits, RoundingStrategy::MidpointAwayFromZero)
+}
+/// Java's `get#OrderItemTotal`: quantity by selected amount by unit amount, to 2 digits in any currency. A cancel takes
+/// its quantity off `quantity` too, and an amount already included in the price (VAT) is in the line as it stands, so
+/// neither is taken off again. `None` past the decimal's range.
+fn line_total(row: &ValueMap) -> Option<Decimal> {
+    let selected = number(row, "selected_amount")
+        .filter(|d| !d.is_zero())
+        .unwrap_or(Decimal::ONE);
+    let quantity = number(row, "quantity").unwrap_or(Decimal::ONE);
+    let unit = number(row, "unit_amount").unwrap_or_default();
+    let total = quantity.checked_mul(selected)?.checked_mul(unit)?;
+    Some(half_up(total, 2))
+}
 impl Order {
+    /// Who collected: the payees of the live payments. One refunded in full says so only when nothing live does.
+    fn settle_payees(&mut self, refunds: &BTreeMap<String, Decimal>) {
+        let refunded = |p: &Collected| {
+            let back = refunds.get(&p.id).copied().unwrap_or_default();
+            p.refunded || p.amount.is_some_and(|amount| back > Decimal::ZERO && back >= amount)
+        };
+        let (refunded, live): (Vec<_>, Vec<_>) = std::mem::take(&mut self.collected).into_iter().partition(refunded);
+        let evidence = if live.is_empty() { refunded } else { live };
+        self.payees = evidence.into_iter().map(|p| p.payee).collect();
+    }
     fn assign(&mut self, id: &str, proof: &Evidence) -> Check<()> {
         let internal = |s: &str| proof.internal.contains(s);
         let mut customer = None;
@@ -244,6 +278,7 @@ impl Order {
             }
         }
         let mut weights = vec![Decimal::ZERO; self.books.len()];
+        let mut parts: BTreeMap<(usize, String), Decimal> = BTreeMap::new();
         for line in self.items.values_mut() {
             if line.part.is_empty() && self.books.len() > 1 {
                 continue;
@@ -259,15 +294,22 @@ impl Order {
             } else {
                 line.part.clone()
             };
-            let held = self.part_totals.entry(part).or_default();
+            let held = parts.entry((i, part)).or_default();
             *held = sum([*held, line.amount].into_iter())?;
             if line.eligible {
-                weights[i] = sum([weights[i], line.basis].into_iter())?;
+                weights[i] = sum([weights[i], line.amount].into_iter())?;
             }
-            self.books[i].total = sum([self.books[i].total, line.amount].into_iter())?;
             if !line.charge {
                 self.books[i].subtotal = sum([self.books[i].subtotal, line.amount].into_iter())?;
             }
+        }
+        // Java's update#OrderPartTotal rounds each part to the currency, and the order is the sum of its parts. A
+        // currency with no digits given has two there too.
+        let digits = proof.digits.get(&self.currency).copied().unwrap_or(2);
+        for ((i, part), total) in parts {
+            let total = half_up(total, digits);
+            self.books[i].total = sum([self.books[i].total, total].into_iter())?;
+            self.part_totals.insert(part, total);
         }
         for line in self.items.values_mut().filter(|r| r.shares.is_empty()) {
             if !line.charge || !line.parent.is_empty() {
@@ -421,6 +463,7 @@ impl Orders {
     pub(super) fn load(source: &mut dyn SnapshotSource, limit: usize) -> Result<Self, Error> {
         let mut plan = Self::default();
         let p = &mut plan.proof;
+        let mut refunds: BTreeMap<String, Decimal> = BTreeMap::new();
         for t in evidence() {
             let t = source.table("public", &t.name, &t.columns, &t.key)?;
             let mut pages = Pages::new(&t, limit);
@@ -480,16 +523,25 @@ impl Orders {
                                 .or_insert((f("origin_facility_id"), end));
                         }
                         "payment" => {
-                            if !f("order_id").is_empty()
+                            // a payment that moved nothing is no evidence of who collected, or of a refund
+                            if matches!(text(&row, "status_id"), "PmntDeclined" | "PmntVoid" | "PmntCancelled") {
+                                continue;
+                            }
+                            let amount = number(&row, "amount");
+                            let original = f("refund_for_payment_id");
+                            if !original.is_empty() {
+                                let back = refunds.entry(original).or_default();
+                                *back = back.saturating_add(amount.unwrap_or_default());
+                            } else if !f("order_id").is_empty()
                                 && f("order_part_seq_id").is_empty()
                                 && f("order_item_seq_id").is_empty()
-                                && f("refund_for_payment_id").is_empty()
                             {
-                                plan.orders.entry(f("order_id")).or_default().payees.insert((
-                                    f("to_party_id"),
-                                    f("from_party_id"),
-                                    f("amount_uom_id"),
-                                ));
+                                plan.orders.entry(f("order_id")).or_default().collected.push(Collected {
+                                    id: f("payment_id"),
+                                    payee: (f("to_party_id"), f("from_party_id"), f("amount_uom_id")),
+                                    refunded: text(&row, "status_id") == "PmntRefunded",
+                                    amount,
+                                });
                             }
                         }
                         "order_header" => {
@@ -505,19 +557,8 @@ impl Orders {
                             );
                         }
                         "order_item" => {
-                            let unit = number(&row, "unit_amount").unwrap_or_default();
-                            let selected = number(&row, "selected_amount")
-                                .filter(|d| !d.is_zero())
-                                .unwrap_or(Decimal::ONE);
-                            let included = number(&row, "amount_already_included").unwrap_or_default();
                             // a line past the decimal's range fails its own order, never the projection of the others
-                            let Some((amount, net)) = number(&row, "quantity")
-                                .unwrap_or(Decimal::ONE)
-                                .checked_sub(number(&row, "quantity_cancelled").unwrap_or_default())
-                                .and_then(|qty| unit.checked_mul(qty))
-                                .and_then(|v| v.checked_mul(selected))
-                                .and_then(|amount| Some((amount, amount.checked_sub(included)?)))
-                            else {
+                            let Some(amount) = line_total(&row) else {
                                 plan.orders.entry(f("order_id")).or_default().overflow = true;
                                 continue;
                             };
@@ -545,10 +586,9 @@ impl Orders {
                             let line = Line {
                                 part: f("order_part_seq_id"),
                                 parent: f("parent_item_seq_id"),
-                                amount: net,
+                                amount,
                                 eligible,
                                 charge,
-                                basis: amount,
                                 shares: vec![],
                             };
                             plan.orders
@@ -563,6 +603,7 @@ impl Orders {
             }
         }
         for (id, order) in &mut plan.orders {
+            order.settle_payees(&refunds);
             order.error = if order.overflow {
                 Some("order_amount_overflow")
             } else {

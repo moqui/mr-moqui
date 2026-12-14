@@ -404,3 +404,213 @@ fn a_line_past_the_decimal_range_fails_only_its_own_order() {
     assert_eq!(plan.header_scope("huge").err(), Some("order_amount_overflow"));
     assert_eq!(plan.header_scope("plain").unwrap().0.as_str(), Some("seller"));
 }
+
+/// The tables the order set reads with `rows` in them: `table column=value ...`, a number column's value a decimal.
+fn order_source(rows: &[&str]) -> MemorySource {
+    let definitions: Vec<_> = orders::definitions().into_iter().map(|(_, t)| t).collect();
+    let evidence = orders::evidence();
+    let only_evidence = evidence
+        .into_iter()
+        .filter(|t| definitions.iter().all(|d| d.name != t.name));
+    let tables = only_evidence.chain(definitions.iter().cloned()).map(|table| {
+        let named = rows
+            .iter()
+            .filter_map(|row| row.strip_prefix(&format!("{} ", table.name)));
+        let full = named.map(|named| {
+            let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
+            for (column, value) in named.split_whitespace().map(|part| part.split_once('=').unwrap()) {
+                let number = matches!(
+                    column,
+                    "fraction_digits"
+                        | "grand_total"
+                        | "quantity"
+                        | "quantity_cancelled"
+                        | "unit_amount"
+                        | "amount_already_included"
+                        | "amount"
+                );
+                let value = if number {
+                    Value::Decimal(value.parse().unwrap())
+                } else {
+                    Value::string(value)
+                };
+                assert!(row.insert(column.into(), value).is_some(), "{column}");
+            }
+            row
+        });
+        (table.clone(), full.collect())
+    });
+    MemorySource::new(tables.collect())
+}
+
+/// Each order's outcome: its reason, or the seller that leads it and the total of each seller's order.
+fn order_outcomes(rows: &[&str], ids: &[&str]) -> Vec<String> {
+    let mut source = order_source(rows);
+    let (set, mut mapper) = frozen("java-orders", "outcomes", orders::prepare(&mut source, 8).unwrap());
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 8, |_| Ok(())).unwrap();
+    let header = |mapping: &str, id: &str| {
+        let key = j.resolve(mapping, &[Value::string(id)]).unwrap()?;
+        Some(&sink.rows[&encode(&key).unwrap()])
+    };
+    ids.iter()
+        .map(|id| {
+            let Some(lead) = header("order_header", id) else {
+                let key = encode(&[Value::string(*id)]).unwrap();
+                let sql = "SELECT reason FROM outcome WHERE mapping='order_header' AND source_key=?";
+                return j.conn.query_row(sql, [key], |r| r.get(0)).unwrap();
+            };
+            let other = header("order_header_seller_2", id).unwrap();
+            let total = |row: &ValueMap| row["grandTotal"].as_decimal().unwrap().normalize();
+            let owner = lead["organizationPartyId"].as_str().unwrap();
+            format!("{owner} {} {}", total(lead), total(other))
+        })
+        .collect()
+}
+
+/// An order of sellers A and B in one currency, with a line of 60 from A and one of 40 from B.
+fn two_sellers(id: &str) -> Vec<String> {
+    let mut rows = vec![format!(
+        "order_header order_id={id} currency_uom_id=USD grand_total=100"
+    )];
+    for (part, seller, amount) in [("01", "A", 60), ("02", "B", 40)] {
+        rows.push(format!(
+            "order_part order_id={id} order_part_seq_id={part} vendor_party_id={seller} customer_party_id=buyer"
+        ));
+        rows.push(format!(
+            "order_item order_id={id} order_item_seq_id=i{part} order_part_seq_id={part} item_type_enum_id=ItemProduct unit_amount={amount}"
+        ));
+    }
+    rows
+}
+
+const SELLERS: [&str; 4] = [
+    "party_role party_id=A role_type_id=OrgInternal",
+    "party_role party_id=B role_type_id=OrgInternal",
+    "uom uom_id=JPY fraction_digits=0",
+    "uom uom_id=USD fraction_digits=2",
+];
+
+#[test]
+fn only_a_payment_that_collected_says_who_leads_an_order() {
+    let ids = ["both", "dead", "part", "refunded", "returned", "spent"];
+    let mut rows: Vec<String> = SELLERS.map(String::from).into();
+    rows.extend(ids.iter().flat_map(|id| two_sellers(id)));
+    for (id, payee, status, amount, refund) in [
+        // two payments that took money for different sellers leave no one lead
+        ("both", "A", "PmntDelivered", 60, 0),
+        ("both", "B", "PmntAuthorized", 40, 0),
+        // tries that failed went to a party that sells nothing here
+        ("dead", "B", "PmntAuthorized", 100, 0),
+        ("dead", "C", "PmntCancelled", 100, 0),
+        ("dead", "C", "PmntDeclined", 100, 0),
+        ("dead", "C", "PmntVoid", 100, 0),
+        // a partial refund leaves the rest collected
+        ("part", "A", "PmntDelivered", 100, 30),
+        ("part", "B", "PmntDelivered", 40, 0),
+        // collected by A, given back, then collected by B: by a refund payment, or Java's retired status
+        ("refunded", "A", "PmntDelivered", 100, 100),
+        ("refunded", "A", "PmntRefunded", 100, 0),
+        ("refunded", "B", "PmntDelivered", 100, 0),
+        // all given back: B still collected it
+        ("returned", "B", "PmntDelivered", 100, 100),
+        // a refund that failed gave nothing back
+        ("spent", "B", "PmntDelivered", 100, -100),
+    ] {
+        let payment = format!("{id}-{payee}-{status}");
+        rows.push(format!(
+            "payment payment_id={payment} order_id={id} to_party_id={payee} from_party_id=buyer amount_uom_id=USD status_id={status} amount={amount}"
+        ));
+        if refund != 0 {
+            let (status, amount) = if refund < 0 {
+                ("PmntDeclined", -refund)
+            } else {
+                ("PmntDelivered", refund)
+            };
+            rows.push(format!(
+                "payment payment_id={payment}-refund order_id={id} refund_for_payment_id={payment} to_party_id=buyer from_party_id={payee} amount_uom_id=USD status_id={status} amount={amount}"
+            ));
+        }
+    }
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(
+        order_outcomes(&rows, &ids),
+        [
+            "order_scope_conflict",
+            "B 40 60",
+            "order_scope_conflict",
+            "B 40 60",
+            "B 40 60",
+            "B 40 60"
+        ]
+    );
+}
+
+/// Each line to 2 digits, then each part to its currency, as Java wrote the part and the grand total.
+#[test]
+fn seller_totals_round_as_java_rounded_the_order() {
+    let mut rows: Vec<String> = SELLERS.map(String::from).into();
+    let ids = ["fractions", "taxes", "wrong", "yen"];
+    for (id, currency, total, lines) in [
+        // 3 x 3.335 is 10.005 and -0.125 a discount's half: 10.01 - 0.13, not the raw sum 9.88
+        (
+            "fractions",
+            "USD",
+            "14.34",
+            vec![
+                ("01", "quantity=3 unit_amount=3.335"),
+                ("01", "unit_amount=-0.125"),
+                ("02", "quantity=4 unit_amount=1.115"),
+            ],
+        ),
+        // a cancelled quantity is already off the quantity, and an included tax stays in its line
+        (
+            "taxes",
+            "USD",
+            "35",
+            vec![
+                ("01", "quantity=2 quantity_cancelled=3 unit_amount=10"),
+                ("02", "unit_amount=12"),
+                ("02", "unit_amount=3 amount_already_included=3"),
+            ],
+        ),
+        (
+            "wrong",
+            "USD",
+            "14.33",
+            vec![("01", "unit_amount=10"), ("02", "unit_amount=4.34")],
+        ),
+        // 20.8 and 5.5 are 21 and 6 yen
+        (
+            "yen",
+            "JPY",
+            "27",
+            vec![
+                ("01", "unit_amount=10.4"),
+                ("01", "unit_amount=10.4"),
+                ("02", "unit_amount=5.5"),
+            ],
+        ),
+    ] {
+        rows.push(format!(
+            "order_header order_id={id} currency_uom_id={currency} grand_total={total}"
+        ));
+        for (part, seller) in [("01", "A"), ("02", "B")] {
+            rows.push(format!(
+                "order_part order_id={id} order_part_seq_id={part} vendor_party_id={seller} customer_party_id=buyer"
+            ));
+        }
+        for (n, (part, line)) in lines.into_iter().enumerate() {
+            rows.push(format!(
+                "order_item order_id={id} order_item_seq_id=i{n} order_part_seq_id={part} item_type_enum_id=ItemProduct {line}"
+            ));
+        }
+    }
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(
+        order_outcomes(&rows, &ids),
+        ["A 9.88 4.46", "A 20 15", "order_amount_conflict", "A 21 6"]
+    );
+}
