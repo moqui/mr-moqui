@@ -393,3 +393,6 @@ mod events_tests;
 
 #[path = "classifications_tests.rs"]
 mod classifications_tests;
+
+#[path = "party_points_tests.rs"]
+mod party_points_tests;

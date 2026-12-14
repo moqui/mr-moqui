@@ -67,7 +67,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, Error> {
         || page_size > moqui_tools::etl::snapshot::source::MAX_PAGE_SIZE
         || !matches!(
             set.as_str(),
-            "fixture" | "java-proof" | "java-grants" | "java-classifications" | "java-events" | "java-aliases"
+            "fixture" | "java-proof" | "java-grants" | "java-classifications" | "java-events" | "java-aliases" | "java-party-points"
         )
         || source == journal
     {

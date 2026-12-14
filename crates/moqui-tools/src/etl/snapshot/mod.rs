@@ -18,6 +18,7 @@
 pub mod classifications;
 pub mod events;
 pub mod grants;
+pub mod party_points;
 mod journal;
 pub mod proof;
 pub mod source;
