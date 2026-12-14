@@ -124,6 +124,9 @@ struct Order {
     payees: BTreeSet<(String, String, String)>,
     books: Vec<Book>,
     part_book: BTreeMap<String, usize>,
+    /// Each part's total after the order's split: its own lines and the shares of order-level charges its seller's
+    /// first part takes. Java's part_total has none of those charges.
+    part_totals: BTreeMap<String, Decimal>,
     error: Option<&'static str>,
 }
 type Check<T> = Result<T, &'static str>;
@@ -255,6 +258,13 @@ impl Order {
                 *self.part_book.get(&line.part).ok_or("order_part_unknown")?
             };
             line.shares.push((i, line.amount));
+            let part = if line.part.is_empty() {
+                self.books[i].part.clone()
+            } else {
+                line.part.clone()
+            };
+            let held = self.part_totals.entry(part).or_default();
+            *held = sum([*held, line.amount].into_iter())?;
             if line.eligible {
                 weights[i] = sum([weights[i], line.basis].into_iter())?;
             }
@@ -272,6 +282,8 @@ impl Order {
                 if !weights[i].is_zero() {
                     line.shares.push((i, amount));
                     self.books[i].total = sum([self.books[i].total, amount].into_iter())?;
+                    let held = self.part_totals.entry(self.books[i].part.clone()).or_default();
+                    *held = sum([*held, amount].into_iter())?;
                 }
             }
         }
@@ -706,6 +718,10 @@ impl Mapper for Orders {
                 };
                 if matches!(m.name.as_str(), "order_part" | "order_content") {
                     stamp(&mut row, &order.books[i]);
+                }
+                if m.name == "order_part" && order.books.len() > 1 {
+                    let total = order.part_totals.get(&part).copied().unwrap_or_default();
+                    row.insert("partTotal".into(), Value::Decimal(total));
                 }
                 if m.name == "shipment_item_source" {
                     let p = match order.items.get(&item) {

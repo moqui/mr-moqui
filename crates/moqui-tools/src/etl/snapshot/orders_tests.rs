@@ -48,7 +48,7 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
         let mut add = |values: &[(&str, &str)]| {
             let mut row: ValueMap = table.columns.iter().map(|c| (c.clone(), Value::Null)).collect();
             for &(k, v) in values {
-                let value = if matches!(k, "fraction_digits" | "grand_total" | "unit_amount") {
+                let value = if matches!(k, "fraction_digits" | "grand_total" | "unit_amount" | "part_total") {
                     Value::Decimal(v.parse().unwrap())
                 } else {
                     Value::string(v)
@@ -76,12 +76,14 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
             }
             "order_part" => {
                 for id in ["bad", "split"] {
-                    for (seq, org) in [("01", "A"), ("02", "B")] {
+                    // Java's part totals, which leave out the order-level discount
+                    for (seq, org, total) in [("01", "A", "60"), ("02", "B", "40")] {
                         add(&[
                             ("order_id", id),
                             ("order_part_seq_id", seq),
                             ("vendor_party_id", org),
                             ("customer_party_id", "buyer"),
+                            ("part_total", total),
                         ]);
                     }
                 }
@@ -179,6 +181,12 @@ fn seller_orders_retain_a_payment_lead_and_their_original_item_keys() {
     assert_eq!(header("split")["organizationPartyId"].as_str(), Some("B"));
     let charge = &sink.rows[&encode(&[sibling[0].clone(), Value::string("03")]).unwrap()];
     assert_eq!(charge["unitAmount"].as_decimal().unwrap(), (-6).into());
+    // each seller's part carries its share of the discount, as its order's total does
+    let part = |order: &Value, seq: &str| {
+        sink.rows[&encode(&[order.clone(), Value::string(seq)]).unwrap()]["partTotal"].clone()
+    };
+    assert_eq!(part(&sibling[0], "01").as_decimal().unwrap(), 54.into());
+    assert_eq!(part(&Value::string("split"), "02").as_decimal().unwrap(), 36.into());
 
     let (set, mut mapper) = orders::routed(payments, base, &mut source, 1).unwrap();
     let ledger = File::new();

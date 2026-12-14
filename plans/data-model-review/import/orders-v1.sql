@@ -7,8 +7,8 @@ VALUES ('PROOF_SINGLE','Single','UP-1','USD','OrderOpen',0,0),
        ('PROOF_SPLIT','Customer number','UP-2','USD','OrderPlaced',100,90);
 INSERT INTO order_part (order_id, order_part_seq_id, vendor_party_id, customer_party_id, status_id, part_total)
 VALUES ('PROOF_SINGLE','01','PROOF_A','PROOF_CUSTOMER','OrderOpen',0),
-       ('PROOF_SPLIT','01','PROOF_A','PROOF_CUSTOMER','OrderPlaced',54),
-       ('PROOF_SPLIT','02','PROOF_B','PROOF_CUSTOMER','OrderPlaced',36);
+       ('PROOF_SPLIT','01','PROOF_A','PROOF_CUSTOMER','OrderPlaced',60),
+       ('PROOF_SPLIT','02','PROOF_B','PROOF_CUSTOMER','OrderPlaced',40);
 INSERT INTO order_item (order_id, order_item_seq_id, order_part_seq_id, item_type_enum_id, product_id, quantity, unit_amount)
 VALUES ('PROOF_SPLIT','0001','01','ItemProduct','PROOF_STOCK',1,60),
        ('PROOF_SPLIT','0002','02','ItemProduct','PROOF_STOCK',1,40),
