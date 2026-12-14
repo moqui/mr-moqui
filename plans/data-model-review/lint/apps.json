@@ -340,7 +340,6 @@
     "date-in-key mantle.order.OrderDecisionReason.decisionDate",
     "date-in-key mantle.order.OrderNote.noteDate",
     "date-in-key mantle.party.PartyNote.noteDate",
-    "date-in-key mantle.product.maintenance.AssetMaintenanceContent.contentDate",
     "date-in-key mantle.request.RequestNote.noteDate",
     "date-in-key mantle.work.effort.WorkEffortNote.noteDate",
     "deprecated-reference field:mantle.account.invoice.Invoice.billingAccountId from relationship:mantle.account.invoice.Invoice@mantle.account.billing.BillingAccount local-key #1",

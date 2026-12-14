@@ -60,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'get#MessageAttachment', parameters: {store: store || '', id: id || ''}}).call()?.result || {}
             if (ec.message.hasError()) ec.web.sendJsonResponse({})
+            else if (out.contentBytes) ec.web.sendBytesResponse(out.contentBytes, null, String(inline) === 'true' && out.inlineAllowed, out.fileName)
             else ec.web.sendResourceResponse(out.location, String(inline) === 'true' && out.inlineAllowed)
         ]]></script></actions>
         <default-response type="none"/>
