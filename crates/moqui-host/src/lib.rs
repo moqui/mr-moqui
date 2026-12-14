@@ -104,6 +104,8 @@ mod lan;
 mod embedded_checksum;
 mod embedded_files;
 mod embedded_programs;
+#[cfg(feature = "embedded-postgres")]
+mod import_snapshot;
 mod install;
 #[cfg(feature = "manage")]
 pub mod manage_link;
@@ -1260,6 +1262,20 @@ where
                 let _ = rest;
                 Err(moqui_lib::error::Error::new(
                     "moqui test-load: this build has no load runner (the test-client feature, which every package has)",
+                ))
+            }
+        }
+        [command, rest @ ..] if command == "import-snapshot" => {
+            #[cfg(feature = "embedded-postgres")]
+            {
+                import_snapshot::dispatch(rest)?;
+                Ok(None)
+            }
+            #[cfg(not(feature = "embedded-postgres"))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "import-snapshot requires an embedded-postgres build",
                 ))
             }
         }

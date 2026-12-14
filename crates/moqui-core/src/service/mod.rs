@@ -24,6 +24,7 @@ mod backup_store;
 #[cfg(not(feature = "backup-s3"))]
 #[path = "backup_store_off.rs"]
 mod backup_store;
+pub mod bucket;
 pub mod call;
 mod call_media;
 mod chat;

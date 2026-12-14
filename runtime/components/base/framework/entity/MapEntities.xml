@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
             installation, enforced for a geocoder on each server by itself (a cluster of n servers may send n times it);
             empty when it publishes none, which for Nominatim and Photon is taken as 1</description></field>
         <field name="requestsPerDay" type="number-integer"><description>The most requests this installation sends a
-            geocoder in a calendar day (UTC), enforced across the cluster by MapProviderDayCount; empty for no
+            geocoder in a calendar day (UTC), enforced across the cluster by BucketCounter; empty for no
             limit</description></field>
         <field name="cachePolicy" type="text-short"><description>What may keep its answers: none (or empty), private (the
             user's browser only: this server keeps nothing) or shared (this server, for every user)</description></field>
@@ -102,16 +102,6 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="OGC Web Map Tile Service (WMTS 1.0.0)" enumId="MPK_WMTS" enumTypeId="MapProviderKind" sequenceNum="9"/>
             <moqui.basic.Enumeration description="OGC Web Feature Service (WFS 2.0.0, read as GeoJSON)" enumId="MPK_WFS" enumTypeId="MapProviderKind" sequenceNum="10"/>
         </seed-data>
-    </entity>
-
-    <!-- How many requests a geocoder was sent on a calendar day (UTC), for its requestsPerDay (MapGeocoders.js): a search
-        claims one by locking the row in a transaction of its own before anything is sent, so the limit holds for every
-        server of a cluster together. -->
-    <entity entity-name="MapProviderDayCount" package="moqui.maps" use="nontransactional" cache="never">
-        <field name="providerId" type="id" is-pk="true"/>
-        <field name="countDate" type="date" is-pk="true"/>
-        <field name="requestCount" type="number-integer"/>
-        <relationship type="one" related="moqui.maps.MapProvider" short-alias="provider"/>
     </entity>
 
     <!-- A layer a profile draws (§4.2): a provider's style or tiles, a registered resource (a PMTiles archive, a GeoJSON,

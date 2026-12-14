@@ -171,10 +171,11 @@
     <actions>
       <script><![CDATA[
             // One bulk delete per table, each on its own: a failing table is named and the rest still clean up.
+            ec.service.cleanupExpiredLocks()
             const old=ec.artifactExecution.disableAuthz()
-            try{for(const name of ['AccountAttempt','RegistrationChallenge','SsoHandoff','DelegatedSession']){
+            try{for(const name of ['BucketCounter','RegistrationChallenge','SsoHandoff','DelegatedSession']){
                 try{ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.cleanup#ExpiredRows')
-                        .parameters({entityName:'moqui.security.public.'+name}).requireNewTransaction(true).call()}
+                        .parameters({entityName:name==='BucketCounter'?'moqui.server.BucketCounter':'moqui.security.public.'+name}).requireNewTransaction(true).call()}
                 catch(error){ec.message.clearErrors();ec.logger.error('Public account cleanup failed for '+name+': '+String(error?.message || error).split('\n')[0])}
             }}finally{if(!old)ec.artifactExecution.enableAuthz()}
         ]]></script>
@@ -184,8 +185,9 @@
     <in-parameters><parameter name="entityName" required="true"/></in-parameters>
     <actions>
       <script><![CDATA[
-            if(!entityName.startsWith('moqui.security.public.'))throw new Error('Not a public account table: '+entityName)
-            let find=ec.entity.find(entityName).condition('expiresAt','less',ec.user.nowTimestamp)
+            const bucket=entityName==='moqui.server.BucketCounter'
+            if(!bucket && !entityName.startsWith('moqui.security.public.'))throw new Error('Not a public account table: '+entityName)
+            let find=ec.entity.find(entityName).condition(bucket?'expireDate':'expiresAt','less',ec.user.nowTimestamp)
             // An unverified registration keeps its open challenge: it marks the account as unclaimed, so asking again resends.
             if(entityName==='moqui.security.public.RegistrationChallenge'){
                 const cf=ec.entity.conditionFactory

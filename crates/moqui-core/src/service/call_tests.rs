@@ -15,7 +15,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use moqui_lib::object::{basic_convert, Value};
 
@@ -244,18 +243,11 @@ fn held_fail_semaphore_errors() {
     let _entered = ctx.enter();
     crate::service::lint(std::slice::from_ref(&path)).unwrap();
     let _authz = ctx.disable_authz();
-    let mut row = facade
-        .make_value("moqui.service.semaphore.ServiceParameterSemaphore")
+    let key = crate::service::semaphore::lock_key("lock#Row", "_NA_");
+    crate::cluster::lock::Name::new("ServiceSemaphore", &key)
+        .claim(&facade, "other", std::time::Duration::from_secs(60))
+        .unwrap()
         .unwrap();
-    row.set("serviceName", Value::string("lock#Row"));
-    row.set("parameterValue", Value::string("_NA_"));
-    row.set("lockThread", Value::string("other"));
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0);
-    row.set("lockTime", basic_convert(&Value::I64(millis), "Timestamp").value);
-    row.create(&facade).unwrap();
     let err = sync("lock#Row", &BTreeMap::new()).unwrap_err();
     let text = err.to_string();
     // Java's text, with the holder's thread
@@ -280,22 +272,29 @@ fn a_stale_semaphore_is_taken_over_and_its_old_owner_cannot_free_the_new_hold() 
     let _entered = ctx.enter();
     crate::service::lint(std::slice::from_ref(&path)).unwrap();
     let _authz = ctx.disable_authz();
-    let mut quick =
+    let mut patient =
         crate::service::define::ServiceDef::clone(&crate::service::define::find("guard#Row").expect("registered"));
-    quick.semaphore_ignore = std::time::Duration::from_millis(1);
-    let mut patient = quick.clone();
     patient.semaphore_ignore = std::time::Duration::from_secs(3600);
     let none = BTreeMap::new();
 
-    let first = crate::service::semaphore::take(&quick, &none, &facade)
+    let first = crate::service::semaphore::take(&patient, &none, &facade)
         .unwrap()
         .expect("first hold");
     assert!(
         crate::service::semaphore::take(&patient, &none, &facade).is_err(),
         "held"
     );
-    std::thread::sleep(std::time::Duration::from_millis(10));
-    let second = crate::service::semaphore::take(&quick, &none, &facade)
+    // Expire the held lease explicitly. A 1 ms lease can lapse before even the first contention check.
+    let mut held = facade
+        .find("moqui.server.NamedLock")
+        .unwrap()
+        .eq("lockScope", Value::string("ServiceSemaphore"))
+        .one()
+        .unwrap()
+        .expect("the service holds its lease");
+    held.set("leaseExpireDate", crate::user::stamp_value(1));
+    held.update(&facade).unwrap();
+    let second = crate::service::semaphore::take(&patient, &none, &facade)
         .unwrap()
         .expect("takes over the stale hold");
     // The first holder finishing late must not free the second holder's lock.

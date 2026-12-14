@@ -33,6 +33,7 @@ Server
   browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
 
 Data
+  import-snapshot  --set NAME --source FILE ...             Import a frozen source offline into a seeded dev or test target
   load             [name=value ...]                         Load data files into the configured database
   save-db          <cluster-dir> <dump-file> [--recipient]  pg_dump --format=custom of an embedded cluster
   load-save        <cluster-dir> <dump-file> [--identity]   pg_restore --format=custom into an embedded cluster
@@ -110,6 +111,22 @@ Environment
                      postgres, mysql, or mysql8 for an external server; otherwise embedded (moqui help conf)
 
 Other conf properties are environment variables with underscore names.
+";
+
+const IMPORT_SNAPSHOT: &str = "\
+moqui import-snapshot --set fixture --source FILE --snapshot ID --journal FILE --operator USER
+    [--create] [--page-size N] [--interrupt-after-page N]
+
+Use a dedicated, stopped embedded PostgreSQL target seeded with an ADMIN operator. Set
+moqui_conf__user_facade__login__history_store=false on this disposable dev or test runtime.
+Supply the operator password on stdin through a private pipe. Start no other writer.
+Grant direct create and view access to the mapped entities. See docs/tools/Database.md.
+
+The private source JSON file (mode 0600) names snapshot, db_type, host, port, database, user,
+password and optional ssl_mode and ssl_root_cert. Use the frozen dump's identity as ID.
+Create the journal outside both databases with --create once. Omit --create to resume or
+reuse that map on a new target. Pages hold 1 to 4096 rows (default 512). The interruption
+option stops a restart exercise after a target write, before its checkpoint.
 ";
 
 const SERVE: &str = "\
@@ -1025,6 +1042,7 @@ pub fn overview() -> &'static str {
 pub fn command_help(name: &str) -> Option<&'static str> {
     match name {
         "load" => Some(LOAD),
+        "import-snapshot" => Some(IMPORT_SNAPSHOT),
         "serve" => Some(SERVE),
         "tui" => Some(TUI),
         "term" => Some(TERM),
@@ -1101,6 +1119,7 @@ fn is_known_command(name: &str) -> bool {
             | "version"
             | "--version"
             | "load"
+            | "import-snapshot"
             | "save-db"
             | "load-save"
             | "lint"
@@ -1331,6 +1350,9 @@ pub fn unknown_command(name: &str) -> Error {
 pub fn command_usage(command: &str) -> Error {
     let synopsis = match command {
         "load" => "moqui load [name=value ...]",
+        "import-snapshot" => {
+            "moqui import-snapshot --set NAME --source FILE --snapshot ID --journal FILE --operator USER [--create] [--page-size N] [--interrupt-after-page N]"
+        }
         "save-db" => "moqui save-db <cluster-dir> <dump-file>",
         "load-save" => "moqui load-save <cluster-dir> <dump-file>",
         "lint" => "moqui lint [file | --screens | --entities | --groovy <dir> ...]",

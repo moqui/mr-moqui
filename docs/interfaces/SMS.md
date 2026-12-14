@@ -14,8 +14,9 @@ with a messaging bridge and no trunk texts.
 - **Services:** `org.moqui.call.SmsServices` and `Sms.js` (the pair room, the checks before a send, texts that come in),
   `org.moqui.SmsServices.send#SmsMessage` (the system's sender), `ChatBridgeServices` (`ingest#Event` with media,
   `note#DeliveryReceipt`), the SMS parts of `VoiceServices`/`Voice.js` (a number's `messagingBridgeId`, the SMS limits).
-- **Entities:** the C4-SMS block of `framework/entity/VoiceEntities.xml`: `SmsOptOut`, `SmsSendCount`, the SMS fields of
-  `VoicePolicy`, a delivery's receipt on `ChatBridgeDelivery`; `ChatRoom` type `CrtExternal`.
+- **Entities:** the C4-SMS block of `framework/entity/VoiceEntities.xml`: `SmsOptOut`, the SMS fields of
+  `VoicePolicy`, a delivery's receipt on `ChatBridgeDelivery`; `ChatRoom` type `CrtExternal`. The daily counts use
+  `moqui.server.BucketCounter` in `ServerEntities.xml` under the `SmsSend` scope.
 - **Screens:** System, Chat Bridges (the bridge), System, Voice: Numbers (Texts through) and Fraud (the SMS limits, the
   system's number); Calls History's Text a number, and a number typed in Chat's new-chat pickers; the pair's room in
   Chat (its SMS icon and bridge chip).
@@ -123,7 +124,7 @@ others: a group that has two of ours is ours, and a group MMS never goes to one 
   order. A sender that is not a number in E.164 (a short code) keeps a room of its own, never another person's pair
   room. A text to one number is the pair's room, as before.
 - **New groups are limited.** A new group room is made for at most 5 groups a day from one outside number and 50 a day
-  for one of our numbers (`SmsSendCount` `group:<ours>:<sender>` and `groups:<ours>`); past that a group text goes to
+  for one of our numbers (`BucketCounter` `group:<ours>:<sender>` and `groups:<ours>`); past that a group text goes to
   the sender's pair room, with a line that says it was a group text kept there, and no new room reaches the number's
   users. A group whose room is there already still takes its texts.
 - **Out.** A reply in a group room goes as one group MMS (`POST /v2/messages/group_mms` with `to` as the list and no
@@ -253,7 +254,7 @@ A user writes in the pair's room; the delivery layer sends it. Before the provid
 | `emergency` | An emergency number: texts to them are not sent from here |
 | `optedOut` | The person sent STOP to our number and not START since |
 | `consentRequired` | A promotional text (`send#SmsMessage` `isPromotional`) with no `sms-consent` provider saying yes, or one saying no or failing: an app root's (asked as the sender, of the apps they may open) or one a component registers in its conf (asked for every sender, the system included; [Comms](../tools/Comms.md)) |
-| `dailyLimit` | The sender's (`smsMaxPerUserPerDay`, 200) or all people's (`smsMaxPerDay`, 2000) texts of the day, counted in `SmsSendCount`; the system's own texts (sign-in codes) have a budget of their own (`smsSystemMaxPerDay`, 500, counted apart), so people's texts cannot use up what sign-in codes need. The check and the count are one step (`reserve`) under the lock of the day's count (all people's, or the system's), so sends at once cannot pass a limit together; a text that does not reach the provider (refused, retried, unreachable) is taken off again (`release#SmsSend`), and one whose answer was lost still counts. A promotional text also counts for its number (`smsMaxPromotionalPerNumber`, 1000, counted as `promo:<number>`); one with no user (a campaign's) counts there alone, not against the system's budget, so a campaign never uses up what sign-in codes need |
+| `dailyLimit` | The sender's (`smsMaxPerUserPerDay`, 200) or all people's (`smsMaxPerDay`, 2000) texts of the day, counted in `BucketCounter`; the system's own texts (sign-in codes) have a budget of their own (`smsSystemMaxPerDay`, 500, counted apart), so people's texts cannot use up what sign-in codes need. The check and the count are one step (`reserve`) under the lock of the day's count (all people's, or the system's), so sends at once cannot pass a limit together; a text that does not reach the provider (refused, retried, unreachable) is taken off again (`release#SmsSend`), and one whose answer was lost still counts. A promotional text also counts for its number (`smsMaxPromotionalPerNumber`, 1000, counted as `promo:<number>`); one with no user (a campaign's) counts there alone, not against the system's budget, so a campaign never uses up what sign-in codes need |
 | `textTooLong`, `tooManyFiles`, `mediaTooLarge`, `mediaUnreachable` | The bridge's limits, or no `channels@public-url` for a file |
 
 The text goes to `POST /v2/messages` with the delivery's idempotency key in `Idempotency-Key`; Telnyx does not dedupe
@@ -335,7 +336,7 @@ applied first, as above, so an opt-out of a spammer still holds.
   (`ChatBridgeServices.lookup#BridgeNumber`, the adapter's `lookup_number`; Twilio Lookup v2, below), asked only for a
   first text from an unknown number in E.164 whose local score is within the Line type rules' weight of the threshold, so
   the answer can change the verdict. An answer is kept `smsSpamLookupDays` (30) on the number (`SmsSpamNumber`), at most
-  `smsSpamLookupMaxPerDay` (100) are asked a day (`SmsSendCount` `lookup`, reserved in a transaction of its own so no
+  `smsSpamLookupMaxPerDay` (100) are asked a day (`BucketCounter` `lookup`, reserved in a transaction of its own so no
   lock is held through the provider's answer, and given back when the lookup fails), and a failure or a timeout (3 s)
   adds nothing. Telnyx's number lookup is not built.
 - **The purge.** With the property `chat@spam-purge-days` (MoquiDefaultConf.xml) above 0 (0, the default, keeps everything), the daily
@@ -600,7 +601,7 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   and optionally `host`, `port` and `directTls` (else the domain's `_xmpps-client._tcp` and `_xmpp-client._tcp` records)
   and `caPem`. The person does it in Settings, Chat, JMP, "My JID is on another server" (`JmpServices.connect#MyJmpElsewhere`,
   refused as `connect#MyJmp` and `badJid`, `badHost`, `passwordRequired`): the password is kept only in the bridge's
-  encrypted configuration, never shown again, and forgotten on disconnect. The node holding the bridge's lease (`EdgeSenderLock` `jmp-client:<bridge>`, at most
+  encrypted configuration, never shown again, and forgotten on disconnect. The node holding the bridge's lease (`NamedLock`, scope `EdgeSender`, key `jmp-client:<bridge>`, at most
   `chat@jmp-client-node-max` a node) signs in as an app does (TLS, SCRAM-SHA-256-PLUS, SCRAM-SHA-256, SCRAM-SHA-1 or
   PLAIN over TLS; presence at a negative priority, so the person's own apps come first), with message carbons; the
   gateway's messages, and copies of them the person's other apps were sent, are taken as above. A text the person

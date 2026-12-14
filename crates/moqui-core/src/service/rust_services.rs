@@ -76,6 +76,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
     let mut errors = Vec::new();
     for result in [
         super::backup::register(&mut map),
+        super::bucket::register(&mut map),
         super::content::register(&mut map),
         super::expressions::register(&mut map),
         super::external_agent::register(&mut map),

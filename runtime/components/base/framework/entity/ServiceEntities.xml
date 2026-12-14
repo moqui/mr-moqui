@@ -14,6 +14,26 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <entity entity-name="OperationReceipt" package="moqui.service" use="transactional" cache="never">
+        <description>One claim and its safe result, written in the same transaction as the work. A caller
+            may replay its own result under the same scope. An absent expiry retains the receipt.</description>
+        <field name="operationKey" type="id-long" is-pk="true"/>
+        <field name="receiptKind" type="text-short" create-only="true" not-null="true"/>
+        <field name="operationType" type="text-medium" create-only="true" not-null="true"/>
+        <field name="callerKey" type="text-medium" create-only="true" not-null="true"/>
+        <field name="scopeKey" type="text-medium" create-only="true"/>
+        <field name="userId" type="id" create-only="true" not-null="true"/>
+        <field name="requestHash" type="text-medium" create-only="true"/>
+        <field name="resultEntityName" type="text-medium"/>
+        <field name="resultId" type="id"/>
+        <field name="resultJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time" create-only="true"/>
+        <field name="completedDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="OP_RECEIPT_EXPIRE"><index-field name="expireDate"/></index>
+    </entity>
+
     <entity entity-name="ServiceRegister" package="moqui.service" use="configuration" cache="true">
         <field name="serviceRegisterId" type="id" is-pk="true"/>
         <field name="serviceTypeEnumId" type="id"/>
@@ -173,13 +193,6 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.service.semaphore -->
     <!-- ========================================================= -->
 
-    <entity entity-name="ServiceParameterSemaphore" package="moqui.service.semaphore" runtime="true" use="transactional" cache="never">
-        <field name="serviceName" type="text-medium" is-pk="true">
-            <description>May be semaphore-name if that attribute is used, otherwise is service name</description></field>
-        <field name="parameterValue" type="text-medium" is-pk="true"/>
-        <field name="lockThread" type="text-medium"/>
-        <field name="lockTime" type="date-time"/>
-    </entity>
 
     <!-- ========================================================= -->
     <!-- moqui.service.message -->

@@ -801,7 +801,7 @@ along with this software (see the LICENSE.md file). If not, see
             geocoder outside the US), a provider whose allowedOperations name neither geocode nor search
             (OPERATION_NOT_ALLOWED), the provider's rate passed (RATE_LIMITED: requestsPerSecond, 1 for Nominatim and Photon
             when empty, claimed atomically on each server by itself) and its requests a day not used up (DAILY_LIMIT:
-            requestsPerDay, a calendar day in UTC, claimed on its MapProviderDayCount row for the whole cluster). One GET with no
+            requestsPerDay, a calendar day in UTC, claimed on its BucketCounter row for the whole cluster). One GET with no
             credentials, following no redirect, ten seconds, the body read to at most 1 MiB whatever its Content-Length, to
             no internal address unless the provider is allowed the private network; a failure is PROVIDER_FAILED, naming the
             provider, and no other outside service is asked. This server keeps an answer only for cachePolicy shared

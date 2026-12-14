@@ -1689,7 +1689,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "WikiSpaceUser",
     "GitRepository",
     "GitRepositoryMirror",
-    "GitLease",
+    "NamedLock",
     "GitCiEnvironment",
     "GitRunnerPool",
     "GitRunner",

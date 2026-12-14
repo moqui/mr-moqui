@@ -43,7 +43,9 @@
 //! Whether this member is in a cluster ([`cluster_detected`]), the hook the host's cluster port follows it by and the
 //! short checks between heartbeats are `membership` (plans/archive/Runtime-Config.md §3.5).
 
+pub mod conditional;
 mod direct;
+pub mod lock;
 mod membership;
 #[cfg(all(test, feature = "cluster-tls"))]
 mod tests;

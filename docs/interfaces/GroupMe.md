@@ -24,7 +24,7 @@ The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messa
   - `ChatBridge.ownerUserId` (the owner, kept plain) and `ChatBridge.retryDate` (when the connection tries again);
   - `ChatRoomBridge.syncCursor` (each room's catch-up mark).
 
-  The lease of a bridge's connection is a `moqui.edge.EdgeSenderLock` row, `groupme:<chatBridgeId>`.
+  The lease of a bridge's connection is a `moqui.server.NamedLock` row with scope `EdgeSender` and key `groupme:<chatBridgeId>`.
 - **Services:** `org.moqui.chat.GroupMeServices` (`GroupMe.js`): `ensure#Room`, `receive#Likes` and `check#Bridge`
   are internal; `get#MyGroupMe`, `connect#MyGroupMe` and `disconnect#MyGroupMe` are the user's own bridge.
 - **Screens:** Settings, Chat, GroupMe (the user's own), and System, Chat Bridges (an administrator's).
@@ -95,8 +95,8 @@ the others go to other nodes.
   `push.groupme.com/faye`), subscribed to the user's channel. GroupMe calls nothing on this server: there is no
   webhook, and an edge node takes no part.
   - **One node** holds each bridge's connection. Each node runs one coordinator thread for all GroupMe bridges. Every
-    15 seconds it lists them in one query and claims or renews their leases in one pass (`moqui.edge.EdgeSenderLock`
-    `groupme:<bridge>`, 120 seconds). It runs a session, a thread, only for each bridge it holds, up to
+    15 seconds it lists them in one query and claims or renews their leases in one pass (`moqui.server.NamedLock`, scope `EdgeSender`,
+    key `groupme:<bridge>`, 120 seconds). It runs a session, a thread, only for each bridge it holds, up to
     `chat@groupme-node-max`.
     - When that node stops, its leases go, and another node takes the connections over at its next pass.
     - A node whose claims fail stops its sessions before the lease can lapse.

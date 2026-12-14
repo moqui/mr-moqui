@@ -35,6 +35,29 @@ ec.service.special().name("my.Services.notify#Shipped").parameters({ shipmentId 
 
 The builder members (`disableAuthz()`, `requireNewTransaction()`, `softValidate()`, `transactionTimeout()`, ...) are in [JS-Core-API](JS-Core-API.md). Writing a service is in [JS-Service-Scripts](JS-Service-Scripts.md), and what a failed call does to the transaction is in [Services](../logic/Services.md).
 
+### Retrying a keyed action
+
+For a client mutation, call `org.moqui.edge.ClientSyncServices.claim#ClientRequest` with `serviceName` and
+`clientRef` before doing work. Return its result when `duplicate` is true. Otherwise, in the same transaction,
+perform the action and call `store#ClientRequest` with the result. References are per user and service. A retry
+with different parameters returns the original answer. Use a new reference for a new action.
+
+For an action whose inputs must match, load
+`ec.resource.script("component://framework/service/org/moqui/OperationReceipt.js")`. Check access on every call.
+Use `once(request, action, kept)` in a transaction. Supply a code-owned `receiptKind`, `operationType`, raw
+`callerKey`, any `scopeKey` and a digest of the relevant input in `requestHash`. Omit `globalKey` unless
+preserving a globally reserved key. The scoped key hashes a JSON tuple including the current user. The receipt
+compares each original part on replay. An overlapping insert may need a retry in a new transaction. A result
+with `applied: true` consumes the key. Return safe fields only, using the optional `kept` callback to select them.
+The daily cleanup removes receipts with an elapsed `expireDate`. Keep durable business facts on their own records.
+
+For a preview, `confirm(request, domain)` also requires `previewId`, `fingerprint` and `requestHash`. The domain
+provides `authorized()`, `lockPreview(id)`, `recalculate(preview)` and `apply(preview)`. Lock the preview row
+for update and return its `expireDate` and `fingerprint`. The first application requires an unexpired preview
+and a matching recalculated fingerprint. An authorized retry with matching inputs gets the recorded result
+even after the preview expires. For a single-use preview, mark it consumed inside `apply` and refuse
+consumed previews in `lockPreview` so a second caller key cannot apply the same preview again.
+
 ### Service names
 
 A service's name is the path of its file below a component's `service/` directory with dots, then `verb#noun`: `service/org/moqui/impl/UserServices.xml` with `<service verb="update" noun="Password">` is `org.moqui.impl.UserServices.update#Password`. A service with no noun is `path.verb` (`org.moqui.impl.BasicServices.noop`).

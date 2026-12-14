@@ -5,10 +5,10 @@
 // false, reasonCode, reason), never written; a missing permission or a malformed request is an error. An action names the
 // revision it read and may carry an operation key, so its repeat answers the first result. No dependency on Mantle or an app.
 const lib = ec.resource.script("component://framework/service/org/moqui/admin/ConfigurationLib.js")
-const {one, text} = lib
+const {text} = lib
 const VIEW = "ADMIN_OPERATION_VIEW"
 const MANAGE = "ADMIN_OPERATION_MANAGE"
-const RESULT = "moqui.server.OperationResult"
+const receipts = ec.resource.script("component://framework/service/org/moqui/OperationReceipt.js")
 
 const requireView = () => lib.requireView(VIEW, MANAGE)
 const requireManage = () => lib.requireManage(MANAGE)
@@ -32,28 +32,11 @@ function operationKey(p) {
 // makes what is stored of a result (a batch keeps a short form of its results, which must fit the column).
 function once(key, operationKind, targetKey, action, kept = result => result) {
     if (!key) return action()
-    const fullKey = operationKind + ":" + key
-    const earlier = one(RESULT, {operationKey: fullKey})
-    if (earlier) {
-        if (earlier.targetKey !== targetKey || earlier.userId !== ec.user.userId)
-            throw new Error("The operation key " + key + " was used for another operation")
-        return Object.assign(JSON.parse(earlier.resultText || "{}"), {repeated: true})
-    }
-    const result = action()
-    if (result?.applied)
-        lib.write(
-            RESULT,
-            {
-                operationKey: fullKey,
-                operationKind,
-                targetKey,
-                userId: ec.user.userId,
-                operationDate: ec.user.nowTimestamp,
-                resultText: JSON.stringify(kept(result))
-            },
-            true
-        )
-    return result
+    return receipts.once(
+        {receiptKind: "admin", operationType: operationKind, scopeKey: targetKey, callerKey: key, globalKey: operationKind + ":" + key},
+        action,
+        kept
+    )
 }
 // Call a service another component registered (an owner's provider), apart from the caller's transaction and errors:
 // {out} its answer, or {failure} why it has none (never thrown, so one owner that fails does not stop the others).
@@ -112,7 +95,6 @@ function pageOf(p) {
     ...lib,
     VIEW,
     MANAGE,
-    RESULT,
     requireView,
     requireManage,
     requiredReason,

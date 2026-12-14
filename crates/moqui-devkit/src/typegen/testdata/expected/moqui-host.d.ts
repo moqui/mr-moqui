@@ -1541,6 +1541,10 @@ interface MoquiServerEc {
                 serviceName: string; path: string; method: string; pathParameters: string[];
             };
         };
+        lockInTransaction(scope: "CallLimit" | "LocationOwner", key: string): boolean;
+        cleanupExpiredLocks(): void;
+        claimShareZip(key: string): string | null;
+        releaseShareZip(key: string, token: string): boolean;
         sync(): ServiceCallSync;
         async(): ServiceCallAsync;
         /** A service run when the transaction in place commits or rolls back. */

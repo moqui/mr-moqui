@@ -479,7 +479,10 @@ fn first_sync_maps_folders_and_stores_messages_files_and_threads() {
     let row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
     assert_eq!(field(&row, "statusId"), "EasActive");
     assert!(!field(&row, "lastSyncDate").is_empty());
-    assert!(field(&row, "syncLockedUntil").is_empty());
+    assert!(moqui_core::cluster::lock::Name::new("MailSync", &account)
+        .holder(&facade)
+        .unwrap()
+        .is_none());
 
     // nothing new: STATUS says so, and no folder is read
     imap.clear_log();
@@ -1921,25 +1924,16 @@ fn the_job_syncs_due_accounts_and_the_lock_keeps_one_at_a_time() {
     assert_eq!(out_text(&paused_out, "outcome"), "paused");
     let _ = errors();
     // another server holds the lock
-    update(
-        &facade,
-        "moqui.basic.email.EmailAccount",
-        ("emailAccountId", &due),
-        &[
-            ("syncLockedUntil", stamp(now() + 600_000)),
-            ("syncLockedBy", text("other-server")),
-        ],
-    );
+    let name = moqui_core::cluster::lock::Name::new("MailSync", &due);
+    let lease = name
+        .claim(&facade, "other-server", std::time::Duration::from_secs(600))
+        .unwrap()
+        .unwrap();
     let busy = call("sync#EmailAccount", &[("emailAccountId", text(&due))]);
     assert_eq!(out_text(&busy, "outcome"), "busy");
     let _ = errors();
-    // a lock left by a server that stopped ends
-    update(
-        &facade,
-        "moqui.basic.email.EmailAccount",
-        ("emailAccountId", &due),
-        &[("syncLockedUntil", stamp(now() - 1000))],
-    );
+    // The holder may release and another sync can take it. Expiry is exercised by the stalled fetch below.
+    assert!(name.release(&facade, &lease.token).unwrap());
     sync(&due);
     // a stranger reaches nothing
     user(&facade, "eve");
@@ -3414,11 +3408,14 @@ fn a_sync_whose_lease_lapsed_stops_and_leaves_the_lock_to_the_next() {
     };
     let started = Instant::now();
     let first = run(100);
-    // the second starts once the first's lease has lapsed, during its stalled fetch
+    let lock = moqui_core::cluster::lock::Name::new("MailSync", &account);
+    // The second starts after the first lease lapses during its stalled fetch.
     loop {
-        let row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
-        let until = row.get("syncLockedUntil").and_then(moqui_core::user::value_millis);
-        if !field(&row, "syncLockedBy").is_empty() && until.is_some_and(|until| until < now()) {
+        if lock
+            .holder(&facade)
+            .unwrap()
+            .is_some_and(|h| h.expires <= moqui_core::cluster::db_now(&facade))
+        {
             break;
         }
         assert!(
@@ -3431,9 +3428,8 @@ fn a_sync_whose_lease_lapsed_stops_and_leaves_the_lock_to_the_next() {
     let first = first.join().unwrap();
     assert_eq!(first.outcome, "busy", "{first:?}");
     assert_eq!(first.new_count, 0, "{first:?}");
-    let held = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
     assert!(
-        !field(&held, "syncLockedBy").is_empty(),
+        lock.holder(&facade).unwrap().is_some(),
         "the second sync keeps its lock"
     );
     assert!(by_message_id(&facade, &account, "<lapse@example.com>").is_none());
@@ -3450,7 +3446,7 @@ fn a_sync_whose_lease_lapsed_stops_and_leaves_the_lock_to_the_next() {
         1
     );
     let released = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
-    assert!(field(&released, "syncLockedBy").is_empty());
+    assert!(lock.holder(&facade).unwrap().is_none());
     assert!(
         field(&released, "lastSyncError").is_empty(),
         "the lapsed sync recorded nothing"

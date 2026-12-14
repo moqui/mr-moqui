@@ -197,17 +197,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="alertedDate" type="date-time"/>
     </entity>
 
-    <entity entity-name="CallLimitLock" package="moqui.call" runtime="true" use="transactional" cache="never">
-        <description>The row placing a phone call, a forward, a transfer to a number or an added number locks (lockKey
-            all) before it counts the calls at once and in a day against the VoicePolicy and VoiceUserSetting limits, held
-            until its transaction ends, so calls placed at once cannot pass a limit together. The count is the call rows
-            themselves: a refused call or one never placed rolls back or closes as CerRefused, which does not count.</description>
-        <field name="lockKey" type="id" is-pk="true"/>
-        <field name="lastLockedDate" type="date-time"/>
-        <seed-data>
-            <moqui.call.CallLimitLock lockKey="all"/>
-        </seed-data>
-    </entity>
 
     <entity entity-name="SipNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
         <description>A server whose SIP engine is up: its instance id (the cluster's), the SIP and SIP-over-TLS addresses
@@ -822,18 +811,6 @@ along with this software (see the LICENSE.md file). If not, see
             START applied by its time: an older one is stale (SEC-COM-90). A HELP, or a STOP the provider refused a send
             for, does not set it.</description></field>
     </entity>
-    <entity entity-name="SmsSendCount" package="moqui.call" use="transactional" cache="never">
-        <description>Texts sent a day, for the limits (VoicePolicy smsMaxPerUserPerDay, smsMaxPerDay, smsSystemMaxPerDay):
-            counterKey is user:(userId), all (the users' texts in all), system (the sends with no user, counted apart, so
-            users' texts cannot use up the budget of sign-in codes) or promo:(phoneNumber) (the promotional texts of one of
-            our numbers, smsMaxPromotionalPerNumber) or room:(chatRoomId) (a room's texts to its text members); dayDate the
-            day in UTC (yyyy-MM-dd). counterKey is id-long: a prefix and a 40-character id do not fit an id
-            (plans/Data-Model-Review.md, fault B13).</description>
-        <field name="counterKey" type="id-long" is-pk="true"/>
-        <field name="dayDate" type="text-short" is-pk="true"/>
-        <field name="sentCount" type="number-integer"/>
-        <field name="lastSentDate" type="date-time"/>
-    </entity>
     <extend-entity entity-name="VoicePolicy" package="moqui.call">
         <field name="smsMaxPerUserPerDay" type="number-integer"><description>Texts a user may send a day (200 when empty)</description></field>
         <field name="smsMaxPerDay" type="number-integer"><description>Texts the users send a day in all (2000 when empty)</description></field>
@@ -854,11 +831,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="smsSpamLookupDays" type="number-integer"><description>How long a lookup's answer is kept for its
             number (30 days when empty)</description></field>
         <field name="smsSpamLookupMaxPerDay" type="number-integer"><description>Lookups a day at most (100 when empty),
-            counted in SmsSendCount as lookup</description></field>
+            counted in BucketCounter as lookup</description></field>
         <field name="smsRoomMaxMembers" type="number-integer"><description>Text members a room has at most (10 when empty;
             plans/archive/Comms-Messaging.md §18.3 phase 18)</description></field>
         <field name="smsRoomMaxPerDay" type="number-integer"><description>Texts a room sends its text members a day (500 when
-            empty), counted in SmsSendCount as room:chatRoomId and in all</description></field>
+            empty), counted in BucketCounter as room:chatRoomId and in all</description></field>
         <field name="smsRoomAddsPerDay" type="number-integer"><description>Text members one user adds a day (20 when empty),
             counted as roomAdds:userId</description></field>
     </extend-entity>

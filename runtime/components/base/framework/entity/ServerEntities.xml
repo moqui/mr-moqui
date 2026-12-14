@@ -18,6 +18,17 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.server -->
     <!-- ========================================================= -->
 
+    <entity entity-name="NamedLock" package="moqui.server" runtime="true" use="transactional" cache="never">
+        <description>Scoped lease or transaction-only row lock. Renew and release only with the current token.</description>
+        <field name="lockScope" type="id" is-pk="true"/>
+        <field name="lockKey" type="text-medium" is-pk="true"/>
+        <field name="leaseOwner" type="text-medium"/>
+        <field name="leaseToken" type="text-medium"/>
+        <field name="claimedDate" type="date-time"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <index name="NAMED_LOCK_EXPIRE"><index-field name="leaseExpireDate"/></index>
+    </entity>
+
     <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="nontransactional" cache="never">
         <field name="visitId" type="id" is-pk="true"/>
         <field name="visitorId" type="id"/>
@@ -643,13 +654,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="approvedUntil" type="date-time"/>
         <field name="startDate" type="date-time"/>
         <field name="endDate" type="date-time"/>
-        <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
-        <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
         <relationship type="one" title="Action" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
         <relationship type="one" title="Status" related="moqui.basic.Enumeration">
             <key-map field-name="statusEnumId"/></relationship>
+        <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
+        <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
     </entity>
 
     <!-- ========== Instance settings (Admin P8) ========== -->
@@ -809,17 +820,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
     </entity>
-    <entity entity-name="OperationResult" package="moqui.server" cache="never">
-        <description>What an operation of org.moqui.admin.OperationServices answered, by the operation key its caller gave
-            (a retry, a reconciliation; later a recovery action): a repeat of the request with the same key answers the
-            first result and does nothing again. A key is one operation's: one kind, one target, one user. The result is
-            the service's safe answer (no secret, address, subject or body). Written by OperationServices only.</description>
-        <field name="operationKey" type="id-long" is-pk="true"/>
-        <field name="operationKind" type="text-short"/>
-        <field name="targetKey" type="text-medium"/>
+    <entity entity-name="BackupRequestLedger" package="moqui.server" cache="never">
+        <description>Recent backup requests by job. The runner locks this row while it checks the minimum
+            interval and daily limit. These limits apply independently of any operation receipt.</description>
+        <field name="jobName" type="text-medium" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="operationDate" type="date-time"/>
-        <field name="resultText" type="text-long"/>
+        <field name="lastRequestDate" type="date-time"/>
+        <field name="requestDatesJson" type="text-very-long"><description>Up to 20 request times, newest first,
+            in epoch milliseconds.</description></field>
+        <relationship type="one-nofk" related="moqui.service.job.ServiceJob"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <!-- Admin P13 (mr-boss plan/impl-admin.md P13; design-admin §8.1, §14 "Operational recovery"): what may be recovered
@@ -1278,13 +1288,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notAfter" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.AcmeName"/>
     </entity>
-    <entity entity-name="AcmeOrderLock" package="moqui.server" runtime="true" use="transactional" cache="never">
-        <description>The member of a cluster ordering hostName now, as ServiceJobRunLock is for a job: taken with the row
-            locked, and taken over once leaseExpireDate has passed (by the clock of the member that looks, so members'
-            clocks must agree within minutes of the 15-minute lease), so two members never order one name at once. A
-            name left AcmeOrdering with no live lock was cut off by a stop and counts as failed.</description>
-        <field name="hostName" type="text-medium" is-pk="true"/>
-        <field name="instanceId" type="text-short"/>
-        <field name="leaseExpireDate" type="date-time"/>
+    <entity entity-name="BucketCounter" package="moqui.server" cache="never" runtime="true" use="transactional">
+        <description>A cluster-wide fixed window. Each reservation checks and changes the counter under its row
+            lock. A release cannot reduce a count below zero. The window starts in UTC and expires after two windows.</description>
+        <field name="bucketId" type="id-long" is-pk="true"/>
+        <field name="counterScope" type="id"/>
+        <field name="counterKey" type="text-medium"><description>Absent for a hashed key such as an address or
+            promotional phone number.</description></field>
+        <field name="windowStartDate" type="date-time"/>
+        <field name="countValue" type="number-integer"/>
+        <field name="lastCountDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <index name="BUCKET_COUNTER_SCOPE"><index-field name="counterScope"/></index>
+        <index name="BUCKET_COUNTER_EXP"><index-field name="expireDate"/></index>
     </entity>
 </entities>

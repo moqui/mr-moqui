@@ -455,7 +455,7 @@ rules are release gates ([SIP](../interfaces/SIP.md) "Fraud controls"):
   deployment's and the user's permission, emergency numbers refused (they are dialed directly), the user's limits at
   once and per day (which count every number they added or transferred to, `CallLeg.dialedByUserId`, so adding numbers
   one by one does not get past them), the deployment's calls in a day, and the engine's own check of the class and its calls at once
-  before the INVITE. The limits are counted under one lock (`CallLimitLock`), so calls placed at once cannot pass them
+  before the INVITE. The limits are counted under one lock (`NamedLock`, scope `CallLimit`, key `all`), so calls placed at once cannot pass them
   together. A REFER is taken only from a registered phone's answered leg in a call, as its user; its target is
   a username or a number under those checks, checked before the phone is answered (403 when refused, so it keeps the
   call); an attended REFER (Replaces) is refused. A person called, transferred to or added must pass the apps'
@@ -853,7 +853,7 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   voice administrators (`VoicePolicy.alertUserGroupId`, topic `VoiceAlert`) are told once a day; `search#ChatEvents`
   leaves out a room the user has out of sight unless the Spam view's `includeFiltered` asks. Its files (each up to
   `maxInboundMediaBytes`, 5 MiB by default) are written under `chat@attachment-root` with no uploader, so no user's
-  daily upload quota counts them; a bridge's inbound file bytes are counted a day in `ChatBridgeMediaDay.byteCount`,
+  daily upload quota counts them; a bridge's inbound file bytes are counted a day in the `BridgeMedia` scope of `moqui.server.BucketCounter`,
   and a file past `channels@inbound-media-bytes-per-day` is named as not received. An inbound text runs app providers as a staff user: `file#ExternalConversation`
   signs in the room's first enabled local member (`internalLoginUser`) and calls `call#Providers` with the hook
   `external-conversation` (`mutation: true`), and the spam filter calls the `call-context` hook the same way for a

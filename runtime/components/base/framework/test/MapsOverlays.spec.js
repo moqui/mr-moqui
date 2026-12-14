@@ -109,7 +109,7 @@ spec({
         del("moqui.resource.ResourceShare", "shareId", [SHARE, FILE_SHARE])
         del("moqui.service.job.ServiceJobRun", "jobRunId", [FAKE_RUN])
         del("moqui.resource.ResourceRecent", "userId", users)
-        del("moqui.basic.client.ClientRequestRef", "userId", users)
+        del("moqui.service.OperationReceipt", "userId", users)
         for (const drive of Array.from(
             ec.entity.find("moqui.resource.ResourceDrive").condition("ownerUserId", "in", users).list()
         )) {
@@ -345,12 +345,13 @@ feature(
     {
         when() {
             // the overlapping send of the same ref committed its claim and result first, as the race leaves it
-            make("moqui.basic.client.ClientRequestRef", {
-                userId: OWNER,
-                serviceName: "org.moqui.maps.MapServices.store#Place",
-                clientRef: "maps-ovl-place-held",
+            const receipts = ec.resource.script("component://framework/service/org/moqui/OperationReceipt.js")
+            const request = receipts.client("org.moqui.maps.MapServices.store#Place", "maps-ovl-place-held")
+            make("moqui.service.OperationReceipt", {
+                ...as(OWNER, () => receipts.identity(request)),
                 resultJson: JSON.stringify({applied: true, placeId: "p-held"}),
-                createdDate: ec.user.nowTimestamp
+                createdDate: ec.user.nowTimestamp,
+                completedDate: ec.user.nowTimestamp
             })
             return {
                 held: afterFailure(OWNER, {clientRef: "maps-ovl-place-held"}),

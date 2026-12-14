@@ -774,9 +774,9 @@ feature(
     "the owner's lock row is made on first use; a group of more than four times max-audience members is refused before its snapshot",
     {
         when() {
-            sys(() => ec.entity.find("moqui.maps.LocationShareOwner").condition("ownerUserId", A).deleteAll())
+            sys(() => ec.entity.find("moqui.server.NamedLock").condition("lockScope", "LocationOwner").condition("lockKey", A).deleteAll())
             const first = as(A, "create#Share", {audienceList: [toUser(B)], thruDate: new Date(shared.now + HOUR)})
-            const lockRows = rows("moqui.maps.LocationShareOwner", {ownerUserId: A}).length
+            const lockRows = rows("moqui.server.NamedLock", {lockScope: "LocationOwner", lockKey: A}).length
             make("moqui.security.UserGroup", {userGroupId: BIG_GROUP, description: "Location shares spec, five members"})
             for (const userId of [A, B, C, I, J])
                 make("moqui.security.UserGroupMember", {userGroupId: BIG_GROUP, userId, fromDate: new Date(shared.now - DAY)})

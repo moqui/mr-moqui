@@ -8,7 +8,6 @@
 const SHARE = "moqui.maps.LocationShare"
 const AUDIENCE = "moqui.maps.LocationShareAudience"
 const AUDIENCE_MEMBER = "moqui.maps.LocationShareAudienceMember"
-const OWNER_LOCK = "moqui.maps.LocationShareOwner"
 const LATEST = "moqui.maps.LocationLatest"
 const TRAIL = "moqui.maps.LocationTrailPoint"
 const XMPP_LATEST = "moqui.maps.LocationXmppLatest"
@@ -587,33 +586,15 @@ function checkReach(share) {
 }
 
 /**
- * The owner's lock row (LocationShareOwner, which no foreign key names, so no audience insert's key check waits on it
- * on any database), made on first use in its own transaction, then locked for the rest of the caller's. It fails closed
- * (plans/archive/Location-Sharing.md §3.2, the LL1 review): the first look is a plain read, a missing row is made in its own
- * transaction, where only another request's making it at the same moment (the row there after the failure: a duplicate
- * key) is passed over and any other failure is logged; false when the row cannot then be locked, which the caller refuses.
+ * Serialize changes by owner. A lock failure must refuse the share.
  */
 function lockOwner(userId) {
-    const lockRow = () => find(OWNER_LOCK).condition("ownerUserId", userId)
-    if (!lockRow().one()) {
-        let failure = null
-        ec.message.pushErrors()
-        try {
-            ec.transaction.runRequireNew(10, "Could not make a location share lock row", () => {
-                if (!lockRow().one())
-                    ec.entity.makeValue(OWNER_LOCK).setAll({ownerUserId: userId, createdDate: ec.user.nowTimestamp}).create()
-            })
-            if (ec.message.hasError()) failure = ec.message.getErrorsString()
-        } catch (err) {
-            failure = String(err && err.message ? err.message : err)
-        } finally {
-            ec.message.clearErrors()
-            ec.message.popErrors()
-        }
-        if (failure != null && !lockRow().one())
-            ec.logger.error(`Could not make the location share lock row of user ${userId}: ${failure}`)
+    try {
+        return ec.service.lockInTransaction("LocationOwner", userId)
+    } catch (err) {
+        ec.logger.error("Could not lock the location share owner: " + err)
+        return false
     }
-    return lockRow().forUpdate(true).one() != null
 }
 
 function checkTrail(p) {

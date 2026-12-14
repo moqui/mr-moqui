@@ -34,7 +34,7 @@ Contents: [radios](#radios) · [rooms on the mesh](#rooms-on-the-mesh) · [a per
   machine, lets its registered addresses send server commands (below). Its airtime: spent in the window of what its
   budget allows, the deliveries waiting and dropped, and the budget's settings ([Airtime](#airtime)).
 - **One node holds each radio.** A coordinator thread on each node claims the mesh bridges' leases
-  (`moqui.edge.EdgeSenderLock` rows `mesh:<bridge>`) and runs a worker for each it holds, as GroupMe's push channel
+  (`moqui.server.NamedLock` rows with scope `EdgeSender` and keys `mesh:<bridge>`) and runs a worker for each it holds, as GroupMe's push channel
   does. The connection reconnects with backoff and asks the radio's battery after a quiet minute (a radio that does not answer is a lost link); a lost link marks the radio and
   the bridge not connected, and a radio that cannot be opened (no path, a public host) is written to its row and tried
   again each minute; the other radios go on. At connect the server sets the radio's clock (the radio refuses to go

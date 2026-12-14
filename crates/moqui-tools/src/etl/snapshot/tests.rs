@@ -1,0 +1,337 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use super::source::MemorySource;
+use super::*;
+
+struct File(PathBuf);
+
+impl File {
+    fn new() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        Self(std::env::temp_dir().join(format!("moqui-import-{}-{nanos}.sqlite", std::process::id())))
+    }
+
+    fn open(&self, set: &Set, target: &str, create: bool) -> Journal {
+        Journal::open(&self.0, set, target, "fixture", create).unwrap()
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+const SCOPE: &str = "A,'B:C";
+fn key(number: i32) -> Vec<Value> {
+    vec![Value::string(SCOPE), Value::I32(number)]
+}
+
+fn fixture(names: &[&str], n: i32) -> (Set, MemorySource) {
+    let mut set = Set {
+        snapshot: "frozen".into(),
+        revision: "one".into(),
+        mappings: Vec::new(),
+    };
+    let mut tables = Vec::new();
+    for &name in names {
+        let table = Table {
+            schema: "test".into(),
+            name: name.into(),
+            columns: vec!["scope".into(), "num".into()],
+            key: vec!["scope".into(), "num".into()],
+        };
+        let rows = (1..=n)
+            .map(|i| table.columns.iter().cloned().zip(key(i)).collect())
+            .collect();
+        tables.push((table.clone(), rows));
+        set.mappings.push(Mapping {
+            name: name.into(),
+            table,
+            entity: format!("t.{name}"),
+            role: "primary".into(),
+        });
+    }
+    (set, MemorySource::new(tables))
+}
+
+#[derive(Default)]
+struct Project {
+    allocated: i64,
+    fail: bool,
+}
+
+impl Mapper for Project {
+    fn project(
+        &mut self,
+        mapping: &Mapping,
+        source: &ValueMap,
+        assigned: Option<&[Value]>,
+        journal: &Journal,
+    ) -> Result<Outcome, Error> {
+        if self.fail {
+            return Ok(Outcome::Failed("conversion"));
+        }
+        let mut row = source.clone();
+        if mapping.name == "child" {
+            let key = mapping.table.key(source)?;
+            let Some(parent) = journal.resolve("parent", &key)? else {
+                return Ok(Outcome::Blocked {
+                    mapping: "parent".into(),
+                    key,
+                });
+            };
+            row.insert("parentKey".into(), Value::List(parent));
+        } else if mapping.name == "other" && row["num"] == Value::I32(2) {
+            return Ok(Outcome::Excluded("disposable"));
+        }
+        let key = match assigned {
+            Some(key) => key.to_vec(),
+            None => {
+                self.allocated += 1;
+                vec![Value::string(&mapping.entity), Value::I64(self.allocated)]
+            }
+        };
+        Ok(Outcome::Write { key, row })
+    }
+}
+
+#[derive(Default)]
+struct Sink {
+    rows: BTreeMap<String, ValueMap>,
+    reject_first: bool,
+    replays: usize,
+    largest: usize,
+}
+
+impl Target for Sink {
+    fn write(&mut self, mapping: &Mapping, rows: &[Write]) -> Result<(), Error> {
+        self.largest = self.largest.max(rows.len());
+        // Refuse the whole transaction before changing any rows. An independent sibling can retry alone.
+        if self.reject_first && mapping.name == "parent" && rows.iter().any(|w| w.row["num"] == Value::I32(1)) {
+            return Err(Error::new("fixture refusal"));
+        }
+        for write in rows {
+            let key = encode(&write.key)?;
+            if let Some(old) = self.rows.get(&key) {
+                assert!(write.replay);
+                assert_eq!(old, &write.row);
+            }
+            self.replays += usize::from(write.replay);
+            self.rows.insert(key, write.row.clone());
+        }
+        Ok(())
+    }
+}
+
+fn interrupt(_: &Mapping) -> Result<(), Error> {
+    Err(Error::new("fixture interruption"))
+}
+
+#[test]
+fn a_retry_behind_the_checkpoint_unblocks_only_after_the_parent_is_durable() {
+    let (set, mut source) = fixture(&["parent", "child", "other"], 4);
+    let file = File::new();
+    let mut journal = file.open(&set, "a", true);
+    let mut mapper = Project::default();
+    let mut sink = Sink {
+        reject_first: true,
+        ..Default::default()
+    };
+    run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(journal.counts("parent").unwrap()["failed"], 1);
+    assert_eq!(journal.counts("child").unwrap()["blocked"], 1);
+    assert_eq!(journal.counts("other").unwrap()["excluded"], 1);
+    assert_eq!(journal.counts("other").unwrap()["written"], 3);
+    assert!(journal.resolve("parent", &key(1)).unwrap().is_none());
+    let reserved = journal
+        .assigned(&set.mappings[0], &encode(&key(1)).unwrap())
+        .unwrap()
+        .unwrap();
+    for m in &set.mappings {
+        assert_eq!(journal.position(m).unwrap(), Some(key(4)));
+    }
+    assert_eq!(sink.rows.len(), 9);
+    sink.reject_first = false;
+    // The target writes the corrected parent, then stops before the retry can be checkpointed.
+    assert!(run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 2, interrupt).is_err());
+    assert_eq!(sink.rows.len(), 10);
+    assert!(journal.resolve("parent", &key(1)).unwrap().is_none());
+    drop(journal);
+    let mut journal = file.open(&set, "a", false);
+    run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
+    assert_eq!(sink.rows.len(), 11);
+    assert_eq!(sink.replays, 1);
+    assert_eq!(journal.resolve("parent", &key(1)).unwrap().unwrap(), reserved);
+    let child = journal.resolve("child", &key(1)).unwrap().unwrap();
+    assert_eq!(sink.rows[&encode(&child).unwrap()]["parentKey"], Value::List(reserved));
+    for wrong in [
+        vec![Value::I32(1), Value::string(SCOPE)],
+        vec![Value::string(SCOPE), Value::I64(1)],
+        vec![Value::string(SCOPE), Value::string("1")],
+        vec![Value::string("a,'b:c"), Value::I32(1)],
+    ] {
+        assert!(journal.resolve("parent", &wrong).unwrap().is_none());
+    }
+    assert_eq!(
+        journal.counts("child").unwrap(),
+        BTreeMap::from([("written".into(), 4)])
+    );
+}
+
+#[test]
+fn resume_across_a_page_boundary_and_reuse_ids_for_a_different_target() {
+    let (mut set, mut source) = fixture(&["parent"], 7);
+    set.mappings[0].table.columns.clear();
+    let file = File::new();
+    let mut journal = file.open(&set, "a", true);
+    let mut mapper = Project::default();
+    let mut a = Sink::default();
+    let mut pages = 0;
+    run(&set, &mut source, &mut journal, &mut mapper, &mut a, 3, |m| {
+        pages += 1;
+        if pages == 2 {
+            interrupt(m)
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    assert_eq!(journal.position(&set.mappings[0]).unwrap(), Some(key(3)));
+    assert_eq!(journal.counts("parent").unwrap()["pending"], 3);
+    assert_eq!(a.rows.len(), 6);
+    drop(journal);
+    let mut journal = file.open(&set, "a", false);
+    run(&set, &mut source, &mut journal, &mut mapper, &mut a, 2, |_| Ok(())).unwrap();
+    assert_eq!((a.rows.len(), a.replays, mapper.allocated), (7, 3, 7));
+    let last = journal.resolve("parent", &key(7)).unwrap();
+    drop(journal);
+    let mut journal = file.open(&set, "b", false);
+    assert!(journal.resolve("parent", &key(7)).unwrap().is_none());
+    let mut b = Sink::default();
+    run(&set, &mut source, &mut journal, &mut mapper, &mut b, 4, |_| Ok(())).unwrap();
+    assert_eq!(b.rows, a.rows);
+    assert_eq!(journal.resolve("parent", &key(7)).unwrap(), last);
+    assert_eq!((b.replays, b.largest, mapper.allocated), (0, 4, 7));
+}
+
+#[test]
+fn changed_inputs_fail_before_any_target_writes() {
+    let (set, mut source) = fixture(&["parent", "child"], 2);
+    let file = File::new();
+    assert!(Journal::open(&file.0, &set, "a", "fixture", false).is_err());
+    drop(file.open(&set, "a", true));
+    for change in 0..5 {
+        let mut changed = set.clone();
+        match change {
+            0 => changed.snapshot.push('!'),
+            1 => changed.revision.push('!'),
+            2 => changed.mappings[0].role.push('!'),
+            3 => changed.mappings[0].table.key.reverse(),
+            _ => changed.mappings.reverse(),
+        }
+        assert!(Journal::open(&file.0, &changed, "a", "fixture", false).is_err());
+    }
+    let mut journal = file.open(&set, "a", false);
+    let mut sink = Sink::default();
+    let mut mapper = Project::default();
+    let mut changed = set.clone();
+    changed.revision.push('!');
+    assert!(
+        run(&changed, &mut source, &mut journal, &mut mapper, &mut sink, 2, |_| Ok(
+            ()
+        ))
+        .is_err()
+    );
+    let (_, mut incomplete) = fixture(&["parent"], 2);
+    assert!(
+        run(&set, &mut incomplete, &mut journal, &mut mapper, &mut sink, 2, |_| Ok(
+            ()
+        ))
+        .is_err()
+    );
+    assert!(sink.rows.is_empty());
+}
+
+#[test]
+fn persistent_row_failures_outlive_the_ui_limit() {
+    let (set, mut source) = fixture(&["parent"], 1001);
+    let file = File::new();
+    let mut journal = file.open(&set, "a", true);
+    let mut mapper = Project {
+        fail: true,
+        ..Default::default()
+    };
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 79, |_| Ok(())).unwrap();
+    assert_eq!(journal.counts("parent").unwrap()["failed"], 1001);
+    drop(journal);
+    let mut journal = file.open(&set, "a", false);
+    mapper.fail = false;
+    run(&set, &mut source, &mut journal, &mut mapper, &mut sink, 79, |_| Ok(())).unwrap();
+    assert_eq!(
+        journal.counts("parent").unwrap(),
+        BTreeMap::from([("written".into(), 1001)])
+    );
+    assert_eq!((sink.largest, sink.rows.len()), (79, 1001));
+}
+
+#[test]
+fn a_reconciled_seed_resolves_for_dependents_but_cannot_change_id_on_a_new_target() {
+    struct Seed(&'static str);
+    impl Mapper for Seed {
+        fn project(&mut self, _: &Mapping, _: &ValueMap, _: Option<&[Value]>, _: &Journal) -> Result<Outcome, Error> {
+            Ok(Outcome::Reconciled(vec![Value::string(self.0)]))
+        }
+    }
+    let (set, mut source) = fixture(&["seed"], 1);
+    let file = File::new();
+    let mut sink = Sink::default();
+    let mut journal = file.open(&set, "one", true);
+    run(
+        &set,
+        &mut source,
+        &mut journal,
+        &mut Seed("stable"),
+        &mut sink,
+        1,
+        interrupt,
+    )
+    .unwrap();
+    assert_eq!(
+        journal.resolve("seed", &key(1)).unwrap(),
+        Some(vec![Value::string("stable")])
+    );
+    assert!(sink.rows.is_empty());
+    drop(journal);
+    let mut journal = file.open(&set, "two", false);
+    assert!(run(
+        &set,
+        &mut source,
+        &mut journal,
+        &mut Seed("different"),
+        &mut sink,
+        1,
+        interrupt
+    )
+    .is_err());
+    assert!(journal.resolve("seed", &key(1)).unwrap().is_none());
+}

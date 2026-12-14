@@ -25,7 +25,7 @@ use moqui_lib::sync::{lock, read, write};
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::transaction::TransactionAttribute;
 
-const SEMAPHORE_ENTITY: &str = "moqui.service.semaphore.ServiceParameterSemaphore";
+const SEMAPHORE_ENTITY: &str = crate::cluster::lock::ENTITY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceKind {

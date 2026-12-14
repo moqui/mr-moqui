@@ -32,7 +32,7 @@ const NONE = "EDGE_SCREENS_SPEC_NONE"
 const ERP = "erp.edge-screens-spec.example.test"
 const SHOP = "shop.edge-screens-spec.example.test"
 const MEMBER = "moqui.server.ClusterMember"
-const LOCK = "moqui.edge.EdgeSenderLock"
+const LOCK = "moqui.server.NamedLock"
 // a member of this node's cluster that stopped a day ago, with its link address
 const EDGE2 = "edge-screens-spec-edge2"
 const EDGE2_URL = "https://edge2.edge-screens-spec.example.test"
@@ -130,7 +130,7 @@ spec({
             ec.entity.find(PORT).condition("pairedNodeId", "in", NODES).deleteAll()
             ec.entity.find(CLIENT).condition("pairedNodeId", "in", NODES).deleteAll()
             ec.entity.find(MEMBER).condition("instanceId", EDGE2).deleteAll()
-            ec.entity.find(LOCK).condition("lockName", "sipTrunks").deleteAll()
+            ec.entity.find(LOCK).condition("lockScope", "EdgeSender").condition("lockKey", "sipTrunks").deleteAll()
             ec.entity.find("moqui.security.UserAccount").condition("userId", NONE).deleteAll()
         })
     }
@@ -548,7 +548,7 @@ feature("Edge cluster lists this node's cluster with each member's link address,
             binaryVersion: "0.1.0-spec", edgeLinkUrl: EDGE2_URL}).create())
         // this node registers the trunks: it holds the lock row its SIP engine would renew (no engine runs here)
         const own = String(edge(() => invoke("get#EdgeCluster")).memberList.find((member) => member.thisMember).instanceId)
-        sys(() => ec.entity.makeValue(LOCK).setAll({lockName: "sipTrunks", instanceId: own,
+        sys(() => ec.entity.makeValue(LOCK).setAll({lockScope: "EdgeSender", lockKey: "sipTrunks", leaseOwner: own, leaseToken: "fixture-claim",
             leaseExpireDate: new Date(Date.now() + 600000), claimedDate: new Date()}).createOrUpdate())
         // this node's own address is not https, so its Hello answer would send none
         // paired with a front node by its .env, the link not running here
@@ -559,7 +559,7 @@ feature("Edge cluster lists this node's cluster with each member's link address,
                 tui: render("john.doe", "apps/system/EdgeClients/EdgeCluster", {}, null, "tui")
             })))))
         // a lapsed lease registers nothing
-        sys(() => ec.entity.makeValue(LOCK).setAll({lockName: "sipTrunks", leaseExpireDate: new Date(Date.now() - 60000)}).update())
+        sys(() => ec.entity.makeValue(LOCK).setAll({lockScope: "EdgeSender", lockKey: "sipTrunks", leaseExpireDate: new Date(Date.now() - 60000)}).update())
         context.lapsed = edge(() => invoke("get#EdgeCluster"))
         context.plain = invoke("get#EdgeCluster")
     },

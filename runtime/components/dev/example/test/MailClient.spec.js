@@ -308,12 +308,14 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         for (let attempt = 0; attempt < 1000 && (synced == null || synced.outcome == "busy"); attempt++)
             synced = mail("sync#EmailAccount", { emailAccountId: remote })
         const account = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", remote).one()
+        const liveSyncs = ec.entity.find("moqui.server.NamedLock").condition("lockScope", "MailSync").condition("lockKey", remote)
+            .condition("leaseExpireDate", "greater", ec.user.nowTimestamp).disableAuthz().count()
         const due = mail("sync#DueEmailAccounts")
-        return { imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due, together, counted,
+        return { imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, liveSyncs, due, together, counted,
             flagged: ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", local).condition("isFlagged", "Y").count(),
             stillQueued: ec.entity.find("moqui.basic.email.EmailRemoteChange").condition("emailAccountId", remote).count() }
     },
-    then({ imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, due, together, counted, flagged,
+    then({ imported, again, files, fileText, ran, rules, ruleId, labels, queued, synced, account, liveSyncs, due, together, counted, flagged,
         stillQueued }) {
         imported.importedCount == 2
         again.importedCount == 0
@@ -333,7 +335,7 @@ feature("an import, rules, the remote change queue and a sync whose server is no
         // the kind of failure, not the server's own text (SEC-MAIL-94)
         synced.message.includes("internal address")
         account.statusId == "EasError"
-        account.syncLockedUntil == null
+        liveSyncs == 0
         due.failedCount >= 0
         stillQueued == 1
     },

@@ -83,6 +83,16 @@ Protocols and the mail queue (Admin P12). `ConfigurationServices.get#ProtocolRea
 - The operator socket's `listeners` and `listener <name> on|off`, and with `service` (`--service`) the services carried on a listener (`crates/moqui-host/src/operator/commands.rs`), call the same code for root and the socket's group only (the server's own user runs only `status`); a service's change writes its switch alone, as `set#Listener`'s does, and core refuses a port, address, access or `now` with it and `allMembers` from the socket. No permission or recent sign-in is asked: the socket's access is the authorization. The lockout guard does not apply, as the socket needs no listener and is itself the way back; the public HTTP and dependents confirmations do, and the audit line names the peer's uid, for a refusal too (a peer that may run only `status`, a server not serving yet, a request missing its listener or state), under the listener or its service (`HTTPS's dav`).
 - A holder can make the server unreachable over the network by confirming; the ways back need access to the server's machine (the operator socket, the conf and SIGHUP). `CONF_EDIT` reaches the same settings by editing the conf.
 
+### Operation receipts
+
+A caller must still pass the service permission check on a retry. `OperationReceipt.js` claims a unique key
+before acting and compares the original user, operation, scope and any request hash before returning a
+recorded answer. Admin operations preserve globally reserved keys. Client references are scoped to the user
+and service and deliberately return the first answer even when parameters change. Only safe results belong
+on the receipt. Generic reads and writes are refused for both `OperationReceipt` and `BackupRequestLedger`.
+Removing expired receipts leaves backup limits and the history of job runs intact. See the `OperationReceipt`
+and `AdminBackups` regression specs.
+
 ### System messages and recovery
 
 System messages, recovery and message types (Admin P13). `OperationServices.find#Messages`, `get#Message`, `preview#Recovery` and `execute#Recovery` (bodies in `OperationMessages.js` and `OperationRecovery.js`; added to the `AdminOperationServices` grant by name) read the transport outcomes of system messages and dispatch a retry, a reconciliation or a cancellation to what the message type's owner registered; `ConfigurationServices.find#MessageTypes`, `get#MessageTypeUse` and `store#MessageType` (`ConfigurationMessageTypes.js`; the `AdminMessageTypeServices` grant, `ADMIN_CONNECTION_VIEW` and `ADMIN_CONNECTION_MANAGE`) read the message types and change what an owner registered.

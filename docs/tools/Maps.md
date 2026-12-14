@@ -512,7 +512,7 @@ the server), for its cache seconds or, when empty, the answer's own `Cache-Contr
 (`RATE_LIMITED`, not queued), 1 for Nominatim and Photon when empty: a request claims its slot atomically, on each server
 by itself, so a cluster of n servers may send n times the rate. Its requests per day, when set, are the most searches it is
 sent in a calendar day (UTC), refused past that (`DAILY_LIMIT`): a search claims one by locking the provider's
-`moqui.maps.MapProviderDayCount` row in a transaction of its own before it is sent, so the servers of a cluster share the
+`MapProvider` row in `moqui.server.BucketCounter` in a transaction of its own before it is sent, so the servers of a cluster share the
 day's count (a cached answer and the connection test claim none). Browse's search asks the geocoder third, after saved places and records and the postal codes, only
 when one is enabled, and says which service was asked and its attribution. Opening a map or the local-map dialog never
 calls it: an address leaves the server only when the user searches.
@@ -1005,8 +1005,9 @@ The services are `org.moqui.maps.LocationServices` (`framework/service/org/moqui
 in `LocationShares.js`), every signed-in user's for their own shares (`LocationShareServices`, framework
 `data/MapsLocationData.xml`). The entities (`moqui.maps`, `framework/entity/MapLocationEntities.xml`) are
 `LocationShare`, `LocationShareAudience`, `LocationShareAudienceMember` (a group entry's snapshot),
-`LocationShareOwner` (the lock row of an owner's share count), `LocationLatest`, `LocationTrailPoint` and
-`LocationXmppLatest` (the owner's XMPP app's latest, for the share's XMPP contacts only). The hourly job
+`LocationLatest`, `LocationTrailPoint` and
+`LocationXmppLatest` (the owner's XMPP app's latest, for the share's XMPP contacts only).
+The share count is serialized by a `moqui.server.NamedLock` row with scope `LocationOwner` and the owner's user ID as key. The hourly job
 `clean_LocationShares_hourly` ends and removes them ([Retention and trails](#retention-and-trails)).
 
 ### Who sees what

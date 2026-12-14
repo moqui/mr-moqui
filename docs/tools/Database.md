@@ -660,6 +660,90 @@ Load into… call.
 - **`load#SpreadsheetEntity`** keeps its parameters and runs as an inline mapping in the caller's transaction, stopping
   at the first error.
 
+## Offline snapshot import
+
+`moqui import-snapshot` reads each frozen source table in complete unique-key order. It uses reviewed mapping sets compiled
+into the binary. The command has no web endpoint or job. Ordinary Tools ETL mappings cannot select this writer.
+Use a build with embedded PostgreSQL and a **separate, disposable dev or test runtime**. Seed an empty target
+and stop its server and database. Keep all other writers off until the rehearsal ends. The importer starts
+the embedded cluster itself, refuses an active cluster or another importer, and holds scheduled work.
+
+The operator signs in normally and needs active `ADMIN` membership. The command runs outside a service stack.
+Give the operator direct entity permissions to create mapped records and read them for replay. The writer
+checks authorization and uses target encryption and database constraints. To preserve
+source history it turns off entity ECA rules, audit generation and data feeds during writes. A row with an
+explicitly unknown source stamp keeps it unknown.
+
+### Run the fixture
+
+1. On a separate PostgreSQL source, create the two fixture tables and rows below. Give a read-only account
+   access to them, freeze the source and keep it available for reads. The fixture maps `kind` to
+   `moqui.basic.EnumerationType` and `item` to `moqui.basic.Enumeration` by the recorded parent key.
+   Both IDs must start with `Fixture` and fit 40 bytes. Use distinct item IDs across all kinds.
+
+   ```sql
+   CREATE TABLE public.snapshot_fixture_kind (kind text PRIMARY KEY, description text);
+   CREATE TABLE public.snapshot_fixture_item (kind text, item text, description text, PRIMARY KEY (kind, item));
+   INSERT INTO public.snapshot_fixture_kind VALUES ('FixtureDemo', 'Example');
+   INSERT INTO public.snapshot_fixture_item VALUES ('FixtureDemo', 'Fixture1', 'One'), ('FixtureDemo', 'Fixture2', 'Two');
+   ```
+
+2. Set `MOQUI_RUNTIME` to the dedicated runtime and `MOQUI_SHARED_RUNTIME=off`. Run `moqui load` and provision
+   a temporary administrator. This example uses username `operator` and user ID `IMPORT_OPERATOR`. Save the
+   following as `fixture-access.xml` and load it with `moqui load location=/absolute/path/to/fixture-access.xml`.
+   These grants are only for this disposable runtime.
+
+   ```xml
+   <entity-facade-xml type="install">
+       <moqui.security.UserGroup userGroupId="ImportMapping" description="Offline mapping operator"/>
+       <moqui.security.UserGroupMember userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
+       <moqui.security.ArtifactGroup artifactGroupId="SnapshotFixture" description="Offline fixture"/>
+       <moqui.security.ArtifactGroupMember artifactGroupId="SnapshotFixture" artifactTypeEnumId="AT_ENTITY"
+               nameIsPattern="N" inheritAuthz="N" artifactName="moqui.basic.Enumeration"/>
+       <moqui.security.ArtifactGroupMember artifactGroupId="SnapshotFixture" artifactTypeEnumId="AT_ENTITY"
+               nameIsPattern="N" inheritAuthz="N" artifactName="moqui.basic.EnumerationType"/>
+       <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotCreate" userGroupId="ImportMapping"
+               artifactGroupId="SnapshotFixture" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_CREATE"/>
+       <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotView" userGroupId="ImportMapping"
+               artifactGroupId="SnapshotFixture" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+   </entity-facade-xml>
+   ```
+
+3. Save the source settings privately outside both databases, with mode `0600` on Unix. Replace the example
+   values with the frozen source's identity and credentials. The identity should bind to an independently
+   verified dump digest. The CLI checks it against the settings and journal. It reads the live frozen database
+   and does not calculate a dump digest itself. The optional TLS fields are `ssl_mode` and `ssl_root_cert`.
+
+   ```json
+   {"snapshot":"fixture-001","db_type":"postgres","host":"127.0.0.1","port":5432,
+    "database":"fixture","user":"snapshot_reader","password":"replace-with-source-password"}
+   ```
+
+4. Supply the **target operator** password through a private pipe. Keep the journal in a private directory.
+   Disable login history for the rehearsal so the operator's login does not add to imported history.
+   For example, in Bash, run this from that directory after setting the runtime variables.
+
+   ```bash
+   export moqui_conf__user_facade__login__history_store=false
+   read -rs -p 'Disposable operator password: ' operator_password
+   printf '%s\n' "$operator_password" | moqui import-snapshot --set fixture \
+       --source source.json --snapshot fixture-001 --operator operator --journal map.db --create
+   unset operator_password
+   ```
+
+The expected result is one written kind and two written items. `--page-size` accepts 1 through 4096 and
+defaults to 512. To exercise recovery, add `--interrupt-after-page 1` to the first run. This stops after
+the first page of writes and before its checkpoint. Rerun without the interruption flag and **without
+`--create`**. Already committed data must match for replay to succeed.
+
+### Resume and reconcile
+
+Keep the SQLite journal across retries. Its `etl_key_map` belongs to the snapshot and mapping revision.
+Each target has separate `checkpoint` and `outcome` records. A new seeded target can reuse the same journal
+to recover the assigned IDs. Each mapping's source count must match its outcomes. Only `written` and
+`excluded` are final. Review exclusions, correct target dependencies and resume any `failed`, `blocked`
+or interrupted rows. Do not edit the frozen source or skip over errors by creating a new journal.
+
 ## Database
 
 - **Overview** (`Database/Overview.xml`): the server, version, uptime and size, and what the Tools screens can do on

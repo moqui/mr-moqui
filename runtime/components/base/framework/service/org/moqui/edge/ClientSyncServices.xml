@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- What a client that queues its requests offline and sends them again after a lost answer relies on
-    (plans/archive/Mobile-Desktop.md MD5, docs/ui/Desktop-Client.md): a request made once by its clientRef (ClientRequestRef), and
+    (plans/archive/Mobile-Desktop.md MD5, docs/ui/Desktop-Client.md): a request made once by its clientRef (OperationReceipt), and
     files sent in chunks that go on where an upload was cut off (ClientUpload). Both belong to the user who made them. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
@@ -43,16 +43,12 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             if (!userId) { ec.message.addError('No user'); return }
             if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(String(clientRef))) { ec.message.addError(ec.l10n.localize('A clientRef is up to 64 letters, digits and _ . : -')); return }
-            const row = ec.entity.find('moqui.basic.client.ClientRequestRef').condition({userId: userId, serviceName: serviceName, clientRef: String(clientRef)})
-                    .disableAuthz().one()
-            if (row) {
+            const receipts = ec.resource.script('component://framework/service/org/moqui/OperationReceipt.js')
+            const claim = receipts.claim(receipts.client(serviceName, clientRef))
+            if (claim.duplicate) {
                 duplicate = true
-                try { result = row.resultJson ? JSON.parse(row.resultJson) : {} } catch (err) { result = {} }
-                return
+                try { result = claim.row.resultJson ? JSON.parse(claim.row.resultJson) : {} } catch (err) { result = {} }
             }
-            const claim = ec.entity.makeValue('moqui.basic.client.ClientRequestRef')
-            claim.setFields({userId: userId, serviceName: serviceName, clientRef: String(clientRef), createdDate: ec.user.nowTimestamp}, true, null, null)
-            claim.create()
         ]]></script></actions>
     </service>
 
@@ -80,14 +76,9 @@ along with this software (see the LICENSE.md file). If not, see
                 json = '{}'
             }
             if (json.length > 262144) json = '{}'
-            const pk = {userId: userId, serviceName: serviceName, clientRef: String(clientRef)}
-            const row = ec.entity.find('moqui.basic.client.ClientRequestRef').condition(pk).disableAuthz().one()
-            if (row) { row.set('resultJson', json); row.update() }
-            else {
-                const created = ec.entity.makeValue('moqui.basic.client.ClientRequestRef')
-                created.setFields(Object.assign({resultJson: json, createdDate: ec.user.nowTimestamp}, pk), true, null, null)
-                created.create()
-            }
+            const receipts = ec.resource.script('component://framework/service/org/moqui/OperationReceipt.js')
+            const claim = receipts.claim(receipts.client(serviceName, clientRef))
+            receipts.complete(claim.row, json)
         ]]></script></actions>
     </service>
 
@@ -128,10 +119,12 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="days" type="Integer"/></in-parameters>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
-            const keep = Math.max(1, Number(days || ec.factory.getConfValue('client-sync@request-keep-days') || 30))
-            const before = Number(ec.user.nowTimestamp) - keep * 86400000
-            removedCount = Number(ec.entity.find('moqui.basic.client.ClientRequestRef').condition('createdDate', 'less', String(before))
-                    .disableAuthz().deleteAll() || 0)
+            const now = Number(ec.user.nowTimestamp)
+            const receipts = ec.entity.find('moqui.service.OperationReceipt').disableAuthz()
+            if (days) receipts.condition('receiptKind', 'client')
+                    .condition('createdDate', 'less', String(now - Math.max(1, Number(days)) * 86400000))
+            else receipts.condition('expireDate', 'less-equals', String(now))
+            removedCount = Number(receipts.deleteAll() || 0)
         ]]></script></actions>
     </service>
 

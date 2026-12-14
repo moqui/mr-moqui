@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rows of ACME (`moqui.server.AcmeName`, `AcmeChallenge`, `AcmeCertificate`, `AcmeOrderLock`) and the files each
+//! The rows of ACME (`moqui.server.AcmeName`, `AcmeChallenge`, `AcmeCertificate`, `NamedLock` scope `AcmeOrder`) and the files each
 //! member writes from them. Each function runs in a transaction of its own with authorization off: the screen's
 //! services have checked their caller, and the rest is the order's own bookkeeping.
 //!
@@ -38,7 +38,7 @@ use super::Acme;
 pub(crate) const NAME: &str = "moqui.server.AcmeName";
 pub(crate) const CHALLENGE: &str = "moqui.server.AcmeChallenge";
 pub(crate) const CERTIFICATE: &str = "moqui.server.AcmeCertificate";
-const LOCK: &str = "moqui.server.AcmeOrderLock";
+const LOCK: &str = moqui_core::cluster::lock::ENTITY;
 pub(crate) const ORDERING: &str = "AcmeOrdering";
 pub(crate) const ISSUED: &str = "AcmeIssued";
 pub(crate) const FAILED: &str = "AcmeFailed";
@@ -209,11 +209,16 @@ pub(crate) fn remove(factory: &ExecutionContextFactory, host: &str) -> Result<bo
         else {
             return Ok(false);
         };
-        for entity in [CERTIFICATE, CHALLENGE, LOCK] {
+        for entity in [CERTIFICATE, CHALLENGE] {
             if let Some(other) = facade.find(entity)?.eq("hostName", Value::string(host)).one()? {
                 other.delete(&facade)?;
             }
         }
+        facade
+            .find(LOCK)?
+            .eq("lockScope", Value::string("AcmeOrder"))
+            .eq("lockKey", Value::string(host))
+            .delete_all()?;
         row.delete(&facade)?;
         Ok(true)
     })?;
@@ -333,59 +338,43 @@ pub(crate) fn refused_challenge(
     }
 }
 
-/// Take `host`'s order lock for `instance`: true when this member may order it now, false when another member holds
-/// it and its lease has not run out.
-pub(crate) fn claim_lock(factory: &ExecutionContextFactory, host: &str, instance: &str) -> Result<bool, Error> {
-    let facade = facade(factory)?;
-    let now = moqui_core::user::now_millis();
-    let lease = now + i64::try_from(LEASE.as_millis()).unwrap_or(i64::MAX / 2);
-    committed(&facade, LOCK, || {
-        let held = facade
-            .find(LOCK)?
-            .eq("hostName", Value::string(host))
-            .for_update(true)
-            .one()?;
-        let mut row = facade.make_value(LOCK)?;
-        row.set("hostName", Value::string(host));
-        row.set("instanceId", Value::string(instance));
-        row.set("leaseExpireDate", moqui_core::user::stamp_value(lease));
-        match held {
-            None => row.create(&facade)?,
-            Some(held) => {
-                let other = text(&held, "instanceId");
-                let live = millis(&held, "leaseExpireDate").is_some_and(|until| until > now);
-                if other != instance && live {
-                    return Ok(false);
-                }
-                row.update(&facade)?;
-            }
-        }
-        Ok(true)
-    })
+fn order_lock(host: &str) -> moqui_core::cluster::lock::Name<'_> {
+    moqui_core::cluster::lock::Name::new("AcmeOrder", host)
 }
 
-pub(crate) fn release_lock(factory: &ExecutionContextFactory, host: &str, instance: &str) -> Result<(), Error> {
-    let facade = facade(factory)?;
-    committed(&facade, LOCK, || {
-        if let Some(row) = facade.find(LOCK)?.eq("hostName", Value::string(host)).one()? {
-            if text(&row, "instanceId") == instance {
-                row.delete(&facade)?;
-            }
-        }
-        Ok(())
-    })
+/// Acquire a fresh token even on a subsequent order by the same member.
+pub(crate) fn claim_lock(
+    factory: &ExecutionContextFactory,
+    host: &str,
+    instance: &str,
+) -> Result<Option<String>, Error> {
+    Ok(order_lock(host)
+        .claim(&facade(factory)?, instance, LEASE)?
+        .map(|claim| claim.token))
+}
+
+pub(crate) fn check_lock(factory: &ExecutionContextFactory, host: &str, token: &str) -> Result<(), Error> {
+    if !order_lock(host).check(&facade(factory)?, token)? {
+        return Err(Error::new(format!("the order lock of {host} lapsed")));
+    }
+    Ok(())
+}
+
+pub(crate) fn release_lock(factory: &ExecutionContextFactory, host: &str, token: &str) -> Result<(), Error> {
+    order_lock(host).release(&facade(factory)?, token)?;
+    Ok(())
 }
 
 /// The names whose order lock some member holds now: those being ordered.
 pub(crate) fn live_locks(factory: &ExecutionContextFactory) -> Result<HashSet<String>, Error> {
     let facade = facade(factory)?;
-    let now = moqui_core::user::now_millis();
+    let now = moqui_core::cluster::db_now(&facade);
     committed(&facade, LOCK, || {
-        let rows = facade.find(LOCK)?.list()?;
+        let rows = facade.find(LOCK)?.eq("lockScope", Value::string("AcmeOrder")).list()?;
         Ok(rows
             .iter()
             .filter(|row| millis(row, "leaseExpireDate").is_some_and(|until| until > now))
-            .map(|row| text(row, "hostName"))
+            .map(|row| text(row, "lockKey"))
             .collect())
     })
 }
@@ -393,13 +382,8 @@ pub(crate) fn live_locks(factory: &ExecutionContextFactory) -> Result<HashSet<St
 /// Whether another member holds `host`'s order lock now.
 pub(crate) fn locked_elsewhere(factory: &ExecutionContextFactory, host: &str, instance: &str) -> Result<bool, Error> {
     let facade = facade(factory)?;
-    let now = moqui_core::user::now_millis();
-    committed(&facade, LOCK, || {
-        let held = facade.find(LOCK)?.eq("hostName", Value::string(host)).one()?;
-        Ok(held.is_some_and(|held| {
-            text(&held, "instanceId") != instance && millis(&held, "leaseExpireDate").is_some_and(|until| until > now)
-        }))
-    })
+    let holder = order_lock(host).holder(&facade)?;
+    Ok(holder.is_some_and(|held| held.owner != instance && held.expires > moqui_core::cluster::db_now(&facade)))
 }
 
 /// A certificate an order got.

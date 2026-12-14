@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="heartbeatAgeMs" type="Long"/><parameter name="version"/>
                 <parameter name="thisMember" type="Boolean"/>
                 <parameter name="registersTrunks" type="Boolean"><description>It registers the SIP trunks: it holds the
-                    lock row sipTrunks (moqui.edge.EdgeSenderLock) while its lease lasts by the database's clock; of the
+                    lock row sipTrunks (moqui.server.NamedLock (EdgeSender)) while its lease lasts by the database's clock; of the
                     members' SIP engines, only that one registers them.</description></parameter>
             </parameter></parameter>
             <parameter name="frontList" type="List"><description>The front node this node is paired with

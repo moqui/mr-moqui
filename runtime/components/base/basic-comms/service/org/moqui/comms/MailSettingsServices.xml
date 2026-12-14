@@ -389,9 +389,11 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.pushErrors()
                 try {
                     const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', id)
-                            .selectField('emailAccountId').selectField('syncLockedUntil').selectField('lastSyncDate')
+                            .selectField('emailAccountId').selectField('lastSyncDate')
                             .selectField('quotaBytes').selectField('quotaFullDate').one()
-                    const lockedUntil = toMillis(row?.syncLockedUntil)
+                    const lock = ec.entity.find('moqui.server.NamedLock').condition('lockScope', 'MailSync')
+                            .condition('lockKey', id).selectField('leaseExpireDate').disableAuthz().one()
+                    const lockedUntil = toMillis(lock?.leaseExpireDate)
                     const lastSync = toMillis(account.lastSyncDate ?? row?.lastSyncDate)
                     const server = account.emailServerId ? ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', account.emailServerId)
                             .selectField('authTypeEnumId,oauthProviderEnumId,storeHost,storePort,storeProtocol,smtpHost,smtpPort,smtpSsl,smtpStartTls').one() : null
@@ -1170,8 +1172,9 @@ along with this software (see the LICENSE.md file). If not, see
             for (const account of Array.from(access?.accountList || [])) {
                 if (account.isInternal || !account.emailServerId) continue
                 if (emailAccountId && account.emailAccountId !== emailAccountId) continue
-                const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', account.emailAccountId).selectField('syncLockedUntil').one()
-                const locked = toMillis(row?.syncLockedUntil)
+                const row = ec.entity.find('moqui.server.NamedLock').condition('lockScope', 'MailSync')
+                        .condition('lockKey', account.emailAccountId).selectField('leaseExpireDate').disableAuthz().one()
+                const locked = toMillis(row?.leaseExpireDate)
                 accountList.push({emailAccountId: account.emailAccountId, accountName: account.accountName || account.emailAddress,
                     syncing: locked != null && locked > now})
             }

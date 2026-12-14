@@ -2163,7 +2163,7 @@ along with this software (see the LICENSE.md file). If not, see
             last sync. A POP3 account is fetch-only into the Inbox, by
             UIDL. Each message, folder and account is on its own: one that fails is logged and the rest go on; a
             refused sign-in marks the account EasAuthFailed with lastSyncError. No two syncs of an account run at once
-            (syncLockedUntil): a second one reports busy. pushOnly makes only the queued changes; inboxOnly reads the
+            (the MailSync lease): a second one reports busy. pushOnly makes only the queued changes; inboxOnly reads the
             Inbox (and the other folders only when mail left it). A POP3 account of a provider sign-in uses AUTH XOAUTH2.
 
             Live progress for a screen ("Syncing 1,204 of 8,000"): a NotificationMessage on the topic emailSyncProgress

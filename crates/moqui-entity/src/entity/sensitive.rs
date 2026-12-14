@@ -95,8 +95,15 @@ const SECRET_CONFIG_ENTITY_KEYS: &[&str] = &["emailserver", "systemmessageremote
 const AUDIT_ENTITY_KEYS: &[&str] = &[
     // the decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): its own service reads it
     "secretaccesslog",
+    // Lease tokens authorize renewal and release.
+    "namedlock",
+    // A generic delete would reset an account or messaging limit.
+    "bucketcounter",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
+    // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
+    "operationreceipt",
+    "backuprequestledger",
     "databaseaudit",
     // the replay keys of signed requests: a generic delete would let a captured message through again (SEC-DAT-90)
     "signaturereplay",
@@ -122,7 +129,6 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "locationshare",
     "locationshareaudience",
     "locationshareaudiencemember",
-    "locationshareowner",
     "locationlatest",
     "locationtrailpoint",
     "locationxmpplatest",
@@ -205,7 +211,6 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "acmename",
     "acmechallenge",
     "acmecertificate",
-    "acmeorderlock",
     // a job's serviceName and parameters run with authorization off; its users decide whom it runs as
     "servicejob",
     "servicejobparameter",
@@ -742,6 +747,10 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
+        for name in ["moqui.service.OperationReceipt", "moqui.server.BackupRequestLedger"] {
+            assert!(is_restricted_generic_entity(name));
+            assert!(is_generic_write_refused(name));
+        }
         assert!(is_restricted_generic_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.database.SqlRunToken"));
         assert!(is_audit_entity("moqui.database.DatabaseConnection"));
@@ -753,7 +762,6 @@ mod tests {
             "moqui.maps.LocationShare",
             "moqui.maps.LocationShareAudience",
             "moqui.maps.LocationShareAudienceMember",
-            "moqui.maps.LocationShareOwner",
             "moqui.maps.LocationLatest",
             "moqui.maps.LocationTrailPoint",
             "moqui.maps.LocationXmppLatest",
@@ -765,6 +773,8 @@ mod tests {
         // runner's permission (SEC-TLS-88)
         for name in [
             "moqui.database.DatabaseJob",
+            "moqui.server.NamedLock",
+            "moqui.server.BucketCounter",
             "moqui.database.DatabaseJobStatement",
             "DatabaseJobStatement",
         ] {
@@ -785,7 +795,6 @@ mod tests {
             "moqui.server.AcmeName",
             "moqui.server.AcmeChallenge",
             "moqui.server.AcmeCertificate",
-            "moqui.server.AcmeOrderLock",
             "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
             "moqui.monitor.RecoveryAction",

@@ -19,6 +19,9 @@ moqui-db = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true }
 serde_json = { workspace = true }
+serde = { workspace = true }
+# Offline import journal, separate from the target being recreated.
+rusqlite = { workspace = true }
 sha2 = { workspace = true }
 # A PMTiles archive's gzipped metadata (maps_archive.rs).
 flate2 = { workspace = true }

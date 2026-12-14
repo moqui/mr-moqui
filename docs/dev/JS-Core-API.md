@@ -886,6 +886,13 @@ An entity definition is data (`fullEntityName`, `entityName`, `isViewEntity`, `t
 
 ## `ec.service`
 
+`ec.service.lockInTransaction(scope, key)` locks a row until the active transaction ends. Only
+`CallLimit` with key `all` and `LocationOwner` with a user ID are accepted. It throws on failure.
+`ec.service.claimShareZip(key)` returns a five-minute lease token or null if busy. Call
+`ec.service.releaseShareZip(key, token)` in a finally block. It returns false for a superseded holder.
+The maintenance job calls `ec.service.cleanupExpiredLocks()` to remove short-lived leases expired for more than a day.
+
+
 Service calls, jobs and the HTTP client.
 
 ### Calling a service

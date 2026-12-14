@@ -36,7 +36,7 @@ const POLICY = 'moqui.call.VoicePolicy'
 const RULE = 'moqui.call.SmsSpamRule'
 const KNOWN = 'moqui.call.SmsSpamNumber'
 const VOTE = 'moqui.call.SmsSpamVote'
-const COUNT = 'moqui.call.SmsSendCount'
+const countersApi = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
 const LIST = 'moqui.call.CallerList'
 const ENTRY = 'moqui.call.CallerListEntry'
 const SETTING = 'moqui.call.CallHandlingSetting'
@@ -192,24 +192,13 @@ function today() {
 }
 
 /**
- * A lookup of the day reserved (SmsSendCount lookup, by delta 1) or given back (delta -1), in a transaction of its own so
+ * A lookup of the day reserved (BucketCounter lookup, by delta 1) or given back (delta -1), in a transaction of its own so
  * its row lock is not held through the provider's answer. A reserve answers false when the day's limit is reached.
  */
-function countLookup(max, delta) {
+function countLookup(day, max, delta) {
   let reserved = false
   ec.transaction.runRequireNew(null, 'The day\'s number lookups were not counted', () => {
-    const day = today()
-    const row = find(COUNT).condition({ counterKey: 'lookup', dayDate: day }).forUpdate(true).one()
-    if (delta > 0 && row && Number(row.sentCount || 0) >= max) return
-    if (row) {
-      row.setFields({ sentCount: Math.max(0, Number(row.sentCount || 0) + delta), lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      row.update()
-    } else if (delta > 0) {
-      const made = ec.entity.makeValue(COUNT)
-      made.setFields({ counterKey: 'lookup', dayDate: day, sentCount: 1, lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      made.create()
-    }
-    reserved = true
+    reserved = countersApi.sms('lookup', day, delta, max).allowed
   })
   return reserved
 }
@@ -220,7 +209,8 @@ function lookupOf(number, chatBridgeId, pol) {
   if (kept && kept.lookupJson && ms(kept.lookupDate) > nowMs() - pol.smsSpamLookupDays * 86400000) {
     try { return JSON.parse(kept.lookupJson) } catch (err) { /* asked again */ }
   }
-  if (!countLookup(pol.smsSpamLookupMaxPerDay, 1)) {
+  const day = today()
+  if (!countLookup(day, pol.smsSpamLookupMaxPerDay, 1)) {
     ec.logger.warn(`Spam filter: the day's ${pol.smsSpamLookupMaxPerDay} number lookups are used; ${number} not looked up`)
     return null
   }
@@ -239,7 +229,7 @@ function lookupOf(number, chatBridgeId, pol) {
   if (out.reasonCode) {
     if (out.reasonCode === 'failed' && out.error) ec.logger.warn(`Spam filter: the lookup of ${number} failed: ${out.error}`)
     // a lookup that failed is not counted against the day
-    if (out.reasonCode === 'failed') countLookup(pol.smsSpamLookupMaxPerDay, -1)
+    if (out.reasonCode === 'failed') countLookup(day, pol.smsSpamLookupMaxPerDay, -1)
     return null
   }
   const found = { lineType: out.lineType || null, carrierName: out.carrierName || null, callerName: out.callerName || null }

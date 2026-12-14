@@ -11,7 +11,7 @@
 // Sending. A text a user writes in the room goes out through the chat delivery layer; the adapter asks check#SmsSend before
 // the provider: the sender must be granted our number, international and premium destinations must be enabled for the
 // deployment and the user (VoicePolicy, VoiceUserSetting, as for calls), the person must not have opted out (STOP), and the
-// day's limits (VoicePolicy smsMaxPerUserPerDay and smsMaxPerDay, counted in SmsSendCount) must allow it. The system's own
+// day's limits (VoicePolicy smsMaxPerUserPerDay and smsMaxPerDay, counted in BucketCounter) must allow it. The system's own
 // texts (a sign-in code, send#SmsMessage) go from VoicePolicy.smsSystemNumber straight to the provider (send#BridgeDirect)
 // with the same checks, and are kept in no room; they have a daily budget of their own (smsSystemMaxPerDay, counted apart
 // from the users' texts), so users cannot use up what sign-in codes need. A promotional text needs a yes from an
@@ -25,7 +25,7 @@ const SMS_ROOM = 'component://framework/service/org/moqui/call/SmsRoom.js'
 const NUMBER = 'moqui.call.PhoneNumber'
 const GRANT = 'moqui.call.PhoneNumberUser'
 const OPT_OUT = 'moqui.call.SmsOptOut'
-const COUNT = 'moqui.call.SmsSendCount'
+const countersApi = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
 const POLICY = 'moqui.call.VoicePolicy'
 const SETTING = 'moqui.call.VoiceUserSetting'
 const ROOM = 'moqui.chat.ChatRoom'
@@ -415,8 +415,7 @@ function today() {
 }
 
 function sentToday(counterKey, day) {
-  const row = one(COUNT, { counterKey, dayDate: day || today() })
-  return row ? Number(row.sentCount || 0) : 0
+  return Number(countersApi.sms(counterKey, day || today()).countValue)
 }
 
 /** Whether a number's texts go through a JMP bridge (sms-jmp, sms-jmp-client: plans/archive/JMP-Chat.md D-J7), a person's number. */
@@ -517,12 +516,7 @@ function checkSend(p) {
   // system's, or of the number's promotional texts (made at 0 when there is none yet), so sends at once cannot pass a
   // limit together; the caller lets the count go (release#SmsSend) when the text does not reach the provider
   if (reserve) {
-    for (const lockKey of counters.locks) {
-      if (find(COUNT).condition({ counterKey: lockKey, dayDate: day }).forUpdate(true).one()) continue
-      const first = ec.entity.makeValue(COUNT)
-      first.setFields({ counterKey: lockKey, dayDate: day, sentCount: 0 }, true, null, null)
-      first.create()
-    }
+    for (const lockKey of counters.locks) countersApi.sms(lockKey, day, 0)
   }
   const limitOf = { all: limits.smsMaxPerDay, system: limits.smsSystemMaxPerDay }
   const over = counters.keys.some((counterKey) => sentToday(counterKey, day) >= (counterKey.startsWith('user:')
@@ -550,17 +544,7 @@ function countersOf(userId, fromNumber, promotional, chatRoomId) {
 
 /** Add delta to the day's counts of each of counterKeys, never below 0. */
 function countSent(counterKeys, day, delta) {
-  for (const counterKey of counterKeys) {
-    const row = find(COUNT).condition({ counterKey, dayDate: day }).forUpdate(true).one()
-    if (row) {
-      row.setFields({ sentCount: Math.max(0, Number(row.sentCount || 0) + delta), lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      row.update()
-    } else if (delta > 0) {
-      const created = ec.entity.makeValue(COUNT)
-      created.setFields({ counterKey, dayDate: day, sentCount: delta, lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      created.create()
-    }
-  }
+  for (const counterKey of counterKeys) countersApi.sms(counterKey, day, delta)
 }
 
 /** The number in E.164 of a counted text's fromNumber, for its promotional count; null when it is not promotional. */

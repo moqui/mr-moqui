@@ -629,7 +629,7 @@ pub fn linked_sip_node(status: &super::LinkStatus) -> Result<&EdgeInfo, String> 
     Ok(&status.peer)
 }
 
-/// The lock row (`moqui.edge.EdgeSenderLock`) whose holder registers the trunks, on a node that takes links
+/// The lock row (`moqui.server.NamedLock (EdgeSender)`) whose holder registers the trunks, on a node that takes links
 /// (plans/archive/Edge-Node2.md §4.6): of the members of an edge cluster, each with a SIP engine that loads every trunk, only
 /// the holder registers them, so a provider's calls go to one contact.
 pub const TRUNK_LOCK: &str = "sipTrunks";

@@ -15,7 +15,7 @@
 //! Which member of an edge cluster registers the trunks (plans/archive/Edge-Node2.md §4.6, "By area", SIP). Every member runs
 //! a SIP engine and loads every trunk, so each can place a call out and take one a trunk sends it; but a provider sends
 //! its calls to the contact that registered, and two members registering one account would split its calls or replace
-//! each other's binding. So on a node that takes links only the holder of the lock row `moqui.edge.EdgeSenderLock`
+//! each other's binding. So on a node that takes links only the holder of the lock row `moqui.server.NamedLock (EdgeSender)`
 //! `sipTrunks` (`moqui_core::edge::sip::TRUNK_LOCK`) registers; the others ping the trunks (OPTIONS) as for one that does not register. The lock is claimed
 //! and renewed as the replication sender's is (`moqui_core::edge::replica::sender`, the same timing): a 30-second lease
 //! by the database's clock, renewed every 10 seconds, asked for every 3 by the others, taken over when it lapses, let

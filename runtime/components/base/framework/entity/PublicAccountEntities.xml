@@ -54,12 +54,4 @@
     <field name="consumedAt" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="AccountAttempt" package="moqui.security.public" runtime="true">
-    <field name="bucketId" type="id-long" is-pk="true"/>
-    <field name="attemptCount" type="number-integer"/>
-    <field name="expiresAt" type="date-time"/>
-    <index name="PUBLIC_ATTEMPT_EXPIRY">
-      <index-field name="expiresAt"/>
-    </index>
-  </entity>
 </entities>

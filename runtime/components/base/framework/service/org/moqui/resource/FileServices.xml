@@ -3318,28 +3318,9 @@ along with this software (see the LICENSE.md file). If not, see
                         ec.message.addError(ec.l10n.localize('Too many downloads of this folder; wait a few minutes and try again'))
                         return
                     }
-                    // one build of a zip at a time: a claim row, taken in its own transaction (a second taker's insert fails),
-                    // stale after five minutes, and removed when the build ends, made or not
-                    const claimId = `share-zip-claim:${prefix}${state}`
-                    const claimRows = () => ec.entity.find('moqui.security.public.AccountAttempt').condition('bucketId', claimId).disableAuthz()
-                    let claimed = false
-                    try {
-                        ec.transaction.runRequireNew(30, 'Error claiming a share zip', () => {
-                            const wasDisabled = ec.artifactExecution.disableAuthz()
-                            try {
-                                const held = claimRows().forUpdate(true).one()
-                                if (held && Number(held.expiresAt) > Date.now()) return
-                                if (held) held.delete()
-                                const claim = ec.entity.makeValue('moqui.security.public.AccountAttempt')
-                                claim.setFields({bucketId: claimId, attemptCount: 1, expiresAt: new Date(Date.now() + 300000)}, true, null, null)
-                                claim.create()
-                                claimed = true
-                            } finally { if (!wasDisabled) ec.artifactExecution.enableAuthz() }
-                        })
-                    } catch (e) {
-                        claimed = false
-                        ec.message.clearErrors()
-                    }
+                    // A late worker cannot release its successor's lease.
+                    const claimId = `${prefix}${state}`
+                    const claimed = ec.service.claimShareZip(claimId)
                     if (!claimed) {
                         ec.message.addError(ec.l10n.localize('The zip of this folder is being prepared; try again in a minute'))
                         return
@@ -3347,7 +3328,7 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         ec.resource.writeZip(location, entries)
                     } finally {
-                        try { ec.transaction.runRequireNew(30, 'Error releasing a share zip claim', () => claimRows().deleteAll()) }
+                        try { ec.service.releaseShareZip(claimId, claimed) }
                         catch (e) { ec.logger.warn(`A share zip claim ${claimId} was not released (it goes stale in five minutes): ${e}`) }
                     }
                     // the link's earlier zips of this folder: a changed folder's zip replaces them

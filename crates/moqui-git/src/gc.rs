@@ -14,7 +14,7 @@
 
 //! `gc#GitRepositories` for `db` repositories, as git's `gc` and `repack` work: delete the objects no ref reaches,
 //! and store the others as deltas of each other (a `local` repository is repacked on disk instead: [`local`]). A run
-//! holds the repository's lease (`gcLeaseOwner`), so it is the only one that rewrites its rows, and goes:
+//! holds the repository's lease (`NamedLock` scope `GitCollect`), so it is the only one that rewrites its rows, and goes:
 //!
 //! 1. Scan every row without its data.
 //! 2. Mark what is reachable from the refs (a missing object there stops the run: a damaged repository is never
@@ -323,20 +323,18 @@ impl GitProvider {
         if options.dry_run {
             return run();
         }
-        let owner = format!("{}-{}", std::process::id(), now_millis());
+        let owner =
+            moqui_core::context::ExecutionContext::with_current(|ec| moqui_core::drain::instance_id(ec.factory()))
+                .unwrap_or_else(|| format!("local-{}", std::process::id()));
         let lease = options.deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(600);
-        if !lease_repository(
-            entity,
-            repository_id,
-            Some(&owner),
-            now_millis() + i64::try_from(lease.as_millis()).unwrap_or(i64::MAX),
-        )? {
+        let name = moqui_core::cluster::lock::Name::new("GitCollect", repository_id);
+        let Some(held) = name.claim(entity, &owner, lease)? else {
             return Err(Error::new(format!(
                 "git repository {repository_id} is being collected by another run"
             )));
-        }
+        };
         let outcome = run();
-        if let Err(err) = lease_repository(entity, repository_id, None, 0) {
+        if let Err(err) = name.release(entity, &held.token) {
             tracing::warn!(repository = %repository_id, "the gc lease was not released: {}", err.message());
         }
         outcome
@@ -491,41 +489,6 @@ fn now_millis() -> i64 {
         .ok()
         .and_then(|duration| i64::try_from(duration.as_millis()).ok())
         .unwrap_or(0)
-}
-
-/// Take the repository's lease for `owner` until `until` (when no other run holds one that has not expired), or with
-/// `None` give it back. Whether it was taken.
-fn lease_repository(
-    entity: &EntityFacade,
-    repository_id: &str,
-    owner: Option<&str>,
-    until: i64,
-) -> Result<bool, Error> {
-    let stamp = |millis: i64| basic_convert(&Value::I64(millis), "Timestamp").value;
-    let condition = match owner {
-        Some(owner) => Condition::and(vec![
-            Condition::equals("repositoryId", Value::string(repository_id)),
-            Condition::or(vec![
-                Condition::is_null("gcLeaseOwner"),
-                Condition::less("gcLeaseUntil", stamp(now_millis())),
-                Condition::equals("gcLeaseOwner", Value::string(owner)),
-            ]),
-        ]),
-        None => Condition::equals("repositoryId", Value::string(repository_id)),
-    };
-    let statement = entity.with_entity(GIT_REPOSITORY, |definition, dialect, _| {
-        moqui_db::sql::update(definition, dialect, &["gcLeaseOwner", "gcLeaseUntil"], Some(&condition))
-    })?;
-    let mut params = match owner {
-        Some(owner) => vec![Value::string(owner), stamp(until)],
-        None => vec![Value::Null, Value::Null],
-    };
-    params.extend(statement.params);
-    let tx = entity.transactions_for(GIT_REPOSITORY)?;
-    let scope = tx.scope(None)?;
-    let updated = moqui_core::entity::exec::execute_tx(&tx, &statement.sql, &params)?;
-    scope.commit()?;
-    Ok(updated > 0)
 }
 
 /// One run over `store`.

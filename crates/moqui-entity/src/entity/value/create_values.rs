@@ -232,7 +232,12 @@ pub(super) fn convert_fields(
         // provenance entirely. Only a missing creation field gets the current time or user.
         let created =
             entity.field("createdDate").is_some_and(|f| f.is_creation_stamp()) && !values.contains_key("createdDate");
-        let updated = entity.has_field(STAMP) && values.get(STAMP).is_none_or(Value::is_null);
+        let updated = entity.has_field(STAMP)
+            && match values.get(STAMP) {
+                Some(Value::Null) => !crate::entity::WriteSwitches::current().preserve_source_stamps,
+                Some(_) => false,
+                None => true,
+            };
         if created || updated {
             let time = stamp();
             if created {

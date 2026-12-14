@@ -502,25 +502,13 @@ impl Bed {
         self.hook(&self.signed(&event, now() / 1000))
     }
 
-    /// The day's count of `key` (SmsSendCount sentCount), 0 when none.
+    /// The day's count of `key`, including a hashed promotional number.
     fn sent_count(&self, key: &str) -> i64 {
         let _authz = self.ctx.disable_authz();
-        self.facade
-            .find("moqui.call.SmsSendCount")
+        moqui_core::service::bucket::Bucket::new("SmsSend", key, now(), moqui_core::service::bucket::DAY)
             .unwrap()
-            .eq("counterKey", text(key))
-            .list()
+            .count(&self.facade)
             .unwrap()
-            .values()
-            .iter()
-            .map(|row| {
-                row.get("sentCount")
-                    .map(to_plain_string)
-                    .unwrap_or_default()
-                    .parse::<i64>()
-                    .unwrap_or(0)
-            })
-            .sum()
     }
 
     fn room(&self, theirs: &str) -> Option<String> {
@@ -874,7 +862,7 @@ fn a_reply_goes_out_and_its_receipts_come_back() {
     );
     // the send counted for alice's day
     assert_eq!(
-        bed.count("moqui.call.SmsSendCount", &[("counterKey", text("user:alice"))]),
+        bed.count("moqui.server.BucketCounter", &[("counterKey", text("user:alice"))]),
         1
     );
 
@@ -1122,14 +1110,7 @@ fn an_uncertain_send_is_not_sent_again() {
     );
     // the day's count holds what reached the provider (the uncertain one and the one taken after its 503), not the
     // refused, the retried or the unreachable attempts
-    let today = &jiff::Timestamp::now().to_string()[..10];
-    assert_eq!(
-        bed.one(
-            "moqui.call.SmsSendCount",
-            &[("counterKey", text("user:alice")), ("dayDate", text(today))]
-        )["sentCount"],
-        "2"
-    );
+    assert_eq!(bed.sent_count("user:alice"), 2);
 }
 
 #[test]
@@ -1220,41 +1201,12 @@ fn refusals_come_before_the_provider() {
         policy.update(&bed.facade).unwrap();
     };
     set_policy("smsMaxPerDay", 1);
-    let day = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
-    {
-        let _authz = bed.ctx.disable_authz();
-        let found = bed
-            .facade
-            .find("moqui.call.SmsSendCount")
-            .unwrap()
-            .eq("counterKey", text("all"))
-            .eq("dayDate", text(&day))
-            .one()
-            .unwrap();
-        let mut count = match found {
-            Some(count) => count,
-            None => {
-                let mut count = bed.facade.make_value("moqui.call.SmsSendCount").unwrap();
-                count.set("counterKey", text("all"));
-                count.set("dayDate", text(&day));
-                count.set("sentCount", Value::I64(0));
-                count.create(&bed.facade).unwrap();
-                count
-            }
-        };
-        count.set("sentCount", Value::I64(1));
-        count.update(&bed.facade).unwrap();
-    }
+    let all =
+        moqui_core::service::bucket::Bucket::new("SmsSend", "all", now(), moqui_core::service::bucket::DAY).unwrap();
+    all.adjust(&bed.facade, 1 - bed.sent_count("all"), None).unwrap();
     assert_eq!(system(THEIRS, false).0, "true");
     assert_eq!(bed.fake.sends().len(), 3);
-    assert_eq!(
-        bed.one(
-            "moqui.call.SmsSendCount",
-            &[("counterKey", text("all")), ("dayDate", text(&day))]
-        )["sentCount"],
-        "1",
-        "the system's texts are not the people's"
-    );
+    assert_eq!(bed.sent_count("all"), 1, "the system's texts are not the people's");
     // the system's own day's limit
     set_policy("smsSystemMaxPerDay", 2);
     assert_eq!(system(THEIRS, false), ("false".to_string(), "dailyLimit".to_string()));
@@ -1369,13 +1321,9 @@ fn a_campaign_text_is_asked_of_the_conf_provider_and_counts_for_its_number() {
     assert_eq!(promotion(THEIRS).0, "true");
     // a ledger tries it again later (send#SmsMessage's deliveryOutcome)
     assert_eq!(promotion(THEIRS), no("dailyLimit", "retryable"));
-    let day = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
     assert_eq!(
-        bed.one(
-            "moqui.call.SmsSendCount",
-            &[("counterKey", text(&format!("promo:{OURS}"))), ("dayDate", text(&day))]
-        )["sentCount"],
-        "3",
+        bed.sent_count(&format!("promo:{OURS}")),
+        3,
         "the taken, the uncertain and the last taken; not the retried or the refused"
     );
     // a sign-in code still goes: the system's budget (1) was not spent by the campaign
@@ -1477,7 +1425,7 @@ fn a_sign_in_code_goes_through_the_real_sender() {
     // kept in no room
     assert!(bed.room(THEIRS).is_none());
     assert_eq!(
-        bed.count("moqui.call.SmsSendCount", &[("counterKey", text("system"))]),
+        bed.count("moqui.server.BucketCounter", &[("counterKey", text("system"))]),
         1
     );
 }
@@ -2442,22 +2390,22 @@ fn a_text_member_gets_the_rooms_messages_with_the_senders_name_and_its_reply_com
     assert_eq!(bed.delivery(&room, seq).0, "CdsAccepted");
     assert_eq!(
         bed.count(
-            "moqui.call.SmsSendCount",
+            "moqui.server.BucketCounter",
             &[("counterKey", text(&format!("room:{room}")))]
         ),
         1
     );
     let room_count = |bed: &Bed| {
         bed.one(
-            "moqui.call.SmsSendCount",
+            "moqui.server.BucketCounter",
             &[("counterKey", text(&format!("room:{room}")))],
-        )["sentCount"]
+        )["countValue"]
             .clone()
     };
     assert_eq!(room_count(&bed), "2", "the welcome and the message");
     // the adder's day counts them too: the room's texts go on alice, who added the member
     assert_eq!(
-        bed.one("moqui.call.SmsSendCount", &[("counterKey", text("user:alice"))])["sentCount"],
+        bed.one("moqui.server.BucketCounter", &[("counterKey", text("user:alice"))])["countValue"],
         "2"
     );
 

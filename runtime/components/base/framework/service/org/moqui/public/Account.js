@@ -24,21 +24,11 @@ const create = (name, p) => {
 /* Counts one attempt of `key` in its window and answers whether it is within `limit`. With `peek` it counts nothing and
    answers whether one more would be: a caller that counts only failures asks first, then records a failure. */
 function recordAttempt(p) {
-    const duration = Number(p.windowMillis),
-        bucketId = digest(p.key + ':' + Math.floor(now() / duration)),
-        old = find('AccountAttempt', { bucketId }).forUpdate(!p.peek).one()
-    if (p.peek) return { allowed: Number(old?.attemptCount || 0) < Number(p.limit) }
-    const count = Number(old?.attemptCount || 0) + 1
-    if (old) {
-        old.set('attemptCount', count)
-        old.update()
-    } else
-        create('AccountAttempt', {
-            bucketId,
-            attemptCount: count,
-            expiresAt: now() + duration * 2,
-        })
-    return { allowed: count <= Number(p.limit) }
+    const duration = Number(p.windowMillis), time = now()
+    const bucketId = digest(p.key + ':' + Math.floor(time / duration))
+    const counters = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
+    const count = Number(counters.adjust('PublicAccount', bucketId, time, p.peek ? null : 1, null, duration).countValue)
+    return { allowed: p.peek ? count < Number(p.limit) : count <= Number(p.limit) }
 }
 /* `verified`: the caller already authenticated this client another way, the host's PassAuthority over gRPC (the
    secret on its direct listener, or the edge link's identity); only its sites are checked then. Server code only. */

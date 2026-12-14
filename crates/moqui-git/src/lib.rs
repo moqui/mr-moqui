@@ -128,9 +128,9 @@ pub fn provider(factory: &ExecutionContextFactory) -> Option<GitProvider> {
     factory.extension(|_| Slot::default()).0.get().cloned()
 }
 
-/// A cluster-wide lock on a name: a `GitLease` ([`lease`]), renewed while held and let go when dropped (a member that
-/// stops lets it lapse). For another crate's work that one member at a time does: moqui-devkit's attested deploy of a
-/// component, from its replay check to its record (docs/tools/Component-Deploy.md "The gate").
+/// A cluster-wide lock in the `GitLease` scope of `moqui.server.NamedLock` ([`lease`]). The holder renews it until
+/// drop, and it lapses if that member stops. moqui-devkit uses it for the attested deployment of a component,
+/// from the replay check through the deployment record (docs/tools/Component-Deploy.md "The gate").
 pub struct NamedLock(#[allow(dead_code)] lease::Lease);
 
 /// Take the cluster-wide lock `name` ([`NamedLock`]), waiting up to `wait` for another holder to let it go.

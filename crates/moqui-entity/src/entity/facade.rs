@@ -54,6 +54,8 @@ pub struct EntityFlags {
 /// ([`super::load_feed::is_security_check`]); the facade's own flags ([`EntityFacade::shared_flags`]) turn off all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WriteSwitches {
+    /// A trusted snapshot keeps an explicitly unknown last-update stamp unknown.
+    pub preserve_source_stamps: bool,
     pub disable_entity_eca: bool,
     pub disable_audit_log: bool,
     pub disable_data_feed: bool,
@@ -66,6 +68,7 @@ pub struct WriteSwitches {
 thread_local! {
     static THREAD_SWITCHES: std::cell::Cell<WriteSwitches> = const {
         std::cell::Cell::new(WriteSwitches {
+            preserve_source_stamps: false,
             disable_entity_eca: false,
             disable_audit_log: false,
             disable_data_feed: false,
@@ -89,6 +92,7 @@ impl WriteSwitches {
         let before = Self::current();
         THREAD_SWITCHES.with(|slot| {
             slot.set(Self {
+                preserve_source_stamps: before.preserve_source_stamps || self.preserve_source_stamps,
                 disable_entity_eca: before.disable_entity_eca || self.disable_entity_eca,
                 disable_audit_log: before.disable_audit_log || self.disable_audit_log,
                 disable_data_feed: before.disable_data_feed || self.disable_data_feed,

@@ -794,7 +794,7 @@ deploy step left waiting), `expire#RunData`.
   (`... WHERE jobRunId = ? AND statusId = ?`) whose row count says whether it applied, so of two members (or two
   threads) that start, claim, end or skip the same job only one does; the `statusId` audit log is written as an
   entity update writes it. A start's or a registered runner's claim is a statement of its own, committed at once,
-  and is made under the pool's lease (`moqui.resource.GitLease` `ci-pool:<runnerPoolId>`), held while the pool's
+  and is made under the pool's lease (`moqui.server.NamedLock` with scope `GitLease` and key `ci-pool:<runnerPoolId>`), held while the pool's
   running jobs are counted against `maxConcurrent` and one is claimed: a member that counts next counts it, so a pool
   never goes over its limit. A start whose transaction rolls back after its claim gives the job back to the queue.
 - **Ending.** The runner's result ends a job: its steps left are closed, its log becomes one blob, its usage row is

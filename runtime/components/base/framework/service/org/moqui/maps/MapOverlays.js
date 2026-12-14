@@ -1011,11 +1011,11 @@ function storePlace(p) {
 // is thrown again, a 500 the outbox tries again later.
 // {outcome: duplicate (with result), errors, or rethrow}
 function placeAfterFailure(p) {
-    const row = ec.entity
-        .find("moqui.basic.client.ClientRequestRef")
-        .condition({userId: ec.user.userId, serviceName: "org.moqui.maps.MapServices.store#Place", clientRef: text(p.clientRef)})
-        .disableAuthz()
-        .one()
+    const receipts = ec.resource.script("component://framework/service/org/moqui/OperationReceipt.js")
+    const ref = text(p.clientRef)
+    const row = ec.user.userId && /^[A-Za-z0-9_.:-]{1,64}$/.test(ref)
+        ? receipts.previous(receipts.client("org.moqui.maps.MapServices.store#Place", ref))
+        : null
     if (row) {
         let result = {}
         try {

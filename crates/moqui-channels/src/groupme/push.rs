@@ -18,7 +18,7 @@
 //! - **The coordinator** ([`Coordinator`], one a node, a thread of its own, started by the first GroupMe bridge's
 //!   `start`): every [`Timing::pass`] it lists the GroupMe bridges in one query (no configuration read but for a
 //!   bridge whose row changed: its `lastUpdatedStamp`), claims or renews the leases of all of them in one pass
-//!   ([`claim_all`]: `moqui.edge.EdgeSenderLock` rows `groupme:<bridge>`, the replication sender's and the SIP trunks'
+//!   ([`claim_all`]: `moqui.server.NamedLock (EdgeSender)` rows `groupme:<bridge>`, the replication sender's and the SIP trunks'
 //!   lock table) and runs a session for each bridge it holds, at most [`Timing::node_max`] (the property
 //!   `chat@groupme-node-max`, 50); a bridge another node holds runs nothing here. Its member name is the node's instance
 //!   id and a token of its own, so an old coordinator's release never frees a newer one's lease. The lease lasts

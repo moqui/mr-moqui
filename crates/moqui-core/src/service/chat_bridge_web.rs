@@ -680,20 +680,11 @@ fn safe_name(given: Option<&str>, content_type: &str) -> String {
     format!("file{extension}")
 }
 
-/// The bridges' inbound file bytes of a day (UTC).
-const MEDIA_DAY: &str = "moqui.chat.ChatBridgeMediaDay";
-
-/// Bridge `bridge_id`'s inbound file bytes today, read with no lock: the fetch that follows holds nothing.
+/// Bridge `bridge_id`'s inbound file bytes today, read with no lock so the fetch holds none.
 fn media_day_bytes(facade: &EntityFacade, bridge_id: &str) -> Result<u64, LibError> {
-    Ok(facade
-        .find(MEDIA_DAY)?
-        .eq("chatBridgeId", Value::string(bridge_id))
-        .eq("dayDate", Value::string(utc_day()))
-        .disable_authz()
-        .one()?
-        .and_then(|row| row.get("byteCount").map(to_plain_string))
-        .and_then(|count| count.parse::<u64>().ok())
-        .unwrap_or(0))
+    let bucket =
+        crate::service::bucket::Bucket::new("BridgeMedia", bridge_id, now_millis(), crate::service::bucket::DAY)?;
+    Ok(u64::try_from(bucket.count(facade)?).unwrap_or_default())
 }
 
 /// What bridge `bridge_id`'s files may still take today under `channels@inbound-media-bytes-per-day`: none when that
@@ -714,51 +705,26 @@ pub fn bridge_media_left(facade: &EntityFacade, bridge_id: &str) -> Result<Optio
     Ok(Some(day_quota.saturating_sub(media_day_bytes(facade, bridge_id)?)))
 }
 
-/// Add `size` bytes to bridge `bridge_id`'s count of today, in a short transaction of its own after the file was
-/// fetched, so files of one bridge are not fetched one at a time. Two first files of a day at once: the one whose
-/// create lost adds to the row the other made. A count that fails is logged and the file stays.
+/// Add the derived file's size after the file is made, in a short transaction of its own.
 pub fn count_media_day(facade: &EntityFacade, bridge_id: &str, size: i64) {
-    let add = || {
-        super::force_new(facade, MEDIA_DAY, || {
-            let now = stamp(now_millis());
-            let row = facade
-                .find(MEDIA_DAY)?
-                .eq("chatBridgeId", Value::string(bridge_id))
-                .eq("dayDate", Value::string(utc_day()))
-                .for_update(true)
-                .disable_authz()
-                .one()?;
-            match row {
-                Some(mut row) => {
-                    let used = row
-                        .get("byteCount")
-                        .and_then(|count| to_plain_string(count).parse::<i64>().ok())
-                        .unwrap_or(0);
-                    row.set("byteCount", Value::I64(used.saturating_add(size)));
-                    row.set("lastDate", now);
-                    row.update(facade)
-                }
-                None => {
-                    let mut row = facade.make_value(MEDIA_DAY)?;
-                    row.set("chatBridgeId", Value::string(bridge_id));
-                    row.set("dayDate", Value::string(utc_day()));
-                    row.set("byteCount", Value::I64(size));
-                    row.set("lastDate", now);
-                    row.create(facade)
-                }
-            }
-        })
-    };
-    if let Err(first) = add() {
-        if let Err(error) = add() {
-            tracing::error!("chat bridge {bridge_id}: its file bytes of today were not counted: {first}; {error}");
-        }
+    if let Err(error) = adjust_media(facade, bridge_id, now_millis(), size, None) {
+        tracing::error!("chat bridge {bridge_id}: its file bytes of today were not counted: {error}");
     }
 }
 
-/// Today in UTC, `yyyy-MM-dd`, as the SMS day counters key it.
-fn utc_day() -> String {
-    jiff::Timestamp::now().strftime("%Y-%m-%d").to_string()
+fn adjust_media(
+    facade: &EntityFacade,
+    bridge_id: &str,
+    when: i64,
+    size: i64,
+    limit: Option<i64>,
+) -> Result<bool, LibError> {
+    use crate::service::bucket::{Bucket, DAY, ENTITY};
+    super::force_new(facade, ENTITY, || {
+        Ok(Bucket::new("BridgeMedia", bridge_id, when, DAY)?
+            .adjust(facade, size, limit)?
+            .is_some())
+    })
 }
 
 /// `store#BridgeMedia`: fetch the file at `url` of a message from bridge `chatBridgeId` (its adapter's
@@ -836,13 +802,27 @@ fn store_bridge_media(
         .filter(|root| !root.trim().is_empty())
         .unwrap_or_else(|| "dbresource://chat".to_string());
     let location = format!("{}/{room}/{id}/{file_name}", root.trim_end_matches('/'));
-    factory
-        .resource()
-        .write_bytes(&location, &fetched.bytes)
-        .map_err(|error| LibError::new(format!("The file was not kept: {}", error.message())))?;
+    // A concurrent fetch can spend the last bytes while this one is in flight.
     let size = i64::try_from(fetched.bytes.len()).unwrap_or(i64::MAX);
-    if day_left.is_some() {
-        count_media_day(facade, &bridge_id, size);
+    let when = now_millis();
+    if day_left.is_some()
+        && !adjust_media(
+            facade,
+            &bridge_id,
+            when,
+            size,
+            Some(i64::try_from(day_quota).unwrap_or(i64::MAX)),
+        )?
+    {
+        return not_fetched(format!("the bridge's files of today are past {day_quota} bytes"));
+    }
+    if let Err(error) = factory.resource().write_bytes(&location, &fetched.bytes) {
+        if day_left.is_some() {
+            if let Err(release) = adjust_media(facade, &bridge_id, when, -size, None) {
+                tracing::error!("chat bridge {bridge_id}: its file reservation was not released: {release}");
+            }
+        }
+        return Err(LibError::new(format!("The file was not kept: {}", error.message())));
     }
     attachment.set("chatRoomId", Value::string(&room));
     attachment.set("location", Value::string(&location));

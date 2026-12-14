@@ -95,7 +95,7 @@ function clean() {
         ec.entity.find("moqui.call.CallHandlingSetting").condition("userId", "in", USERS).deleteAll()
         for (const entity of ["moqui.call.SmsSpamVote", "moqui.call.SmsSpamNumber"]) ec.entity.find(entity).condition("phoneNumber", "in", NUMBERS).deleteAll()
         ec.entity.find("moqui.call.SmsOptOut").condition("phoneNumber", OURS).deleteAll()
-        ec.entity.find("moqui.call.SmsSendCount").condition("counterKey", "lookup").deleteAll()
+        ec.entity.find("moqui.server.BucketCounter").condition("counterScope", "SmsSend").condition("counterKey", "lookup").deleteAll()
         ec.entity.find("moqui.call.PhoneNumberUser").condition("phoneNumber", OURS).deleteAll()
         ec.entity.find("moqui.call.PhoneNumber").condition("phoneNumber", OURS).deleteAll()
     })
@@ -325,7 +325,7 @@ feature("the provider's lookup is asked only when it can change the verdict, kep
             row.setFields({phoneNumber: number, lookupJson: JSON.stringify({lineType}), lookupDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
         })
-        const lookups = () => Number(sys(() => ec.entity.find("moqui.call.SmsSendCount").condition("counterKey", "lookup").one())?.sentCount || 0)
+        const lookups = () => Number(sys(() => ec.entity.find("moqui.server.BucketCounter").condition("counterScope", "SmsSend").condition("counterKey", "lookup").one())?.countValue || 0)
         cached(N(8), "nonFixedVoip")
         cached(N(9), "nonFixedVoip")
         // off by default: the kept answer is not read

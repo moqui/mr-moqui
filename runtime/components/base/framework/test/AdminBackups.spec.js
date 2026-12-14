@@ -50,15 +50,9 @@ const clearRuns = () => {
     find(LOCK, {jobName: JOB}).deleteAll()
     find(RUN, {jobName: JOB}).deleteAll()
 }
-const LEDGER = "backup-requests:" + JOB
-const clearLedger = () => find("moqui.server.OperationResult", {operationKey: LEDGER}).deleteAll()
-const ledger = times =>
-    make("moqui.server.OperationResult", {
-        operationKey: LEDGER,
-        operationKind: "backup-requests",
-        targetKey: JOB,
-        resultText: JSON.stringify(times)
-    })
+const LEDGER = "moqui.server.BackupRequestLedger"
+const clearLedger = () => find(LEDGER, {jobName: JOB}).deleteAll()
+const ledger = times => make(LEDGER, {jobName: JOB, requestDatesJson: JSON.stringify(times)})
 let seq = 0
 // A run of the backup job as the job runner records one.
 function recordRun(startedAgo, fields = {}) {
@@ -111,7 +105,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         clearRuns()
         find(LOCK, {jobName: JOB}).deleteAll()
-        find("moqui.server.OperationResult").condition("operationKey", "like", "backup:SPEC_BK%").deleteAll()
+        find("moqui.service.OperationReceipt").condition("operationKey", "like", "backup:SPEC_BK%").deleteAll()
         clearLedger()
         for (const name of archiveFiles) {
             const file = ec.resource.getLocationReference(archiveDir() + "/" + name)

@@ -41,7 +41,6 @@ fn field_rules(report: &mut Report, entity: &EntityDefinition, field: &FieldDefi
                 if matches!(
                     key.as_str(),
                     "mantle.account.invoice.InvoiceScheduleOccurrence.occurrenceDate"
-                        | "moqui.maps.MapProviderDayCount.countDate"
                         | "moqui.maps.LocationTrailPoint.observedDate"
                 ) => {}
             "date-time" | "date" | "time" => reject("date-in-key"),
@@ -157,9 +156,22 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.server.instance.AppInstance", "AppInstancePairing"),
     ("moqui.server.instance.AppInstance", "AppInstanceSeal"),
     ("moqui.basic.email.EmailMessage", "EmailMessageRemote"),
+    ("moqui.edge.EdgeSenderLock", "NamedLock"),
+    ("moqui.server.AcmeOrderLock", "NamedLock"),
+    ("moqui.resource.GitLease", "NamedLock"),
+    ("moqui.monitor.MonitorScopeLock", "NamedLock"),
+    ("moqui.service.semaphore.ServiceParameterSemaphore", "NamedLock"),
+    ("moqui.maps.LocationShareOwner", "NamedLock"),
+    ("moqui.call.CallLimitLock", "NamedLock"),
+    ("moqui.security.public.AccountAttempt", "NamedLock"),
     ("moqui.server.OperationResult", "OperationReceipt"),
+    ("moqui.server.OperationResult", "BackupRequestLedger"),
     ("moqui.basic.client.ClientRequestRef", "OperationReceipt"),
     ("moqui.security.public.AccountAttempt", "BucketCounter"),
+    ("moqui.maps.MapProviderDayCount", "BucketCounter"),
+    ("moqui.call.SmsSendCount", "BucketCounter"),
+    ("moqui.chat.ChatBridgeMediaDay", "BucketCounter"),
+    ("moqui.resource.GitReviewRefusal", "BucketCounter"),
     ("moqui.screen.ScreenScheduled", "ReportSchedule"),
     ("moqui.agent.AgentTrigger", "AgentTriggerState"),
     ("moqui.chat.MeshRadio", "MeshRadioState"),

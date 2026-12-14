@@ -31,7 +31,6 @@ const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling
 const IVR = 'component://framework/service/org/moqui/call/Ivr.js'
 const PARTICIPANT = 'moqui.call.CallParticipant'
 const SMS = 'component://framework/service/org/moqui/call/Sms.js'
-const LIMIT_LOCK = 'moqui.call.CallLimitLock'
 
 /** The key a phone presses to acknowledge the recording notice (docs/interfaces/Call-Recording.md). */
 const PHONE_ACK_KEY = '1'
@@ -330,18 +329,13 @@ function notifyEmergency(userId, location, callSessionId) {
 // ---------- placing and receiving calls ----------
 
 /**
- * The one reservation for the call limits: the CallLimitLock row, locked until the caller's transaction ends, before the
+ * The one reservation for the call limits: the CallLimit row, locked until the caller's transaction ends, before the
  * calls at once and in a day are counted. The counts are the call rows the caller then makes in that transaction, so two
  * calls placed at once are counted one after the other and cannot pass a limit together; a call refused or never placed
  * rolls back, or closes as CerRefused, and so no longer counts.
  */
 function lockLimits() {
-  const row = find(LIMIT_LOCK).condition('lockKey', 'all').forUpdate(true).one()
-  if (row) return
-  // the seed row is missing (data not loaded): made now, and locked as made
-  const made = ec.entity.makeValue(LIMIT_LOCK)
-  made.setFields({ lockKey: 'all', lastLockedDate: ec.user.nowTimestamp }, true, null, null)
-  made.create()
+  ec.service.lockInTransaction('CallLimit', 'all')
 }
 
 /** A condition leaving out the phone legs refused by the limits or the policy (CerRefused): they were never placed. */
@@ -1158,11 +1152,12 @@ function jingleSessionBridge(number) {
   return bridge && bridge.adapterName === 'sms-jmp-client' ? bridge.chatBridgeId : null
 }
 
-/** The instance that holds client bridge chatBridgeId's session (its lease, EdgeSenderLock jmp-client:<bridge>), or null. */
+/** The instance that holds client bridge chatBridgeId's session (its EdgeSender lease, jmp-client:<bridge>), or null. */
 function sessionHolder(chatBridgeId) {
-  const lock = one('moqui.edge.EdgeSenderLock', { lockName: 'jmp-client:' + chatBridgeId })
-  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() < nowMs()) return null
-  return String(lock.instanceId || '').split('#')[0] || null
+  const lock = ec.entity.find('moqui.server.NamedLock').condition('lockScope', 'EdgeSender')
+      .condition('lockKey', 'jmp-client:' + chatBridgeId).selectField('leaseOwner,leaseExpireDate').disableAuthz().one()
+  if (!lock || !lock.leaseExpireDate || new Date(lock.leaseExpireDate).getTime() <= nowMs()) return null
+  return String(lock.leaseOwner || '').split('#')[0] || null
 }
 
 /**

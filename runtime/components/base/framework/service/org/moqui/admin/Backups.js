@@ -19,8 +19,8 @@
 // A backup asked for is a run of the backup job with its stored parameters, started as a job run so its outcome is
 // recorded as every run's is. It is refused while a run is under way, sooner than minMinutes after the last run started or
 // was asked for, and past maxPerDay requests in a day: each run writes an archive and moves the kept dailies along, so asking
-// often would push the older ones out. Requests are taken one after the other under a ledger row (an OperationResult, kind
-// backup-requests: when the last requests were made), locked for the request. The run is started outside the request's
+// often would push the older ones out. The request takes a lock on its own durable BackupRequestLedger row.
+// The run starts outside the request's
 // transaction (start#BackupRun, which has none): the job runner writes the run's start and end from its own thread, and a
 // run row the request had not yet committed would lose them.
 //
@@ -47,7 +47,7 @@ const BACKUP_SERVICE = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase"
 const BACKUP_JOB = "backup_EmbeddedDatabase_daily"
 const DIR_PROPERTY = "database-backup@dir"
 const START = "org.moqui.admin.BackupServices.start#BackupRun"
-const LEDGER = "backup-requests:" + BACKUP_JOB
+const LEDGER = "moqui.server.BackupRequestLedger"
 const minMinutes = 30
 const maxPerDay = 3
 const maxArchives = 500
@@ -122,7 +122,7 @@ function backupJob() {
 // When backups were asked for here, newest first (epoch millis; the ledger keeps the last twenty).
 const requestsOf = row => {
     try {
-        const found = JSON.parse(text(row?.resultText) || "[]")
+        const found = JSON.parse(text(row?.requestDatesJson) || "[]")
         return Array.isArray(found) ? found.map(Number).filter(Number.isFinite) : []
     } catch (error) {
         return []
@@ -423,7 +423,7 @@ function getCoverage() {
         state = "partial"
         stateText = "The embedded database was backed up; the external one is its provider's, and its state is unknown here"
     }
-    const requests = requestsOf(one(lib.RESULT, {operationKey: LEDGER}))
+    const requests = requestsOf(one(LEDGER, {jobName: BACKUP_JOB}))
     const hold = ec.user.hasPermission(RUN) ? runHold(database, job, lockRow, runs, requests, nowMs) : null
     return {
         coverage: {
@@ -489,13 +489,8 @@ function runBackup(p) {
     const reason = lib.requiredReason(p)
     return lib.once(lib.operationKey(p), "backup", BACKUP_JOB, () => {
         // requests are taken one after the other: the ledger row is locked until this one commits
-        if (!one(lib.RESULT, {operationKey: LEDGER}))
-            lib.write(
-                lib.RESULT,
-                {operationKey: LEDGER, operationKind: "backup-requests", targetKey: BACKUP_JOB, resultText: "[]"},
-                true
-            )
-        const ledger = find(lib.RESULT, {operationKey: LEDGER}).forUpdate(true).one()
+        if (!one(LEDGER, {jobName: BACKUP_JOB})) lib.write(LEDGER, {jobName: BACKUP_JOB, requestDatesJson: "[]"}, true)
+        const ledger = find(LEDGER, {jobName: BACKUP_JOB}).forUpdate(true).one()
         const nowMs = now()
         const database = databaseOf()
         const job = backupJob()
@@ -512,12 +507,12 @@ function runBackup(p) {
             })
         if (!jobRunId) throw new Error(ec.l10n.localize("The backup could not be started"))
         lib.write(
-            lib.RESULT,
+            LEDGER,
             {
-                operationKey: LEDGER,
+                jobName: BACKUP_JOB,
                 userId: ec.user.userId,
-                operationDate: ec.user.nowTimestamp,
-                resultText: JSON.stringify([nowMs].concat(requestsOf(ledger)).slice(0, 20))
+                lastRequestDate: ec.user.nowTimestamp,
+                requestDatesJson: JSON.stringify([nowMs].concat(requestsOf(ledger)).slice(0, 20))
             },
             false
         )

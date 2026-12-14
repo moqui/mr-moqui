@@ -970,7 +970,10 @@ fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
             .map(moqui_lib::object::to_plain_string)
             .unwrap_or_default()
             .contains("deleted 3"));
-        assert_eq!(row.get("gcLeaseOwner"), Some(&Value::Null));
+        assert!(moqui_core::cluster::lock::Name::new("GitCollect", "gc")
+            .holder(&fixture.entity)
+            .unwrap()
+            .is_none());
     }
 
     // a second run has nothing to do

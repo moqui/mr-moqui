@@ -49,13 +49,6 @@
         <field name="lastTraceId" type="text-short"/>
     </entity>
     <!-- Regressions and incidents (plans/archive/Monitoring.md, Later: Regressions and incidents). -->
-    <entity entity-name="MonitorScopeLock" package="moqui.monitor" runtime="true" use="nontransactional" cache="never">
-        <description>A lease on a scope (the regression detector, an incident's recovery), so one server works on it at a
-            time. A claim is a conditional update of claimToken and claimedUntil.</description>
-        <field name="scopeKey" type="text-medium" is-pk="true"/>
-        <field name="claimToken" type="text-medium"/>
-        <field name="claimedUntil" type="number-integer"><description>Epoch milliseconds</description></field>
-    </entity>
     <entity entity-name="MonitorBaseline" package="moqui.monitor" use="transactional" cache="never">
         <description>The stats of a service version over a window, kept so a comparison does not change as raw telemetry
             ages out.</description>

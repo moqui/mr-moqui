@@ -18,8 +18,8 @@
 //! here are deleted there. A push forces each ref its patterns cover to the local value. Pushes are asked for after
 //! each change of the repository (the framework's post-receive rule) and run from a queue: `nextAttemptDate`, set to
 //! now when a push is wanted and pushed back after each failure (1 minute doubling to 6 hours), which
-//! `run#GitRepositoryMirrors` works through each minute. One push of a mirror at a time across a cluster (a GitLease of
-//! its own), and a push asked for while one runs is pushed by that one when it ends. The application's outbound check
+//! `run#GitRepositoryMirrors` works through each minute. A `NamedLock` in the `GitLease` scope allows one push of a mirror
+//! at a time across a cluster. A push asked for while one runs follows it when it ends. The application's outbound check
 //! is asked before each push. A failure is kept on the row (`lastError`, the credential taken out) and the first of a
 //! run of failures is a notification (topic `GitMirrorFailure`) to the user who stored the mirror. A mirror is kept
 //! by who administers the repository (the delete right, [`RIGHT`]), and its credential rides on the right of who gave

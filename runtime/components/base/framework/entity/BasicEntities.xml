@@ -1030,10 +1030,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="quotaFullDate" type="date-time"><description>Set when the account was found to keep its quota of mail
             or more, cleared when it was found under (moqui-mail delivery over_quota, and the job check#FullMailboxes):
             replicated to an edge node (mailRecipients), whose listener answers 452 for it too</description></field>
-        <field name="syncLockedUntil" type="date-time"><description>A sync of the account holds it until then
-            (sync#EmailAccount), so no two run at once, on this server or another; the lock of a server that stopped
-            ends then</description></field>
-        <field name="syncLockedBy" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -1535,20 +1531,6 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.basic.client: what a client that queues requests offline relies on (plans/archive/Mobile-Desktop.md MD5) -->
     <!-- ========================================================= -->
 
-    <entity entity-name="ClientRequestRef" package="moqui.basic.client" use="transactional" cache="never">
-        <description>A request a client made with its own reference (clientRef), with what it answered, so the same
-            request sent again after a lost answer is answered the same way and does nothing (ClientSyncServices
-            claim#ClientRequest and store#ClientRequest). The row is written in the transaction of the request, so a request
-            that fails leaves none and may be tried again. Rows go after client-sync@request-keep-days (clean#ClientRequests).</description>
-        <field name="userId" type="id" is-pk="true"/>
-        <field name="serviceName" type="text-medium" is-pk="true"><description>The service or operation the reference is
-            of: one reference is the user's own per service</description></field>
-        <field name="clientRef" type="text-medium" is-pk="true"><description>^[A-Za-z0-9_.:-]{1,64}$</description></field>
-        <field name="resultJson" type="text-very-long"><description>The answer, as JSON; empty while the request runs</description></field>
-        <field name="createdDate" type="date-time"/>
-        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
-        <index name="CLIENT_REQ_DATE"><index-field name="createdDate"/></index>
-    </entity>
     <entity entity-name="ClientUpload" package="moqui.basic.client" use="transactional" cache="never">
         <description>A file a client sends in chunks (ClientSyncServices.upload#Chunk), named by the client's own uploadId,
             so an upload cut off goes on from the bytes the server holds (get#UploadStatus). Each chunk is kept under

@@ -2696,7 +2696,7 @@ values are in the conf's comments.
 - **With an edge node** (plans/archive/Edge-Node2.md §4.4): each member's outbox is one queue for the pool (any linked member
   sends an item, the items of a key in order, each once) and an item from the edge node is applied once whichever
   member it reaches. One member sends replication and keeps the edge node's call media and SIP rows: the one holding
-  the lock row `EdgeSenderLock` (claimed while its link is up, taken over 30 seconds after it stops renewing, let go
+  the `EdgeSender` lease in `NamedLock` (claimed while its link is up, taken over 30 seconds after it stops renewing, let go
   when it stops). The others send it their change notes on the cluster topic `edge-replica-note`; a new sender sends
   each replicated set whole.
 

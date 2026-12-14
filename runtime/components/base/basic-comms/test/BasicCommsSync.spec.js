@@ -242,7 +242,7 @@ feature("a state change by clientRef happens once: the retry answers duplicate a
         setFields(ids.second, {isRead: "N"})
         const retry = request("Inbox/Mail/state", {targetsJson: target, action: "read", clientRef: "sync-read-1"}, "post")
         const refs = sys(() =>
-            ec.entity.find("moqui.basic.client.ClientRequestRef").condition("clientRef", "sync-read-1").list()
+            ec.entity.find("moqui.service.OperationReceipt").condition("callerKey", "sync-read-1").list()
         ).length
         const page = changes(cursor)
         cursor = page.lastSeq
@@ -740,22 +740,27 @@ feature("the jobs clean up: an upload left past its hours, and a clientRef past 
             upload.update()
         })
         const uploads = sys(() => call(SYNC + "clean#ClientUploads", {hours: 24}))
-        let refs
-        ec.user.setEffectiveTime(Date.now() + 3 * 86400000)
+        let refs, retained
+        const receipt = () => ec.entity.find("moqui.service.OperationReceipt").condition("callerKey", "sync-read-1")
+        const expiry = sys(() => ec.user.timestampMillis(receipt().one().expireDate))
+        ec.user.setEffectiveTime(expiry + 1)
         try {
-            refs = sys(() => call(SYNC + "clean#ClientRequests", {days: 2}))
+            sys(() => call(SYNC + "clean#ClientRequests", {days: 90}))
+            retained = sys(() => receipt().count())
+            refs = sys(() => call(SYNC + "clean#ClientRequests", {}))
         } finally {
             ec.user.setEffectiveTime(null)
         }
         const status = attempt(SYNC + "get#UploadStatus", {uploadId: "sync-up-1"})
         const kept = attempt(SYNC + "get#UploadStatus", {uploadId: "sync-up-2"})
         const left = sys(() =>
-            ec.entity.find("moqui.basic.client.ClientRequestRef").condition("clientRef", "sync-read-1").count()
+            ec.entity.find("moqui.service.OperationReceipt").condition("callerKey", "sync-read-1").count()
         )
-        return {uploads, refs, status, kept, left}
+        return {uploads, refs, status, kept, retained, left}
     },
-    then({uploads, refs, status, kept, left}) {
+    then({uploads, refs, status, kept, retained, left}) {
         uploads.removedCount == 1
+        retained == 1
         refs.removedCount >= 1
         status.found == false
         kept.found == true

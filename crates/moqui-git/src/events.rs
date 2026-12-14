@@ -38,6 +38,7 @@ use super::values::{commit_value, map, opt_text, timestamp};
 use super::{rows_guard, text, GitProvider};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{Condition, EntityValue};
+use moqui_core::service::bucket;
 use moqui_core::service::git_eca::{self, GitEvent, GitEventKey, RuleOutcome};
 
 #[path = "events_context.rs"]
@@ -128,10 +129,6 @@ fn parse_id(value: Option<&Value>) -> Option<ObjectId> {
 fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
-
-const HOUR_MILLIS: i64 = 60 * 60 * 1000;
-/// The refused pushes for review (`review-max-refused`).
-const REVIEW_REFUSAL: &str = "moqui.resource.GitReviewRefusal";
 
 impl GitProvider {
     /// Write a `GitUpdate` and its refs, each ref with `result` (`pending` while a push makes it), in the caller's
@@ -269,9 +266,8 @@ impl GitProvider {
     }
 
     /// Count a push for review or a proposal of the current user, who has no push right, that was refused: each
-    /// costs the server its checks (the pack read, the walks of what it names), whatever becomes of it. A row of
-    /// `GitReviewRefusal`, committed at once on a statement of its own, so every cluster member counts it and a
-    /// request that rolls back still does; the account's rows older than two hours go with it.
+    /// costs the server its checks (the pack read, the walks of what it names), whatever becomes of it. The hourly
+    /// bucket commits separately so every cluster member counts a refusal even if its request rolls back.
     pub(crate) fn note_review_refusal(&self) {
         let Some(user) = moqui_core::user::current_user_id()
             .ok()
@@ -287,28 +283,13 @@ impl GitProvider {
 
     fn record_review_refusal(&self, user: &str) -> Result<(), Error> {
         let entity = self.entity()?;
-        let now = now_millis();
-        let id = moqui_core::entity::uuid_v4().map_err(Error::from)?;
-        let stale = Condition::and(vec![
-            Condition::equals("userId", Value::string(user)),
-            Condition::less("refusedDate", moqui_core::user::stamp_value(now - 2 * HOUR_MILLIS)),
-        ]);
-        let (insert, prune, tx) = entity.with_group(REVIEW_REFUSAL, |definition, dialect, _, tx| {
-            Ok((
-                moqui_db::sql::insert(definition, dialect, &["refusalId", "userId", "refusedDate"])?,
-                moqui_db::sql::delete(definition, dialect, Some(&stale))?,
-                tx.clone(),
-            ))
-        })?;
-        let values = [
-            Value::string(id),
-            Value::string(user),
-            moqui_core::user::stamp_value(now),
-        ];
-        tx.with_reserve(|conn| {
-            conn.execute(&prune.sql, &prune.params)?;
-            conn.execute(&insert, &values)
-        })?;
+        let _rows = rows_guard();
+        let counter = bucket::Bucket::new("GitReview", user, now_millis(), bucket::HOUR)?;
+        entity.transactions_for(bucket::ENTITY)?.run(
+            moqui_core::transaction::TransactionAttribute::ForceNew,
+            None,
+            || counter.adjust(&entity, 1, None).map(drop),
+        )?;
         Ok(())
     }
 
@@ -321,18 +302,9 @@ impl GitProvider {
             return None;
         }
         let user = moqui_core::user::current_user_id().ok().flatten()?;
-        let since = now_millis() / HOUR_MILLIS * HOUR_MILLIS;
         let refused = (|| -> Result<i64, Error> {
             let _rows = rows_guard();
-            Ok(self
-                .entity()?
-                .find(REVIEW_REFUSAL)?
-                .eq("userId", Value::string(&user))
-                .condition(Condition::greater_equal(
-                    "refusedDate",
-                    moqui_core::user::stamp_value(since),
-                ))
-                .count()?)
+            Ok(bucket::Bucket::new("GitReview", &user, now_millis(), bucket::HOUR)?.count(&self.entity()?)?)
         })()
         .unwrap_or_else(|err| {
             tracing::error!(user = %user, "the refused pushes for review were not counted: {}", err.message());

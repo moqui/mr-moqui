@@ -874,7 +874,7 @@ authorization disabled):
   write) marks each enabled mirror due (`nextAttemptDate` now) and starts its push on the service pool; a new or
   re-enabled mirror is due at once. A failure counts (`attemptCount`), is kept (`lastResult`, `lastError`) and puts the
   next try off by 1 minute, doubling to 6 hours; a later change still pushes at once. A success clears them. One push
-  of a mirror runs at a time across a cluster (the GitLease `git-mirror:<mirrorId>`): a push asked for while one runs
+  of a mirror runs at a time across a cluster (a `NamedLock` in the `GitLease` scope with key `git-mirror:<mirrorId>`): a push asked for while one runs
   is pushed by that one before it lets go, with the refs as they are then. A push (up to 30 minutes) checks its lease
   right before it records its outcome, so one that lost it to another member records nothing.
 - **Told.** The first failure after a success is a notification (topic `GitMirrorFailure`, kept and shown) to the user
@@ -1250,7 +1250,7 @@ conf through the provider's own factory. On a member **without** shared storage:
 
 **With** shared storage every writer of an on-disk repository (a push, a ref write, a merge, a `git://` write,
 `commit#GitFiles`, an import, a fetch of a mirror, the merge request heads, the steps of `gc#GitRepositories` that
-rewrite it) takes the repository's lease, `moqui.resource.GitLease` `repository:<repositoryId>`, and then the lock of
+rewrite it) takes the repository's lease, `moqui.server.NamedLock` with scope `GitLease` and key `repository:<repositoryId>`, and then the lock of
 its own process (the lease first, so no writer holds the lock while it waits on another member), so two members never
 write the same directory at once: one waits for the other, at most `shared-lock-wait-seconds` (120; then
 `GitLeaseBusy`). A lease is one conditional `UPDATE` committed at once, renewed while held (scheduled by one thread of
@@ -1516,8 +1516,8 @@ cluster members an edge node balances, and an edge cluster.
   that holds such text sets `review-start-hidden`, with which no commit is read by id but through a ref.
 - Push to review: a v0 client does not see `refs/merge-requests/*` by name. The caps count packs as sent, per node's
   clock, and a push refused after its pack came in still counted nothing toward the bytes; it counts as a refusal
-  (`review-max-refused`), which is a `GitReviewRefusal` row committed at once, so every member counts it for the hour
-  and a restart forgets nothing (an account's rows older than two hours go as it is refused again). A user who may
+  (`review-max-refused`). The `GitReview` counter in `moqui.server.BucketCounter` commits at once. All members count
+  the refusal for the UTC hour even after a restart. Expired counters are removed by cleanup. A user who may
   push is not limited by these, but for `push-max-commands` and `push-max-request-bytes`. A push recorded and cut
   short by a restart is logged as not made, though its merge request may have its head. `review-push` is one switch
   for the server. A proposal of `commit#GitFiles` is always made on the branch's head, replacing the merge request's
