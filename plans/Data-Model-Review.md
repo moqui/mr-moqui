@@ -1,7 +1,8 @@
 # Data model review
 
-**Review of 2026-12-13.** Before 0.1.0, [capture the baseline](#9-next-steps) and complete the framework
-mechanisms. Only then start Java migration or domain changes. Prove restart on a small import into a clean
+**Review of 2026-12-13.** [Step 1 recorded](data-model-review/baseline/README.md) the original models,
+physical catalogs and SQL workloads, including partial loads on MySQL and MariaDB. Complete the framework
+mechanisms [next](#9-next-steps). Only then start Java migration or domain changes. Prove restart on a small import into a clean
 MR database before converting keys broadly. The [domain files](data-model-review/) give the mappings and
 checks. Implementation is pending except for the [fixes already made](#11-faults-found-on-the-way).
 
