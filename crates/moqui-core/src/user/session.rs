@@ -49,6 +49,9 @@ use crate::entity::{cache, EntityFacade, EntityValue};
 pub(crate) struct AuthzCache {
     pub(crate) generation: u64,
     pub(crate) groups: Option<Arc<std::collections::HashSet<String>>>,
+    /// The earliest start or end still to come among the user's memberships when the groups were read: a membership
+    /// begins or ends then with no write to move the generation ([`AuthzCache::pass_boundary`]).
+    pub(crate) groups_until: Option<Value>,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
@@ -65,6 +68,38 @@ pub(crate) struct AuthzCache {
     /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
     /// it ([`super::authz`] `refused`).
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
+}
+
+impl AuthzCache {
+    /// Keep the earliest of `dates`, each a start or end still to come, and the one noted before.
+    pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
+        for date in dates {
+            let later = self
+                .groups_until
+                .as_ref()
+                .is_some_and(|first| super::authz::grant_not_ended(Some(&date), first));
+            if !later {
+                self.groups_until = Some(date);
+            }
+        }
+    }
+
+    /// Drop what was read for the user's groups once a membership started or ended since, so a long-lived context (an
+    /// agent run, a job) sees it. Only the groups' own rows go: what the user or a narrow credential withholds stays,
+    /// since a cache read again without it would widen what the context may do.
+    pub(crate) fn pass_boundary(&mut self) {
+        let Some(until) = &self.groups_until else {
+            return;
+        };
+        if super::authz::grant_not_ended(Some(until), &super::login::now_value()) {
+            return;
+        }
+        self.groups_until = None;
+        self.groups = None;
+        self.checks = None;
+        self.unnarrowed = None;
+        self.tarpit.clear();
+    }
 }
 
 /// One tarpit rule for an artifact type, for the user's groups.

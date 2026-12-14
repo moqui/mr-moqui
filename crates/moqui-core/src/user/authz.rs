@@ -1022,16 +1022,27 @@ pub(super) fn generation() -> u64 {
     AUTHZ_GENERATION.load(Ordering::SeqCst)
 }
 
-/// Refresh generation-bound caches, retaining Java's current-user authorization-check list.
+/// The session's cache with nothing in it from before a membership of the user started or ended.
+fn with_current_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
+    with_session(|session| {
+        session.authz.pass_boundary();
+        body(&mut session.authz)
+    })
+}
+
+/// Refresh generation-bound caches, retaining Java's current-user authorization-check list. A write leaves that list
+/// as it was; a membership that started or ended by its own dates does not ([`AuthzCache::pass_boundary`]).
 fn with_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
     let now = generation();
     with_session(|session| {
+        session.authz.pass_boundary();
         if session.authz.generation != now {
             session.authz = AuthzCache {
                 generation: now,
                 // Java retains the current UserInfo's authorization list across entity writes.
                 // Login/logout reset it with the rest of the user's state.
                 checks: session.authz.checks.take(),
+                groups_until: session.authz.groups_until.take(),
                 withheld: session.authz.withheld.take(),
                 floor: session.authz.floor.take(),
                 floor_scope: session.authz.floor_scope.take(),
@@ -1090,6 +1101,7 @@ fn user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error> {
 fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error> {
     let mut groups = HashSet::new();
     groups.insert("ALL_USERS".to_string());
+    let mut dates: Vec<Value> = Vec::new();
     if let Some(user_id) = current_user_id()?.filter(|id| !id.is_empty()) {
         let now = super::login::now_value();
         let rows = facade
@@ -1097,6 +1109,14 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
             .eq("userId", Value::string(&user_id))
             .list()?;
         for row in rows.values() {
+            let starts_and_ends = [row.get("fromDate"), row.get("thruDate")];
+            dates.extend(
+                starts_and_ends
+                    .into_iter()
+                    .flatten()
+                    .filter(|date| !date.is_null() && grant_not_ended(Some(date), &now))
+                    .cloned(),
+            );
             if !membership_open(row, &now) {
                 continue;
             }
@@ -1106,6 +1126,9 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
             }
         }
     }
+    // Noted even when the groups are not kept (a write overlapped the read), since checks read for them may be. An
+    // earlier one noted before stays: checks kept across a write were read under it.
+    with_session(|session| session.authz.note_boundaries(dates));
     Ok(Arc::new(groups))
 }
 
@@ -1114,7 +1137,7 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
 /// group and keeps every deny, so it never widens what the user may do. A withheld group's record with an
 /// authorization service is kept, since the service may answer deny; [`decide`] counts it only as a deny.
 fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    if let Some(checks) = with_session(|session| session.authz.checks.clone()) {
+    if let Some(checks) = with_current_cache(|cache| cache.checks.clone()) {
         return Ok(checks);
     }
     let withheld =
@@ -1142,7 +1165,7 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
 
 /// The user's checks without the narrowing: what a refusal is compared with to name what the user turned off.
 fn unnarrowed_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    if let Some(checks) = with_session(|session| session.authz.unnarrowed.clone()) {
+    if let Some(checks) = with_current_cache(|cache| cache.unnarrowed.clone()) {
         return Ok(checks);
     }
     let checks = load_user_checks(facade)?;

@@ -637,6 +637,129 @@ fn authorization_checks_stay_cached_until_the_user_changes_as_in_java() {
     assert!(err.to_string().contains("deny record"), "{err}");
 }
 
+/// The authorizations the current user's checks come from, the all-users ones left out.
+fn check_ids(world: &World) -> Vec<String> {
+    let _guard = world.context.disable_authz();
+    let checks = super::user_checks(&world.facade).unwrap();
+    let mut ids: Vec<String> = checks.iter().map(|check| check.artifact_authz_id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+/// In a context that stays open (an agent run, a job) a membership that ends and one that starts are seen at that
+/// instant, with no write to say so. A write still leaves the checks as they were, and what the user and a narrow
+/// credential withhold stays withheld in the checks read again.
+#[test]
+fn a_membership_that_starts_or_ends_is_seen_in_an_open_context_and_stays_narrowed() {
+    let world = world();
+    let _entered = world.context.enter();
+    // Far enough off that the checks below are made before it; they are skipped if a slow machine passes it.
+    let change = super::super::now_millis() + 700;
+    {
+        let _guard = world.context.disable_authz();
+        let at = super::super::stamp_value;
+        for (group, from, thru) in [
+            ("EndingGroup", 1, Some(change)),
+            ("StartingGroup", change, None),
+            // a later end is not the next thing to happen
+            ("LaterGroup", 1, Some(change + 3_600_000)),
+        ] {
+            let mut member = world.facade.make_value("moqui.security.UserGroupMember").unwrap();
+            member.set("userGroupMemberId", Value::string(group));
+            member.set("userGroupId", Value::string(group));
+            member.set("userId", Value::string("timed"));
+            member.set("fromDate", at(from));
+            member.set("thruDate", thru.map_or(Value::Null, at));
+            member.create(&world.facade).unwrap();
+        }
+        for (id, group) in [
+            ("ENDING", "EndingGroup"),
+            ("STARTING", "StartingGroup"),
+            ("STARTING_OFF", "StartingGroup"),
+            ("LATER", "LaterGroup"),
+        ] {
+            create(
+                &world.facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", id),
+                    ("artifactName", "test.Timed#Row"),
+                    ("artifactTypeEnumId", "AT_SERVICE"),
+                ],
+            );
+            create(
+                &world.facade,
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", id),
+                    ("userGroupId", group),
+                    ("artifactGroupId", id),
+                    ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                    ("authzActionEnumId", "AUTHZA_ALL"),
+                ],
+            );
+        }
+    }
+    session::set_user("timed", "timed");
+    super::super::withhold::set_withheld(Some(std::sync::Arc::new(super::super::withhold::Withheld {
+        artifact_groups: ["STARTING_OFF".to_string()].into(),
+        ..Default::default()
+    })));
+    super::super::withhold::set_credential_floor("ai");
+    let narrowed = super::super::withhold::withheld().expect("withheld");
+    let floor = || session::with_session(|session| session.authz.floor.clone());
+    let credential = floor().expect("a floor");
+
+    let before = check_ids(&world);
+    // A write moves the generation, and the groups are read again; the checks stay, as in Java.
+    grant(&world, "WRITTEN", "AT_SERVICE", "test.Timed#Row", "AUTHZT_ALLOW", "N");
+    let groups = super::current_user_groups().unwrap();
+    let after_write = check_ids(&world);
+    if super::super::now_millis() < change {
+        assert_eq!(before, ["ENDING", "LATER"]);
+        assert_eq!(after_write, before, "a write does not reload the checks");
+        assert!(groups.contains("EndingGroup") && !groups.contains("StartingGroup"));
+    }
+
+    while super::super::now_millis() < change {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let groups = super::current_user_groups().unwrap();
+    assert!(groups.contains("StartingGroup") && !groups.contains("EndingGroup"));
+    assert_eq!(
+        check_ids(&world),
+        ["LATER", "STARTING", "WRITTEN"],
+        "the ended grant is gone, the started one is held, and what the user turned off stays off"
+    );
+    assert_eq!(super::super::withhold::withheld(), Some(narrowed));
+    assert_eq!(floor(), Some(credential));
+    assert_eq!(super::super::withhold::floor_scope().as_deref(), Some("ai"));
+    let next = session::with_session(|session| session.authz.groups_until.clone());
+    assert_eq!(next, Some(super::super::stamp_value(change + 3_600_000)));
+}
+
+/// The boundary is dropped with the checks themselves, not only when the groups are asked for: the checks are read first
+/// by every decision.
+#[test]
+fn checks_read_for_ended_groups_are_not_used_again() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let kept = |millis: i64| {
+        session::with_session(|session| {
+            session.authz.checks = Some(Vec::new().into());
+            session.authz.unnarrowed = Some(Vec::new().into());
+            session.authz.groups_until = None;
+            let stamp = super::super::stamp_value;
+            session
+                .authz
+                .note_boundaries(vec![stamp(i64::from(u32::MAX) * 1000), stamp(millis)]);
+        });
+        super::with_current_cache(|cache| (cache.checks.is_some(), cache.unnarrowed.is_some()))
+    };
+    assert_eq!(kept(super::super::now_millis() + 60_000), (true, true));
+    assert_eq!(kept(super::super::now_millis()), (false, false));
+}
+
 #[test]
 fn a_new_allow_is_seen_after_refreshing_the_user() {
     let world = world();
