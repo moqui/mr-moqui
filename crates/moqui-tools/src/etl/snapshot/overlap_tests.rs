@@ -337,6 +337,78 @@ fn installed_classifications_and_list_policies_are_compared_by_type_and_list() {
     assert_eq!(found, ["written", HELD, "written"]);
 }
 
+/// A contact Java and MR both install is the same row. One with other dates, or that says something else, is in the way,
+/// and a target without the row another target had fails it for review.
+#[test]
+fn an_installed_contact_that_is_the_sources_is_taken_as_the_same_one() {
+    const CONTACT: &str = "mantle.party.contact.PartyContactMech";
+    let web = "contactMechPurposeId=WebUrlPayment fromDate=5000";
+    let target = Held(vec![
+        (
+            CONTACT,
+            row(&format!("partyContactMechId=PCM_A partyId=IRS contactMechId=A {web}")),
+        ),
+        (
+            CONTACT,
+            row(&format!(
+                "partyContactMechId=PCM_B partyId=IRS contactMechId=B {web} comments=changed"
+            )),
+        ),
+        (
+            CONTACT,
+            row(
+                "partyContactMechId=PCM_C partyId=IRS contactMechId=C contactMechPurposeId=WebUrlPayment fromDate=6000",
+            ),
+        ),
+    ]);
+    let named = ["A", "B", "C", "D"].map(|contact| {
+        format!(
+            "party_id=IRS contact_mech_id={contact} contact_mech_purpose_id=WebUrlPayment from_date=5000 last_updated_stamp=9000"
+        )
+    });
+    let source = |m: &[Mapping]| {
+        let named = named.iter().map(String::as_str).collect::<Vec<_>>();
+        MemorySource::new(vec![rows(&m[0], &named)])
+    };
+    let (set, mut mapper) = super::frozen("java-party-contacts", "contacts", periods::party_contacts(&target));
+    let file = File::new();
+    let mut j = file.open(&set, "installed", true);
+    let mut sink = Sink::default();
+    run(
+        &set,
+        &mut source(&set.mappings),
+        &mut j,
+        &mut mapper,
+        &mut sink,
+        2,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(reasons(&j), ["written", HELD, HELD, "written"]);
+    assert_eq!(sink.rows.len(), 1);
+    let key = set.mappings[0].table.key(&row(&named[0])).unwrap();
+    assert_eq!(
+        j.resolve("party_contact_mech", &key).unwrap(),
+        Some(vec![Value::string("PCM_A")])
+    );
+    drop(j);
+    let (_, mut mapper) = super::frozen("java-party-contacts", "contacts", periods::party_contacts(&NOTHING));
+    let mut j = file.open(&set, "bare", false);
+    let mut sink = Sink::default();
+    run(
+        &set,
+        &mut source(&set.mappings),
+        &mut j,
+        &mut mapper,
+        &mut sink,
+        2,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(j.counts("party_contact_mech").unwrap()["failed"], 1);
+    assert_eq!(sink.rows.len(), 3);
+}
+
 /// An installed wage table that is the source's is taken as the same one, and another over it is a conflict.
 #[test]
 fn an_installed_wage_table_is_the_seed_or_in_the_way() {

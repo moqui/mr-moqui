@@ -714,7 +714,9 @@ time (a party and role in a facility, a store's category in a role such as its b
 one type). A source row over an installed one fails as `overlaps-installed-period` and the others go on. An installed
 booking of exclusive equipment, an installed link that would close a cycle and an installed recurrence exception count
 as the source's own do, with the same reasons. The ids a set makes are left out, so a resume does not meet its own rows.
-Correct the target or the source and resume. The check reads every installed row, also one the operator may not view.
+A party contact that is the same as the installed one in every field (Java and MR both install the payroll tax
+authorities') is taken as that row, as a grant is. Correct the target or the source and resume. The check reads every
+installed row, also one the operator may not view.
 
 | Set | Java tables | Load first | Reasons to review |
 |---|---|---|---|
@@ -724,7 +726,7 @@ Correct the target or the source and resume. The check reads every installed row
 | `java-party-facts` | `party_badge_scan`, `party_dimension` | parties, badges | |
 | `java-party-points` | `party_geo_point` | parties, geo points | |
 | `java-classifications` | `party_classification_appl` | parties, `party_classification` | `missing-classification`, `invalid-period`, `overlapping-classifications` |
-| `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified) |
+| `java-party-contacts` | `party_contact_mech` | parties, contact mechanisms | `review-contact-consent` (a solicitation grant not verified), `missing-installed-contact` |
 | `java-facility-links` | `facility_contact_mech`, `facility_group_member`, `facility_party` | facilities, groups, parties | overlapping schedules |
 | `java-catalog-links` | `product_category_member`, `product_category_rollup`, `product_feature_group_appl`, `product_category_feat_grp_appl` | categories, products, features | overlapping periods, ancestry cycles |
 | `java-store-links` | `product_store_party`, `product_store_facility`, `product_store_group_member`, `product_store_group_party`, `product_party`, `product_feature_appl`, `product_subscription_resource` | stores, store groups, products, parties | overlapping periods |

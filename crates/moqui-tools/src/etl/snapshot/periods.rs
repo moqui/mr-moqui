@@ -17,7 +17,7 @@
 
 use super::{
     journal::{db, encode},
-    overlap::{bounds, conflict, Installed, Period, Schedule, INSTALLED, INSTALLED_REASON, OVERLAP},
+    overlap::{bounds, conflict, disjoint, Installed, Period, Schedule, INSTALLED, INSTALLED_REASON, OVERLAP},
     shared::{camel, field, id_field, is_id, period_id, period_row, primary, project_columns, table, Pages},
     source::SnapshotSource,
     Journal, Mapper, Mapping, Outcome,
@@ -449,6 +449,7 @@ fn reservation(work: &ValueMap, start: i64, end: i64) -> Result<Option<(&'static
 
 /// Java's rows for one meeting moved out of its series. Read with the links of `work_effort_assoc`.
 const INSTANCE: &str = "work_effort_recurrence_instance";
+const CONTACT: &str = "party_contact_mech";
 /// The schedules of shared equipment: one production run, shipment or meeting at a time.
 const EQUIPMENT: &str = "exclusive_asset";
 
@@ -631,6 +632,40 @@ impl Periods<'_> {
         })
     }
 
+    /// The id of the one installed contact in the way of `row`, when it is the same in every field: its dates, and what it
+    /// says. The stamp is the install's own.
+    fn same_contact(&self, m: &Mapping, row: &ValueMap) -> Result<Option<Value>, Error> {
+        let id = id_field(&m.entity);
+        let mut fields: Vec<_> = row.keys().filter(|name| *name != "lastUpdatedStamp").cloned().collect();
+        fields.push(id.clone());
+        let (mut same, mut others) = (None, false);
+        self.target.rows(
+            &m.entity,
+            &fields,
+            Some(("partyId", &row["partyId"])),
+            &mut |installed| {
+                let scope = ["contactMechId", "contactMechPurposeId"];
+                if scope.iter().any(|name| installed[*name] != row[*name])
+                    || disjoint(
+                        &installed["fromDate"],
+                        &installed["thruDate"],
+                        &row["fromDate"],
+                        &row["thruDate"],
+                    )
+                {
+                    return Ok(());
+                }
+                if installed.iter().all(|(name, value)| *name == id || value == &row[name]) {
+                    same = Some(installed[&id].clone());
+                } else {
+                    others = true;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(same.filter(|_| !others))
+    }
+
     /// A work effort of the target, under the source's column names.
     fn installed_work(&self, id: &Value) -> Result<Option<ValueMap>, Error> {
         let fields = WORK_COLUMNS.map(camel);
@@ -770,7 +805,7 @@ impl Mapper for Periods<'_> {
         &mut self,
         mapping: &Mapping,
         source: &ValueMap,
-        _assigned: Option<&[Value]>,
+        assigned: Option<&[Value]>,
         journal: &Journal,
     ) -> Result<Outcome, Error> {
         let parts = mapping.table.key(source)?;
@@ -817,6 +852,12 @@ impl Mapper for Periods<'_> {
                 return Ok(Outcome::Failed("review-routing-release"));
             }
         }
+        // Java and MR both install some contacts (the payroll tax authorities'): the same one is there already.
+        if mapping.name == CONTACT && found == Some(INSTALLED) {
+            if let Some(id) = self.same_contact(mapping, &project_columns(source))? {
+                return Ok(Outcome::Reconciled(vec![id]));
+            }
+        }
         match found {
             None => return Ok(Outcome::Failed("invalid-period")),
             Some(INSTALLED) => return Ok(Outcome::Failed(INSTALLED_REASON)),
@@ -847,10 +888,15 @@ impl Mapper for Periods<'_> {
         }
         // A Java address flag has no organization, marketing purpose, actor or grant time.
         // Retain refusals. Never turn an unverified grant into a permission for all organizations.
-        if mapping.name == "party_contact_mech" {
+        if mapping.name == CONTACT {
             let flag = &source["allow_solicitation"];
             if !flag.is_null() && !matches!(flag.as_str(), Some("N" | "")) {
                 return Ok(Outcome::Failed("review-contact-consent"));
+            }
+            // bound to an installed row on another target, which this one does not have
+            let id = period_id(&mapping.name, &key);
+            if assigned.is_some_and(|bound| bound != std::slice::from_ref(&id)) {
+                return Ok(Outcome::Failed("missing-installed-contact"));
             }
         }
         Ok(period_row(mapping, &key, project_columns(source)))

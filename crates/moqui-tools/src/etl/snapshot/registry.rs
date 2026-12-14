@@ -192,7 +192,7 @@ pub static SETS: [SetDef; 25] = [
     ),
     set(
         "java-party-contacts",
-        "java-party-contacts-2",
+        "java-party-contacts-3",
         "party contact mechanisms",
         |i| Ok(periods::party_contacts(i.target).into()),
     ),

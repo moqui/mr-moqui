@@ -43,7 +43,8 @@ The dated sets (contacts, facility, catalog, store, work, asset, People, busines
 links) compare each source period with the rows the target holds as well as with each other, since the writer runs with
 the entity rules off. A source row over an installed one fails as `overlaps-installed-period` and the rest goes on. The
 ids the set makes are left out, so a resume passes over its own rows. Grants and wage tables still take an installed
-row that is exactly the source's as the same one. Review these with the other failures: a seed or a row loaded by hand
+row that is exactly the source's as the same one, and so do the party contacts: Java and MR both install the payroll
+tax authorities'. One with other dates or other text is reported. Review these with the other failures: a seed or a row loaded by hand
 has to give way, or the source row does.
 
 ### Transaction ownership
