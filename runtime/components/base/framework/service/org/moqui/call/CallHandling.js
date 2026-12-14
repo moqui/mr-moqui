@@ -1069,7 +1069,9 @@ function storeGroup(p) {
     fallbackId = null
   }
   const commsScheduleId = blank(pick('commsScheduleId', null)) ? null : pick('commsScheduleId', null)
-  if (commsScheduleId && !one(SCHEDULE, { commsScheduleId, ownerUserId: null })) return refuse('notFound', 'Schedule not found')
+  const schedule = commsScheduleId ? one(SCHEDULE, { commsScheduleId }) : null
+  // a shared one: a user's own schedule is theirs alone
+  if (commsScheduleId && (!schedule || schedule.ownerUserId)) return refuse('notFound', 'Schedule not found')
   const fields = { name, strategyEnumId, ringSeconds, fallbackTypeEnumId, fallbackId, commsScheduleId }
   if (!group) {
     group = ec.entity.makeValue(GROUP)

@@ -1202,7 +1202,8 @@ function storeJmpTrunk(p) {
 }
 
 function profileAllowsInsecure(enumId) {
-  return one('moqui.basic.Enumeration', { enumId, enumTypeId: 'VoiceProviderProfile' })?.optionValue === 'Y'
+  const profile = one('moqui.basic.Enumeration', { enumId })
+  return profile?.enumTypeId === 'VoiceProviderProfile' && profile.optionValue === 'Y'
 }
 
 function trunkView(trunk) {

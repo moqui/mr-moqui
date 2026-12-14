@@ -420,6 +420,9 @@ feature("outside its schedule a group goes straight to its fallback: its box, an
         const notShared = as(OUT, "store#CommsSchedule", {name: "RG spec hours", timeZone: "Europe/Berlin", shared: true})
         as(ADMIN, "store#CommsScheduleRule", {commsScheduleId: schedule.commsScheduleId, ruleTypeEnumId: "CsrWeekly", dayOfWeek: 1, fromTime: "08:00", thruTime: "12:00"})
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, commsScheduleId: schedule.commsScheduleId, strategyEnumId: "RgsSimultaneous"})
+        // a user's own schedule is not one for a group to follow
+        const personal = as(OUT, "store#CommsSchedule", {name: "RG spec own hours", timeZone: "Europe/Berlin"})
+        const onPersonal = as(ADMIN, "store#RingGroup", {ringGroupId: groupId, commsScheduleId: personal.commsScheduleId, strategyEnumId: "RgsSimultaneous"})
         const evaluate = (atMs) => engine("evaluate#CallHandling", {ringGroupId: groupId, fromNumber: CALLER, atMs})
         // Monday 2026-11-02 in Berlin (UTC+1): 10:00 is 09:00 UTC (open), 13:00 is 12:00 UTC (closed)
         const open = evaluate(new Date("2026-11-02T09:00:00Z").getTime())
@@ -434,11 +437,12 @@ feature("outside its schedule a group goes straight to its fallback: its box, an
         const toEmergency = as(ADMIN, "store#RingGroup", {ringGroupId: groupId, fallbackTypeEnumId: "RgfNumber", fallbackId: "911"})
         const inUse = as(ADMIN, "delete#CommsSchedule", {commsScheduleId: schedule.commsScheduleId})
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, fallbackTypeEnumId: "RgfVoicemail", commsScheduleId: ""})
-        return {schedule, notShared, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}
+        return {schedule, notShared, personal, onPersonal, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}
     },
-    then({schedule, notShared, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}) {
+    then({schedule, notShared, personal, onPersonal, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}) {
         schedule.errors == ""
         notShared.reasonCode == "notAllowed"
+        !!personal.commsScheduleId && onPersonal.reasonCode == "notFound"
         open.stepList[0].type == "ring"
         open.stepList[0].users.length == 3
         closed.stepList.map((s) => s.type).join(",") == "voicemail"

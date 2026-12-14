@@ -121,6 +121,19 @@ feature("an invite-only room takes its maker's first row, and a person by an inv
     }
 })
 
+feature("a room takes no type but the four, or one registered as invite-only", {
+    when() {
+        const create = roomTypeEnumId => as(SAM, CHAT + "create#Room", {roomName: "Typed", roomTypeEnumId})
+        // another network's rooms are its bridge's to make, and an enumeration of another type is no room type
+        return {external: create("CrtExternal"), other: create("CmrOwner"), inviteOnly: create(TYPE)}
+    },
+    then({external, other, inviteOnly}) {
+        !external.chatRoomId && external.errors.includes("Unknown chat room type CrtExternal")
+        !other.chatRoomId && other.errors.includes("Unknown chat room type CmrOwner")
+        !!inviteOnly.chatRoomId
+    }
+})
+
 feature("every other write that makes someone a member is refused: a bridge, an administrator's generic write, an import, another chat service", {
     when() {
         // a bridge's inbound item: an external actor's member row, as process#InboundItem writes it

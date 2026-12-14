@@ -1794,8 +1794,9 @@ along with this software (see the LICENSE.md file). If not, see
             const type = TYPES[roomTypeEnumId] || roomTypeEnumId
             const custom = !Object.values(TYPES).includes(type)
             if (custom) {
-                const registered = ec.entity.find('moqui.basic.Enumeration')
-                    .condition({enumId: type, enumTypeId: 'ChatRoomType', optionValue: 'invite-only'}).one()
+                // each a condition of its own: one() with the whole key leaves out a map's other fields
+                const registered = ec.entity.find('moqui.basic.Enumeration').condition('enumId', type)
+                    .condition('enumTypeId', 'ChatRoomType').condition('optionValue', 'invite-only').one()
                 if (!registered) { ec.message.addError(`Unknown chat room type ${roomTypeEnumId}`); return }
                 if (memberUserIdList && memberUserIdList.length) {
                     ec.message.addError(ec.l10n.localize('Invite each person after creating the room')); return

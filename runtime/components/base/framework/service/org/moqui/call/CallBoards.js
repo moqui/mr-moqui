@@ -99,8 +99,8 @@ function drawing(p, engine) {
         ec.message.addError(ec.l10n.localize('Only the host can change drawing on the staged board'))
         return {}
     }
-    const row=find(CB,{callSessionId:p.callSessionId,wikiPageId:p.wikiPageId,closedDate:null}).one()
-    if (!row) { ec.message.addError(ec.l10n.localize('Board has closed')); return {} }
+    const row=find(CB,{callSessionId:p.callSessionId,wikiPageId:p.wikiPageId}).one()
+    if (!row || row.closedDate) { ec.message.addError(ec.l10n.localize('Board has closed')); return {} }
     const editable=invoke(wiki+'get#WikiPageAccess',{wikiPageId:p.wikiPageId,userId:row.openedByUserId}).canUpdate
     stage.memberCanEdit=!!editable && p.memberCanEdit === true
     stage.guestCanEdit=!!editable && p.guestCanEdit === true

@@ -557,6 +557,8 @@ feature("a group's sign-in policy and preferences are typed, revisioned and audi
                 preferenceKey: "SPEC_ACC_NONE",
                 preferenceValue: "1"
             })
+            // an enumeration of another type is no preference key
+            const otherType = invoke(S + "store#GroupPreference", {userGroupId: teamId, preferenceKey: "CrtPrivate", preferenceValue: "1"})
             const badValue = invoke(S + "store#GroupPreference", {userGroupId: teamId, preferenceKey, preferenceValue: "many"})
             const preference = invoke(S + "store#GroupPreference", {
                 userGroupId: teamId,
@@ -564,14 +566,14 @@ feature("a group's sign-in policy and preferences are typed, revisioned and audi
                 preferenceValue: "25",
                 reason: "Spec page size"
             })
-            return {stored, stale, badIp, unregistered, badValue, preference}
+            return {stored, stale, badIp, unregistered, otherType, badValue, preference}
         })
     },
-    then({stored, stale, badIp, unregistered, badValue, preference}) {
+    then({stored, stale, badIp, unregistered, otherType, badValue, preference}) {
         stored.applied == true
         stale.reasonCode == "REVISION_CHANGED"
         badIp.error.includes("Allowed IPs")
-        unregistered.reasonCode == "UNREGISTERED_PREFERENCE"
+        unregistered.reasonCode == "UNREGISTERED_PREFERENCE" && otherType.reasonCode == "UNREGISTERED_PREFERENCE"
         badValue.error.includes("number")
         preference.applied == true
         audits("moqui.security.UserGroup", "ipAllowed", teamId).some(
