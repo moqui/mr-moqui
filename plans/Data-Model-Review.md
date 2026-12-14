@@ -55,6 +55,13 @@ Steps 4 to 6 were implemented in part and reviewed, and the review's defects wer
   is released when every seller order closes.
 - **Step 6, evidence and notes.** M3 and M1 are built with the receipt, the issued invoice PDF and the issued quote PDF;
   imported files are shown with their evidence status. M2 notes are communication events with an audience.
+- **Framework support the steps needed.** A view member filtered through another member (`filter-through`), an alias
+  compared but not selected by default (`default-select="false"`, for a filter's alias on a summary view), a write
+  that entity rules match run in a transaction when none is in place (so a guard's lock holds), and the observed
+  bytes of an imported protected file (`readObservedContent`).
+- **The regression suites** were run whole after the fixes and their failures from Steps 4 to 6 corrected: specs whose
+  fixtures broke the new rules (a mixed-seller order, an issued unit with no owner, a raw receipt, a header in a book's
+  status) and code the rules left behind (summary views a filter closed or split, an order change with no organization).
 
 Left for the next work:
 
@@ -74,7 +81,21 @@ Left for the next work:
   makes a file reusable; a test that a client sees the same messages before and after; importing typed party file
   bytes and Java's stored file bytes; resolving a file's owner from the frozen source rather than the target.
 - Throughout: one overlap guard (PeriodGuard) in place of the thirteen older ones; the importer's shared helpers and one
-  registry of its sets; one `[start, end)` predicate; the evidence lists of §9 as named acceptance tests.
+  registry of its sets; one `[start, end)` predicate; the evidence lists of §9 as named acceptance tests in place of the
+  manual `import/AssignmentRestart.py` rehearsal.
+- The review's smaller findings not yet fixed: the order importer counts declined or void payments as payees and
+  compares Java's rounded grand total with an unrounded sum; the content importer ignores index entries that match no
+  row and opens files by path after its link check; `audience-backfill.sql` and the notes importer use two review
+  vocabularies; `LlmUsageDaily` carries four harness fields no code writes (M11); a protected read checks no permission
+  of its own; tagging a record checks its organization, not edit rights on it.
+- Views with an invoice or payment member and no party alias (InvoiceItemSalesSummary, InvoiceItemIssuanceSummary,
+  SettlementInvoiceItems, AcctgTransAndEntrySummary) are closed by the organization filters, as they were before;
+  other aggregate views given organization aliases by 58a55586 may need `default-select="false"` where an alias does not
+  follow the grouped record.
+- A data load row refused by an entity rule also dropped the index documents of other rows of the load (seen with an
+  invoice header in a book's status); the loader's failure tolerance there is unexamined.
+- Budgets: mr-boss's client suite was raised to 105 s (104.0 measured) with the user's agreement and mr-mantle's
+  regression time is 727.9 s of its 745; a review of the regression suites against acceptance is due.
 
 ## 1. Where the model is
 

@@ -1256,7 +1256,9 @@ fn optimistic_lock_refuses_a_row_changed_after_the_update_read_it() {
         .one()
         .unwrap()
         .unwrap();
-    assert_eq!(stored.get("note"), Some(&Value::string("inner")));
+    // the rule and the refused update are one transaction (begun for them, none being in place), so the rule's own
+    // write goes back with the refusal
+    assert_eq!(stored.get("note"), Some(&Value::Null));
 }
 
 /// A data load writes an optimistic-lock entity's record that names no version over the current row, as its upsert
