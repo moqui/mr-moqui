@@ -123,7 +123,8 @@ fn binding(table: &Table, row: &ValueMap) -> Result<Option<Binding>, Error> {
         return Ok(None);
     };
     let end = match row["thru_date"] {
-        Value::Timestamp(t) if t > start => Some(t),
+        // a binding added and removed at one instant is kept as an empty period, which calendar skips
+        Value::Timestamp(t) if t >= start => Some(t),
         Value::Null => None,
         _ => return Ok(None),
     };
@@ -147,7 +148,10 @@ fn calendar(tx: &rusqlite::Transaction<'_>, list: &str, table: &Table, rows: &[V
             reason = Some("invalid-template-period");
             break;
         };
-        bindings.push(b);
+        // an empty binding changed nothing; its row is excluded at its boundary, and the list's other bindings stand
+        if b.end != Some(b.start) {
+            bindings.push(b);
+        }
     }
     // Process ends before starts. Adjacent templates of the same type may meet.
     let mut boundaries: BTreeMap<_, (Vec<_>, Vec<_>)> = BTreeMap::new();

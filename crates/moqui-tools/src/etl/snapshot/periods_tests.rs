@@ -658,6 +658,8 @@ fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
         ("d", "CONT_EMAIL_TEMPLATE", 1, 4, "wiki"),
         ("d", "CONT_EMAIL_TEMPLATE", 4, 7, "other"),
         ("d", "CONT_UNSUB_NOT", 1, 4, ""),
+        ("e", "CONT_SUB_NOT", 1, 0, "wiki"),
+        ("e", "CONT_UNSUB_VER", 3, 3, "wiki"),
     ] {
         let mut row: ValueMap = table.columns.iter().cloned().map(|k| (k, Value::Null)).collect();
         for (name, value) in [
@@ -684,7 +686,15 @@ fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
     let mut j = file.open(&set, "target", false);
     run(&set, &mut source, &mut j, &mut mapper, &mut sink, 2, |_| Ok(())).unwrap();
     assert_eq!(j.counts("contact_list_email").unwrap()["failed"], 4);
-    assert_eq!(sink.rows.len(), 7);
+    assert_eq!(sink.rows.len(), 8);
+    // an empty binding fails nothing: the list keeps its one policy
+    let kept = sink
+        .rows
+        .values()
+        .filter(|r| r["contactListId"] == Value::string("e"))
+        .collect::<Vec<_>>();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["unsubscribeConfirmationRequired"], Value::string("N"));
     for (start, end, flag) in [(1, 2, "N"), (2, 5, "Y"), (5, 7, "N"), (7, 8, "Y"), (8, 0, "N")] {
         let policy = sink
             .rows
@@ -710,5 +720,5 @@ fn contact_policies_split_on_every_template_boundary_and_keep_all_references() {
         "SELECT count(*) FROM contact_policy_source s JOIN etl_key_map k ON k.mapping=s.mapping AND k.source_key=s.owner",
         [], |r| r.get(0),
     ).unwrap();
-    assert_eq!(contributions, 10);
+    assert_eq!(contributions, 11);
 }
