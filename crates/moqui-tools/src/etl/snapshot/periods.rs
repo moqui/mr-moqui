@@ -200,6 +200,62 @@ pub fn work_links(snapshot: &str) -> (Set, impl Mapper) {
     (set, mapper)
 }
 
+pub fn work_assignments(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [
+        Link {
+            entity: "mantle.work.effort.WorkEffortParty",
+            table: "work_effort_party",
+            scope: "work_effort_id party_id role_type_id",
+            fields: "status_id availability_enum_id delegate_reason_enum_id expectation_enum_id work_type_enum_id empl_position_class_id empl_position_id comments must_rsvp receive_notifications",
+        },
+        Link {
+            entity: "mantle.work.effort.WorkEffortProduct",
+            table: "work_effort_product",
+            scope: "work_effort_id product_id",
+            fields: "type_enum_id status_id estimated_quantity estimated_cost",
+        },
+        Link {
+            entity: "mantle.work.effort.WorkEffortAssetAssign",
+            table: "work_effort_asset_assign",
+            scope: "work_effort_id asset_id",
+            fields: "status_id allocated_cost comments",
+        },
+        Link {
+            entity: "mantle.work.effort.WorkEffortContactMech",
+            table: "work_effort_contact_mech",
+            scope: "work_effort_id contact_mech_id contact_mech_purpose_id",
+            fields: "extension comments",
+        },
+    ];
+    prepare(snapshot, "java-work-assignments-1", &links)
+}
+
+pub fn asset_links(snapshot: &str) -> (Set, impl Mapper) {
+    let links = [Link {
+        entity: "mantle.product.asset.AssetPartyAssignment",
+        table: "asset_party_assignment",
+        scope: "asset_id party_id role_type_id",
+        fields: "allocated_date status_id comments",
+    }];
+    let (mut set, mapper) = prepare(snapshot, "java-asset-links-1", &links);
+    // The Java pool links were undated. Preserve both open bounds. A meter reading is an event.
+    for (table, entity, keys, fields) in [
+        ("asset_pool_party", "mantle.product.asset.AssetPoolParty", "asset_pool_id party_id", "role_type_id"),
+        ("asset_pool_store", "mantle.product.asset.AssetPoolStore", "asset_pool_id product_store_id", ""),
+        ("asset_meter", "mantle.product.maintenance.AssetMeter", "asset_id reading_date",
+            "product_meter_type_id product_meter_id meter_value reading_reason_enum_id asset_maintenance_id work_effort_id user_id")
+    ] {
+        let key:Vec<_>=keys.split_whitespace().map(String::from).collect();
+        let mut columns=key.clone();
+        columns.extend(fields.split_whitespace().chain(["last_updated_stamp"]).map(String::from));
+        set.mappings.push(Mapping {
+            name:table.into(), entity:entity.into(), role:"primary".into(),
+            table:Table{name:table.into(),schema:"public".into(),key,columns}
+        });
+    }
+    (set, mapper)
+}
+
 fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     let mappings = links
         .iter()
@@ -243,6 +299,62 @@ fn prepare(snapshot: &str, revision: &str, links: &[Link]) -> (Set, Periods) {
     )
 }
 
+const WORK_COLUMNS: [&str; 9] = [
+    "work_effort_id",
+    "purpose_enum_id",
+    "status_id",
+    "work_effort_type_enum_id",
+    "actual_start_date",
+    "actual_completion_date",
+    "estimated_start_date",
+    "estimated_completion_date",
+    "recur_start_cron",
+];
+
+/// The reservation interval of an event is its meeting time. Other assignments use the
+/// link's dates. Production runs and shipments are independent resource schedules.
+fn reservation(work: &ValueMap, start: i64, end: i64) -> Result<Option<(&'static str, i64, i64)>, ()> {
+    let status = work["status_id"].as_str();
+    if status == Some("WeCancelled") || start == end {
+        return Ok(None);
+    }
+    // Both purposes also use WetEvent. They book against link dates even when the
+    // planned start and finish of the work effort are not yet known.
+    match work["purpose_enum_id"].as_str() {
+        Some("WepProductionRun") => {
+            return Ok(matches!(
+                status,
+                Some("WeInPlanning" | "WeApproved" | "WeInProgress" | "WeOnHold")
+            )
+            .then_some(("run", start, end)))
+        }
+        Some("WepShipmentShip") => {
+            return Ok((!matches!(status, Some("WeComplete" | "WeClosed"))).then_some(("shipment", start, end)))
+        }
+        _ => {}
+    }
+    if work["work_effort_type_enum_id"].as_str() == Some("WetEvent") {
+        let time = |actual: &str, estimate: &str| match &work[actual] {
+            Value::Timestamp(t) => Some(t.as_microsecond()),
+            Value::Null => match &work[estimate] {
+                Value::Timestamp(t) => Some(t.as_microsecond()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let a = time("actual_start_date", "estimated_start_date").ok_or(())?;
+        if end <= a {
+            return Ok(None);
+        }
+        let b = time("actual_completion_date", "estimated_completion_date").ok_or(())?;
+        if b <= a || work["recur_start_cron"].as_str().is_some_and(|s| !s.trim().is_empty()) {
+            return Err(());
+        }
+        return Ok(Some(("meeting", a, b)));
+    }
+    Ok(None)
+}
+
 impl Mapper for Periods {
     fn preflight(
         &mut self,
@@ -264,10 +376,24 @@ impl Mapper for Periods {
         for m in mappings {
             if matches!(
                 m.name.as_str(),
-                "product_store_product" | "work_effort_recurrence_instance"
+                "product_store_product"
+                    | "work_effort_recurrence_instance"
+                    | "asset_pool_party"
+                    | "asset_pool_store"
+                    | "asset_meter"
             ) {
                 continue;
             }
+            let work = if m.name == "work_effort_asset_assign" {
+                Some(source.table(
+                    "public",
+                    "work_effort",
+                    &WORK_COLUMNS.map(String::from),
+                    &["work_effort_id".to_owned()],
+                )?)
+            } else {
+                None
+            };
             let mut insert = tx
                 .prepare("INSERT INTO link_periods(mapping, source_key, scope, start, finish, child, parent) VALUES (?,?,?,?,?,?,?)")
                 .map_err(db)?;
@@ -308,11 +434,65 @@ impl Mapper for Periods {
                                         | "PsctAdminAllow"
                                 )
                             ));
-                    let scope = if m.name == "work_effort_assoc"
+                    if let Some(table) = &work {
+                        // A denied request has no reservation and does not block reapplication.
+                        if row["status_id"].as_str() == Some("WeaaRequestDenied") {
+                            insert
+                                .execute(params![
+                                    m.name,
+                                    encode(&key)?,
+                                    encode(scope)?,
+                                    start,
+                                    start,
+                                    None::<String>,
+                                    None::<String>
+                                ])
+                                .map_err(db)?;
+                            continue;
+                        }
+                        let Some(parent) = source.lookup(table, &key[..1])? else {
+                            continue;
+                        };
+                        match reservation(&parent, start, end) {
+                            Ok(Some((kind, a, b))) => {
+                                insert
+                                    .execute(params![
+                                        "exclusive_asset",
+                                        encode(&key)?,
+                                        encode(&[Value::string(kind), scope[1].clone()])?,
+                                        a,
+                                        b,
+                                        None::<String>,
+                                        None::<String>
+                                    ])
+                                    .map_err(db)?;
+                            }
+                            Err(()) => {
+                                insert
+                                    .execute(params![
+                                        "unverified_asset",
+                                        encode(&key)?,
+                                        encode(scope)?,
+                                        start,
+                                        end,
+                                        None::<String>,
+                                        None::<String>
+                                    ])
+                                    .map_err(db)?;
+                            }
+                            Ok(None) => {}
+                        }
+                    }
+                    let scope = if m.name == "work_effort_product" && !row["type_enum_id"].is_null() {
+                        &[scope[0].clone(), scope[1].clone(), row["type_enum_id"].clone()][..]
+                    } else if m.name == "asset_party_assignment" && scope[2].as_str() == Some("Custodian") {
+                        &[scope[0].clone(), scope[2].clone()][..]
+                    } else if m.name == "work_effort_assoc"
                         && matches!(
                             scope[2].as_str(),
                             Some("WeatMilestone" | "WeatSprint" | "WeatRelease" | "WeatComponent")
-                        ) {
+                        )
+                    {
                         &[scope[1].clone(), scope[2].clone()][..]
                     } else if exclusive {
                         &[scope[0].clone(), scope[2].clone()][..]
@@ -369,6 +549,10 @@ impl Mapper for Periods {
             )
             UPDATE link_periods SET conflict=1
             WHERE rowid IN (SELECT ordinal FROM schedule WHERE start < prior_end OR next_start < finish);
+            UPDATE link_periods SET conflict=4 WHERE mapping='work_effort_asset_assign'
+                AND source_key IN (SELECT source_key FROM link_periods WHERE mapping='exclusive_asset' AND conflict=1);
+            UPDATE link_periods SET conflict=5 WHERE mapping='work_effort_asset_assign'
+                AND source_key IN (SELECT source_key FROM link_periods WHERE mapping='unverified_asset');
         ",
         )
         .map_err(db)?;
@@ -424,6 +608,22 @@ impl Mapper for Periods {
         use rusqlite::OptionalExtension;
         let parts = mapping.table.key(source)?;
         let key = encode(&parts)?;
+        if matches!(
+            mapping.name.as_str(),
+            "asset_meter" | "asset_pool_party" | "asset_pool_store"
+        ) {
+            let valid = parts[0].as_str().is_some_and(|s| !s.trim().is_empty())
+                && if mapping.name == "asset_meter" {
+                    matches!(parts[1], Value::Timestamp(_))
+                } else {
+                    parts[1].as_str().is_some_and(|s| !s.trim().is_empty())
+                };
+            return Ok(if valid {
+                period_row(mapping, key, project_columns(source))
+            } else {
+                Outcome::Failed("invalid-asset-link")
+            });
+        }
         if mapping.name == "product_store_product" {
             if !parts.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
                 || !matches!(source["last_updated_stamp"], Value::Timestamp(_))
@@ -453,6 +653,8 @@ impl Mapper for Periods {
             .map_err(db)?;
         match conflict {
             None => return Ok(Outcome::Failed("invalid-period")),
+            Some(4) => return Ok(Outcome::Failed("exclusive-asset-booking")),
+            Some(5) => return Ok(Outcome::Failed("review-event-schedule")),
             Some(3) => return Ok(Outcome::Failed("duplicate-recurrence-instance")),
             Some(2) if mapping.name == "work_effort_assoc" => return Ok(Outcome::Failed("dependency-cycle")),
             Some(2) => return Ok(Outcome::Failed("category-cycle")),

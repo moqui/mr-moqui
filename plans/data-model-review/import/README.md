@@ -6,6 +6,22 @@ uses one read-only repeatable-read connection. The two independent MR targets ru
 the [offline import command](../../../docs/tools/Database.md). No web server, outbound connector or job runner
 participates in the import. Do not point this rehearsal at a live database.
 
+## Assignment restart test
+
+After freezing the Java schema, run the following command from the framework root with the local
+PostgreSQL tools installed and the current Mantle checkout present.
+
+```sh
+python3 plans/data-model-review/import/AssignmentRestart.py target/release/moqui
+```
+
+The test loads [synthetic work and asset rows](assignments-v1.sql) into empty copies of Java
+tables. It exercises `java-work-links`, `java-work-assignments` and `java-asset-links`. Each set
+stops after its first committed page and resumes with the same journal. A second target reuses
+the keys without interruption. The test reloads seeds twice on each target and compares the full
+rows in all ten destination tables. The two work link projections report each other's rows as
+excluded. A failed or blocked row fails the test. Keep the temporary directories private.
+
 ## Retired Java tables with dated keys
 
 The [source inventory](inventory.tsv) records the former keys and counts. Run the inventory on the

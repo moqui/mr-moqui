@@ -53,6 +53,8 @@ fn closed_registry_and_explicit_journal_creation() {
         "java-party-facts",
         "java-facility-links",
         "java-party-contacts",
+        "java-asset-links",
+        "java-work-assignments",
         "java-work-links",
         "java-merchandising",
         "java-store-links",

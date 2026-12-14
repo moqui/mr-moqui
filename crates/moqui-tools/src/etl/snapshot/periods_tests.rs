@@ -65,6 +65,26 @@ fn work_links_retain_period_keys_after_restart() {
     verify_periods((set, mapper), &["workEffortAssocId"]);
 }
 
+#[test]
+fn work_assignments_retain_period_keys_after_restart() {
+    verify_periods(
+        periods::work_assignments("work_assignments"),
+        &[
+            "workEffortPartyId",
+            "workEffortProductId",
+            "workEffortAssetAssignId",
+            "workEffortContactMechId",
+        ],
+    );
+}
+
+#[test]
+fn asset_links_retain_period_keys_after_restart() {
+    let (mut set, mapper) = periods::asset_links("asset_links");
+    set.mappings.truncate(1);
+    verify_periods((set, mapper), &["assetPartyAssignmentId"]);
+}
+
 fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
     assert_eq!(ids.len(), set.mappings.len());
     let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
@@ -98,6 +118,9 @@ fn verify_periods((set, mut mapper): (Set, impl Mapper), ids: &[&str]) {
             row.insert("last_updated_stamp".into(), at(55));
             row
         });
+        if m.name == "work_effort_asset_assign" {
+            tables.push(work_parents(&[("account", "none")]));
+        }
         tables.push((m.table.clone(), rows.into()));
     }
     let mut source = MemorySource::new(tables);
@@ -351,4 +374,125 @@ fn work_links_split_instances_hold_conflicts_and_require_release_evidence() {
     assert_eq!(row["seriesWorkEffortId"], Value::string("S"));
     assert_eq!(row["recurrenceDate"], at(1));
     assert!(!row.contains_key("fromDate"));
+}
+
+fn work_parents(items: &[(&str, &str)]) -> (Table, Vec<ValueMap>) {
+    let columns = "work_effort_id purpose_enum_id status_id work_effort_type_enum_id actual_start_date actual_completion_date estimated_start_date estimated_completion_date recur_start_cron";
+    let t = Table {
+        name: "work_effort".into(),
+        schema: "public".into(),
+        key: vec!["work_effort_id".into()],
+        columns: columns.split_whitespace().map(String::from).collect(),
+    };
+    let rows = items
+        .iter()
+        .map(|&(id, purpose)| {
+            let mut row: ValueMap = t.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+            row.insert("work_effort_id".into(), Value::string(id));
+            row.insert("purpose_enum_id".into(), Value::string(purpose));
+            row.insert("status_id".into(), Value::string("WeApproved"));
+            row
+        })
+        .collect();
+    (t, rows)
+}
+
+#[test]
+fn assets_keep_undated_qualifications_and_original_meter_keys() {
+    let (mut set, mut mapper) = periods::asset_links("qualifications");
+    set.mappings.remove(0);
+    let at = Value::Timestamp(jiff::Timestamp::UNIX_EPOCH);
+    let mut source = MemorySource::new(
+        set.mappings
+            .iter()
+            .map(|m| {
+                let t = &m.table;
+                let mut row: ValueMap = t.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+                row.insert(t.key[0].clone(), Value::string("A"));
+                row.insert(
+                    t.key[1].clone(),
+                    if m.name == "asset_meter" {
+                        at.clone()
+                    } else {
+                        Value::string("B")
+                    },
+                );
+                (t.clone(), vec![row])
+            })
+            .collect(),
+    );
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    assert!(run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, interrupt).is_err());
+    drop(j);
+    let mut j = file.open(&set, "target", false);
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    assert_eq!(sink.rows.len(), 3);
+    for id in ["assetPoolPartyId", "assetPoolStoreId", "assetMeterId"] {
+        let row = sink.rows.values().find(|r| r.contains_key(id)).unwrap();
+        assert!(!row.contains_key("fromDate"));
+        if id == "assetMeterId" {
+            assert_eq!(row["readingDate"], at);
+        }
+    }
+}
+
+#[test]
+fn check_exclusive_equipment_by_job_and_meeting_time_without_combining_product_roles() {
+    let (mut set, mut mapper) = periods::work_assignments("overlaps");
+    set.mappings
+        .retain(|m| matches!(m.name.as_str(), "work_effort_product" | "work_effort_asset_assign"));
+    let product = &set.mappings[0].table;
+    let equipment = &set.mappings[1].table;
+    let at = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let (work, mut parents) = work_parents(&[
+        ("A", "WepProductionRun"),
+        ("B", "WepProductionRun"),
+        ("C", "WepShipmentShip"),
+        ("D", "meeting"),
+        ("E", "meeting"),
+        ("F", "meeting"),
+        ("G", "WepProductionRun"),
+    ]);
+    for parent in &mut parents {
+        parent.insert("work_effort_type_enum_id".into(), Value::string("WetEvent"));
+    }
+    for (i, start) in [(3, 10), (4, 12), (5, 17)] {
+        parents[i].insert("estimated_start_date".into(), at(start));
+        parents[i].insert("estimated_completion_date".into(), at(start + 5));
+    }
+    let assignment = |table: &Table, work: &str, start| {
+        let mut row: ValueMap = table.columns.iter().cloned().map(|name| (name, Value::Null)).collect();
+        row.insert(table.key[0].clone(), Value::string(work));
+        row.insert(table.key[1].clone(), Value::string("same"));
+        row.insert("from_date".into(), at(start));
+        row
+    };
+    let assets = ["A", "B", "C", "D", "E", "F", "G"].map(|id| {
+        let mut row = assignment(equipment, id, 1);
+        if id == "G" {
+            row.insert("status_id".into(), Value::string("WeaaRequestDenied"));
+        }
+        row
+    });
+    let products = [(1, "WeptConsume"), (2, "WeptProduce")].map(|(start, kind)| {
+        let mut row = assignment(product, "A", start);
+        row.insert("type_enum_id".into(), Value::string(kind));
+        row
+    });
+    let mut source = MemorySource::new(vec![
+        (work, parents),
+        (equipment.clone(), assets.clone().into()),
+        (product.clone(), products.into()),
+    ]);
+    let file = File::new();
+    let mut j = file.open(&set, "target", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    assert_eq!(j.counts(&product.name).unwrap()["written"], 2);
+    for (i, row) in assets.iter().enumerate() {
+        let resolved = j.resolve(&equipment.name, &equipment.key(row).unwrap()).unwrap();
+        assert_eq!(resolved.is_some(), matches!(i, 2 | 5 | 6));
+    }
 }

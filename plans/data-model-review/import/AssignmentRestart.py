@@ -1,0 +1,223 @@
+"""Check work and asset mappings against populated tables from the frozen Java schema."""
+
+import hashlib
+import json
+import os
+import re
+import socket
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path.cwd()
+WORK = ROOT / "target/data-model"
+JAVA = WORK / "java"
+sys.path.insert(0, str(ROOT / "plans/data-model-review/baseline/workloads"))
+from measure import execute, report
+
+os.umask(0o077)
+binary = Path(sys.argv[1]).resolve()
+snapshot = json.loads((JAVA / "source.json").read_text())["snapshot"]
+assert hashlib.sha256((JAVA / "source.dump").read_bytes()).hexdigest() == snapshot
+work = Path(tempfile.mkdtemp(prefix="assignments-", dir=WORK))
+print(work, flush=True)
+sets = {
+    "java-work-links": ["work_effort_assoc", "work_effort_recurrence_instance"],
+    "java-work-assignments": ["work_effort_party", "work_effort_product", "work_effort_asset_assign", "work_effort_contact_mech"],
+    "java-asset-links": ["asset_party_assignment", "asset_meter", "asset_pool_party", "asset_pool_store"],
+}
+tables = [t for names in sets.values() for t in names]
+
+
+def artifact(name):
+    entity = "".join(x.title() for x in name.split("_"))
+    package = "mantle.work.effort" if name.startswith("work_") else (
+        "mantle.product.maintenance" if name == "asset_meter" else "mantle.product.asset"
+    )
+    return (f'<moqui.security.ArtifactGroupMember artifactGroupId="ProofTypes" artifactTypeEnumId="AT_ENTITY" '
+            f'nameIsPattern="N" inheritAuthz="N" artifactName="{package}.{entity}"/>')
+
+
+
+password = secrets.token_hex(20)
+# A synthetic operator confined to the two disposable, non-serving targets.
+operator = work / "operator.xml"
+operator.write_text(f"""<entity-facade-xml type="install">
+    <moqui.security.UserAccount userId="IMPORT_OPERATOR" username="operator" userFullName="Import operator"
+        currentPassword="{hashlib.sha1(password.encode()).hexdigest()}" passwordHashType="SHA" locale="en_US" timeZone="UTC"/>
+    <moqui.security.UserGroupMember userGroupMemberId="ProofOperator" userGroupId="ADMIN" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
+    <moqui.security.UserGroup userGroupId="ImportMapping" description="Offline mapping operator"/>
+    <moqui.security.UserGroupMember userGroupMemberId="ProofOperatorScope" userGroupId="ImportMapping" userId="IMPORT_OPERATOR" fromDate="1265184000000"/>
+    <moqui.security.ArtifactGroup artifactGroupId="ProofTypes" description="Proof mappings"/>
+    {"".join(artifact(t) for t in tables)}
+    <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotCreate" userGroupId="ImportMapping" artifactGroupId="ProofTypes" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_CREATE"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotView" userGroupId="ImportMapping" artifactGroupId="ProofTypes" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+    <moqui.security.ArtifactGroup artifactGroupId="ProofMeta" description="Check sequence reservations"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ProofMeta" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N" inheritAuthz="N" artifactName="moqui.entity.SequenceValueItem"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotMeta" userGroupId="ImportMapping" artifactGroupId="ProofMeta" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+</entity-facade-xml>""")
+parents = work / "parents.xml"
+parents.write_text("""<entity-facade-xml type="install">
+<mantle.work.effort.WorkEffort workEffortId="PROOF_JOB" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
+<mantle.work.effort.WorkEffort workEffortId="PROOF_INSTANCE" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
+<mantle.work.effort.WorkEffort workEffortId="PROOF_OTHER" workEffortTypeEnumId="WetTask" statusId="WeInPlanning"/>
+<mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
+<mantle.party.contact.ContactMech contactMechId="PROOF_EMAIL" contactMechTypeEnumId="CmtEmailAddress" infoString="proof@example.org"/>
+<mantle.product.Product productId="PROOF_PRODUCT" productName="Test item"/>
+<mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_PRODUCT"/>
+<mantle.product.asset.AssetPool assetPoolId="PROOF_POOL" description="Test pool"/>
+<mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
+</entity-facade-xml>""")
+
+times = {}
+
+
+def run(runtime, name, *command, expect=None):
+    log = runtime / (name + ".log")
+    env = {k: v for k, v in os.environ.items() if not k.lower().startswith("moqui_")}
+    env.update(
+        MOQUI_RUNTIME=str(runtime),
+        MOQUI_SHARED_RUNTIME="off",
+        moqui_conf__user_facade__login__history_store="false",
+    )
+    start = time.monotonic()
+    with log.open("wb") as f:
+        p = subprocess.run(
+            check=False,
+            args=[binary, *command],
+            env=env,
+            input=password.encode() if command[0] == "import-snapshot" else b"",
+            stdout=f,
+            stderr=subprocess.STDOUT,
+        )
+    times[runtime.name + "/" + name] = round(time.monotonic() - start, 3)
+    print(runtime.name, name, p.returncode, times[runtime.name + "/" + name], flush=True)
+    data = log.read_text()
+    if expect:
+        assert p.returncode and expect in data, log
+    else:
+        assert p.returncode == 0 and " ERROR " not in data, log
+        if command[0] == "import-snapshot":
+            assert "outcomes=" in data, log
+    return data
+
+
+def target(name):
+    runtime = work / name
+    comps = runtime / "components"
+    comps.mkdir(parents=True)
+    for group in ["base", "dev"]:
+        (comps / group).symlink_to(ROOT / "runtime/components" / group)
+    (comps / "addon").mkdir()
+    (comps / "addon/mr-mantle").symlink_to(ROOT / "runtime/components/addon/mr-mantle")
+    shutil.copy(ROOT / "runtime/components/components.xml", comps)
+    shutil.copytree(ROOT / "runtime/conf", runtime / "conf")
+    run(runtime, "seed", "load")
+    run(runtime, "operator", "load", "location=" + str(operator))
+    run(runtime, "parents", "load", "location=" + str(parents))
+    return runtime
+
+
+# Build a private database from the schema alone. Keep every source primary key in its Java order.
+pg, = (ROOT / "runtime/install/postgres").glob("*/bin/pg_restore")
+pg = pg.parent
+database = work / "source"
+dbpass = secrets.token_hex(20)
+subprocess.run(
+    [pg / "initdb", "-D", database, "-A", "scram-sha-256", "--pwfile=/dev/stdin", "--locale=C", "-E", "UTF8"],
+    input=dbpass + "\n", text=True, stdout=subprocess.DEVNULL, check=True,
+)
+src = ["work_effort"] + [x for x in tables if x != "work_effort_recurrence_instance"]
+schema = subprocess.check_output([
+    pg / "pg_restore", "-s", *[arg for t in src for arg in ["-t", t]], "-f", "-", JAVA / "source.dump"
+], text=True)
+ddl = re.findall(r"CREATE TABLE public\..*?\n\);", schema, re.S)
+assert len(ddl) == len(src)
+here = Path(__file__).parent
+keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().splitlines()
+        if len(fields := line.split("\t")) > 3}
+sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
+sql.append((here / "assignments-v1.sql").read_text().strip())
+snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
+sql.extend([f"CREATE USER snapshot_reader PASSWORD '{dbpass}'", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO snapshot_reader"])
+result = subprocess.run(
+    [pg / "postgres", "--single", "-j", "-D", database, "postgres"],
+    input="".join(q.rstrip(";") + ";\n\n" for q in sql), capture_output=True, text=True, check=True,
+)
+assert "ERROR:" not in result.stderr, result.stderr.replace(dbpass, "_")[:300]
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+config = work / "source.json"
+config.write_text(json.dumps(dict(snapshot=snapshot, db_type="postgres", host="127.0.0.1", port=port,
+                                  database="postgres", user="snapshot_reader", password=dbpass)))
+
+
+def load(name):
+    runtime = target(name)
+    for kind in sets:
+        journal = work / (kind + ".db")
+        args = ["import-snapshot", "--set", kind, "--source", config, "--snapshot", snapshot,
+                "--journal", journal, "--operator", "operator", "--page-size", "1"]
+        if name == "resumed":
+            run(runtime, "interrupt-" + kind, *args, "--create", "--interrupt-after-page", "1",
+                expect="Requested interruption")
+        run(runtime, "import-" + kind, *args)
+    for i in range(2):
+        run(runtime, f"reseed-{i}", "load", "types=seed")
+    values = execute(runtime, [
+        report(f"SELECT json_agg(row_to_json(t)) FROM (SELECT * FROM {table} ORDER BY 1) t")
+        for table in tables
+    ])
+    for table, rows in zip(tables, values, strict=True):
+        assert len(rows or []) == (2 if table in ("work_effort_party", "work_effort_product") else 1), table
+    saved = dict(zip(tables, values, strict=True))
+    link = saved["work_effort_assoc"][0]
+    assert (link["work_effort_id"], link["to_work_effort_id"], link["work_effort_assoc_type_enum_id"]) == (
+        "PROOF_JOB", "PROOF_OTHER", "WeatDependsOn")
+    instance = saved["work_effort_recurrence_instance"][0]
+    assert (instance["series_work_effort_id"], instance["work_effort_id"]) == ("PROOF_JOB", "PROOF_INSTANCE")
+    assert instance["recurrence_date"].startswith("2024-01-02")
+    first, second = sorted(saved["work_effort_party"], key=lambda row: row["from_date"])
+    assert all(row["party_id"] == "PROOF_PARTY" and row["role_type_id"] == "Assignee" for row in (first, second))
+    assert first["from_date"].startswith("2024-01-01") and first["thru_date"].startswith("2024-02-01")
+    assert second["from_date"].startswith("2024-03-01") and second["thru_date"] is None
+    assert {row["type_enum_id"] for row in saved["work_effort_product"]} == {"WeptConsume", "WeptProduce"}
+    assert saved["work_effort_contact_mech"][0]["contact_mech_purpose_id"] == "EmailPrimary"
+    assert saved["work_effort_asset_assign"][0]["asset_id"] == "PROOF_ASSET"
+    assert saved["asset_party_assignment"][0]["role_type_id"] == "Custodian"
+    assert saved["asset_meter"][0]["meter_value"] == 2
+    for pool in ("asset_pool_party", "asset_pool_store"):
+        entry = saved[pool][0]
+        assert entry["asset_pool_id"] == "PROOF_POOL" and entry["from_date"] is None and entry["thru_date"] is None
+    return values
+
+
+subprocess.run([pg / "pg_ctl", "-D", database, "-l", work / "pg.log", "-o",
+                f"-h 127.0.0.1 -p {port} -k {work} -c default_transaction_read_only=on", "-w", "start"], check=True)
+try:
+    resumed = load("resumed")
+    clean = load("clean")
+    assert resumed == clean, [t for t, a, b in zip(tables, resumed, clean) if a != b]
+    for kind, names in sets.items():
+        with sqlite3.connect(work / (kind + ".db")) as db:
+            assert not db.execute("SELECT count(*) FROM outcome WHERE state NOT IN ('written','excluded')").fetchone()[0]
+            for table in names:
+                count = db.execute("SELECT count(*) FROM etl_key_map WHERE mapping=?", (table,)).fetchone()[0]
+                assert count == len(clean[tables.index(table)]), table
+                states = db.execute(
+                    "SELECT target, state, count(*) FROM outcome WHERE mapping=? GROUP BY target, state", (table,)
+                ).fetchall()
+                assert len({target for target, _, _ in states}) == 2
+                assert sorted(n for _, state, n in states if state == "written") == [count, count]
+                assert [n for _, state, n in states if state == "excluded"] == (
+                    [1, 1] if kind == "java-work-links" else []
+                )
+    print("PASS 3 sets, 12 keys, 10 tables, 2 targets, 2 seed reloads each")
+finally:
+    subprocess.run([pg / "pg_ctl", "-D", database, "-w", "stop"], check=True)
