@@ -180,15 +180,17 @@ fn long_reference(tokens: usize) -> serde_json::Value {
     reference
 }
 
-/// The directory of the two shards and their names in it, for a [`ModelSpec`](moqui_ml::session::ModelSpec).
+/// The directory of the two shards and their paths in it (GSQ-RCO's engram is in `ngram`), for a
+/// [`ModelSpec`](moqui_ml::session::ModelSpec).
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn model_files() -> (PathBuf, Vec<String>) {
     let shards = [body(), engram()];
+    let dir = shards[0].parent().unwrap().to_path_buf();
     let names = shards
         .iter()
-        .map(|s| s.file_name().unwrap().to_string_lossy().into_owned())
+        .map(|s| s.strip_prefix(&dir).unwrap().to_string_lossy().into_owned())
         .collect();
-    (shards[0].parent().unwrap().to_path_buf(), names)
+    (dir, names)
 }
 
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
