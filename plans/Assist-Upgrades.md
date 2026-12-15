@@ -568,3 +568,5 @@ The user's, 2026-12-15:
 - **D10** Plans made in plan mode are mostly transient, so they go in a folder of their own by default, by the same rule
   for the framework and every component: `plans/assist/` where there is a `plans/` folder, else `plan/assist/`, made when
   there is neither. A path the user names elsewhere in `plan/` or `plans/` is allowed.
+- **D11** Dev Assist deletes the plan's file in the `assist` folder when the plan is complete, unless asked to keep it.
+  The delete is a change like any other; the conversation keeps its copy.
