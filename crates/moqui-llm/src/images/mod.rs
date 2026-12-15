@@ -15,8 +15,10 @@
 //!
 //! A message or a tool's result never holds a picture: it names a stored one ([`ImageRef`]), a part of an
 //! `AgentArtifact` with its media type, size in pixels and hash. [`store`] makes and keeps it: once, upright and
-//! without metadata, at the largest size any model takes ([`STORED_SIDE`]).
+//! without metadata, at the largest size any model takes ([`STORED_SIDE`]). [`send`] reads it for a request, scaled
+//! for the model, or says in the text why the model is not shown it.
 
+pub mod send;
 pub mod store;
 
 #[cfg(test)]
@@ -25,7 +27,7 @@ mod tests;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value as Json};
+use serde_json::{json, Map, Value as Json};
 
 /// The long side of a stored image, in pixels: the most a model's `image-max-side` may ask for.
 pub const STORED_SIDE: u32 = 2576;
@@ -81,4 +83,25 @@ pub enum ToolImage {
 /// The data of a tool result's part that names its images; `None` for a result with none.
 pub fn result_data(images: &[ImageRef]) -> Option<Json> {
     (!images.is_empty()).then(|| json!({"images": images}))
+}
+
+/// The images a tool result's part names ([`result_data`]); one that does not read is left out.
+pub fn of_result(data: &Map<String, Json>) -> Vec<ImageRef> {
+    data.get("images")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(read_ref)
+        .collect()
+}
+
+/// The image of an attached file, when its part's data names one (`image`).
+pub fn of_file(data: &Map<String, Json>) -> Option<ImageRef> {
+    data.get("image").and_then(read_ref)
+}
+
+fn read_ref(value: &Json) -> Option<ImageRef> {
+    ImageRef::deserialize(value)
+        .map_err(|error| tracing::error!("a stored message names an image that does not read: {error}"))
+        .ok()
 }

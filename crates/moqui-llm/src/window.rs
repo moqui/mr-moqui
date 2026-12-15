@@ -1037,21 +1037,27 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
         let metadata = json_map(text_of(row, "metadataJson"));
         match text_of(row, "role").as_deref() {
             Some("user") => {
-                // a file the user attached is named with how to read it (plan 4.11: the agent reads its text with data)
-                let files: Vec<String> = own
-                    .iter()
-                    .filter(|part| kind(part) == "AgpkFile")
-                    .map(|part| {
-                        let data = json_map(text_of(part, "dataJson"));
-                        crate::assist::files::attached_line(&Json::Object(data))
-                    })
-                    .collect();
+                // a file the user attached is named with how to read it (plan 4.11: the agent reads its text with
+                // data); one stored as an image is named and shown when it is sent (crate::images)
+                let mut images = Vec::new();
+                let mut files: Vec<String> = Vec::new();
+                for part in own.iter().filter(|part| kind(part) == "AgpkFile") {
+                    let data = json_map(text_of(part, "dataJson"));
+                    match crate::images::of_file(&data) {
+                        Some(image) => images.push(image),
+                        None => files.push(crate::assist::files::attached_line(&Json::Object(data))),
+                    }
+                }
                 let text = if files.is_empty() {
                     text_parts()
                 } else {
                     format!("{}\n\n{}", text_parts(), files.join("\n"))
                 };
-                let mut entry = Entry::new(Message::user(text), &message_id, seq);
+                let message = Message {
+                    images,
+                    ..Message::user(text)
+                };
+                let mut entry = Entry::new(message, &message_id, seq);
                 entry.tail = metadata.get("tail").and_then(Json::as_str).map(str::to_string);
                 entry.tail_line = metadata.get("tailLine").and_then(Json::as_str).map(str::to_string);
                 entry.metadata = metadata;
@@ -1108,6 +1114,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                         text_of(part, "textValue").unwrap_or_default(),
                     );
                     message.is_error = meta.get("isError").and_then(Json::as_bool).unwrap_or(false);
+                    message.images = crate::images::of_result(&json_map(text_of(part, "dataJson")));
                     let mut entry = Entry::new(message, &message_id, seq);
                     entry.part_seq = int_of(part, "partSeq");
                     entry.digest = meta.get("digest").and_then(Json::as_str).map(str::to_string);

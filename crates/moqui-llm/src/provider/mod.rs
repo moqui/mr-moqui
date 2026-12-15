@@ -63,6 +63,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::images::send::{self, Picture, Pictures, Sight};
 use super::images::ImageRef;
 use super::registry::Target;
 use super::usage::{self, CallRecord, CallSource, Usage};
@@ -293,6 +294,9 @@ pub struct ModelRequest {
     pub max_output: Option<u32>,
     pub response_schema: Option<ResponseSchema>,
     pub cache_key: Option<String>,
+    /// The bytes of the history's images as this request's target gets them ([`send::resolve`]); [`call`] reads them.
+    /// Without them no image is sent, and each message's text says so.
+    pub pictures: Option<Pictures>,
 }
 
 impl ModelRequest {
@@ -322,8 +326,45 @@ impl ModelRequest {
         self.max_output.or(target.model.max_output)
     }
 
-    /// The text of message `index`, with the tail when it is the newest user message.
+    /// The text of message `index` as sent: a line naming each of its images, its text, and the tail when it is the
+    /// newest user message. The images themselves ([`Self::pictures_of`]) go before it.
     pub fn text_of(&self, index: usize) -> Cow<'_, str> {
+        let text = self.text_without_images(index);
+        let images = &self.history[index].images;
+        if images.is_empty() {
+            return text;
+        }
+        let mut lines: Vec<String> = images
+            .iter()
+            .map(|image| send::line(image, self.sight(image)))
+            .collect();
+        if !text.is_empty() {
+            lines.push(String::new());
+            lines.push(text.into_owned());
+        }
+        Cow::Owned(lines.join("\n"))
+    }
+
+    fn sight(&self, image: &ImageRef) -> Sight<'_> {
+        self.pictures
+            .as_ref()
+            .map_or(Sight::Blind { may_turn_on: true }, |pictures| pictures.sight(image))
+    }
+
+    /// The images of message `index` the target is shown, in order.
+    pub fn pictures_of(&self, index: usize) -> Vec<(&ImageRef, &Picture)> {
+        self.history[index]
+            .images
+            .iter()
+            .filter_map(|image| match self.sight(image) {
+                Sight::Shown(picture) => Some((image, picture.as_ref())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of message `index`, with the tail when it is the newest user message, and no line of its images.
+    pub fn text_without_images(&self, index: usize) -> Cow<'_, str> {
         let message = &self.history[index];
         match &self.tail {
             Some(tail) if message.role == Role::User && Some(index) == self.newest_user() && !tail.is_empty() => {
@@ -1223,6 +1264,14 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
+        // the images are read for this target, again after a compaction
+        if send::unresolved(&request) {
+            let pictures = options.nested(|options| {
+                let facade = options.recorder.as_ref().map(|recorder| recorder.facade);
+                send::resolve(&request, target, facade)
+            });
+            request.to_mut().pictures = Some(pictures.unwrap_or_default());
+        }
         let mut reply = exchange(protocol, target, &request, options, attempts);
         usage.add(&reply.usage);
         call_ids.append(&mut reply.call_ids);
@@ -1366,7 +1415,7 @@ fn exchange(
             .encode(request, target)
             .map_err(|error| ProviderError::new(ErrorClass::BadRequest, error.to_string()))?;
         if log_content {
-            record.request_json = Some(call.body.to_string());
+            record.request_json = Some(send::logged(&call.body).to_string());
         }
         check_address(target).map_err(|message| ProviderError::new(ErrorClass::BadRequest, message))?;
         let Some(slot) = Slot::acquire(target, &options.cancel, options.deadline)? else {
@@ -1391,7 +1440,6 @@ fn exchange(
         // the request goes out on the reader thread, which keeps the endpoint's slot until it ends: once the call is
         // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
-            let call = call.clone();
             let target = target.clone();
             Box::new(move |abort| {
                 protocol

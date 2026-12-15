@@ -171,7 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
 
         <container-box><box-header title="Capabilities"/><box-body>
-            <label text="A probe's verdict comes with its evidence; a verdict set here is the admin's and no probe replaces it (empty removes it). Vision has no probe: no request carries an image yet." type="p"/>
+            <label text="A probe's verdict comes with its evidence; a verdict set here is the admin's and no probe replaces it (empty removes it). Vision is whether the model is sent images: with no verdict a Claude model is and another is not, and no probe asks." type="p"/>
             <form-list name="CapabilityList" list="capabilityRows" transition="setCapability">
                 <field name="modelId"><default-field><hidden/></default-field></field>
                 <field name="capability"><default-field><display/></default-field></field>

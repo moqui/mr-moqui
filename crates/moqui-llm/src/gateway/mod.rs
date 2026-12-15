@@ -1405,8 +1405,8 @@ impl Upstream<'_> {
         record.client_id = self.caller.client.as_ref().map(|client| client.client_id.clone());
         let log_content = self.llm.conf().content_log.enabled;
         if log_content {
-            // a transcription's audio is not logged: its type and size are
-            let mut logged = body.clone();
+            // an inline image and a transcription's audio are not logged: their type and size are
+            let mut logged = crate::images::send::logged(&body);
             if let (Some(audio), Json::Object(map)) = (&self.prepared.audio, &mut logged) {
                 map.insert(
                     "file".to_string(),

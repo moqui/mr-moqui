@@ -372,6 +372,9 @@ pub struct ModelBehavior {
     /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
     /// and 2576 the most ([`crate::images::STORED_SIDE`]).
     pub image_max_side: Option<u32>,
+    /// The verdict on the model's `vision` capability (`LlmModelCapability`), an administrator's or a probe's; `None`
+    /// is none yet ([`crate::registry::Target::sees_images`]). The conf gives none.
+    pub vision: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

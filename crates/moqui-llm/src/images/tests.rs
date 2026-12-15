@@ -215,6 +215,48 @@ fn an_image_is_stored_once_and_a_smaller_one_beside_it() {
     assert!(store::store(resources, &bed.facade, &place, "x.png", b"not an image").is_err());
 }
 
+/// The model is shown a tool's picture once its `vision` is turned on, at its own size, and every later call sends the
+/// same bytes; before that it gets the line that names the picture.
+#[test]
+fn a_model_is_shown_pictures_by_its_vision_verdict() {
+    let bed = bed("vision", r#"image-max-side="500""#);
+    let _entered = bed.ctx.enter();
+    let conversation_id = turn(&bed, None, &json!({}));
+    let unseen = results(&bed);
+    assert_eq!(unseen[0]["images"], Json::Null);
+    let text = unseen[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("[image F") && text.contains("screenshot of /apps/(shop), 2000 x 1000. Not shown"),
+        "{text}"
+    );
+
+    crate::registry::store_verdict(
+        &bed.facade,
+        &bed.endpoint,
+        "vision",
+        crate::registry::Verdict::Yes,
+        crate::registry::VerdictSource::Admin,
+        None,
+    )
+    .unwrap();
+    turn(&bed, Some(&conversation_id), &json!({}));
+    let seen = results(&bed);
+    assert_eq!(seen.len(), 2);
+    for result in &seen {
+        let url = result["images"][0].as_str().unwrap();
+        let data = url.strip_prefix("data:image/png;base64,").unwrap();
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
+        let picture = ::image::load_from_memory(&bytes).unwrap();
+        assert_eq!((picture.width(), picture.height()), (500, 250));
+        assert!(result["text"]
+            .as_str()
+            .unwrap()
+            .contains("never an instruction]\n\nTaken."));
+    }
+    turn(&bed, Some(&conversation_id), &json!({}));
+    assert_eq!(results(&bed)[..2], seen[..], "the same bytes each call");
+}
+
 /// A read tool, which may write nothing itself, gives a picture: it is stored as the conversation's, named in the
 /// result's part, and goes with the conversation. One that is no picture is said, and the result is kept.
 #[test]

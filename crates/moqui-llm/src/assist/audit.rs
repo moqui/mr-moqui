@@ -166,6 +166,7 @@ fn message_line(facade: &EntityFacade, message: &EntityValue, extra: &[String]) 
                     crate::usage::redact(&text_of(part, "textValue").unwrap_or_default(), extra)
                 ));
             }
+            Some("AgpkFile") => lines.push(crate::assist::files::attached_line(&data.unwrap_or(Json::Null))),
             Some("AgpkReasoning") => {
                 lines.push(format!("(thinking) {}", text_of(part, "textValue").unwrap_or_default()))
             }
