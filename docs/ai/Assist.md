@@ -231,8 +231,9 @@ choice. Only the drawer's and the terminal's conversations have modes.
   tool list does not change, since it is in the frozen prompt. A tool classed as a write is refused before it runs; what
   any other tool asks approval for is refused in `approval::request`; and the writes that ask for none check it
   themselves: `remember` and `save_skill` when the user plainly asked, `terminal`'s `run`, `send`, `open` and `end` (in a
-  session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls each way
-  to write there is, and fails when a registered tool is not in its table.
+  session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls
+  the writes and the reads of the registered tools, and fails when one is not in its table, which says where the few it
+  cannot call are tested; remote agents' and MCP servers' tools are in `tools/remote_tests.rs`.
 - **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
   canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
@@ -241,7 +242,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   (`dev-aide/src/agent/plan_files.rs`; no link on the way, no other folder). A name with no folder goes in the default
   folder below. A new file, or one that is as Plan wrote it earlier in
   the conversation, is written with no card: its approval row is Executed with the decision channel `mode` and its
-  `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first.
+  `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first, and one
+  whose change the user approved stays theirs: each later change of it asks, and Plan does not delete it.
 - **What the user does is never refused**: approving a card that already waited when Plan was turned on, and a button of a
   canvas. Going to a looser mode approves no card that waits.
 - **How the model knows.** A note at the end of the history, when the mode begins or ends, with a message or while the
@@ -260,9 +262,14 @@ choice. Only the drawer's and the terminal's conversations have modes.
 - **A plan outlives its approval.** It waits `llm-facade/limits@plan-ttl-minutes` (240; other approvals keep
   `approval-ttl-minutes`, 30). When the wait runs out the plan is `expired` and kept, the conversation stays in Plan, and
   the run is Completed, not Failed, with a message of the agent's that says where the plan is and how to go on (no model
-  call; a message the user left meanwhile is answered instead). The context of the next message has the line `plan not
-  decided`, with the plan's title and file; `action: "read"` gives the plan as it is now and `action: "again"` presents
-  it, so nothing is written anew.
+  call; a message the user left meanwhile is answered instead). The context of each later message names
+  up to three plans there is something left to do with: those `not decided`, and one `approved` with its steps done so
+  far. `action: "read"` gives one as it is now, in every mode, so an approved plan's steps outlast a compaction, and
+  `action: "again"` presents one that was not decided (`plan` names it by its id or title, else the last changed). When
+  its file was edited since, `again` asks the agent for a summary and steps that say what it says now.
+- **Several plans.** A plan presented again in the run it was sent back in, or by its file, is the same plan, changed. Any
+  other has an artifact and a file of its own, and the one before stays undecided, unless the agent says the new one
+  `replaces` it: it is then `superseded`, its file kept.
 - **Where a plan is kept.** For a run with the development tools, in a file wherever the user has a place for it: a plan
   presented as `text` is written by `present_plan` itself (`PlanKeeper`, which dev-aide's `agent/plan_files.rs`
   registers) under the rules of a plan file above. Such plans are for the work at hand, so they have a folder of their own in
@@ -451,7 +458,7 @@ messages before that sequence, for an earlier page).
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
   the run's turns again ([Turns](#turns-and-the-window)).
 - `plan` is the conversation's newest plan, null when it has none: `{artifactId, runId, title, version, summary, steps:
-  [{text, done}], status (presented|expired|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
+  [{text, done}], status (presented|expired|superseded|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
   out, which the agent can present again.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
@@ -613,7 +620,8 @@ sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (60
 
 The user's decision on an approval of theirs: `approvalId` and `decision` (required): `approve` (with `arguments`, an
 object of edited arguments, for a service or tool call, or a plan's `{title, summary, steps, text, file}`; they are
-checked again and hashed anew; and for a plan `mode`, the mode it goes on in, Manual when left out), `reject` (with
+checked again and hashed anew, and edits that are no plan, or name another file, are refused while the card still waits;
+and for a plan `mode`, the mode it goes on in, Manual when left out), `reject` (with
 `feedback`, which becomes the agent's next task; for a plan, keep planning with it) or `edit` (Edit in screen: the write is handed to the page; with
 `clientId` and `contextVersion` the deciding tab becomes the follow owner at the higher of its version and the stored one,
 so it gets the hand-off's `ui.*` events even when it never reported its page). `{"approvalId", "status", "statusId",
@@ -902,7 +910,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | --- | --- | --- |
 | `run.state` | stored | `runId, conversationId, state, statusId, reason`; `pauseKind` (`Agps…`) and `pauseRef` on a pause; `errorCode` on a failure |
 | `run.done` | stored | `runId, state, result` (`{text, messageId, invented?}` on Completed) `, errorCode` |
-| `error` | stored | `code, message` (before a Failed `run.state`) |
+| `error` | stored | `code, message` (before a Failed `run.state`); a model that declined is `refusal`, with the category and the words of its provider when it gives them |
 | `message.start` | stored | `messageId, role, stepSeq, model` |
 | `text.delta` | live | `messageId, part, offset, text` |
 | `text.chunk` | stored | `messageId, part, offset, text` (deltas coalesced every 300 ms or 512 characters) |
@@ -922,7 +930,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
 | `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan; `targetKind, targetName` of one approved with no card) |
-| `plan.update` | stored | `artifactId, version, title, status (presented|expired|approved|done), steps: [{text, done}], file` |
+| `plan.update` | stored | `artifactId, version, title, status (presented|expired|superseded|approved|done), steps: [{text, done}], file` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
 | `question.answered` | stored | `toolCallId, answer` or `questionId, continue` |
 | `handoff.started` | stored | `handoffId, approvalId, path, parameters, form, transition, values: [{field, label, value}], expiresAt, clientId, contextVersion` |

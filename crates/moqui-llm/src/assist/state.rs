@@ -324,7 +324,7 @@ impl DrawerState {
             (url, self.title.clone())
         });
         TailSpec {
-            plan: None,
+            plans: Vec::new(),
             now,
             week_start: week_start.to_string(),
             page,

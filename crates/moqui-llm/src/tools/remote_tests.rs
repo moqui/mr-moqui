@@ -1830,3 +1830,63 @@ fn a_manager_canceled_cancels_its_worker() {
     }
     assert_eq!(worker_of(&bed, &manager).state, RunState::Canceled);
 }
+
+/// In Plan nothing is sent to a remote agent and no tool of an MCP server that writes is called, nor asked for; one an
+/// administrator classed as a read runs.
+#[test]
+fn in_plan_nothing_is_asked_of_another_system_but_a_read() {
+    let (mcp, a2a) = (mcp_fixture(), a2a_fixture(false));
+    let bed = bed(
+        "in-plan",
+        &[
+            server_row("files", &mcp.url("/mcp")),
+            tool_row("files", "read_file", "AgclRead"),
+            tool_row("files", "approve_me", ""),
+            remote_row("helper", &a2a.url("/card")),
+        ],
+    );
+    let _entered = bed.ctx.enter();
+    let call = |id: &str, name: &str, parameters: Json| {
+        tool_step(id, "run_tool", json!({"name": name, "parameters": parameters}))
+    };
+    fake::script(
+        &bed.endpoint,
+        vec![
+            call("r1", "a2a__helper", json!({"message": "Do it"})),
+            call("r2", "mcp__files__approve_me", json!({})),
+            call("r3", "mcp__files__read_file", json!({"path": "a.txt"})),
+            fake::Reply::text("Planned."),
+        ],
+    );
+    let run_id = run::start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: USER.to_string(),
+            text: "Do it".to_string(),
+            mode: Some(approval::mode::Mode::Plan),
+            ..StartRequest::default()
+        },
+    )
+    .unwrap()
+    .run_id;
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let texts = results(&bed);
+    assert!(
+        texts[0].contains("\"plan_mode\"")
+            && texts[1].contains("\"plan_mode\"")
+            && texts[2].contains("contents of a.txt"),
+        "{texts:?}"
+    );
+    let called: Vec<Json> = mcp
+        .seen()
+        .iter()
+        .map(Seen::json)
+        .filter(|body| body["method"] == "tools/call")
+        .map(|body| body["params"]["name"].clone())
+        .collect();
+    assert_eq!(called, [json!("read_file")]);
+    assert!(a2a
+        .seen()
+        .iter()
+        .all(|seen| !seen.path.contains("rpc") && seen.json()["method"].is_null()));
+}

@@ -866,9 +866,6 @@ pub fn resumed(view: &ApprovalView) -> Result<Resumed, Error> {
             expires: view.expires,
             event: None,
         }),
-        ApprovalStatus::Rejected if view.target_kind == TargetKind::Plan => {
-            Resumed::Done(crate::tools::plan::sent_back_text(view.feedback.as_deref()))
-        }
         // a room member's rejection is no instruction of the requester's (answered question 12)
         ApprovalStatus::Rejected => match view
             .decision_user_id
@@ -1581,6 +1578,10 @@ fn decide_in(
                     return Err(DecideError::Refused(
                         "a screen write is edited in the screen: use Edit in screen".to_string(),
                     ));
+                }
+                // a plan that does not read is refused while it still waits: approving it would end Plan
+                if view.target_kind == TargetKind::Plan {
+                    crate::tools::plan::check_edit(&view.args, edited).map_err(DecideError::Refused)?;
                 }
                 let tool_name = tool_name_of(facade, &view.tool_call_id)?;
                 let hash = approval_hash(

@@ -1229,25 +1229,29 @@ fn delete_path(
         return Err(LibError::new("a root is not deleted from here"));
     }
     let mut out = Parameters::new();
-    out.insert("reload".into(), remove_path(&context, root, &resolved, None)?);
+    out.insert("reload".into(), remove_path(&context, root, &resolved, None, None)?);
     Ok(out)
 }
 
 /// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
-/// out of the running server and the index. Out: the reload's report.
+/// out of the running server and the index. `base` is the hash the file must still have. Out: the reload's report.
 ///
 /// # Errors
 ///
-/// Returns an error when it may not be written or cannot be removed.
+/// Returns an error when it may not be written, is no longer at `base`, or cannot be removed.
 pub(crate) fn remove_path(
     context: &Context,
     root: &Root,
     resolved: &confine::Resolved,
+    base: Option<&str>,
     detail: Option<serde_json::Value>,
 ) -> Result<Value, LibError> {
     context.may_write(root, &resolved.relative)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
+    if base.is_some() && before.as_deref() != base {
+        return Err(LibError::new("it changed meanwhile, so it was not deleted"));
+    }
     if resolved.path.is_dir() {
         std::fs::remove_dir_all(&resolved.path)
     } else {

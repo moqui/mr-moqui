@@ -28,7 +28,7 @@
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use super::ApprovalRequest;
 use crate::run::context::TurnContext;
@@ -239,8 +239,10 @@ pub(super) fn approves(ctx: &TurnContext<'_>, request: &ApprovalRequest) -> bool
     planning(ctx) && request.plan_allows == Some(PlanAllows::OwnPlanFile)
 }
 
-/// The files Plan wrote in this conversation, each `{file, hash}`: those of its change sets (an entry for each time), and
-/// those its plans are kept in, whose hash is null when someone else changed it since. Empty with no run, and when the
+/// The plan files of this conversation, each `{file, hash}`: those of the change sets made in Plan (an entry for each
+/// time), and those its plans are kept in. `hash` is that of what Plan wrote by itself, the one thing it may write again
+/// or delete with no card; it is null for a file the user approved a change of, which stays theirs, and for a plan's that
+/// someone else changed. Empty with no run, and when the
 /// rows cannot be read.
 #[must_use]
 pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
@@ -268,10 +270,18 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .list()?
             .values()
             .iter()
-            .filter_map(|row| text_of(row, "resultJson"))
-            .filter_map(|text| serde_json::from_str::<Json>(&text).ok())
-            .filter(|result| result["plan"] == true)
-            .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
+            .filter_map(|row| {
+                let result: Json = serde_json::from_str(&text_of(row, "resultJson")?).ok()?;
+                let own = text_of(row, "decisionChannel").as_deref() == Some(super::Channel::Mode.as_str());
+                Some((own, result)).filter(|(own, result)| *own || result["plan"] == true)
+            })
+            .flat_map(|(own, result)| {
+                let written = result["written"].as_array().cloned().unwrap_or_default();
+                written.into_iter().map(move |entry| {
+                    let hash = if own { entry["hash"].clone() } else { Json::Null };
+                    json!({"file": entry["file"], "hash": hash})
+                })
+            })
             .collect();
         files.extend(crate::tools::plan::files_of(&facade, &run.conversation_id)?);
         Ok(files)
