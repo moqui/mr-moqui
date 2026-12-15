@@ -127,17 +127,17 @@ impl Status {
         if self.program {
             return (false, None);
         }
-        if changes.marks.contains(&'C') {
+        if changes.mark('C').is_some() {
             self.marks = true;
             self.rang = false;
             self.command_started = Some(now);
             changed |= self.set("working", "");
         }
-        if changes.marks.contains(&'D') {
+        if let Some(end) = changes.mark('D') {
             self.marks = true;
             let status = changes.status.clone().unwrap_or_else(|| "done".to_string());
-            let text = changes
-                .exit_status
+            let text = end
+                .status
                 .filter(|code| *code != 0)
                 .map(|code| format!("exit {code}"))
                 .unwrap_or_default();
@@ -150,7 +150,7 @@ impl Status {
                 });
             }
         }
-        if changes.marks.contains(&'A') {
+        if changes.mark('A').is_some() {
             self.marks = true;
         }
         if let Some((title, body)) = &changes.notify {

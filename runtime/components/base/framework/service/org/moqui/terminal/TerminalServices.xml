@@ -204,11 +204,14 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="wait" noun="TerminalSession" type="rust" location="moqui_host::term::drive::wait_terminal_session"
             authenticate="anonymous-all" allow-remote="true" transaction="ignore">
         <description>Wait until the session's status is one of status (comma separated: idle, working, done, blocked,
-            error, ended), its screen's last rows match pattern (a regular expression; ^ and $ match at each line's ends), its shell marks a prompt
-            (OSC 133 A, after the wait began or after the last input a program sent, so a command that ended
-            before the wait counts), its output is quiet for quietMs, or it ended; at most timeoutSeconds
-            (300). An ended session ends any wait. A user has at most 4 waits at once. Answers matched (status, pattern,
-            prompt, quiet, ended; empty with timedOut true when the time ran out) and the screen's last ten lines.</description>
+            error, ended), what it wrote since the last input a program sent matches pattern (a regular expression; ^ and $
+            match at each line's ends), its shell marks a prompt (OSC 133 A) since that input, its output is quiet for
+            quietMs, or it ended; at most timeoutSeconds (300). A command that ended before the wait began counts, and what
+            was on the screen before the input does not, nor the typed line's echo in a shell that marks where a command
+            starts. With no such input yet the whole screen is matched, and in a full-screen program its screen. An ended
+            session ends any wait. A user has at most 4 waits at once. Answers matched (status, pattern, prompt, quiet,
+            ended; empty with timedOut true when the time ran out), the screen's last ten lines, and from, the count of
+            the output the wait looked from: given as fromCount, another call goes on with the same wait.</description>
         <in-parameters>
             <parameter name="sessionId" required="true"/>
             <parameter name="status"/>
@@ -216,11 +219,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="prompt" type="Boolean"/>
             <parameter name="quietMs" type="Integer"/>
             <parameter name="ended" type="Boolean"/>
+            <parameter name="fromCount" type="Long"/>
             <parameter name="timeoutSeconds" type="Integer" default-value="300"/>
             <parameter name="ticket"/>
         </in-parameters>
         <out-parameters>
             <parameter name="matched"/><parameter name="timedOut" type="Boolean"/><parameter name="lines" type="List"/>
+            <parameter name="from" type="Long"/>
             <parameter name="sessionId"/><parameter name="kind"/><parameter name="title"/><parameter name="cwd"/>
             <parameter name="status"/><parameter name="state"/><parameter name="exitStatus" type="Integer"/>
             <parameter name="cols" type="Integer"/><parameter name="rows" type="Integer"/><parameter name="count" type="Long"/>

@@ -347,8 +347,9 @@ list prints each session you may drive: id, kind, state, status and title. captu
 sequences with --ansi. send types the text (a line end is Enter; several lines go as one paste to a program
 that asked for it), then the named keys: Enter, Tab, Esc, Backspace, Up, Down, Left, Right, Home, End,
 PageUp, PageDown, Insert, Delete, F1 to F12, S-Tab, C-x for Ctrl, M-x for Alt. wait returns when the
-session's status is one of --status, its screen matches --pattern, its shell marks a prompt, its output is
-quiet for --quiet-ms, or it ends, printing its last lines; it exits 2 when --timeout (300 s at most) passes.
+session's status is one of --status, what it wrote since the last send matches --pattern (its whole screen
+when nothing was sent), its shell marks a prompt, its output is quiet for --quiet-ms, or it ends, printing
+its last lines; it exits 2 when --timeout (300 s at most) passes.
 events prints the session's events after number --after: number, kind, status, text.
 
 Inside one of your shells on the server it uses that session's MOQUI_TERMINAL_URL and MOQUI_TERMINAL_TOKEN,

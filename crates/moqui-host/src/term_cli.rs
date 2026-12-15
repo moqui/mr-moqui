@@ -285,6 +285,10 @@ fn wait(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
             eprintln!("moqui term wait: {matched}");
             return Ok(0);
         }
+        // the next slice looks from where this one did, so nothing written between them is missed
+        if let Some(from) = json.get("from").and_then(Json::as_u64) {
+            body.insert("fromCount".to_string(), Json::from(from));
+        }
     }
 }
 
