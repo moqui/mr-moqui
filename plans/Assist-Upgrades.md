@@ -1,9 +1,10 @@
 # Assist upgrades: modes, auto-approve, tool lines, the terminal, the page view and vision
 
-Status 2026-12-15: plan, nothing built; the user's decisions are in [Decisions](#decisions). From the user's notes of
-that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist session of that
-morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy). Guides:
-[Assist](../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist),
+Status 2026-12-15: being built, in the order of [Build order](#build-order). The user's decisions are in
+[Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
+user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
+session of that morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy).
+Guides: [Assist](../docs/ai/Assist.md), [Dev-AIDE, Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist),
 [Terminal](../docs/ui/Terminal.md), [Ml-Helper](../docs/interfaces/Ml-Helper.md).
 
 | Part | What | Size | Needs |
@@ -44,6 +45,49 @@ crates. `git merge-tree` of the PR with master has no conflict today. What touch
 - Before any merge of the PR: acetousk has signed, and the bot that opened it is mapped to them in `AUTHORS.md`, but
   [Contributions](../docs/dev/Contributions.md#bots-and-ai-tools) also asks that the operator says so on the pull
   request, which has no comments yet.
+
+## Corrections
+
+Found 2026-12-15 by reading the code at eac262f2e and the Claude API's documents, before building. They replace what
+the parts below say. The files are of `crates/moqui-llm/src/` unless named otherwise.
+
+| Part | The design says | The code or provider says | We do |
+| --- | --- | --- | --- |
+| A | Titles come from redacted arguments | Nothing is redacted when written, only when read (`assist/read.rs`) | The title calls `usage::redact` itself. For `run_tool` it titles the inner tool |
+| B1 | With no `send`, match output since the wait began | A prompt already drawn would be missed (`tests/it/termws.rs`) | With no earlier send, match the whole screen as today. In the alternate screen, match the visible screen |
+| B2 | Marks give a command's output | Marks have no offsets; in bash a subshell prints before the C mark | Record byte offsets of C and D and read the existing ring (`term/ring.rs`, `since`). Fix `moqui.bash` with `PS0`. `run` also ends on A |
+| B2 | - | `terminal` is classed Read, so a call is **run again** after a crash (`run/step.rs`) | `send` and `run` are never repeated on takeover |
+| B4 | `scrollOnEraseInDisplay: true` | It also acts in full-screen programs | Set it only in the normal buffer, from a CSI J handler |
+| B5 | - | The list of settings omits "opens first" | Keep that setting |
+| C3 | `terminal` is the only way around `approval::request` | `remember`, `save_skill` and the user's canvas click also write without it | Check the mode there too. MCP tools an administrator classed as reads stay allowed, and the guide says so |
+| C3 | One refusal in `approval::request` | It would also block a terminal's first read, plan files and `present_plan` | Those three are named exemptions |
+| C3, C6 | Mode and plan rules go in the tail | The tail is 1,200 characters, is marked "not an instruction", and exists only on a new user message | A stored note message at the end of the history. It is append-only, so caches and thinking blocks stay valid |
+| C1 | Fields on conversation and run | `AgentTrigger` has them too | It moves as well |
+| D4 | `deny` with Allow once | No such outcome or status change exists | `Requested::Denied` and a Rejected row. Allow once makes a new Approved row for the same hash, good for one use |
+| D4 | `auto` approves as a policy does | `remember`, `save_skill` and `set_field` refuse a non-person approval | Those always ask |
+| D4 | Its own line in usage | The daily rollup has no feature | The line is summed from `LlmCall.featureId` |
+| D6 | Drawer and terminal client only | An unknown surface reads as Drawer (`run/mod.rs`), Agent Code's included | Check the stored surface exactly; unknown means no auto |
+| E | Long side at most 1568 px | Claude 4.7 and later take 2576 px and 4,784 tokens | A per-model setting: 1568 by default, 2576 on those models. Claude tokens are ⌈w/28⌉ × ⌈h/28⌉ |
+| E | Older screenshots go at once | Changing earlier messages loses the cache and invalidates later thinking blocks, a possible 400 on Sonnet 5.5 | Images are dropped only by compaction, as its first stage, using `strip_reasoning_after_change` |
+| E | Encoder goldens | Encoders have inline asserts only | Extend those |
+| F | Touches no other part's files; F16 tower on disk | Shares `provider/local.rs` and `local/chat.rs` with E; needs CUDA kernels in `../candle`; only F32 is here | F runs last, on F32. The candle commit is local until you push it |
+| H | A frame from the media node | Encoded video, no decoder | The sharer's page draws its own track to a canvas |
+
+Approving a card that was already waiting when Plan was turned on still works: it is the user's own act.
+
+## Build order
+
+A build batch is reviewed by a fresh agent before the next starts. F is last.
+
+| Batch | Parts |
+| --- | --- |
+| 1 | A; B but its long pause (B3) |
+| 2 | C; E's message, wires and window |
+| 3 | B3's long pause; the rest of E |
+| 4 | D; G1 |
+| 5 | D7's set and tuning; H's browser session; G2; the Desktop capture |
+| 6 | H's presenter, rooms and call frames; the other uses of vision, 1 to 5 |
+| 7 | F |
 
 ## A. Tool lines
 
@@ -515,3 +559,6 @@ The user's, 2026-12-15:
 - **D4** Plan mode is for Dev Assist and for Assist, each with its own plan elements (C6). Auto-approve is for Dev Assist
   only.
 - **D5** Writes from the user's own page stay manual (G).
+- **D6** Live model checks run on Claude Sonnet; local vision is tested on llama.cpp with Qwen4 first, then on our engine.
+- **D7** A frame of a shared screen in a call comes from the sharer's own page, not from a decoder in the media node.
+- **D8** All of H's other uses of vision are built.
