@@ -94,6 +94,7 @@ fn the_change_card_vectors_hold() {
                     current,
                     stale: None,
                     new_text,
+                    deleted: change.delete,
                     kind: kind(file["kind"].as_str().unwrap()),
                     location: change.file.clone(),
                 }

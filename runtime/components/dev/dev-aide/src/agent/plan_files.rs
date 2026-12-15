@@ -121,6 +121,15 @@ pub(super) fn allowed(
         }
     }
     let written = mode::files_written(ctx);
+    if let Some(file) = prepared.iter().find(|file| {
+        let own = |now: &str| is_own(&written, &file.named.shown, now);
+        file.deleted && !file.current.as_deref().is_some_and(own)
+    }) {
+        return Err(mode::refusal(ctx).hint(format!(
+            "Plan deletes only a plan's file it wrote in this conversation and nobody changed since; {} is not one.",
+            file.named.shown
+        )));
+    }
     let own = prepared.iter().all(|file| {
         file.current
             .as_deref()
@@ -334,11 +343,24 @@ moqui_llm::submit_plan_keeper!(&PlanFolder);
 
 /// What the model reads once Plan wrote its files.
 pub(super) fn written_text(written: &[Json]) -> String {
-    let files: Vec<&str> = written.iter().filter_map(|entry| entry["file"].as_str()).collect();
-    format!(
-        "Written: {}. Present the plan with present_plan and its file.",
-        files.join(", ")
-    )
+    let names = |deleted: bool| -> String {
+        let files = written.iter().filter(|entry| (entry["deleted"] == true) == deleted);
+        files
+            .filter_map(|entry| entry["file"].as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match (names(false), names(true)) {
+        (files, gone) if files.is_empty() => format!("Deleted: {gone}."),
+        (files, gone) => {
+            let gone = if gone.is_empty() {
+                gone
+            } else {
+                format!(" Deleted: {gone}.")
+            };
+            format!("Written: {files}.{gone} Present the plan with present_plan and its file.")
+        }
+    }
 }
 
 #[cfg(test)]

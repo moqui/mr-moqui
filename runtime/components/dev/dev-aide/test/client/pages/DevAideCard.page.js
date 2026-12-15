@@ -62,6 +62,14 @@ const fileLines = (host) => Array.from(host.querySelectorAll("[data-assist-chang
     return squash(line.textContent);
 });
 
+test("a deleted file says so, with its text as removed lines", async () => {
+    const file = { file: "component://my-site/notes/Gone.txt", added: 0, removed: 2, new: false, side: "site", deleted: true, removedText: "one\ntwo" };
+    const card = await mount({ approvalId: "AP2", targetKind: "file", changeSet: { rows: [], files: [file], values: [] }, arguments: {} }, true);
+    assert.ok(fileLines(card.host)[0].indexOf("(deleted)") >= 0, fileLines(card.host)[0]);
+    assert.equal(card.host.querySelector("[data-assist-change-removed] pre").textContent, "−one\n−two");
+    card.unmount();
+});
+
 test("a file approval's card body is the change set's", () => {
     assert.equal(assist.approvalRenderers.file, "m-assist-change-set");
 });

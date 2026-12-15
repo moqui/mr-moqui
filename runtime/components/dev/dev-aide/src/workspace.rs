@@ -1220,6 +1220,23 @@ fn delete_path(
     if resolved.relative.is_empty() {
         return Err(LibError::new("a root is not deleted from here"));
     }
+    let mut out = Parameters::new();
+    out.insert("reload".into(), remove_path(&context, root, &resolved, None)?);
+    Ok(out)
+}
+
+/// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
+/// out of the running server and the index. Out: the reload's report.
+///
+/// # Errors
+///
+/// Returns an error when it may not be written or cannot be removed.
+pub(crate) fn remove_path(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    detail: Option<serde_json::Value>,
+) -> Result<Value, LibError> {
     context.may_write(root, &resolved.relative)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
@@ -1236,13 +1253,12 @@ fn delete_path(
             root: &root.id,
             path: &resolved.relative,
             hash_before: before.as_deref(),
+            detail,
             ..Write::default()
         },
     );
     let report = moqui_devkit::reload_paths(&context.factory, std::slice::from_ref(&resolved.path));
-    let mut out = Parameters::new();
-    out.insert("reload".into(), json_value(&report));
-    Ok(out)
+    Ok(json_value(&report))
 }
 
 /// The files of a root a search or Go to file reads: what git tracks and the untracked files it does not ignore, or a

@@ -1695,7 +1695,7 @@
               }, 8, ["data-assist-card", "data-status", "data-approval-id", "data-question-id", "data-handoff-id"]))
             }
         } },
-        "m-assist-change-set": { hash: "8c631062", make: function (Vue) {
+        "m-assist-change-set": { hash: "5ceac53", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -1753,6 +1753,23 @@
                       _createElementVNode("span", { class: "text-negative" }, "−" + _toDisplayString(file.removed), 1),
                       (file.new)
                         ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (new)"))
+                        : _createCommentVNode("", true),
+                      (file.deleted)
+                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                            _createTextVNode(" (" + _toDisplayString(_ctx.t("deleted")) + ")", 1),
+                            (file.removedText)
+                              ? (_openBlock(), _createElementBlock("details", {
+                                  key: 0,
+                                  "data-assist-change-removed": ""
+                                }, [
+                                  _createElementVNode("summary", null, _toDisplayString(_ctx.t("Its text")), 1),
+                                  _createElementVNode("pre", {
+                                    class: "text-negative",
+                                    style: {"white-space":"pre-wrap"}
+                                  }, _toDisplayString(file.removedText.replace(/^/gm, "−")), 1)
+                                ]))
+                              : _createCommentVNode("", true)
+                          ], 64))
                         : _createCommentVNode("", true)
                     ]))
                   }), 128))

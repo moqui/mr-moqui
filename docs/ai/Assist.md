@@ -1606,7 +1606,11 @@ user's host shell of the profile asked and drives it for the rest of the run wit
 Sessions tab) has its file and git tools rooted in the worktree in place of that root.
 
 - **A change set** is an approval of target kind `file`: its arguments are the files with their base hashes and changes
-  (XML operations, exact replacements or a whole text), which the hash binds; its snapshot's `changeSet` is what the card
+  (XML operations, exact replacements, a whole text, or `delete: true`), which the hash binds. One that deletes a file
+  always asks a person, whatever a policy says (`ApprovalRequest::always_asks`): its snapshot's `changeSet.deletes`
+  counts them, and the file's entry has `deleted` and `removedText`. It is one file, never a folder, refused when it
+  changed since the proposal, and such a set has no Review, whose editor merges texts. The
+  snapshot's `changeSet` is what the card
   shows (`rows` as artifacts, `files` with counts and side, `values` a business user may word, `preview`). The card's
   body is `m-assist-change-set`, registered as `moqui.assist.approvalRenderers.file` (a component name by target kind;
   it may emit `arguments`, which Approve sends as edited arguments). Approve reads **Accept all**; Edit reads **Review**.

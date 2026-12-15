@@ -289,6 +289,8 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
+    /// Only a person decides it: no policy approves it (a file's deletion).
+    pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
 }
@@ -541,9 +543,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         );
     };
     let by_mode = mode::approves(ctx, request);
-    let policy = by_mode
-        || (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx))
-        || ctx.approvals.mcp_policy.is_some();
+    let by_policy =
+        (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
+    let policy = by_mode || (by_policy && !request.always_asks);
     let what = if request.summary.is_empty() {
         request.target_name.clone()
     } else {

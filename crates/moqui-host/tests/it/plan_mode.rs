@@ -205,6 +205,11 @@ fn calls(calls: &[(String, Json)]) -> Reply {
 
 /// A run of `john.doe`'s dev agent in Plan that gets `replies`: its run, its state, and the tool results it read.
 fn planning(factory: &Arc<ExecutionContextFactory>, replies: Vec<Reply>) -> (String, RunState, Vec<String>) {
+    running(factory, Mode::Plan, replies)
+}
+
+/// [`planning`] in `mode`.
+fn running(factory: &Arc<ExecutionContextFactory>, mode: Mode, replies: Vec<Reply>) -> (String, RunState, Vec<String>) {
     fake::clear(ENDPOINT);
     fake::script(ENDPOINT, replies);
     let started = run::start_run(
@@ -214,7 +219,7 @@ fn planning(factory: &Arc<ExecutionContextFactory>, replies: Vec<Reply>) -> (Str
             agent_id: "dev".to_string(),
             text: "Change it all".to_string(),
             extra_caps: vec![moqui_llm::tools::caps::PRESENT.to_string()],
-            mode: Some(Mode::Plan),
+            mode: Some(mode),
             ..StartRequest::default()
         },
     )
@@ -455,6 +460,130 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
     assert!(!site.join("plan/assist/Order-Dates-3.md").exists());
 }
 
+/// A change set deletes a file once its user approved, beside an edit of another, and only when it is as it was
+/// proposed; a folder, a file outside the roots and one that is changed too are refused. The card says what goes. In Plan
+/// only a plan's file that Plan wrote goes, with no card.
+fn a_change_set_deletes_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
+    let name = |file: &str| format!("component://my-site/{file}");
+    let propose = |files: Json| {
+        (
+            "propose_edit".to_string(),
+            json!({"summary": "Tidy up", "files": files}),
+        )
+    };
+    let delete = |file: &str| json!({"file": file, "delete": true});
+    let skill = || calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);
+    std::fs::create_dir_all(site.join("notes")).unwrap();
+    for (file, text) in [
+        ("Gone.txt", "one\ntwo\n"),
+        ("Keep.txt", "old\n"),
+        ("Late.txt", "as proposed\n"),
+    ] {
+        std::fs::write(site.join("notes").join(file), text).unwrap();
+    }
+    let decide = |run_id: &str| {
+        let facade = factory.entity().unwrap();
+        let run = run::load_run(&facade, run_id).unwrap().unwrap();
+        let view = moqui_llm::approval::load(&facade, &run.pause_ref.unwrap())
+            .unwrap()
+            .unwrap();
+        let answer = moqui_llm::testkit::agents::spec::ScriptedApproval {
+            kind: "approve".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            moqui_llm::testkit::agents::answer_approval(factory, run_id, "EX_JOHN_DOE", &answer),
+            moqui_llm::testkit::agents::ApprovalApplied::Applied
+        );
+        assert_eq!(run::wait_for(factory, run_id, WAIT).unwrap(), RunState::Completed);
+        view
+    };
+
+    let (run_id, state, results) = running(
+        factory,
+        Mode::Manual,
+        vec![
+            skill(),
+            calls(&[
+                propose(json!([delete(&name("notes"))])),
+                propose(json!([delete("/etc/hostname")])),
+                propose(json!([{"file": name("notes/Gone.txt"), "delete": true, "text": "x"}])),
+                propose(json!([delete(&name("notes/Gone.txt")), {"file": name("notes/Gone.txt"), "text": "x"}])),
+                propose(json!([delete(&name("notes/None.txt"))])),
+            ]),
+            calls(&[propose(json!([
+                delete(&name("notes/Gone.txt")),
+                {"file": name("notes/Keep.txt"), "edits": [{"old": "old", "new": "new"}]}]))]),
+            Reply::text("Done."),
+        ],
+    );
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    for (at, code) in [
+        "does_not_apply",
+        "no_root",
+        "does_not_apply",
+        "bad_arguments",
+        "does_not_apply",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(results[at + 1].contains(code), "{at}: {results:?}");
+    }
+    let card = decide(&run_id).to_json();
+    assert_eq!(card["summary"], "Tidy up (deletes 1 file)");
+    assert_eq!(
+        (&card["changeSet"]["deletes"], &card["canEdit"]),
+        (&json!(1), &json!(false))
+    );
+    let gone = &card["changeSet"]["files"][1];
+    assert_eq!(
+        (&gone["deleted"], &gone["removed"], &gone["removedText"]),
+        (&json!(true), &json!(2), &json!("one\ntwo\n")),
+        "{card}"
+    );
+    assert!(!site.join("notes/Gone.txt").exists());
+    assert_eq!(std::fs::read_to_string(site.join("notes/Keep.txt")).unwrap(), "new\n");
+
+    // changed since the proposal: it stays
+    let (late, state, _) = running(
+        factory,
+        Mode::Manual,
+        vec![
+            skill(),
+            calls(&[propose(json!([delete(&name("notes/Late.txt"))]))]),
+            Reply::text("Done."),
+        ],
+    );
+    assert_eq!(state, RunState::InputRequired);
+    std::fs::write(site.join("notes/Late.txt"), "changed since\n").unwrap();
+    let view = decide(&late);
+    let now = moqui_llm::approval::load(&factory.entity().unwrap(), &view.approval_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.status, moqui_llm::approval::ApprovalStatus::Conflict);
+    assert!(site.join("notes/Late.txt").exists());
+
+    let (_, state, results) = planning(
+        factory,
+        vec![
+            skill(),
+            calls(&[
+                propose(json!([{"file": "Passing.md", "text": "# Passing\n"}])),
+                propose(json!([delete("Passing.md")])),
+                propose(json!([delete(&name("plan/Mine.md"))])),
+            ]),
+            Reply::text("Done."),
+        ],
+    );
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert!(
+        results[2].starts_with("Deleted: ") && results[3].contains("plan_mode"),
+        "{results:?}"
+    );
+    assert!(!site.join("plan/assist/Passing.md").exists() && site.join("plan/Mine.md").exists());
+}
+
 /// A plan's service calls are tried in order in the sim: each says the rows it would change on what the one before it
 /// left, a call that fails says why, and nothing is kept. A call that is no service tool runs none of them.
 fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
@@ -549,5 +678,6 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
 
     plan_files(&factory, &site);
     a_plan_is_kept_in_a_file(&factory, &site);
+    a_change_set_deletes_files(&factory, &site);
     tried_steps(&factory);
 }

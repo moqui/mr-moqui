@@ -1125,6 +1125,7 @@ fn approval_request(
         snapshot,
         preview: exposure.preview,
         handoff: None,
+        always_asks: false,
         plan_allows: None,
     }
 }

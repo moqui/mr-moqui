@@ -66,7 +66,7 @@ fn preview_overlay(factory: &Arc<ExecutionContextFactory>, token: &str) -> Optio
         let set = ChangeSet::deserialize(&view.args).ok()?;
         let prepared = prepare(&context, &set).ok()?;
         let mut overlay = Overlay::new();
-        for file in &prepared {
+        for file in prepared.iter().filter(|file| !file.deleted) {
             overlay.insert_location(factory, &file.location, &file.new_text);
         }
         Some(overlay)
@@ -105,6 +105,7 @@ fn get_change_set(
                         "file": file.named.shown, "rootId": file.named.root.id, "path": file.named.relative,
                         "diskText": file.current, "proposedText": file.new_text, "baseHash": change.base_hash,
                         "diskHash": disk, "changedOnDisk": disk != change.base_hash, "new": file.current.is_none(),
+                        "deleted": file.deleted,
                     }));
                 }
             }

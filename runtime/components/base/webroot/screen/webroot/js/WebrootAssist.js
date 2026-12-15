@@ -4039,7 +4039,9 @@
                 '<div class="q-mt-xs">' +
                     '<div v-for="file in files" :key="file.file" class="text-caption m-muted" data-assist-change-file>' +
                         '<q-icon :name="file.side === \'site\' ? \'sym_o_extension\' : \'sym_o_lock\'" size="xs"></q-icon> {{file.file.split(\'/\').slice(-3).join(\'/\')}}' +
-                        ' <span class="text-positive">+{{file.added}}</span> <span class="text-negative">−{{file.removed}}</span><span v-if="file.new"> (new)</span></div></div>' +
+                        ' <span class="text-positive">+{{file.added}}</span> <span class="text-negative">−{{file.removed}}</span><span v-if="file.new"> (new)</span>' +
+                        '<template v-if="file.deleted"> ({{t("deleted")}})<details v-if="file.removedText" data-assist-change-removed><summary>{{t("Its text")}}</summary>' +
+                            '<pre class="text-negative" style="white-space:pre-wrap">{{file.removedText.replace(/^/gm, "−")}}</pre></details></template></div></div>' +
                 '<div v-if="pending && previewSrc" class="q-mt-xs">' +
                     '<q-btn flat no-caps dense icon="sym_o_visibility" label="Preview" data-assist-action="preview-change-set" @click="previewing = !previewing"></q-btn>' +
                     '<div v-if="previewing" class="q-mt-xs">' +
