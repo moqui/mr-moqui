@@ -42,6 +42,8 @@ pub mod responses;
 pub mod sse;
 
 #[cfg(test)]
+mod declined_tests;
+#[cfg(test)]
 mod note_tests;
 #[cfg(test)]
 mod tests;
@@ -389,7 +391,16 @@ pub enum ProviderEvent {
     /// The usage reported is an estimate (the built-in engine's chat that its caller stopped and its script did not
     /// answer).
     UsageEstimated,
+    /// Why the model declined, where its provider says so (Claude's `stop_details`).
+    Declined(Declined),
     Finish(Finish),
+}
+
+/// Why a model declined: the provider's category (`cyber`, `bio` ...) and its words, each when given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declined {
+    pub category: Option<String>,
+    pub explanation: Option<String>,
 }
 
 impl ProviderEvent {
@@ -414,6 +425,9 @@ impl ProviderEvent {
                 "reasoning": usage.reasoning,
             }),
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
+            ProviderEvent::Declined(why) => {
+                json!({"type": "declined", "category": why.category, "explanation": why.explanation})
+            }
             ProviderEvent::Finish(finish) => match finish.error() {
                 Some(error) => json!({
                     "type": "finish",
@@ -745,6 +759,8 @@ pub struct Reply {
     /// The cost of all attempts, when the model has prices.
     pub cost: Option<Decimal>,
     pub finish: Finish,
+    /// Why it declined ([`Finish::Refusal`]), where its provider says so.
+    pub declined: Option<Declined>,
     /// HTTP attempts made, retries, nudges and re-asks included.
     pub attempts: u32,
     pub http_status: Option<u16>,
@@ -772,6 +788,7 @@ impl Reply {
             usage_estimated: false,
             cost: None,
             finish: Finish::Empty,
+            declined: None,
             attempts: 0,
             http_status: None,
             call_ids: Vec::new(),
@@ -802,6 +819,7 @@ pub struct Assembler {
     replay: Vec<ReplayItem>,
     usage: Usage,
     usage_estimated: bool,
+    declined: Option<Declined>,
     finish: Option<Finish>,
     text_deltas: u32,
 }
@@ -840,6 +858,7 @@ impl Assembler {
             ProviderEvent::ToolEnd { .. } => {}
             ProviderEvent::Usage(usage) => self.usage = *usage,
             ProviderEvent::UsageEstimated => self.usage_estimated = true,
+            ProviderEvent::Declined(why) => self.declined = Some(why.clone()),
             ProviderEvent::Finish(finish) => self.finish = Some(finish.clone()),
         }
     }
@@ -896,6 +915,7 @@ impl Assembler {
         reply.reasoning = self.reasoning;
         reply.usage = self.usage;
         reply.usage_estimated = self.usage_estimated;
+        reply.declined = self.declined;
         reply.text_deltas = self.text_deltas;
         if !self.replay.is_empty() {
             reply.replay = Some(ReplayBag {

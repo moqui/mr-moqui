@@ -27,8 +27,8 @@ use serde_json::{json, Map, Value as Json};
 use super::classify::{anthropic_finish, classify_error, ErrorClass, Finish, ProviderError};
 use super::sse::Frame;
 use super::{
-    apply_patches, count, http_headers, text, Decoder, HttpCall, ModelRequest, Protocol, ProviderEvent, ReplayItem,
-    Role,
+    apply_patches, count, http_headers, text, Declined, Decoder, HttpCall, ModelRequest, Protocol, ProviderEvent,
+    ReplayItem, Role,
 };
 use crate::registry::Target;
 use crate::usage::Usage;
@@ -174,6 +174,20 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
             json!({"role": role, "content": blocks})
         })
         .collect()
+}
+
+/// `stop_details` of a refusal, `{type: "refusal", category, explanation}`: why the model declined.
+fn note_declined(details: Option<&Json>, out: &mut Vec<ProviderEvent>) {
+    let Some(details) = details.filter(|details| details["type"] == "refusal") else {
+        return;
+    };
+    let why = Declined {
+        category: text(details.get("category")),
+        explanation: text(details.get("explanation")),
+    };
+    if why != Declined::default() {
+        out.push(ProviderEvent::Declined(why));
+    }
 }
 
 #[derive(Debug, Default)]
@@ -327,6 +341,7 @@ impl AnthropicDecoder {
                 if let Some(reason) = text(event.pointer("/delta/stop_reason")) {
                     self.stop_reason = Some(reason);
                 }
+                note_declined(event.pointer("/delta/stop_details"), out);
                 if let Some(usage) = event.get("usage") {
                     self.note_usage(usage);
                 }
@@ -407,6 +422,7 @@ impl Decoder for AnthropicDecoder {
         if let Some(reason) = text(body.get("stop_reason")) {
             self.stop_reason = Some(reason);
         }
+        note_declined(body.get("stop_details"), out);
         self.event("message_stop", &json!({}), out);
     }
 }

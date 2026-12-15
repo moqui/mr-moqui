@@ -911,6 +911,19 @@ pub(crate) fn run_step(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
     engine.forget_if(run_id, &local);
 }
 
+/// What a run whose model declined says: its provider's category and words for it, where it gives them.
+fn declined_text(why: Option<&provider::Declined>) -> String {
+    let category = why.and_then(|why| why.category.as_deref());
+    let mut text = match category {
+        Some(category) => format!("the model declined (category {})", prompt::one_line(category, 40)),
+        None => "the model declined".to_string(),
+    };
+    if let Some(explanation) = why.and_then(|why| why.explanation.as_deref()) {
+        text.push_str(&format!(": {}", prompt::one_line(explanation, 400)));
+    }
+    text
+}
+
 /// What a run that failed in a step for an error of its own says to its user: a fixed text with the run's id, never the
 /// error's text, which the server log holds (SEC-AI-91).
 pub(crate) fn step_failure_text(run_id: &str) -> String {
@@ -2144,7 +2157,7 @@ impl Turn {
                         "content_filter".to_string(),
                         "the provider's content filter stopped the answer".to_string(),
                     ),
-                    Finish::Refusal => ("refusal".to_string(), "the model declined".to_string()),
+                    Finish::Refusal => ("refusal".to_string(), declined_text(reply.declined.as_ref())),
                     _ => (other.as_str().to_string(), other.as_str().replace('_', " ")),
                 };
                 let ended = fail(&facade, &mut self.sink, &run_id, &code, &text);
