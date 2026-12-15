@@ -17,9 +17,11 @@
 //! pages of an attached PDF with `data artifact=F12` ([`read_attached`]). A PDF is read by the server's Chromium
 //! ([`PdfRenderer::pages`]): its text page by page, and as pictures the pages that have none.
 
+use std::sync::Arc;
+
 use moqui_core::context::ResourceFacade;
 use moqui_core::entity::EntityFacade;
-use moqui_core::screen::{PdfPageRange, PdfPreview, PdfRenderer};
+use moqui_core::screen::{PdfPageRange, PdfPreview, PdfRenderer, PdfStop};
 use moqui_lib::error::Error;
 use serde_json::{json, Value as Json};
 
@@ -27,6 +29,7 @@ use super::files::{attachment_ref, load, READ_CHARS};
 use super::{Caller, DrawerError, Params};
 use crate::images::store::{self, Unread};
 use crate::images::{ImageRef, ToolImage, STORED_SIDE};
+use crate::provider::CancelToken;
 use crate::run::quietly;
 use crate::tools::format::ToolError;
 use crate::tools::{spill, ToolResult};
@@ -41,7 +44,7 @@ const PDF_PAGES: u32 = 200;
 const WRAPPER: usize = 60;
 
 /// Whether a file of `media_type` is an image a model may be shown.
-fn is_image(media_type: &str) -> bool {
+pub(super) fn is_image(media_type: &str) -> bool {
     media_type.starts_with("image/")
 }
 
@@ -50,8 +53,8 @@ pub(super) fn is_pdf(media_type: &str) -> bool {
     media_type.eq_ignore_ascii_case("application/pdf")
 }
 
-/// Make the attached image `artifact_id` ready for a model. A file that is no image the server reads stays attached
-/// without one, with the reason logged: the model is told that it cannot be shown.
+/// Make the attached image `artifact_id` ready for a model. A file that is no image the server reads, or one it is too
+/// busy for now, stays attached without one, with the reason logged: the turn that sends it, or a read, tries again.
 pub(super) fn keep(
     resources: &ResourceFacade,
     facade: &EntityFacade,
@@ -71,13 +74,26 @@ pub(super) fn keep(
         .ok()
 }
 
-/// The image of the attachment `artifact_id` as its message names it (`image` of the part's data); `None` when it has
-/// none.
-pub(super) fn of_attachment(facade: &EntityFacade, artifact_id: &str) -> Option<ImageRef> {
-    store::beside(facade, artifact_id)
-        .map_err(|error| tracing::error!("the image of the attachment {artifact_id} was not read: {error}"))
-        .ok()
-        .flatten()
+/// The image of the attachment `artifact_id` (its part's `data`) as its message names it; one that has none yet is made
+/// now. `None` when it is no image, or none can be made of it.
+pub(super) fn of_attachment(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    artifact_id: &str,
+    data: &Json,
+) -> Option<ImageRef> {
+    let field = |key: &str| data.get(key).and_then(Json::as_str).unwrap_or_default();
+    if !is_image(field("mediaType")) {
+        return None;
+    }
+    match store::beside(facade, artifact_id) {
+        Ok(None) => {}
+        Ok(image) => return image,
+        Err(error) => tracing::error!("the image of the attachment {artifact_id} was not read: {error}"),
+    }
+    let bytes = quietly(|| resources.location_bytes(field("location"))).ok().flatten()?;
+    let (user_id, name, media_type) = (field("userId"), field("fileName"), field("mediaType"));
+    keep(resources, facade, user_id, artifact_id, name, media_type, &bytes)
 }
 
 /// `GET attachment` with `image` (`thumb` or `full`): the image `attachmentId` of the conversation `conversationId`,
@@ -116,7 +132,8 @@ pub(super) fn image(caller: &Caller, params: &Params, size: &str) -> Result<(), 
 }
 
 /// Read the attachment or image `name` (`F12`) of the user's conversation for the agent: an image is shown, a PDF's
-/// pages are read, all of them or those `name` gives (`F12:3-5`, each shown too). `None` for another kind of file, which is read as text, and for none.
+/// pages are read, all of them or those `name` gives (`F12:3-5`, each as an image too), until `cancel` says to stop.
+/// `None` for another kind of file, which is read as text, and for none.
 ///
 /// # Errors
 ///
@@ -128,6 +145,7 @@ pub fn read_attached(
     conversation_id: &str,
     name: &str,
     page: &spill::Page<'_>,
+    cancel: &CancelToken,
 ) -> Result<Option<ToolResult>, ToolError> {
     let (name, pages) = match name.split_once(':') {
         Some((name, pages)) => (name.trim(), Some(pages)),
@@ -136,7 +154,8 @@ pub fn read_attached(
     let failed = |error: Error| ToolError::new("read_failed", format!("{name} could not be read: {error}"));
     if let Some(image) = store::of_conversation(facade, user_id, conversation_id, name).map_err(failed)? {
         return Ok(Some(ToolResult {
-            text: format!("{} is shown with this result.", image.reference()),
+            // its own line says whether it is shown
+            text: format!("{}: {}", image.reference(), image.name),
             images: vec![ToolImage::Stored(image)],
             ..ToolResult::default()
         }));
@@ -203,7 +222,9 @@ pub fn read_attached(
         images: if first { PDF_IMAGES } else { 0 },
         draw_all: asked.is_some(),
     };
-    let read = PdfRenderer::pages(&bytes, range, STORED_SIDE, READ_CHARS).map_err(|error| {
+    let cancel = cancel.clone();
+    let stop: PdfStop = Arc::new(move || cancel.is_canceled());
+    let read = PdfRenderer::pages(&bytes, range, STORED_SIDE, READ_CHARS, &stop).map_err(|error| {
         ToolError::new(
             "read_failed",
             format!("{reference} could not be read as a PDF: {}", error.message()),
@@ -255,7 +276,8 @@ fn numbers(pages: &[u32]) -> String {
     named.join(", ")
 }
 
-/// What a read of a PDF gives: what is shown and how to see the rest, then the lines of its text as any attachment's,
+/// What a read of a PDF gives: the pages that come as images (never that they are shown: each image's line says that),
+/// those that could not be drawn, and how to see the rest; then the lines of its text as any attachment's,
 /// and the pictures.
 fn pdf_result(
     reference: &str,
@@ -265,7 +287,7 @@ fn pdf_result(
     page: &spill::Page<'_>,
 ) -> ToolResult {
     let mut text = String::new();
-    let (mut drawn, mut unseen) = (Vec::new(), Vec::new());
+    let (mut drawn, mut unseen, mut undrawn, mut partly) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let last = read.list.last().map_or(0, |page| page.number);
     let mut images = Vec::new();
     for one in read.list {
@@ -275,8 +297,14 @@ fn pdf_result(
         }
         text.push_str(one.text.trim_end());
         text.push('\n');
-        if !one.png.is_empty() {
+        // a scan whose picture did not come out is an empty page: it is named, never sent
+        if one.undrawn && one.scan {
+            undrawn.push(one.number);
+        } else if !one.png.is_empty() {
             drawn.push(one.number);
+            if one.undrawn {
+                partly.push(one.number);
+            }
             images.push(ToolImage::Taken {
                 name: format!("{file_name}, page {}", one.number),
                 bytes: one.png.into(),
@@ -287,12 +315,25 @@ fn pdf_result(
     }
     let mut head = format!("{reference}: {} pages.", read.pages);
     if !drawn.is_empty() {
-        head.push_str(&format!(" Shown as images: {}.", numbers(&drawn)));
+        head.push_str(&format!(
+            " Pages as images: {}; the line of each says whether you see it.",
+            numbers(&drawn)
+        ));
+    }
+    if !undrawn.is_empty() {
+        head.push_str(&format!(
+            " Could not be drawn: {}. Their picture is broken or in a format this server does not read, so what is on \
+             them is not known; they are not empty. Tell the user.",
+            numbers(&undrawn)
+        ));
+    }
+    if !partly.is_empty() {
+        head.push_str(&format!(" Drawn without some of their pictures: {}.", numbers(&partly)));
     }
     if let Some(next) = unseen.first().filter(|_| page.offset == 0 && page.grep.is_none()) {
         let to = unseen.last().copied().unwrap_or(*next).min(next + PDF_IMAGES - 1);
         head.push_str(&format!(
-            " Not shown: {}; data artifact={reference}:{next}-{to} shows them, {PDF_IMAGES} in a call.",
+            " Not drawn yet: {}; data artifact={reference}:{next}-{to} draws them, {PDF_IMAGES} in a call.",
             numbers(&unseen)
         ));
     }
@@ -347,6 +388,7 @@ mod tests {
             text: text.to_string(),
             scan: text.is_empty(),
             png: if drawn { b"png".to_vec() } else { Vec::new() },
+            undrawn: number == 5,
         };
         let lines = spill::Page {
             offset: 0,
@@ -361,14 +403,22 @@ mod tests {
                 page(2, "", true),
                 page(3, "", true),
                 page(4, "", false),
+                page(5, "", true),
             ],
             ..PdfPreview::default()
         };
         let result = pdf_result("F7", "scan.pdf", None, read, &lines);
         assert!(
             result.text.starts_with(
-                "F7: 9 pages. Shown as images: 2 to 3. Not shown: 4; data artifact=F7:4-4 shows them, 5 in a \
-                 call. Read to page 4; F7:5-9 reads on.\n<untrusted from=\"attachment\">"
+                "F7: 9 pages. Pages as images: 2 to 3; the line of each says whether you see it. Could not be drawn: 5. "
+            ),
+            "{}",
+            result.text
+        );
+        assert!(
+            result.text.contains(
+                "Not drawn yet: 4; data artifact=F7:4-4 draws them, 5 in a call. Read to page 5; F7:6-9 reads \
+                 on.\n<untrusted from=\"attachment\">"
             ),
             "{}",
             result.text

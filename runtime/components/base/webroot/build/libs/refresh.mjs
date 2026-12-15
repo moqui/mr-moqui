@@ -929,14 +929,19 @@ licenses/Unicode-3.0.txt, from ${UNICODE_URL}.
   {
     // PDF previews in Files: the PDF engine's Chromium page imports the two modules (crates/moqui-host/src/pdf.rs).
     // Pinned Oct 21, 2026; 6.4.299 was published Oct 3 and has the CVE-2024-4367 fix (4.2.67 and later).
-    id: 'pdfjs', name: 'PDF.js', npm: 'pdfjs-dist', license: 'Apache-2.0',
-    licenseNote: 'Only the display and worker modules. The standard_fonts (Foxit fonts under a BSD license, Liberation ' +
-      'fonts under GPL-2.0 with a font exception), cmaps, iccs and wasm directories are not shipped.',
+    id: 'pdfjs', name: 'PDF.js', npm: 'pdfjs-dist', license: 'Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause',
+    licenseNote: 'The display and worker modules, and of the wasm directory the two decoders of scans: JPEG 2000 ' +
+      '(OpenJPEG, BSD-2-Clause) and JBIG2 (of PDFium, BSD-3-Clause and Apache-2.0). The standard_fonts (Foxit fonts ' +
+      'under a BSD license, Liberation fonts under GPL-2.0 with a font exception), cmaps, iccs and the rest of wasm are ' +
+      'not shipped.',
     copy: [
       ['build/pdf.min.mjs', 'pdfjs/pdf.min.mjs'],
       ['build/pdf.worker.min.mjs', 'pdfjs/pdf.worker.min.mjs'],
+      ['wasm/openjpeg.wasm', 'pdfjs/openjpeg.wasm'],
+      ['wasm/jbig2.wasm', 'pdfjs/jbig2.wasm'],
     ],
-    licenseFiles: ['LICENSE'],
+    licenseFiles: ['LICENSE', 'wasm/LICENSE_OPENJPEG', 'wasm/LICENSE_PDFJS_OPENJPEG', 'wasm/LICENSE_JBIG2',
+      'wasm/LICENSE_PDFJS_JBIG2'],
   },
   {
     // Browser session replay (js/WebrootRum.js records, Monitor › Replays plays back with its Replayer): loaded only for

@@ -239,7 +239,15 @@ fn read_attached(
     let factory = apps::factory()
         .map_err(|_| ToolError::new("unavailable", "The database is not available now. Tell the user."))?;
     let (resources, user_id) = (factory.resource(), &ctx.user.user_id);
-    crate::assist::pictures::read_attached(resources, &facade()?, user_id, &run.conversation_id, artifact, page)
+    crate::assist::pictures::read_attached(
+        resources,
+        &facade()?,
+        user_id,
+        &run.conversation_id,
+        artifact,
+        page,
+        ctx.cancel,
+    )
 }
 
 fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) -> Result<String, ToolError> {

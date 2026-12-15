@@ -304,7 +304,8 @@ impl moqui_core::screen::PdfEngine for ChromiumPdf {
         }
         let inner = Arc::clone(&self.inner);
         let expression = preview_expression(request);
-        crate::edge::block_on(async move { inner.preview(expression).await })
+        let stop = request.stop.cloned();
+        crate::edge::block_on(async move { inner.preview(expression, stop).await })
             .and_then(|previewed| previewed)
             .map_err(|err| moqui_core::context::Error::new(err.to_string()))
     }
@@ -318,7 +319,7 @@ pub fn preview_expression(request: &moqui_core::screen::PdfPreviewRequest<'_>) -
     let module = |source: &str| format!("data:text/javascript;base64,{}", engine.encode(source));
     let quoted = |text: String| serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-        "({PREVIEW_SCRIPT})({main}, {worker}, {pdf}, {image}, {max_size}, {text_pages}, {max_chars}, {range})",
+        "({PREVIEW_SCRIPT})({main}, {worker}, {pdf}, {image}, {max_size}, {text_pages}, {max_chars}, {range}, {decoders})",
         main = quoted(module(&request.library.main)),
         worker = quoted(module(&request.library.worker)),
         pdf = quoted(engine.encode(request.pdf)),
@@ -329,17 +330,34 @@ pub fn preview_expression(request: &moqui_core::screen::PdfPreviewRequest<'_>) -
         range = request.range.map_or(Value::Null, |range| {
             json!({"from": range.from.max(1), "to": range.to, "images": range.images, "all": range.draw_all})
         }),
+        decoders = json!({"openjpeg.wasm": engine.encode(&request.library.openjpeg),
+            "jbig2.wasm": engine.encode(&request.library.jbig2)}),
     )
 }
 
 /// The preview, as a function of the module URLs, the PDF in base64, and the limits. pdf.js finds its worker in
-/// `globalThis.pdfjsWorker` and runs it on this thread (its "fake worker"), so no Worker script is fetched.
-const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, maxSize, textPages, maxChars, range) => {
+/// `globalThis.pdfjsWorker` and runs it on this thread (its "fake worker"), so no Worker script is fetched; it asks the
+/// `BinaryDataFactory` for its decoders, which are given here too. A picture it cannot draw is only a warning to it, which
+/// on this thread is this page's console, so a page drawn with one says so (`undrawn`).
+const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, maxSize, textPages, maxChars, range, decoders) => {
     const pdfjs = await import(mainUrl);
     globalThis.pdfjsWorker = await import(workerUrl);
-    const data = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(pdfBase64)
-        : Uint8Array.from(atob(pdfBase64), (c) => c.charCodeAt(0));
-    const task = pdfjs.getDocument({ data, enableXfa: false, isEvalSupported: false, useWasm: false,
+    const bytes = (base64) => typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(base64)
+        : Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    class Decoders {
+        async fetch({ filename }) {
+            if (!decoders[filename]) throw new Error("no " + filename);
+            return bytes(decoders[filename]);
+        }
+    }
+    let undrawn = false;
+    const warn = console.warn;
+    console.warn = (...args) => {
+        if (/Unable to decode|Dependent image|ignoring XObject/.test(String(args[0]))) undrawn = true;
+        warn.apply(console, args);
+    };
+    const task = pdfjs.getDocument({ data: bytes(pdfBase64), enableXfa: false, isEvalSupported: false, useWasm: true,
+        useWorkerFetch: false, wasmUrl: "decoders/", BinaryDataFactory: Decoders,
         useSystemFonts: true, stopAtErrors: false });
     const doc = await task.promise;
     try {
@@ -369,9 +387,10 @@ const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, ma
                 chars += text.length;
                 // a page number or a stamp on a scan is no text layer
                 const scan = text.replace(/\s/g, "").length < 20;
+                undrawn = false;
                 const picture = (range.all || scan) && drawn < range.images ? await draw(page) : null;
                 if (picture) drawn++;
-                out.list.push({ number: n, text, scan, png: picture ? picture.png : "" });
+                out.list.push({ number: n, text, scan, png: picture ? picture.png : "", undrawn });
                 page.cleanup();
             }
             return out;
@@ -386,6 +405,21 @@ const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, ma
         await task.destroy();
     }
 }"##;
+
+/// How long a read that may be stopped waits for a free page.
+const PAGE_WAIT: Duration = Duration::from_secs(30);
+/// What a read that was stopped ends with.
+const STOPPED: &str = "the read of the PDF was stopped";
+
+/// Ready once `stop` says so; never without one.
+async fn stopped(stop: Option<moqui_core::screen::PdfStop>) {
+    let Some(stop) = stop else {
+        return std::future::pending().await;
+    };
+    while !stop() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
 
 impl Inner {
     async fn render(&self, html: String) -> Result<Vec<u8>, Error> {
@@ -411,20 +445,38 @@ impl Inner {
         printed
     }
 
-    async fn preview(&self, expression: String) -> Result<moqui_core::screen::PdfPreview, Error> {
-        let _permit = self
-            .pages
-            .acquire()
-            .await
-            .map_err(|_| Error::new("the PDF engine is shutting down"))?;
+    /// Preview in a page of its own. With `stop` it waits at most [`PAGE_WAIT`] for one, and ends when that says so.
+    async fn preview(
+        &self,
+        expression: String,
+        stop: Option<moqui_core::screen::PdfStop>,
+    ) -> Result<moqui_core::screen::PdfPreview, Error> {
+        let free = async {
+            let permit = self.pages.acquire().await;
+            permit.map_err(|_| Error::new("the PDF engine is shutting down"))
+        };
+        let _permit = if stop.is_some() {
+            tokio::select! {
+                permit = free => permit?,
+                () = tokio::time::sleep(PAGE_WAIT) => return Err(Error::new(format!(
+                    "the PDF engine is busy: no page came free in {} seconds",
+                    PAGE_WAIT.as_secs()
+                ))),
+                () = stopped(stop.clone()) => return Err(Error::new(STOPPED)),
+            }
+        } else {
+            free.await?
+        };
         let connection = self.connection().await?;
         let page = Page::open(&connection, self.timeout).await?;
-        let previewed = match tokio::time::timeout(self.timeout, preview_page(&page, &expression)).await {
-            Ok(previewed) => previewed,
-            Err(_) => Err(Error::new(format!(
+        // whichever ends it, the page is closed
+        let previewed = tokio::select! {
+            previewed = preview_page(&page, &expression) => previewed,
+            () = tokio::time::sleep(self.timeout) => Err(Error::new(format!(
                 "PDF preview did not finish in {} seconds",
                 self.timeout.as_secs()
             ))),
+            () = stopped(stop) => Err(Error::new(STOPPED)),
         };
         page.close().await;
         previewed
@@ -697,6 +749,7 @@ pub async fn preview_page(page: &dyn DevtoolsPage, expression: &str) -> Result<m
                     text: text(page),
                     scan: page.get("scan").and_then(Value::as_bool).unwrap_or(false),
                     png: png(page)?,
+                    undrawn: page.get("undrawn").and_then(Value::as_bool).unwrap_or(false),
                 })
             })
             .collect::<Result<_, Error>>()?,

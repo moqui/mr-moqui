@@ -1756,9 +1756,11 @@ fn the_drawer_extras_over_http_on_postgres() {
         (&json!(true), &json!(false)),
         "{boot}"
     );
-    let png = include_bytes!("../../../moqui-llm/src/images/probe.png");
-    let (status, picture) = john.post_file("attachments", "file", "sign.png", "image/png", png, &[]);
-    assert_eq!((status, &picture["image"]["width"]), (200, &json!(320)), "{picture}");
+    let mut png = std::io::Cursor::new(Vec::new());
+    let sign = image::RgbImage::from_pixel(1200, 800, image::Rgb([40, 90, 160]));
+    sign.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let (status, picture) = john.post_file("attachments", "file", "sign.png", "image/png", png.get_ref(), &[]);
+    assert_eq!((status, &picture["image"]["width"]), (200, &json!(1200)), "{picture}");
     let (picture_id, picture_ref) = (str_of(&picture["attachmentId"]), str_of(&picture["ref"]));
     fake::script(
         ENDPOINT,
@@ -1794,7 +1796,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         .flat_map(|item| item["parts"].as_array().cloned().unwrap_or_default())
         .collect();
     let image =
-        json!({"attachmentId": picture_id, "ref": picture_ref, "name": "sign.png", "width": 320, "height": 120});
+        json!({"attachmentId": picture_id, "ref": picture_ref, "name": "sign.png", "width": 1200, "height": 800});
     assert!(
         parts
             .iter()
@@ -1813,6 +1815,8 @@ fn the_drawer_extras_over_http_on_postgres() {
     };
     let (status, headers, bytes) = view(&john, &conversation_id);
     assert!(status == 200 && bytes.starts_with(b"\x89PNG"), "{status} {headers:?}");
+    let thumb = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((thumb.width(), thumb.height()), (320, 213), "scaled for the thread");
     assert_eq!(
         crate::common::header(&headers, "Content-Disposition").as_deref(),
         Some("inline"),
@@ -1845,7 +1849,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         let results = tool_results(&factory, &conversation_id);
         let result = results.last().unwrap();
         assert!(
-            result.contains("2 pages. Shown as images: 2.") && result.contains("The terms are net thirty days."),
+            result.contains("2 pages. Pages as images: 2;") && result.contains("The terms are net thirty days."),
             "{result}"
         );
         let (_, read) = john.get("conversation", &format!("conversationId={conversation_id}"));

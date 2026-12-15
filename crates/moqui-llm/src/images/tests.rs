@@ -630,7 +630,15 @@ fn a_pdf_without_a_browser_says_what_to_do() {
             budget: 0,
         };
         let resources = bed.factory.resource();
-        crate::assist::pictures::read_attached(resources, &bed.facade, user, "C1", "F900", &page)
+        crate::assist::pictures::read_attached(
+            resources,
+            &bed.facade,
+            user,
+            "C1",
+            "F900",
+            &page,
+            &crate::provider::CancelToken::new(),
+        )
     };
     assert_eq!(read(USER).unwrap_err().code, "no_pdf_reader");
     assert!(read("another").unwrap().is_none());

@@ -95,6 +95,9 @@ pub fn attached_line(data: &Json) -> String {
         format!("[attached {reference}: {what}; read it with data artifact={reference}]")
     } else if super::pictures::is_pdf(field("mediaType")) {
         format!("[attached {reference}: {what}; read it with data artifact={reference}, or some pages, shown as images too, with {reference}:3-5]")
+    } else if super::pictures::is_image(field("mediaType")) {
+        // one with no image made of it yet ([`super::pictures::read_attached`] tries again, or says why not)
+        format!("[attached {reference}: {what}; look at it with data artifact={reference}]")
     } else {
         format!("[attached {reference}: {what}; its content cannot be read as text]")
     }
@@ -249,13 +252,14 @@ pub(crate) fn attach(
     Ok(stored)
 }
 
-/// A stored attachment's data as its message's `file` part has it: with its image, when it has one, and without its
-/// owner and hash.
-pub(crate) fn part_of(facade: &EntityFacade, artifact_id: &str, mut data: Json) -> Json {
+/// A stored attachment's data as its message's `file` part has it: with its image, when it has one (made now, when the
+/// server was too busy for it as it was attached), and without its owner and hash.
+pub(crate) fn part_of(resources: &ResourceFacade, facade: &EntityFacade, artifact_id: &str, mut data: Json) -> Json {
+    let image = super::pictures::of_attachment(resources, facade, artifact_id, &data);
     if let Some(object) = data.as_object_mut() {
         object.remove("userId");
         object.remove("sha256");
-        if let Some(image) = super::pictures::of_attachment(facade, artifact_id) {
+        if let Some(image) = image {
             object.insert("image".to_string(), json!(image));
         }
     }
@@ -326,7 +330,7 @@ pub(super) fn for_turn(
         if !mine || bound.as_deref().is_some_and(|bound| Some(bound) != conversation_id) {
             return Err(DrawerError::not_found("attachment", id));
         }
-        out.push(part_of(&caller.facade, id, data));
+        out.push(part_of(caller.factory.resource(), &caller.facade, id, data));
     }
     Ok(out)
 }
@@ -458,6 +462,6 @@ mod tests {
         let image = attached_line(
             &json!({"ref": "F13", "fileName": "p.png", "mediaType": "image/png", "size": 9, "readable": false}),
         );
-        assert!(image.ends_with("its content cannot be read as text]"), "{image}");
+        assert!(image.ends_with("look at it with data artifact=F13]"), "{image}");
     }
 }

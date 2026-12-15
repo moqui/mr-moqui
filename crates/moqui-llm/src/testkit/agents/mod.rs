@@ -671,7 +671,12 @@ impl TaskJob<'_> {
                 &bytes,
             )?;
             let artifact_id = data["attachmentId"].as_str().unwrap_or_default().to_string();
-            parts.push(crate::assist::files::part_of(self.facade, &artifact_id, data));
+            parts.push(crate::assist::files::part_of(
+                resources,
+                self.facade,
+                &artifact_id,
+                data,
+            ));
         }
         Ok(parts)
     }
