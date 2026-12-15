@@ -60,7 +60,11 @@ sub files {
     my @paths;
     find({ no_chdir => 1, wanted => sub {
         die "Unexpected asset symlink $_\n" if -l;
-        push @paths, substr($_, length($dir) + 1) if -f;
+        return unless -f;
+        # The manifest names paths with /, and a Windows walk yields \.
+        my $rel = substr($_, length($dir) + 1);
+        $rel =~ tr{\\}{/};
+        push @paths, $rel;
     } }, $dir);
     return sort @paths;
 }
@@ -78,7 +82,9 @@ my $manifest = decode_json(bytes("$libs/MANIFEST.json"));
 my %want = ('MANIFEST.json' => undef);
 my $server = dirname($source) . '/script/libs';
 my %server_want;
-for my $f (grep { defined } $manifest->{notices}, map { @{$_->{files}} } @{$manifest->{libraries}}) {
+# assets are the files a manifest lists beside its libraries (css, fonts). A license text the manifest lists is
+# checked with them; one it does not list is committed and kept by clean-js, so it is not an unexpected asset.
+for my $f (grep { defined } $manifest->{notices}, @{$manifest->{assets} // []}, map { @{$_->{files}} } @{$manifest->{libraries}}) {
     next if $f->{pack} && !$selected{$f->{pack}};
     if (($f->{target} // '') eq 'server') {
         die "Invalid server module path" unless $f->{path} =~ /^[\w-]+\.js$/;
@@ -107,12 +113,17 @@ my $signature = $inputs->hexdigest;
 if ($action eq 'check') {
     for my $path (keys %server_want) { exit 1 unless -f "$server/$path" && sha256_hex(bytes("$server/$path")) eq $server_want{$path}; }
     my @actual = files($libs);
+    my $checked = 0;
     for my $path (@actual) {
-        die "Unexpected JS asset $path\n" unless exists $want{$path};
+        if (!exists $want{$path}) {
+            next if $path =~ m{^licenses/};
+            die "Unexpected JS asset $path\n";
+        }
+        $checked++;
         next unless defined $want{$path};
         exit 1 unless sha256_hex(bytes("$libs/$path")) eq $want{$path};
     }
-    exit 1 unless @actual == keys %want;
+    exit 1 unless $checked == keys %want;
     if (-f $stamp) {
         my $saved = eval { decode_json(bytes($stamp)) };
         exit 1 unless $saved && $saved->{inputs} eq $signature;
