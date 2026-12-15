@@ -186,7 +186,7 @@ test("the terminal's components and the Terminal screen compile", async () => {
         compiler.compile(template, {mode: "function", onError: err => errors.push(err.message)})
         assert.deepEqual(errors, [], name)
     }
-    for (const name of ["m-terminal-view", "m-terminal-node", "m-terminal-copy", "m-terminal-floats"]) compile(name, moqui.qvtComponents[name].template)
+    for (const name of ["m-terminal-view", "m-terminal-node", "m-terminal-copy", "m-terminal-floats", "m-terminal-settings"]) compile(name, moqui.qvtComponents[name].template)
     const source = await fetch("/files/component/webroot/screen/webroot/apps/Terminal.qvue").then(response => response.text())
     const screen = moqui.parseVue(source)
     compile("Terminal.qvue", screen.template)

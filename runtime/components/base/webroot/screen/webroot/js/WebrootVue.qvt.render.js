@@ -13922,27 +13922,31 @@
               }, 8, ["modelValue", "onUpdate:modelValue", "onShow"]))
             }
         } },
-        "m-terminal-floats": { hash: "698acd6b", make: function (Vue) {
+        "m-terminal-floats": { hash: "469de138", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, resolveComponent: _resolveComponent, createVNode: _createVNode, Teleport: _Teleport, createBlock: _createBlock, createCommentVNode: _createCommentVNode } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_terminal_view = _resolveComponent("m-terminal-view")
+              const _component_m_terminal_settings = _resolveComponent("m-terminal-settings")
 
-              return (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (key) => {
-                return (_openBlock(), _createElementBlock(_Fragment, { key: key }, [
-                  (_ctx.target(key))
-                    ? (_openBlock(), _createBlock(_Teleport, {
-                        key: 0,
-                        to: _ctx.target(key)
-                      }, [
-                        _createVNode(_component_m_terminal_view, {
-                          "session-key": key,
-                          "data-float-terminal": key
-                        }, null, 8, ["session-key", "data-float-terminal"])
-                      ], 8, ["to"]))
-                    : _createCommentVNode("", true)
-                ], 64))
-              }), 128))
+              return (_openBlock(), _createElementBlock(_Fragment, null, [
+                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (key) => {
+                  return (_openBlock(), _createElementBlock(_Fragment, { key: key }, [
+                    (_ctx.target(key))
+                      ? (_openBlock(), _createBlock(_Teleport, {
+                          key: 0,
+                          to: _ctx.target(key)
+                        }, [
+                          _createVNode(_component_m_terminal_view, {
+                            "session-key": key,
+                            "data-float-terminal": key
+                          }, null, 8, ["session-key", "data-float-terminal"])
+                        ], 8, ["to"]))
+                      : _createCommentVNode("", true)
+                  ], 64))
+                }), 128)),
+                _createVNode(_component_m_terminal_settings)
+              ], 64))
             }
         } },
         "m-terminal-keys": { hash: "99f47568", make: function (Vue) {
@@ -13975,7 +13979,7 @@
               ]))
             }
         } },
-        "m-terminal-node": { hash: "7e85d457", make: function (Vue) {
+        "m-terminal-node": { hash: "e477313f", make: function (Vue) {
             const { normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -14179,9 +14183,32 @@
                         ]),
                         _: 1
                       }, 8, ["icon", "aria-label", "onClick"]),
-                      (_ctx.workspace.canFloat)
+                      (!_ctx.node.gone)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 5,
+                            flat: "",
+                            dense: "",
+                            round: "",
+                            size: "sm",
+                            icon: "sym_o_settings",
+                            "aria-label": _ctx.labels.settings,
+                            "data-pane-settings": "",
+                            onClick: _withModifiers(_ctx.settings, ["stop"])
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, null, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.labels.settings), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["aria-label", "onClick"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.workspace.canFloat)
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 6,
                             flat: "",
                             dense: "",
                             round: "",
@@ -14361,6 +14388,313 @@
                     ]))
                   : _createCommentVNode("", true)
               ]))
+            }
+        } },
+        "m-terminal-settings": { hash: "94b0b027", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_card_section = _resolveComponent("q-card-section")
+              const _component_q_select = _resolveComponent("q-select")
+              const _component_q_toggle = _resolveComponent("q-toggle")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_space = _resolveComponent("q-space")
+              const _component_q_card_actions = _resolveComponent("q-card-actions")
+              const _component_q_card = _resolveComponent("q-card")
+              const _component_q_dialog = _resolveComponent("q-dialog")
+              const _directive_close_popup = _resolveDirective("close-popup")
+
+              return (_openBlock(), _createBlock(_component_q_dialog, {
+                modelValue: _ctx.state.settingsOpen,
+                "onUpdate:modelValue": $event => ((_ctx.state.settingsOpen) = $event),
+                "aria-labelledby": "TerminalSettingsTitle"
+              }, {
+                default: _withCtx(() => [
+                  _createVNode(_component_q_card, {
+                    style: {"min-width":"320px","max-width":"92vw"},
+                    id: "TerminalSettings"
+                  }, {
+                    default: _withCtx(() => [
+                      _createVNode(_component_q_card_section, {
+                        class: "text-h6",
+                        id: "TerminalSettingsTitle"
+                      }, {
+                        default: _withCtx(() => [
+                          _createTextVNode(_toDisplayString(_ctx.labels.settings), 1)
+                        ]),
+                        _: 1
+                      }),
+                      (_ctx.own || _ctx.keepsScrollback)
+                        ? (_openBlock(), _createBlock(_component_q_card_section, {
+                            key: 0,
+                            class: "q-pt-none q-gutter-sm",
+                            id: "TerminalThisSession"
+                          }, {
+                            default: _withCtx(() => [
+                              _createElementVNode("div", null, [
+                                _createElementVNode("div", { class: "text-subtitle2 ellipsis" }, _toDisplayString(_ctx.labels.thisSession) + ": " + _toDisplayString(_ctx.info.title || _ctx.state.settingsKey), 1),
+                                _createElementVNode("div", { class: "text-caption m-terminal-muted" }, _toDisplayString(_ctx.labels.sessionHint), 1)
+                              ]),
+                              (_ctx.own)
+                                ? (_openBlock(), _createBlock(_component_q_select, {
+                                    key: 0,
+                                    dense: "",
+                                    outlined: "",
+                                    "emit-value": "",
+                                    "map-options": "",
+                                    "model-value": _ctx.info.notify || 'default',
+                                    options: _ctx.notifyChoices,
+                                    label: _ctx.labels.sessionNotify,
+                                    "onUpdate:modelValue": _ctx.setNotify
+                                  }, null, 8, ["model-value", "options", "label", "onUpdate:modelValue"]))
+                                : _createCommentVNode("", true),
+                              (_ctx.mayRecord)
+                                ? (_openBlock(), _createBlock(_component_q_toggle, {
+                                    key: 1,
+                                    "model-value": !!_ctx.info.recording,
+                                    label: _ctx.labels.record,
+                                    "onUpdate:modelValue": _ctx.setRecording
+                                  }, null, 8, ["model-value", "label", "onUpdate:modelValue"]))
+                                : _createCommentVNode("", true),
+                              (_ctx.keepsScrollback)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 2,
+                                    outline: "",
+                                    "no-caps": "",
+                                    size: "sm",
+                                    icon: "sym_o_clear_all",
+                                    label: _ctx.labels.clear,
+                                    id: "TerminalClearScrollback",
+                                    onClick: _ctx.clearScrollback
+                                  }, null, 8, ["label", "onClick"]))
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }))
+                        : _createCommentVNode("", true),
+                      _createVNode(_component_q_card_section, { class: "q-pt-none q-gutter-sm" }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_input, {
+                            dense: "",
+                            outlined: "",
+                            type: "number",
+                            modelValue: _ctx.draft.fontSize,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.fontSize) = $event),
+                            modelModifiers: { number: true },
+                            label: _ctx.labels.fontSize,
+                            min: 8,
+                            max: 32
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_select, {
+                            dense: "",
+                            outlined: "",
+                            "emit-value": "",
+                            "map-options": "",
+                            modelValue: _ctx.draft.palette,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.palette) = $event),
+                            options: _ctx.paletteChoices,
+                            label: _ctx.labels.palette
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                          _createVNode(_component_q_select, {
+                            dense: "",
+                            outlined: "",
+                            modelValue: _ctx.draft.fontFamily,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.fontFamily) = $event),
+                            options: _ctx.fontChoices,
+                            label: _ctx.labels.fontFamily,
+                            hint: _ctx.labels.fontFamilyHint,
+                            "use-input": "",
+                            "fill-input": "",
+                            "hide-selected": "",
+                            "input-debounce": "0",
+                            "new-value-mode": "add",
+                            onInputValue: (value) => _ctx.draft.fontFamily = value
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label", "hint", "onInputValue"]),
+                          _createVNode(_component_q_input, {
+                            dense: "",
+                            outlined: "",
+                            type: "number",
+                            modelValue: _ctx.draft.scrollback,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.scrollback) = $event),
+                            modelModifiers: { number: true },
+                            label: _ctx.labels.scrollback,
+                            min: 0,
+                            max: 100000
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_select, {
+                            dense: "",
+                            outlined: "",
+                            "emit-value": "",
+                            "map-options": "",
+                            modelValue: _ctx.draft.opensFirst,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.opensFirst) = $event),
+                            options: _ctx.firstChoices,
+                            label: _ctx.labels.opensFirst
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                          _createVNode(_component_q_select, {
+                            dense: "",
+                            outlined: "",
+                            "emit-value": "",
+                            "map-options": "",
+                            modelValue: _ctx.draft.bell,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.bell) = $event),
+                            options: _ctx.bellChoices,
+                            label: _ctx.labels.bell
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.copyOnSelect,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.copyOnSelect) = $event),
+                            label: _ctx.labels.copyOnSelect
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.pasteProtection,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.pasteProtection) = $event),
+                            label: _ctx.labels.pasteProtection
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                        ]),
+                        _: 1
+                      }),
+                      _createVNode(_component_q_card_section, {
+                        class: "q-pt-none",
+                        id: "TerminalNotify"
+                      }, {
+                        default: _withCtx(() => [
+                          _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.labels.notifications), 1),
+                          _createElementVNode("div", { class: "text-caption m-terminal-muted" }, _toDisplayString(_ctx.labels.notificationsHint), 1),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.notifyBlocked,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.notifyBlocked) = $event),
+                            label: _ctx.labels.notifyBlocked
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.notifyDone,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.notifyDone) = $event),
+                            label: _ctx.labels.notifyDone
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.notifyBell,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.notifyBell) = $event),
+                            label: _ctx.labels.notifyBell
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_input, {
+                            dense: "",
+                            outlined: "",
+                            type: "number",
+                            modelValue: _ctx.draft.notifyLongCommandSeconds,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.notifyLongCommandSeconds) = $event),
+                            modelModifiers: { number: true },
+                            min: 0,
+                            label: _ctx.labels.notifyLong,
+                            hint: _ctx.labels.notifyLongHint
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "hint"])
+                        ]),
+                        _: 1
+                      }),
+                      (_ctx.canHost)
+                        ? (_openBlock(), _createBlock(_component_q_card_section, {
+                            key: 1,
+                            class: "q-pt-none",
+                            id: "TerminalProfiles"
+                          }, {
+                            default: _withCtx(() => [
+                              _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.labels.profiles), 1),
+                              _createElementVNode("div", { class: "text-caption m-terminal-muted q-mb-sm" }, _toDisplayString(_ctx.labels.profilesHint), 1),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.profileDraft, (profile, index) => {
+                                return (_openBlock(), _createElementBlock("div", {
+                                  key: index,
+                                  class: "row q-col-gutter-xs items-center q-mb-xs"
+                                }, [
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    class: "col-3",
+                                    modelValue: profile.name,
+                                    "onUpdate:modelValue": $event => ((profile.name) = $event),
+                                    label: _ctx.labels.profileName
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    class: "col-3",
+                                    modelValue: profile.command,
+                                    "onUpdate:modelValue": $event => ((profile.command) = $event),
+                                    label: _ctx.labels.profileCommand
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    class: "col",
+                                    modelValue: profile.args,
+                                    "onUpdate:modelValue": $event => ((profile.args) = $event),
+                                    label: _ctx.labels.profileArgs
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_input, {
+                                    dense: "",
+                                    outlined: "",
+                                    class: "col-12",
+                                    modelValue: profile.directory,
+                                    "onUpdate:modelValue": $event => ((profile.directory) = $event),
+                                    label: _ctx.labels.profileDirectory
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_toggle, {
+                                    dense: "",
+                                    modelValue: profile.agent,
+                                    "onUpdate:modelValue": $event => ((profile.agent) = $event),
+                                    label: _ctx.labels.profileAgent
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                                  _createVNode(_component_q_space),
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    dense: "",
+                                    round: "",
+                                    size: "sm",
+                                    icon: "sym_o_delete",
+                                    "aria-label": _ctx.labels.remove,
+                                    onClick: $event => (_ctx.profileDraft.splice(index, 1))
+                                  }, null, 8, ["aria-label", "onClick"])
+                                ]))
+                              }), 128)),
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                icon: "sym_o_add",
+                                label: _ctx.labels.addProfile,
+                                onClick: $event => (_ctx.profileDraft.push({ name: '', command: '', args: '', directory: '', agent: false }))
+                              }, null, 8, ["label", "onClick"])
+                            ]),
+                            _: 1
+                          }))
+                        : _createCommentVNode("", true),
+                      _createVNode(_component_q_card_actions, { align: "right" }, {
+                        default: _withCtx(() => [
+                          _withDirectives(_createVNode(_component_q_btn, {
+                            flat: "",
+                            "no-caps": "",
+                            label: _ctx.labels.cancel
+                          }, null, 8, ["label"]), [
+                            [_directive_close_popup]
+                          ]),
+                          _withDirectives(_createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "primary",
+                            label: _ctx.labels.save,
+                            id: "TerminalSettingsSave",
+                            onClick: _ctx.save
+                          }, null, 8, ["label", "onClick"]), [
+                            [_directive_close_popup]
+                          ])
+                        ]),
+                        _: 1
+                      })
+                    ]),
+                    _: 1
+                  })
+                ]),
+                _: 1
+              }, 8, ["modelValue", "onUpdate:modelValue"]))
             }
         } },
         "m-terminal-view": { hash: "313bb927", make: function (Vue) {

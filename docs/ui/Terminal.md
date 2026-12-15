@@ -26,13 +26,16 @@ changes it).
 ## The Terminal screen
 
 - **Tabs**, each a tree of splits. **New** opens a session in a new tab: the command line, the apps, and each host
-  profile. Each pane has Split right, Split down, Zoom, Float, Close pane (the session goes on) and End session.
+  profile. Each pane has Split right, Split down, Zoom, Terminal settings, Float, Close pane (the session goes on)
+  and End session.
 - **The session list** (the list button) has every session of yours, here, floating, shown nowhere or open in another
   window: Show here, the session's notifications (as in Settings, always, off), Rename and End.
 - **Settings**: colors (follow the app, or a named palette), the font and its size, scrollback (5000 lines for command
   and host sessions; the apps keep none), what opens first, the bell (a flash, a sound, nothing), copy on select, paste
-  protection, notifications, and your own programs (host profiles). They are your preferences (`TERMINAL_CONFIG`,
-  `TERMINAL_PROFILES`), so they follow you; the layout is this browser's.
+  protection, notifications, and your own programs (host profiles). Opened by the gear of a
+  pane or a floating window it has that session's own too, which act at once: its notifications, its recording and Clear
+  scrollback. The rest are your preferences (`TERMINAL_CONFIG`, `TERMINAL_PROFILES`), so they follow you; the layout is
+  this browser's.
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
   for bracketed paste ask first.
@@ -66,7 +69,7 @@ Gather terminals, Tile and Cascade.
 Float on a pane moves its session into a window of the shell's float layer ([Qvt-Client](Qvt-Client.md#floats)) that
 stays while you go to other screens and comes back after a reload. Dock, or on the Terminal screen dragging the window
 onto its tab strip, puts it back in a pane; Close puts it back in
-the session list and ends nothing; End session and Pop out are on its title bar. Arrange › Gather terminals docks them
+the session list and ends nothing; Terminal settings, Pop out and End session are on its title bar. Arrange › Gather terminals docks them
 all. Ctrl+\` is the quick terminal: the last floating terminal shown or hidden, else one floated, else a new one. The
 header's terminal button, while you have sessions, lists them, with a count of those that want you. Pop out opens the
 session in a browser window of its own with no shell around it. A floating terminal is the whole view, as in a pane:

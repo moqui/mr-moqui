@@ -138,6 +138,55 @@ test("a floating terminal's window holds the whole view, its menu and banners, o
     store.end(key)
 })
 
+test("the gear of a floating window opens Settings with what acts on its session, and Save keeps the preferences", async () => {
+    const key = "gear-1"
+    const asked = []
+    const fetching = window.fetch
+    window.fetch = (url, init) => {
+        asked.push([String(url), init && init.body ? JSON.parse(init.body) : null])
+        return Promise.resolve(new Response(JSON.stringify({session: {notify: "off", recording: true}}), {status: 200}))
+    }
+    store.state.options = {kinds: ["apps", "command"], profiles: [], recording: "offer"}
+    store.state.sessions[key] = {id: key, kind: "host", title: "build", notify: "default", state: "running"}
+    store.create(key, {kind: "host", connect: false, send: () => {}})
+    const id = store.float(key)
+    const kept = Object.assign({}, store.state.settings)
+    try {
+        await settle()
+        const gear = document.querySelector('[data-float-action="settings"]')
+        assert.equal(gear && gear.getAttribute("aria-label"), "Terminal settings")
+        gear.click()
+        const dialog = () => document.getElementById("TerminalSettings")
+        await until(dialog)
+        await settle()
+        const text = dialog().textContent
+        for (const label of ["This session: build", "Copy on select", "Opens first", "Clear scrollback"])
+            assert.ok(text.includes(label), label)
+        // the session's own: recording at once, and its scrollback
+        const toggle = label => dialog().querySelector('.q-toggle[aria-label="' + label + '"]')
+        toggle("Record what it shows").click()
+        await until(() => asked.some(([, body]) => body && body.sessionId === key && body.record === "Y"))
+        const term = store.session(key).term
+        await write(term, Array.from({length: 80}, (_, n) => "line " + n + "\r\n").join(""))
+        document.getElementById("TerminalClearScrollback").click()
+        assert.equal(term.buffer.active.baseY, 0)
+        // a preference is kept by Save alone
+        toggle("Copy on select").click()
+        await settle()
+        assert.equal(store.state.settings.copyOnSelect, false)
+        document.getElementById("TerminalSettingsSave").click()
+        await until(() => !dialog())
+        assert.equal(store.state.settings.copyOnSelect, true)
+    } finally {
+        window.fetch = fetching
+        Object.assign(store.state.settings, kept)
+        floats.close(id)
+        store.end(key)
+        delete store.state.sessions[key]
+        await settle()
+    }
+})
+
 test("a watching window keeps the session's size, sends nothing it is typed, says whose it watches, and takes the typing back", async () => {
     const sockets = []
     const openSocket = moqui.openSocket
