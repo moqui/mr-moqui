@@ -141,8 +141,17 @@
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
-        <!-- Opus and Fable on a 64k window, for the compaction check: a dev task's conversation passes it, so the
-            window's compaction rewrites a history with thinking blocks in it, which these models check -->
+        <!-- Sonnet, Opus and Fable on a 64k window, for the compaction checks: a dev task's conversation, or one with
+            large pictures (the tools component's test/agent/images.agent.js), passes it, so the window's compaction
+            rewrites a history with thinking blocks in it, which these models check -->
+        <model id="claude-sonnet-64k" endpoint="anthropic" name="claude-sonnet-5-5" tier="balanced" context-window="64000"
+                max-output="16000" image-max-side="2576" price-input="2.00" price-cache-write="2.50" price-cached-input="0.10" price-output="10.00">
+            <reasoning level="none">{"thinking":{"type":"between_tools"},"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
+            <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
+            <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
+        </model>
         <model id="claude-opus-64k" endpoint="anthropic" name="claude-opus-5-5" tier="thorough" context-window="64000"
                 max-output="16000" image-max-side="2576" price-input="4.00" price-cache-write="5.00" price-cached-input="0.20" price-output="20.00">
             <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>

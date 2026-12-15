@@ -505,7 +505,8 @@ when the file loads.
 | `role` | The task's role, over the spec's |
 | `mode` | The mode its conversation starts in: `manual` (the default) or `plan` ([Assist, Modes](../ai/Assist.md#modes)) |
 | `say` | One message, or an array of messages, each a turn |
-| `turns` | `[{ say, expect }]`, with checks per turn, in place of `say` |
+| `attach` | The files the user attaches to the first message: a resource location (`component://tools/test/agent/images/delivery-note.png`) or a list, stored as the drawer stores them. On a live model not known to see images a task that attaches one is skipped |
+| `turns` | `[{ say, attach, expect }]`, with files and checks per turn, in place of `say` |
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |
 | `answers` | The answers to the agent's questions, in order |
 | `expect` | The checks over the whole task (below) |

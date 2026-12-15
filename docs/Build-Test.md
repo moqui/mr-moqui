@@ -1515,6 +1515,11 @@ The tools component's suite (`test/agent/`): `assist.agent.js` (25 tasks in the 
 the `a2a` surface, run through the run engine; the spec lets the assist agent serve that surface while it runs). The
 surface of a spec is `drawer`, `chat`, `tui`, `job`, `a2a` or `mcp`; a headless one sends only the time in the tail.
 
+`images.agent.js` sends pictures (two tasks, with no recording): an attached delivery note read back, and a
+conversation whose large pictures pass a small window, so a compaction leaves some out and the thinking after them, and
+it goes on. Run it on a model that sees, the second on a 64k window with thinking:
+`moqui test tools --agents --spec images --llm-profile claude-sonnet-64k --reasoning medium`.
+
 The dev agent's tasks are in `runtime/components/dev/dev-aide/test/agent/dev.agent.js`
 ([Dev-AIDE](tools/Dev-AIDE.md#tests)): a field added to an upstream entity and shown on its form from the site
 component, a list column, where a service is used, and a spec written from a Try in the sim. A dev component's agents

@@ -52,12 +52,19 @@ pub(super) fn is_pdf(media_type: &str) -> bool {
 
 /// Make the attached image `artifact_id` ready for a model. A file that is no image the server reads stays attached
 /// without one, with the reason logged: the model is told that it cannot be shown.
-pub(super) fn keep(caller: &Caller, artifact_id: &str, name: &str, media_type: &str, bytes: &[u8]) -> Option<ImageRef> {
+pub(super) fn keep(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    user_id: &str,
+    artifact_id: &str,
+    name: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> Option<ImageRef> {
     if !is_image(media_type) {
         return None;
     }
-    let resources = caller.factory.resource();
-    store::store_beside(resources, &caller.facade, artifact_id, &caller.user_id, name, bytes)
+    store::store_beside(resources, facade, artifact_id, user_id, name, bytes)
         .map_err(|error| {
             tracing::error!("the attached image {artifact_id} ({name}) cannot be shown to a model: {error}")
         })

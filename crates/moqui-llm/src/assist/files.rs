@@ -30,6 +30,7 @@ use serde_json::{json, Value as Json};
 use super::{Answer, Caller, DrawerError, Params};
 use crate::run::{in_tx, now_millis, quietly, stamp};
 use crate::text_of;
+use moqui_core::context::ResourceFacade;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::web::multipart::UploadedFile;
 
@@ -173,19 +174,45 @@ pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
         return Err(DrawerError::invalid("a program cannot be attached"));
     }
     let bytes = file.read_bytes()?;
-    let name = clean_name(&file.file_name);
-    let facade = &caller.facade;
+    let stored = attach(
+        caller.factory.resource(),
+        &caller.facade,
+        &caller.user_id,
+        conversation_id.as_deref(),
+        &file.file_name,
+        &media_type,
+        &bytes,
+    )?;
+    Ok(public(&stored))
+}
+
+/// Store a file `user_id` attaches (to `conversation_id`, when there is one), already checked, and make an image of it
+/// ready for a model. Out: the data of its part, with its `image`.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be written.
+pub(crate) fn attach(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    user_id: &str,
+    conversation_id: Option<&str>,
+    file_name: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> Result<Json, Error> {
+    let name = clean_name(file_name);
     let mut stored = quietly(|| {
         in_tx(facade, || -> Result<Json, Error> {
             let now = now_millis();
             let mut row = facade.make_value(ARTIFACT)?;
             row.set_sequenced_id_primary(facade)?;
             let artifact_id = text_of(&row, "artifactId").unwrap_or_default();
-            let location = format!("{}/{}/{artifact_id}/{name}", root(), caller.user_id);
-            caller.factory.resource().write_bytes(&location, &bytes)?;
+            let location = format!("{}/{user_id}/{artifact_id}/{name}", root());
+            resources.write_bytes(&location, bytes)?;
             row.set("artifactKind", Value::string("file"));
             row.set("artifactName", Value::string(&name));
-            if let Some(id) = &conversation_id {
+            if let Some(id) = conversation_id {
                 row.set("conversationId", Value::string(id));
             }
             row.set("versionNum", Value::I64(1));
@@ -198,17 +225,17 @@ pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
                 "fileName": name,
                 "mediaType": media_type,
                 "size": bytes.len(),
-                "readable": readable(&media_type),
+                "readable": readable(media_type),
                 "location": location,
-                "userId": caller.user_id,
-                "sha256": moqui_core::resource::blob::blob_id(&bytes),
+                "userId": user_id,
+                "sha256": moqui_core::resource::blob::blob_id(bytes),
             });
             let mut part = facade.make_value(ARTIFACT_PART)?;
             part.set("artifactId", Value::string(&artifact_id));
             part.set("partSeq", Value::I64(1));
             part.set("partKindEnumId", Value::string("AgpkFile"));
             part.set("dataJson", Value::string(data.to_string()));
-            part.set("mediaType", Value::string(&media_type));
+            part.set("mediaType", Value::string(media_type));
             part.set("fileName", Value::string(&name));
             part.set("fileLocation", Value::string(&location));
             part.create(facade)?;
@@ -216,10 +243,23 @@ pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
         })
     })?;
     let artifact_id = stored["attachmentId"].as_str().unwrap_or_default().to_string();
-    if let Some(image) = super::pictures::keep(caller, &artifact_id, &name, &media_type, &bytes) {
+    if let Some(image) = super::pictures::keep(resources, facade, user_id, &artifact_id, &name, media_type, bytes) {
         stored["image"] = json!(image);
     }
-    Ok(public(&stored))
+    Ok(stored)
+}
+
+/// A stored attachment's data as its message's `file` part has it: with its image, when it has one, and without its
+/// owner and hash.
+pub(crate) fn part_of(facade: &EntityFacade, artifact_id: &str, mut data: Json) -> Json {
+    if let Some(object) = data.as_object_mut() {
+        object.remove("userId");
+        object.remove("sha256");
+        if let Some(image) = super::pictures::of_attachment(facade, artifact_id) {
+            object.insert("image".to_string(), json!(image));
+        }
+    }
+    data
 }
 
 /// What the client gets of an attachment: no location, no owner.
@@ -286,15 +326,7 @@ pub(super) fn for_turn(
         if !mine || bound.as_deref().is_some_and(|bound| Some(bound) != conversation_id) {
             return Err(DrawerError::not_found("attachment", id));
         }
-        let mut part = data.clone();
-        if let Some(object) = part.as_object_mut() {
-            object.remove("userId");
-            object.remove("sha256");
-            if let Some(image) = super::pictures::of_attachment(&caller.facade, id) {
-                object.insert("image".to_string(), json!(image));
-            }
-        }
-        out.push(part);
+        out.push(part_of(&caller.facade, id, data));
     }
     Ok(out)
 }
@@ -375,7 +407,7 @@ pub(super) fn download(caller: &Caller, params: &Params) -> Result<(), DrawerErr
 ///
 /// Returns why it is not text, or a failed read.
 pub fn read_text(
-    resources: &moqui_core::context::ResourceFacade,
+    resources: &ResourceFacade,
     facade: &EntityFacade,
     conversation_id: &str,
     name: &str,
