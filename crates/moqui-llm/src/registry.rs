@@ -147,7 +147,8 @@ pub struct Want<'a> {
     pub tier: Option<Tier>,
     /// Replaces the binding's level.
     pub reasoning: Option<ReasoningLevel>,
-    /// Only endpoints marked local (an agent that handles sensitive data).
+    /// Only endpoints marked local (an agent that handles sensitive data). A feature bound as local only is kept to
+    /// them whatever this says ([`Registry::local_only`]).
     pub local_only: bool,
 }
 
@@ -442,6 +443,7 @@ impl Registry {
                             model,
                             fallback: None,
                             reasoning: ReasoningLevel::Low,
+                            local_only: false,
                         },
                         Source::Database,
                     ),
@@ -455,6 +457,7 @@ impl Registry {
             };
             set_text(&mut bind.model, text_of(row, "modelId"));
             set_some(&mut bind.fallback, text_of(row, "fallbackModelId"));
+            set_flag(&mut bind.local_only, flag_of(row, "localOnly"));
             if let Some(text) = text_of(row, "reasoningLevel") {
                 match ReasoningLevel::parse(&text) {
                     Some(level) => bind.reasoning = level,
@@ -563,6 +566,15 @@ impl Registry {
         self.target(model_id, reasoning, false).map_err(Unusable::error)
     }
 
+    /// Whether a call for `feature` keeps to endpoints marked local: the caller asks for it (`asked`, an agent's
+    /// setting), or the feature's binding does.
+    pub fn local_only(&self, feature: Option<&str>, asked: bool) -> bool {
+        asked
+            || feature
+                .and_then(|feature| self.bindings.get(feature))
+                .is_some_and(|binding| binding.conf.local_only)
+    }
+
     /// The model bound to `feature`, else its fallback.
     ///
     /// # Errors
@@ -592,6 +604,7 @@ impl Registry {
     /// can take a call, else the first usable model on another endpoint marked `local`, of the same tier first. Its
     /// `fell_back_from` names `target`'s model. None when there is nowhere else to go.
     pub fn unreachable_fallback(&self, target: &Target, local_only: bool) -> Option<Target> {
+        let local_only = self.local_only(target.feature.as_deref(), local_only);
         let to = |model_id: &str| {
             self.target(model_id, target.reasoning, local_only)
                 .ok()
@@ -634,9 +647,10 @@ impl Registry {
     /// Returns an error saying why nothing that was asked for can take a call: a fault, as the models it reaches are the
     /// configuration's (a model by an id a caller gave is [`Self::resolve_model`]).
     pub fn resolve(&self, want: &Want<'_>) -> Result<Target, Error> {
+        let local_only = self.local_only(want.feature, want.local_only);
         if let Some(model_id) = want.model {
             return self
-                .target(model_id, want.reasoning.unwrap_or_default(), want.local_only)
+                .target(model_id, want.reasoning.unwrap_or_default(), local_only)
                 .map_err(Unusable::fault_error);
         }
         if let Some(feature) = want.feature {
@@ -650,7 +664,7 @@ impl Registry {
                 };
             };
             let reasoning = want.reasoning.unwrap_or(binding.conf.reasoning);
-            let first = match self.target(&binding.conf.model, reasoning, want.local_only) {
+            let first = match self.target(&binding.conf.model, reasoning, local_only) {
                 Ok(mut target) => {
                     target.feature = Some(feature.to_string());
                     return Ok(target);
@@ -658,7 +672,7 @@ impl Registry {
                 Err(reason) => reason,
             };
             if let Some(fallback) = &binding.conf.fallback {
-                return match self.target(fallback, reasoning, want.local_only) {
+                return match self.target(fallback, reasoning, local_only) {
                     Ok(mut target) => {
                         target.feature = Some(feature.to_string());
                         target.fell_back_from = Some(binding.conf.model.clone());
@@ -677,14 +691,14 @@ impl Registry {
             self.models.values().find(|model| {
                 wanted.is_none_or(|tier| model.conf.tier == tier)
                     && self.chats(&model.conf)
-                    && self.usable(&model.conf.id, want.local_only).is_ok()
+                    && self.usable(&model.conf.id, local_only).is_ok()
             })
         };
         let model = usable(Some(tier))
             .or_else(|| usable(Some(Tier::Balanced)))
             .or_else(|| usable(None))
             .ok_or_else(|| Error::new(format!("no usable model for tier {}", tier.as_str())))?;
-        self.target(&model.conf.id, reasoning, want.local_only)
+        self.target(&model.conf.id, reasoning, local_only)
             .map_err(Unusable::fault_error)
     }
 }

@@ -1540,13 +1540,13 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   used: no failure row, tarpit hit or artifact hit; screens come from a cached index of the agent's root
   (`moqui_core::screen::index`) and REST operations from `service::rest_operations`. `find_tools` says how many more
   matched that need a permission or are off, and `data` and `screen` refusals name what would grant a path.
-- **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
-  prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
-  calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool
 - **Large results** (plan 7.7, `tools/spill.rs`). A result over the model's `result-cap-chars` is stored whole for the
   conversation and the model gets its start with `artifact A12 (...)`, which `data artifact=A12` reads on by `offset` or
   `grep`. It is read by lines: a service's JSON as `path: value` lines, a text in it (a file's) as its own lines, a line
   over 600 characters in pieces. A page is what fits the cap, so reading an artifact never stores another.
+- **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
+  prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
+  calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool
   results, replayed reasoning, old canvases, old tails, a summary of the turns before the last three user messages (on the
   agent's model, `summary.md`), and last the turn in progress. What a compaction did is stored with the messages (a
   result part's `digest`, a message's `tailLine` and `reasoningStripped`, a call part's `compactedArguments`, `compacted`
@@ -2003,6 +2003,15 @@ or other location. The page sends the `lastUpdatedStamp` it read, so a change ma
 A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.
 
 ### Models
+
+**Keeping data on site.** An endpoint is marked local (`local="true"`, `LlmEndpoint.isLocal`). An agent's **Local models
+only** keeps its runs to those endpoints, and a feature binding's **Local Only** (`bind@local-only`,
+`LlmFeatureBinding.localOnly`) keeps every call for that feature to them: its model, its fallback, the endpoint tried
+when one is down, and a tier the user picks for an agent on that feature. With no local model usable the call fails and
+says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
+
+The capability `vision` is an administrator's verdict only: requests carry no images yet, so nothing reads it and Probe
+leaves it alone.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's

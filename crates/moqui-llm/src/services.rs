@@ -226,6 +226,10 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                 ("modelId", Value::string(&binding.conf.model)),
                 ("fallbackModelId", opt(binding.conf.fallback.as_ref())),
                 ("reasoningLevel", Value::string(binding.conf.reasoning.as_str())),
+                (
+                    "localOnly",
+                    Value::string(if binding.conf.local_only { "Y" } else { "N" }),
+                ),
                 ("source", Value::string(binding.source.as_str())),
                 (
                     "resolvedModelId",

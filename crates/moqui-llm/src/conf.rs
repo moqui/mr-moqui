@@ -419,6 +419,8 @@ pub struct BindConf {
     pub model: String,
     pub fallback: Option<String>,
     pub reasoning: ReasoningLevel,
+    /// Only endpoints marked local take the feature's calls, its fallbacks too.
+    pub local_only: bool,
 }
 
 /// The features the framework binds; a component may bind its own.
@@ -819,6 +821,7 @@ impl LlmConf {
                     model,
                     fallback: attr(&element, "fallback"),
                     reasoning,
+                    local_only: flag(&element, "local-only", false),
                 });
             }
             for model in &models {

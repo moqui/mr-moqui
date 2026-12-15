@@ -517,6 +517,11 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   `usage.rs`); the legacy `/completions`, files, batches, images and stored-response APIs (medium each,
   `gateway.rs`). The audio routes and chat for built-in models are built
   ([Machine-Learning §2.6 and M11](archive/Machine-Learning.md#26-speech-on-the-server)).
+- **Local first, then escalate** (needs a design; from the Assist session of 2026-12-15): a binding is one model and a
+  fallback for when that one is unusable or unreachable, so nothing routes by what is asked or by a poor local answer.
+  To decide: what counts as a poor answer (an invalid schema, a failed tool call, the model's own say), what may leave
+  the site when it escalates (`LlmFeatureBinding.localOnly` and the agent's `localOnly` already forbid it), and how the
+  user sees which model answered.
 - **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
@@ -539,6 +544,9 @@ archived plan:
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input in the gateway and the runtime, `browser.screenshot`, a provider's
   computer-use tool, acts by coordinates; a screenshot of each act kept with the run (`@act-screenshots` again).
+  The same image input would serve a capture of the user's page for Assist (a screenshot, or its sanitized DOM), opt in
+  per user and under the permissions of the page. `vision` is already a model capability an administrator sets
+  (2026-12-15); nothing reads it yet.
 - **AP7, voice** (§2.13, D14): requests from directors' captions, the `speak` binding and the speech worker. Taken
   over and widened by [Machine-Learning §2.8](archive/Machine-Learning.md#28-assist-in-calls).
 - **AP8, unattended runs** (§2.14): triggers of presenter profiles with kept screenshots and inbox approvals.

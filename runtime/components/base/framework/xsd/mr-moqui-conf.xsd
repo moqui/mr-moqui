@@ -1819,6 +1819,9 @@ along with this software (see the LICENSE.md file). If not, see
                     default-model.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="fallback" type="xs:string"/>
                 <xs:attribute name="reasoning" type="xs:string" default="low"/>
+                <xs:attribute name="local-only" type="xs:string" default="false"><xs:annotation><xs:documentation>true:
+                    only an endpoint marked local takes the feature's calls, its fallbacks and a tier the user picks
+                    included; with none usable the call fails.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="limits" minOccurs="0"><xs:complexType>
                 <xs:attribute name="max-concurrent-runs" type="xs:string" default="8"/>

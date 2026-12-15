@@ -276,6 +276,17 @@ fn append_in_tx(
     Ok(message_id)
 }
 
+/// The feature whose binding gives the agent's model.
+fn feature_of(agent: &AgentDef) -> &str {
+    agent.feature_id.as_deref().unwrap_or("assist")
+}
+
+/// Whether the agent's calls keep to endpoints marked local, by its own setting or its feature's: for a model of a tier
+/// the user picked too, which is no longer the feature's.
+pub(crate) fn keeps_local(registry: &crate::registry::Registry, agent: &AgentDef) -> bool {
+    registry.local_only(Some(feature_of(agent)), agent.local_only)
+}
+
 /// The model of a step: the agent's feature binding (or its tier); when the client chose a tier the agent leaves open
 /// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
 /// binding's.
@@ -289,11 +300,12 @@ fn resolve_target(
         return Err(Error::new("the llm-facade is disabled"));
     }
     let registry = llm.registry(facade);
+    let local_only = keeps_local(&registry, agent);
     let bound = registry.resolve(&Want {
-        feature: Some(agent.feature_id.as_deref().unwrap_or("assist")),
+        feature: Some(feature_of(agent)),
         tier: agent.tier,
         reasoning: agent.reasoning,
-        local_only: agent.local_only,
+        local_only,
         ..Want::default()
     });
     let Some(tier) = run.tier.filter(|_| agent.tier.is_none()) else {
@@ -302,13 +314,13 @@ fn resolve_target(
     if bound.as_ref().is_ok_and(|target| target.model.tier == tier) {
         return bound;
     }
-    match registry.tier_model(tier, agent.local_only) {
+    match registry.tier_model(tier, local_only) {
         Some(model_id) => registry.resolve(&Want {
             model: Some(model_id),
             reasoning: agent
                 .reasoning
                 .or_else(|| bound.as_ref().ok().map(|target| target.reasoning)),
-            local_only: agent.local_only,
+            local_only,
             ..Want::default()
         }),
         None => bound,
@@ -1789,7 +1801,8 @@ impl Turn {
         drop(options);
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
         // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
-        let fallback = unreachable_fallback(&llm.registry(&facade), target, &reply, self.agent.local_only);
+        let registry = llm.registry(&facade);
+        let fallback = unreachable_fallback(&registry, target, &reply, keeps_local(&registry, &self.agent));
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",

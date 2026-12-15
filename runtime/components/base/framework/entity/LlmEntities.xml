@@ -104,7 +104,8 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
     <entity entity-name="LlmModelCapability" package="moqui.llm" use="configuration" cache="true">
-        <description>What a model can do: tools, parallel-tools, json-schema, streaming, reasoning-replay, prompt-caching.
+        <description>What a model can do: tools, parallel-tools, json-schema, streaming, reasoning-replay, prompt-caching,
+            vision (an administrator's verdict only: no request carries an image yet, so no probe asks).
             verdict is yes, no or partial; source is probe (probe#Model, with the request and answer as evidence), registry
             or admin. An admin's verdict is never replaced by a probe.</description>
         <field name="modelId" type="id" is-pk="true"/>
@@ -119,11 +120,14 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
         <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
             transcribe-live, speak, text-action, or a component's own),
-            the model to fall back to when that one is disabled or not configured, and the reasoning level.</description>
+            the model to fall back to when that one is disabled or not configured, the reasoning level, and whether the
+            feature's calls keep to endpoints marked local (LlmEndpoint.isLocal).</description>
         <field name="featureId" type="id" is-pk="true"/>
         <field name="modelId" type="id"/>
         <field name="fallbackModelId" type="id"/>
         <field name="reasoningLevel" type="text-short"><description>none, low, medium, high or max</description></field>
+        <field name="localOnly" type="text-indicator"><description>Y: only an endpoint marked local takes the feature's
+            calls, a fallback and a tier the user picks included; with none usable the call fails</description></field>
         <field name="description" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" title="Fallback" related="moqui.llm.LlmModel" short-alias="fallbackModel">

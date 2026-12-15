@@ -131,7 +131,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
         .iter()
         .map(|(agent, row)| {
             let tiers: Vec<&str> = registry
-                .usable_tiers(agent.local_only)
+                .usable_tiers(crate::run::step::keeps_local(&registry, agent))
                 .into_iter()
                 .map(|tier| tier.as_str())
                 .collect();

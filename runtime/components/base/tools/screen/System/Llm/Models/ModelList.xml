@@ -108,6 +108,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
                     <field name="reasoningLevel"><default-field title="Reasoning"><drop-down allow-empty="true">
                         <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
+                    <field name="localOnly"><default-field title="Local Only" tooltip="Only endpoints marked local take this feature's calls, fallbacks included">
+                        <drop-down allow-empty="true"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                 </form-single>
             </container-dialog>
@@ -120,6 +122,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <list-options list="modelList" key="${modelId}" text="${modelId}"/></drop-down></default-field></field>
                 <field name="reasoningLevel"><default-field title="Reasoning"><drop-down>
                     <option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>
+                <field name="localOnly"><default-field title="Local Only" tooltip="Only endpoints marked local take this feature's calls, fallbacks included">
+                    <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                 <field name="resolvedModelId"><default-field title="Resolves To"><display text="${resolvedModelId ?? resolveError ?? ''}"/></default-field></field>
                 <field name="source"><default-field><display/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
