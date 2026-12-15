@@ -113,7 +113,12 @@ feature("Ann shares her location with Walk family from Browse's Share my locatio
             if (group) vm.shareForm.groups = [group.userGroupId]
             return group ? group.label : null })()`)
         offered == "Walk family"
+        ann.click("#MapsMoreRecipients .q-item")
         ann.locator("#MapsShareDialog").getByText("A group is seen by its members now").waitFor({timeout: 5})
+        ann.click("#MapsShareNext")
+        ann.locator("#MapsShareUntil").waitFor({timeout: 5})
+        ann.click("#MapsShareNext")
+        ann.locator("#MapsShareReview").waitFor({timeout: 5})
         ann.click("#MapsShareCreate")
         // no link: the dialog closes once the share is made, and the page sends it
         const made = ann.waitFor(`(() => { const vm = ${BROWSE}
