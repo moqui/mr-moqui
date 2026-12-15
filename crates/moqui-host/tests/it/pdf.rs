@@ -127,6 +127,7 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
         max_size: 400,
         text_pages: 5,
         max_chars: 10_000,
+        range: None,
     };
     // The modules are imported from data: URLs while every request of the page is failed.
     let preview = engine.preview(&request).expect("a preview");
@@ -157,6 +158,44 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
         .expect("text");
     assert!(text_only.png.is_empty());
     assert_eq!(text_only.text, "Preview");
+
+    // Page by page: the second, with no text, is drawn; with a page of text only when every page is asked for.
+    let pages = engine
+        .render(
+            "<!DOCTYPE html><html><body><p>The first page has this line of text.</p>\
+             <div style='break-before: page; width: 200px; height: 200px; background: #c00'></div>\
+             <div style='break-before: page; width: 200px; height: 200px; background: #00c'></div></body></html>",
+        )
+        .expect("PDF bytes");
+    let read = |draw_all: bool, from: u32, images: u32| {
+        let range = moqui_core::screen::PdfPageRange {
+            from,
+            to: 9,
+            images,
+            draw_all,
+        };
+        let read = engine.preview(&moqui_core::screen::PdfPreviewRequest {
+            pdf: &pages,
+            range: Some(range),
+            ..request
+        });
+        let read = read.expect("pages");
+        assert_eq!(read.pages, 3);
+        read.list
+            .into_iter()
+            .map(|page| (page.number, page.scan, page.png.starts_with(b"\x89PNG"), page.text))
+            .collect::<Vec<_>>()
+    };
+    let list = read(false, 1, 1);
+    assert!(list[0].3.contains("this line of text"), "{list:?}");
+    assert_eq!(
+        list.iter()
+            .map(|(number, scan, drawn, _)| (*number, *scan, *drawn))
+            .collect::<Vec<_>>(),
+        [(1, false, false), (2, true, true), (3, true, false)]
+    );
+    assert!(read(true, 1, 2)[0].2);
+    assert_eq!(read(false, 3, 1)[0].0, 3);
 
     // Not a PDF: an error, and the engine goes on.
     let bad = engine.preview(&moqui_core::screen::PdfPreviewRequest {

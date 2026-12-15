@@ -1268,13 +1268,16 @@ pub fn exchange(address: SocketAddr, request: &str) -> (u16, Vec<(String, String
     (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
 
-/// [`exchange`] with the body as bytes, for a binary response such as an xlsx render.
+/// [`exchange`] with the bodies as bytes, for a binary upload or a response such as an xlsx render.
 #[allow(dead_code)]
-pub fn exchange_bytes(address: SocketAddr, request: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+pub fn exchange_bytes(
+    address: SocketAddr,
+    request: &(impl AsRef<[u8]> + ?Sized),
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
     let mut stream = TcpStream::connect(address).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     stream.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
+    stream.write_all(request.as_ref()).unwrap();
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 8192];
     loop {

@@ -1388,6 +1388,11 @@ a.m-assist-plan-file { color:var(--m-link); }
 .m-assist-file { display:inline-flex; align-items:center; gap:4px; padding:1px 8px; border-radius:4px; font-size:0.85em; text-decoration:none; color:inherit;
     border:1px solid rgba(127,127,127,0.35); }
 .m-assist-file:hover { background:rgba(127,127,127,0.12); }
+.m-assist-thumb { padding:0; border:1px solid rgba(127,127,127,0.35); border-radius:4px; background:none; cursor:zoom-in; line-height:0; overflow:hidden; }
+.m-assist-thumb:focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }
+.m-assist-thumb img { height:72px; width:auto; max-width:200px; object-fit:cover; background:#fff; }
+.q-dialog__inner > .m-assist-image-dialog { max-width:95vw; max-height:95vh; }
+.m-assist-image-dialog img { max-width:100%; height:auto; }
 .m-assist-queued-edit { width:88%; }
 .m-assist-days { width:96px; }
 .m-assist-skill-input { min-height:320px; font-family:var(--m-font-mono); font-size:12px; }

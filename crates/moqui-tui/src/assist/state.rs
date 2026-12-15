@@ -437,7 +437,7 @@ impl Thread {
                             true => "failed",
                             false => "done",
                         };
-                        results.insert(text(part, "toolCallId"), (status, text(part, "brief")));
+                        results.insert(text(part, "toolCallId"), (status, brief_of(part)));
                     }
                     continue;
                 }
@@ -445,6 +445,8 @@ impl Thread {
             let parts = list(item, "parts")
                 .filter_map(|part| match text(part, "kind").as_str() {
                     "text" => Some(Part::Text(text(part, "text"))),
+                    // a terminal names a file or an image: the drawer shows it
+                    "file" => Some(Part::Text(format!("[attached {}]", text(part, "fileName")))),
                     "tool-call" => Some(Part::Step(Step {
                         tool_call_id: text(part, "toolCallId"),
                         name: text(part, "name"),
@@ -797,7 +799,7 @@ impl Thread {
                 };
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
-                    step.brief = text(&p, "brief");
+                    step.brief = brief_of(&p);
                 }
                 self.tool = None;
             }
@@ -1092,6 +1094,13 @@ fn follow_of(kind: &str, p: &Value) -> Option<Follow> {
         },
         _ => return None,
     })
+}
+
+/// The short result of a tool's result, with the names of the images that came with it.
+fn brief_of(result: &Value) -> String {
+    let images = list(result, "images").map(|image| format!("image {}", text(image, "name")));
+    let brief = Some(text(result, "brief")).filter(|brief| !brief.is_empty());
+    brief.into_iter().chain(images).collect::<Vec<_>>().join(", ")
 }
 
 /// The call's title, else the tool and its arguments cut short (`· screen go /apps/…  ok`), and how it went.

@@ -18,7 +18,8 @@
 //! root), with an `AgentArtifact` of kind `file` whose part keeps its name, type, size, location and owner. A turn
 //! names it (`attachments`): it must be the user's and not another conversation's; it becomes a `file` part of the
 //! user's message, which the model reads as a line naming it, and the agent reads a text file's lines with
-//! `data artifact=F<id>` ([`read_text`]), only within its conversation. An image or a PDF is named, not read.
+//! `data artifact=F<id>` ([`read_text`]), only within its conversation. An image is shown to a model that sees, and a
+//! PDF is read by its pages ([`super::pictures`]).
 
 use std::sync::Arc;
 
@@ -91,6 +92,8 @@ pub fn attached_line(data: &Json) -> String {
     );
     if data.get("readable").and_then(Json::as_bool).unwrap_or(false) {
         format!("[attached {reference}: {what}; read it with data artifact={reference}]")
+    } else if super::pictures::is_pdf(field("mediaType")) {
+        format!("[attached {reference}: {what}; read it with data artifact={reference}, or some pages, shown as images too, with {reference}:3-5]")
     } else {
         format!("[attached {reference}: {what}; its content cannot be read as text]")
     }
@@ -130,7 +133,7 @@ pub(super) fn upload_of(params: &Params, name: &str) -> Option<Arc<UploadedFile>
 }
 
 /// `POST attachments`: store the request's `file` for the user (and the conversation `conversationId`, when given and
-/// theirs). Out: `{attachmentId, ref, fileName, mediaType, size, readable}`.
+/// theirs), and make an image ready for a model. Out: `{attachmentId, ref, fileName, mediaType, size, readable, image}`.
 pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
     let conf = crate::facade(&caller.factory).conf().assist.clone();
     let Some(file) = upload_of(params, "file") else {
@@ -172,7 +175,7 @@ pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
     let bytes = file.read_bytes()?;
     let name = clean_name(&file.file_name);
     let facade = &caller.facade;
-    let stored = quietly(|| {
+    let mut stored = quietly(|| {
         in_tx(facade, || -> Result<Json, Error> {
             let now = now_millis();
             let mut row = facade.make_value(ARTIFACT)?;
@@ -212,6 +215,10 @@ pub(super) fn attachments(caller: &Caller, params: &Params) -> Answer {
             Ok(data)
         })
     })?;
+    let artifact_id = stored["attachmentId"].as_str().unwrap_or_default().to_string();
+    if let Some(image) = super::pictures::keep(caller, &artifact_id, &name, &media_type, &bytes) {
+        stored["image"] = json!(image);
+    }
     Ok(public(&stored))
 }
 
@@ -224,11 +231,15 @@ fn public(data: &Json) -> Json {
         "mediaType": data.get("mediaType"),
         "size": data.get("size"),
         "readable": data.get("readable"),
+        "image": data
+            .as_object()
+            .and_then(crate::images::of_file)
+            .map(|image| super::pictures::shown(&[image])[0].take()),
     })
 }
 
 /// The file artifact `artifact_id` with its part's data, when it is one.
-fn load(facade: &EntityFacade, artifact_id: &str) -> Result<Option<(EntityValue, Json)>, Error> {
+pub(super) fn load(facade: &EntityFacade, artifact_id: &str) -> Result<Option<(EntityValue, Json)>, Error> {
     let Some(row) = facade
         .find(ARTIFACT)?
         .eq("artifactId", Value::string(artifact_id))
@@ -279,6 +290,9 @@ pub(super) fn for_turn(
         if let Some(object) = part.as_object_mut() {
             object.remove("userId");
             object.remove("sha256");
+            if let Some(image) = super::pictures::of_attachment(&caller.facade, id) {
+                object.insert("image".to_string(), json!(image));
+            }
         }
         out.push(part);
     }
@@ -308,8 +322,12 @@ pub(super) fn bind(caller: &Caller, parts: &[Json], conversation_id: &str) {
     }
 }
 
-/// `GET attachment`: the file `attachmentId` of the user's, sent as a download.
+/// `GET attachment`: the file `attachmentId` of the user's, sent as a download; with `image`, an image of one of the
+/// user's conversations, to be shown ([`super::pictures::image`]).
 pub(super) fn download(caller: &Caller, params: &Params) -> Result<(), DrawerError> {
+    if let Some(size) = params.text("image") {
+        return super::pictures::image(caller, params, &size);
+    }
     let id = params.required("attachmentId")?;
     let id = id.trim_start_matches('F').to_string();
     let (_, data) = quietly(|| load(&caller.facade, &id))?.ok_or_else(|| DrawerError::not_found("attachment", &id))?;

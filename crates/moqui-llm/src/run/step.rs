@@ -289,9 +289,7 @@ pub(crate) fn keeps_local(registry: &crate::registry::Registry, agent: &AgentDef
     registry.local_only(Some(feature_of(agent)), agent.local_only)
 }
 
-/// The model of a step: the agent's feature binding (or its tier); when the client chose a tier the agent leaves open
-/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
-/// binding's.
+/// The model of a step ([`target_of_agent`]) at the tier its client chose.
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
@@ -301,8 +299,18 @@ fn resolve_target(
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    let registry = llm.registry(facade);
-    let local_only = keeps_local(&registry, agent);
+    target_of_agent(&llm.registry(facade), agent, run.tier)
+}
+
+/// The model of an agent: its feature binding (or its tier); when the client `chose` a tier the agent leaves open
+/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
+/// binding's.
+pub(crate) fn target_of_agent(
+    registry: &crate::registry::Registry,
+    agent: &AgentDef,
+    chose: Option<crate::conf::Tier>,
+) -> Result<Target, Error> {
+    let local_only = keeps_local(registry, agent);
     let bound = registry.resolve(&Want {
         feature: Some(feature_of(agent)),
         tier: agent.tier,
@@ -310,7 +318,7 @@ fn resolve_target(
         local_only,
         ..Want::default()
     });
-    let Some(tier) = run.tier.filter(|_| agent.tier.is_none()) else {
+    let Some(tier) = chose.filter(|_| agent.tier.is_none()) else {
         return bound;
     };
     if bound.as_ref().is_ok_and(|target| target.model.tier == tier) {
@@ -815,8 +823,11 @@ fn store_result_with(
         "AgtcDenied" => "denied",
         _ => "failed",
     };
-    let payload = json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
+    let mut payload = json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
         "text": text.chars().take(2000).collect::<String>()});
+    if !images.is_empty() {
+        payload["images"] = crate::assist::pictures::shown(images);
+    }
     sink.emit("tool.result", with_text(payload, "brief", brief));
     Ok(())
 }

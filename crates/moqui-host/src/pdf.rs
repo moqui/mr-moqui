@@ -311,14 +311,14 @@ impl moqui_core::screen::PdfEngine for ChromiumPdf {
 }
 
 /// The expression a preview page evaluates: [`PREVIEW_SCRIPT`] called with the vendored pdf.js, the PDF and the
-/// request's limits. It resolves to `{png, width, height, pages, text}`, `png` base64.
+/// request's limits. It resolves to `{png, width, height, pages, text, list}`, each `png` base64.
 #[must_use]
 pub fn preview_expression(request: &moqui_core::screen::PdfPreviewRequest<'_>) -> String {
     let engine = base64::engine::general_purpose::STANDARD;
     let module = |source: &str| format!("data:text/javascript;base64,{}", engine.encode(source));
     let quoted = |text: String| serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-        "({PREVIEW_SCRIPT})({main}, {worker}, {pdf}, {image}, {max_size}, {text_pages}, {max_chars})",
+        "({PREVIEW_SCRIPT})({main}, {worker}, {pdf}, {image}, {max_size}, {text_pages}, {max_chars}, {range})",
         main = quoted(module(&request.library.main)),
         worker = quoted(module(&request.library.worker)),
         pdf = quoted(engine.encode(request.pdf)),
@@ -326,12 +326,15 @@ pub fn preview_expression(request: &moqui_core::screen::PdfPreviewRequest<'_>) -
         max_size = request.max_size.clamp(16, 4096),
         text_pages = request.text_pages,
         max_chars = request.max_chars,
+        range = request.range.map_or(Value::Null, |range| {
+            json!({"from": range.from.max(1), "to": range.to, "images": range.images, "all": range.draw_all})
+        }),
     )
 }
 
 /// The preview, as a function of the module URLs, the PDF in base64, and the limits. pdf.js finds its worker in
 /// `globalThis.pdfjsWorker` and runs it on this thread (its "fake worker"), so no Worker script is fetched.
-const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, maxSize, textPages, maxChars) => {
+const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, maxSize, textPages, maxChars, range) => {
     const pdfjs = await import(mainUrl);
     globalThis.pdfjsWorker = await import(workerUrl);
     const data = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(pdfBase64)
@@ -340,9 +343,8 @@ const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, ma
         useSystemFonts: true, stopAtErrors: false });
     const doc = await task.promise;
     try {
-        const out = { png: "", width: 0, height: 0, pages: doc.numPages, text: "" };
-        if (image && doc.numPages > 0) {
-            const page = await doc.getPage(1);
+        const out = { png: "", width: 0, height: 0, pages: doc.numPages, text: "", list: [] };
+        const draw = async (page) => {
             const base = page.getViewport({ scale: 1 });
             const viewport = page.getViewport({ scale: Math.min(maxSize / base.width, maxSize / base.height) });
             const canvas = document.querySelector("canvas") || document.body.appendChild(document.createElement("canvas"));
@@ -350,18 +352,34 @@ const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, ma
             canvas.height = Math.max(1, Math.floor(viewport.height));
             const canvasContext = canvas.getContext("2d");
             await page.render({ canvas, canvasContext, viewport, background: "#ffffff" }).promise;
-            out.png = canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
-            out.width = canvas.width;
-            out.height = canvas.height;
-        }
-        let text = "";
-        for (let n = 1; n <= Math.min(doc.numPages, textPages) && text.length < maxChars; n++) {
-            const content = await (await doc.getPage(n)).getTextContent();
-            for (const item of content.items) {
+            return { png: canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, ""), width: canvas.width, height: canvas.height };
+        };
+        const textOf = async (page) => {
+            let text = "";
+            for (const item of (await page.getTextContent()).items) {
                 if (typeof item.str === "string") text += item.str + (item.hasEOL ? "\n" : "");
             }
-            text += "\n";
+            return text;
+        };
+        if (range) {
+            let chars = 0, drawn = 0;
+            for (let n = range.from; n <= Math.min(doc.numPages, range.to) && chars < maxChars; n++) {
+                const page = await doc.getPage(n);
+                const text = (await textOf(page)).slice(0, maxChars - chars);
+                chars += text.length;
+                // a page number or a stamp on a scan is no text layer
+                const scan = text.replace(/\s/g, "").length < 20;
+                const picture = (range.all || scan) && drawn < range.images ? await draw(page) : null;
+                if (picture) drawn++;
+                out.list.push({ number: n, text, scan, png: picture ? picture.png : "" });
+                page.cleanup();
+            }
+            return out;
         }
+        if (image && doc.numPages > 0) Object.assign(out, await draw(await doc.getPage(1)));
+        let text = "";
+        for (let n = 1; n <= Math.min(doc.numPages, textPages) && text.length < maxChars; n++)
+            text += (await textOf(await doc.getPage(n))) + "\n";
         out.text = text.length > maxChars ? text.slice(0, maxChars) : text;
         return out;
     } finally {
@@ -647,7 +665,7 @@ pub async fn preview_page(page: &dyn DevtoolsPage, expression: &str) -> Result<m
     let value = evaluated
         .pointer("/result/value")
         .ok_or_else(|| Error::new("the PDF preview returned nothing"))?;
-    let number = |name: &str| {
+    let number = |value: &Value, name: &str| {
         value
             .get(name)
             .and_then(|number| number.as_f64())
@@ -658,18 +676,30 @@ pub async fn preview_page(page: &dyn DevtoolsPage, expression: &str) -> Result<m
                 whole
             })
     };
-    let png = match value.get("png").and_then(Value::as_str) {
+    let png = |value: &Value| match value.get("png").and_then(Value::as_str) {
         Some(data) if !data.is_empty() => base64::engine::general_purpose::STANDARD
             .decode(data)
-            .map_err(|err| Error::new(format!("the PDF preview image is not base64: {err}")))?,
-        _ => Vec::new(),
+            .map_err(|err| Error::new(format!("the PDF preview image is not base64: {err}"))),
+        _ => Ok(Vec::new()),
     };
+    let text = |value: &Value| value.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    let list = value.get("list").and_then(Value::as_array).into_iter().flatten();
     Ok(moqui_core::screen::PdfPreview {
-        png,
-        width: number("width"),
-        height: number("height"),
-        pages: number("pages"),
-        text: value.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+        png: png(value)?,
+        width: number(value, "width"),
+        height: number(value, "height"),
+        pages: number(value, "pages"),
+        text: text(value),
+        list: list
+            .map(|page| {
+                Ok(moqui_core::screen::PdfPage {
+                    number: number(page, "number"),
+                    text: text(page),
+                    scan: page.get("scan").and_then(Value::as_bool).unwrap_or(false),
+                    png: png(page)?,
+                })
+            })
+            .collect::<Result<_, Error>>()?,
     })
 }
 

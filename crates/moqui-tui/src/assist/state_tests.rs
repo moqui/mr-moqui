@@ -214,9 +214,13 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
             "· source · roots  …"
         ]
     );
-    let result = json!({"toolCallId": "t2", "status": "done", "brief": "12 roots"});
+    let result = json!({"toolCallId": "t2", "status": "done", "brief": "12 roots",
+        "images": [{"attachmentId": "7", "name": "Order list"}]});
     thread.apply("r1", &event(9, "tool.result", result), ME);
-    assert_eq!(thread.rows()[2].text, "· source · roots  ok, 12 roots");
+    assert_eq!(
+        thread.rows()[2].text,
+        "· source · roots  ok, 12 roots, image Order list"
+    );
     assert_eq!(rows[2].1, "> Also this  (sending)");
     assert!(rows[3].1.starts_with("This answer has a canvas \"Hits\""));
 }

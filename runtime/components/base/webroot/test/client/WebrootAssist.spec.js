@@ -33,6 +33,13 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootAssistCanvas.page.js",
 })
 
+// The pictures of a conversation (js/WebrootAssistImages.js), mounted with Vue and Quasar.
+
+browser.runInPage({
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/WebrootAssist.js", "/js/WebrootAssistImages.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistImages.page.js",
+})
+
 // The Constitution's reading view and reference dialog (js/WebrootConstitution.js): its logic, without Vue.
 
 browser.runInPage({

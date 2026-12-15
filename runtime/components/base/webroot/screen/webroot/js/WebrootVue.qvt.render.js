@@ -1812,10 +1812,11 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "6f446fca", make: function (Vue) {
-            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, createVNode: _createVNode } = Vue
+        "m-assist-composer": { hash: "b2834bdc", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
+              const _component_m_assist_image_note = _resolveComponent("m-assist-image-note")
               const _component_q_chip = _resolveComponent("q-chip")
               const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_q_icon = _resolveComponent("q-icon")
@@ -1842,6 +1843,7 @@
                       id: "m-assist-error"
                     }, _toDisplayString(_ctx.s.error), 1))
                   : _createCommentVNode("", true),
+                _createVNode(_component_m_assist_image_note),
                 (_ctx.prompts.length)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 1,
@@ -4063,13 +4065,14 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "3ad6aab3", make: function (Vue) {
+        "m-assist-thread": { hash: "3e975478", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_chip = _resolveComponent("q-chip")
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_m_assist_images = _resolveComponent("m-assist-images")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_m_assist_markdown = _resolveComponent("m-assist-markdown")
               const _component_q_spinner = _resolveComponent("q-spinner")
@@ -4197,14 +4200,21 @@
                                   }), 128))
                                 ]))
                               : _createCommentVNode("", true),
+                            (row.images && row.images.length)
+                              ? (_openBlock(), _createBlock(_component_m_assist_images, {
+                                  key: 1,
+                                  class: "justify-end",
+                                  images: row.images
+                                }, null, 8, ["images"]))
+                              : _createCommentVNode("", true),
                             (row.local === 'sending')
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 1,
+                                  key: 2,
                                   class: "text-caption m-muted text-right"
                                 }, _toDisplayString(_ctx.labels.sending), 1))
                               : (row.local === 'failed')
                                 ? (_openBlock(), _createElementBlock("div", {
-                                    key: 2,
+                                    key: 3,
                                     class: "text-caption text-negative text-right"
                                   }, [
                                     _createTextVNode(_toDisplayString(_ctx.labels.notSent) + _toDisplayString(row.error ? ': ' + row.error : ''), 1),
@@ -4417,9 +4427,15 @@
                                           "aria-hidden": "true"
                                         }, _toDisplayString(row.output), 1))
                                       : _createCommentVNode("", true),
+                                    (row.images && row.images.length)
+                                      ? (_openBlock(), _createBlock(_component_m_assist_images, {
+                                          key: 1,
+                                          images: row.images
+                                        }, null, 8, ["images"]))
+                                      : _createCommentVNode("", true),
                                     (_ctx.openSteps[row.key])
                                       ? (_openBlock(), _createElementBlock("div", {
-                                          key: 1,
+                                          key: 2,
                                           class: "m-assist-step-detail q-pl-md"
                                         }, [
                                           _createElementVNode("div", { class: "m-assist-pre" }, _toDisplayString(row.arguments), 1),

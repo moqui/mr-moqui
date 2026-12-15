@@ -601,3 +601,37 @@ fn a_stored_image_is_found_by_its_user_in_its_conversation_only() {
     let (kept, note) = store::keep(resources, &bed.facade, &elsewhere, given());
     assert!(kept.is_empty() && note.contains("not of this conversation"), "{note}");
 }
+
+/// An attached PDF on a server with no Chromium: a plain message, to its own user's conversation only.
+#[test]
+fn a_pdf_without_a_browser_says_what_to_do() {
+    let bed = bed("pdf", "");
+    let _entered = bed.ctx.enter();
+    row(
+        &bed.facade,
+        "moqui.agent.AgentArtifact",
+        &[
+            ("artifactId", "900"),
+            ("artifactKind", "file"),
+            ("conversationId", "C1"),
+        ],
+    );
+    let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf"}).to_string();
+    let mut part = bed.facade.make_value("moqui.agent.AgentArtifactPart").unwrap();
+    part.set("artifactId", Value::string("900"));
+    part.set("partSeq", Value::I64(1));
+    part.set("dataJson", Value::string(data));
+    part.create(&bed.facade).unwrap();
+    let read = |user: &str| {
+        let page = crate::tools::spill::Page {
+            offset: 0,
+            limit: 10,
+            grep: None,
+            budget: 0,
+        };
+        let resources = bed.factory.resource();
+        crate::assist::pictures::read_attached(resources, &bed.facade, user, "C1", "F900", &page)
+    };
+    assert_eq!(read(USER).unwrap_err().code, "no_pdf_reader");
+    assert!(read("another").unwrap().is_none());
+}

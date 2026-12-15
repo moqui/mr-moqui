@@ -185,7 +185,10 @@ pub fn line(image: &ImageRef, sight: Sight<'_>) -> String {
         Sight::Blind { may_turn_on: false } => {
             format!("[{what}. Not shown: this model does not see images; the user can pick one that does]")
         }
-        Sight::LeftOut => format!("[{what}. An older image, no longer shown, to save room]"),
+        Sight::LeftOut => format!(
+            "[{what}. An older image, no longer shown, to save room; data artifact={} shows it again]",
+            image.reference()
+        ),
         Sight::Unread => format!("[{what}. Not shown: its file could not be read]"),
     }
 }

@@ -545,7 +545,7 @@
             });
             const results = {};
             items.forEach((item) => item.parts.forEach((part) => {
-                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name, brief: part.brief || "" };
+                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name, brief: part.brief || "", images: part.images || [] };
             }));
             const pending = data.pending || {};
             const queued = (pending.queued || []).map((entry) => ({ inputId: entry.inputId, clientMessageId: entry.clientMessageId || null, text: entry.text || "",
@@ -624,7 +624,7 @@
         addOutgoing(state, clientMessageId, text, files) {
             const parts = [{ part: 1, kind: "text", text: String(text || "") }];
             (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: "file", attachmentId: String(file.attachmentId), ref: file.ref || null,
-                fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0 }));
+                fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0, image: file.image || null }));
             state.items.push({ messageId: null, seq: null, role: "user", runId: null, clientMessageId, parts, feedback: null, local: "sending",
                 attachmentIds: (files || []).map((file) => String(file.attachmentId)) });
             return state;
@@ -743,7 +743,7 @@
                     break;
                 }
                 case "tool.result": {
-                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "" };
+                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "", images: p.images || [] };
                     delete state.output[p.toolCallId];
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
@@ -969,7 +969,8 @@
                     rows.push({ key, kind: "user", text: item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
                         local: item.local, error: item.error || null, clientMessageId: item.clientMessageId, segments: assist.segments(
                             item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), null, true),
-                        files: item.parts.filter((part) => part.kind === "file" && part.attachmentId) });
+                        files: item.parts.filter((part) => part.kind === "file" && part.attachmentId),
+                        images: item.parts.filter((part) => part.kind === "file" && part.image).map((part) => part.image) });
                 } else if (item.role === "assistant") {
                     item.parts.forEach((part, partIndex) => {
                         const partKey = key + ":" + partIndex;
@@ -982,7 +983,7 @@
                             const result = state.results[part.toolCallId] || null;
                             rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
-                                brief: result ? result.brief : "", output: result ? "" : state.output[part.toolCallId] || "",
+                                brief: result ? result.brief : "", images: result ? result.images || [] : [], output: result ? "" : state.output[part.toolCallId] || "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
                         }
                     });
@@ -2885,7 +2886,7 @@
                 assist.upload("attachments", form).then((json) => {
                     const entry = S().attachments.find((one) => one.key === key);
                     if (entry) Object.assign(entry, { status: "ready", attachmentId: String(json.attachmentId), ref: json.ref || null, fileName: json.fileName || name,
-                        mediaType: json.mediaType || entry.mediaType, size: Number(json.size) || entry.size, readable: json.readable !== false });
+                        mediaType: json.mediaType || entry.mediaType, size: Number(json.size) || entry.size, readable: json.readable !== false, image: json.image || null });
                 }, (err) => {
                     if (assist.turnOff("attachments", err)) { assist.removeAttachment(key); return; }
                     const entry = S().attachments.find((one) => one.key === key);
@@ -3879,6 +3880,7 @@
                         '<div v-if="row.files && row.files.length" class="row justify-end q-gutter-xs q-mt-xs m-assist-files">' +
                             '<a v-for="file in row.files" :key="file.attachmentId" class="m-assist-file" :href="attachmentUrl(file.attachmentId)" :download="file.fileName || true" target="_blank" rel="noopener"' +
                                 ' :data-assist-file="file.attachmentId" :title="file.mediaType"><q-icon name="sym_o_attach_file" size="xs"></q-icon>{{file.fileName}} <span class="m-muted">{{sizeText(file.size)}}</span></a></div>' +
+                        '<m-assist-images v-if="row.images && row.images.length" class="justify-end" :images="row.images"></m-assist-images>' +
                         '<div v-if="row.local === \'sending\'" class="text-caption m-muted text-right">{{labels.sending}}</div>' +
                         '<div v-else-if="row.local === \'failed\'" class="text-caption text-negative text-right">{{labels.notSent}}{{row.error ? \': \' + row.error : \'\'}}' +
                             '<q-btn flat dense no-caps size="sm" :label="labels.retry" data-assist-action="resend" @click="resend(row)"></q-btn><q-btn flat dense round size="sm" icon="sym_o_close" :aria-label="labels.discard" @click="drop(row)"><q-tooltip>{{labels.discard}}</q-tooltip></q-btn></div>' +
@@ -3907,6 +3909,7 @@
                                 '<q-spinner v-if="row.status === \'running\'" size="14px" class="q-mr-xs"></q-spinner><q-icon v-else :name="stepIcon(row.status)" size="xs" :color="row.isError ? \'negative\' : undefined" class="q-mr-xs"></q-icon>' +
                                 '<span class="ellipsis" :title="row.title">{{row.title}}</span><span v-if="row.brief" class="m-assist-step-brief q-pl-sm">{{row.brief}}</span></div>' +
                             '<div v-if="row.output" class="m-assist-step-output ellipsis" aria-hidden="true">{{row.output}}</div>' +
+                            '<m-assist-images v-if="row.images && row.images.length" :images="row.images"></m-assist-images>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
@@ -4344,6 +4347,7 @@
         template:
             '<div class="m-assist-composer q-pa-sm" id="m-assist-composer" @dragover="onDragOver" @drop="onDrop" @paste="onPaste">' +
                 '<div v-if="s.error" class="text-caption text-negative q-mb-xs" id="m-assist-error">{{s.error}}</div>' +
+                '<m-assist-image-note></m-assist-image-note>' +
                 '<div v-if="prompts.length" class="row q-gutter-xs q-mb-xs m-assist-prompts" id="m-assist-prompts">' +
                     '<q-chip v-for="(prompt, index) in prompts" :key="prompt.promptId || index" clickable dense size="sm" :icon="prompt.send ? \'sym_o_send\' : undefined" data-assist-prompt' +
                         ' :data-send="prompt.send ? \'true\' : \'false\'" @click="choosePrompt(prompt)">{{prompt.label || prompt.text}}</q-chip></div>' +

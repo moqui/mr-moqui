@@ -119,6 +119,15 @@ pub fn store_beside(
     })
 }
 
+/// The image [`store_beside`] put beside the attached file `artifact_id`, when it did.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn beside(facade: &EntityFacade, artifact_id: &str) -> Result<Option<ImageRef>, Error> {
+    Ok(part(facade, artifact_id, i64::from(STORED_SIDE))?.map(|(image, _)| image))
+}
+
 /// The images of a tool's result, stored, at most [`MAX_RESULT_IMAGES`]; and the lines that say which were not kept and
 /// why. A stored one must be of the same user and conversation. One that fails is logged, and the others are kept.
 pub fn keep(
