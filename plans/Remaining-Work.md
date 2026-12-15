@@ -121,7 +121,6 @@ work in [Future-Plans](Future-Plans.md#desktop-and-mobile-apps). Checked against
 
 | Item | Source |
 |---|---|
-| The System home screen of an installed node logged "decimal valueOf is not supported" for its CPU, process memory and filesystem series after the administrator signed in; those charts show their fallback (medium) | `runtime/components/base/tools/screen/System/Home.xml`; [Desktop exit checks](Mobile-Desktop-Exit-Checks.md#results), the KDE run |
 | Saving a 20 MiB attachment from the installed client's Sent thread raised main-process RSS by 61 MiB at the first sample, over MD3-7's limit; the KDE save dialog also proposed a storage id before the file name (medium) | [Desktop exit checks](Mobile-Desktop-Exit-Checks.md#results), MD3-7 |
 | With KDE autologin and the wallet locked, the installed client showed a blank shell before the wallet's prompt, which Alt+Tab found; once unlocked, Chat loaded (medium) | [Desktop exit checks](Mobile-Desktop-Exit-Checks.md#results), MD3-1 |
 | The floating terminal's separate-window action of a node in process opens a Chromium window at `moqui-node.localhost`, which refuses the connection; the floating and docked terminals work (medium) | [Desktop exit checks](Mobile-Desktop-Exit-Checks.md#results), terminal 2 |
