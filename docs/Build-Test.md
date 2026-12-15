@@ -1511,7 +1511,7 @@ picked some. The tools component has `baseline-replay.json` (26 tasks) and `base
 mode); the baselines of a live model (`baseline-local-qwen.json`, an 8B model's in JSON mode) are written by a live run
 with `--write-baseline`.
 
-The tools component's suite (`test/agent/`): `assist.agent.js` (23 tasks in the drawer) and `headless.agent.js` (3 on
+The tools component's suite (`test/agent/`): `assist.agent.js` (25 tasks in the drawer) and `headless.agent.js` (3 on
 the `a2a` surface, run through the run engine; the spec lets the assist agent serve that surface while it runs). The
 surface of a spec is `drawer`, `chat`, `tui`, `job`, `a2a` or `mcp`; a headless one sends only the time in the tail.
 

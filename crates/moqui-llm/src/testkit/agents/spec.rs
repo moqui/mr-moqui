@@ -56,6 +56,8 @@ pub struct TaskPlan {
     pub slug: String,
     pub start: Option<StartPlan>,
     pub user: Option<String>,
+    /// The mode its conversation starts in, as the user would choose it; none is Manual.
+    pub mode: Option<String>,
     /// nav, dev or analysis: the work it stands for, reported apart.
     #[serde(default)]
     pub role: String,

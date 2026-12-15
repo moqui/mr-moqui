@@ -256,6 +256,13 @@ choice. Only the drawer's and the terminal's conversations have modes.
   `mode` to go on in (`manual`, the only one now), or `reject` with feedback, which keeps Plan on and the run planning.
   Approved, the same run goes on with the plan and **each write still asks: approving a plan approves no write**. The
   agent marks each step done (`action: "done"`, `step`), which the event `plan.update` and the conversation's `plan` show.
+- **Tried, not only described.** `present_plan` with `action: "try"` runs a list of service tools (`calls`, each as
+  `run_tool` takes it) in order in one [sim run](#on-the-server), where nothing is kept, and answers for each the rows it
+  would change and how many (`tools/plan_try.rs`). Where the server has no sim it says so. A screen save, and what
+  reaches outside the database, is not tried, and the plan says which.
+- **What a plan gives** is its agent's: `framework/prompt/plan.md` for Assist (for a business user: what will change and
+  how many, the steps with their screens, what else happens, what can be undone) and `dev-aide/prompt/dev-plan.md` for
+  Dev Assist (files, data, designs, tests, commits, risks).
 - **A skill of kind `plan`** says what a plan for some work must give (a period close, a price change). It is named in
   Plan's note alone, never in the catalog.
 
@@ -2087,7 +2094,7 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
 
 ### Agents
 
-System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, model, role group, run-as user, canvas
+System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, modes, model, role group, run-as user, canvas
 dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies, the
 Remote member box ([Remote members](#remote-members)) and Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each

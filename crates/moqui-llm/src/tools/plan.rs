@@ -14,7 +14,8 @@
 //! `present_plan` (docs/ai/Assist.md, Plans): the end of planning. `present` shows the user the plan, an approval of the
 //! target kind `plan` whose hash binds its text. Approved, the conversation goes on in the mode the user chose with it
 //! and the same run does the steps, each write asking as that mode says: approving a plan approves no write. Sent back
-//! with feedback, the run goes on planning. `done` marks a step of the approved plan done.
+//! with feedback, the run goes on planning. `done` marks a step of the approved plan done, and `try` runs the plan's
+//! service calls where nothing is kept ([`super::plan_try`]).
 //!
 //! The plan is kept as an artifact of the conversation, of kind `plan`: its text in the first part, and in the second
 //! `{summary, steps: [{text, done}], status, file}`. One that was not approved is changed in place when it is presented
@@ -75,15 +76,17 @@ impl Default for PresentPlan {
         let mut spec = ToolSpec::new(
             NAME,
             "Plan mode: show the user your plan to approve, which ends planning (title, summary, steps, and text, the \
-             plan in Markdown, or file, where you wrote it). After they approve, action done with step marks a step done.",
+             plan in Markdown, or file, where you wrote it). After they approve, action done with step marks a step done. \
+             Action try runs service tools in order where nothing is kept, and answers what each would change.",
             object(&[
-                Property::optional("action", "string", "present (default) or done"),
+                Property::optional("action", "string", "present (default), done or try"),
                 Property::optional("title", "string", ""),
                 Property::optional("summary", "string", "What changes, in a few lines"),
                 Property::optional("steps", "array", "Each step as one line of text, in order"),
                 Property::optional("text", "string", "The whole plan, in Markdown"),
                 Property::optional("file", "string", "The plan's file, in place of text"),
                 Property::optional("step", "integer", "done: the step's number"),
+                Property::optional("calls", "array", "try: [{name: a tool of find_tools, parameters}]"),
             ]),
             Classification::Read,
         )
@@ -544,6 +547,10 @@ impl AgentTool for PresentPlan {
     fn title(&self, args: &Json) -> Option<String> {
         match super::title::text(args, "action") {
             Some("done") => args.get("step").map(|step| format!("step {step} done")),
+            Some("try") => {
+                let calls = args.get("calls").and_then(Json::as_array)?;
+                Some(format!("try {}", super::title::counted(calls.len(), "call")))
+            }
             _ => super::title::text(args, "title").map(str::to_string),
         }
     }
@@ -552,9 +559,10 @@ impl AgentTool for PresentPlan {
         let outcome = match super::title::text(&args, "action").unwrap_or("present") {
             "present" => present(ctx, &args),
             "done" => done(ctx, &args),
+            "try" => super::plan_try::run(ctx, &args),
             other => Err(ToolError::new(
                 "bad_action",
-                format!("{other} is not an action: present or done."),
+                format!("{other} is not an action: present, done or try."),
             )),
         };
         outcome.unwrap_or_else(|error| error.outcome())

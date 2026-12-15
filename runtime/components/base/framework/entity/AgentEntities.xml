@@ -611,7 +611,7 @@ along with this software (see the LICENSE.md file). If not, see
             (sourceLocation, component://name/skill/..., with a contentHash to notice changes; synced at startup, its
             text never edited here) or written here; frontMatterJson keeps the front matter that has no column (unlocks,
             requires, screens, services, risk, agents, surfaces, version, overrides, section purposes); skillKind is
-            procedure, reference or guide. A personal skill has an owner and shadows a site skill of the same name
+            procedure, reference, guide or plan (what a plan for some work must give, docs/ai/Assist.md "Modes"). A personal skill has an owner and shadows a site skill of the same name
             unless that one is locked. Only published rows are in the index (versionNum counts changes); provenance
             says where it came from (framework, component, admin, user, learned), and only a skill a person wrote may
             lower a risk.</description>

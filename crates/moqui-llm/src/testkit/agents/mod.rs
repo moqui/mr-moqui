@@ -642,6 +642,9 @@ impl TaskJob<'_> {
                 row.set("statusId", Value::string("AgcActive"));
                 row.set("title", Value::string(format!("Agent evaluation: {}", self.task.name)));
                 row.set("lastMessageSeq", Value::I64(0));
+                if let Some(mode) = self.task.mode.as_deref().and_then(crate::approval::mode::Mode::parse) {
+                    mode.set_on(&mut row);
+                }
                 row.set("createdDate", run::stamp(run::now_millis()));
                 row.create(self.facade)?;
                 Ok(text_of(&row, "conversationId").unwrap_or_default())

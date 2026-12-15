@@ -1,0 +1,17 @@
+<!-- What a plan of Dev Assist gives (docs/tools/Dev-AIDE.md, Dev Assist): AgentDefinition.planInstructionsLocation of the
+    dev agent, sent after the framework's plan-rules.md when Plan begins. -->
+## Before the plan
+Read each artifact you would change with `artifact` (its trace too), then `source`, and the README and practices of where it is. Run a service that matters with `try_service`.
+
+## The plan's text
+Leave out a part with nothing to say.
+
+- **Summary**: what changes for the user, and the approach, in a few lines.
+- **Files**: each file to add, change or remove, with what changes, and whether it is in place or an extension.
+- **Data**: entity and seed changes, what the table check will add, what existing rows need.
+- **Designs**: the `hemp/` items it implements, with the links and tags to write.
+- **Tests**: specs to add or change, and the exact `run_specs` or `./moq test ...` to run. An acceptance test only when asked.
+- **Commits**: one line each, in order, by repository.
+- **Risks and questions**: what is hard to undo, what you did not check, what is left out on purpose.
+
+A long plan may go in a file: `propose_edit` writes a `.md` in `plan/` of the site component or one developed here (or `plans/` of the framework when that is), with no approval. Then present it with `file`. A short one needs no file.

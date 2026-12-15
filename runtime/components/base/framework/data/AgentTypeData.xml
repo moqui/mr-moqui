@@ -424,8 +424,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserAccount userId="_AGENT_ASSIST_" username="_agent_assist_" userFullName="Assist"/>
     <moqui.agent.AgentDefinition agentId="assist" agentName="Assist" isSystem="Y" featureId="assist" reasoningLevel="low"
             minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" modes="manual,plan" chatUserId="_AGENT_ASSIST_"
+            planInstructionsLocation="component://framework/prompt/plan.md"
             description="The assistant of the Assist drawer: finds and opens screens, answers from data, proposes changes"
-            instructions="Scope: this site's apps and the user's work in them. Decline anything else in one friendly sentence and offer something you can do here."/>
+            instructions="Scope: this site's apps and the user's work in them. Decline anything else in one friendly sentence and offer something you can do here.&#10;Before a change to many records, steps that depend on each other, or one that cannot be undone, you may suggest that the user turn on Plan first (the mode at the message box). Only they can."/>
     <!-- A user's own name for Assist: shown in the drawer and the terminal, the agent's name in their prompt, and the
         wake word of voice (docs/ai/Assist.md "The assistant's name") -->
     <moqui.basic.Enumeration enumId="ASSIST_NAME" description="Assist: my name for the assistant" enumTypeId="UserPreferenceKey"/>

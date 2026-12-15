@@ -150,6 +150,9 @@ fn gate() -> crate::common::Gate {
         title="Change an enumeration" lockVersion="1"/>
     <moqui.agent.AgentToolExposure toolName="plan_enum_delete" serviceName="delete#moqui.basic.Enumeration"
         title="Remove an enumeration" lockVersion="1"/>
+    <moqui.security.ArtifactGroup artifactGroupId="PLAN_ENUMS" description="Plan mode test"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="PLAN_ENUMS" artifactName="moqui.basic.Enumeration" artifactTypeEnumId="AT_ENTITY"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="PLAN_ENUMS" userGroupId="ADMIN" artifactGroupId="PLAN_ENUMS" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.agent.AgentToolPolicy agentId="dev" sequenceNum="70" toolPattern="plan_enum_delete" allowDestructive="Y"/>
 </entity-facade-xml>"#
         ),
@@ -316,6 +319,47 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
     assert_eq!(decided, ["AgaExecuted mode", "AgaExecuted mode", "AgaPending "]);
 }
 
+/// A plan's service calls are tried in order in the sim: each says the rows it would change on what the one before it
+/// left, a call that fails says why, and nothing is kept. A call that is no service tool runs none of them.
+fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
+    let update = |id: &str, text: &str| lazy("plan_enum_update", json!({"enumId": id, "description": text}));
+    let attempt = |calls: Json| ("present_plan".to_string(), json!({"action": "try", "calls": calls}));
+    let (_, state, results) = planning(
+        factory,
+        vec![
+            calls(&[
+                attempt(json!([
+                    update("PLAN_E1", "First"),
+                    update("PLAN_E1", "Second"),
+                    update("PLAN_E2", "Third")
+                ])),
+                attempt(json!([
+                    update("PLAN_E1", "First"),
+                    lazy("vcs", json!({"action": "status"}))
+                ])),
+            ]),
+            Reply::text("Here is the plan."),
+        ],
+    );
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    let tried: Json = serde_json::from_str(&results[0]).unwrap_or_else(|error| panic!("{error}: {results:?}"));
+    let step = &tried["tried"][1];
+    assert_eq!((&step["ok"], &step["rowCount"]), (&json!(true), &json!(1)), "{tried}");
+    let fields = step["rows"][0]["fields"].as_array().unwrap();
+    assert!(
+        fields
+            .iter()
+            .any(|field| field["before"] == "First" && field["after"] == "Second"),
+        "{tried}"
+    );
+    assert_eq!(tried["tried"][2]["ok"], false, "{tried}");
+    assert!(
+        results[1].contains("not_in_sim") && results[1].contains("call 2"),
+        "{results:?}"
+    );
+    assert_eq!(rows(factory, "moqui.basic.Enumeration", "enumId", "PLAN_E1"), ["Old"]);
+}
+
 #[test]
 fn an_agent_in_plan_writes_nothing_but_its_plan() {
     if !crate::common::own_process() {
@@ -368,4 +412,5 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     assert!(!site.join("screen/Plan.xml").exists());
 
     plan_files(&factory, &site);
+    tried_steps(&factory);
 }

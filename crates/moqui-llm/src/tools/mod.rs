@@ -43,6 +43,7 @@ pub mod lazy;
 pub mod live;
 pub mod mcp_client;
 pub mod plan;
+mod plan_try;
 pub mod present;
 pub mod remember;
 pub mod repair;
