@@ -215,7 +215,7 @@ and, when it just changed, its rules.
   when that root is developed here, `plan/` of a developed or site component. They are written without a card, recorded
   with the decision channel `mode`, and shown as a step that opens the file. A file Plan did not write in this
   conversation asks before it is changed.
-- A user with no such folder gets the plan as a conversation artifact. A short plan needs no file at all.
+- A user with no such folder gets the plan as a conversation artifact (see D9).
 - **Assist writes no files**: its plan is always the conversation's artifact, with Save to Files or Knowledge on the card as
   the user's own act.
 
@@ -562,3 +562,6 @@ The user's, 2026-12-15:
 - **D6** Live model checks run on Claude Sonnet; local vision is tested on llama.cpp with Qwen4 first, then on our engine.
 - **D7** A frame of a shared screen in a call comes from the sharer's own page, not from a decoder in the media node.
 - **D8** All of H's other uses of vision are built.
+- **D9** A plan's approval waits 4 hours by default (a setting of its own), enough for a meeting. The plan outlives it:
+  Dev Assist keeps every plan it presents as a file in the plan folder where there is one, so it shows in the git diff,
+  and the next message's agent knows of a plan that was not decided. This replaces "a short plan needs no file" in C4.
