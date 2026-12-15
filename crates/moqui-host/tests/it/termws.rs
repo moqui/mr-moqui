@@ -2016,7 +2016,8 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
     let gate = crate::common::start_with_conf_files_and_links(
         "termws-tool",
         Some(&security),
-        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
+        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/>
+            <host-profile name="ib" command="bash" integration="true"/></terminal>"#,
         &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
         &[],
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -2024,17 +2025,17 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
     let factory = std::sync::Arc::clone(gate.server.factory());
     let page = Page::signed_in(gate.server.address(), "john.doe");
     factory.flush_sessions().unwrap();
-    let open = || {
+    let open = |profile: &str| {
         let opened = page.call(
             "open",
-            Some(json!({"kind": "host", "profileName": "plain", "cols": 80, "rows": 24})),
+            Some(json!({"kind": "host", "profileName": profile, "cols": 80, "rows": 24})),
         );
         opened["sessionId"]
             .as_str()
             .unwrap_or_else(|| panic!("{opened}"))
             .to_string()
     };
-    let (first, second) = (open(), open());
+    let (first, second) = (open("plain"), open("plain"));
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
@@ -2131,4 +2132,34 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         format!("terminal:{second}")
     );
     page.call("close", Some(json!({"sessionId": second})));
+
+    // a command in one call: its status and its output, waited on past the first slice of the wait
+    if integrated_bash_on_path() {
+        let marked = open("ib");
+        // the run above waits on, and its reply with it
+        moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
+        let (run_id, state) = tool_run(
+            &factory,
+            vec![
+                terminal_call(
+                    "r1",
+                    json!({"action": "run", "sessionId": marked, "text": "sleep 2; (echo late-$((2+3)); exit 5)"}),
+                ),
+                moqui_llm::provider::fake::Reply::text("It failed."),
+            ],
+        );
+        assert_eq!(state, RunState::InputRequired, "the first use asks");
+        page.decide(&waiting_on(&factory, &run_id).approval_id, "approve");
+        assert_eq!(
+            moqui_llm::run::wait_for(&factory, &run_id, Duration::from_secs(30)).unwrap(),
+            RunState::Completed
+        );
+        let results = tool_results();
+        let said = results.last().map(String::as_str).unwrap_or_default();
+        assert!(
+            said.contains("exit status 5") && said.contains(">late-5<"),
+            "{results:?}"
+        );
+        page.call("close", Some(json!({"sessionId": marked})));
+    }
 }

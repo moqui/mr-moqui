@@ -288,8 +288,10 @@ apps session cannot be driven.
 - **At the `moqui>` prompt**, `capture <id>`, `send <id> [--keys …] text` and `wait <id> --prompt` do the same for your
   other sessions.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
-  read of or keystroke into a session in a run is an approval that names the session, after which the run reads and
-  types there until it ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  use of a session in a run is an approval that names the session, after which the run reads and types there until it
+  ends; ending a session asks every time. What a screen shows reaches the model as untrusted data.
+  For a command it uses `run`, which needs no end markers and nothing cleared, so what you watch stays. Stop ends its
+  wait at once and leaves the command running; keystrokes of a call that a crash cut off are never typed again.
   It may ask to open a shell (a host profile, in a Dev AIDE root): the card's Approve opens it from your page, as New
   does here, so the checks below are yours, and the run then drives it with no second approval. The session is in
   your list like any other.

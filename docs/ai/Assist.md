@@ -1496,8 +1496,11 @@ regression specs in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assi
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and
-shells read, typed into, waited on and ended through the framework's driving services: the first read or keystroke of
-a session in a run is an EXTERNAL approval naming the session, which then covers that session for the rest of the run
+shells read, typed into, waited on and ended through the framework's driving services: `run` types one command line and
+answers its exit status and its own output, from the shell's marks, where `send`, `wait` and `read` work any program; a
+`run` or a `wait` takes 120 s by default and 300 at most, in short slices, so Stop ends it at once; and a `run` or a
+`send` left running by a node that stopped is never repeated (`AgentTool::runs_again`): the model is told it may have
+run. The first use of a session in a run is an EXTERNAL approval naming the session, which then covers that session for the rest of the run
 (an executed approval of target `terminal:<sessionId>`, `approval::executed_in_run`); ending one is a DESTRUCTIVE
 approval each time, which the dev agent's policy row for `terminal` allows (it pins the tool, so the dev agent has it
 as a tool of its own; another agent needs a row with `allowDestructive` to end one); `open` asks for a new host shell
