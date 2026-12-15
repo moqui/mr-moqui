@@ -194,7 +194,7 @@ feature("Cy, taken out of Walk family by an administrator, gets no more position
         // System › Access, the user's groups: Cy's membership of the group ended now, as its form posts it
         const admin = session({user: "john.doe"})
         const ended = admin.post("/apps/system/Security/UserAccount/UserAccountDetail/updateUserGroupMember", {
-            form: {userId: "LOC_WALK_CY", userGroupId: GROUP, fromDate: String(SINCE), thruDate: String(Date.now() - 1000)},
+            form: {userGroupMemberId: GROUP + "_LOC_WALK_CY", userId: "LOC_WALK_CY", userGroupId: GROUP, fromDate: String(SINCE), thruDate: String(Date.now() - 1000)},
             accept: "json"
         })
         ended.status == 200
