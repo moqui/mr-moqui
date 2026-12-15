@@ -909,6 +909,37 @@ impl Component for Code {
         Some(acts)
     }
 
+    fn text_lines(&self, props: &Value, state: &ComponentState, needle: &str) -> Vec<usize> {
+        let editor = Editor::of(props, state);
+        (0..)
+            .zip(editor.text.split('\n'))
+            .filter(|(_, line)| line.to_lowercase().contains(needle))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    fn text_line(&self, props: &Value, state: &ComponentState) -> usize {
+        Editor::of(props, state).row_col().0
+    }
+
+    fn go_to_text(&self, props: &Value, state: &mut ComponentState, line: usize, needle: &str) {
+        let mut editor = Editor::of(props, state);
+        let rows = rows_shown(props, state.rows);
+        editor.message.clear();
+        editor.find = needle.to_string();
+        editor.find_from(edit::offset_of(&editor.text, line, 0), true);
+        // a match past the lines shown comes a third of the way down, with what is around it
+        if line < editor.top || line >= editor.top + rows {
+            editor.top = line.saturating_sub(rows / 3);
+        }
+        editor.follow(rows);
+        editor.store(state);
+    }
+
+    fn enter_writes(&self) -> bool {
+        true
+    }
+
     fn receive(&self, props: &Value, state: &mut ComponentState, value: Value) {
         let mut editor = Editor::of(props, state);
         let digest = if value["digest"].is_object() {

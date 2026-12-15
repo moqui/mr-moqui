@@ -164,9 +164,9 @@ session is found only by its own user. It ends on `close`, or after 10 minutes w
 | `go <path[?query]>` | go to a screen |
 | `focus <element>` | move the focus |
 | `set <element> <value>` | replace a field's value; a drop-down takes a choice's value or label and chooses it as a person does, so its dependent fields follow; a radio takes an option's value or label. `set <element>` alone, or with `""` as its value, empties it (over ssh, quote it from the local shell: `'""'`) |
-| `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); with a confirm open, `do Yes` answers it |
+| `do <element>` | focus and press Enter: a button, link, dialog button, menu (a submit button by its text); a subscreen tab by its title (one past the ninth too, which has no number key); a tree's row by its path or text (a path opens the folders on its way; a folder opens or closes); with a confirm open, `do Yes` answers it. An editor (`code`) only takes the focus, since Enter writes in it |
 | `do Find [list]` | open a list's find fields (as `f` on the list), and with the find open, find: the list again with the fields set, each with its own operator, and none of an empty field's flags |
-| `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
+| `find <text>` | move to the text on the screen, a list or tree row's included (it becomes the current row), an editor's whole text (the line comes into view; then `key PageDown`), and a button menu by its items; then `key Right` follows the row's link (an agent's keys are Classic unless `--keys modern`). A subscreen tab is no stop: `find` names it and how it opens |
 | `elements` | the focusable elements: number, kind, id, label, value, and required, changed or error marks, and the screen's key that presses one (`[key h]`, `"key"` in JSON) |
 | `size <cols>x<rows>` | the drawing size; a tall one shows a long list whole (the page size follows the rows) |
 | `format text\|json` | the answers' form; `--json` on one command for that one |

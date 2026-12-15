@@ -1070,3 +1070,118 @@ fn a_number_card_is_named_by_its_title() {
     assert!(focused.ok, "{}", focused.text);
     assert!(focused.text.contains("focus link Late"), "{}", focused.text);
 }
+
+/// A writable editor of 200 lines beside a file tree, as the Dev AIDE's Workspace has them.
+fn workspace() -> (Agent<FakeLink>, FakeLink) {
+    let text: Vec<String> = (1..=200)
+        .map(|n| {
+            if n == 150 {
+                "## Remaining".to_string()
+            } else {
+                format!("line {n}")
+            }
+        })
+        .collect();
+    let model = serde_json::json!({"v": 1, "screen": {"path": "/work", "title": "Work"}, "c": [
+        {"t": "tree", "id": "Files", "url": "/work/files", "openPath": "", "parameters": {}},
+        {"t": "component", "id": "Ed", "name": "code", "base": "/work", "props": {"text": text.join("\n"), "language": "md"}}
+    ]});
+    let file = serde_json::json!({"v": 1, "screen": {"path": "/work/open", "title": "Open"}, "c": []});
+    let link = FakeLink::from_json(&[&model.to_string(), &file.to_string()]).unwrap();
+    let nodes = |node: &str, answer: serde_json::Value| {
+        let parameters = BTreeMap::from([
+            ("treeNodeId".to_string(), node.to_string()),
+            ("treeOpenPath".to_string(), String::new()),
+        ]);
+        link.answer_json("/work/files", parameters, answer);
+    };
+    let leaf = |path: &str, text: &str| serde_json::json!({"id": path, "text": text, "children": false, "a_attr": {"urlText": format!("/work/open?path={path}")}});
+    nodes(
+        "#",
+        serde_json::json!([
+            {"id": "docs", "text": "docs/", "children": true},
+            {"id": "plans", "text": "M plans/", "children": true},
+            leaf("README.md", "README.md")
+        ]),
+    );
+    nodes("docs", serde_json::json!([leaf("docs/Notes.md", "Notes.md")]));
+    nodes(
+        "plans",
+        serde_json::json!([
+            leaf("plans/Notes.md", "Notes.md"),
+            {"id": "plans/old", "text": "old/", "children": true}
+        ]),
+    );
+    nodes("plans/old", serde_json::json!([leaf("plans/old/Done.md", "Done.md")]));
+    let agent = Agent::open(link.clone(), "/work", 100, 30);
+    (agent, link)
+}
+
+#[test]
+fn find_reaches_an_editors_text_below_the_fold_and_do_never_writes_in_it() {
+    let (mut agent, _) = workspace();
+    let opened = agent.look();
+    assert!(!opened.text.contains("Remaining"), "{}", opened.text);
+    let before = agent.session().component_state("Ed").map(|state| state.local.clone());
+
+    let pressed = agent.run("do Ed");
+    assert!(pressed.ok, "{}", pressed.text);
+    assert_eq!(agent.session().focus_id(), "Ed");
+    assert_eq!(
+        agent.session().component_state("Ed").map(|state| state.local.clone()),
+        before,
+        "the text as it was"
+    );
+
+    agent.run("focus Files");
+    let found = agent.run("find ## remaining");
+    assert!(found.ok, "{}", found.text);
+    assert_eq!(agent.session().focus_id(), "Ed");
+    assert!(
+        found.text.contains("150") && found.text.contains("Remaining"),
+        "{}",
+        found.text
+    );
+    assert!(found.text.contains("line 151"), "with what follows it: {}", found.text);
+    let paged = agent.run("key PageDown");
+    assert!(paged.text.contains("line 175"), "{}", paged.text);
+
+    // the next match, then around to the first; and what is nowhere says so
+    assert!(agent.run("find line 19").ok);
+    assert!(agent.look().text.contains("line 190"), "{}", agent.look().text);
+    assert!(!agent.run("find no such text").ok);
+}
+
+#[test]
+fn a_trees_rows_are_named_by_path_or_text() {
+    let (mut agent, _) = workspace();
+    let listed = agent.run("elements");
+    assert!(listed.text.contains("▸ M plans/ (plans)"), "{}", listed.text);
+
+    let opened = agent.run("do plans/");
+    assert!(
+        opened.ok && opened.text.contains("Notes.md") && opened.text.contains("old/"),
+        "{}",
+        opened.text
+    );
+    assert!(agent.run("do ▸ docs/").ok);
+    // the name of a file in two folders is not guessed
+    let both = agent.run("do Notes.md");
+    assert!(
+        both.text
+            .ends_with("names more than one row of a tree: docs/Notes.md, plans/Notes.md; write the row's path"),
+        "{}",
+        both.text
+    );
+    assert_eq!(agent.session().path(), "/work");
+
+    // a path opens the folders on its way
+    let file = agent.run("do plans/old/Done.md");
+    assert!(file.ok, "{}", file.text);
+    assert_eq!(agent.session().path(), "/work/open");
+    assert_eq!(agent.session().parameters()["path"], "plans/old/Done.md");
+
+    let (mut agent, _) = workspace();
+    let missing = agent.run("do nowhere/File.md");
+    assert!(missing.text.contains("no element named"), "{}", missing.text);
+}

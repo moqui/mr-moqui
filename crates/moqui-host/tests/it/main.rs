@@ -41,6 +41,8 @@ mod agent_remote;
 mod agent_screens;
 mod agentws;
 mod assist;
+#[cfg(all(feature = "devtools", feature = "tui"))]
+mod assist_files;
 mod authz_revocation;
 mod backup;
 mod baseline;

@@ -457,7 +457,16 @@ impl Session {
         }
     }
 
-    fn set_tree_at(&mut self, id: &str, at: usize) {
+    /// Focus the tree `id` with its cursor on the row `at`, for a row named to the agent mode. False when there is none.
+    pub fn focus_tree_row(&mut self, id: &str, at: usize) -> bool {
+        if self.trees.get(id).is_none_or(|state| at >= state.rows().len()) || !self.focus_key(id) {
+            return false;
+        }
+        self.set_tree_at(id, at);
+        true
+    }
+
+    pub(super) fn set_tree_at(&mut self, id: &str, at: usize) {
         if let Some(state) = self.trees.get_mut(id) {
             state.at = at;
         }
@@ -654,6 +663,48 @@ impl Session {
             }
         };
         self.export_reply(Ok(body));
+    }
+
+    /// Component `id`'s lines that hold `needle`, for the text search ([`crate::components::Component::text_lines`]).
+    pub(super) fn component_text_lines(&self, id: &str, needle: &str) -> Vec<usize> {
+        let Some(info) = self.index.components.get(id) else {
+            return Vec::new();
+        };
+        let Some(component) = crate::components::find(&info.name) else {
+            return Vec::new();
+        };
+        match self.components.get(id) {
+            Some(state) => component.text_lines(&info.props, state, needle),
+            None => component.text_lines(&info.props, &ComponentState::default(), needle),
+        }
+    }
+
+    pub(super) fn component_text_line(&self, id: &str) -> Option<usize> {
+        let info = self.index.components.get(id)?;
+        let state = self.components.get(id)?;
+        Some(crate::components::find(&info.name)?.text_line(&info.props, state))
+    }
+
+    pub(super) fn component_go_to_text(&mut self, id: &str, line: usize, needle: &str) {
+        let Some(info) = self.index.components.get(id).cloned() else {
+            return;
+        };
+        let Some(component) = crate::components::find(&info.name) else {
+            return;
+        };
+        let rows = self.terminal_rows;
+        let state = self.components.entry(id.to_string()).or_default();
+        state.rows = rows;
+        component.go_to_text(&info.props, state, line, needle);
+    }
+
+    /// Whether pressing Enter in the component `id` writes in its text ([`crate::components::Component::enter_writes`]).
+    pub fn enter_writes_in(&self, id: &str) -> bool {
+        self.index
+            .components
+            .get(id)
+            .and_then(|info| crate::components::find(&info.name))
+            .is_some_and(|component| component.enter_writes())
     }
 
     /// The focused component's keys come before the screen's: its own moves, then what it asks for.

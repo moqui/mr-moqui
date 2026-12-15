@@ -1401,6 +1401,13 @@ impl Session {
                         }
                     }
                 }
+                FocusKind::Component => {
+                    stops.extend(
+                        self.component_text_lines(&item.key, &needle)
+                            .into_iter()
+                            .map(|line| (at, Some(line))),
+                    );
+                }
                 _ => {
                     if self.item_text(item).to_lowercase().contains(&needle) {
                         stops.push((at, None));
@@ -1413,6 +1420,7 @@ impl Session {
             self.focus().and_then(|item| match item.kind {
                 FocusKind::List => Some(self.row_at(&item.key)),
                 FocusKind::Tree => self.trees.get(&item.key).map(|state| state.at),
+                FocusKind::Component => self.component_text_line(&item.key),
                 _ => None,
             }),
         );
@@ -1433,12 +1441,12 @@ impl Session {
             Some((at, row)) => {
                 self.focus_at = at;
                 if let (Some(row), Some(item)) = (row, self.focus.get(at).cloned()) {
-                    if item.kind == FocusKind::Tree {
-                        if let Some(state) = self.trees.get_mut(&item.key) {
-                            state.at = row;
+                    match item.kind {
+                        FocusKind::Tree => self.set_tree_at(&item.key, row),
+                        FocusKind::Component => self.component_go_to_text(&item.key, row, &needle),
+                        _ => {
+                            self.rows.insert(item.key, row);
                         }
-                    } else {
-                        self.rows.insert(item.key, row);
                     }
                 }
                 self.set_message(format!("Found \"{}\"", self.search), false);
