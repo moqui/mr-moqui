@@ -452,6 +452,15 @@ impl AgentTool for RunTool {
         }
     }
 
+    /// As the tool it names says.
+    fn runs_again(&self, args: &Json) -> bool {
+        let empty = json!({});
+        super::registered()
+            .iter()
+            .find(|tool| args["name"].as_str() == Some(tool.spec().name.as_str()))
+            .is_none_or(|tool| tool.runs_again(args.get("parameters").unwrap_or(&empty)))
+    }
+
     fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
         let facade = match facade() {
             Ok(facade) => facade,

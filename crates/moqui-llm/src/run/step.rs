@@ -2447,7 +2447,7 @@ impl Turn {
                     }
                     let read = offered
                         .as_ref()
-                        .is_some_and(|offered| offered.tool.spec().classification.is_read());
+                        .is_some_and(|offered| offered.tool.runs_again(&call.arguments));
                     let approval = quietly(|| crate::approval::of_call(&facade, &self.run.run_id, &call.tool_call_id))?;
                     // a READ runs again; a write, or a read that holds a write for approval, never does
                     if !read || approval.is_some() {
@@ -3024,7 +3024,7 @@ impl Turn {
                 .offered
                 .iter()
                 .find(|offered| offered.tool.spec().name == call.name)
-                .is_some_and(|offered| offered.tool.spec().classification.is_read());
+                .is_some_and(|offered| offered.tool.runs_again(&call.arguments));
             let approval = quietly(|| crate::approval::of_call(&self.facade, &self.run.run_id, &call.tool_call_id))?;
             if !read || approval.is_some() {
                 self.close_stopped(call, approval.as_ref(), "the tool failed")?;

@@ -445,6 +445,12 @@ pub trait AgentTool: Send + Sync {
         None
     }
 
+    /// Whether a call with `args`, left running by a node that stopped, runs again: a read's does. A tool classed as a
+    /// read whose call can act all the same (keystrokes into a terminal) says no, and the model is told it may have run.
+    fn runs_again(&self, _args: &Json) -> bool {
+        self.spec().classification.is_read()
+    }
+
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
         ToolOutcome::text(if input.text.is_empty() {

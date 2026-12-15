@@ -146,6 +146,11 @@ impl AgentTool for TerminalTool {
         }
     }
 
+    /// Keystrokes are never typed twice: after a crash the model reads the screen to see whether they went in.
+    fn runs_again(&self, args: &Json) -> bool {
+        !matches!(arg(args, "action"), Some("send"))
+    }
+
     fn resume(&self, ctx: &mut TurnContext<'_>, _args: Json, _input: &ToolInput) -> ToolOutcome {
         let view = match approval::for_call(ctx) {
             Ok(Some(view)) => view,
@@ -492,6 +497,23 @@ mod tests {
         assert!(profile_name(&json!({"profileName": "bash; rm -rf ~"})).is_err());
         let unopened = opened(&json!({"action": "open", "profileName": "bash"})).unwrap_err();
         assert_eq!(unopened.code, "not_opened");
+    }
+
+    /// After a crash a line may have been typed, so `send` is not called again, through run_tool either.
+    #[test]
+    fn keystrokes_are_not_typed_again_after_a_crash() {
+        let tool = |name: &str| {
+            moqui_llm::tools::registered()
+                .iter()
+                .find(|tool| tool.spec().name == name)
+                .unwrap()
+        };
+        for (action, again) in [("send", false), ("read", true), ("wait", true)] {
+            let args = json!({"action": action, "sessionId": "s1", "text": "make"});
+            assert_eq!(tool("terminal").runs_again(&args), again, "{action}");
+            let lazily = json!({"name": "terminal", "parameters": args});
+            assert_eq!(tool("run_tool").runs_again(&lazily), again, "{action} by run_tool");
+        }
     }
 
     #[test]

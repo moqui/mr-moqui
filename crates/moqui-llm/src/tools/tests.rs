@@ -123,6 +123,11 @@ impl AgentTool for TestRead {
         title::text(args, "key").map(str::to_string)
     }
 
+    /// A key that starts with `once` stands for a read's call that acts (a terminal's keystrokes).
+    fn runs_again(&self, args: &Json) -> bool {
+        !key_of(args).starts_with("once")
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         // a probe of the lazy catalog when the tool policy cannot be read in the middle of a step (SEC-AI-87): what
         // find_tools answers then

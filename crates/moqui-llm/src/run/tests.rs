@@ -1141,6 +1141,23 @@ fn a_stale_run_is_taken_over_and_a_write_left_running_is_an_unknown_outcome() {
     );
 }
 
+/// A read's call that acts (the dev tools' `terminal` typing a line) is never repeated by a takeover: the model is told
+/// it may have run.
+#[test]
+fn a_read_call_that_acts_is_not_run_again_by_a_takeover() {
+    let bed = bed("once");
+    let _entered = bed.ctx.enter();
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Checked what happened.")]);
+    let (run_id, _) = stranded(&bed, "1", ["once-read", "once-write", "oc-next"]);
+    assert_eq!(lease::sweep(&bed.factory).unwrap(), 1);
+    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!((calls("once-read").len(), calls("oc-next").len()), (0, 1));
+    assert!(fake::requests(&bed.endpoint)[0]["messages"][2]["text"]
+        .as_str()
+        .unwrap()
+        .contains("outcome of this test_read call is unknown"));
+}
+
 #[test]
 fn a_run_past_its_attempts_fails_and_a_lease_is_held_by_one_node() {
     let bed = bed("attempts");
