@@ -273,7 +273,7 @@ pub fn logged(body: &Json) -> Json {
             Json::Object(out)
         }
         Json::Array(items) => Json::Array(items.iter().map(logged).collect()),
-        Json::String(text) => match text.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,")) {
+        Json::String(text) => match data_url(text) {
             Some((media_type, data)) if !media_type.contains(char::is_whitespace) => {
                 json!(placeholder(media_type, data))
             }
@@ -281,6 +281,13 @@ pub fn logged(body: &Json) -> Json {
         },
         other => other.clone(),
     }
+}
+
+/// The media type and the base64 of a `data:` URL, as a caller of the gateway may write one (its scheme in any case).
+fn data_url(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let scheme = text.get(..5).filter(|scheme| scheme.eq_ignore_ascii_case("data:"))?;
+    text[scheme.len()..].split_once(";base64,")
 }
 
 fn placeholder(media_type: &str, data: &str) -> String {

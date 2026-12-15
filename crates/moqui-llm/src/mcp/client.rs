@@ -40,6 +40,7 @@ use moqui_lib::http::Method;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
+use crate::images::MAX_RESULT_IMAGES;
 use crate::provider::sse::SseParser;
 use crate::remote::{self, Address, Auth, Call};
 use crate::{millis_of, text_of};
@@ -622,11 +623,13 @@ fn list_now(server: &Server) -> Result<(Listing, Duration), String> {
 /// What a call of a remote tool came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    /// Its result: the content as text, its structured content, and whether the server says it is an error.
+    /// Its result: the content as text, its structured content, whether the server says it is an error, and the bytes
+    /// of its images.
     Complete {
         text: String,
         structured: Option<Json>,
         is_error: bool,
+        images: Vec<Vec<u8>>,
     },
     /// The server needs the user first (MRTR): the link to open and its message, and the state the retry echoes.
     InputRequired {
@@ -638,12 +641,41 @@ pub enum Outcome {
     },
 }
 
-/// The text of a `CallToolResult`'s content: text as it is; an image, audio, a resource or a link named, never
-/// fetched.
-fn content_text(result: &Json) -> String {
+/// The base64 of the images one result may carry, over the `max-result-bytes` of the rest: a few full screens.
+const IMAGE_CAP: u64 = 8_000_000;
+
+/// An image item's base64 (an `image`, or an embedded resource that is one).
+fn image_data(item: &Json) -> Option<&str> {
+    match item.get("type")?.as_str()? {
+        "image" => item.get("data")?.as_str(),
+        "resource" => {
+            let resource = item.get("resource")?;
+            let is_image = resource.get("mimeType")?.as_str()?.starts_with("image/");
+            resource.get("blob")?.as_str().filter(|_| is_image)
+        }
+        _ => None,
+    }
+}
+
+/// A `CallToolResult`'s content: its text, with an audio, a resource or a link named, never fetched, and its images,
+/// at most [`MAX_RESULT_IMAGES`], each at its place in the text (`[image 1]`). The images are the server's bytes as they
+/// came, untrusted: they are decoded and made again before they are kept ([`crate::images::store`]). An error's are
+/// named only.
+fn content_of(result: &Json, is_error: bool) -> (String, Vec<Vec<u8>>) {
     let mut out = Vec::new();
+    let mut images = Vec::new();
     for item in result.get("content").and_then(Json::as_array).into_iter().flatten() {
         let text = |key: &str| item.get(key).and_then(Json::as_str).unwrap_or_default().to_string();
+        if let Some(data) = image_data(item).filter(|_| !is_error && images.len() < MAX_RESULT_IMAGES) {
+            match base64::engine::general_purpose::STANDARD.decode(data) {
+                Ok(bytes) => {
+                    images.push(bytes);
+                    out.push(format!("[image {}]", images.len()));
+                }
+                Err(_) => out.push("[image, not shown: its data is not base64]".to_string()),
+            }
+            continue;
+        }
         match item.get("type").and_then(Json::as_str).unwrap_or_default() {
             "text" => out.push(text("text")),
             "image" | "audio" => out.push(format!(
@@ -669,7 +701,14 @@ fn content_text(result: &Json) -> String {
             _ => {}
         }
     }
-    out.join("\n")
+    (out.join("\n"), images)
+}
+
+/// The bytes of `result` without the base64 of its images, which have a cap of their own.
+fn size_without_images(result: &Json) -> u64 {
+    let items = result.get("content").and_then(Json::as_array).into_iter().flatten();
+    let images: usize = items.filter_map(image_data).map(str::len).sum();
+    result.to_string().len().saturating_sub(images) as u64
 }
 
 /// Call `tool` with `arguments`; a retry with the `request_state` an earlier `input_required` gave answers its
@@ -692,7 +731,15 @@ pub fn call_tool(
             params["inputResponses"] = json!({key: {"action": "accept"}});
         }
     }
-    let (result, _) = in_session(server, "tools/call", &params, server.timeout, conf.max_result_bytes)?;
+    let cap = conf.max_result_bytes.saturating_add(IMAGE_CAP);
+    let (result, _) = in_session(server, "tools/call", &params, server.timeout, cap)?;
+    if size_without_images(&result) > conf.max_result_bytes {
+        return Err(format!(
+            "{}'s answer is larger than {} bytes",
+            server.what(),
+            conf.max_result_bytes
+        ));
+    }
     if result.get("resultType").and_then(Json::as_str) == Some("input_required") {
         let request_state = result.get("requestState").and_then(Json::as_str).map(str::to_string);
         let requests = result.get("inputRequests").and_then(Json::as_object);
@@ -732,13 +779,16 @@ pub fn call_tool(
             key: Some(key.clone()),
         });
     }
+    let is_error = result.get("isError").and_then(Json::as_bool).unwrap_or(false);
+    let (text, images) = content_of(&result, is_error);
     Ok(Outcome::Complete {
-        text: content_text(&result),
+        text,
         structured: result
             .get("structuredContent")
             .cloned()
             .filter(|value| !value.is_null()),
-        is_error: result.get("isError").and_then(Json::as_bool).unwrap_or(false),
+        is_error,
+        images,
     })
 }
 
@@ -773,14 +823,25 @@ mod tests {
     }
 
     #[test]
-    fn content_is_text_and_named_media_never_fetched() {
+    fn content_is_text_with_its_images_and_named_media_never_fetched() {
         let result = json!({"content": [{"type": "text", "text": "two files"},
             {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+            {"type": "audio", "mimeType": "audio/wav", "data": "AAAA"},
+            {"type": "resource", "resource": {"uri": "file:///p.png", "mimeType": "image/png", "blob": "AQID"}},
             {"type": "resource", "resource": {"uri": "file:///a.txt", "text": "alpha"}},
             {"type": "resource_link", "uri": "file:///b.txt", "name": "b"}]});
+        let (text, images) = content_of(&result, false);
         assert_eq!(
-            content_text(&result),
-            "two files\n[image image/png, not shown]\nalpha\n[link file:///b.txt b]"
+            text,
+            "two files\n[image 1]\n[audio audio/wav, not shown]\n[image 2]\nalpha\n[link file:///b.txt b]"
         );
+        assert_eq!(images, [vec![0, 0, 0], vec![1, 2, 3]]);
+        let (text, images) = content_of(&result, true);
+        assert!(
+            text.contains("[image image/png, not shown]") && images.is_empty(),
+            "{text}"
+        );
+        let many = vec![json!({"type": "image", "data": "AAAA"}); 12];
+        assert_eq!(content_of(&json!({"content": many}), false).1.len(), MAX_RESULT_IMAGES);
     }
 }

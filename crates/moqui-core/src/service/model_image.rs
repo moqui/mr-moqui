@@ -73,6 +73,23 @@ pub fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// The width and height an image's header gives, as it would be shown upright or not; `None` when the bytes are no image
+/// the server reads, and in a build without the `image` feature. Nothing is decoded.
+#[cfg(feature = "image")]
+pub fn size_of(bytes: &[u8]) -> Option<(u32, u32)> {
+    ::image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+/// [`size_of`] in a build with no image decoder: nothing.
+#[cfg(not(feature = "image"))]
+pub fn size_of(_bytes: &[u8]) -> Option<(u32, u32)> {
+    None
+}
+
 /// The image in `bytes` (JPEG, PNG, GIF, TIFF, WebP or BMP, and HEIC with that feature; the first picture of an
 /// animation) for a model, its long side at most `max_side`. It waits for an image slot.
 ///

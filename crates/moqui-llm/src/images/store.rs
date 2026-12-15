@@ -59,7 +59,22 @@ pub fn store(
     bytes: &[u8],
 ) -> Result<ImageRef, Error> {
     // decoded before the transaction: it may wait for an image slot
-    let image = model_image::render(bytes, STORED_SIDE)?;
+    store_made(
+        resources,
+        facade,
+        place,
+        name,
+        &model_image::render(bytes, STORED_SIDE)?,
+    )
+}
+
+fn store_made(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    place: &Place<'_>,
+    name: &str,
+    image: &ModelImage,
+) -> Result<ImageRef, Error> {
     let name = clean(name);
     quietly(|| {
         in_tx(facade, || {
@@ -87,7 +102,7 @@ pub fn store(
                 STORED_SIDE,
                 place.user_id,
                 &name,
-                &image,
+                image,
             )
         })
     })
@@ -138,29 +153,45 @@ pub fn keep(
 ) -> (Vec<ImageRef>, String) {
     let mut kept = Vec::new();
     let mut notes = String::new();
+    // the reason the model and the user read: of the image itself, never the text of a failed write
+    let failed = |name: &str, error: &dyn std::fmt::Display, why: String| {
+        tracing::error!("the image {name} of a tool result was not kept: {error}");
+        why
+    };
+    let unstored = || "it could not be stored".to_string();
     for image in images {
-        let full = kept.len() >= MAX_RESULT_IMAGES;
+        if kept.len() >= MAX_RESULT_IMAGES {
+            let (ToolImage::Stored(ImageRef { name, .. }) | ToolImage::Taken { name, .. }) = image;
+            let name = clean(&name);
+            notes.push_str(&format!(
+                "\n[image {name}: not kept, a result keeps at most {MAX_RESULT_IMAGES} images]"
+            ));
+            continue;
+        }
         let (name, stored) = match image {
             ToolImage::Stored(image) => {
-                let found = owned(facade, place, &image.artifact_id, image.part_seq);
-                let mine = found.and_then(|found| found.ok_or_else(|| Error::new("it is not of this conversation")));
-                (image.name, (!full).then_some(mine))
+                let stored = match owned(facade, place, &image.artifact_id, image.part_seq) {
+                    Ok(Some(found)) => Ok(found),
+                    Ok(None) => Err("it is not of this conversation".to_string()),
+                    Err(error) => Err(failed(&image.name, &error, unstored())),
+                };
+                (image.name, stored)
             }
             ToolImage::Taken { name, bytes } => {
-                let stored = (!full).then(|| store(resources, facade, place, &name, &bytes));
+                let stored = match model_image::render(&bytes, STORED_SIDE) {
+                    Ok(made) => store_made(resources, facade, place, &name, &made)
+                        .map_err(|error| failed(&name, &error, unstored())),
+                    Err(error) => Err(failed(&name, &error, error.to_string())),
+                };
                 (name, stored)
             }
         };
         let why = match stored {
-            Some(Ok(image)) => {
+            Ok(image) => {
                 kept.push(image);
                 continue;
             }
-            Some(Err(error)) => {
-                tracing::error!("the image {name} of a tool result was not kept: {error}");
-                error.to_string()
-            }
-            None => format!("a result keeps at most {MAX_RESULT_IMAGES} images"),
+            Err(why) => why,
         };
         notes.push_str(&format!("\n[image {}: not kept, {why}]", clean(&name)));
     }

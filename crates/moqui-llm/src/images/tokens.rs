@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value as Json};
 use moqui_core::service::model_image::fitted;
 
 use super::send::Limits;
-use super::{side_of, Gone, ImageRef};
+use super::{side_of, Gone, ImageRef, STORED_SIDE};
 use crate::provider::ModelRequest;
 use crate::registry::Target;
 
@@ -83,10 +83,21 @@ impl ImageRule {
                     return LINE_TOKENS;
                 }
                 let (width, height) = fitted(image.width, image.height, self.side);
-                let patches = u64::from(width.div_ceil(self.patch)) * u64::from(height.div_ceil(self.patch));
-                patches.min(self.cap) + LINE_TOKENS
+                self.patches(width, height) + LINE_TOKENS
             })
             .sum()
+    }
+
+    /// The tokens of an image a gateway's client sends as it is: the provider scales it down itself, at most to
+    /// [`STORED_SIDE`], the largest any takes.
+    pub fn as_sent(&self, width: u32, height: u32) -> u64 {
+        let (width, height) = fitted(width, height, STORED_SIDE);
+        self.patches(width, height)
+    }
+
+    fn patches(&self, width: u32, height: u32) -> u64 {
+        let patches = u64::from(width.div_ceil(self.patch)) * u64::from(height.div_ceil(self.patch));
+        patches.min(self.cap)
     }
 
     /// The tokens of a request's images.

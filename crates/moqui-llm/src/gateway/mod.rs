@@ -84,6 +84,7 @@ use moqui_ml_api::request::{asked_output, Effort, OUTPUT_LIMITS};
 use moqui_ml_api::ApiError;
 
 mod local_chat;
+mod pictures;
 
 const LLM_MODEL_ALIAS: &str = "moqui.llm.LlmModelAlias";
 pub(crate) const LLM_API_CLIENT: &str = "moqui.llm.LlmApiClient";
@@ -247,7 +248,8 @@ pub struct Prepared {
     pub level: Option<ReasoningLevel>,
     /// The fields passed on, without `model`, `stream` and `stream_options`.
     pub fields: Map<String, Json>,
-    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools).
+    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools), with
+    /// no inline image.
     pub prompt_chars: usize,
     /// A transcription's audio.
     pub audio: Option<Audio>,
@@ -280,9 +282,11 @@ impl Prepared {
         }
     }
 
-    /// The prompt's tokens, estimated as the model's calibration counts characters.
+    /// The prompt's tokens, estimated as the model's calibration counts characters, with those of its inline images by
+    /// their size.
     pub fn prompt_tokens(&self, target: &Target) -> u64 {
         super::tokens::Estimator::for_model(&target.model).tokens_of_chars(self.prompt_chars)
+            + pictures::tokens(&self.fields, target)
     }
 
     /// The most the call may use: its prompt and its output limit, with their cost at the model's prices.
@@ -915,31 +919,6 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest, open
     }
 }
 
-/// The first url of a content part in `fields` that is not inline: the value of a `url`, `image_url` or `file_url`
-/// key (a string, or an object's `url`) that does not start with `data:`. Walked with a stack of its own.
-fn remote_content_url(fields: &Map<String, Json>) -> Option<String> {
-    let mut pending: Vec<&Json> = fields.values().collect();
-    while let Some(value) = pending.pop() {
-        match value {
-            Json::Object(object) => {
-                for (key, inner) in object {
-                    if matches!(key.as_str(), "url" | "image_url" | "file_url") {
-                        if let Json::String(url) = inner {
-                            if !url.trim_start().to_ascii_lowercase().starts_with("data:") {
-                                return Some(url.clone());
-                            }
-                        }
-                    }
-                    pending.push(inner);
-                }
-            }
-            Json::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    None
-}
-
 /// A model of `/models`; a chat model on the built-in engine with its `context_length` when it is known without loading
 /// the model ([`local_chat::known_context`]).
 fn model_json(alias: &Alias, registry: &Registry) -> Json {
@@ -1012,20 +991,8 @@ fn call(
         )));
     }
     check_audio(&prepared, &target, &alias.name).map_err(Answer::Reply)?;
-    // a model server on the private network that fetches a content part's url would fetch it from there for the caller:
-    // only inline (data:) content goes to one (SEC-AI-100)
-    if target.endpoint.local || target.endpoint.allow_private_network {
-        if let Some(url) = remote_content_url(&prepared.fields) {
-            return Err(Answer::Reply(invalid(
-                Some("messages"),
-                "unsupported_content",
-                &format!(
-                    "model {} is on a private network: a content part may be inline (data:) only, not {}",
-                    alias.name,
-                    url.chars().take(100).collect::<String>()
-                ),
-            )));
-        }
+    if let Some(refused) = pictures::refusal(&prepared, &target, &alias.name) {
+        return Err(Answer::Reply(refused));
     }
     // a chat on the built-in engine: read here, so what it does not take is refused before the call is admitted, with
     // its output limit (at most the model's context) the reserve's
