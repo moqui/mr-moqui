@@ -35,6 +35,8 @@ fun buildEnv(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
 val appId = buildEnv("MOQUI_ANDROID_APP_ID") ?: "org.moqui.mobile"
 val appLabel = buildEnv("MOQUI_ANDROID_APP_LABEL")
 val appRes = buildEnv("MOQUI_ANDROID_RES")
+// MOQUI_ANDROID_EXTENSION: a directory with native code and assets of the build's own (README "A native extension");
+// src/noExtension's ShellExtension, which does nothing, without it.
 val shellExtension = buildEnv("MOQUI_ANDROID_EXTENSION")?.let { file(it) }
 // The phone APK (`./moq android build --phone`, plans/archive/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
 // library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
