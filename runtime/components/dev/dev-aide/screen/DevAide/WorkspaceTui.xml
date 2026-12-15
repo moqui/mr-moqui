@@ -160,9 +160,10 @@ along with this software (see the LICENSE.md file). If not, see
             const plan = ec.service.sync().name('org.moqui.devaide.EntityServices.plan#DataLoad').parameters({rootId, path}).call() || {}
             if (!ec.message.hasError()) {
                 const counts = plan.counts || {}
-                if (counts.conflict || counts.differs || counts.remove) {
+                if (counts.conflict || counts.differs || counts.remove || counts.unkeyed) {
                     ec.message.addMessage((counts.conflict || 0) + ' ' + ec.l10n.localize('in conflict') + ', ' + (counts.remove || 0) + ' '
-                        + ec.l10n.localize('removed from the file') + ', ' + (counts.differs || 0) + ' ' + ec.l10n.localize('not compared') + ': '
+                        + ec.l10n.localize('removed from the file') + ', ' + (counts.differs || 0) + ' ' + ec.l10n.localize('not compared') + ', '
+                        + (counts.unkeyed || 0) + ' ' + ec.l10n.localize('with no key') + ': '
                         + ec.l10n.localize('choose Keep database, Take file or Delete for each in the browser\'s data file view'), 'warning')
                 } else {
                     const out = ec.service.sync().name('org.moqui.devaide.EntityServices.load#ChangedRecords')

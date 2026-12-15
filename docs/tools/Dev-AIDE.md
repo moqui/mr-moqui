@@ -575,7 +575,10 @@ the actions:
   added where the database has another: a **conflict**, settled per record by Keep database or Take file. Removed from
   the file: deleted only when you choose. The plan shows before anything is written; Load writes it in one transaction
   through `store#<entity>` (its SECA rules run), and only then moves the base. A record passed over, a removal or a
-  difference nothing was chosen for keeps the old base, so the next load offers it again. A change to a password or
+  difference nothing was chosen for keeps the old base, so the next load offers it again. A record with **no key** (a
+  sequenced id the load makes) has no row to compare: it is told apart by its values, so one added or edited in the
+  file is offered with Keep database or Take file, which adds it as a new row as Load this file would; one removed
+  from the file is listed, and left in the database, since its row cannot be found. A change to a password or
   encrypted field alone is not picked up. The base keeps the time zone of its load, so a user in another zone does
   not see a time stamp as changed.
 

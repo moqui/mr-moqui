@@ -791,6 +791,7 @@
           <q-chip dense square>{{loadPlan.counts.unchanged || 0}} unchanged</q-chip>
           <q-chip v-if="loadPlan.counts.skip" dense square>{{loadPlan.counts.skip}} passed over</q-chip>
           <q-chip v-if="loadPlan.counts.differs" dense square>{{loadPlan.counts.differs}} not compared</q-chip>
+          <q-chip v-if="loadPlan.counts.unkeyed" dense square>{{loadPlan.counts.unkeyed}} with no key</q-chip>
         </div>
         <div v-for="record in planRecords('conflict')" :key="record.key" class="q-mb-sm m-dev-load-conflict">
           <div class="row items-center no-wrap"><span class="text-weight-medium">{{record.entity}}</span><span class="q-ml-sm text-caption">{{planPk(record)}}</span>
@@ -813,6 +814,12 @@
           <q-btn-toggle v-model="loadPlan.choices[record.key]" dense no-caps unelevated size="sm" toggle-color="primary"
               :options="[{ label: 'Keep database', value: 'database' }, { label: record.change === 'removed' ? 'Delete' : 'Take file', value: 'file' }]"></q-btn-toggle>
         </div>
+        <div v-for="record in planRecords('unkeyed')" :key="record.key" class="row items-center no-wrap q-mb-xs m-dev-load-unkeyed">
+          <span class="text-weight-medium">{{record.entity}}</span><span class="q-ml-sm text-caption">{{record.fields.map((field) => field.name + '=' + (field.file == null ? field.base : field.file)).join(', ')}}</span>
+          <span class="q-ml-sm text-caption m-muted">{{record.change === 'removed' ? 'removed from the file; it has no key, so its row is not found to delete: delete it in the database if it should go' : 'has no key, so it is not compared with the database; Take file adds it as a new row'}}</span><q-space></q-space>
+          <q-btn-toggle v-if="record.change !== 'removed'" v-model="loadPlan.choices[record.key]" dense no-caps unelevated size="sm" toggle-color="primary"
+              :options="[{ label: 'Keep database', value: 'database' }, { label: 'Take file (new row)', value: 'file' }]"></q-btn-toggle>
+        </div>
         <q-expansion-item v-if="planRecords('write').length" dense dense-toggle header-class="text-caption q-px-none" :label="planRecords('write').length + ' to write'">
           <div v-for="record in planRecords('write')" :key="record.key" class="text-caption">{{record.entity}} {{planPk(record)}}<span class="m-muted">{{record.fields.length ? ': ' + record.fields.map((field) => field.name).join(', ') : ''}}</span></div>
         </q-expansion-item>
@@ -821,7 +828,7 @@
         <div v-for="(why, i) in loadPlan.skipped" :key="'s' + i" class="text-caption text-warning">Passed over: {{why}}</div>
         <div class="row q-mt-sm"><q-space></q-space>
           <q-btn unelevated no-caps color="primary" :loading="loadPlan.loading" id="DevLoadPlanRun"
-              :disable="!ctx.canWrite || !((loadPlan.counts.write || 0) + (loadPlan.counts.conflict || 0) + (loadPlan.counts.remove || 0) + (loadPlan.counts.differs || 0))"
+              :disable="!ctx.canWrite || !((loadPlan.counts.write || 0) + (loadPlan.counts.conflict || 0) + (loadPlan.counts.remove || 0) + (loadPlan.counts.differs || 0) + (loadPlan.counts.unkeyed || 0))"
               label="Load" @click="runLoad"></q-btn></div>
       </template>
     </div>
