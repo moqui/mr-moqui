@@ -61,7 +61,8 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
                 vm.shareForm.label = "Spec walk"
                 vm.nextShareStep(); vm.nextShareStep()
                 const shareId = await vm.createShare()
-                return { configured, shareId, link: vm.shareMade ? String(vm.shareMade.linkUrl || "") : "", inApp: vm.directionsShown }
+                return { configured, shareId, link: vm.shareMade ? String(vm.shareMade.linkUrl || "") : "",
+                    inApp: vm.walks(), geo: vm.geoUri({ label: "Sam & Co", position: { lat: 45.5, lon: -122.6 } }) }
             })()`)
             // the m-map-view component of the page (WebrootMap.js), whose live layer holds the shares
             const mapView = `(() => { const find = (vnode) => { if (!vnode) return null; const c = vnode.component
@@ -151,6 +152,7 @@ feature("Browse is the MapsBrowse component with its map, opened on an extent ac
         /\/location\/[A-Za-z0-9_-]{16}#[A-Za-z0-9_-]{32}$/.test(started.link)
         shown.includes("shown this once")
         started.inApp == false
+        started.geo == "geo:45.500000,-122.600000?q=45.500000,-122.600000(Sam%20%26%20Co)"
         drawn.lat == 45.52
         drawn.role == "owner"
         drawn.label == "Spec walk"

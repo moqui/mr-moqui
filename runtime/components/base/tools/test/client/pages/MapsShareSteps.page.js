@@ -8,9 +8,12 @@ for (const dark of [false,true]) test("Review before sharing in "+(dark?"dark":"
     root.style.cssText="width:360px;padding:10px;background:"+(dark?"#121212;color:white":"white;color:#202124")
     document.body.append(root)
     let posts=0,permissions=0,opened=null
+    const external=[]
     const app=Vue.createApp({data:component.data,computed:component.computed,template:bar+dialog,
         methods:{...component.methods,sentHere:()=>true,sentFromText:()=>"This device",request:async name=>{assert.equal(name,"shareTargets");return {rooms:[],groups:[]}},
-            nativeLocation(){return {allow(){permissions++;return false}}},postShare(){posts++}}})
+            nativeLocation(){return {allow(){permissions++;return false}}},postShare(){posts++},
+            // sending itself (the fixes, the tab's storage) is Browse's other spec's
+            storeSending(){},noteSending(){},watchFixes(){},freshFix(){}}})
     app.use(Quasar,{config:{dark}})
     app.component("m-text-line",{template:"<div></div>"})
     const vm=app.mount(root),get=s=>root.querySelector(s)
@@ -48,8 +51,18 @@ for (const dark of [false,true]) test("Review before sharing in "+(dark?"dark":"
         assert.equal(vm.shareStep,2)
         assert.equal(permissions,0)
         assert.equal(posts,0)
-        window.walkToSharedPoint=point=>{opened=point}
-        vm.directions({position:{lat:1,lon:2},label:"Test"})
+        // a share until stopped says so in its banner before the shares are read again
+        vm.startSending("example",{approximate:true,ongoing:true,whomText:"Sample person"})
+        await Vue.nextTick()
+        assert.ok(get("[data-maps-sharing]").textContent.includes("until you stop"),get("[data-maps-sharing]").textContent)
+        // Directions: the Android app's maps app by geo:, or the build's own walking directions when it has them
+        const point={position:{lat:1,lon:2},label:"Test"}
+        window.moquiDesktop={openExternal:url=>{external.push(url);return Promise.resolve()},location:{}}
+        vm.directions(point)
+        assert.equal(external.join(),"geo:1.000000,2.000000?q=1.000000,2.000000(Test)")
+        window.walkToSharedPoint=given=>{opened=given}
+        vm.directions(point)
         assert.equal(opened.label,"Test")
-    }finally{app.unmount();root.remove();delete window.walkToSharedPoint}
+        assert.equal(external.length,1)
+    }finally{app.unmount();root.remove();delete window.walkToSharedPoint;delete window.moquiDesktop}
 })

@@ -32,7 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
     only.
     Live location (plans/archive/Location-Sharing.md §3.3): the configuration's locationShares, drawn by m-map's live layer (which
     follows each share's topic and tells this screen what it holds by live-change); the Live location panel with Shared with
-    me (each person, the age, Show on map, in-app walking directions when available) and Who sees my
+    me (each person, the age, Show on map, Directions: the app's own when a build has them, geo: in the Android app,
+    OpenStreetMap elsewhere) and Who sees my
     location (each share of the user's own with its audience and end: Stop, Extend (the new end alone, never the audience
     again), Delete trail, a person or group taken out, and Add the group again, the one act that sends a group to
     update#Share again); the Share my location dialog (people, groups, XMPP contacts when the server has XMPP, a guest link
@@ -80,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <span class="col text-body2" role="status">{{mineReadFailed || !effective || !Array.isArray(effective.locationShares)
             ? t('Sharing status unavailable') : banners.length ? t('Live location') : t('Location sharing off')}}</span>
         <q-btn unelevated no-caps icon="sym_o_share_location" :label="t('Share my location')" id="MapsShareLocation"
-                style="min-height:48px;background:#11554f;color:white" :disable="shareSaving" @click="openShare"></q-btn>
+                color="primary" style="min-height:48px" :disable="shareSaving" @click="openShare"></q-btn>
     </div>
     <!-- each active share of the user's own, always in sight here (plans/archive/Location-Sharing.md §1, "Visible to everyone it
         concerns"), with Stop; while this page sends it, it says so -->
@@ -96,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
         </div>
         <q-btn v-if="!sentHere(share.shareId)" flat no-caps style="min-height:48px" :label="nativeLocation() ? t('Send from this device') : t('Send from here')"
                 @click="sendFromHere(share)" :data-maps-send-here="share.shareId"></q-btn>
-        <q-btn unelevated no-caps style="min-height:48px;background:#9d2034;color:white" icon="sym_o_location_off" :label="t('Stop')" :aria-label="t('Stop sharing') + ': ' + audienceText(share)"
+        <q-btn unelevated no-caps color="negative" style="min-height:48px" icon="sym_o_location_off" :label="t('Stop')" :aria-label="t('Stop sharing') + ': ' + audienceText(share)"
                 @click="stopShare(share)" :data-maps-stop="share.shareId"></q-btn>
     </div>
     <div v-if="geoError && sending.length" class="text-warning text-caption q-px-sm" role="alert">{{geoError}}</div>
@@ -284,9 +285,9 @@ along with this software (see the LICENSE.md file). If not, see
                             <div class="row no-wrap">
                                 <q-btn flat round style="min-height:48px;min-width:48px" icon="sym_o_my_location" :disable="!share.position" :aria-label="t('Show on map') + ': ' + share.label"
                                         @click="showShare(share)" data-maps-show="true"><q-tooltip>{{t('Show on map')}}</q-tooltip></q-btn>
-                                <q-btn v-if="directionsShown" flat round style="min-height:48px;min-width:48px" icon="sym_o_directions" :disable="!share.position"
-                                        :aria-label="t('Directions') + ': ' + share.label" @click="directions(share)" data-maps-directions="true">
-                                    <q-tooltip>{{t('Walking directions')}}</q-tooltip></q-btn>
+                                <q-btn v-if="walks() || directionsShown" flat round style="min-height:48px;min-width:48px" :icon="walks() || phoneApp ? 'sym_o_directions' : 'sym_o_open_in_new'" :disable="!share.position"
+                                        :aria-label="(walks() || phoneApp ? t('Directions') : t('Open in OpenStreetMap')) + ': ' + share.label" @click="directions(share)" data-maps-directions="true">
+                                    <q-tooltip>{{walks() ? t('Walking directions') : phoneApp ? t('Directions in your maps app') : t('Open in OpenStreetMap: the place goes to openstreetmap.org')}}</q-tooltip></q-btn>
                             </div>
                         </q-item-section>
                     </q-item>
@@ -329,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </q-btn-dropdown>
                         <q-btn v-if="share.keepTrail && share.trailCount" dense flat no-caps size="sm" icon="sym_o_delete" :label="t('Delete trail')" @click="deleteTrail(share)"></q-btn>
                         <q-space></q-space>
-                        <q-btn unelevated no-caps style="min-height:48px;background:#9d2034;color:white" icon="sym_o_location_off" :label="t('Stop')" @click="stopShare(share)"></q-btn>
+                        <q-btn unelevated no-caps color="negative" style="min-height:48px" icon="sym_o_location_off" :label="t('Stop')" @click="stopShare(share)"></q-btn>
                     </div>
                 </q-card>
                 <div class="text-caption m-muted q-mt-sm">{{t('Only you and the people you share with see these: no administrator reads them. A share ends at its time; the server keeps its latest position only, and a trail only when you keep one.')}}</div>
@@ -551,10 +552,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <div class="row justify-end q-mt-md q-gutter-sm">
                     <q-btn flat no-caps style="min-height:48px" :disable="shareSaving" :label="shareStep === 1 ? t('Cancel') : t('Back')"
                            @click="shareStep === 1 ? shareShown = false : shareStep--" id="MapsShareBack"></q-btn>
-                    <q-btn v-if="shareStep !== 3" :key="shareStep" unelevated no-caps style="min-height:48px;background:#11554f;color:white"
+                    <q-btn v-if="shareStep !== 3" :key="shareStep" unelevated no-caps color="primary" style="min-height:48px"
                            :label="shareStep === 1 ? t('Next') : t('Review')" :disable="!shareAudience.length || !shareTargets.loaded"
                            @click="nextShareStep" id="MapsShareNext"></q-btn>
-                    <q-btn v-else key="confirm" unelevated no-caps style="min-height:48px;background:#11554f;color:white" icon="sym_o_share_location"
+                    <q-btn v-else key="confirm" unelevated no-caps color="primary" style="min-height:48px" icon="sym_o_share_location"
                            :label="t('Share my location')" :loading="shareSaving" :disable="!shareAudience.length"
                            @click="createShare" id="MapsShareCreate"></q-btn>
                 </div>
@@ -677,7 +678,14 @@ module.exports = {
             return this.myShares.concat(this.sending.filter((id) => !listed.includes(id)).map((id) => Object.assign({ shareId: id, position: null, seenAt: null },
                 this.sendInfo[id] || {})));
         },
-        directionsShown() { return typeof window.walkToSharedPoint === 'function'; },
+        // the Android app, whose openExternal hands a geo: link to the phone's maps app (as Chat's Open in maps tells it)
+        phoneApp() {
+            const desktop = window.moquiDesktop;
+            return !!(desktop && typeof desktop.openExternal === 'function' && (typeof desktop.dialAccount === 'function' || !!desktop.location));
+        },
+        // OpenStreetMap is offered only while this server lets a page reach outside hosts (maps@external-requests)
+        outsideAllowed() { return !(this.effective && this.effective.externalRequests === false); },
+        directionsShown() { return this.phoneApp || this.outsideAllowed; },
         sharedWithMe() { return this.locationShares.filter((share) => share.role !== 'owner'); },
         // the ends offered, within location@max-share-hours
         untilOptions() {
@@ -1385,9 +1393,32 @@ module.exports = {
             this.view = { center: [share.position.lon, share.position.lat], zoom: 15 };
             if (this.phone) this.panel = '';
         },
+        // the geo: URI the phone's maps app opens for directions (RFC 5870 with Android's q and the label), as Chat's Open in maps
+        geoUri(share) {
+            const at = Number(share.position.lat).toFixed(6) + ',' + Number(share.position.lon).toFixed(6);
+            return 'geo:' + at + '?q=' + at + (share.label ? '(' + encodeURIComponent(share.label) + ')' : '');
+        },
+        osmUrl(share) {
+            const lat = Number(share.position.lat).toFixed(6), lon = Number(share.position.lon).toFixed(6);
+            return 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=17/' + lat + '/' + lon;
+        },
+        // a build whose app shell has walking directions of its own gives the page window.walkToSharedPoint({lat, lon, label})
+        walks() { return typeof window.walkToSharedPoint === 'function'; },
+        // Directions: a build's own walking directions when it has them; in the Android app the phone's maps app (geo:,
+        // which its openExternal hands to the system); elsewhere Open in OpenStreetMap, the place in a new window at
+        // openstreetmap.org (offered only while outside requests are on): the position leaves this server only by this act
         directions(share) {
-            if (!share.position || !this.directionsShown) return;
-            window.walkToSharedPoint({lat: share.position.lat, lon: share.position.lon, label: share.label});
+            if (!share.position) return;
+            if (this.walks()) { window.walkToSharedPoint({ lat: share.position.lat, lon: share.position.lon, label: share.label }); return; }
+            const desktop = window.moquiDesktop;
+            if (this.phoneApp) {
+                // the phone's maps app; OpenStreetMap only as its fallback and only while outside requests are on
+                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) window.open(this.osmUrl(share), '_blank', 'noopener'); });
+                return;
+            }
+            if (!this.directionsShown) return;
+            if (desktop && typeof desktop.openExternal === 'function') { Promise.resolve(desktop.openExternal(this.osmUrl(share))).catch(() => {}); return; }
+            window.open(this.osmUrl(share), '_blank', 'noopener');
         },
         loadShareTargets() {
             if (this.shareTargets.loaded) return Promise.resolve();
@@ -1599,7 +1630,7 @@ module.exports = {
         // another one does now and stops; a reload goes on sending what this tab sent, as it was
         sendFromHere(share, restored) {
             if (!share) return Promise.resolve();
-            const info = { approximate: !!share.approximate, intervalSeconds: share.reportIntervalSeconds, thruDate: share.thruDate,
+            const info = { approximate: !!share.approximate, intervalSeconds: share.reportIntervalSeconds, thruDate: share.thruDate, ongoing: !!share.ongoing,
                 whomText: this.audienceText(share), restored: !!restored, fresh: !restored };
             if (restored) { this.startSending(share.shareId, info); return Promise.resolve(); }
             const native = this.nativeLocation();
@@ -1620,15 +1651,15 @@ module.exports = {
             if (native && typeof native.stop === 'function') Promise.resolve(native.stop(shareId)).catch(() => {});
             this.noteSending();
         },
-        // info: approximate, intervalSeconds (the share's report interval), thruDate and whomText (for its banner before the
-        // share is read), fresh (a share just started: no fix taken before it is sent), restored (after a reload)
+        // info: approximate, intervalSeconds (the share's report interval), thruDate, ongoing and whomText (for its banner before
+        // the share is read), fresh (a share just started: no fix taken before it is sent), restored (after a reload)
         startSending(shareId, info) {
             if (this.closed) return;
             const given = info || {};
             if (!this.sending.includes(shareId)) this.sending = this.sending.concat([shareId]);
             this.sendInfo = Object.assign({}, this.sendInfo, { [shareId]: { approximate: !!given.approximate, intervalSeconds: Number(given.intervalSeconds) || 0,
                 audienceVersion: Number(given.audienceVersion) || 0,
-                thruDate: given.thruDate || null, whomText: given.whomText || '', startedAt: Date.now() } });
+                thruDate: given.thruDate || null, ongoing: !!given.ongoing, whomText: given.whomText || '', startedAt: Date.now() } });
             this.storeSending();
             this.sendError = '';
             this.noteSending();
