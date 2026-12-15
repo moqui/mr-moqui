@@ -39,6 +39,8 @@ changes it).
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
   for bracketed paste ask first.
+- Scrolled up, a terminal keeps its place while output comes; **Jump to end**, over its last rows, goes back to the end,
+  where it follows the output.
 - A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the
   scrollback, which the clear leaves alone too. **Keep output when a program clears the screen** in Settings turns that
   off. Full-screen programs are not changed, and Clear scrollback in the menu still clears.
@@ -60,6 +62,7 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+Left, Right | The previous and next pane |
 | Ctrl+Shift+Up, Down | The previous and next prompt in the scrollback (with the shell integration) |
 | Ctrl+Shift+F | Find |
+| Ctrl+Shift+End | Jump to the end of the output |
 | Ctrl+Shift+C, V | Copy, paste |
 | Ctrl+Shift+G | Leave the terminal: the keys go back to the page |
 | Ctrl+\` | The quick terminal, anywhere |

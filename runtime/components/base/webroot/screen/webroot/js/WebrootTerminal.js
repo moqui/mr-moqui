@@ -130,7 +130,7 @@
         // watching: this window only watches (Terminal-Fancy2 §4.4), takenAway when another window took the typing
         if (!state.views[key])
             state.views[key] = { closed: false, reason: "", failed: "", taken: false, reauth: false, reconnecting: false, searching: false,
-                watching: false, takenAway: false, owner: "" };
+                watching: false, takenAway: false, owner: "", away: false };
         return state.views[key];
     }
 
@@ -394,6 +394,15 @@
         if (params[0] === 3) return keep;
         if (params[0] === 2 && session.term.options.scrollOnEraseInDisplay !== keep) session.term.options.scrollOnEraseInDisplay = keep;
         return false;
+    }
+
+    // Whether the terminal is scrolled up from its end, for its views' Jump to end. xterm.js keeps the place while output
+    // comes, and follows it at the end.
+    function followed(session) {
+        const buffer = session.term.buffer.active;
+        const away = buffer.viewportY < buffer.baseY;
+        const shown = state.views[session.key];
+        if (shown && shown.away !== away) shown.away = away;
     }
 
     // A prompt's place in the scrollback (OSC 133;A, §11.2), for jumping between prompts: xterm.js passes over the
@@ -764,9 +773,9 @@
 
         // The session `key`: its terminal made and its socket opened the first time. A view calls this when mounted.
         start(key, options) {
+            view(key);
             const known = sessions.get(key);
             if (known) return Promise.resolve(known);
-            view(key);
             return terminal.loadLibs().then(
                 () => sessions.get(key) || terminal.create(key, options),
                 (err) => {
@@ -809,6 +818,7 @@
             sessions.set(key, session);
             term.parser.registerOscHandler(133, (data) => onMark(session, data));
             if (kind !== "apps") term.parser.registerCsiHandler({ final: "J" }, (params) => onErase(session, params));
+            term.onRender(() => followed(session));
             // a file and line in the output of a shell (path:line) opens in the Dev AIDE's Workspace (P9)
             if (kind !== "apps" && term.registerLinkProvider) term.registerLinkProvider(fileLinks(session));
             term.onBell(() => onBell(session));
@@ -995,6 +1005,14 @@
         clearScrollback(key) {
             const session = sessions.get(key);
             if (session) session.term.clear();
+        },
+
+        // To the end of the output, which the terminal then follows again.
+        jumpToEnd(key) {
+            const session = sessions.get(key);
+            if (!session) return;
+            session.term.scrollToBottom();
+            session.term.focus();
         },
 
         // Find `text` in the session's scrollback, after (or before, `back`) the last match.
@@ -1413,7 +1431,7 @@
             return { views: state.views, query: "", found: true,
                 labels: { reconnect: t("Reconnect"), takeBack: t("Take it back"), confirm: t("Confirm it is you"), reconnecting: t("Connecting again…"),
                     find: t("Find"), previous: t("Previous match"), next: t("Next match"), close: t("Close"), copy: t("Copy"),
-                    paste: t("Paste"), selectAll: t("Select all"), clear: t("Clear scrollback"),
+                    paste: t("Paste"), selectAll: t("Select all"), clear: t("Clear scrollback"), toEnd: t("Jump to end"),
                     takenAway: t("Opened in another window: this one watches."), watchingOwn: t("This window watches."),
                     watching: t("Watching {owner}'s session") } };
         },
@@ -1504,6 +1522,9 @@
             takeBack() {
                 terminal.takeBack(this.sessionKey);
             },
+            toEnd() {
+                terminal.jumpToEnd(this.sessionKey);
+            },
             reconnect() {
                 // a remote attach to a command line or a shell wants a recent sign-in first (§8.2): a ticket in an app
                 if (this.shown.reauth && inApp()) confirmTicket().then(() => terminal.connect(this.sessionKey), () => {});
@@ -1531,7 +1552,9 @@
             '<q-btn flat dense round size="sm" icon="sym_o_keyboard_arrow_up" :aria-label="labels.previous" @click="find(true)"></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_keyboard_arrow_down" :aria-label="labels.next" @click="find(false)"></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_close" :aria-label="labels.close" @click="closeSearch"></q-btn></div>' +
-            '<div ref="screen" class="m-terminal-host col" style="min-height: 0; overflow: hidden" @click="focus"></div>' +
+            '<div class="col relative-position" style="min-height: 0"><div ref="screen" class="m-terminal-host absolute-full overflow-hidden" @click="focus"></div>' +
+            '<q-btn v-if="shown.away" unelevated dense no-caps size="sm" color="primary" icon="sym_o_vertical_align_bottom" class="m-terminal-end" ' +
+            ':label="labels.toEnd" @mousedown.prevent @click="toEnd"></q-btn></div>' +
             '<q-menu ref="menu" no-parent-event touch-position auto-close><q-list dense style="min-width: 160px">' +
             '<q-item clickable @click="menu(\'copy\')"><q-item-section>{{labels.copy}}</q-item-section><q-item-section side class="text-caption">Ctrl+Shift+C</q-item-section></q-item>' +
             '<q-item clickable @click="menu(\'paste\')"><q-item-section>{{labels.paste}}</q-item-section><q-item-section side class="text-caption">Ctrl+Shift+V</q-item-section></q-item>' +

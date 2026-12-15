@@ -14702,8 +14702,8 @@
               }, 8, ["modelValue", "onUpdate:modelValue"]))
             }
         } },
-        "m-terminal-view": { hash: "313bb927", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, withModifiers: _withModifiers, withKeys: _withKeys, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock } = Vue
+        "m-terminal-view": { hash: "2ebae70f", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, withModifiers: _withModifiers, withKeys: _withKeys, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createBlock: _createBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_input = _resolveComponent("q-input")
@@ -14770,11 +14770,30 @@
                     ]))
                   : _createCommentVNode("", true),
                 _createElementVNode("div", {
-                  ref: "screen",
-                  class: "m-terminal-host col",
-                  style: {"min-height":"0","overflow":"hidden"},
-                  onClick: _ctx.focus
-                }, null, 8, ["onClick"]),
+                  class: "col relative-position",
+                  style: {"min-height":"0"}
+                }, [
+                  _createElementVNode("div", {
+                    ref: "screen",
+                    class: "m-terminal-host absolute-full overflow-hidden",
+                    onClick: _ctx.focus
+                  }, null, 8, ["onClick"]),
+                  (_ctx.shown.away)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 0,
+                        unelevated: "",
+                        dense: "",
+                        "no-caps": "",
+                        size: "sm",
+                        color: "primary",
+                        icon: "sym_o_vertical_align_bottom",
+                        class: "m-terminal-end",
+                        label: _ctx.labels.toEnd,
+                        onMousedown: _withModifiers(() => {}, ["prevent"]),
+                        onClick: _ctx.toEnd
+                      }, null, 8, ["label", "onMousedown", "onClick"]))
+                    : _createCommentVNode("", true)
+                ]),
                 _createVNode(_component_q_menu, {
                   ref: "menu",
                   "no-parent-event": "",

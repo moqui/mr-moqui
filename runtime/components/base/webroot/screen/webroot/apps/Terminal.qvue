@@ -463,6 +463,7 @@ module.exports = {
                 { keys: "Ctrl+Shift+F", action: "terminalFind", label: localize("Find in the terminal"), run: () => { const pane = this.focusedSession(); if (pane) this.store().openSearch(pane); } },
                 { keys: "Ctrl+Shift+ArrowUp", action: "terminalPreviousPrompt", label: localize("Previous prompt"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpPrompt(key, true); } },
                 { keys: "Ctrl+Shift+ArrowDown", action: "terminalNextPrompt", label: localize("Next prompt"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpPrompt(key, false); } },
+                { keys: "Ctrl+Shift+End", action: "terminalEnd", label: localize("Jump to the end of the output"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpToEnd(key); } },
                 { keys: "Ctrl+Shift+G", action: "terminalLeave", label: localize("Leave the terminal"), run: () => { const canvas = document.getElementById("m-canvas"); if (canvas) { canvas.setAttribute("tabindex", "-1"); canvas.focus(); } } }
             ];
         }

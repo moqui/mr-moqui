@@ -138,6 +138,34 @@ test("a floating terminal's window holds the whole view, its menu and banners, o
     store.end(key)
 })
 
+test("a terminal scrolled up stays there while output comes, and Jump to end goes back to following it", async () => {
+    const key = "end-1"
+    store.create(key, {kind: "host", connect: false, send: () => {}})
+    vm.shown = key
+    try {
+        await settle()
+        const term = store.session(key).term
+        const button = () => document.querySelector(".m-terminal-end")
+        await write(term, Array.from({length: 80}, (_, n) => "line " + n + "\r\n").join(""))
+        await settle()
+        assert.ok(!button(), "at the end there is no button")
+        term.scrollToLine(10)
+        await until(button)
+        await write(term, "more\r\n")
+        assert.equal(term.buffer.active.viewportY, 10, "the place is kept")
+        assert.ok(button().textContent.includes("Jump to end"))
+        button().click()
+        await until(() => !button())
+        assert.equal(term.buffer.active.viewportY, term.buffer.active.baseY)
+        await write(term, "followed\r\n")
+        assert.equal(term.buffer.active.viewportY, term.buffer.active.baseY)
+    } finally {
+        vm.shown = ""
+        store.end(key)
+        await settle()
+    }
+})
+
 test("the gear of a floating window opens Settings with what acts on its session, and Save keeps the preferences", async () => {
     const key = "gear-1"
     const asked = []
