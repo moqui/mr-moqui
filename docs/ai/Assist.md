@@ -2218,8 +2218,10 @@ when one is down, and a tier the user picks for an agent on that feature. With n
 says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
 
 The capability `vision` says whether the model is sent images ([On the server](#on-the-server), Images). With no verdict a
-Claude model is sent them and another is not: set it to yes on a model that sees. Probe leaves it alone. It has no
-effect on the built-in engine, which takes no images yet. `image-max-side` is the long side of an image sent to the
+Claude model is sent them and another is not. Probe Capabilities sends a small picture with a word and a number in it
+and asks for them back: both read is yes, one of them partial (images are sent), none no. A call that fails for another
+reason gives no verdict, and an administrator's own verdict always wins. It has no effect on the built-in engine, which
+takes no images yet and is not asked. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each

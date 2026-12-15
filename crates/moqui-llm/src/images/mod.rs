@@ -17,8 +17,10 @@
 //! `AgentArtifact` with its media type, size in pixels and hash. [`store`] makes and keeps it: once, upright and
 //! without metadata, at the largest size any model takes ([`STORED_SIDE`]). [`send`] reads it for a request, scaled
 //! for the model, or says in the text why the model is not shown it. [`tokens`] counts it, and says which are left out
-//! when a conversation must give room. [`steady`] keeps what a model was sent the same in every later call.
+//! when a conversation must give room. [`steady`] keeps what a model was sent the same in every later call. [`probe`] asks a
+//! model whether it sees.
 
+pub mod probe;
 pub mod send;
 pub mod steady;
 pub mod store;

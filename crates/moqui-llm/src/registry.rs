@@ -767,13 +767,14 @@ fn positive(row: &EntityValue, field: &str) -> Option<u32> {
 }
 
 /// The capabilities `probe#Model` checks.
-pub const CAPABILITIES: [&str; 6] = [
+pub const CAPABILITIES: [&str; 7] = [
     "tools",
     "parallel-tools",
     "json-schema",
     "streaming",
     "reasoning-replay",
     "prompt-caching",
+    "vision",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

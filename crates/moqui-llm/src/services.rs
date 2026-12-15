@@ -26,6 +26,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_db::sql::Condition;
 
 use super::conf::{mask_secret, ReasoningLevel};
+use super::images;
 use super::provider::{self, CallOptions, Finish, Message, ModelRequest, Recorder, ToolSpec};
 use super::registry::{self, Verdict, VerdictSource};
 use super::run::RunState;
@@ -647,6 +648,26 @@ fn probe_one(
                     Verdict::No,
                     format!("no cached tokens reported ({} input)", second.usage.input),
                 )
+            }
+        }
+        "vision" => {
+            if let Some(why) = images::probe::not_asked(target) {
+                return Probe {
+                    capability,
+                    verdict: None,
+                    evidence: format!("no verdict: {why}"),
+                };
+            }
+            match images::probe::judge(&call(&images::probe::request())) {
+                (Some(verdict), evidence) => {
+                    // a server that says it takes no images has answered
+                    failure = None;
+                    (verdict, evidence)
+                }
+                (None, evidence) => {
+                    failure.get_or_insert(evidence);
+                    (Verdict::No, String::new())
+                }
             }
         }
         other => (Verdict::No, format!("no probe for {other}")),
