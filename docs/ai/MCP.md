@@ -193,7 +193,7 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the
   HEMP trace from an exact id, HEMP reference or file toward requirements or implementation, as `moqui refs --hemp`
   prints it, each file by its location), `source` (a file's lines or an
-  artifact's element, its outline and git status) and `check` (the checks of a file or of proposed text, each problem
+  artifact's element, its outline and git status, a folder's entries, and `grep` in a file or folder) and `check` (the checks of a file or of proposed text, each problem
   with its rule and skill section; [Dev-AIDE](../tools/Dev-AIDE.md#the-command-line));
 - each exposed service the MCP agent's policy and role group and the caller's own permissions let run, by its tool name
   made safe for MCP (characters outside `[A-Za-z0-9_.-]` become `_`); its schema is the exposure's override or the

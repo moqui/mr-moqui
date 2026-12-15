@@ -1150,6 +1150,31 @@ fn the_dev_tools_over_mcp() {
     );
     let source: Json = serde_json::from_str(&text(&source)).unwrap();
     assert!(source["text"].as_str().unwrap().contains("EnumerationType"), "{source}");
+    // a folder lists its files, and with grep searches them; a file outside the roots and a denied one are refused
+    let read = |arguments: Json| text(&ann.call("source", arguments, json!({})));
+    let folder: Json = serde_json::from_str(&read(json!({"file": "component://framework/entity"}))).unwrap();
+    assert!(folder["text"].as_str().unwrap().contains("LlmEntities.xml"), "{folder}");
+    let hits: Json = serde_json::from_str(&read(
+        json!({"file": "component://framework/entity", "grep": "entity-name=\"LlmQuota\""}),
+    ))
+    .unwrap();
+    assert_eq!(hits["matches"], 1, "{hits}");
+    assert!(
+        hits["text"].as_str().unwrap().contains("entity/LlmEntities.xml:"),
+        "{hits}"
+    );
+    let lines: Json = serde_json::from_str(&read(
+        json!({"file": "component://framework/entity/LlmEntities.xml", "grep": "entity-name=\"LlmQuota\"", "context": 1}),
+    ))
+    .unwrap();
+    assert_eq!(lines["text"].as_str().unwrap().lines().count(), 3, "{lines}");
+    let roots: Json = serde_json::from_str(&read(json!({}))).unwrap();
+    assert!(!roots["roots"].as_array().unwrap().is_empty(), "{roots}");
+    for refused in ["component://framework/../../../../../etc/passwd", "/etc/passwd"] {
+        for arguments in [json!({"file": refused}), json!({"file": refused, "grep": "root"})] {
+            assert!(read(arguments).starts_with("{\"error\""), "{refused}");
+        }
+    }
     let checked = ann.call(
         "check",
         json!({"file": file, "text": "<entities><entity entity-name=\"Bad\" package=\"x\"><relationship type=\"one\" related=\"no.Such\"/></entity></entities>"}),

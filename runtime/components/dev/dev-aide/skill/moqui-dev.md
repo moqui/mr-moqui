@@ -23,6 +23,11 @@ and `source` tools say `side: site` or `side: upstream` for each artifact and fi
 site components (`siteComponents`, the first is the default): an extension goes there, without asking the user. With
 none (`siteNote`), tell the user to name one in Settings or create one in Repositories.
 
+Read files with `source`, not on the Workspace screen: `file` is `component://<component>/<path>` or `root:path`
+(`mr-moqui-base:plans/README.md`; with no `file` it lists the roots). A long file comes in parts: `more` gives the next
+`from`. `grep` gives only the lines with a text (`context` the lines around them). A folder lists its files, and with
+`grep` searches them.
+
 ## Artifacts
 - `entity/*.xml`: entities and view entities; `extend-entity` adds fields, relationships and indexes to another's.
 - `entity/*.eecas.xml`: EECA rules. `service/**.xml`: services, by their path (`service/a/B.xml` is `a.B.verb#Noun`).

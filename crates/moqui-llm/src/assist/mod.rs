@@ -41,6 +41,7 @@ mod history;
 pub mod files;
 pub mod prompts;
 mod read;
+pub(crate) use read::surface_agents;
 mod settings;
 pub mod state;
 pub(crate) mod write;

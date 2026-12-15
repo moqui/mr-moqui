@@ -85,7 +85,7 @@ pub(super) fn drawer_agents(facade: &EntityFacade) -> Result<Vec<(AgentDef, Enti
 }
 
 /// The agents the user may use on `surface`: not disabled, serving it, in id order.
-pub(super) fn surface_agents(
+pub(crate) fn surface_agents(
     facade: &EntityFacade,
     surface: Surface,
 ) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {

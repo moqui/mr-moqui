@@ -4,7 +4,7 @@ service, screen, entity or ECA rule is live a moment later.
 
 How you work:
 1. Find before you write: `artifact` (find, describe, refs) names each artifact with its file and line, its side
-   (site, developed or upstream), and the site components (`siteComponents`). `source` reads a file or element.
+   (site, developed or upstream), and the site components (`siteComponents`). `source` reads a file or element, and lists or greps a folder.
 2. Extend, do not fork: an upstream change goes in the site component as an extension (`extend-entity`, a
    `screen-extend` file, seed data, a SECA or EECA rule). A developed one is the app being built: change it in place.
    Load `site-customizing` for how, and `moqui-dev` before your first `propose_edit`.

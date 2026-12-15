@@ -480,7 +480,12 @@ fn list_directory(
 /// The entries of [`list_directory`]: those of `path`, which is `dir` of `root`. A directory is ignored when every
 /// report git has in it is ignored and it holds no tracked path; when git cannot list the tracked paths, the reports
 /// alone decide.
-fn directory_entries(git: &Git, root: &Root, dir: &str, path: &Path) -> Result<Vec<serde_json::Value>, LibError> {
+pub(crate) fn directory_entries(
+    git: &Git,
+    root: &Root,
+    dir: &str,
+    path: &Path,
+) -> Result<Vec<serde_json::Value>, LibError> {
     let statuses = statuses(git, root, dir);
     let tracked = if statuses.iter().any(|(_, letter)| *letter == '!') {
         tracked_names(git, root, dir)
@@ -1339,25 +1344,60 @@ fn search_files(
             crate::replace::MAX_QUERY_BYTES
         )));
     }
-    let regex = flag(parameters, "regex");
-    let case = flag(parameters, "caseSensitive");
-    let filter = text(parameters, "pathFilter");
+    let (results, truncated) = search_root(
+        &context,
+        root,
+        &Search {
+            query: &query,
+            regex: flag(parameters, "regex"),
+            case: flag(parameters, "caseSensitive"),
+            filter: &text(parameters, "pathFilter"),
+        },
+    )?;
+    let mut out = Parameters::new();
+    out.insert("truncated".into(), Value::Bool(truncated));
+    out.insert("results".into(), json_value(&results));
+    Ok(out)
+}
+
+/// What a search of a root's files looks for.
+pub(crate) struct Search<'a> {
+    pub query: &'a str,
+    pub regex: bool,
+    pub case: bool,
+    /// The paths to search in: part of a path, or empty for all.
+    pub filter: &'a str,
+}
+
+/// The lines of `root`'s files a search finds, each `{path, line, text}`, at most 500, and whether there are more; what
+/// `search#Files` and an agent's `source` answer.
+pub(crate) fn search_root(
+    context: &Context,
+    root: &Root,
+    search: &Search<'_>,
+) -> Result<(Vec<serde_json::Value>, bool), LibError> {
     const LIMIT: usize = 500;
+    let Search {
+        query,
+        regex,
+        case,
+        filter,
+    } = *search;
     let mut results = Vec::new();
     // text through git grep; a regular expression by Rust's, as Replace across files reads it, so the two agree
     let truncated;
     if let Some(hosted) = &root.hosted_branch {
         // a hosted root through the hosting's reads, with the same matcher and the scan's budgets (crate::hosted)
-        let matcher = crate::replace::compile(&query, regex, case).map_err(LibError::new)?;
-        truncated = crate::hosted::search_files(&context, hosted, &matcher, &filter, LIMIT, &mut results);
+        let matcher = crate::replace::compile(query, regex, case).map_err(LibError::new)?;
+        truncated = crate::hosted::search_files(context, hosted, &matcher, filter, LIMIT, &mut results);
     } else if root.kind == RootKind::Git && !regex {
         let mut args = vec!["grep", "-n", "-I", "--no-color", "-z", "--untracked", "-F"];
         if !case {
             args.push("-i");
         }
-        args.extend(["-e", &query, "--"]);
+        args.extend(["-e", query, "--"]);
         if !filter.is_empty() {
-            args.push(&filter);
+            args.push(filter);
         }
         // the first lines only: git stops at its closed pipe, not reading the rest of the root
         let (output, capped) = context.git().read_capped(&root.path, &args, GREP_MAX_BYTES)?;
@@ -1385,18 +1425,16 @@ fn search_files(
         }
     } else {
         // over the whole text, as Replace across files matches (`\n` across lines), answered by line
-        let matcher = crate::replace::compile(&query, regex, case).map_err(LibError::new)?;
-        truncated = crate::replace::scan_files(&context, root, &filter, &mut |file| {
+        let matcher = crate::replace::compile(query, regex, case).map_err(LibError::new)?;
+        truncated = crate::replace::scan_files(context, root, filter, &mut |file| {
             for (line, text) in crate::replace::matched_lines(&matcher, file.body, LIMIT - results.len()) {
                 results.push(serde_json::json!({ "path": file.relative, "line": line, "text": text }));
             }
             results.len() < LIMIT
         });
     }
-    let mut out = Parameters::new();
-    out.insert("truncated".into(), Value::Bool(truncated || results.len() >= LIMIT));
-    out.insert("results".into(), json_value(&results));
-    Ok(out)
+    let truncated = truncated || results.len() >= LIMIT;
+    Ok((results, truncated))
 }
 
 /// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and

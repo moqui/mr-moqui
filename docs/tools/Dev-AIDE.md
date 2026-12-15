@@ -692,7 +692,10 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 - `artifact`, `source` and `check` read the index, a file or element, and the checks of a file or of proposed text (an
   XML file's schema, references and expressions; a JavaScript file's syntax). An `artifact` answer names the site
-  components of Settings (`siteComponents`), so the agent puts an extension there without asking.
+  components of Settings (`siteComponents`), so the agent puts an extension there without asking. `source` also lists
+  the roots and a folder's files, and `grep` finds lines in a file or in a folder's files (as Search in files does); a
+  long answer comes in parts that fit the model's result cap. Plain Assist has none of these tools, and its `discover`
+  names Dev Assist for them.
 - **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements or a whole text),
   each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
   with titles you may reword, and **Preview** (the app page rendered with the proposal in place, under a read fence),

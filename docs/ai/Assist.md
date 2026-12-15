@@ -1533,7 +1533,10 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
 - **Discovery.** `discover` (`tools/discover.rs`, every surface and MCP) answers "what can you do?" with no text (the
   apps, the tools on, what writes wait for, what is turned off, the user's capability bundles) and otherwise lists
   screens, actions, services or REST operations for a text, each `ready`, `approval`, `off`, `agent` (the agent may not),
-  `needs` (with the artifact group that would grant it) or `not_offered`, the usable first. Its checks are asked, not
+  `needs` (with the artifact group that would grant it) or `not_offered`, the usable first, with up to three places
+  kept for services that match better than every usable one. A user's word for a read matches the verbs services are
+  named with (read is `get`). A Dev AIDE user whose agent has no development tools is told which agent has them
+  (`source` with "Dev Assist has it"). Its checks are asked, not
   used: no failure row, tarpit hit or artifact hit; screens come from a cached index of the agent's root
   (`moqui_core::screen::index`) and REST operations from `service::rest_operations`. `find_tools` says how many more
   matched that need a permission or are off, and `data` and `screen` refusals name what would grant a path.
