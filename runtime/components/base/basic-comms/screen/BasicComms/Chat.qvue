@@ -2420,6 +2420,8 @@ const roomTemplate = `
             <template v-else>
                 <div class="col relative-position" style="min-height:0">
                     <div ref="scroller" class="absolute-full scroll q-pb-xs" @scroll="onScroll" @wheel.passive="anchor = null" @touchstart.passive="anchor = null">
+                        <!-- the list itself, in one element so one observer sees its height change (watchList) -->
+                        <div ref="scrollList" style="display:flow-root">
                         <div v-if="hasMoreBefore" class="text-center q-py-sm">
                             <q-btn flat dense no-caps size="sm" color="primary" :loading="loadingOlder" :label="t('Earlier messages')" @click="loadOlder"></q-btn></div>
                         <div v-else-if="gapBefore" class="text-center text-caption m-muted q-py-sm m-chat-gap" data-gap="before">
@@ -2461,6 +2463,7 @@ const roomTemplate = `
                             <q-icon name="sym_o_cloud_off" size="14px" class="q-mr-xs"></q-icon>{{t('Newer messages load when the server can be reached')}}</div>
                         <chat-pending v-for="pending in pendingMain" :key="pending.clientRef" :item="pending" :room="self"></chat-pending>
                         <chat-mesh-in v-for="line in meshMain" :key="'mesh-' + line.id" :item="line" :room="self"></chat-mesh-in>
+                        </div>
                     </div>
                     <q-btn v-if="!atBottom || hasMoreAfter" round unelevated size="sm" color="primary" icon="sym_o_arrow_downward" class="absolute"
                             style="right:16px;bottom:10px" :aria-label="t('Jump to the latest')" @click="jumpToLatest">
@@ -4099,7 +4102,10 @@ const chatRoom = {
             this.get('timeline', { chatRoomId: this.roomId, afterSeq: this.events[this.events.length - 1].eventSeq, limit: 50 }).then((page) => {
                 this.mergeNames(page.userNames);
                 const have = new Set(this.events.map((event) => Number(event.eventSeq)));
-                this.events = this.events.concat((page.eventList || []).filter((event) => !have.has(Number(event.eventSeq))));
+                const newer = (page.eventList || []).filter((event) => !have.has(Number(event.eventSeq)));
+                // the end of what was there is not the end now: he reads on from where he is, not from the newest (keepAtBottom)
+                if (newer.length) this.atBottom = false;
+                this.events = this.events.concat(newer);
                 this.hasMoreAfter = !!page.hasMoreAfter;
                 this.gapsOf(page, false, true);
                 this.loadingNewer = false;
@@ -4138,21 +4144,27 @@ const chatRoom = {
             el.scrollTop = el.scrollHeight;
             this.atBottom = true;
         },
-        // the on-screen keyboard (or a bar) made the list shorter: when he was at the bottom, one scroll to the bottom in
-        // the next frame. Cheap on a long room: no observers and no work per message; bursts of resize events (the
-        // keyboard animates) give one scroll a frame. Scrolled up to read, the list stays where it is ("Jump to the
-        // latest" shows the new messages).
+        // at the bottom, the newest message stays in view when the list gets shorter (the keyboard opens, the composer grows,
+        // a bar shows) or its content taller (an edit, a reaction, a preview, a picture); scrolled up to read, it stays
+        // where it is
         keepAtBottom() {
-            if (this.pinFrame) return;
-            const was = this.atBottom && !this.hasMoreAfter && !this.anchor;
-            if (!was) return;
-            this.pinFrame = window.requestAnimationFrame(() => {
-                this.pinFrame = 0;
-                const el = this.$refs.scroller;
-                if (!el) return;
-                this.pinHeight = el.clientHeight;
-                if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
-            });
+            const el = this.$refs.scroller;
+            if (!el) return;
+            this.pinHeight = el.clientHeight;
+            if (!this.atBottom || this.hasMoreAfter || this.anchor) return;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
+        },
+        // one observer of two heights, the scroller's and its content's: at most one call a frame, after the layout, and no
+        // work a message (an observer of the subtree made a long room lay out at each change)
+        watchList() {
+            const el = this.$refs.scroller || null;
+            if (el === this.pinEl || !window.ResizeObserver) return;
+            if (this.pinResize) this.pinResize.disconnect();
+            this.pinEl = el;
+            if (!el) return;
+            this.pinResize = new window.ResizeObserver(() => this.keepAtBottom());
+            this.pinResize.observe(el);
+            this.pinResize.observe(this.$refs.scrollList);
         },
         scrollToDivider(again) {
             if (!again) this.holdAnchor({ kind: 'divider' });
@@ -4271,7 +4283,6 @@ const chatRoom = {
                     if (wasAtBottom || event.senderUserId === me) this.scrollToBottom();
                     else if (event.type === 'message') this.newBelow++;
                 });
-                else if (wasAtBottom && mainTimeline && !isRow) this.$nextTick(() => this.keepAtBottom());
             }
             if (this.side === 'thread' && this.threadView.rootSeq != null) {
                 const before = this.threadView.events.length;
@@ -6231,6 +6242,7 @@ const chatRoom = {
         this.onViewport = () => this.keepAtBottom();
         if (window.visualViewport) window.visualViewport.addEventListener('resize', this.onViewport);
         window.addEventListener('resize', this.onViewport);
+        this.watchList();
         // the page's live location sender, held while a room shows (its banner here)
         if (moqui.chat && moqui.chat.live) {
             this.unsubscribe.push(moqui.chat.live.sender.hold());
@@ -6253,11 +6265,13 @@ const chatRoom = {
         if (this.resizer) this.resizer.disconnect();
         if (window.visualViewport) window.visualViewport.removeEventListener('resize', this.onViewport);
         window.removeEventListener('resize', this.onViewport);
-        if (this.pinFrame) window.cancelAnimationFrame(this.pinFrame);
+        if (this.pinResize) this.pinResize.disconnect();
         if (this.opened && moqui.chat) moqui.chat.closeRoom(this.roomId);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('room:' + this.$.uid, false);
         this.typingStop();
     },
+    // the list is there only once the room is read
+    updated() { this.watchList(); },
     template: roomTemplate
 };
 

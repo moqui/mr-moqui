@@ -1,5 +1,5 @@
 // The users and numbers of Chat's browser walks in the acceptance suite (test/acceptance/client: ChatSendLater, ChatInvites,
-// ChatPhoneNumbers, ChatSpam; plans/archive/Comms-Messaging2.md §1 Tests): chat.walk.a and chat.walk.b, with a password of their own,
+// ChatPhoneNumbers, ChatSpam, ChatKeepBottom; plans/archive/Comms-Messaging2.md §1 Tests): chat.walk.a and chat.walk.b, with a password of their own,
 // a mail account of chat.walk.a's for Compose's walk (ComposeBack), whose SMTP server is never reached (a draft only), and a phone
 // number of chat.walk.a's that texts and takes room texts, on an SMS bridge left disabled (nothing is sent: a
 // text out fails, as the walks expect), with a pair room of that number already in chat.walk.a's Spam & blocked, as the
