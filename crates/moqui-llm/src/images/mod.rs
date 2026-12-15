@@ -16,10 +16,12 @@
 //! A message or a tool's result never holds a picture: it names a stored one ([`ImageRef`]), a part of an
 //! `AgentArtifact` with its media type, size in pixels and hash. [`store`] makes and keeps it: once, upright and
 //! without metadata, at the largest size any model takes ([`STORED_SIDE`]). [`send`] reads it for a request, scaled
-//! for the model, or says in the text why the model is not shown it.
+//! for the model, or says in the text why the model is not shown it. [`tokens`] counts it, and says which are left out
+//! when a conversation must give room.
 
 pub mod send;
 pub mod store;
+pub mod tokens;
 
 #[cfg(test)]
 mod tests;
@@ -59,6 +61,9 @@ pub struct ImageRef {
     pub size: u64,
     /// The SHA-256 of its bytes, in hex.
     pub sha256: String,
+    /// No longer sent ([`tokens`]): its message keeps the line that names it. Never in what is stored of the image.
+    #[serde(skip)]
+    pub left_out: bool,
 }
 
 impl ImageRef {

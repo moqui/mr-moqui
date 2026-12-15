@@ -925,7 +925,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
-| `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `digests, reasoning, canvas, tails, summary, current`; `full` ends the run `context_full` |
+| `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, images, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `images, digests, reasoning, canvas, tails, summary, current, newest-images`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
@@ -1738,12 +1738,19 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   is decided for each model a call goes to, its fallback too. A request carries at most what its provider takes (600
   images on Claude, 100 with a window of 200k or less, 500 elsewhere, and 24 MB of base64), the newest first. The
   content log keeps an image's type, size and hash, not the image.
+  An image's tokens are counted by its model's rule and apart from the text's (`AgentMessage.metadataJson`
+  `promptImageTokens`), so they do not skew the characters a token: on Claude one for each 28 by 28 pixels, at most
+  1,568, or 4,784 with an `image-max-side` over 1568; elsewhere an estimate of one for each 32 by 32. An older image is
+  left out only when the window is compacted, or when a request would pass its provider's limits (then down to half of
+  them): its line stays, saying so. Until then every image is sent again in each call, since a changed message loses
+  the provider's cache and the reasoning after it.
 - **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
   prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
-  calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool
-  results, replayed reasoning, old canvases, old tails, a summary of the turns before the last three user messages (on the
-  agent's model, `summary.md`), and last the turn in progress. What a compaction did is stored with the messages (a
-  result part's `digest`, a message's `tailLine` and `reasoningStripped`, a call part's `compactedArguments`, `compacted`
+  calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: the images before the
+  newest two, digests of older tool results, replayed reasoning, old canvases, old tails, a summary of the turns before
+  the last three user messages (on the agent's model, `summary.md`), and last the turn in progress, then the newest
+  images. What a compaction did is stored with the messages (a result part's `digest`, its or a message's
+  `imagesLeftOut`, a message's `tailLine` and `reasoningStripped`, a call part's `compactedArguments`, `compacted`
   messages and the conversation's `compactionSummary`), so the drawer's history still shows every message whole and the
   calls between compactions share the provider's prefix cache. A provider's overflow compacts at once.
 - **Small models** (plan 7.9). A model's `tool-mode="json"` freezes its conversations' prefix with the tools as signatures

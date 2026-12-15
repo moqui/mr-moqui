@@ -1,0 +1,148 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! What the images of a request cost in tokens, and when the older ones are left out.
+//!
+//! Their tokens are counted apart from the text's: the estimate of a text learns its characters a token from what the
+//! provider reports ([`crate::tokens`]), which an image's tokens would skew. So the count an estimate starts from is
+//! the reported one less these, and these are added again for the images sent now.
+//!
+//! An image is left out only by a compaction ([`crate::window::compact`], its first stage), or when a request would
+//! pass what its provider takes ([`super::send::Limits`]): a message that changes loses the provider's cache of all
+//! after it. Which were left out is stored with their message ([`mark`], [`marks`]), so the next call sends the same.
+
+use serde_json::{json, Map, Value as Json};
+
+use moqui_core::service::model_image::fitted;
+
+use super::send::Limits;
+use super::{side_of, ImageRef};
+use crate::provider::ModelRequest;
+use crate::registry::Target;
+
+/// The newest images a compaction keeps as long as it can.
+pub const KEEP_IMAGES: usize = 2;
+/// The tokens of the line that names an image, about.
+const LINE_TOKENS: u64 = 40;
+/// The side of Claude's visual tokens, in pixels.
+const CLAUDE_PATCH: u32 = 28;
+/// The patch other models are counted by: OpenAI's newer models and Qwen take one token for 32 by 32 pixels, and those
+/// that count by tiles come near it. An estimate: nothing but the provider's report gives the number.
+const OTHER_PATCH: u32 = 32;
+/// Claude scales an image down to this many tokens: the models that take 1568 pixels, and those that take more.
+const CLAUDE_CAP: u64 = 1568;
+const CLAUDE_LARGE_CAP: u64 = 4784;
+
+/// How a model counts images, and how many a request to it may carry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageRule {
+    /// Whether the model sees at all; with no sight an image costs its line.
+    pub sees: bool,
+    side: u32,
+    patch: u32,
+    /// The most tokens of one image.
+    cap: u64,
+    pub limits: Limits,
+}
+
+impl ImageRule {
+    pub fn of(target: &Target) -> Self {
+        let side = side_of(target.model.behavior.image_max_side);
+        let (patch, cap) = if !target.is_claude() {
+            (OTHER_PATCH, u64::MAX)
+        } else if side > super::DEFAULT_SIDE {
+            (CLAUDE_PATCH, CLAUDE_LARGE_CAP)
+        } else {
+            (CLAUDE_PATCH, CLAUDE_CAP)
+        };
+        Self {
+            sees: target.sees_images(),
+            side,
+            patch,
+            cap,
+            limits: Limits::of(target),
+        }
+    }
+
+    /// The tokens of `images`, each with the line that names it.
+    pub fn tokens<'a>(&self, images: impl IntoIterator<Item = &'a ImageRef>) -> u64 {
+        images
+            .into_iter()
+            .map(|image| {
+                if !self.sees || image.left_out {
+                    return LINE_TOKENS;
+                }
+                let (width, height) = fitted(image.width, image.height, self.side);
+                let patches = u64::from(width.div_ceil(self.patch)) * u64::from(height.div_ceil(self.patch));
+                patches.min(self.cap) + LINE_TOKENS
+            })
+            .sum()
+    }
+
+    /// The tokens of a request's images.
+    pub fn of_request(&self, request: &ModelRequest) -> u64 {
+        self.tokens(request.history.iter().flat_map(|message| &message.images))
+    }
+
+    /// How many of the newest of `images`, oldest first, stay when the older must go because the request would pass its
+    /// limits: those within half of them, so the next image does not change the history again. `None` when all fit.
+    pub fn over_limits(&self, images: &[&ImageRef]) -> Option<usize> {
+        if !self.sees || self.limits.newest_that_fit(images) == images.len() {
+            return None;
+        }
+        let half = Limits {
+            count: self.limits.count / 2,
+            base64: self.limits.base64 / 2,
+        };
+        Some(half.newest_that_fit(images).max(KEEP_IMAGES))
+    }
+}
+
+/// Whether `request` carries more images than `target` takes, so the older ones must go.
+pub fn over_limits(request: &ModelRequest, target: &Target) -> bool {
+    let shown: Vec<&ImageRef> = request
+        .history
+        .iter()
+        .flat_map(|message| &message.images)
+        .filter(|image| !image.left_out)
+        .collect();
+    !shown.is_empty() && ImageRule::of(target).over_limits(&shown).is_some()
+}
+
+/// The key, in a message's or a result part's metadata, of the images left out.
+const LEFT_OUT: &str = "imagesLeftOut";
+
+fn key(image: &ImageRef) -> String {
+    format!("{}:{}", image.artifact_id, image.part_seq)
+}
+
+/// Mark the `images` the stored `metadata` says were left out.
+pub fn mark(images: &mut [ImageRef], metadata: &Map<String, Json>) {
+    let Some(left_out) = metadata.get(LEFT_OUT).and_then(Json::as_array) else {
+        return;
+    };
+    for image in images {
+        let key = key(image);
+        image.left_out = left_out.iter().any(|known| known.as_str() == Some(&key));
+    }
+}
+
+/// Put which of `images` were left out in `metadata`, to be stored. Out: whether any was.
+pub fn marks(images: &[ImageRef], metadata: &mut Map<String, Json>) -> bool {
+    let left_out: Vec<String> = images.iter().filter(|image| image.left_out).map(key).collect();
+    if left_out.is_empty() {
+        return false;
+    }
+    metadata.insert(LEFT_OUT.to_string(), json!(left_out));
+    true
+}

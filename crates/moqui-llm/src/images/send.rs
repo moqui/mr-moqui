@@ -153,6 +153,9 @@ impl Pictures {
     }
 
     pub fn sight(&self, image: &ImageRef) -> Sight<'_> {
+        if image.left_out {
+            return Sight::LeftOut;
+        }
         if let Some(may_turn_on) = self.blind {
             return Sight::Blind { may_turn_on };
         }
@@ -193,12 +196,18 @@ pub fn unresolved(request: &ModelRequest) -> bool {
 }
 
 /// The images of `request` as `target` gets them, read from where they are stored (through `facade`, else the one of
-/// the context entered): the newest that fit its [`Limits`]. One that cannot be read is logged and its line says so.
+/// the context entered): the newest that fit its [`Limits`] (a run left the older ones out for good before, but not for
+/// a fallback model that takes fewer). One that cannot be read is logged and its line says so.
 pub fn resolve(request: &ModelRequest, target: &Target, facade: Option<&EntityFacade>) -> Pictures {
     if !target.sees_images() {
         return Pictures::blind(target.endpoint.protocol != ProtocolId::Local);
     }
-    let images: Vec<&ImageRef> = request.history.iter().flat_map(|message| &message.images).collect();
+    let images: Vec<&ImageRef> = request
+        .history
+        .iter()
+        .flat_map(|message| &message.images)
+        .filter(|image| !image.left_out)
+        .collect();
     let (older, newest) = images.split_at(images.len() - Limits::of(target).newest_that_fit(&images));
     let mut pictures = Pictures {
         left_out: older.iter().map(|image| key(image)).collect(),

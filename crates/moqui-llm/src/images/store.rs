@@ -202,6 +202,7 @@ fn write_part(
         height: image.height,
         size: image.bytes.len() as u64,
         sha256: moqui_core::resource::blob::blob_id(&image.bytes),
+        left_out: false,
     };
     resources.write_bytes(&location, &image.bytes)?;
     let data = json!({
@@ -259,6 +260,7 @@ fn read_part(row: &EntityValue, artifact_id: &str, part_seq: i64) -> Option<(Ima
         height: side("height")?,
         size: data.get("size").and_then(Json::as_u64)?,
         sha256: text("sha256")?,
+        left_out: false,
     };
     Some((image, data))
 }

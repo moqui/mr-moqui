@@ -19,25 +19,28 @@
 //! its newest message. A compaction happens only when a request is over the model's high watermark (or the provider
 //! said the window overflowed), and works in stages until the request is under the low watermark:
 //!
-//! 1. tool results older than the last two completed turns become one-line digests (the call stays with its result,
+//! 1. the images before the newest two are no longer shown, and their messages keep the line that names them
+//!    ([`super::images::tokens`]); a request with more images than its provider takes does this alone;
+//! 2. tool results older than the last two completed turns become one-line digests (the call stays with its result,
 //!    and the ids and paths the result returned stay in the digest);
-//! 2. the reasoning replayed with completed turns is left out;
-//! 3. canvas programs other than the latest become `[canvas v2 replaced by v3]`;
-//! 4. the `<context>` tails of older user messages become one line;
-//! 5. the turns before the last three user messages are summarized (`summary.md`, on the agent's model, with a
+//! 3. the reasoning replayed with completed turns is left out;
+//! 4. canvas programs other than the latest become `[canvas v2 replaced by v3]`;
+//! 5. the `<context>` tails of older user messages become one line;
+//! 6. the turns before the last three user messages are summarized (`summary.md`, on the agent's model, with a
 //!    deterministic fallback when the call fails) and no longer sent;
-//! 6. only when the request is still over the budget, the results of the turn in progress before its last two are
-//!    digested; failing that the turn cannot go on ([`Outcome::full`]).
+//! 7. only when the request is still over the budget, the results of the turn in progress before its last two are
+//!    digested, then the newest images go too; failing that the turn cannot go on ([`Outcome::full`]).
 //!
 //! After any of them, the replayed reasoning of every assistant message after the first message it changed is left out
 //! too ([`strip_reasoning_after_change`]): a provider may bind a reasoning block to everything before it (Claude's
 //! preserved thinking signs a block with the conversation's prefix, and a block whose prefix changed is refused, 400),
 //! and the reasoning made after the compaction is bound to the compacted history, which the next calls send again.
 //!
-//! The newest user message and its tail are never touched. What a compaction did is stored with the messages
-//! ([`persist`]): a digest in its tool result part's metadata, a one-line tail and a stripped reasoning in the message's
-//! metadata, a replaced canvas in its tool call part's metadata, a summarized message as `compacted`, and the summary on
-//! the conversation (`compactionSummary`, `compactedThroughSeq`); the next calls send exactly what this one did. The
+//! The text of the newest user message and its tail are never touched. What a compaction did is stored with the
+//! messages ([`persist`]): a digest in its tool result part's metadata, a one-line tail and a stripped reasoning in the
+//! message's metadata, the images left out in either, a replaced canvas in its tool call part's metadata, a summarized
+//! message as `compacted`, and the summary on the conversation (`compactionSummary`, `compactedThroughSeq`); the next
+//! calls send exactly what this one did. The
 //! summary goes in as untrusted text ([`summary_block`]): it is made from tool results.
 
 use std::collections::HashMap;
@@ -47,6 +50,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Map, Value as Json};
 
+use super::images::tokens::{self as image_tokens, ImageRule, KEEP_IMAGES};
+use super::images::ImageRef;
 use super::prompt::caps;
 use super::provider::{Message, ReplayBag, Role, ToolCall};
 use super::tokens::Window;
@@ -136,7 +141,8 @@ pub struct History {
     pub summary: Option<String>,
     /// The last message the summary covers.
     pub summarized_through: Option<i64>,
-    /// The prompt tokens the provider reported for the newest reply's request, and that request's characters.
+    /// The prompt tokens the provider reported for the newest reply's request, less those of its images, and that
+    /// request's characters.
     pub anchor: Option<(u64, usize)>,
 }
 
@@ -234,6 +240,12 @@ impl History {
         let (messages, tail) = self.messages();
         messages_chars(&messages) + tail.map_or(0, |tail| tail.chars().count())
     }
+
+    /// The images of the messages as sent, oldest first, those left out with them.
+    pub fn images(&self) -> impl Iterator<Item = &ImageRef> {
+        let sent = self.entries.iter().filter(|entry| !entry.compacted);
+        sent.flat_map(|entry| &entry.message.images)
+    }
 }
 
 /// The characters of messages as the token estimate counts them.
@@ -269,12 +281,14 @@ pub struct Budget {
     pub fixed_chars: usize,
     pub chars_per_token: f64,
     pub window: Window,
+    pub images: ImageRule,
 }
 
 impl Budget {
     /// The tokens of a request with this history.
     pub fn tokens(&self, history: &History) -> u64 {
-        ((self.fixed_chars + history.chars()) as f64 / self.chars_per_token.max(0.5)).ceil() as u64
+        let text = ((self.fixed_chars + history.chars()) as f64 / self.chars_per_token.max(0.5)).ceil() as u64;
+        text + self.images.tokens(history.images())
     }
 }
 
@@ -288,10 +302,12 @@ pub struct SummaryInput {
 /// What a compaction did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
-    /// The stages applied, in order: digests, reasoning, canvas, tails, summary, current.
+    /// The stages applied, in order: images, digests, reasoning, canvas, tails, summary, current, newest-images.
     pub stages: Vec<&'static str>,
     pub before: u64,
     pub after: u64,
+    /// The images no longer shown.
+    pub images: usize,
     pub digested: usize,
     pub summarized: usize,
     /// The summary is the deterministic one: the model's call failed.
@@ -326,11 +342,28 @@ pub fn compact(
     };
     let low = budget.window.low;
     let done = |history: &History, outcome: &Outcome| budget.tokens(history) <= low && (!force || outcome.changed());
-    if done(history, &outcome) && !force {
+    let shown: Vec<&ImageRef> = history.images().filter(|image| !image.left_out).collect();
+    let only_images = budget
+        .images
+        .over_limits(&shown)
+        .filter(|_| !force && !needs_compaction(outcome.before, &budget.window));
+    if only_images.is_none() && done(history, &outcome) && !force {
         outcome.after = outcome.before;
         return outcome;
     }
-    let completed = completed_from(history, KEEP_COMPLETED_TURNS);
+    if budget.images.sees {
+        outcome.images = leave_images_out(history, only_images.unwrap_or(KEEP_IMAGES));
+        if outcome.images > 0 {
+            outcome.stages.push("images");
+        }
+    }
+    // too many images for the provider, though there is room for the rest
+    if only_images.is_some() {
+        strip_reasoning_after_change(history);
+        outcome.after = budget.tokens(history);
+        return outcome;
+    }
+    let completed = completed_from(history, KEEP_COMPLETED_TURNS).filter(|_| !done(history, &outcome));
     if let Some(end) = completed {
         let digested = digest_range(history, 0, end);
         if digested > 0 {
@@ -359,6 +392,15 @@ pub fn compact(
         if digested > 0 {
             outcome.digested += digested;
             outcome.stages.push("current");
+        }
+    }
+    for keep in (0..KEEP_IMAGES).rev() {
+        if budget.images.sees && budget.tokens(history) > budget.window.budget {
+            let more = leave_images_out(history, keep);
+            if more > 0 && !outcome.stages.contains(&"newest-images") {
+                outcome.stages.push("newest-images");
+            }
+            outcome.images += more;
         }
     }
     strip_reasoning_after_change(history);
@@ -392,10 +434,35 @@ pub fn summarize_now(
         outcome.summary_fallback = fallback;
         outcome.stages.push("summary");
     }
+    // the history changes anyway, so the older images go too
+    if outcome.changed() && budget.images.sees {
+        outcome.images = leave_images_out(history, KEEP_IMAGES);
+        if outcome.images > 0 {
+            outcome.stages.push("images");
+        }
+    }
     strip_reasoning_after_change(history);
     outcome.after = budget.tokens(history);
     outcome.full = outcome.after > budget.window.budget;
     outcome
+}
+
+/// Stage 1: the images before the newest `keep` are left out. Out: how many more are now.
+fn leave_images_out(history: &mut History, keep: usize) -> usize {
+    let mut kept = 0;
+    let mut left_out = 0;
+    for entry in history.entries.iter_mut().rev().filter(|entry| !entry.compacted) {
+        for image in entry.message.images.iter_mut().rev().filter(|image| !image.left_out) {
+            if kept < keep {
+                kept += 1;
+                continue;
+            }
+            image.left_out = true;
+            entry.dirty = true;
+            left_out += 1;
+        }
+    }
+    left_out
 }
 
 /// The entry where the last `keep` completed turns start (the turns before the newest user message), when there are
@@ -450,7 +517,7 @@ fn call_index(history: &History) -> HashMap<String, ToolCall> {
         .collect()
 }
 
-/// Stage 2: the replayed reasoning of completed turns. Out: whether any was left out.
+/// Stage 3: the replayed reasoning of completed turns. Out: whether any was left out.
 fn strip_reasoning(history: &mut History) -> bool {
     let Some(newest) = history.newest_user() else {
         return false;
@@ -493,7 +560,7 @@ fn strip_reasoning_after_change(history: &mut History) -> bool {
     any
 }
 
-/// Stage 3: every canvas program but the latest becomes `[canvas v2 replaced by v3]`. Out: whether any was.
+/// Stage 4: every canvas program but the latest becomes `[canvas v2 replaced by v3]`. Out: whether any was.
 fn replace_canvases(history: &mut History) -> bool {
     let versions: HashMap<String, u32> = history
         .entries
@@ -562,7 +629,7 @@ fn canvas_version(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Stage 4: the tails of user messages before the newest become one line. Out: whether any did.
+/// Stage 5: the tails of user messages before the newest become one line. Out: whether any did.
 fn shorten_tails(history: &mut History) -> bool {
     let Some(newest) = history.newest_user() else {
         return false;
@@ -600,7 +667,7 @@ pub fn tail_line(tail: &str) -> String {
     format!("<context>{text}</context>")
 }
 
-/// Stage 5: the turns before the last [`KEEP_USER_TURNS`] user messages are summarized and no longer sent. Out: how many
+/// Stage 6: the turns before the last [`KEEP_USER_TURNS`] user messages are summarized and no longer sent. Out: how many
 /// messages were summarized, and whether the summary is the fallback.
 fn summarize_older(
     history: &mut History,
@@ -678,6 +745,9 @@ fn transcript_of(history: &History, indexes: &[usize], calls: &HashMap<String, T
             out.push_str(&line);
             out.push('\n');
         }
+        for image in &entry.message.images {
+            out.push_str(&format!("with the image {}: {}\n", image.reference(), image.name));
+        }
     }
     out
 }
@@ -739,7 +809,7 @@ fn fallback_summary(history: &History, indexes: &[usize], calls: &HashMap<String
     text
 }
 
-/// Stage 6: the results of the turn in progress before its last [`KEEP_CURRENT_RESULTS`]. Out: how many were digested.
+/// Stage 7: the results of the turn in progress before its last [`KEEP_CURRENT_RESULTS`]. Out: how many were digested.
 fn digest_current(history: &mut History) -> usize {
     let Some(newest) = history.newest_user() else {
         return 0;
@@ -971,7 +1041,8 @@ pub(crate) fn active_messages(conversation_id: &str, through: Option<i64>) -> Co
 }
 
 /// The history of a conversation as stored: its active messages with their parts and what compaction did, its
-/// summary, and the anchor of the estimate (the newest assistant message's `tokenCount` and `promptChars`).
+/// summary, and the anchor of the estimate (the newest assistant message's `tokenCount` less its `promptImageTokens`,
+/// and `promptChars`).
 ///
 /// # Errors
 ///
@@ -1053,6 +1124,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                 } else {
                     format!("{}\n\n{}", text_parts(), files.join("\n"))
                 };
+                image_tokens::mark(&mut images, &metadata);
                 let message = Message {
                     images,
                     ..Message::user(text)
@@ -1091,7 +1163,11 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                         .filter(|n| *n > 0),
                     metadata.get("promptChars").and_then(Json::as_u64),
                 ) {
-                    history.anchor = Some((tokens, usize::try_from(chars).unwrap_or(usize::MAX)));
+                    let of_images = metadata.get("promptImageTokens").and_then(Json::as_u64).unwrap_or(0);
+                    history.anchor = Some((
+                        tokens.saturating_sub(of_images),
+                        usize::try_from(chars).unwrap_or(usize::MAX),
+                    ));
                 }
                 let mut entry = Entry::new(message, &message_id, seq);
                 entry.reasoning_stripped = metadata.get("reasoningStripped").and_then(Json::as_bool) == Some(true);
@@ -1115,6 +1191,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                     );
                     message.is_error = meta.get("isError").and_then(Json::as_bool).unwrap_or(false);
                     message.images = crate::images::of_result(&json_map(text_of(part, "dataJson")));
+                    image_tokens::mark(&mut message.images, &meta);
                     let mut entry = Entry::new(message, &message_id, seq);
                     entry.part_seq = int_of(part, "partSeq");
                     entry.digest = meta.get("digest").and_then(Json::as_str).map(str::to_string);
@@ -1128,8 +1205,8 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
     Ok(history)
 }
 
-/// Store what a compaction changed, in the transaction in place: digests on the result parts, one-line tails and
-/// stripped reasoning on the messages, replaced canvases on the call parts, summarized messages as `compacted`, and the
+/// Store what a compaction changed, in the transaction in place: digests on the result parts, the images left out on
+/// theirs or on their message, one-line tails and stripped reasoning on the messages, replaced canvases on the call parts, summarized messages as `compacted`, and the
 /// summary on the conversation.
 ///
 /// # Errors
@@ -1147,11 +1224,14 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
         }
         match entry.role() {
             Role::Tool => {
-                let (Some(part_seq), Some(digest)) = (entry.part_seq, &entry.digest) else {
+                let mut metadata = entry.metadata.clone();
+                let left_out = image_tokens::marks(&entry.message.images, &mut metadata);
+                let Some(part_seq) = entry.part_seq.filter(|_| left_out || entry.digest.is_some()) else {
                     continue;
                 };
-                let mut metadata = entry.metadata.clone();
-                metadata.insert("digest".to_string(), json!(digest));
+                if let Some(digest) = &entry.digest {
+                    metadata.insert("digest".to_string(), json!(digest));
+                }
                 facade
                     .find(PART)?
                     .eq("messageId", Value::string(&entry.message_id))
@@ -1167,6 +1247,7 @@ pub fn persist(facade: &EntityFacade, conversation_id: &str, history: &History) 
                 if let Some(line) = &entry.tail_line {
                     metadata.insert("tailLine".to_string(), json!(line));
                 }
+                image_tokens::marks(&entry.message.images, &mut metadata);
                 update_message_metadata(facade, &entry.message_id, metadata)?;
             }
             Role::Assistant => {

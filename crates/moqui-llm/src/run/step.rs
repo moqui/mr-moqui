@@ -45,6 +45,7 @@ use super::{
     Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
     RUN, TOOL_CALL,
 };
+use crate::images::tokens::{self as image_tokens, ImageRule};
 use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
     self, CallOptions, Finish, Message, ModelRequest, ProviderEvent, Recorder, ReplayBag, Role, Signal,
@@ -795,7 +796,6 @@ fn store_result_with(
                     "brief",
                     brief,
                 )),
-                ..Part::default()
             }],
             None,
             None,
@@ -1815,7 +1815,7 @@ impl Turn {
         // the window (plan 7.8): compacted in stages only over the high watermark, so the calls between compactions
         // share the prefix cache
         let estimate = estimate(&request, &history, target);
-        if window::needs_compaction(estimate, &window) {
+        if window::needs_compaction(estimate, &window) || image_tokens::over_limits(&request, target) {
             let outcome = compactor.run(target, &request, &mut history, &window, How::Watermark)?;
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
             let full = outcome.full;
@@ -1969,7 +1969,9 @@ impl Turn {
             return Ok(Next::Stop);
         }
         let sent_chars = crate::tokens::RequestChars::sent(&request, target).total();
-        if reply.usage.input > 0 {
+        // an image's tokens are an estimate of their own, so a request with one teaches nothing of its text
+        let sent_image_tokens = ImageRule::of(target).of_request(&request);
+        if reply.usage.input > 0 && sent_image_tokens == 0 {
             crate::tokens::observe(
                 &target.model,
                 sent_chars,
@@ -2040,6 +2042,9 @@ impl Turn {
                 Value::I64(i64::try_from(reply.usage.input).unwrap_or(i64::MAX)),
             );
             metadata.insert("promptChars".to_string(), json!(sent_chars));
+            if sent_image_tokens > 0 {
+                metadata.insert("promptImageTokens".to_string(), json!(sent_image_tokens));
+            }
         }
         // links no tool returned are made plain in every assistant text before it is stored, a step's that also calls
         // a tool included, so a conversation read again (a reload, another tab) shows none live (plan 7.7, SEC-AI-92)
@@ -3239,10 +3244,11 @@ fn request_from(
 }
 
 /// The tokens of `request`: the provider's count of the newest reply's request plus the characters added since, by the
-/// model's calibration (plan 7.8).
+/// model's calibration (plan 7.8), with the tokens of its images.
 fn estimate(request: &ModelRequest, history: &window::History, target: &Target) -> u64 {
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     crate::tokens::Estimator::for_model(&target.model).since(history.anchor, chars)
+        + ImageRule::of(target).of_request(request)
 }
 
 /// The share of `input` read from the cache, when there was input.
@@ -3253,8 +3259,8 @@ fn cache_ratio(cached: u64, input: u64) -> Option<f64> {
 /// The `compaction` event of a compaction.
 fn compaction_event(step_seq: i64, outcome: &window::Outcome) -> Json {
     json!({"stepSeq": step_seq, "stages": outcome.stages, "beforeTokens": outcome.before, "afterTokens": outcome.after,
-        "digested": outcome.digested, "summarized": outcome.summarized, "summaryFallback": outcome.summary_fallback,
-        "full": outcome.full})
+        "images": outcome.images, "digested": outcome.digested, "summarized": outcome.summarized,
+        "summaryFallback": outcome.summary_fallback, "full": outcome.full})
 }
 
 /// What a compaction needs of the step, borrowed apart from its event sink (which streams the call meanwhile).
@@ -3329,6 +3335,7 @@ impl Compactor<'_> {
             fixed_chars: chars.system + chars.tools,
             chars_per_token,
             window: *window,
+            images: ImageRule::of(target),
         };
         let prompt = PromptTexts::of(self.factory).summary;
         let mut summarize = |input: &window::SummaryInput| self.summarize(target, &prompt, input);

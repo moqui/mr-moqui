@@ -22,6 +22,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::store::{self, Place};
+use super::tokens::ImageRule;
 use super::*;
 use crate::provider::fake::{self, Step};
 use crate::run::{start_run, wait_for, RunState, StartRequest};
@@ -255,6 +256,38 @@ fn a_model_is_shown_pictures_by_its_vision_verdict() {
     }
     turn(&bed, Some(&conversation_id), &json!({}));
     assert_eq!(results(&bed)[..2], seen[..], "the same bytes each call");
+
+    // a compaction leaves the oldest out, and is stored: each call after it sends that
+    let mut history = crate::window::load(&bed.facade, &conversation_id).unwrap();
+    let (tokens, chars) = history.anchor.unwrap();
+    assert!(tokens > 0 && chars > 0);
+    let target = crate::facade(&bed.factory)
+        .resolve_feature(&bed.facade, "assist")
+        .unwrap();
+    let budget = crate::window::Budget {
+        fixed_chars: 0,
+        chars_per_token: 4.0,
+        window: crate::tokens::Window::for_model(&target.model, None, false),
+        images: ImageRule::of(&target),
+    };
+    let outcome = crate::window::compact(&mut history, &budget, true, &mut |_| None);
+    assert_eq!(
+        (outcome.stages.first(), outcome.images),
+        (Some(&"images"), 1),
+        "{outcome:?}"
+    );
+    crate::window::persist(&bed.facade, &conversation_id, &history).unwrap();
+    for _ in 0..2 {
+        turn(&bed, Some(&conversation_id), &json!({}));
+        let after = results(&bed);
+        assert_eq!(after[0]["images"], Json::Null);
+        let text = after[0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("An older image, no longer shown") && text.ends_with("Taken."),
+            "{text}"
+        );
+        assert_eq!(after[1], seen[1]);
+    }
 }
 
 /// A read tool, which may write nothing itself, gives a picture: it is stored as the conversation's, named in the
@@ -300,4 +333,45 @@ fn a_tools_picture_is_stored_with_its_result_and_goes_with_the_conversation() {
     assert_eq!((cleaned.conversations, cleaned.failed), (1, 0));
     assert!(artifacts().is_empty());
     assert!(bed.facade.read_db_resource_bytes(&location).unwrap().is_none());
+}
+
+/// Claude's own examples (its vision guide), on both of its resolution tiers, and the estimate of another model.
+#[test]
+fn an_images_tokens_follow_the_models_rule() {
+    use crate::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
+    let mut target = crate::registry::Target {
+        endpoint: EndpointConf::new("a", ProtocolId::AnthropicMessages, "https://api.anthropic.com"),
+        model: ModelConf::new("a", "a", "claude-sonnet-5-5"),
+        reasoning: ReasoningLevel::None,
+        feature: None,
+        fell_back_from: None,
+    };
+    let image = |width: u32, height: u32| ImageRef {
+        artifact_id: "1".to_string(),
+        part_seq: 1,
+        name: "x".to_string(),
+        media_type: "image/png".to_string(),
+        width,
+        height,
+        size: 1,
+        sha256: String::new(),
+        left_out: false,
+    };
+    let tokens = |target: &crate::registry::Target, width: u32, height: u32| {
+        let rule = ImageRule::of(target);
+        // less the line that names it, all an image left out costs
+        let mut gone = image(width, height);
+        gone.left_out = true;
+        rule.tokens([&image(width, height)]) - rule.tokens([&gone])
+    };
+    assert_eq!(tokens(&target, 200, 200), 64);
+    assert_eq!(tokens(&target, 1092, 1092), 1521);
+    assert_eq!(tokens(&target, 1920, 1080), 1568, "the standard tier's most");
+    target.model.behavior.image_max_side = Some(2576);
+    assert_eq!(tokens(&target, 1920, 1080), 2691);
+    assert_eq!(tokens(&target, 2576, 1449), 4784);
+    target.model.name = "another".to_string();
+    assert_eq!(tokens(&target, 1920, 1080), 0, "not shown to a model that does not see");
+    target.model.behavior.vision = Some(true);
+    assert_eq!(tokens(&target, 1920, 1080), 60 * 34);
 }

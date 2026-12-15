@@ -64,6 +64,7 @@ use serde_json::{json, Map, Value as Json};
 
 use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
 use super::images::send::{self, Picture, Pictures, Sight};
+use super::images::tokens::ImageRule;
 use super::images::ImageRef;
 use super::registry::Target;
 use super::usage::{self, CallRecord, CallSource, Usage};
@@ -1754,7 +1755,8 @@ fn admit_attempt(
         return Ok(None);
     };
     let chars = crate::tokens::RequestChars::sent(request, target).total();
-    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
+    let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars)
+        + ImageRule::of(target).of_request(request);
     let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
     let cached_input = options
         .cached
