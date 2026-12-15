@@ -47,7 +47,8 @@ pub fn report(request: &GateRequest<'_>, opener: Opener, error: &str) -> String 
     let lock = seal_path.with_file_name(format!("{}.lock", file::FILE_NAME));
     let loaded = file::load(&seal_path);
     let purpose = conf_attribute(request.conf, PURPOSE);
-    let production = purpose == "production" && !super::test_run();
+    let seal_purpose = super::seal_purpose(request.conf, request.overrides, request.conf_files);
+    let production = seal_purpose == "production" && !super::test_run();
     let method = conf_attribute(request.conf, "seal@method");
     let runtime_conf = request
         .conf_files
@@ -86,9 +87,11 @@ pub fn report(request: &GateRequest<'_>, opener: Opener, error: &str) -> String 
         if purpose.is_empty() { "(unset)" } else { &purpose },
         purpose_source(request),
         if purpose == "production" && super::test_run() {
-            " (a test run: not production to the seal)"
+            " (a test run: not production to the seal)".to_string()
+        } else if seal_purpose != purpose {
+            format!(" (the seal takes the conf files' {seal_purpose}: an environment name or runtime/.env does not lower it)")
         } else {
-            ""
+            String::new()
         }
     );
     let _ = writeln!(

@@ -1733,7 +1733,11 @@ The method is fixed at init: `seal.json` records it, and a conf, `.env` or envir
 and logged, so whoever can write those files cannot move the server to the `dev` seal. Only `rekey` changes it.
 `seal@socket`, `seal@systemd-creds-command`, `seal@unseal-max-delay-seconds` and the `kms-*` and `transit-*`
 settings are read from the conf files only: an environment name or `runtime/.env` that sets one is ignored, with an
-error logged. The `tpm` program is never taken
+error logged. For the seal's own rules (the `dev` seal made at a first start, and refused on a production instance)
+`instance@purpose` is the conf files' when an environment name or `runtime/.env` would lower it: one that sets `dev`
+over a production conf is ignored there, with an error logged, while the components still load by the merged purpose. A
+process property (`-D`, as `./moq run -D` and the Desktop app's node pass it) stands, and so does an outside
+`production`. A dev instance sets its purpose in a conf file, as `runtime/conf/MoquiDevConf.xml` does. The `tpm` program is never taken
 from `seal.json`, so a restored bundle cannot name a program to run.
 
 **The file's MAC.** Outside the wrapped values, `seal.json` is plain text: its method and the method's settings (a
