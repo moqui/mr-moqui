@@ -18,12 +18,23 @@
 //! fields Agent Code uses too), among those its agent has (`AgentDefinition.modes`). A run keeps the mode it started
 //! with, but works in the conversation's as it is at each step ([`of_run`]), so a change applies from the next one. A
 //! worker's run is never wider than the run that called it.
+//!
+//! In Plan every write is refused when the call is made, with the code `plan_mode` and what to do instead, whatever the
+//! agent was told: a tool classed as a write before it runs ([`before`]), what a tool asks to have approved in
+//! [`super::request`] ([`check`]), and the few writes that ask for no approval by their tools ([`refuse`]: `remember` and
+//! `save_skill` when the user plainly asked, the terminal's typing once approved, a presentation). The exceptions are
+//! named ([`PlanAllows`]). What the user does is never refused: approving a card that waited when Plan was turned on, and
+//! a button of a canvas, which makes its own approval.
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
+use super::ApprovalRequest;
+use crate::run::context::TurnContext;
 use crate::run::{AgentDef, RunRow, CONVERSATION};
 use crate::text_of;
+use crate::tools::format::ToolError;
+use crate::tools::{caps, AgentTool, ToolOutcome};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
 /// The mode of a conversation or a run, the narrowest first.
@@ -170,6 +181,71 @@ pub(crate) fn of_run(facade: &EntityFacade, run: &RunRow) -> Result<Mode, Error>
         parent = manager.parent_run_id;
     }
     Ok(mode)
+}
+
+/// What an agent may ask approval for in Plan; everything else is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanAllows {
+    /// The first read of a terminal session in a run, which covers reading it alone.
+    TerminalRead,
+    /// A Markdown file of a plan folder (`propose_edit` checks the place).
+    PlanFile,
+    /// The plan itself (`present_plan`).
+    Plan,
+}
+
+/// Whether the call being made is made in Plan.
+pub fn planning(ctx: &TurnContext<'_>) -> bool {
+    ctx.approvals.run_mode == Mode::Plan
+}
+
+/// What the model reads of a write refused in Plan.
+pub fn refusal(ctx: &TurnContext<'_>) -> ToolError {
+    let instead = if ctx.caps.has(caps::PLAN) {
+        "put this change in the plan as a step and end with present_plan"
+    } else {
+        "put this change in your answer as a step for the plan"
+    };
+    ToolError::new(
+        "plan_mode",
+        format!(
+            "Plan mode is on, so this call of {} changed nothing. Go on looking, then {instead}. Do not work around it: \
+             only the user can end Plan.",
+            ctx.call.name
+        ),
+    )
+}
+
+/// The refusal of a write that asks for no approval of its own, when the call is made in Plan.
+pub fn refuse(ctx: &TurnContext<'_>) -> Option<ToolOutcome> {
+    planning(ctx).then(|| refusal(ctx).outcome())
+}
+
+/// [`super::request`]'s check: why a write may not be asked for in Plan. The call then answers `plan_mode` however its
+/// tool words a refusal ([`settle`]).
+pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Option<String> {
+    if !planning(ctx) || request.plan_allows.is_some() {
+        return None;
+    }
+    ctx.approvals.plan_refused = true;
+    Some(refusal(ctx).to_text())
+}
+
+/// The refusal of a new call of a tool classed as a write, before it runs: one added later is refused with no thought
+/// of Plan. A tool that writes what Plan allows says so ([`AgentTool::plans`]) and is checked when it asks.
+pub(crate) fn before(ctx: &TurnContext<'_>, tool: &dyn AgentTool) -> Option<ToolOutcome> {
+    if tool.spec().classification.is_read() || tool.plans() {
+        return None;
+    }
+    refuse(ctx)
+}
+
+/// What a call came to, in Plan's own words when [`super::request`] refused its write for Plan.
+pub(crate) fn settle(ctx: &mut TurnContext<'_>, outcome: ToolOutcome) -> ToolOutcome {
+    if std::mem::take(&mut ctx.approvals.plan_refused) && !matches!(outcome, ToolOutcome::Pause(_)) {
+        return refusal(ctx).outcome();
+    }
+    outcome
 }
 
 #[cfg(test)]

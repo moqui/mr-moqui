@@ -37,6 +37,8 @@ pub mod steps;
 pub mod ticket;
 
 #[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -276,6 +278,8 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
+    /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
+    pub plan_allows: Option<mode::PlanAllows>,
 }
 
 /// What [`request`] came to.
@@ -492,8 +496,11 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// (its write rule, or a DESTRUCTIVE call without `allowDestructive`), when the call has no run, or when nobody can be
 /// asked and no policy decides; approved at once by a policy rule of a background agent; else a Pending row, the
 /// `approval.requested` event and a pause. A tool with `previewMode` always (or a DESTRUCTIVE one that has not turned
-/// it off) is previewed first when the sim is available.
+/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    if let Some(why) = mode::check(ctx, request) {
+        return Requested::Refused(why);
+    }
     let rule = ctx.approvals.write_rule;
     let class = request.classification;
     if !rule.offered || (class == Classification::Destructive && !rule.allow_destructive) {

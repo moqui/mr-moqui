@@ -738,6 +738,9 @@ impl AgentTool for SaveSkillTool {
                     .outcome()
             }
         };
+        if let Some(refused) = crate::approval::mode::refuse(ctx) {
+            return refused;
+        }
         if !crate::memory::needs_confirmation(ctx) {
             return save_as_tool(ctx, markdown);
         }

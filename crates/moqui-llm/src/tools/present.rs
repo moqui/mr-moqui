@@ -155,6 +155,10 @@ impl AgentTool for PresentTool {
         if !ACTIONS.contains(&action) {
             return ToolOutcome::Failed(format!("action is one of {}", ACTIONS.join(", ")));
         }
+        // what it starts, stops and shows is seen by the people in the call
+        if let Some(refused) = approval::mode::refuse(ctx).filter(|_| action != "look") {
+            return refused;
+        }
         if action == "start" {
             return start(&factory, &user, &args);
         }

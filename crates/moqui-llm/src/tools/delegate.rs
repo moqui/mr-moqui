@@ -551,6 +551,7 @@ pub(crate) fn request_approval(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         handoff: None,
+        plan_allows: None,
     };
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),

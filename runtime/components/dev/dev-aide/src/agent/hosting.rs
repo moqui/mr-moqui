@@ -152,6 +152,9 @@ impl AgentTool for HostingTool {
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let action = arg(&args, "action").unwrap_or("").to_string();
         if WRITES.contains(&action.as_str()) {
+            if let Some(refused) = approval::mode::refuse(ctx) {
+                return refused;
+            }
             let outcome = session_context(ctx, Tier::View)
                 .and_then(|context| super::session_root(&context, arg(&args, "root").unwrap_or("")))
                 .and_then(|root| {

@@ -206,7 +206,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             .filter_map(|part| text_of(part, "textValue"))
             .filter(|text| !text.trim().is_empty())
             .collect();
-        if !text.is_empty() {
+        if !text.is_empty() && text_of(message, "role").as_deref() != Some(run::mode_note::ROLE) {
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {

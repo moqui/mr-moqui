@@ -924,6 +924,8 @@ struct Turn {
     withheld: Option<Arc<Withheld>>,
     /// The agent's tool policy, for what it says of a tool's writes.
     policy: ToolPolicy,
+    /// The mode it works in, read again before each round of calls ([`crate::approval::mode`]).
+    mode: crate::approval::mode::Mode,
     budget: Budget,
     sink: EventSink,
     local: Arc<LocalRun>,
@@ -1038,6 +1040,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         &tools_off,
     );
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
+    let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
     let budget = Budget {
         caps: run.limits.clone(),
         steps: run.step_count,
@@ -1078,6 +1081,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         tools_off,
         withheld,
         policy,
+        mode,
         budget,
         sink,
         local: Arc::clone(local),
@@ -1350,7 +1354,28 @@ impl Turn {
         if self.local.cancel.is_canceled() {
             return self.end_canceled();
         }
+        self.tell_mode()?;
         self.call_model(target, started)
+    }
+
+    /// Tell the model the conversation's mode when it changed, and the clients that the run works in it now.
+    fn tell_mode(&mut self) -> Result<(), Error> {
+        let holder = self.sink.holder().clone();
+        let notes = super::mode_note::ModeNotes {
+            factory: &self.factory,
+            facade: &self.facade,
+            run: &self.run,
+            agent: &self.agent,
+            mode: self.mode,
+            holder: &holder,
+        };
+        if notes.tell()? {
+            self.sink.emit(
+                "mode.changed",
+                json!({"conversationId": self.run.conversation_id, "mode": self.mode.as_str()}),
+            );
+        }
+        Ok(())
     }
 
     /// Why the user's quota is used up (with the calls in flight), when it is; each attempt of the step's model call is
@@ -1612,9 +1637,11 @@ impl Turn {
     /// call names its likely intent, which goes into the message's stored tail as `likely: data`, so every later call
     /// sends the same bytes. A call that fails or answers no intent adds nothing. Out: whether the tail changed.
     fn intent_hint(&self, target: &Target, history: &mut window::History) -> bool {
-        let Some(entry) = history.entries.last() else {
+        // a note of the mode may follow the message
+        let Some(at) = history.entries.iter().rposition(|entry| !entry.message.note) else {
             return false;
         };
+        let entry = &history.entries[at];
         if target.model.behavior.no_side_calls
             || entry.message.role != Role::User
             || entry.tail.as_deref().is_some_and(|tail| tail.contains("\nlikely: "))
@@ -1677,10 +1704,9 @@ impl Turn {
             );
             return false;
         }
-        if let Some(entry) = history.entries.last_mut() {
-            entry.tail = Some(tail);
-            entry.metadata = metadata;
-        }
+        let entry = &mut history.entries[at];
+        entry.tail = Some(tail);
+        entry.metadata = metadata;
         true
     }
 
@@ -1730,6 +1756,14 @@ impl Turn {
             holder: &holder,
             cancel: &self.local.cancel,
             side: &self.side,
+            notes: super::mode_note::ModeNotes {
+                factory: &self.factory,
+                facade: &self.facade,
+                run: &self.run,
+                agent: &self.agent,
+                mode: self.mode,
+                holder: &holder,
+            },
         };
         let mut compactions = Vec::new();
         // the user asked to summarize the earlier messages (the drawer, plan AS10): this run's first call does it,
@@ -2427,6 +2461,8 @@ impl Turn {
     /// not run. A paused call resumes with the first input for it.
     fn run_calls(&mut self, calls: &[StoredCall], inputs: &mut Vec<OpenInput>) -> Result<ToolsEnd, Error> {
         let facade = self.facade.clone();
+        // the user may have changed it while the model wrote these calls
+        self.mode = quietly(|| crate::approval::mode::of_run(&facade, &self.run))?;
         let mut index = 0;
         while index < calls.len() {
             if self.local.cancel.is_canceled() {
@@ -2876,6 +2912,7 @@ impl Turn {
         Approvals::new(write_rule.mode, can_ask)
             .with_write_rule(write_rule)
             .with_turned_off(self.tool_off(&spec.name))
+            .with_run_mode(self.mode)
             .with_ttl_minutes(crate::facade(&self.factory).conf().limits.approval_ttl_minutes)
     }
 
@@ -3185,6 +3222,7 @@ struct Compactor<'a> {
     holder: &'a Holder,
     cancel: &'a provider::CancelToken,
     side: &'a std::sync::Mutex<SideSpend>,
+    notes: super::mode_note::ModeNotes<'a>,
 }
 
 /// Why a conversation is compacted.
@@ -3262,6 +3300,7 @@ impl Compactor<'_> {
             for entry in &mut history.entries {
                 entry.dirty = false;
             }
+            self.notes.after_compaction(history)?;
             history.anchor = None;
             tracing::info!(
                 "agent run {} compacted its conversation {} ({}): about {} to {} tokens",
@@ -3324,7 +3363,13 @@ pub(crate) fn invoke(
     let guard = fenced.then(|| fence::enter(format!("tool {name}")));
     let outcome = catch_unwind(AssertUnwindSafe(|| match input {
         Some(input) => tool.resume(&mut ctx, args, input),
-        None => tool.call(&mut ctx, args),
+        None => {
+            if let Some(refused) = crate::approval::mode::before(&ctx, tool) {
+                return refused;
+            }
+            let outcome = tool.call(&mut ctx, args);
+            crate::approval::mode::settle(&mut ctx, outcome)
+        }
     }))
     .unwrap_or_else(|_| {
         tracing::error!("agent tool {name} panicked");

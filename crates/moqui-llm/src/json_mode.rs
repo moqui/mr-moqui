@@ -115,6 +115,11 @@ pub fn to_json_mode(request: &ModelRequest) -> ModelRequest {
     };
     for (index, message) in request.history.iter().enumerate() {
         match message.role {
+            Role::User if message.note && out.history.last().is_some_and(|last| last.role == Role::User) => {
+                if let Some(last) = out.history.last_mut() {
+                    last.text.push_str(&format!("\n\n{}", message.text));
+                }
+            }
             Role::User => out.history.push(Message::user(request.text_of(index).into_owned())),
             Role::Assistant => {
                 let text = match &message.raw {

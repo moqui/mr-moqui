@@ -686,6 +686,9 @@ fn run_add_on(
         .ignored(repaired.ignored)
         .outcome();
     }
+    if let Some(refused) = input.is_none().then(|| approval::mode::before(ctx, tool)).flatten() {
+        return refused;
+    }
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
         None => tool.call(ctx, repaired.args.clone()),
@@ -925,6 +928,12 @@ fn run_service(
     exposure: &catalog::Exposure,
     parameters: &Json,
 ) -> ToolOutcome {
+    if let Some(refused) = (!entry.classification.is_read())
+        .then(|| approval::mode::refuse(ctx))
+        .flatten()
+    {
+        return refused;
+    }
     let checked = match check_service(ctx, entry, exposure, parameters) {
         Ok(checked) => checked,
         Err(error) => return error.outcome(),
@@ -1083,6 +1092,7 @@ fn approval_request(
         snapshot,
         preview: exposure.preview,
         handoff: None,
+        plan_allows: None,
     }
 }
 

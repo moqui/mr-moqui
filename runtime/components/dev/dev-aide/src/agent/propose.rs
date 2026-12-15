@@ -358,6 +358,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             extra_path: Vec::new(),
             fields: Vec::new(),
         }),
+        plan_allows: None,
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

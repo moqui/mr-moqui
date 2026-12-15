@@ -31,6 +31,7 @@ pub mod events;
 pub mod external;
 pub mod hub;
 pub mod lease;
+pub(crate) mod mode_note;
 pub mod narrow;
 pub mod observe;
 pub mod pool;
@@ -643,6 +644,14 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
             if caps.has(crate::tools::caps::UI_OPENUI) {
                 caps = caps.with([crate::tools::caps::UI_SCREEN_XML, crate::tools::caps::UI_QVUE_SCREEN]);
             }
+        }
+        // an agent with Plan may present a plan to a user who sits at it, whatever the mode now; a worker's run may not,
+        // its manager does
+        if crate::approval::mode::offered(&agent).contains(&crate::approval::mode::Mode::Plan)
+            && request.parent_run_id.is_none()
+            && matches!(request.surface, Surface::Drawer | Surface::Tui)
+        {
+            caps = caps.with([crate::tools::caps::PLAN]);
         }
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote

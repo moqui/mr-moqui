@@ -211,6 +211,42 @@ leave room for both.
 - **A message** in the drawer or the terminal, and one a manager sends a worker or a delegate, is at most 64,000
   characters, room for a pasted document.
 
+## Modes
+
+How the agent works in a conversation, chosen by its user. An agent has the modes its `AgentDefinition.modes` names
+(`manual,plan` for Assist, `manual,plan,auto` for Dev Assist); one with none is Manual only, and a client shows no
+choice. Only the drawer's and the terminal's conversations have modes.
+
+| Mode | Stored as (`interactionModeEnumId`, `runtimeModeEnumId`) | What runs |
+| --- | --- | --- |
+| `manual`, the default | `AgimDefault`, `AgrmApproval` | Reads run; each write asks |
+| `plan` | `AgimPlan`, `AgrmApproval` | Reads run; nothing is changed until the user approves a plan |
+| `auto` | `AgimDefault`, `AgrmAuto` | Not accepted yet: choosing it is refused with a message that says so |
+
+- **Where it is.** The conversation holds the chosen mode and the run the one it started with, in the fields Agent Code
+  uses too. A run works in its conversation's mode as it is at each step, so a change applies from the next step
+  (`approval/mode.rs`, `of_run`). A worker's run is never wider than the run that called it. Only the user changes it:
+  by [`POST mode`](#post-mode), a turn's `mode`, or the approval of a plan; an agent may suggest Plan, never turn it on.
+- **What Plan refuses.** Every write, when the call is made, with the error code `plan_mode` and what to do instead. The
+  tool list does not change, since it is in the frozen prompt. A tool classed as a write is refused before it runs; what
+  any other tool asks approval for is refused in `approval::request`; and the writes that ask for none check it
+  themselves: `remember` and `save_skill` when the user plainly asked, `terminal`'s `run`, `send`, `open` and `end` (in a
+  session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls each way
+  to write there is, and fails when a registered tool is not in its table.
+- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
+  canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
+  administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
+- **What the user does is never refused**: approving a card that already waited when Plan was turned on, and a button of a
+  canvas. Going to a looser mode approves no card that waits.
+- **How the model knows.** A note at the end of the history, when the mode begins or ends, with a message or while the
+  run works: for Plan the rules every agent shares (`framework/prompt/plan-rules.md`), then what the agent's plans give
+  (`AgentDefinition.planInstructionsLocation`), then the skills of kind `plan` it may load. It is a stored message of
+  role `system` (`run/mode_note.rs`), sent as a user message; nothing sent before is changed, so the prompt cache and
+  Claude's preserved thinking stay valid. The conversation's `items` and an export leave it out. A compaction that
+  summarizes the note says the mode again.
+- **A skill of kind `plan`** says what a plan for some work must give (a period close, a price change). It is named in
+  Plan's note alone, never in the catalog.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
@@ -252,7 +288,7 @@ What the drawer needs before anything else.
   "user": {"userId": "EX_JOHN_DOE", "username": "john.doe", "locale": "en_US", "timeZone": "US/Central", "weekStart": "Sunday"},
   "agents": [{"agentId": "assist", "name": "Assist", "description": "…", "tier": null, "tierFixed": false,
               "tiers": ["fast", "balanced"], "dialects": [{"name": "openui", "label": "OpenUI Lang", "skill": "openui-lang"}],
-              "startPath": "/apps"}],
+              "startPath": "/apps", "modes": ["manual", "plan"]}],
   "defaultAgentId": "assist",
   "tiers": ["fast", "balanced", "thorough"],
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
@@ -276,7 +312,8 @@ What the drawer needs before anything else.
   capability, and named by the agent's `canvasDialects`, empty being `openui` only): `openui`, and `vue-sfc` for an
   agent that names it. `features.canvas` says whether any agent has one; `features.canvasExternal` is the user's
   preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images). The `name` of
-  `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)).
+  `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)). `modes`
+  are those the user may choose ([Modes](#modes)), in the order a key goes through them; empty is Manual only.
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's
   `AgentAdmin` and `AgentAudit`, for the admin `/` commands.
@@ -358,6 +395,8 @@ messages before that sequence, for an earlier page).
   shows its `<context>` tail.
 - `activeRun` is the run working or paused now (null when none), with `lastEventSeq`: open the event stream after it.
   `runs` give the done line of each (steps, tokens, seconds; `cost` only for an `AgentAdmin`).
+- `conversation.mode` is the chosen mode and `conversation.modes` those that can be chosen, empty for none
+  ([Modes](#modes)); a run's `mode` is the one it started with.
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
@@ -385,7 +424,8 @@ messages before that sequence, for an earlier page).
 The user's message. Parameters: `text` (required, at most `limits.maxMessageChars`), `clientMessageId` (required),
 `clientId` (required), `conversationId` (none starts a new conversation), `agentId` (for a new conversation; `assist`
 by default; an existing conversation keeps its agent), `tier` (`fast`, `balanced`, `thorough`; ignored when the agent
-fixes its tier), `contextVersion` (the tab's page version), `state` (the page).
+fixes its tier), `mode` (`manual` or `plan`: the conversation's from this message on; none leaves it as it is, and a
+new one is Manual), `contextVersion` (the tab's page version), `state` (the page).
 
 ```json
 {"conversationId": "100050", "runId": "100051", "state": "TASK_STATE_SUBMITTED", "statusId": "AgrSubmitted",
@@ -467,6 +507,14 @@ this, so one request is one summary; nothing runs at the call, so the summary is
 lease, budget and call log. A conversation of three turns or fewer is left as it is. The conversation's
 `summarizeNext` says the request waits. The drawer asks from the context meter's menu and shows "Earlier messages will
 be summarized with your next message" with Undo while it waits. `{"conversationId", "summarizeNext"}`.
+
+### `POST mode`
+
+The mode of a conversation of the user's ([Modes](#modes)): `conversationId` and `mode` (required). `{"conversationId",
+"mode", "modes", "running"}`: with `running` a run works or waits, and takes the mode up at its next step, when its
+event `mode.changed` says so; the user's other tabs get the signal `{event: "mode.chosen", mode}` at once. 400 for a
+mode the agent does not have, for `auto`, and for a conversation that has no modes (a chat room's); 404 for another
+user's. Before there is a conversation the first `turn` carries it.
 
 ### `POST retry`
 
@@ -821,6 +869,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `tool.output` | live | `toolCallId, line`: the last line a tool printed while it works, in place of the one before |
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?` |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
+| `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `digests, reasoning, canvas, tails, summary, current`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
@@ -844,7 +893,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 The low-rate signals go to every tab of the user over `/notws` as non-stored notifications of topic `AgentRun`: a run
 started or changed state (the `run.state` payload), `{runId, conversationId, approvalId, event: "approval.requested",
 summary}`, `{runId, approvalId, event: "approval.decided", status}`, `{runId, approvalId, handoffId, event:
-"handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, and for a canvas `{event: "canvas.closed" |
+"handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, `{runId, conversationId, event:
+"mode.chosen", mode}`, and for a canvas `{event: "canvas.closed" |
 "canvas.problems", conversationId, artifactId, version, problems?}` and a click's `{event: "approval.decided",
 approvalId, status, channel: "canvas", conversationId}` (no run carries these: a canvas is used after its run ended).
 A tab that is not streaming reads
@@ -2030,7 +2080,7 @@ Constitution domains, budgets above 0, a start path on this server, a2aSkillsJso
 users existing. Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
 `chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller
 lacks, as Login as does, and a change of either is logged to `moqui.monitor.audit`; and `instructionsLocation` is read
-into every prompt of the agent, so it is a component's Markdown file (`component://name/…​.md`), never a file, database
+into every prompt of the agent, and `planInstructionsLocation` into its note of [Plan](#modes), so each is a component's Markdown file (`component://name/…​.md`), never a file, database
 or other location. The page sends the `lastUpdatedStamp` it read, so a change made elsewhere since is not overwritten.
 A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.
 

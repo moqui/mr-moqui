@@ -681,6 +681,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
     // the messages: the newest `limit` (before `beforeSeq`), in order
     let mut find = quietly(|| facade.find(run::MESSAGE))?
         .eq("conversationId", Value::string(&conversation_id))
+        // the notes that tell the model its mode are not the user's nor the agent's words
+        .condition(Condition::not_equals("role", Value::string(run::mode_note::ROLE)))
         .disable_authz();
     if let Some(before) = before {
         find = find.condition(Condition::less("messageSeq", Value::I64(before)));

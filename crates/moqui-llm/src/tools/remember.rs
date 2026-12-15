@@ -123,6 +123,9 @@ impl AgentTool for RememberTool {
         if let Err(error) = gate_open(ctx) {
             return error.outcome();
         }
+        if let Some(refused) = approval::mode::refuse(ctx) {
+            return refused;
+        }
         if !memory::needs_confirmation(ctx) {
             return save(ctx, &keep);
         }

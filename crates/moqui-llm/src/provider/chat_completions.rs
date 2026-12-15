@@ -133,6 +133,7 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
     let replays = request.replays(target);
     for (index, message) in request.history.iter().enumerate() {
         match message.role {
+            Role::User if message.note && super::join_note(&mut out, &message.text) => {}
             Role::User => out.push(json!({"role": "user", "content": request.text_of(index)})),
             Role::Tool => out.push(json!({
                 "role": "tool",

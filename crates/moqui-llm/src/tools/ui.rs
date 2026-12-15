@@ -360,6 +360,7 @@ fn propose_run(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         handoff: None,
+        plan_allows: None,
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

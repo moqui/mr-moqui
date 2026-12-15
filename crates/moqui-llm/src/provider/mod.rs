@@ -42,6 +42,8 @@ pub mod responses;
 pub mod sse;
 
 #[cfg(test)]
+mod note_tests;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
@@ -144,6 +146,10 @@ pub struct Message {
     /// that mode, so its next request starts with the bytes it wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// A user message of the server's, not the user's (the conversation's mode, [`crate::run::mode_note`]): it starts no
+    /// turn and takes no tail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 impl Message {
@@ -157,6 +163,7 @@ impl Message {
             is_error: false,
             replay: None,
             raw: None,
+            note: false,
         }
     }
 
@@ -175,6 +182,20 @@ impl Message {
             ..Self::new(Role::Tool, text)
         }
     }
+}
+
+/// Put a note ([`Message::note`]) at the end of the user message before it, when there is one: many a chat template
+/// refuses two user messages in a row. After a tool result it is a message of its own. `messages` are a chat's, as sent.
+pub(crate) fn join_note(messages: &mut [Json], note: &str) -> bool {
+    let Some(last) = messages.last_mut().filter(|last| last["role"] == "user") else {
+        return false;
+    };
+    match &mut last["content"] {
+        Json::String(text) => text.push_str(&format!("\n\n{note}")),
+        Json::Array(parts) => parts.push(json!({"type": "text", "text": note})),
+        _ => return false,
+    }
+    true
 }
 
 /// What a model gave back with an assistant message to be sent back on later requests, tied to the endpoint and model
@@ -310,7 +331,9 @@ impl ModelRequest {
     }
 
     fn newest_user(&self) -> Option<usize> {
-        self.history.iter().rposition(|message| message.role == Role::User)
+        self.history
+            .iter()
+            .rposition(|message| message.role == Role::User && !message.note)
     }
 
     /// The replay bag each message sends to `target`: only an assistant message's, only one made by the same endpoint

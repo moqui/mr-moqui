@@ -259,6 +259,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     an_edit_in_screen_left_is_abandoned(&factory, address);
     no_approval_for_what_the_user_may_not_do(&factory);
     an_unchanged_press_is_said_back_once(&factory);
+    a_save_is_refused_in_plan(&factory);
     a_held_write_previews_in_the_sim(&factory);
     a_destructive_service_previews_before_its_card(&factory);
     a_header_login_session_never_decides(&factory, address);
@@ -664,6 +665,16 @@ fn save_step(description: &str) -> fake::Reply {
 
 /// A drawer run of `user_id` that saves `description` on the Edit screen and then answers: its id once it settled.
 fn run_saving(factory: &Arc<ExecutionContextFactory>, user_id: &str, description: &str) -> (String, RunState) {
+    run_saving_in(factory, user_id, description, None)
+}
+
+/// [`run_saving`] in a mode.
+fn run_saving_in(
+    factory: &Arc<ExecutionContextFactory>,
+    user_id: &str,
+    description: &str,
+    mode: Option<moqui_llm::approval::mode::Mode>,
+) -> (String, RunState) {
     fake::clear(ENDPOINT);
     fake::script(ENDPOINT, vec![save_step(description), fake::Reply::text("Done.")]);
     let context = factory.new_context();
@@ -674,6 +685,7 @@ fn run_saving(factory: &Arc<ExecutionContextFactory>, user_id: &str, description
             user_id: user_id.to_string(),
             text: "Change the description".to_string(),
             surface: moqui_llm::prompt::Surface::Drawer,
+            mode,
             ..moqui_llm::run::StartRequest::default()
         },
     )
@@ -708,6 +720,17 @@ fn field(row: &moqui_core::entity::EntityValue, name: &str) -> String {
 fn pause_of(factory: &Arc<ExecutionContextFactory>, run_id: &str) -> (String, String) {
     let run = row_of(factory, "moqui.agent.AgentRun", "runId", run_id).unwrap();
     (field(&run, "pauseKindEnumId"), field(&run, "pauseRef"))
+}
+
+/// Plan (docs/ai/Assist.md, Modes): a Save on a screen is refused, with no card.
+fn a_save_is_refused_in_plan(factory: &Arc<ExecutionContextFactory>) {
+    let before = description(factory);
+    let plan = Some(moqui_llm::approval::mode::Mode::Plan);
+    let (run_id, state) = run_saving_in(factory, OWNER, "Planned", plan);
+    let result = screen_result(factory, &run_id);
+    assert_eq!(state, RunState::Completed, "{result}");
+    assert!(result.contains("plan_mode"), "{result}");
+    assert_eq!(description(factory), before);
 }
 
 /// The result the model read for the run's screen call.

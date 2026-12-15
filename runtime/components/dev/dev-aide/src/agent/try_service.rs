@@ -221,6 +221,9 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     }
     let parameters = parameters_of(args);
     let real_run = args.get("real").and_then(Json::as_bool).unwrap_or(false);
+    if let Some(refused) = real_run.then(|| approval::mode::refuse(ctx)).flatten() {
+        return Ok(refused);
+    }
     if let Some(refused) = real_refusal(context.tier, real_run, overlay.is_some()) {
         return Err(refused);
     }

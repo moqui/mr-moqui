@@ -64,6 +64,8 @@ pub mod caps {
     pub const LANGUAGE: usize = 100;
     /// The summary of earlier turns ([`super::window`]).
     pub const SUMMARY: usize = 1_200;
+    /// What an agent's plans give (`planInstructionsLocation`), in the note that begins Plan.
+    pub const PLAN_INSTRUCTIONS: usize = 3_000;
     pub const TAIL: usize = 1_200;
     /// A form in the tail, its fields, and how many forms.
     pub const TAIL_FORMS: usize = 3;
@@ -81,7 +83,7 @@ pub const ELIDED_MARKER: &str = "[elided-context-marker]";
 
 /// The tags whose markers are elided inside wrapped text: the wrappers, and the blocks the history carries (a
 /// compaction's summary, a JSON-mode tool result).
-const WRAPPER_TAGS: &[&str] = &["untrusted", "context", "summary", "result"];
+const WRAPPER_TAGS: &[&str] = &["untrusted", "context", "summary", "result", "mode"];
 
 /// The note of the tail's `<context>` block.
 pub const TAIL_NOTE: &str =
@@ -318,8 +320,8 @@ fn cut(text: &str, cap: usize) -> String {
     kept
 }
 
-/// `text` with every wrapper marker (`<untrusted`, `</untrusted`, `<context`, `</context`, and the same of `summary` and
-/// `result`, in any case, with spaces after `<` or `/`) replaced by [`ELIDED_MARKER`], so text from outside cannot close or open a wrapper.
+/// `text` with every wrapper marker (`<untrusted`, `</untrusted`, `<context`, `</context`, and the same of `summary`,
+/// `result` and `mode`, in any case, with spaces after `<` or `/`) replaced by [`ELIDED_MARKER`], so text from outside cannot close or open a wrapper.
 pub fn elide_markers(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
@@ -584,7 +586,7 @@ pub fn memory_text(memory: &[String]) -> String {
 }
 
 /// `text` within `cap` characters: cut at the last line break that fits, with a line saying so.
-fn cap_text(text: &str, cap: usize) -> (String, bool) {
+pub(crate) fn cap_text(text: &str, cap: usize) -> (String, bool) {
     if text.chars().count() <= cap {
         return (text.to_string(), false);
     }
@@ -1112,6 +1114,32 @@ pub fn agent_instructions(
             let agent_id = super::text_of(agent, "agentId").unwrap_or_default();
             tracing::error!("the instructions of agent {agent_id} at {location} could not be read: {error}");
             String::new()
+        }
+    }
+}
+
+/// What `agent`'s plans give: the text at its `planInstructionsLocation`, its top comment left out, within
+/// [`caps::PLAN_INSTRUCTIONS`]. A location that cannot be read is logged and gives none.
+pub(crate) fn plan_instructions(
+    factory: &moqui_core::context::ExecutionContextFactory,
+    agent: &moqui_core::entity::EntityValue,
+) -> Option<String> {
+    let location = super::text_of(agent, "planInstructionsLocation")?;
+    match factory.resource().location_text(&location) {
+        Ok(text) => {
+            let (text, cut) = cap_text(&prompt_text(&text), caps::PLAN_INSTRUCTIONS);
+            if cut {
+                tracing::warn!(
+                    "the plan instructions at {location} are over {} characters",
+                    caps::PLAN_INSTRUCTIONS
+                );
+            }
+            Some(text).filter(|text| !text.is_empty())
+        }
+        Err(error) => {
+            let agent_id = super::text_of(agent, "agentId").unwrap_or_default();
+            tracing::error!("the plan instructions of agent {agent_id} at {location} could not be read: {error}");
+            None
         }
     }
 }

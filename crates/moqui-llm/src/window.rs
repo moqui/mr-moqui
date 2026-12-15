@@ -121,6 +121,11 @@ impl Entry {
     fn role(&self) -> Role {
         self.message.role
     }
+
+    /// A message of the user's; a note of the server's starts no turn.
+    fn starts_turn(&self) -> bool {
+        self.role() == Role::User && !self.message.note
+    }
 }
 
 /// A conversation's history as loaded: its entries in order, the summary of its compacted turns, and the provider's
@@ -210,7 +215,7 @@ impl History {
     fn newest_user(&self) -> Option<usize> {
         self.entries
             .iter()
-            .rposition(|entry| !entry.compacted && entry.role() == Role::User)
+            .rposition(|entry| !entry.compacted && entry.starts_turn())
     }
 
     /// The entries that start a user turn, in order, compacted ones left out.
@@ -218,7 +223,7 @@ impl History {
         self.entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !entry.compacted && entry.role() == Role::User)
+            .filter(|(_, entry)| !entry.compacted && entry.starts_turn())
             .map(|(index, _)| index)
             .collect()
     }
@@ -640,6 +645,7 @@ fn transcript_of(history: &History, indexes: &[usize], calls: &HashMap<String, T
     for index in indexes {
         let entry = &history.entries[*index];
         let line = match entry.role() {
+            Role::User if entry.message.note => String::new(),
             Role::User => format!("user: {}", cut_chars(&entry.message.text, 600)),
             Role::Assistant => {
                 let mut parts = Vec::new();
@@ -684,6 +690,7 @@ fn fallback_summary(history: &History, indexes: &[usize], calls: &HashMap<String
     for index in indexes {
         let entry = &history.entries[*index];
         match entry.role() {
+            Role::User if entry.message.note => {}
             Role::User => {
                 let first = entry
                     .message
@@ -1086,6 +1093,11 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                 entry.compact_args = compact_args;
                 entry.metadata = metadata;
                 history.entries.push(entry);
+            }
+            Some(crate::run::mode_note::ROLE) => {
+                history
+                    .entries
+                    .push(crate::run::mode_note::entry(text_parts(), metadata, &message_id, seq));
             }
             Some("tool") => {
                 for part in own.iter().filter(|part| kind(part) == "AgpkToolResult") {

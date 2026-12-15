@@ -23,12 +23,16 @@
 //! as the Terminal app's New does, so the terminal's own checks (the page's origin, a remote sign-in) are the user's
 //! request's; the decision's arguments then carry the new session's id. The tool checks that session is the user's,
 //! of the profile asked, and the run drives it with no second approval.
+//!
+//! In Plan (`moqui_llm::approval::mode`) a session is only read: `run`, `send`, `open` and `end` are refused, also in a
+//! session approved earlier in the run, since they ask for no approval then. A first read still asks, and its approval
+//! covers reading alone, so typing there once Plan has ended asks again.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use moqui_lib::object::Value;
-use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, mode, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::provider::pump::CancelToken;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -46,6 +50,8 @@ mod title;
 const SERVICES: &str = "org.moqui.terminal.TerminalServices.";
 /// What a run reads and types in once approved for a session.
 const DRIVE: [&str; 5] = ["run", "read", "send", "wait", "events"];
+/// What acts in a session, or makes or ends one: refused in Plan.
+const TYPES: [&str; 4] = ["run", "send", "open", "end"];
 /// How long a run or a wait takes when the call does not say, and at most.
 const WAIT: u64 = 120;
 const WAIT_MAX: u64 = 300;
@@ -116,6 +122,9 @@ impl AgentTool for TerminalTool {
             return error.outcome();
         }
         let action = arg(&args, "action").unwrap_or("").to_string();
+        if let Some(refused) = TYPES.contains(&action.as_str()).then(|| mode::refuse(ctx)).flatten() {
+            return refused;
+        }
         if action == "list" {
             return match service("find#DrivableTerminalSessions", &[]) {
                 Ok(out) => ToolOutcome::text(as_data("The sessions you may drive", &out["sessions"])),
@@ -145,7 +154,9 @@ impl AgentTool for TerminalTool {
             .outcome();
         }
         // approved once for this session in this run, or opened for it: the run reads and types there until it ends (D4)
+        let reads = !TYPES.contains(&action.as_str());
         if approval::executed_in_run(ctx, &target(&session_id))
+            || (reads && approval::executed_in_run(ctx, &read_target(&session_id)))
             || opened_for(&approval::executed_args_in_run(ctx, OPEN_TARGET), &session_id)
         {
             // the approval covers the run's typing as it covered the first: the fence a tool runs under is lifted
@@ -153,6 +164,7 @@ impl AgentTool for TerminalTool {
             return outcome(execute(ctx, &args));
         }
         match card(&args, &session_id, false) {
+            Ok(request) if mode::planning(ctx) => ask(ctx, &read_only(request, &session_id)),
             Ok(request) => ask(ctx, &request),
             Err(error) => error.outcome(),
         }
@@ -181,6 +193,25 @@ impl AgentTool for TerminalTool {
 /// The approval target that covers a session for the rest of a run.
 fn target(session_id: &str) -> String {
     format!("terminal:{session_id}")
+}
+
+/// The approval target that covers reading a session for the rest of a run, given in Plan.
+fn read_target(session_id: &str) -> String {
+    format!("terminal-read:{session_id}")
+}
+
+/// The card of a session's first read in Plan: it covers reading alone.
+fn read_only(request: ApprovalRequest, session_id: &str) -> ApprovalRequest {
+    let title = request
+        .changes
+        .first()
+        .map_or_else(|| session_id.to_string(), |row| row.proposed.clone());
+    ApprovalRequest {
+        target_name: read_target(session_id),
+        summary: format!("Let this run read the terminal session {title} until it ends, and type nothing"),
+        plan_allows: Some(mode::PlanAllows::TerminalRead),
+        ..request
+    }
 }
 
 /// Whether one of the run's executed opens (their approved arguments) made `session_id`.

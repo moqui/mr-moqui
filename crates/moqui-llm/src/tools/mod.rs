@@ -150,6 +150,9 @@ pub mod caps {
     /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
     /// node can ([`crate::presenter::controls`]).
     pub const PRESENT: &str = "presenter.control";
+    /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
+    /// mode, so its tool list does not change with the mode.
+    pub const PLAN: &str = "plan";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower
@@ -449,6 +452,12 @@ pub trait AgentTool: Send + Sync {
     /// read whose call can act all the same (keystrokes into a terminal) says no, and the model is told it may have run.
     fn runs_again(&self, _args: &Json) -> bool {
         self.spec().classification.is_read()
+    }
+
+    /// Whether a tool classed as a write may be called in Plan, for what Plan allows ([`crate::approval::mode`]): a plan's
+    /// file. Any other write is refused there before it runs.
+    fn plans(&self) -> bool {
+        false
     }
 
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
