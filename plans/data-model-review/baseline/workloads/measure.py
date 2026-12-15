@@ -31,11 +31,12 @@ INSERTS = {
     "invoice": """(invoice_id, from_party_id, to_party_id, status_id, invoice_date, invoice_total)
         SELECT 'WB'||n, 'WO'||(n%20), 'WC'||(n%7), 'InvoiceSent',
                timestamp '2024-01-01' + n * interval '1 minute', n""",
-    "people_approval": """(people_approval_id, organization_party_id, status_id)
-        SELECT 'WA'||n, 'WO'||(n%20), CASE WHEN n%100=0 THEN 'PapPending' ELSE 'PapApproved' END""",
+    "approval": """(approval_id, approval_kind_enum_id, organization_party_id, status_id, requested_date)
+        SELECT 'WA'||n, 'PakLeave', 'WO'||(n%20), CASE WHEN n%100=0 THEN 'ApvPending' ELSE 'ApvApproved' END,
+               timestamp '2024-01-01' + n * interval '1 minute'""",
     "notification_message": """(notification_message_id, topic, sent_date, message_json)
         SELECT 'WN'||n, 'PeopleLeaveApproval', timestamp '2024-01-01' + n * interval '1 minute',
-               json_build_object('peopleApprovalId','WA'||n)::text""",
+               json_build_object('approvalId','WA'||n)::text""",
     "notification_message_user": """(notification_message_id, user_id) SELECT 'WN'||n, 'WU'||(n%25)""",
     "message_delivery": """(delivery_id, event_key, state_enum_id, next_attempt_date)
         SELECT 'WD'||n, 'WE'||n,
@@ -44,10 +45,14 @@ INSERTS = {
                timestamp '2025-01-01' + (n-5000) * interval '1 minute'""",
 }
 
-# Each pair gives a measured SELECT and the projection used only to check its results.
-# Derive the second inbox query from the expected first page. Check both pages before reporting.
+# Each pair gives a measured SELECT and the projection used only to check its results. The inbox reads the user's notices and,
+# as mantle/approval/Approvals.js inbox does, the waiting approvals of the organizations the user is on the staff of
+# (APPR_ORG_STATUS). Check both before reporting.
 NOTICES = list(range(10000, 5000, -25))
-APPROVAL_IDS = ",".join(f"'WA{n}'" for n in NOTICES)
+PEOPLE_KINDS = ",".join(f"'{kind}'" for kind in (
+    "PakPosition", "PakEmploymentChange", "PakLeave", "PakAttendance", "PakExpenseClaim", "PakAdvance", "PakOffer",
+    "PakTraining", "PakReview", "PakPayrollConfig", "PakPayrollStructure", "PakPayChange", "PakPayAdjustment",
+    "PakPayrollRun"))
 READS = {
     "authorization": [("SELECT * FROM user_group_member WHERE user_id='WU0'",
                        "user_group_id, user_id, from_date, thru_date")],
@@ -64,9 +69,10 @@ READS = {
             'PeopleLeaveApproval','PeopleAttendanceApproval','PeopleExpenseApproval','PeopleAdvanceApproval',
             'PeopleOfferApproval','PeopleTrainingApproval','PeopleReviewStep','PeoplePayrollConfigApproval',
             'PeoplePayAdjustmentApproval','PayrollRunApproval')
-        ORDER BY notification_message.sent_date DESC LIMIT 200""", "message_json::jsonb->>'peopleApprovalId' AS id"),
-        (f"SELECT * FROM people_approval WHERE status_id='PapPending' AND people_approval_id IN ({APPROVAL_IDS})",
-         "people_approval_id")],
+        ORDER BY notification_message.sent_date DESC LIMIT 200""", "message_json::jsonb->>'approvalId' AS id"),
+        (f"""SELECT * FROM approval WHERE organization_party_id IN ('WO0') AND status_id='ApvPending'
+            AND approval_kind_enum_id IN ({PEOPLE_KINDS}) ORDER BY requested_date DESC, approval_id LIMIT 500""",
+         "approval_id")],
     "delivery_recovery": [("""SELECT * FROM message_delivery
         WHERE state_enum_id IN ('MdsQueued','MdsRetry') AND next_attempt_date <= timestamp '2025-01-01'
         ORDER BY next_attempt_date LIMIT 50""", "delivery_id, state_enum_id")],
@@ -159,7 +165,7 @@ def check(runtime):
             and len(price) == 100 and [r["price"] for r in price if active(r)] == [9900]
             and sorted(r["invoice_id"] for r in invoices) == sorted(expected_bills)
             and sorted(r["id"] for r in notices) == sorted(f"WA{n}" for n in NOTICES)
-            and sorted(r["people_approval_id"] for r in approvals) == sorted(f"WA{n}" for n in NOTICES if n%100 == 0)
+            and sorted(r["approval_id"] for r in approvals) == sorted(f"WA{n}" for n in range(1, ROWS + 1) if n%100 == 0)
             and sorted(r["delivery_id"] for r in deliveries) == sorted(expected_due)):
         raise ValueError("Unexpected workload results")
     return records
