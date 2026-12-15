@@ -20,7 +20,7 @@
 //! said the window overflowed), and works in stages until the request is under the low watermark:
 //!
 //! 1. the images before the newest two are no longer shown, and their messages keep the line that names them
-//!    ([`super::images::tokens`]); a request with more images than its provider takes does this alone;
+//!    ([`super::images::room`]); a request with more images than its provider takes does this alone;
 //! 2. tool results older than the last two completed turns become one-line digests (the call stays with its result,
 //!    and the ids and paths the result returned stay in the digest);
 //! 3. the reasoning replayed with completed turns is left out;
@@ -50,8 +50,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Map, Value as Json};
 
-use super::images::tokens::{self as image_tokens, ImageRule, KEEP_IMAGES};
-use super::images::{Gone, ImageRef};
+use super::images::tokens::{self as image_tokens, ImageRule};
+use super::images::{room, ImageRef};
 use super::prompt::caps;
 use super::provider::{Message, ReplayBag, Role, ToolCall};
 use super::tokens::Window;
@@ -227,7 +227,7 @@ impl History {
     }
 
     /// The entries that start a user turn, in order, compacted ones left out.
-    fn user_turns(&self) -> Vec<usize> {
+    pub(crate) fn user_turns(&self) -> Vec<usize> {
         self.entries
             .iter()
             .enumerate()
@@ -345,22 +345,25 @@ pub fn compact(
     let low = budget.window.low;
     let done = |history: &History, outcome: &Outcome| budget.tokens(history) <= low && (!force || outcome.changed());
     let shown: Vec<&ImageRef> = history.images().filter(|image| image.gone.is_none()).collect();
-    let only_images = budget
-        .images
-        .over_limits(&shown)
-        .filter(|_| !force && !needs_compaction(outcome.before, &budget.window));
-    if only_images.is_none() && done(history, &outcome) && !force {
+    let over_limits = budget.images.over_limits(&shown);
+    // too many images for the provider, though there is room for the rest
+    let only_images = over_limits && !force && !needs_compaction(outcome.before, &budget.window);
+    if !over_limits && done(history, &outcome) && !force {
         outcome.after = outcome.before;
         return outcome;
     }
     if budget.images.sees {
-        outcome.images = leave_images_out(history, only_images.unwrap_or(KEEP_IMAGES));
+        if over_limits {
+            outcome.images = room::leave_over(history, &budget.images.limits);
+        }
+        if !only_images {
+            outcome.images += room::leave_older(history);
+        }
         if outcome.images > 0 {
             outcome.stages.push("images");
         }
     }
-    // too many images for the provider, though there is room for the rest
-    if only_images.is_some() {
+    if only_images {
         strip_reasoning_after_change(history);
         outcome.after = budget.tokens(history);
         return outcome;
@@ -396,14 +399,11 @@ pub fn compact(
             outcome.stages.push("current");
         }
     }
-    for keep in (0..KEEP_IMAGES).rev() {
-        if budget.images.sees && budget.tokens(history) > budget.window.budget {
-            let more = leave_images_out(history, keep);
-            if more > 0 && !outcome.stages.contains(&"newest-images") {
-                outcome.stages.push("newest-images");
-            }
-            outcome.images += more;
+    while budget.images.sees && budget.tokens(history) > budget.window.budget && room::leave_next(history) {
+        if !outcome.stages.contains(&"newest-images") {
+            outcome.stages.push("newest-images");
         }
+        outcome.images += 1;
     }
     strip_reasoning_after_change(history);
     outcome.after = budget.tokens(history);
@@ -438,7 +438,7 @@ pub fn summarize_now(
     }
     // the history changes anyway, so the older images go too
     if outcome.changed() && budget.images.sees {
-        outcome.images = leave_images_out(history, KEEP_IMAGES);
+        outcome.images = room::leave_older(history);
         if outcome.images > 0 {
             outcome.stages.push("images");
         }
@@ -447,30 +447,6 @@ pub fn summarize_now(
     outcome.after = budget.tokens(history);
     outcome.full = outcome.after > budget.window.budget;
     outcome
-}
-
-/// Stage 1: the images before the newest `keep` are left out. Out: how many more are now.
-fn leave_images_out(history: &mut History, keep: usize) -> usize {
-    let mut kept = 0;
-    let mut left_out = 0;
-    for entry in history.entries.iter_mut().rev().filter(|entry| !entry.compacted) {
-        for image in entry
-            .message
-            .images
-            .iter_mut()
-            .rev()
-            .filter(|image| image.gone.is_none())
-        {
-            if kept < keep {
-                kept += 1;
-                continue;
-            }
-            image.gone = Some(Gone::LeftOut);
-            entry.dirty = true;
-            left_out += 1;
-        }
-    }
-    left_out
 }
 
 /// The entry where the last `keep` completed turns start (the turns before the newest user message), when there are

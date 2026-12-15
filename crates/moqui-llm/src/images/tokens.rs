@@ -17,8 +17,8 @@
 //! provider reports ([`crate::tokens`]), which an image's tokens would skew. So the count an estimate starts from is
 //! the reported one less these, and these are added again for the images sent now.
 //!
-//! An image is left out only by a compaction ([`crate::window::compact`], its first stage), or when a request would
-//! pass what its provider takes ([`super::send::Limits`]): a message that changes loses the provider's cache of all
+//! An image is left out only by a compaction ([`crate::window::compact`], in the order of [`super::room`]), or when a
+//! request would pass what its provider takes ([`super::send::Limits`]): a message that changes loses the provider's cache of all
 //! after it. Which were left out is stored with their message ([`mark`], [`marks`]), so the next call sends the same.
 
 use serde_json::{json, Map, Value as Json};
@@ -105,17 +105,9 @@ impl ImageRule {
         self.tokens(request.history.iter().flat_map(|message| &message.images))
     }
 
-    /// How many of the newest of `images`, oldest first, stay when the older must go because the request would pass its
-    /// limits: those within half of them, so the next image does not change the history again. `None` when all fit.
-    pub fn over_limits(&self, images: &[&ImageRef]) -> Option<usize> {
-        if !self.sees || self.limits.newest_that_fit(images) == images.len() {
-            return None;
-        }
-        let half = Limits {
-            count: self.limits.count / 2,
-            base64: self.limits.base64 / 2,
-        };
-        Some(half.newest_that_fit(images).max(KEEP_IMAGES))
+    /// Whether `images` are more than a request to the model takes.
+    pub fn over_limits(&self, images: &[&ImageRef]) -> bool {
+        self.sees && self.limits.newest_that_fit(images) < images.len()
     }
 }
 
@@ -143,11 +135,15 @@ pub fn over_limits(request: &ModelRequest, target: &Target) -> bool {
         .flat_map(|message| &message.images)
         .filter(|image| image.gone.is_none())
         .collect();
-    !shown.is_empty() && ImageRule::of(target).over_limits(&shown).is_some()
+    !shown.is_empty() && ImageRule::of(target).over_limits(&shown)
 }
 
 /// The keys, in a message's or a result part's metadata, of the images no longer sent, by why.
-const MARKS: [(&str, Gone); 2] = [("imagesLeftOut", Gone::LeftOut), ("imagesLost", Gone::Lost)];
+const MARKS: [(&str, Gone); 3] = [
+    ("imagesLeftOut", Gone::LeftOut),
+    ("imagesNoRoom", Gone::NoRoom),
+    ("imagesLost", Gone::Lost),
+];
 
 fn key(image: &ImageRef) -> String {
     format!("{}:{}", image.artifact_id, image.part_seq)

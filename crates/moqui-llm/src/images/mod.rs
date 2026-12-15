@@ -21,6 +21,7 @@
 //! model whether it sees.
 
 pub mod probe;
+pub mod room;
 pub mod send;
 pub mod steady;
 pub mod store;
@@ -73,8 +74,10 @@ pub struct ImageRef {
 /// Why an image of a conversation is no longer sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gone {
-    /// To give room ([`tokens`]).
+    /// To give room ([`room`]).
     LeftOut,
+    /// There was no room for it when it came, so the model never saw it ([`room`]).
+    NoRoom,
     /// Its file is missing or changed, or cannot be scaled ([`steady`]).
     Lost,
 }

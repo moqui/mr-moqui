@@ -19,6 +19,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::images::Gone;
 use crate::provider::{ReplayItem, ToolCall};
 
 fn window(budget: u64) -> Window {
@@ -524,6 +525,60 @@ fn the_newest_images_go_last() {
     assert_eq!(outcome.stages.last(), Some(&"newest-images"), "{outcome:?}");
     assert_eq!((outcome.images, outcome.full), (1, false));
     assert_eq!(shown(&history), ["1"]);
+}
+
+/// What the model has not seen yet (here the pages a read just gave) stays while anything else can go, then the images of
+/// the newest user message go before it; one that goes unseen says that there was no room, not that it is an older one.
+#[test]
+fn what_the_model_has_not_seen_goes_last_of_all() {
+    let fresh = || {
+        let mut history = history(3, 100);
+        history.entries[0].message.images = vec![image(0), image(1)];
+        history.entries[8].message.images = vec![image(2), image(3)];
+        let mut call = history.entries[1].clone();
+        let mut result = history.entries[2].clone();
+        result.message.images = (4..9).map(image).collect();
+        call.message.images.clear();
+        history.entries.extend([call, result]);
+        history
+    };
+    let mut roomy = fresh();
+    let outcome = compact(&mut roomy, &seeing(24_000), false, &mut no_summary);
+    assert!(!outcome.full, "{outcome:?}");
+    assert_eq!(shown(&roomy), ["2", "3", "4", "5", "6", "7", "8"], "{outcome:?}");
+    let mut tight = fresh();
+    let outcome = compact(&mut tight, &seeing(10_500), false, &mut no_summary);
+    assert!(!outcome.full, "{outcome:?}");
+    let left = shown(&tight);
+    assert!(
+        left.len() > 1 && left.len() < 5 && left == ["4", "5", "6", "7", "8"][5 - left.len()..],
+        "{left:?}"
+    );
+    let gone = |history: &History, id: &str| history.images().find(|image| image.artifact_id == id).unwrap().gone;
+    assert_eq!(
+        (gone(&tight, "2"), gone(&tight, "4")),
+        (Some(Gone::LeftOut), Some(Gone::NoRoom))
+    );
+
+    // over the provider's limits the same order: only what is seen goes down to half of them
+    let mut heavy = fresh();
+    for entry in &mut heavy.entries {
+        for image in &mut entry.message.images {
+            (image.size, image.width, image.height) = (3_000_000, 32, 32);
+        }
+    }
+    let outcome = compact(&mut heavy, &seeing(1_000_000), false, &mut no_summary);
+    assert_eq!((outcome.stages.as_slice(), outcome.images), (["images"].as_slice(), 3));
+    assert_eq!(shown(&heavy), ["3", "4", "5", "6", "7", "8"]);
+
+    // and when the user asks for a summary
+    let mut asked = fresh();
+    super::summarize_now(&mut asked, &seeing(1_000_000), &mut no_summary);
+    assert!(
+        shown(&asked).ends_with(&["2", "3", "4", "5", "6", "7", "8"]),
+        "{:?}",
+        shown(&asked)
+    );
 }
 
 /// More images than the provider takes: the older go, down to half its limit, though the window has room.

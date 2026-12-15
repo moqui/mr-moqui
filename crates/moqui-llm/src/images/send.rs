@@ -124,6 +124,8 @@ pub enum Sight<'a> {
     },
     /// An older one, no longer sent.
     LeftOut,
+    /// One there was no room for when it came.
+    NoRoom,
     /// Its file is missing or changed.
     Unread,
 }
@@ -153,6 +155,7 @@ impl Pictures {
     pub fn sight(&self, image: &ImageRef) -> Sight<'_> {
         match image.gone {
             Some(Gone::LeftOut) => return Sight::LeftOut,
+            Some(Gone::NoRoom) => return Sight::NoRoom,
             Some(Gone::Lost) => return Sight::Unread,
             None => {}
         }
@@ -187,6 +190,11 @@ pub fn line(image: &ImageRef, sight: Sight<'_>) -> String {
         }
         Sight::LeftOut => format!(
             "[{what}. An older image, no longer shown, to save room; data artifact={} shows it again]",
+            image.reference()
+        ),
+        Sight::NoRoom => format!(
+            "[{what}. Not shown: this conversation had no room for it. Say so, or look at fewer at a time; data \
+             artifact={} shows it when there is room]",
             image.reference()
         ),
         Sight::Unread => format!("[{what}. Not shown: its file could not be read]"),
