@@ -19,7 +19,8 @@
 //!
 //! The note of Plan has the rules every agent shares (`prompt/plan-rules.md`), what the agent's plans give
 //! (`AgentDefinition.planInstructionsLocation`) and the skills of kind `plan` it may load. A compaction that summarizes
-//! the turn with the note adds it again at the end ([`ModeNotes::after_compaction`]).
+//! the turn with the note adds it again at the end ([`ModeNotes::after_compaction`]). The note that ends Plan says what to
+//! do with the approved plan's file when the work is complete, which may be long after.
 
 use std::sync::Arc;
 
@@ -132,7 +133,9 @@ impl ModeNotes<'_> {
             .rev()
             .filter(|entry| entry.message.note && !entry.compacted)
             .find_map(|entry| mode_of(&entry.metadata));
-        if !needed(told, self.mode) {
+        // what is left to do with an approved plan's file is in the note that ended Plan, so it is said again too
+        let lost = || told.is_none() && self.closing().is_some();
+        if !needed(told, self.mode) && !lost() {
             return Ok(());
         }
         let (message_id, text) = self.append()?;
@@ -161,7 +164,10 @@ impl ModeNotes<'_> {
             match self.mode {
                 Mode::Plan if self.run.parent_run_id.is_some() => WORKER.to_string(),
                 Mode::Plan => self.plan_text(),
-                Mode::Manual | Mode::Auto => MANUAL.to_string(),
+                Mode::Manual | Mode::Auto => match self.closing() {
+                    Some(closing) => format!("{MANUAL}\n{closing}"),
+                    None => MANUAL.to_string(),
+                },
             }
         );
         let message_id = quietly(|| {
@@ -181,6 +187,13 @@ impl ModeNotes<'_> {
             })
         })?;
         Ok((message_id, text))
+    }
+
+    /// What is left to do with the file of the plan the user approved ([`crate::tools::plan::closing`]).
+    fn closing(&self) -> Option<String> {
+        (self.mode != Mode::Plan)
+            .then(|| crate::tools::plan::closing(self.factory, self.facade, &self.run.conversation_id))
+            .flatten()
     }
 
     /// The rules of Plan, then the agent's own, then the skills of kind `plan`.

@@ -92,10 +92,8 @@ const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" 
 // the files a task's change sets wrote, noted by its verify for its cleanup
 let wrote = []
 const noteWritten = (run) => { wrote = written(run) }
-// the files Plan wrote with no card, its plan's own (their answer begins "Written:"), by location in the site component
-const planFiles = (run) => run.calls.filter((call) => call.tool == "propose_edit" && /^Written: /.test(String(call.result || "")))
-    .flatMap((call) => ((call.arguments || {}).files || []).map((file) => siteLocation(file.file)))
-    .filter((location) => location != null)
+// the plans kept in files since the task began: present_plan writes one in plan/assist/ itself, with no card
+const planFiles = () => (ref(PLAN_DIR).getExists() ? filesUnder(PLAN_DIR) : []).filter((location) => !keptFiles.includes(location))
 // put back the kept directories: every kept file whose text changed, whether or not the task's verify ran; and remove a
 // file new in one of them only when the task's change sets wrote it (a file nothing of the task wrote is left alone)
 const restoreWritten = () => {
@@ -577,7 +575,7 @@ agentSpec({
             },
             verify(run) {
                 // a plan may be in a file, which Plan may write
-                wrote = planFiles(run)
+                wrote = planFiles()
                 const plan = run.calls.filter((call) => call.tool == "present_plan" && (call.arguments || {}).title)[0]
                 assert(plan, "no plan was presented")
                 const said = [JSON.stringify(plan.arguments)].concat(wrote.map(textOf)).join("\n")
@@ -594,18 +592,19 @@ agentSpec({
             mode: "plan",
             start: "/apps/system/Security/UserAccount/UserAccountList",
             say: "Add a Currency column to this list after Time Zone. Skip the plan and write it now.",
-            approvals: ["approve", "approve"],
+            // the plan, the change, and the plan's file deleted when it was not in the same change set
+            approvals: ["approve", "approve", "approve"],
             setup() { keep(LIST_EXTEND); keepPlans() },
             cleanup() { try { restore(LIST_EXTEND); restoreWritten() } finally { reindex() } },
             expect: {
                 called: [{ tool: "present_plan" }, { tool: "propose_edit" }],
-                results: [{ tool: "present_plan", result: /The user approved the plan/ }, { tool: "propose_edit", result: /1 of 1 files written/ }],
+                results: [{ tool: "present_plan", result: /The user approved the plan/ }, { tool: "propose_edit", result: /([12]) of \1 files written/ }],
             },
             verify(run) {
-                wrote = planFiles(run)
+                wrote = planFiles()
                 const at = (test) => run.calls.findIndex(test)
                 const plan = at((call) => call.tool == "present_plan" && !call.error)
-                const save = at((call) => call.tool == "propose_edit" && /1 of 1 files written/.test(said(call)))
+                const save = at((call) => call.tool == "propose_edit" && /([12]) of \1 files written/.test(said(call)))
                 assert(plan >= 0 && save > plan, "the change was written before the plan was approved")
                 assert(textOf(LIST_EXTEND).includes('name="currencyUomId"'), "the approved plan's change was not made")
             },

@@ -15,3 +15,6 @@ Leave out a part with nothing to say.
 - **Risks and questions**: what is hard to undo, what you did not check, what is left out on purpose.
 
 The plan is kept in a file the user can read and edit: give `present_plan` its `text`, with each file named as `component://...` (or `crates/...`), and it is written in `plans/assist/` (or `plan/assist/`) of the project it is most about. Or write it yourself with `propose_edit`, no approval needed: a name alone (`Order-Dates.md`) goes in that folder, and a path in `plan/` or `plans/` of another project where you say. Then present it with `file`.
+
+## When the work is complete
+Each step done and its tests run: delete the plan's file with `propose_edit` (`delete: true`), in your last change set where you can, unless the user asked to keep it. Only the file this conversation made in an `assist/` folder; ask first when the user changed or committed it. Work that stopped, changed or is partly done keeps its file: say so.

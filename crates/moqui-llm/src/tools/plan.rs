@@ -105,6 +105,10 @@ pub trait PlanKeeper: Send + Sync {
         text: &str,
         earlier: Option<&str>,
     ) -> Result<Option<PlanFile>, ToolError>;
+
+    /// What the agent does with `file`, the file of an approved plan, when its work is complete, in one line; `None` when
+    /// there is nothing to do (it is gone, or not one to tidy away).
+    fn closing(&self, factory: &ExecutionContextFactory, file: &str) -> Option<String>;
 }
 
 /// A keeper, submitted with [`submit_plan_keeper!`](crate::submit_plan_keeper).
@@ -135,6 +139,25 @@ fn keep(ctx: &TurnContext<'_>, title: &str, text: &str, earlier: Option<&str>) -
     // the plan's file is what Plan may write, as a plan file of propose_edit is
     let _lifted = fence::lift();
     registered.keeper.keep(ctx, title, text, earlier)
+}
+
+/// What is left to do with the file of the conversation's approved plan once its work is complete ([`PlanKeeper::closing`]),
+/// for the note that ends Plan ([`crate::run::mode_note`]).
+pub(crate) fn closing(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    conversation_id: &str,
+) -> Option<String> {
+    let plan = match quietly(|| Stored::newest(facade, conversation_id)) {
+        Ok(plan) => plan.filter(|plan| !plan.is_open())?,
+        Err(error) => {
+            tracing::error!("the plan of agent conversation {conversation_id} could not be read: {error}");
+            return None;
+        }
+    };
+    let file = plan.file()?;
+    let registered = inventory::iter::<KeeperRegistration>.into_iter().next()?;
+    registered.keeper.closing(factory, file)
 }
 
 /// What the model reads of a plan whose wait ran out.

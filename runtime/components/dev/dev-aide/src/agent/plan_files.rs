@@ -24,6 +24,7 @@
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
+use moqui_core::context::ExecutionContextFactory;
 use moqui_llm::approval::mode::{self, PlanAllows};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -337,6 +338,37 @@ impl PlanKeeper for PlanFolder {
         }
         Ok(None)
     }
+
+    fn closing(&self, factory: &ExecutionContextFactory, file: &str) -> Option<String> {
+        if !is_in_assist(file) || !path_of(factory, file)?.is_file() {
+            return None;
+        }
+        Some(format!(
+            "When each step of the plan is done and its tests ran, delete its file {file} with propose_edit (delete: true), \
+             in your last change set where you can, unless the user asked to keep it; ask first if they changed or \
+             committed it. If the work stops, changes or is partly done, keep the file and say so."
+        ))
+    }
+}
+
+/// Whether `file` (`component://...` or a path) is in the folder of the plans made here, `plans/assist/` or
+/// `plan/assist/`.
+fn is_in_assist(file: &str) -> bool {
+    FOLDERS.iter().any(|folder| {
+        file.rsplit_once('/')
+            .is_some_and(|(at, _)| at.ends_with(&format!("/{folder}/{ASSIST}")))
+    })
+}
+
+/// The path of a file as the tools name it.
+fn path_of(factory: &ExecutionContextFactory, file: &str) -> Option<PathBuf> {
+    let Some(location) = file.strip_prefix("component://") else {
+        return Some(PathBuf::from(file));
+    };
+    let (component, rest) = location.split_once('/')?;
+    let components = factory.components();
+    let info = components.iter().find(|info| info.name == component)?;
+    Some(info.location.join(rest))
 }
 
 moqui_llm::submit_plan_keeper!(&PlanFolder);
@@ -365,7 +397,7 @@ pub(super) fn written_text(written: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_folder, is_plan, is_plan_of, name_of, projects_of};
+    use super::{default_folder, is_in_assist, is_plan, is_plan_of, name_of, projects_of};
     use crate::roots::{Root, RootComponent, RootKind};
 
     fn root(developed: bool) -> Root {
@@ -413,6 +445,20 @@ mod tests {
             "plan/../screen/x.md",
         ] {
             assert!(!is_plan(other), "{other}");
+        }
+    }
+
+    /// Only a plan of the folder of the plans made here is tidied away.
+    #[test]
+    fn a_plan_elsewhere_is_kept() {
+        assert!(is_in_assist("component://my-site/plan/assist/Orders.md"));
+        assert!(is_in_assist("/home/a/mr-moqui/plans/assist/Orders.md"));
+        for kept in [
+            "component://my-site/plan/Orders.md",
+            "/r/plans/Orders.md",
+            "/r/docs/assist/Orders.md",
+        ] {
+            assert!(!is_in_assist(kept), "{kept}");
         }
     }
 

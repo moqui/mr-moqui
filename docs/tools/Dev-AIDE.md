@@ -733,6 +733,8 @@ plan is kept in a `.md` file, which it writes without asking: in `plans/assist/`
 develop that it is about (the framework's checkout too), or `plan/assist/` when that has no `plans/` folder, never over a
 file that was there before. Name another place in a `plan/` or `plans/` folder if you want it there. You can read it, edit
 it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
+When its work is complete Dev Assist deletes the file, with its last change set where it can, unless you ask it to keep
+it; a plan partly done keeps its file.
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
 waits for, the component and specs of `run_specs`, the files of a change set

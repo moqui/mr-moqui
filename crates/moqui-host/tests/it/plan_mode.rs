@@ -458,6 +458,53 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
         again.args
     );
     assert!(!site.join("plan/assist/Order-Dates-3.md").exists());
+
+    // approved, the note that ends Plan says what to do with the file when the work is complete
+    fake::script(ENDPOINT, vec![Reply::text("Going on.")]);
+    let answer = moqui_llm::testkit::agents::spec::ScriptedApproval {
+        kind: "approve".to_string(),
+        ..Default::default()
+    };
+    moqui_llm::testkit::agents::answer_approval(factory, &next.run_id, "EX_JOHN_DOE", &answer);
+    assert_eq!(run::wait_for(factory, &next.run_id, WAIT).unwrap(), RunState::Completed);
+    let note = || {
+        let sent = fake::requests(ENDPOINT).last().unwrap()["messages"].clone();
+        sent.as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let closes =
+        |note: &str| note.starts_with("<mode name=\"manual\">") && note.contains(&format!("delete its file {kept_at}"));
+    assert!(closes(&note()), "{}", note());
+
+    // and a compaction long after says it again
+    for turn in 1..=4 {
+        if turn == 4 {
+            facade
+                .find("moqui.agent.AgentConversation")
+                .unwrap()
+                .eq("conversationId", Value::string(&next.conversation_id))
+                .disable_authz()
+                .update_all([("summarizeNext".to_string(), Value::string("Y"))])
+                .unwrap();
+            fake::script(ENDPOINT, vec![Reply::text("They planned dates.")]);
+        }
+        fake::script(ENDPOINT, vec![Reply::text("Yes.")]);
+        let run = run::start_run(
+            factory,
+            &StartRequest {
+                user_id: "EX_JOHN_DOE".to_string(),
+                agent_id: "dev".to_string(),
+                conversation_id: Some(next.conversation_id.clone()),
+                text: format!("Message {turn}"),
+                ..StartRequest::default()
+            },
+        )
+        .unwrap();
+        run::wait_for(factory, &run.run_id, WAIT).unwrap();
+    }
+    assert!(closes(&note()), "{}", note());
 }
 
 /// A change set deletes a file once its user approved, beside an edit of another, and only when it is as it was

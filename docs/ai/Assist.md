@@ -272,6 +272,11 @@ choice. Only the drawer's and the terminal's conversations have modes.
   is changed. The plan's `file` names it, git shows it as an
   uncommitted change, and nothing is committed. The user may edit it: what the file says when it is presented is what
   the approval binds. Assist, and a user with no site component and nothing developed here, have the plan in the conversation alone.
+- **When the work is complete** (each step done, its tests run) Dev Assist deletes the plan's file, in its last change set
+  where it can, unless the user asked to keep it. Only the file this conversation made in an `assist/` folder; it asks
+  first when the user changed or committed it, and keeps it when the work stopped, changed or is partly done. The note
+  that ends Plan says so with the file's path, and is said again after a compaction. The conversation keeps its copy of
+  the plan, `done`.
 - **Tried, not only described.** `present_plan` with `action: "try"` runs a list of service tools (`calls`, each as
   `run_tool` takes it) in order in one [sim run](#on-the-server), where nothing is kept, and answers for each the rows it
   would change and how many (`tools/plan_try.rs`). Where the server has no sim it says so. A screen save, and what
