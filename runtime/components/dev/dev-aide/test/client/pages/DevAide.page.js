@@ -37,6 +37,9 @@ test("the files of a reload report in a root", () => {
     assert.deepEqual(pure.reloadedPaths(report, "/w/site/"), ["service/A.xml"]);
     assert.deepEqual(pure.reloadedPaths(report, "C:\\w\\site"), ["b.xml"]);
     assert.deepEqual(pure.reloadedPaths(null, "/w"), []);
+    // the changed files of no kind or in no component too, a reloaded one once
+    const changed = { files: [{ path: "/w/site/service/A.xml" }], changed: ["/w/site/service/A.xml", "/w/site/plans/P.md", "/w/other/y.md"] };
+    assert.deepEqual(pure.reloadedPaths(changed, "/w/site"), ["service/A.xml", "plans/P.md"]);
 });
 
 test("the root element of an XML text", () => {

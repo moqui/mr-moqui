@@ -1022,8 +1022,9 @@ fn save_checked(
     Ok(out)
 }
 
-/// `set#Presence`: the files of a root this user has open (none when the page closes), on a shared dev server told to
-/// the other users (D19); the answer is the root's other editors.
+/// `set#Presence`: the files of a root this user has open (none when the page closes), whose directories outside the
+/// components the file watcher watches, and on a shared dev server told to the other users (D19); the answer is the
+/// root's other editors.
 fn set_presence(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1031,13 +1032,9 @@ fn set_presence(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let _authz = ec.disable_authz();
-    let root = context.root(&text(parameters, "rootId"))?.id.clone();
+    let root_of = context.root(&text(parameters, "rootId"))?;
+    let root = root_of.id.clone();
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    let mut out = Parameters::new();
-    if !context.settings.shared || user.is_empty() {
-        out.insert("editors".into(), Value::List(Vec::new()));
-        return Ok(out);
-    }
     let paths: Vec<String> = match parameters.get("paths") {
         Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
         _ => text(parameters, "paths")
@@ -1047,6 +1044,19 @@ fn set_presence(
             .map(str::to_string)
             .collect(),
     };
+    if !user.is_empty() {
+        let files = paths
+            .iter()
+            .filter_map(|path| context.resolve(root_of, path).ok())
+            .map(|resolved| resolved.path)
+            .collect();
+        crate::notify::set_open(&context.factory, &user, files);
+    }
+    let mut out = Parameters::new();
+    if !context.settings.shared || user.is_empty() {
+        out.insert("editors".into(), Value::List(Vec::new()));
+        return Ok(out);
+    }
     let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
     crate::notify::set_presence(&context.facade, &user, &username, &root, paths);
     let editors = crate::notify::editors(&root, &user);

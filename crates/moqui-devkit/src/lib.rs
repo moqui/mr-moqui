@@ -54,6 +54,16 @@ pub use reload::{
     note_rebuild, note_restart, on_reload, recent_reports, reload_paths, ArtifactKind, FileReload, ReloadReport,
 };
 
+/// Watch the directories of `files`, the files open in the Workspace's editors, that no component tree covers, so an
+/// edit from outside (git, another editor, an agent in a terminal) reaches their tabs; a directory no open file is in
+/// any more is no longer watched. Without the `watch` feature, or with the watcher off, it does nothing.
+pub fn watch_open_files(factory: &moqui_core::context::ExecutionContextFactory, files: &[std::path::PathBuf]) {
+    #[cfg(feature = "watch")]
+    watch::watch_open_files(factory, files);
+    #[cfg(not(feature = "watch"))]
+    let _ = (factory, files);
+}
+
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
         features: &["devkit"],
