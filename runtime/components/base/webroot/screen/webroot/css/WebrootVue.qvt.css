@@ -1369,7 +1369,7 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-plan-text .m-markdown-body > :first-child { margin-top:0; }
 .m-assist-plan-steps { list-style:none; margin:4px 0; padding:0; }
 .m-assist-plan-steps li { display:flex; gap:6px; align-items:baseline; padding:1px 0; }
-.m-assist-plan-steps li > :first-child { flex:none; }
+.m-assist-plan-steps li > :first-child { flex:none; white-space:nowrap; }
 .m-assist-plan-steps li > .q-icon { align-self:flex-start; margin-top:3px; }
 .m-assist-plan-done { color:var(--m-positive-text); }
 .m-assist-plan-file { color:inherit; overflow-wrap:anywhere; }
