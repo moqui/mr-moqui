@@ -457,6 +457,44 @@ async fn a_pattern_wait_matches_only_what_came_after_the_last_send() {
     }
 }
 
+/// A wait for a status just after a send does not end on the one the command before left.
+#[cfg(feature = "devtools")]
+#[tokio::test]
+async fn a_status_wait_takes_only_a_status_said_after_the_last_send() {
+    use crate::term::drive::{Until, Watch};
+    let (_registry, session, mut fake) = session(Kind::Command, 4096, Duration::from_secs(60));
+    let done = Until::parse(vec!["done".to_string()], "", false, None, false).unwrap();
+    let ran = "\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+    writes(&session, &mut fake, ran).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    // nothing was sent: the status it has is the answer
+    while looks(&session, &mut Watch::begin(&session, None), &done).await != Some("status") {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    session
+        .send_keys("make".to_string(), vec!["Enter".to_string()])
+        .await
+        .unwrap();
+    let mut watch = Watch::begin(&session, None);
+    assert_eq!(looks(&session, &mut watch, &done).await, None, "the last command's");
+    // another program's input takes nothing from this wait's
+    session
+        .send_keys(String::new(), vec!["Enter".to_string()])
+        .await
+        .unwrap();
+    let echo = Until::parse(Vec::new(), "make", false, None, false).unwrap();
+    let mut next = Watch::begin(&session, Some(watch.from()));
+    writes(&session, &mut fake, "make\r\n").await;
+    assert_eq!(looks(&session, &mut next, &echo).await, None, "its line's echo");
+    writes(&session, &mut fake, ran).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while looks(&session, &mut watch, &done).await != Some("status") {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// A run's line is typed only at the prompt, and what it wrote is read from its marks.
 #[cfg(feature = "devtools")]
 #[tokio::test]

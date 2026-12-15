@@ -538,6 +538,8 @@ impl Session {
     /// The client's input, to the program; false when the program no longer reads.
     pub async fn write(&self, bytes: Vec<u8>) -> bool {
         self.typed.store(true, Ordering::Relaxed);
+        #[cfg(feature = "devtools")]
+        lock(&self.marks).typed(&bytes);
         self.input.send(bytes).await.is_ok()
     }
 
@@ -1002,6 +1004,10 @@ impl Pump {
         if status_changed {
             self.publish_status();
         }
+        #[cfg(feature = "devtools")]
+        if status_changed || changes.status.is_some() {
+            lock(&self.session.marks).status();
+        }
         if let Some(attention) = attention {
             self.attend(attention);
         }
@@ -1103,6 +1109,10 @@ impl Pump {
         if changed {
             self.publish_status();
             self.send_state();
+        }
+        #[cfg(feature = "devtools")]
+        if quiet {
+            lock(&self.session.marks).status();
         }
         if let Some(attention) = attention {
             self.attend(attention);

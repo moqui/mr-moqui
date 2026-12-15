@@ -195,7 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
             Answers count, the bytes of output so far.</description>
         <in-parameters>
             <parameter name="sessionId" required="true"/>
-            <parameter name="text"/>
+            <parameter name="text" allow-html="any"/>
             <parameter name="keys"/>
             <parameter name="ticket"/>
         </in-parameters>
@@ -203,9 +203,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="wait" noun="TerminalSession" type="rust" location="moqui_host::term::drive::wait_terminal_session"
             authenticate="anonymous-all" allow-remote="true" transaction="ignore">
-        <description>Wait until the session's status is one of status (comma separated: idle, working, done, blocked,
-            error, ended), what it wrote since the last input a program sent matches pattern (a regular expression; ^ and $
-            match at each line's ends), its shell marks a prompt (OSC 133 A) since that input, its output is quiet for
+        <description>Wait until the session's status, said since the last input a program sent, is one of status (comma
+            separated: idle, working, done, blocked, error, ended; after 5 s with none said, the status it has), what it
+            wrote since that input matches pattern (a regular expression; ^ and $ match at each line's ends), its shell marks a prompt (OSC 133 A) since that input, its output is quiet for
             quietMs, or it ended; at most timeoutSeconds (300). A command that ended before the wait began counts, and what
             was on the screen before the input does not, nor the typed line's echo in a shell that marks where a command
             starts. With no such input yet the whole screen is matched, and in a full-screen program its screen. An ended
@@ -215,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="sessionId" required="true"/>
             <parameter name="status"/>
-            <parameter name="pattern"/>
+            <parameter name="pattern" allow-html="any"/>
             <parameter name="prompt" type="Boolean"/>
             <parameter name="quietMs" type="Integer"/>
             <parameter name="ended" type="Boolean"/>
@@ -239,13 +239,13 @@ along with this software (see the LICENSE.md file). If not, see
             maxChars (truncated; startLost when the session no longer keeps its start). With no text it goes on waiting
             for the line typed at fromCount (from in the answer before; else the last input sent). Needs a shell that
             marks its commands (OSC 133, the shell integration; else reasonCode noMarks) and is at its prompt (else
-            busy); refuses several lines and control characters (badInput). A line that starts no command, a comment, has
-            no exitStatus (started false). When the line ends the session, exitStatus is the session's. The marks are the
+            busy, also when the user has typed there since it was shown); refuses several lines and control characters
+            (badInput). A line that starts no command, a comment, has no exitStatus (started false). When the line ends the session, exitStatus is the session's. The marks are the
             terminal's output, which any program can write, so the status and the cut of the output are not proof. Never
             under an agent's fence or in a sim. Counts among a user's 4 waits.</description>
         <in-parameters>
             <parameter name="sessionId" required="true"/>
-            <parameter name="text"/>
+            <parameter name="text" allow-html="any"/>
             <parameter name="fromCount" type="Long"/>
             <parameter name="timeoutSeconds" type="Integer" default-value="300"/>
             <parameter name="maxChars" type="Integer" default-value="20000"/>

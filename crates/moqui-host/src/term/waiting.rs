@@ -18,7 +18,7 @@
 //! whole screen counts, since what is waited for may be there already; so does a full-screen program's, which draws in
 //! place.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::marks::Sent;
 use super::output::Shown;
@@ -28,6 +28,9 @@ use super::session::{now_millis, Session, Span};
 /// A line typed at a shell's prompt is echoed before its command starts. Until the start's mark the echo matches
 /// nothing; a shell that has written none after this long marks no starts (or waits for the rest of an open quote).
 const ECHO: Duration = Duration::from_secs(2);
+/// After an input the status is the last command's until a new one is said. One that says none for this long is taken as
+/// it is.
+const STATUS: Duration = Duration::from_secs(5);
 /// The output fed at a time, and the lines after which it is matched, so a line that scrolls off again in one look is
 /// not missed.
 const CHUNK: usize = 1024;
@@ -66,14 +69,16 @@ pub(crate) struct Seen {
 impl Watch {
     /// A wait that begins now; `from` is the count an earlier slice of the same wait, or a send, answered.
     pub fn begin(session: &Session, from: Option<u64>) -> Self {
-        let (count, sent) = session.marks(|marks| (marks.count(), marks.last_sent()));
-        let from = from.or(sent.map(|sent| sent.count)).unwrap_or(count);
-        Self {
-            from,
-            whole: sent.is_none(),
-            sent: sent.filter(|sent| sent.count == from),
-            shown: None,
-        }
+        session.marks(|marks| {
+            let last = marks.last_sent().map(|sent| sent.count);
+            let from = from.or(last).unwrap_or(marks.count());
+            Self {
+                from,
+                whole: last.is_none(),
+                sent: marks.sent_at(from),
+                shown: None,
+            }
+        })
     }
 
     /// The count it looks from, for the wait's next slice.
@@ -119,14 +124,24 @@ impl Watch {
 
     /// What of `until` holds now, if anything; an ended session ends any wait.
     pub fn matched(&mut self, session: &Session, until: &Until, seen: Seen) -> Option<&'static str> {
+        // read before the status, which is said first
+        let said = session
+            .marks(|marks| marks.sent_at(self.from))
+            .is_none_or(|sent| sent.status || sent.at.elapsed() >= STATUS);
         let info = session.info();
         let ended = info.ended.is_some();
         let status = if ended { "ended" } else { info.status.as_str() };
-        if until.statuses.iter().any(|wanted| wanted == status) {
+        if (said || ended) && until.statuses.iter().any(|wanted| wanted == status) {
             return Some("status");
         }
         // a prompt after the wait began, or after the last input a program sent (a quick command ends before its wait)
-        if until.prompt && session.marks(|marks| marks.first('A', self.from)).is_some() {
+        let prompted = || {
+            session.marks(|marks| match self.sent {
+                Some(sent) if sent.entered => marks.prompt_after(self.from, Instant::now()).is_some(),
+                _ => marks.first('A', self.from).is_some(),
+            })
+        };
+        if until.prompt && prompted() {
             return Some("prompt");
         }
         if until.pattern.as_ref().is_some_and(|pattern| self.shows(pattern, seen)) {

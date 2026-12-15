@@ -36,7 +36,10 @@ __moqui_prompt() {
     fi
     __moqui_ran=
     __moqui_last=$status
-    [[ -z "$__moqui_ps0" || "${PS0-}" == *'133;C'* ]] || PS0="$__moqui_ps0${PS0-}"
+    if [[ -n "$__moqui_ps0" && "${PS0-}" != *__moqui_ran* ]]; then
+        # a PS0 of the user's own that marks the start itself keeps its mark
+        if [[ "${PS0-}" == *'133;C'* ]]; then PS0="${__moqui_ps0%%\\*}$PS0"; else PS0="$__moqui_ps0${PS0-}"; fi
+    fi
     builtin printf '\e]7;file://%s%s\a\e]133;A\a' "${HOSTNAME-}" "${PWD// /%20}"
     return $status
 }
