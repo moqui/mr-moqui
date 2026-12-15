@@ -455,6 +455,8 @@ pub struct LimitsConf {
     /// Cost per user per day when no `LlmQuota` row applies; `None` is no limit.
     pub user_daily_cost: Option<Decimal>,
     pub approval_ttl_minutes: u32,
+    /// `limits@plan-ttl-minutes`: how long a plan waits for its approval, which is kept when the wait runs out.
+    pub plan_ttl_minutes: u32,
     pub lease_seconds: u32,
     pub heartbeat_seconds: u32,
     pub event_text_flush_ms: u32,
@@ -473,6 +475,7 @@ impl Default for LimitsConf {
             user_daily_tokens: 10_000_000,
             user_daily_cost: Some(Decimal::from(20)),
             approval_ttl_minutes: 30,
+            plan_ttl_minutes: 240,
             lease_seconds: 60,
             heartbeat_seconds: 15,
             event_text_flush_ms: 300,
@@ -847,6 +850,7 @@ impl LlmConf {
                     Some(text) => Decimal::from_str(&text).ok().filter(|cost| !cost.is_zero()),
                 },
                 approval_ttl_minutes: number(&limits, "approval-ttl-minutes").unwrap_or(base.approval_ttl_minutes),
+                plan_ttl_minutes: number(&limits, "plan-ttl-minutes").unwrap_or(base.plan_ttl_minutes),
                 lease_seconds: number(&limits, "lease-seconds").unwrap_or(base.lease_seconds),
                 heartbeat_seconds: number(&limits, "heartbeat-seconds").unwrap_or(base.heartbeat_seconds),
                 event_text_flush_ms: number(&limits, "event-text-flush-ms").unwrap_or(base.event_text_flush_ms),

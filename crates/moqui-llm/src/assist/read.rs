@@ -213,6 +213,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "maxFormValues": super::state::MAX_FORM_VALUES,
             "maxValueChars": super::state::MAX_VALUE_CHARS,
             "approvalTtlMinutes": conf.limits.approval_ttl_minutes,
+            "planTtlMinutes": conf.limits.plan_ttl_minutes,
             // the user's Turns allowed, else the conf's (an agent may set its own)
             "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,

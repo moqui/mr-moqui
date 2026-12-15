@@ -17,12 +17,20 @@
 //! with feedback, the run goes on planning. `done` marks a step of the approved plan done, and `try` runs the plan's
 //! service calls where nothing is kept ([`super::plan_try`]).
 //!
+//! A plan outlives its approval. The wait is `limits@plan-ttl-minutes`; when it runs out the run ends by saying where the
+//! plan is ([`wait_ended`]), the conversation stays in Plan, and the context of the user's next message names it
+//! ([`undecided`]): `read` gives it and `again` presents it as it is then. The development tools keep it in a file of the
+//! user's plan folder ([`PlanKeeper`]), which the user may edit meanwhile: what is in the file is what is presented.
+//!
 //! The plan is kept as an artifact of the conversation, of kind `plan`: its text in the first part, and in the second
-//! `{summary, steps: [{text, done}], status, file}`. One that was not approved is changed in place when it is presented
+//! `{summary, steps: [{text, done}], status, file, hash}`. One that was not approved is changed in place when it is presented
 //! again. The clients read it in `GET conversation` (`plan`) and from the events `plan.update`.
 //!
 //! An agent has the tool when it has Plan (`caps::PLAN`), in every mode, so its tool list does not change with the mode.
 
+use std::sync::Arc;
+
+use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -30,11 +38,11 @@ use serde_json::{json, Map, Value as Json};
 
 use super::format::ToolError;
 use super::schema::{object, Property};
-use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use super::{caps, AgentTool, Classification, PauseKind, ToolInput, ToolOutcome, ToolSpec};
 use crate::approval::mode::{self, PlanAllows};
 use crate::approval::{self, ApprovalRequest, ApprovalView, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
 use crate::run::context::TurnContext;
-use crate::run::{self, held, in_tx, quietly, Hold};
+use crate::run::{self, held, in_tx, quietly, Change, EventSink, Hold, RunRow, RunState};
 use crate::{int_of, text_of};
 
 pub const NAME: &str = "present_plan";
@@ -54,6 +62,8 @@ const TEXT_CHARS: usize = 40_000;
 pub enum Status {
     /// The user has it to decide, or it waits to be presented again after their feedback.
     Presented,
+    /// Its wait for the user ran out.
+    Expired,
     Approved,
     /// Each of its steps is done.
     Done,
@@ -63,11 +73,73 @@ impl Status {
     fn as_str(self) -> &'static str {
         match self {
             Status::Presented => "presented",
+            Status::Expired => "expired",
             Status::Approved => "approved",
             Status::Done => "done",
         }
     }
 }
+
+/// A plan's file as it is now: how the user reads its name, and its text. `hash` is its SHA-256 when it is as Plan wrote
+/// it, `None` when someone else changed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanFile {
+    pub file: String,
+    pub hash: Option<String>,
+    pub text: String,
+}
+
+/// Keeps the plans of an agent in files, where the user has a place for them: the development tools' (dev-aide), so this
+/// crate knows nothing of their folders.
+pub trait PlanKeeper: Send + Sync {
+    /// Write `text`, the plan `title`, to its file: the one it is in (`earlier`), else a new one named from the title,
+    /// never over a file Plan did not write. `None` when the user has no folder for it.
+    ///
+    /// # Errors
+    ///
+    /// What the model reads, such as that the user changed the file since.
+    fn keep(
+        &self,
+        ctx: &TurnContext<'_>,
+        title: &str,
+        text: &str,
+        earlier: Option<&str>,
+    ) -> Result<Option<PlanFile>, ToolError>;
+}
+
+/// A keeper, submitted with [`submit_plan_keeper!`](crate::submit_plan_keeper).
+pub struct KeeperRegistration {
+    pub keeper: &'static dyn PlanKeeper,
+}
+
+inventory::collect!(KeeperRegistration);
+
+/// Register the keeper of plan files (a static) from a linked crate.
+#[macro_export]
+macro_rules! submit_plan_keeper {
+    ($keeper:expr) => {
+        $crate::tools::submit! {
+            $crate::tools::plan::KeeperRegistration { keeper: $keeper }
+        }
+    };
+}
+
+/// The plan in its file, when the run has the development tools and their keeper has a place for it.
+fn keep(ctx: &TurnContext<'_>, title: &str, text: &str, earlier: Option<&str>) -> Result<Option<PlanFile>, ToolError> {
+    if !ctx.caps.has(caps::DEV) {
+        return Ok(None);
+    }
+    let Some(registered) = inventory::iter::<KeeperRegistration>.into_iter().next() else {
+        return Ok(None);
+    };
+    // the plan's file is what Plan may write, as a plan file of propose_edit is
+    let _lifted = fence::lift();
+    registered.keeper.keep(ctx, title, text, earlier)
+}
+
+/// What the model reads of a plan whose wait ran out.
+pub(crate) const EXPIRED: &str = "The user did not decide on the plan in time. It is kept, and Plan is still on. When \
+they ask to go on with it, read it with present_plan action read and present it as it is with action again.";
 
 pub struct PresentPlan(ToolSpec);
 
@@ -77,9 +149,10 @@ impl Default for PresentPlan {
             NAME,
             "Plan mode: show the user your plan to approve, which ends planning (title, summary, steps, and text, the \
              plan in Markdown, or file, where you wrote it). After they approve, action done with step marks a step done. \
-             Action try runs service tools in order where nothing is kept, and answers what each would change.",
+             Action try runs service tools in order where nothing is kept, and answers what each would change. A plan the \
+             user has not decided is kept: action read gives it, again presents it as it is now.",
             object(&[
-                Property::optional("action", "string", "present (default), done or try"),
+                Property::optional("action", "string", "present (default), done, try, read or again"),
                 Property::optional("title", "string", ""),
                 Property::optional("summary", "string", "What changes, in a few lines"),
                 Property::optional("steps", "array", "Each step as one line of text, in order"),
@@ -162,6 +235,28 @@ impl Presented {
             .collect()
     }
 
+    /// The plan as a document of its own, for its file: its text with what the text does not say of it.
+    fn document(&self) -> String {
+        let text = self.text.trim();
+        let mut out = String::new();
+        if !text.starts_with("# ") {
+            out.push_str(&format!("# {}\n\n", self.title));
+        }
+        if !text.contains(&self.summary) {
+            let (heading, rest) = match text.strip_prefix("# ").and_then(|rest| rest.split_once('\n')) {
+                Some((heading, rest)) => (format!("# {heading}\n\n"), rest.trim_start()),
+                None => (String::new(), text),
+            };
+            out.push_str(&format!("{heading}{}\n\n{rest}", self.summary));
+        } else {
+            out.push_str(text);
+        }
+        if !self.steps.iter().all(|step| text.contains(step.as_str())) {
+            out.push_str(&format!("\n\n## Steps\n\n{}", self.numbered()));
+        }
+        out.trim_end().to_string() + "\n"
+    }
+
     fn numbered(&self) -> String {
         self.steps
             .iter()
@@ -196,6 +291,54 @@ fn file_text(ctx: &TurnContext<'_>, file: &str) -> Result<String, ToolError> {
             .map_err(|error| unread(error.to_string()));
     }
     std::fs::read_to_string(file).map_err(|error| unread(error.to_string()))
+}
+
+/// The plan's file as it is now: its text, and its hash when it is as Plan wrote it.
+fn file_now(ctx: &TurnContext<'_>, file: &str) -> Result<PlanFile, ToolError> {
+    let text = file_text(ctx, file)?;
+    let hash = {
+        use sha2::{Digest, Sha256};
+        moqui_lib::codec::hex_encode(&Sha256::digest(text.as_bytes()))
+    };
+    let own = mode::files_written(ctx)
+        .iter()
+        .any(|entry| entry["file"] == json!(file) && entry["hash"] == json!(hash));
+    Ok(PlanFile {
+        file: file.to_string(),
+        hash: own.then_some(hash),
+        text,
+    })
+}
+
+/// The files the plans of a conversation are kept in, each `{file, hash}`.
+pub(crate) fn files_of(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<Json>, Error> {
+    let ids: Vec<Value> = facade
+        .find(ARTIFACT)?
+        .eq("conversationId", Value::string(conversation_id))
+        .eq("artifactKind", Value::string(KIND))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "artifactId"))
+        .map(Value::string)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(facade
+        .find(ARTIFACT_PART)?
+        .condition(moqui_db::sql::Condition::is_in("artifactId", ids))
+        .eq("partSeq", Value::I64(2))
+        .disable_authz()
+        .list()?
+        .values()
+        .iter()
+        .filter_map(|row| text_of(row, "dataJson"))
+        .filter_map(|text| serde_json::from_str::<Json>(&text).ok())
+        .filter(|data| data["file"].is_string())
+        .map(|data| json!({"file": data["file"], "hash": data["hash"]}))
+        .collect())
 }
 
 /// A plan as stored.
@@ -252,6 +395,17 @@ impl Stored {
         self.data.get("status").and_then(Json::as_str).unwrap_or_default()
     }
 
+    /// The user has not decided on it.
+    fn is_open(&self) -> bool {
+        [Status::Presented, Status::Expired]
+            .iter()
+            .any(|status| self.status() == status.as_str())
+    }
+
+    fn file(&self) -> Option<&str> {
+        self.data.get("file").and_then(Json::as_str)
+    }
+
     /// As a client reads it.
     fn to_json(&self) -> Json {
         json!({
@@ -266,6 +420,12 @@ impl Stored {
             "text": self.text,
             "updatedDate": self.updated,
         })
+    }
+
+    /// The payload of `plan.update`.
+    fn event(&self) -> Json {
+        json!({"artifactId": self.artifact_id, "version": self.version, "title": self.title, "status": self.status(),
+            "steps": self.data.get("steps"), "file": self.file()})
     }
 
     /// Write it, in the transaction in place: a new row with no `artifact_id`.
@@ -331,6 +491,119 @@ pub(crate) fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> J
     }
 }
 
+/// The conversation's plan that the user has not decided, as the line of the next message's context: its title, where it
+/// is and how to go on with it. `None` when it has none.
+pub(crate) fn undecided(facade: &EntityFacade, conversation_id: &str) -> Option<String> {
+    let plan = match quietly(|| Stored::newest(facade, conversation_id)) {
+        Ok(plan) => plan.filter(Stored::is_open)?,
+        Err(error) => {
+            tracing::error!("the plan of agent conversation {conversation_id} could not be read: {error}");
+            return None;
+        }
+    };
+    let place = plan.file().map(|file| format!(" in {file}")).unwrap_or_default();
+    Some(format!(
+        "\"{}\"{place}; present_plan action read gives it as it is now, again presents it",
+        plan.title
+    ))
+}
+
+/// The wait of `run` for its plan ran out: the plan is kept as expired, the conversation stays in Plan, and the run is
+/// Completed with a message of the agent's that says where the plan is, with no model call. With a message of the user's
+/// waiting for the run it goes on instead, to answer it. Out: whether it waited for a plan.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read or written.
+pub(crate) fn wait_ended(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    run: &RunRow,
+) -> Result<bool, Error> {
+    let Some(view) = run
+        .pause_ref
+        .as_deref()
+        .filter(|_| run.pause_kind == Some(PauseKind::Approval))
+        .map(|id| approval::load(facade, id))
+        .transpose()?
+        .flatten()
+        .filter(|view| view.target_kind == TargetKind::Plan)
+    else {
+        return Ok(false);
+    };
+    let mut sink = EventSink::new(factory, facade, &run.run_id, &run.user_id);
+    let goes_on = in_tx(facade, || {
+        held(facade, &run.run_id, sink.holder(), Hold::LeaseOrNone)?;
+        approval::expire_plan(facade, &mut sink, &view)?;
+        let mut place = "It is in this conversation.".to_string();
+        if let Some(mut plan) = Stored::newest(facade, &run.conversation_id)?.filter(Stored::is_open) {
+            plan.data.insert("status".to_string(), json!(Status::Expired.as_str()));
+            plan.store(facade, &run.conversation_id)?;
+            if let Some(file) = plan.file() {
+                place = format!("It is in {file}, where you can read and change it.");
+            }
+            sink.emit("plan.update", plan.event());
+        }
+        if run::step::open_inputs(facade, &run.run_id)?
+            .iter()
+            .any(|input| input.kind == "message")
+        {
+            run::add_input(
+                facade,
+                &run.run_id,
+                &run.user_id,
+                "AgikDecision",
+                "expired",
+                Some(&json!({"approvalId": view.approval_id, "decision": "expire"})),
+                None,
+            )?;
+            sink.flush()?;
+            return Ok(true);
+        }
+        let title = view.args["title"].as_str().unwrap_or_default();
+        let text = format!(
+            "The plan \"{title}\" waited for your approval and its time ran out, so nothing was changed. {place} Say \
+             \"go on with the plan\" to get it to approve again, or say what to change."
+        );
+        let unleased = || Change::default().unleased();
+        run::transition(facade, &mut sink, &run.run_id, RunState::Working, &unleased())?;
+        run::step::close_open_calls_with(facade, &run.run_id, &mut sink, EXPIRED)?;
+        let message_id = run::step::append_message(
+            facade,
+            &run.conversation_id,
+            Some(&run.run_id),
+            "assistant",
+            None,
+            None,
+            &[run::step::Part::text(&text)],
+            None,
+            None,
+        )?;
+        sink.emit("message.start", json!({"messageId": message_id, "role": "assistant"}));
+        sink.emit(
+            "text.chunk",
+            json!({"messageId": message_id, "part": 1, "offset": 0, "text": text}),
+        );
+        sink.emit(
+            "part.done",
+            json!({"messageId": message_id, "part": 1, "length": text.chars().count()}),
+        );
+        let ended = Change {
+            reason: Some("plan_expired".to_string()),
+            result: Some(json!({"text": text, "messageId": message_id})),
+            ..unleased()
+        };
+        run::transition(facade, &mut sink, &run.run_id, RunState::Completed, &ended)?;
+        Ok(false)
+    })?;
+    if goes_on {
+        run::resume_paused(factory, facade, &run.run_id)?;
+    } else {
+        run::engine(factory).forget(&run.run_id);
+    }
+    Ok(true)
+}
+
 fn unavailable() -> ToolError {
     ToolError::new(
         "unavailable",
@@ -365,16 +638,12 @@ fn change(
         tracing::error!("the plan of agent run {} could not be stored: {error}", run.run_id);
         unavailable()
     })??;
-    ctx.events.emit(
-        "plan.update",
-        json!({"artifactId": plan.artifact_id, "version": plan.version, "title": plan.title,
-            "status": plan.status(), "steps": plan.data.get("steps")}),
-    );
+    ctx.events.emit("plan.update", plan.event());
     Ok(plan)
 }
 
 /// The data of a plan as presented, its steps not done.
-fn data_of(plan: &Presented, status: Status) -> Map<String, Json> {
+fn data_of(plan: &Presented, status: Status, hash: Option<&str>) -> Map<String, Json> {
     let steps: Vec<Json> = plan
         .steps
         .iter()
@@ -385,33 +654,125 @@ fn data_of(plan: &Presented, status: Status) -> Map<String, Json> {
         ("steps".to_string(), Json::Array(steps)),
         ("status".to_string(), json!(status.as_str())),
         ("file".to_string(), json!(plan.file)),
+        ("hash".to_string(), json!(hash)),
     ])
 }
 
-/// `present`: the plan is kept and its approval asked.
-fn present(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
-    if !mode::planning(ctx) {
-        return Err(ToolError::new(
+/// A plan is presented only in Plan.
+fn planning(ctx: &TurnContext<'_>) -> Result<(), ToolError> {
+    if mode::planning(ctx) {
+        Ok(())
+    } else {
+        Err(ToolError::new(
             "not_planning",
             "Plan mode is not on, so there is no plan to approve: do the work, each write asking the user. Only the \
              user can turn Plan on.",
-        ));
+        ))
     }
-    let mut plan = Presented::of(args)?;
+}
+
+/// `again`: the plan that waits is presented as it is now.
+fn again(ctx: &mut TurnContext<'_>) -> Result<ToolOutcome, ToolError> {
+    planning(ctx)?;
+    let plan = as_it_is(ctx, &waiting(ctx)?);
+    show(ctx, plan)
+}
+
+/// `present`: a plan as the call gives it.
+fn present(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+    planning(ctx)?;
+    show(ctx, Presented::of(args)?)
+}
+
+/// The newest plan of the run's conversation the user has not decided.
+fn waiting(ctx: &TurnContext<'_>) -> Result<Stored, ToolError> {
+    let (Some(run), Some(facade)) = (ctx.run, crate::skills::facade()) else {
+        return Err(unavailable());
+    };
+    quietly(|| Stored::newest(&facade, &run.conversation_id))
+        .map_err(|error| {
+            tracing::error!("the plan of agent run {} could not be read: {error}", run.run_id);
+            unavailable()
+        })?
+        .filter(Stored::is_open)
+        .ok_or_else(|| ToolError::new("no_plan", "No plan waits for the user in this conversation."))
+}
+
+/// `stored` as it is presented again: its file's text as it is now, when it has one that is still there.
+fn as_it_is(ctx: &TurnContext<'_>, stored: &Stored) -> Presented {
+    let list = stored
+        .data
+        .get("steps")
+        .and_then(Json::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut plan = Presented {
+        title: stored.title.clone(),
+        summary: stored
+            .data
+            .get("summary")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        steps: list
+            .iter()
+            .filter_map(|step| step["text"].as_str())
+            .map(str::to_string)
+            .collect(),
+        text: stored.text.clone(),
+        file: None,
+    };
+    if let Some(now) = stored.file().and_then(|file| file_now(ctx, file).ok()) {
+        plan.text = now.text;
+        plan.file = Some(now.file);
+    }
+    plan
+}
+
+/// `read`: the plan that waits, as it is now.
+fn read(ctx: &TurnContext<'_>) -> Result<ToolOutcome, ToolError> {
+    let stored = waiting(ctx)?;
+    let plan = as_it_is(ctx, &stored);
+    let mut text = format!("# {}\n\n{}\n\n{}", plan.title, plan.summary, plan.numbered());
+    match (&plan.file, stored.file()) {
+        (Some(file), _) => text.push_str(&format!("\n\nIts file, {file}, as it is now:\n{}", plan.text)),
+        (None, Some(gone)) => {
+            text.push_str(&format!(
+                "\n\nIts file {gone} is not there any more; it said:\n{}",
+                plan.text
+            ));
+        }
+        (None, None) if !plan.text.is_empty() => text.push_str(&format!("\n\n{}", plan.text)),
+        (None, None) => {}
+    }
+    Ok(ToolOutcome::text(text))
+}
+
+/// The plan is kept, in its file where there is a place for one, and its approval asked.
+fn show(ctx: &mut TurnContext<'_>, mut plan: Presented) -> Result<ToolOutcome, ToolError> {
+    let mut hash = None;
     if let Some(file) = &plan.file {
-        let text = file_text(ctx, file)?;
-        plan = Presented::of(&Presented { text, ..plan }.args())?;
+        let now = file_now(ctx, file)?;
+        hash = now.hash;
+        plan = Presented::of(&Presented { text: now.text, ..plan }.args())?;
+    } else {
+        let earlier = waiting(ctx).ok().and_then(|stored| stored.file().map(str::to_string));
+        if let Some(kept) = keep(ctx, &plan.title, &plan.document(), earlier.as_deref())? {
+            plan.text = kept.text;
+            plan.file = Some(kept.file);
+            hash = kept.hash;
+        }
     }
     let run_id = ctx.run.map(|run| run.run_id.clone()).unwrap_or_default();
     let stored = change(ctx, |earlier| {
-        let open = earlier.filter(|earlier| earlier.status() == Status::Presented.as_str());
+        let open = earlier.filter(Stored::is_open);
         Ok(Stored {
             version: open.as_ref().map_or(1, |open| open.version + 1),
             artifact_id: open.map(|open| open.artifact_id).unwrap_or_default(),
             title: plan.title.clone(),
             run_id: run_id.clone(),
             text: plan.text.clone(),
-            data: data_of(&plan, Status::Presented),
+            data: data_of(&plan, Status::Presented, hash.as_deref()),
             updated: None,
         })
     })?;
@@ -447,12 +808,17 @@ fn approved(ctx: &mut TurnContext<'_>, view: &ApprovalView) -> ToolOutcome {
     if let Err(why) = approval::begin(ctx, &view.approval_id, &view.args) {
         return ToolOutcome::text(why);
     }
+    let edited = view.snapshot["edited"] == json!(true);
     let kept = Presented::of(&view.args).and_then(|plan| {
+        // the user's edits of the card go to its file too, unless the file was changed as well
+        let file = plan.file.as_deref().filter(|_| edited);
+        let hash = file.and_then(|file| keep(ctx, &plan.title, &plan.text, Some(file)).ok().flatten()?.hash);
         change(ctx, |stored| {
             let mut stored = stored.ok_or_else(unavailable)?;
             stored.title.clone_from(&plan.title);
             stored.text.clone_from(&plan.text);
-            stored.data = data_of(&plan, Status::Approved);
+            let hash = hash.or_else(|| stored.data.get("hash").and_then(Json::as_str).map(str::to_string));
+            stored.data = data_of(&plan, Status::Approved, hash.as_deref());
             Ok(stored)
         })
         .map(|stored| (plan, stored))
@@ -465,15 +831,15 @@ fn approved(ctx: &mut TurnContext<'_>, view: &ApprovalView) -> ToolOutcome {
         }
     };
     approval::finish(ctx, &view.approval_id, true, &json!({"artifactId": stored.artifact_id}));
-    let edited = view.snapshot["edited"] == json!(true);
     let mut text = format!(
         "The user approved the plan{}. Go on and do its steps in order; it approves no write by itself, so each still \
          asks. After each step call {NAME} with action done and the step's number.\n{}",
         if edited { ", which they edited" } else { "" },
         plan.numbered()
     );
-    // the model wrote the text of its own plan: it needs it again only when someone else may have changed it
-    if edited || plan.file.is_some() {
+    // the model wrote the text of its own plan: it needs it again only when the user changed it, on the card or in the file
+    let file_changed = plan.file.is_some() && stored.data.get("hash").is_none_or(Json::is_null);
+    if edited || file_changed {
         text.push_str(&format!("\n\nThe plan as approved:\n{}", plan.text));
     }
     if let Some(file) = plan.file.as_deref() {
@@ -495,7 +861,7 @@ fn done(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError
     let mut said = String::new();
     change(ctx, |stored| {
         let mut stored = stored
-            .filter(|stored| stored.status() != Status::Presented.as_str())
+            .filter(|stored| !stored.is_open())
             .ok_or_else(|| ToolError::new("no_plan", "No plan is approved here, so there is no step to mark."))?;
         let mut steps = stored
             .data
@@ -560,9 +926,11 @@ impl AgentTool for PresentPlan {
             "present" => present(ctx, &args),
             "done" => done(ctx, &args),
             "try" => super::plan_try::run(ctx, &args),
+            "read" => read(ctx),
+            "again" => again(ctx),
             other => Err(ToolError::new(
                 "bad_action",
-                format!("{other} is not an action: present, done or try."),
+                format!("{other} is not an action: present, done, try, read or again."),
             )),
         };
         outcome.unwrap_or_else(|error| error.outcome())

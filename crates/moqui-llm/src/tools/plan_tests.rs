@@ -16,7 +16,7 @@
 
 use serde_json::{json, Value as Json};
 
-use super::{of_conversation, NAME};
+use super::{of_conversation, undecided, Presented, NAME};
 use crate::approval::mode::{self, Mode};
 use crate::approval::plan_tests::{bed, choose, say, sent, tool_step, Bed, USER, WAIT};
 use crate::approval::{self, Channel, DecideError, Decider, Decision, TargetKind};
@@ -224,4 +224,91 @@ fn only_an_agent_with_plan_has_the_tool_and_its_list_stays() {
     .unwrap();
     run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
     assert!(!has(&tools()));
+}
+
+/// The wait for a plan is its own setting, 4 hours. When it runs out the run ends with a message and not a failure, the
+/// plan is kept as expired and Plan stays on, the next message's context names it, and it is presented again as it is.
+#[test]
+fn a_plan_outlives_its_approval() {
+    let bed = bed("expired-plan");
+    let _entered = bed.ctx.enter();
+    let (run_id, conversation_id, _) = say(
+        &bed,
+        None,
+        "Move the dates",
+        Some(Mode::Plan),
+        vec![tool_step("p1", NAME, plan("Dates"))],
+    );
+    let card = waiting(&bed, &run_id);
+    let wait = card.expires.unwrap() - card.created.unwrap();
+    assert_eq!(wait, 240 * 60_000);
+    let expire = |run_id: &str| {
+        let past = run::stamp(run::now_millis() - 60_000);
+        bed.facade
+            .find(run::RUN)
+            .unwrap()
+            .eq("runId", moqui_lib::object::Value::string(run_id))
+            .update_all([("pauseExpireDate".to_string(), past)])
+            .unwrap();
+        assert_eq!(run::lease::expire_pauses(&bed.factory).unwrap(), 1);
+    };
+    expire(&run_id);
+    let ended = run::load_run(&bed.facade, &run_id).unwrap().unwrap();
+    assert_eq!(ended.state, RunState::Completed);
+    let expired = approval::load(&bed.facade, &card.approval_id).unwrap().unwrap();
+    assert_eq!(expired.status, approval::ApprovalStatus::Expired);
+    assert_eq!(of_conversation(&bed.facade, &conversation_id)["status"], "expired");
+    assert_eq!(mode_now(&bed, &run_id), Mode::Plan);
+    let line = undecided(&bed.facade, &conversation_id).unwrap();
+    assert!(line.contains("\"Dates\"") && line.contains("again"), "{line}");
+
+    // the next turn reads what was said, and presents the same plan with nothing written anew
+    let (next, _, _) = say(
+        &bed,
+        Some(&conversation_id),
+        "Go on with the plan",
+        None,
+        vec![
+            tool_step("r1", NAME, json!({"action": "read"})),
+            tool_step("a1", NAME, json!({"action": "again"})),
+        ],
+    );
+    let again = waiting(&bed, &next);
+    assert_eq!(again.args, card.args);
+    let messages = sent(&bed);
+    assert!(
+        messages.iter().any(|(_, text)| text.contains("its time ran out")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.last().unwrap().1.contains("Orders 1 and 2."),
+        "read: {messages:?}"
+    );
+
+    // a message the user left while it waited is answered, not dropped
+    fake::script(&bed.endpoint, vec![fake::Reply::text("It is kept.")]);
+    run::submit_input(&bed.factory, &next, USER, "message", "Keep it for tomorrow", None).unwrap();
+    expire(&next);
+    assert_eq!(run::wait_for(&bed.factory, &next, WAIT).unwrap(), RunState::Completed);
+    let messages = sent(&bed);
+    assert!(
+        messages
+            .iter()
+            .any(|(_, text)| text.starts_with("Keep it for tomorrow")),
+        "{messages:?}"
+    );
+    assert!(undecided(&bed.facade, &conversation_id).is_some());
+}
+
+/// A plan given as text has in its file what the text leaves out, once, and is the same when it is written again.
+#[test]
+fn a_plans_document_is_whole() {
+    let whole = Presented::of(&plan("Dates")).unwrap().document();
+    assert_eq!(
+        whole,
+        "# Dates\n\nTwo orders get a new date\n\nOrders 1 and 2.\n\n## Steps\n\n1. Change order 1\n2. Change order 2\n"
+    );
+    let mut again = plan("Dates");
+    again["text"] = json!(whole);
+    assert_eq!(Presented::of(&again).unwrap().document(), whole);
 }

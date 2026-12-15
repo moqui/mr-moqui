@@ -239,8 +239,9 @@ pub(super) fn approves(ctx: &TurnContext<'_>, request: &ApprovalRequest) -> bool
     planning(ctx) && request.plan_allows == Some(PlanAllows::OwnPlanFile)
 }
 
-/// The files the change sets made in Plan wrote in this conversation, oldest first: each entry of their results'
-/// `written` (`file`, `hash`). Empty with no run, and when the rows cannot be read.
+/// The files Plan wrote in this conversation, each `{file, hash}`: those of its change sets (an entry for each time), and
+/// those its plans are kept in, whose hash is null when someone else changed it since. Empty with no run, and when the
+/// rows cannot be read.
 #[must_use]
 pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
     let (Some(run), Some((_, facade))) = (ctx.run, super::factory_and_facade()) else {
@@ -257,7 +258,7 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .filter_map(|row| text_of(row, "runId"))
             .map(Value::string)
             .collect();
-        Ok(facade
+        let mut files: Vec<Json> = facade
             .find(super::APPROVAL)?
             .condition(moqui_db::sql::Condition::is_in("runId", runs))
             .eq("targetKind", Value::string(super::TargetKind::File.as_str()))
@@ -271,7 +272,9 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .filter_map(|text| serde_json::from_str::<Json>(&text).ok())
             .filter(|result| result["plan"] == true)
             .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
-            .collect())
+            .collect();
+        files.extend(crate::tools::plan::files_of(&facade, &run.conversation_id)?);
+        Ok(files)
     };
     crate::run::quietly(read).unwrap_or_else(|error| {
         tracing::error!(

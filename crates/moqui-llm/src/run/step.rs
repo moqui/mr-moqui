@@ -659,6 +659,16 @@ fn resume_input(inputs: &[OpenInput], approval: Option<&crate::approval::Approva
 /// or was canceled) may have taken effect and is an unknown outcome (HL-040). A call whose result is stored already is
 /// left as it is.
 pub(crate) fn close_open_calls(facade: &EntityFacade, run_id: &str, sink: &mut EventSink) -> Result<(), Error> {
+    close_open_calls_with(facade, run_id, sink, "Not run: the run ended before this call.")
+}
+
+/// [`close_open_calls`], with what the model reads of a call that did not run.
+pub(crate) fn close_open_calls_with(
+    facade: &EntityFacade,
+    run_id: &str,
+    sink: &mut EventSink,
+    not_run: &str,
+) -> Result<(), Error> {
     let Some(run) = load_run(facade, run_id)? else {
         return Ok(());
     };
@@ -673,7 +683,7 @@ pub(crate) fn close_open_calls(facade: &EntityFacade, run_id: &str, sink: &mut E
                     "AgtcUnknownOutcome",
                 )
             }
-            _ => ("Not run: the run ended before this call.".to_string(), "AgtcFailed"),
+            _ => (not_run.to_string(), "AgtcFailed"),
         };
         // in the transition's own transaction, which gave the lease up
         store_result(facade, &run, &call, &text, true, status, sink, Hold::LeaseOrNone)?;

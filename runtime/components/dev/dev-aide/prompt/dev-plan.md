@@ -14,4 +14,4 @@ Leave out a part with nothing to say.
 - **Commits**: one line each, in order, by repository.
 - **Risks and questions**: what is hard to undo, what you did not check, what is left out on purpose.
 
-A long plan may go in a file: `propose_edit` writes a `.md` in `plan/` of the site component or one developed here (or `plans/` of the framework when that is), with no approval. Then present it with `file`. A short one needs no file.
+The plan is kept in a file the user can read and edit: give `present_plan` its `text`, with the files named as `component://...`, and it is written in the plan folder of the component it is about. Or write the `.md` there yourself with `propose_edit` (no approval) and present it with `file`.

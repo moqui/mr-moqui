@@ -860,6 +860,8 @@ pub struct TailSpec {
     pub forms: Vec<TailForm>,
     /// A canvas open in the drawer: its title and version.
     pub canvas: Option<(String, u32)>,
+    /// The conversation's plan the user has not decided ([`crate::tools::plan::undecided`]), as one line.
+    pub plan: Option<String>,
     /// A dev-aide page's editor (plans/archive/design-dev-aide.md 13.4): the file open, the element at the cursor and the
     /// selection.
     pub editor: Option<TailEditor>,
@@ -993,6 +995,9 @@ pub fn build_tail(spec: &TailSpec) -> String {
             }
             lines.push((line, 6));
         }
+    }
+    if let Some(plan) = &spec.plan {
+        lines.push((format!("plan not decided: {}", one_line(plan, 300)), 7));
     }
     if !spec.off.is_empty() {
         let shown: Vec<String> = spec.off.iter().take(caps::TAIL_OFF).map(|item| value(item)).collect();

@@ -565,7 +565,12 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
     };
     let now = run::now_millis();
-    let expires = now + i64::from(ctx.approvals.ttl_minutes.max(1)) * 60_000;
+    let ttl_minutes = if is_plan {
+        crate::facade(&factory).conf().limits.plan_ttl_minutes
+    } else {
+        ctx.approvals.ttl_minutes
+    };
+    let expires = now + i64::from(ttl_minutes.max(1)) * 60_000;
     let hash = approval_hash(
         &ctx.user.user_id,
         &ctx.agent.agent_id,
@@ -870,6 +875,9 @@ pub fn resumed(view: &ApprovalView) -> Result<Resumed, Error> {
             Some(member) => Resumed::Done(rejected_by_member_text(member)),
             None => Resumed::Done(rejected_text(view.feedback.as_deref())),
         },
+        ApprovalStatus::Expired if view.target_kind == TargetKind::Plan => {
+            Resumed::Done(crate::tools::plan::EXPIRED.to_string())
+        }
         ApprovalStatus::Expired => {
             Resumed::Done("The approval expired before the user decided, so nothing was saved.".to_string())
         }
@@ -1512,11 +1520,16 @@ fn decide_in(
     let expired = view.expires.is_some_and(|at| at <= now);
     let (false, Some(run)) = (expired, waiting) else {
         expire_one(factory, facade, &view)?;
-        return Err(DecideError::Refused(if expired {
-            "this approval expired, so nothing was saved".to_string()
-        } else {
-            "the agent no longer waits for this approval, so nothing was saved".to_string()
-        }));
+        return Err(DecideError::Refused(
+            if expired && view.target_kind == TargetKind::Plan {
+                "this plan waited too long for an approval; it is kept, so ask the agent to present it again"
+                    .to_string()
+            } else if expired {
+                "this approval expired, so nothing was saved".to_string()
+            } else {
+                "the agent no longer waits for this approval, so nothing was saved".to_string()
+            },
+        ));
     };
     let mut fields: Vec<(&str, Value)> = vec![
         ("decisionUserId", Value::string(&decider.user_id)),
@@ -1712,6 +1725,19 @@ fn tool_name_of(facade: &EntityFacade, tool_call_id: &str) -> Result<String, Err
         .one()?
         .and_then(|row| text_of(&row, "toolName"))
         .unwrap_or_default())
+}
+
+/// Expire the approval of a plan whose wait ran out, with its event, in the transaction in place.
+pub(crate) fn expire_plan(facade: &EntityFacade, sink: &mut EventSink, view: &ApprovalView) -> Result<(), Error> {
+    let to = ApprovalStatus::Expired;
+    if move_status(facade, &view.approval_id, &[ApprovalStatus::Pending], to, Vec::new())?.is_some() {
+        sink.emit(
+            "approval.decided",
+            json!({"approvalId": view.approval_id, "toolCallId": view.tool_call_id, "decision": "expire",
+                "status": to.as_str()}),
+        );
+    }
+    Ok(())
 }
 
 /// Expire one Pending approval that can no longer be decided, with its event.

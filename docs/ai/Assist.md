@@ -256,6 +256,19 @@ choice. Only the drawer's and the terminal's conversations have modes.
   `mode` to go on in (`manual`, the only one now), or `reject` with feedback, which keeps Plan on and the run planning.
   Approved, the same run goes on with the plan and **each write still asks: approving a plan approves no write**. The
   agent marks each step done (`action: "done"`, `step`), which the event `plan.update` and the conversation's `plan` show.
+- **A plan outlives its approval.** It waits `llm-facade/limits@plan-ttl-minutes` (240; other approvals keep
+  `approval-ttl-minutes`, 30). When the wait runs out the plan is `expired` and kept, the conversation stays in Plan, and
+  the run is Completed, not Failed, with a message of the agent's that says where the plan is and how to go on (no model
+  call; a message the user left meanwhile is answered instead). The context of the next message has the line `plan not
+  decided`, with the plan's title and file; `action: "read"` gives the plan as it is now and `action: "again"` presents
+  it, so nothing is written anew.
+- **Where a plan is kept.** For a run with the development tools, in a file wherever the user has a place for it: a plan
+  presented as `text` is written by `present_plan` itself (`PlanKeeper`, which dev-aide's `agent/plan_files.rs`
+  registers) under the rules of a plan file above. It goes in the plan folder of the component its text names most, else
+  the framework's `plans/`, else the site component's `plan/`; its name is from the title (`Order-Dates.md`), with a
+  number when that is taken, so no file Plan did not write is changed. The plan's `file` names it, git shows it as an
+  uncommitted change, and nothing is committed. The user may edit it: what the file says when it is presented is what
+  the approval binds. Assist, and a user with no such folder, have the plan in the conversation alone.
 - **Tried, not only described.** `present_plan` with `action: "try"` runs a list of service tools (`calls`, each as
   `run_tool` takes it) in order in one [sim run](#on-the-server), where nothing is kept, and answers for each the rows it
   would change and how many (`tools/plan_try.rs`). Where the server has no sim it says so. A screen save, and what
@@ -314,7 +327,7 @@ What the drawer needs before anything else.
                "attachments": true, "transcribe": false, "browserDictation": false, "speak": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
   "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
-             "approvalTtlMinutes": 30, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
+             "approvalTtlMinutes": 30, "planTtlMinutes": 240, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
              "maxAttachments": 5, "attachmentTypes": ["text/*", "application/json", "application/xml", "application/pdf",
              "image/png", "image/jpeg", "image/gif", "image/webp"], "maxAudioBytes": 10485760, "maxTextActionChars": 8000},
   "memory": {"preference": true},
@@ -430,7 +443,8 @@ messages before that sequence, for an earlier page).
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
   the run's turns again ([Turns](#turns-and-the-window)).
 - `plan` is the conversation's newest plan, null when it has none: `{artifactId, runId, title, version, summary, steps:
-  [{text, done}], status (presented|approved|done), file, text, updatedDate}`.
+  [{text, done}], status (presented|expired|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
+  out, which the agent can present again.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -900,7 +914,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
 | `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan) |
-| `plan.update` | stored | `artifactId, version, title, status (presented|approved|done), steps: [{text, done}]` |
+| `plan.update` | stored | `artifactId, version, title, status (presented|expired|approved|done), steps: [{text, done}], file` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
 | `question.answered` | stored | `toolCallId, answer` or `questionId, continue` |
 | `handoff.started` | stored | `handoffId, approvalId, path, parameters, form, transition, values: [{field, label, value}], expiresAt, clientId, contextVersion` |

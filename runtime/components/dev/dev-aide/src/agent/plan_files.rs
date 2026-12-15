@@ -15,15 +15,24 @@
 //! repository when Settings marks it as developed here, or `plan/` of a developed or a site component. `propose_edit`
 //! takes nothing else in Plan. Such a file is written with no card, recorded with the decision channel `mode`, when it
 //! is new or as Plan wrote it earlier in the conversation; any other asks first.
+//!
+//! A plan presented as text goes in such a file too, where the user has a folder for it ([`PlanFolder`]): it outlives
+//! its approval, shows in git status, and the user may edit it.
+
+use std::cmp::Reverse;
+use std::path::PathBuf;
 
 use moqui_llm::approval::mode::{self, PlanAllows};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
+use moqui_llm::tools::plan::{PlanFile, PlanKeeper};
 use serde_json::Value as Json;
 
 use super::propose::Prepared;
+use super::NamedFile;
 use crate::roots::{self, Root};
-use crate::workspace::{sha256, Context};
+use crate::tier::Tier;
+use crate::workspace::{save_text, sha256, Context};
 
 /// The plan folder of the framework's repository, and that of a component.
 const FRAMEWORK_FOLDER: &str = "plans";
@@ -51,6 +60,36 @@ fn is_plan_of(root: &Root, relative: &str, framework: bool) -> bool {
     framework && is_plan(relative, FRAMEWORK_FOLDER)
 }
 
+/// Whether `root` is the framework's repository, developed here (a session's worktree of it too).
+fn is_framework(context: &Context, root: &Root) -> bool {
+    let main = root
+        .worktree_of
+        .as_deref()
+        .and_then(|id| roots::find(&context.roots, id))
+        .unwrap_or(root);
+    main.developed
+        && std::fs::canonicalize(context.factory.framework_dir()).is_ok_and(|dir| dir.starts_with(&main.path))
+}
+
+/// Whether `file` is a plan's: in a plan folder of the instance's own work, with no link in the way.
+fn is_plan_file(context: &Context, file: &NamedFile<'_>) -> bool {
+    // a link in the way, or the file itself one, leads somewhere else: the path must be where it says
+    let straight = context
+        .resolve(file.root, &file.relative)
+        .is_ok_and(|resolved| resolved.real == file.relative)
+        && !std::fs::symlink_metadata(file.root.path.join(&file.relative)).is_ok_and(|meta| meta.is_symlink());
+    straight && is_plan_of(file.root, &file.relative, is_framework(context, file.root))
+}
+
+/// Whether `text` is what Plan wrote to the file `shown` in this conversation, one of `written`
+/// ([`mode::files_written`]).
+fn is_own(written: &[Json], shown: &str, text: &str) -> bool {
+    let hash = sha256(text.as_bytes());
+    written
+        .iter()
+        .any(|entry| entry["file"].as_str() == Some(shown) && entry["hash"].as_str() == Some(hash.as_str()))
+}
+
 /// What Plan lets `propose_edit` do with `prepared`: write the files with no card, or ask for them.
 ///
 /// # Errors
@@ -62,25 +101,11 @@ pub(super) fn allowed(
     prepared: &[Prepared<'_>],
 ) -> Result<PlanAllows, ToolError> {
     for file in prepared {
-        let root = file.named.root;
-        // a session's worktree is of its main root
-        let main = root
-            .worktree_of
-            .as_deref()
-            .and_then(|id| roots::find(&context.roots, id))
-            .unwrap_or(root);
-        let framework = main.developed
-            && std::fs::canonicalize(context.factory.framework_dir()).is_ok_and(|dir| dir.starts_with(&main.path));
-        // a link in the way, or the file itself one, leads somewhere else: the path must be where it says
-        let straight = context
-            .resolve(root, &file.named.relative)
-            .is_ok_and(|resolved| resolved.real == file.named.relative)
-            && !std::fs::symlink_metadata(root.path.join(&file.named.relative)).is_ok_and(|meta| meta.is_symlink());
-        if !straight || !is_plan_of(root, &file.named.relative, framework) {
+        if !is_plan_file(context, &file.named) {
             return Err(mode::refusal(ctx).hint(format!(
                 "Plan writes only a plan's own .md file: in {COMPONENT_FOLDER}/ of a site component or one developed \
-                 here{}. {} is not one. A short plan needs no file.",
-                if framework {
+                 here{}. {} is not one. Give the plan's text to present_plan, which keeps it in its file.",
+                if is_framework(context, file.named.root) {
                     format!(", or in {FRAMEWORK_FOLDER}/ of the framework")
                 } else {
                     String::new()
@@ -90,13 +115,10 @@ pub(super) fn allowed(
         }
     }
     let written = mode::files_written(ctx);
-    let own = prepared.iter().all(|file| match &file.current {
-        None => true,
-        Some(now) => written
-            .iter()
-            .rev()
-            .find(|entry| entry["file"].as_str() == Some(file.named.shown.as_str()))
-            .is_some_and(|entry| entry["hash"].as_str() == Some(sha256(now.as_bytes()).as_str())),
+    let own = prepared.iter().all(|file| {
+        file.current
+            .as_deref()
+            .is_none_or(|now| is_own(&written, &file.named.shown, now))
     });
     Ok(if own {
         PlanAllows::OwnPlanFile
@@ -104,6 +126,170 @@ pub(super) fn allowed(
         PlanAllows::PlanFile
     })
 }
+
+/// The plan folders a plan of `text` may go in, the best first: of the component it names most, the framework's when it
+/// is there (the plans of the framework's own components go there), the site component's, then those the instance's other
+/// own components have, and last the first of them.
+fn folders(context: &Context, text: &str) -> Vec<PathBuf> {
+    let loaded = super::loaded_names(context);
+    let site = super::loaded_site(context);
+    let mut ranked: Vec<((u8, Reverse<usize>), PathBuf)> = Vec::new();
+    for root in &context.roots {
+        if root.read_only || root.worktree_of.is_some() || root.hosted_branch.is_some() {
+            continue;
+        }
+        let framework = is_framework(context, root);
+        let plans = root.path.join(FRAMEWORK_FOLDER);
+        if framework && plans.is_dir() {
+            ranked.push(((1, Reverse(0)), plans));
+        }
+        for component in &root.components {
+            if !(component.site || root.developed) || !loaded.contains(&component.name) {
+                continue;
+            }
+            let folder = root.path.join(&component.path).join(COMPONENT_FOLDER);
+            let there = folder.is_dir();
+            let named = text.matches(&format!("component://{}/", component.name)).count();
+            let rank = if named > 0 && (component.site || there || !framework) {
+                0
+            } else if site.as_deref() == Some(component.name.as_str()) {
+                2
+            } else if there {
+                3
+            } else {
+                4
+            };
+            ranked.push(((rank, Reverse(named)), folder));
+        }
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, folder)| folder).collect()
+}
+
+/// A plan's file name from its title, as the plans of this repository are named: `Order-Dates` of "Order dates".
+fn name_of(title: &str) -> String {
+    let words: Vec<String> = title
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word[..1].to_ascii_uppercase() + &word[1..])
+        .collect();
+    let mut name = String::new();
+    for word in words {
+        if !name.is_empty() && name.len() + word.len() >= NAME_CHARS {
+            break;
+        }
+        if !name.is_empty() {
+            name.push('-');
+        }
+        name.push_str(&word.chars().take(NAME_CHARS).collect::<String>());
+    }
+    if name.is_empty() {
+        "Plan".to_string()
+    } else {
+        name
+    }
+}
+
+/// The longest file name, and the numbers tried after one that is taken.
+const NAME_CHARS: usize = 60;
+const NUMBERS: usize = 99;
+
+/// Keeps a presented plan in the user's plan folder ([`PlanKeeper`]), by the confinement of a plan's file that
+/// `propose_edit` writes. Nothing is committed: it shows as a change of the working tree.
+struct PlanFolder;
+
+impl PlanFolder {
+    fn write(
+        ctx: &TurnContext<'_>,
+        context: &Context,
+        file: &NamedFile<'_>,
+        base: &str,
+        text: &str,
+    ) -> Result<PlanFile, String> {
+        let resolved = context
+            .resolve(file.root, &file.relative)
+            .map_err(|error| error.to_string())?;
+        let detail = serde_json::json!({"agentRunId": ctx.run.map(|run| run.run_id.clone()),
+            "toolCallId": ctx.call.tool_call_id});
+        let out =
+            save_text(context, file.root, &resolved, text, base, Some(detail)).map_err(|error| error.to_string())?;
+        if matches!(out.get("conflict"), Some(moqui_lib::object::Value::Bool(true))) {
+            return Err("it changed while it was written".to_string());
+        }
+        let text = std::fs::read_to_string(&file.path).map_err(|error| error.to_string())?;
+        Ok(PlanFile {
+            file: file.shown.clone(),
+            hash: Some(sha256(text.as_bytes())),
+            text,
+        })
+    }
+}
+
+impl PlanKeeper for PlanFolder {
+    fn keep(
+        &self,
+        ctx: &TurnContext<'_>,
+        title: &str,
+        text: &str,
+        earlier: Option<&str>,
+    ) -> Result<Option<PlanFile>, ToolError> {
+        // a user who may not write files here has their plan in the conversation
+        let Ok(context) = super::session_context(ctx, Tier::Extend) else {
+            return Ok(None);
+        };
+        let written = mode::files_written(ctx);
+        if let Some(earlier) = earlier {
+            if let Ok(file) = super::file(&context, earlier) {
+                if let Ok(now) = std::fs::read_to_string(&file.path) {
+                    if !is_own(&written, &file.shown, &now) {
+                        return Err(ToolError::new(
+                            "plan_changed",
+                            format!(
+                                "Nothing was shown: the user changed {} since you presented it. Read it with present_plan \
+                                 action read, then present it with file, after propose_edit for what you would change in it.",
+                                file.shown
+                            ),
+                        ));
+                    }
+                    if is_plan_file(&context, &file) {
+                        match Self::write(ctx, &context, &file, &sha256(now.as_bytes()), text) {
+                            Ok(kept) => return Ok(Some(kept)),
+                            Err(why) => tracing::warn!("the plan {} could not be written again: {why}", file.shown),
+                        }
+                    }
+                }
+            }
+        }
+        let name = name_of(title);
+        for folder in folders(&context, text) {
+            let names =
+                std::iter::once(format!("{name}.md")).chain((2..=NUMBERS).map(|number| format!("{name}-{number}.md")));
+            for name in names {
+                let path = folder.join(&name);
+                let Ok(file) = super::file(&context, &path.display().to_string()) else {
+                    break;
+                };
+                // a link with nothing at its end is there too
+                if std::fs::symlink_metadata(&file.path).is_ok() || std::fs::symlink_metadata(&path).is_ok() {
+                    continue;
+                }
+                if !is_plan_file(&context, &file) || context.may_write(file.root, &file.relative).is_err() {
+                    break;
+                }
+                match Self::write(ctx, &context, &file, "", text) {
+                    Ok(kept) => return Ok(Some(kept)),
+                    Err(why) => {
+                        tracing::warn!("the plan {} could not be written: {why}", file.shown);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+moqui_llm::submit_plan_keeper!(&PlanFolder);
 
 /// What the model reads once Plan wrote its files.
 pub(super) fn written_text(written: &[Json]) -> String {
@@ -116,7 +302,7 @@ pub(super) fn written_text(written: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_plan, is_plan_of};
+    use super::{is_plan, is_plan_of, name_of};
     use crate::roots::{Root, RootComponent, RootKind};
 
     fn root(developed: bool) -> Root {
@@ -164,6 +350,15 @@ mod tests {
         ] {
             assert!(!is_plan(other, "plan"), "{other}");
         }
+    }
+
+    #[test]
+    fn a_plan_is_named_from_its_title() {
+        assert_eq!(name_of("Add a Badge number (user's)"), "Add-A-Badge-Number-User-S");
+        assert_eq!(name_of("../../etc/passwd"), "Etc-Passwd");
+        assert_eq!(name_of("é ü"), "Plan");
+        assert!(name_of(&"long words ".repeat(20)).len() <= 60);
+        assert!(name_of(&"x".repeat(200)).len() <= 60);
     }
 
     /// A site component's `plan/` is the site's; an upstream one's only where the root is developed here, as the

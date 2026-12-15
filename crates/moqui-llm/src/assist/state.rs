@@ -324,6 +324,7 @@ impl DrawerState {
             (url, self.title.clone())
         });
         TailSpec {
+            plan: None,
             now,
             week_start: week_start.to_string(),
             page,

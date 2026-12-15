@@ -319,6 +319,110 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
     assert_eq!(decided, ["AgaExecuted mode", "AgaExecuted mode", "AgaPending "]);
 }
 
+/// A plan presented as text goes in a file of the plan folder of the component it names, the site's or one of a root
+/// developed here, with no card for the file and never over one that is there. It outlives its approval: the user edits
+/// the file, and what it says then is what the next run presents.
+fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
+    let upstream = site.with_file_name("upstream-app");
+    let mut root = factory.entity().unwrap().make_value("moqui.dev.DevAideRoot").unwrap();
+    root.set("rootId", Value::string("PLAN_UP"));
+    root.set("location", Value::string(upstream.display().to_string()));
+    root.set("developed", Value::string("Y"));
+    {
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        root.create(&factory.entity().unwrap()).unwrap();
+    }
+    let plan = |component: &str| {
+        calls(&[(
+            "present_plan".to_string(),
+            json!({"title": "Order dates", "summary": "A date for each order", "steps": ["Add the field"],
+                "text": format!("Add it in component://{component}/entity/Orders.xml.")}),
+        )])
+    };
+    std::fs::write(site.join("plan/Order-Dates.md"), "# Mine\n").unwrap();
+    let card = |run_id: &str| {
+        let facade = factory.entity().unwrap();
+        let run = run::load_run(&facade, run_id).unwrap().unwrap();
+        moqui_llm::approval::load(&facade, &run.pause_ref.unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let (run_id, state, _) = planning(factory, vec![plan("my-site")]);
+    assert_eq!(state, RunState::InputRequired);
+    assert_eq!(card(&run_id).args["file"], "component://my-site/plan/Order-Dates-2.md");
+    assert_eq!(
+        std::fs::read_to_string(site.join("plan/Order-Dates.md")).unwrap(),
+        "# Mine\n"
+    );
+    let file = site.join("plan/Order-Dates-2.md");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        kept.starts_with("# Order dates\n") && kept.contains("1. Add the field"),
+        "{kept}"
+    );
+    assert_eq!(card(&run_id).args["text"].as_str().map(str::trim), Some(kept.trim()));
+
+    let (developed, _, _) = planning(factory, vec![plan("upstream-app")]);
+    assert_eq!(
+        card(&developed).args["file"],
+        "component://upstream-app/plan/Order-Dates.md"
+    );
+    assert!(upstream.join("plan/Order-Dates.md").exists());
+
+    // the first one's wait runs out, the user edits the file, and it is presented as it is now
+    let facade = factory.entity().unwrap();
+    facade
+        .find("moqui.agent.AgentRun")
+        .unwrap()
+        .eq("runId", Value::string(&run_id))
+        .disable_authz()
+        .update_all([(
+            "pauseExpireDate".to_string(),
+            moqui_core::user::stamp_value(jiff::Timestamp::now().as_millisecond() - 60_000),
+        )])
+        .unwrap();
+    assert!(run::lease::expire_pauses(factory).unwrap() >= 1);
+    std::fs::write(
+        &file,
+        kept.replace("a date", "two dates").replace("A date", "Two dates"),
+    )
+    .unwrap();
+    let conversation_id = run::load_run(&facade, &run_id).unwrap().unwrap().conversation_id;
+    fake::clear(ENDPOINT);
+    fake::script(
+        ENDPOINT,
+        vec![calls(&[("present_plan".to_string(), json!({"action": "again"}))])],
+    );
+    let next = run::start_run(
+        factory,
+        &StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            conversation_id: Some(conversation_id),
+            text: "Go on with the plan".to_string(),
+            ..StartRequest::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run::wait_for(factory, &next.run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let again = card(&next.run_id);
+    assert_eq!(again.args["file"], "component://my-site/plan/Order-Dates-2.md");
+    assert!(
+        again.args["text"]
+            .as_str()
+            .unwrap()
+            .contains("Two dates for each order"),
+        "{}",
+        again.args
+    );
+    assert!(!site.join("plan/Order-Dates-3.md").exists());
+}
+
 /// A plan's service calls are tried in order in the sim: each says the rows it would change on what the one before it
 /// left, a call that fails says why, and nothing is kept. A call that is no service tool runs none of them.
 fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
@@ -412,5 +516,6 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     assert!(!site.join("screen/Plan.xml").exists());
 
     plan_files(&factory, &site);
+    a_plan_is_kept_in_a_file(&factory, &site);
     tried_steps(&factory);
 }

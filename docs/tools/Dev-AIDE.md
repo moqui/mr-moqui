@@ -728,9 +728,10 @@ ends it.
 **Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
 each change still asking. `propose_edit`, a real `try_service` run, the git and group
-server writes and what `terminal` types are refused until then; `terminal` may read a session when you let it. It may
-write its plan to a `.md` file without asking, in `plan/` of a site component or one you develop, or in `plans/` of the
-framework's checkout when you develop that; a file that was there before asks.
+server writes and what `terminal` types are refused until then; `terminal` may read a session when you let it. Its
+plan is kept in a `.md` file, which it writes without asking: in `plan/` of a site component or one you develop, or in
+`plans/` of the framework's checkout when you develop that, never over a file that was there before. You can read it, edit
+it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
 waits for, the component and specs of `run_specs`, the files of a change set

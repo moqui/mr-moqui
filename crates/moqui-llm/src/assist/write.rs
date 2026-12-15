@@ -201,6 +201,7 @@ pub(crate) fn tail_of(
     if let Some(id) = conversation_id {
         // the conversation's canvas as the server has it, whatever the page said
         spec.canvas = super::canvas::tail_canvas(caller, id);
+        spec.plan = crate::tools::plan::undecided(&caller.facade, id);
     }
     // a first message's tail names only the learned skills that fit it (they never enter the catalog built from it)
     let index = skills::SkillIndex::for_audience(
