@@ -423,7 +423,7 @@ along with this software (see the LICENSE.md file). If not, see
         org.moqui.agent.AgentServices.handle#ChatMessage); it has no password, so nobody logs in as it -->
     <moqui.security.UserAccount userId="_AGENT_ASSIST_" username="_agent_assist_" userFullName="Assist"/>
     <moqui.agent.AgentDefinition agentId="assist" agentName="Assist" isSystem="Y" featureId="assist" reasoningLevel="low"
-            minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" chatUserId="_AGENT_ASSIST_"
+            minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" modes="manual,plan" chatUserId="_AGENT_ASSIST_"
             description="The assistant of the Assist drawer: finds and opens screens, answers from data, proposes changes"
             instructions="Scope: this site's apps and the user's work in them. Decline anything else in one friendly sentence and offer something you can do here."/>
     <!-- A user's own name for Assist: shown in the drawer and the terminal, the agent's name in their prompt, and the

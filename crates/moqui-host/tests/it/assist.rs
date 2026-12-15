@@ -2425,4 +2425,29 @@ fn the_drawer_settings_over_http_on_postgres() {
     assert_eq!(summarize["summarizeNext"], true, "{summarize}");
     let (status, _) = john.post("summarize", &json!({"conversationId": "AST_SET_CONV"}));
     assert_eq!(status, 404, "another user's conversation is not found");
+
+    // the mode of her conversation (docs/ai/Assist.md "Modes"): the agent's list in bootstrap, Plan chosen, Auto-approve
+    // not accepted yet
+    let (_, boot) = ann.get("bootstrap", "");
+    assert_eq!(
+        find(&boot["agents"], "agentId", "assist")["modes"],
+        json!(["manual", "plan"]),
+        "{boot}"
+    );
+    let mode_of = |client: &Client| {
+        let (status, conversation) = client.get("conversation", "conversationId=AST_SET_CONV");
+        assert_eq!(status, 200, "{conversation}");
+        conversation["conversation"]["mode"].clone()
+    };
+    assert_eq!(mode_of(&ann), "manual");
+    let (status, chosen) = ann.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": "plan"}));
+    assert_eq!((status, &chosen["mode"]), (200, &json!("plan")), "{chosen}");
+    assert_eq!(chosen["running"], false, "{chosen}");
+    for bad in ["auto", "yolo"] {
+        let (status, refused) = ann.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": bad}));
+        assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
+    }
+    assert_eq!(mode_of(&ann), "plan");
+    let (status, _) = john.post("mode", &json!({"conversationId": "AST_SET_CONV", "mode": "manual"}));
+    assert_eq!(status, 404, "another user's conversation is not found");
 }

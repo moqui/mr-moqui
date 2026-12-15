@@ -113,6 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="description"><default-field tooltip="What it is for, as the agent picker and its A2A card show it"><text-area rows="2" cols="80"/></default-field></field>
                     <field name="instructions"><default-field title="Instructions" tooltip="Markdown every run of the agent gets after the Constitution; when empty, the file of Instructions location"><text-area rows="8" cols="100"/></default-field></field>
                     <field name="instructionsLocation"><default-field title="Instructions location" tooltip="A component's Markdown file, such as component://dev-aide/prompt/dev.md; used when Instructions is empty"><text-line size="60"/></default-field></field>
+                    <field name="modes"><default-field title="Modes" tooltip="Comma separated modes a user may choose: manual, plan, auto; empty is manual only, with no mode button"><text-line size="30"/></default-field></field>
+                    <field name="planInstructionsLocation"><default-field title="Plan instructions location" tooltip="A component's Markdown file that says what its plans give, such as component://dev-aide/prompt/dev-plan.md; sent when Plan begins"><text-line size="60"/></default-field></field>
                     <field name="surfaces"><default-field title="Surfaces" tooltip="Comma separated: drawer, chat, a2a, mcp, job, tui; empty is drawer and tui"><text-line size="40"/></default-field></field>
                     <field name="startPath"><default-field title="Start path" tooltip="The screen a headless session starts on, such as /apps"><text-line size="40"/></default-field></field>
                     <field name="featureId"><default-field title="Feature" tooltip="The model binding it uses (System › LLM › Models), such as assist; empty uses the tier"><text-line size="20"/></default-field></field>
@@ -150,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-ref name="description"/>
                         <field-ref name="instructions"/>
                         <field-ref name="instructionsLocation"/>
+                        <field-row><field-ref name="planInstructionsLocation"/><field-ref name="modes"/></field-row>
                         <field-row><field-ref name="featureId"/><field-ref name="tier"/></field-row>
                         <field-row><field-ref name="reasoningLevel"/><field-ref name="localOnly"/></field-row>
                         <field-row><field-ref name="roleGroupId"/><field-ref name="startPath"/></field-row>

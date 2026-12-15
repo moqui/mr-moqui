@@ -49,6 +49,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-long"/>
         <field name="instructions" type="text-very-long"/>
         <field name="instructionsLocation" type="text-medium"/>
+        <field name="modes" type="text-medium"><description>The modes a user may choose for it, a comma list of manual,
+            plan and auto (docs/ai/Assist.md, Modes); empty is manual only</description></field>
+        <field name="planInstructionsLocation" type="text-medium"><description>What its plans say: a component's Markdown
+            file, sent after the rules of Plan when that mode begins</description></field>
         <field name="roleGroupId" type="id"/>
         <field name="runAsUserId" type="id"/>
         <field name="chatUserId" type="id"/>

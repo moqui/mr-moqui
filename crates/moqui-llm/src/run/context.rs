@@ -78,6 +78,8 @@ pub struct AgentDef {
     pub constitution_domains: Vec<String>,
     /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/archive/LLM-A2A-Assist2.md AS30).
     pub allowed_workers: Vec<String>,
+    /// The modes it has besides Manual (`modes`), which the user chooses among ([`crate::approval::mode::offered`]).
+    pub modes: Vec<crate::approval::mode::Mode>,
     /// The row, for what a later phase reads of it (instructions, requireSkill).
     pub row: Option<EntityValue>,
 }
@@ -140,6 +142,9 @@ impl AgentDef {
                         .map(str::to_string)
                         .collect()
                 })
+                .unwrap_or_default(),
+            modes: text_of(row, "modes")
+                .map(|list| list.split(',').filter_map(crate::approval::mode::Mode::parse).collect())
                 .unwrap_or_default(),
             row: Some(row.clone()),
         }

@@ -154,6 +154,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
+                // the modes the user may choose; empty is Manual only, with no chip
+                "modes": super::mode::names(agent),
             })
         })
         .collect();
@@ -436,6 +438,8 @@ fn run_json(run: &RunRow, row: Option<&EntityValue>, admin: bool) -> Json {
         "outputTokens": run.output_tokens,
         "activeSeconds": run.active_seconds,
         "tier": run.tier.map(|tier| tier.as_str()),
+        // the mode it started with
+        "mode": run.mode.as_str(),
         "errorCode": field("errorCode"),
         "errorText": field("errorText"),
         "cost": if admin { json!(run.cost.to_string()) } else { Json::Null },
@@ -869,6 +873,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "memoryCreate": text_of(&row, "memoryCreate").map(|flag| flag == "Y"),
             // the user asked for its earlier messages to be summarized by the next run (POST summarize)
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
+            "mode": approval::mode::Mode::of(&row).as_str(),
+            "modes": super::mode::of_conversation(caller, &row),
         },
         "activeRun": active,
         "runs": runs,

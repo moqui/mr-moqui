@@ -375,6 +375,10 @@ pub struct RunRow {
     pub constitution: Option<crate::constitution::snapshot::RunConstitution>,
     /// The `AgentTrigger` that started the run, whose service user is checked by the trigger.
     pub trigger_id: Option<String>,
+    /// The run that called this one as a worker.
+    pub parent_run_id: Option<String>,
+    /// The mode it started with; it works in its conversation's as it is now ([`crate::approval::mode::of_run`]).
+    pub mode: crate::approval::mode::Mode,
 }
 
 impl RunRow {
@@ -427,6 +431,8 @@ impl RunRow {
             tier: text_of(row, "tier").and_then(|tier| Tier::parse(&tier)),
             constitution: crate::constitution::snapshot::RunConstitution::of_run(row),
             trigger_id: text_of(row, "triggerId"),
+            parent_run_id: text_of(row, "parentRunId"),
+            mode: crate::approval::mode::Mode::of(row),
         }
     }
 
@@ -498,6 +504,9 @@ pub struct StartRequest {
     /// The manager run of a worker's run (plans/archive/LLM-A2A-Assist2.md AS30): the new run and its conversation name it, the
     /// run is narrowed as the manager is, and the agent need not serve the surface, which is the manager's.
     pub parent_run_id: Option<String>,
+    /// The mode the user chose with this message, which becomes the conversation's; `None` leaves it as it is (Manual for
+    /// a new one). The caller has checked it ([`crate::approval::mode::choosable`]).
+    pub mode: Option<crate::approval::mode::Mode>,
 }
 
 /// What [`start_run`] did.
@@ -856,6 +865,9 @@ fn begin_run(
             if !crate::conversation::uses_native(&row) {
                 return Err(Error::new("use ConversationServices.start#Run for this conversation"));
             }
+            if let Some(mode) = request.mode {
+                crate::approval::mode::choose(facade, conversation_id, mode)?;
+            }
             if let Some(active) = text_of(&row, "activeRunId") {
                 let state = load_run(facade, &active)?.map(|run| run.state);
                 match state {
@@ -909,6 +921,9 @@ fn begin_run(
             );
             if !domains.is_empty() {
                 row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
+            if let Some(mode) = request.mode {
+                mode.set_on(&mut row);
             }
             row.set("createdDate", stamp(now));
             if let Some(state) = &request.screen_state {
@@ -992,6 +1007,7 @@ fn begin_run(
             }
         }
     }
+    crate::approval::mode::of_run(facade, &RunRow::of(&run))?.set_on(&mut run);
     // started from a narrowed session (a drawer or terminal run's tool, script or trigger): narrowed as it is
     if let Some(user_id) = narrow::started_narrowed(facade, &request.user_id) {
         run.set("narrowUserId", Value::string(user_id));

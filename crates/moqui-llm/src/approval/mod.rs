@@ -31,6 +31,7 @@
 
 pub mod handoff;
 pub(crate) mod learn;
+pub mod mode;
 pub mod preview;
 pub mod steps;
 pub mod ticket;

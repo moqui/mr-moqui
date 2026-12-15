@@ -369,6 +369,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         Some(other) => return Err(DrawerError::invalid(format!("surface {other} is not drawer or tui"))),
     };
     let agent = turn_agent(caller, conversation.as_ref(), params.text("agentId"), surface)?;
+    let mode = super::mode::of_turn(params, &agent)?;
     let state = state_of(caller, params);
     let attachment_ids: Vec<String> = match params.json("attachments") {
         Some(Json::Array(ids)) => ids
@@ -411,6 +412,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         screen_state: state.as_ref().and_then(DrawerState::screen_state),
         defer_submit: true,
         attachments: attachments.clone(),
+        mode,
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
