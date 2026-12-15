@@ -211,10 +211,10 @@ and, when it just changed, its rules.
 
 ### C4. Plan files (Dev Assist)
 
-- Written by `propose_edit`, which in Plan takes only `.md` files under a plan folder: `plans/` of the framework's root
-  when that root is developed here, `plan/` of a developed or site component. They are written without a card, recorded
-  with the decision channel `mode`, and shown as a step that opens the file. A file Plan did not write in this
-  conversation asks before it is changed.
+- Written by `propose_edit`, which in Plan takes only `.md` files in the plan folder of a developed or site root: by
+  default `plans/assist/` when the root has a `plans/` folder, else `plan/assist/` (D10). They are written without a
+  card, recorded with the decision channel `mode`, and shown as a step that opens the file. A file Plan did not write
+  in this conversation asks before it is changed.
 - A user with no such folder gets the plan as a conversation artifact (see D9).
 - **Assist writes no files**: its plan is always the conversation's artifact, with Save to Files or Knowledge on the card as
   the user's own act.
@@ -565,3 +565,6 @@ The user's, 2026-12-15:
 - **D9** A plan's approval waits 4 hours by default (a setting of its own), enough for a meeting. The plan outlives it:
   Dev Assist keeps every plan it presents as a file in the plan folder where there is one, so it shows in the git diff,
   and the next message's agent knows of a plan that was not decided. This replaces "a short plan needs no file" in C4.
+- **D10** Plans made in plan mode are mostly transient, so they go in a folder of their own by default, by the same rule
+  for the framework and every component: `plans/assist/` where there is a `plans/` folder, else `plan/assist/`, made when
+  there is neither. A path the user names elsewhere in `plan/` or `plans/` is allowed.
