@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! Pictures in a gateway call (docs/ai/Gateway.md, What passes): inline ones only, on every endpoint, so no server
-//! fetches an address for a caller; for a model that sees; and counted by their size in the quotas' reserve, not by
+//! fetches an address for a caller; not for a model that is known not to see; and counted by their size in the quotas' reserve, not by
 //! their base64.
 
 use base64::Engine as _;
@@ -26,14 +26,21 @@ use crate::registry::Target;
 /// The fields of a request with content parts.
 const PARTS_FIELDS: [&str; 2] = ["messages", "input"];
 
-/// Call `seen` with each object in the content of `fields`, walked with a stack of its own.
+/// Call `seen` with each object in the content of `fields`, walked with a stack of its own. The `annotations` of an
+/// earlier answer (its links and the files it cites) and the calls it made are sent back as they were and are no
+/// content a server fetches.
 fn each_object<'a>(fields: &'a Map<String, Json>, mut seen: impl FnMut(&'a Map<String, Json>)) {
     let mut pending: Vec<&Json> = PARTS_FIELDS.iter().filter_map(|key| fields.get(*key)).collect();
     while let Some(value) = pending.pop() {
         match value {
             Json::Object(object) => {
+                let kind = object.get("type").and_then(Json::as_str).unwrap_or_default();
+                if kind.ends_with("_call") {
+                    continue;
+                }
                 seen(object);
-                pending.extend(object.values());
+                let content = object.iter().filter(|(key, _)| key.as_str() != "annotations");
+                pending.extend(content.map(|(_, value)| value));
             }
             Json::Array(items) => pending.extend(items),
             _ => {}
@@ -71,7 +78,8 @@ fn inline_images(fields: &Map<String, Json>) -> Vec<&str> {
 }
 
 /// Why a call's content does not go to `target`, under the alias `alias`: some of it is not inline, or it has an image
-/// and the model is not known to see. The built-in engine says itself what it does not take.
+/// and a verdict says that the model does not see. With no verdict it goes: the caller chose the model, and its server
+/// answers for it. The built-in engine says itself what it does not take.
 pub(super) fn refusal(prepared: &Prepared, target: &Target, alias: &str) -> Option<Reply> {
     let refused = |message: &str| {
         let param = if prepared.fields.contains_key("messages") {
@@ -87,10 +95,9 @@ pub(super) fn refusal(prepared: &Prepared, target: &Target, alias: &str) -> Opti
             named.chars().take(100).collect::<String>()
         ));
     }
-    if !crate::local::is_local(target) && !target.sees_images() && !inline_images(&prepared.fields).is_empty() {
-        return refused(&format!(
-            "model {alias} is not known to see images; an administrator can turn on its vision capability"
-        ));
+    let blind = target.model.behavior.vision == Some(false) && !crate::local::is_local(target);
+    if blind && !inline_images(&prepared.fields).is_empty() {
+        return refused(&format!("model {alias} does not see images"));
     }
     None
 }
@@ -141,9 +148,25 @@ mod tests {
         );
     }
 
-    /// An image costs its size, not its base64, and goes only to a model that sees.
+    /// The links an assistant's answer cites go back with it, on either API.
     #[test]
-    fn an_image_counts_by_its_size_and_needs_a_model_that_sees() {
+    fn a_replayed_answer_keeps_its_links() {
+        let fields = |value: Json| value.as_object().unwrap().clone();
+        let chat = fields(
+            json!({"messages": [{"role": "assistant", "content": "See it.", "annotations":
+            [{"type": "url_citation", "url_citation": {"url": "https://example.com", "title": "It"}}]}]}),
+        );
+        let responses = fields(json!({"input": [
+            {"type": "web_search_call", "id": "w1", "action": {"type": "open_page", "url": "https://example.com"}},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "See it.",
+                "annotations": [{"type": "url_citation", "url": "https://example.com"},
+                    {"type": "file_citation", "file_id": "file-1"}]}]}]}));
+        assert_eq!((remote_content(&chat), remote_content(&responses)), (None, None));
+    }
+
+    /// An image costs its size, not its base64, and goes to a model unless a verdict says it does not see.
+    #[test]
+    fn an_image_counts_by_its_size_and_is_refused_for_a_model_that_does_not_see() {
         let picture = include_bytes!("../images/probe.png");
         let url = format!(
             "Data:image/png;base64,{}",
@@ -158,18 +181,18 @@ mod tests {
             (super::super::Kind::Chat, chat),
             (super::super::Kind::Responses, responses),
         ] {
-            target.model.behavior.vision = None;
+            target.model.behavior.vision = Some(false);
             let call = super::super::prepare(kind, body.to_string().as_bytes()).unwrap();
             assert!(call.prompt_chars < 60, "no base64: {}", call.prompt_chars);
             // 320 by 120 pixels in patches of 32
             assert_eq!(tokens(&call.fields, &target), 10 * 4);
             let refused = refusal(&call, &target, "m").unwrap();
             assert!(
-                refused.status == 400 && refused.body.contains("not known to see"),
+                refused.status == 400 && refused.body.contains("does not see images"),
                 "{}",
                 refused.body
             );
-            target.model.behavior.vision = Some(true);
+            target.model.behavior.vision = None;
             assert!(refusal(&call, &target, "m").is_none());
             // and the content log has neither
             let logged = crate::images::send::logged(&Json::Object(call.fields)).to_string();
