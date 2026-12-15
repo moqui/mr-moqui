@@ -85,6 +85,7 @@
     const REFUSALS = { reauthRequired: "Confirm it is you to open this terminal from here.", notAvailable: "This terminal is not available here." };
     const SETTINGS_PREFERENCE = "TERMINAL_CONFIG";
     const DEFAULT_SETTINGS = { fontSize: 14, fontFamily: "", scrollback: 5000, copyOnSelect: false, pasteProtection: true, opensFirst: "", bell: "visual",
+        keepOnClear: true,
         notifyBlocked: true, notifyDone: false, notifyBell: false, notifyLongCommandSeconds: 0 };
 
     function readSettings() {
@@ -383,6 +384,16 @@
         root.document.addEventListener("visibilitychange", reportViews);
         // a window minimized or hidden changes no event of the page's own: looked at each 2 s
         viewWatch = root.setInterval(reportViews, 2000);
+    }
+
+    // A program's clear of the screen (CSI 2 J, 3 J) in a command line or a shell, where Settings keeps the output: what
+    // the screen showed scrolls off into the scrollback, which stays. A full-screen program draws in the alternate buffer,
+    // and clears that as it likes.
+    function onErase(session, params) {
+        const keep = state.settings.keepOnClear !== false && session.term.buffer.active.type === "normal";
+        if (params[0] === 3) return keep;
+        if (params[0] === 2 && session.term.options.scrollOnEraseInDisplay !== keep) session.term.options.scrollOnEraseInDisplay = keep;
+        return false;
     }
 
     // A prompt's place in the scrollback (OSC 133;A, §11.2), for jumping between prompts: xterm.js passes over the
@@ -797,6 +808,7 @@
             const session = { key, kind, term, fit: fitAddon, el, socket: null, received: 0, drawn: 0, acked: 0, opened: false, shown: Date.now(), retries: 0, prompts: [] };
             sessions.set(key, session);
             term.parser.registerOscHandler(133, (data) => onMark(session, data));
+            if (kind !== "apps") term.parser.registerCsiHandler({ final: "J" }, (params) => onErase(session, params));
             // a file and line in the output of a shell (path:line) opens in the Dev AIDE's Workspace (P9)
             if (kind !== "apps" && term.registerLinkProvider) term.registerLinkProvider(fileLinks(session));
             term.onBell(() => onBell(session));
@@ -1759,6 +1771,7 @@
                     opensFirst: t("Opens first"), default: t("The default"), bell: t("Bell"), bellVisual: t("A flash"),
                     bellSound: t("A sound"), bellNone: t("Nothing"), copyOnSelect: t("Copy on select"),
                     pasteProtection: t("Ask before pasting several lines into a shell"),
+                    keepOnClear: t("Keep output when a program clears the screen"),
                     thisSession: t("This session"), sessionHint: t("These act at once, on this session alone."),
                     sessionNotify: t("Notifications of this session"), notifyDefault: t("As in Settings"), notifyAll: t("Always"), notifyOff: t("Off"),
                     record: t("Record what it shows"), clear: t("Clear scrollback"),
@@ -1864,6 +1877,7 @@
             '<q-input dense outlined type="number" v-model.number="draft.scrollback" :label="labels.scrollback" :min="0" :max="100000"></q-input>' +
             '<q-select dense outlined emit-value map-options v-model="draft.opensFirst" :options="firstChoices" :label="labels.opensFirst"></q-select>' +
             '<q-select dense outlined emit-value map-options v-model="draft.bell" :options="bellChoices" :label="labels.bell"></q-select>' +
+            '<q-toggle v-model="draft.keepOnClear" :label="labels.keepOnClear"></q-toggle>' +
             '<q-toggle v-model="draft.copyOnSelect" :label="labels.copyOnSelect"></q-toggle>' +
             '<q-toggle v-model="draft.pasteProtection" :label="labels.pasteProtection"></q-toggle>' +
             "</q-card-section>" +

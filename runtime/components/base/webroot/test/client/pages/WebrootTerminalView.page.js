@@ -160,7 +160,7 @@ test("the gear of a floating window opens Settings with what acts on its session
         await until(dialog)
         await settle()
         const text = dialog().textContent
-        for (const label of ["This session: build", "Copy on select", "Opens first", "Clear scrollback"])
+        for (const label of ["This session: build", "Keep output when a program clears the screen", "Opens first", "Clear scrollback"])
             assert.ok(text.includes(label), label)
         // the session's own: recording at once, and its scrollback
         const toggle = label => dialog().querySelector('.q-toggle[aria-label="' + label + '"]')
@@ -171,12 +171,12 @@ test("the gear of a floating window opens Settings with what acts on its session
         document.getElementById("TerminalClearScrollback").click()
         assert.equal(term.buffer.active.baseY, 0)
         // a preference is kept by Save alone
-        toggle("Copy on select").click()
+        toggle("Keep output when a program clears the screen").click()
         await settle()
-        assert.equal(store.state.settings.copyOnSelect, false)
+        assert.equal(store.state.settings.keepOnClear, true)
         document.getElementById("TerminalSettingsSave").click()
         await until(() => !dialog())
-        assert.equal(store.state.settings.copyOnSelect, true)
+        assert.equal(store.state.settings.keepOnClear, false)
     } finally {
         window.fetch = fetching
         Object.assign(store.state.settings, kept)

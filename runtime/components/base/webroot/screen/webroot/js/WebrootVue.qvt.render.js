@@ -14390,7 +14390,7 @@
               ]))
             }
         } },
-        "m-terminal-settings": { hash: "94b0b027", make: function (Vue) {
+        "m-terminal-settings": { hash: "a0c2b6ae", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -14542,6 +14542,11 @@
                             options: _ctx.bellChoices,
                             label: _ctx.labels.bell
                           }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.draft.keepOnClear,
+                            "onUpdate:modelValue": $event => ((_ctx.draft.keepOnClear) = $event),
+                            label: _ctx.labels.keepOnClear
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
                           _createVNode(_component_q_toggle, {
                             modelValue: _ctx.draft.copyOnSelect,
                             "onUpdate:modelValue": $event => ((_ctx.draft.copyOnSelect) = $event),

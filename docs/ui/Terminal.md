@@ -32,13 +32,16 @@ changes it).
   window: Show here, the session's notifications (as in Settings, always, off), Rename and End.
 - **Settings**: colors (follow the app, or a named palette), the font and its size, scrollback (5000 lines for command
   and host sessions; the apps keep none), what opens first, the bell (a flash, a sound, nothing), copy on select, paste
-  protection, notifications, and your own programs (host profiles). Opened by the gear of a
+  protection, keeping output on a clear, notifications, and your own programs (host profiles). Opened by the gear of a
   pane or a floating window it has that session's own too, which act at once: its notifications, its recording and Clear
   scrollback. The rest are your preferences (`TERMINAL_CONFIG`, `TERMINAL_PROFILES`), so they follow you; the layout is
   this browser's.
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
   for bracketed paste ask first.
+- A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the
+  scrollback, which the clear leaves alone too. **Keep output when a program clears the screen** in Settings turns that
+  off. Full-screen programs are not changed, and Clear scrollback in the menu still clears.
 - Links: OSC 8 links and plain URLs open in a new tab (web links and paths of this site only). In a shell's output a
   file with its line (`src/term/mod.rs:42`) opens in the Dev AIDE's Workspace.
 - Below 600 px one pane is shown at a time, with no splits; the tabs switch sessions.
