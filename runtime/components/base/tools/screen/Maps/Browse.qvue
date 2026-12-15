@@ -32,7 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
     only.
     Live location (plans/archive/Location-Sharing.md §3.3): the configuration's locationShares, drawn by m-map's live layer (which
     follows each share's topic and tells this screen what it holds by live-change); the Live location panel with Shared with
-    me (each person, the age, Show on map, Directions: geo: in the Android app, OpenStreetMap elsewhere) and Who sees my
+    me (each person, the age, Show on map, Directions: the app's own when a build has them, geo: in the Android app,
+    OpenStreetMap elsewhere) and Who sees my
     location (each share of the user's own with its audience and end: Stop, Extend (the new end alone, never the audience
     again), Delete trail, a person or group taken out, and Add the group again, the one act that sends a group to
     update#Share again); the Share my location dialog (people, groups, XMPP contacts when the server has XMPP, a guest link
@@ -76,20 +77,27 @@ along with this software (see the LICENSE.md file). If not, see
     <q-select v-if="phone && postalCountries.length" v-model="postalCountry" :options="postalCountries" option-value="geoId" option-label="name"
             emit-value map-options dense outlined clearable class="q-mx-sm" :label="t('Postal country')" id="MapsPostalCountryMobile"></q-select>
     <div v-if="error" class="text-negative q-px-sm" role="alert">{{error}}</div>
+    <div class="row items-center q-mx-sm q-mb-xs" id="MapsLocationStatus">
+        <span class="col text-body2" role="status">{{mineReadFailed || !effective || !Array.isArray(effective.locationShares)
+            ? t('Sharing status unavailable') : banners.length ? t('Live location') : t('Location sharing off')}}</span>
+        <q-btn unelevated no-caps icon="sym_o_share_location" :label="t('Share my location')" id="MapsShareLocation"
+                color="primary" style="min-height:48px" :disable="shareSaving" @click="openShare"></q-btn>
+    </div>
     <!-- each active share of the user's own, always in sight here (plans/archive/Location-Sharing.md §1, "Visible to everyone it
         concerns"), with Stop; while this page sends it, it says so -->
-    <div v-for="share in banners" :key="'banner' + share.shareId" class="m-maps-sharing row items-center no-wrap q-px-sm q-py-xs m-tonal" role="status"
+    <div v-for="share in banners" :key="'banner' + share.shareId" class="m-maps-sharing row items-center q-px-sm q-py-xs m-tonal" role="status"
             :data-maps-sharing="share.shareId">
         <q-icon :name="sentHere(share.shareId) ? 'sym_o_share_location' : 'sym_o_location_off'" :color="sentHere(share.shareId) ? 'positive' : 'warning'"
                 class="q-mr-sm"></q-icon>
         <div class="col text-body2">
             <span>{{t('Sharing your location with')}} {{audienceText(share)}} {{share.ongoing ? t('until you stop') : t('until') + ' ' + untilText(share.thruDate)}}</span>
+            <span> · {{share.approximate ? t('Approximate, about 1 km') : t('Exact')}}</span>
             <span class="text-caption m-muted"> · {{sentFromText(share)}}</span>
             <span v-if="sendNotes[share.shareId]" class="text-caption text-warning"> · {{sendNotes[share.shareId]}}</span>
         </div>
-        <q-btn v-if="!sentHere(share.shareId)" dense flat no-caps size="sm" :label="nativeLocation() ? t('Send from this device') : t('Send from here')"
+        <q-btn v-if="!sentHere(share.shareId)" flat no-caps style="min-height:48px" :label="nativeLocation() ? t('Send from this device') : t('Send from here')"
                 @click="sendFromHere(share)" :data-maps-send-here="share.shareId"></q-btn>
-        <q-btn dense flat no-caps size="sm" color="negative" icon="sym_o_location_off" :label="t('Stop')" :aria-label="t('Stop sharing') + ': ' + audienceText(share)"
+        <q-btn unelevated no-caps color="negative" style="min-height:48px" icon="sym_o_location_off" :label="t('Stop')" :aria-label="t('Stop sharing') + ': ' + audienceText(share)"
                 @click="stopShare(share)" :data-maps-stop="share.shareId"></q-btn>
     </div>
     <div v-if="geoError && sending.length" class="text-warning text-caption q-px-sm" role="alert">{{geoError}}</div>
@@ -262,8 +270,6 @@ along with this software (see the LICENSE.md file). If not, see
             </template>
 
             <template v-if="panel === 'live'">
-                <q-btn dense unelevated no-caps color="primary" icon="sym_o_share_location" :label="t('Share my location')" id="MapsShareLocation"
-                        @click="openShare"></q-btn>
                 <div class="text-caption m-muted q-mt-md">{{t('Shared with me')}}</div>
                 <div v-if="!sharedWithMe.length" class="text-caption m-muted" id="MapsSharedNone">{{t('Nobody shares their location with you now.')}}</div>
                 <q-list dense separator>
@@ -277,17 +283,17 @@ along with this software (see the LICENSE.md file). If not, see
                         </q-item-section>
                         <q-item-section side>
                             <div class="row no-wrap">
-                                <q-btn dense flat round size="sm" icon="sym_o_my_location" :disable="!share.position" :aria-label="t('Show on map') + ': ' + share.label"
+                                <q-btn flat round style="min-height:48px;min-width:48px" icon="sym_o_my_location" :disable="!share.position" :aria-label="t('Show on map') + ': ' + share.label"
                                         @click="showShare(share)" data-maps-show="true"><q-tooltip>{{t('Show on map')}}</q-tooltip></q-btn>
-                                <q-btn v-if="directionsShown" dense flat round size="sm" :icon="phoneApp ? 'sym_o_directions' : 'sym_o_open_in_new'" :disable="!share.position"
-                                        :aria-label="(phoneApp ? t('Directions') : t('Open in OpenStreetMap')) + ': ' + share.label" @click="directions(share)" data-maps-directions="true">
-                                    <q-tooltip>{{phoneApp ? t('Directions in your maps app') : t('Open in OpenStreetMap: the place goes to openstreetmap.org')}}</q-tooltip></q-btn>
+                                <q-btn v-if="walks() || directionsShown" flat round style="min-height:48px;min-width:48px" :icon="walks() || phoneApp ? 'sym_o_directions' : 'sym_o_open_in_new'" :disable="!share.position"
+                                        :aria-label="(walks() || phoneApp ? t('Directions') : t('Open in OpenStreetMap')) + ': ' + share.label" @click="directions(share)" data-maps-directions="true">
+                                    <q-tooltip>{{walks() ? t('Walking directions') : phoneApp ? t('Directions in your maps app') : t('Open in OpenStreetMap: the place goes to openstreetmap.org')}}</q-tooltip></q-btn>
                             </div>
                         </q-item-section>
                     </q-item>
                 </q-list>
                 <div class="text-caption m-muted q-mt-md">{{t('Who sees my location')}}</div>
-                <div v-if="!myShares.length" class="text-caption m-muted" id="MapsMineNone">{{t('You share your location with nobody now.')}}</div>
+                <div v-if="!myShares.length && !mineReadFailed && !banners.length" class="text-caption m-muted" id="MapsMineNone">{{t('You share your location with nobody now.')}}</div>
                 <q-card v-for="share in myShares" :key="share.shareId" flat bordered class="q-pa-sm q-mt-xs" :data-maps-mine="share.shareId">
                     <div class="text-body2">{{share.label}}</div>
                     <div class="text-caption m-muted">{{[share.ongoing ? t('until you stop') : t('until') + ' ' + untilText(share.thruDate), share.approximate ? t('approximate, about 1 km') : t('exact'),
@@ -324,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </q-btn-dropdown>
                         <q-btn v-if="share.keepTrail && share.trailCount" dense flat no-caps size="sm" icon="sym_o_delete" :label="t('Delete trail')" @click="deleteTrail(share)"></q-btn>
                         <q-space></q-space>
-                        <q-btn dense flat no-caps size="sm" color="negative" icon="sym_o_location_off" :label="t('Stop')" @click="stopShare(share)"></q-btn>
+                        <q-btn unelevated no-caps color="negative" style="min-height:48px" icon="sym_o_location_off" :label="t('Stop')" @click="stopShare(share)"></q-btn>
                     </div>
                 </q-card>
                 <div class="text-caption m-muted q-mt-sm">{{t('Only you and the people you share with see these: no administrator reads them. A share ends at its time; the server keeps its latest position only, and a trail only when you keep one.')}}</div>
@@ -487,43 +493,71 @@ along with this software (see the LICENSE.md file). If not, see
                 <div class="row justify-end q-mt-md"><q-btn dense unelevated no-caps color="primary" :label="t('Done')" @click="shareShown = false"></q-btn></div>
             </template>
             <template v-else>
-                <q-select v-if="shareTargets.rooms && shareTargets.rooms.length" v-model="shareForm.room" dense outlined clearable
+                <div class="text-caption">{{shareStep}} / 3</div>
+                <div class="text-h6 q-mb-sm" aria-live="polite">{{shareStep === 1 ? t('Who can see you?') : shareStep === 2 ? t('For how long?') : t('Confirm sharing')}}</div>
+                <div v-if="shareStep === 1">
+                    <div class="q-mb-md">{{t('Nothing is shared until you confirm.')}}</div>
+                    <template v-if="!shareForm.room">
+                <q-select v-model="shareForm.users" multiple use-input use-chips outlined :options="shareUserOptions" @filter="filterShareUsers"
+                        :label="t('People')" input-debounce="250" id="MapsShareUsers">
+                    <template v-slot:no-option><q-item><q-item-section class="text-body2">{{t('Type a name')}}</q-item-section></q-item></template>
+                </q-select>
+                    </template>
+                <q-select v-if="shareTargets.rooms && shareTargets.rooms.length" v-model="shareForm.room" outlined clearable
                         :options="shareTargets.rooms" :label="t('Invite-only circle')" id="MapsShareRoom" class="q-mb-sm"></q-select>
                 <div v-if="shareForm.room" class="m-tonal q-pa-sm rounded-borders" role="status">
                     {{t('Everyone in this circle can see your location, including people who join later. The server can read it too.')}}
                 </div>
-                <template v-else>
-                <q-select v-model="shareForm.users" multiple use-input use-chips dense outlined :options="shareUserOptions" @filter="filterShareUsers"
-                        :label="t('People')" input-debounce="250" id="MapsShareUsers">
-                    <template v-slot:no-option><q-item><q-item-section class="text-caption m-muted">{{t('Type a name')}}</q-item-section></q-item></template>
-                </q-select>
-                <q-select v-if="shareTargets.groups.length" v-model="shareForm.groups" multiple use-chips dense outlined emit-value map-options class="q-mt-sm"
+                    <q-expansion-item v-if="!shareForm.room" :label="t('More ways to share')" id="MapsMoreRecipients" class="q-mt-sm">
+                <q-select v-if="shareTargets.groups.length" v-model="shareForm.groups" multiple use-chips outlined emit-value map-options class="q-mt-sm"
                         :options="shareTargets.groups" option-value="userGroupId" option-label="label" :label="t('Groups you are in')" id="MapsShareGroups"></q-select>
-                <div v-if="shareForm.groups.length" class="text-caption m-muted">{{t('A group is seen by its members now; someone who joins later sees it once you add the group again.')}}</div>
-                <q-select v-if="shareTargets.xmpp" v-model="shareForm.jids" multiple use-chips dense outlined emit-value map-options class="q-mt-sm"
+                <div v-if="shareForm.groups.length" class="text-body2">{{t('A group is seen by its members now; someone who joins later sees it once you add the group again.')}}</div>
+                <q-select v-if="shareTargets.xmpp" v-model="shareForm.jids" multiple use-chips outlined emit-value map-options class="q-mt-sm"
                         :options="shareTargets.contacts" option-value="jid" option-label="label" :label="t('XMPP contacts')" id="MapsShareJids"></q-select>
-                <q-toggle v-if="shareForm.jids.length" v-model="shareForm.takeXmpp" dense class="q-mt-sm" id="MapsShareTakeXmpp"
+                <q-toggle v-if="shareForm.jids.length" v-model="shareForm.takeXmpp" class="q-mt-sm" id="MapsShareTakeXmpp"
                         :label="t('Also use my XMPP app\'s location (sent to my XMPP contacts only)')"></q-toggle>
-                <q-toggle v-model="shareForm.link" dense :label="t('A guest link (its token is shown once)')" class="q-mt-sm" id="MapsShareLink"></q-toggle>
-                </template>
+                <q-toggle v-model="shareForm.link" :label="t('A guest link (its token is shown once)')" class="q-mt-sm" id="MapsShareLink"></q-toggle>
+                    </q-expansion-item>
+                    <div v-if="shareAudience.length" role="status" class="q-mt-sm">{{shareNames}}</div>
+                </div>
+                <div v-else-if="shareStep === 2">
+                    <div class="text-body1">{{shareNames}}</div>
                 <q-toggle v-if="shareForm.room && shareTargets.ongoingAllowed" v-model="shareForm.ongoing" class="q-mt-sm"
                         :label="t('Share until I stop')" id="MapsShareOngoing"></q-toggle>
                 <template v-if="!shareForm.room || !shareForm.ongoing">
-                <div class="text-caption m-muted q-mt-sm">{{t('Until')}}</div>
-                <q-btn-toggle v-model="shareForm.hours" dense no-caps unelevated toggle-color="primary" :options="untilOptions" id="MapsShareUntil"></q-btn-toggle>
+                <div class="text-body2 q-mt-sm">{{t('Duration')}}</div>
+                <q-btn-toggle class="full-width" style="min-height:48px;flex-wrap:wrap" v-model="shareForm.hours" no-caps unelevated toggle-color="primary" :options="untilOptions" id="MapsShareUntil"></q-btn-toggle>
                 </template>
-                <div class="text-caption m-muted q-mt-sm">{{t('Where you are')}}</div>
-                <q-btn-toggle v-model="shareForm.precision" dense no-caps unelevated toggle-color="primary" id="MapsSharePrecision"
+                <div class="text-body2 q-mt-sm">{{t('Precision')}}</div>
+                <q-btn-toggle class="full-width" style="min-height:48px;flex-wrap:wrap" v-model="shareForm.precision" no-caps unelevated toggle-color="primary" id="MapsSharePrecision"
                         :options="[{label: t('Exact'), value: 'LspExact'}, {label: t('Approximate, about 1 km'), value: 'LspApproximate'}]"></q-btn-toggle>
-                <q-toggle v-model="shareForm.keepTrail" dense class="q-mt-sm" id="MapsShareTrail"
+                    <q-expansion-item :label="t('Advanced settings')" id="MapsMoreSharing" class="q-mt-sm">
+                <q-toggle v-model="shareForm.keepTrail" class="q-mt-sm" id="MapsShareTrail"
                         :label="t('Keep a trail') + ' (' + t('up to') + ' ' + shareTargets.trailMaxDays + ' ' + t('days after it ends; you can delete it') + ')'"></q-toggle>
                 <m-text-line v-model="shareForm.label" name="shareLabel" id="MapsShareLabel" :label="t('Name they see (your name when empty)')" class="q-mt-sm"></m-text-line>
-                <div v-if="shareError" class="text-negative text-caption q-mt-xs" role="alert">{{shareError}}</div>
-                <div class="text-caption m-muted q-mt-sm">{{t('Each person is told that you share with them and until when. Nothing else starts a share, and you can stop it at once.')}}</div>
+                    </q-expansion-item>
+                </div>
+                <div v-else id="MapsShareReview" class="q-gutter-y-sm" style="overflow-wrap:anywhere">
+                    <div><strong>{{t('With')}}</strong> {{shareNames}}</div>
+                    <div><strong>{{t('Ends')}}</strong> {{shareOpenEnded ? t('When you stop') : untilText(shareEnd)}}</div>
+                    <div><strong>{{t('Precision')}}</strong> {{shareForm.precision === 'LspExact' ? t('Exact') : t('Approximate, about 1 km')}}</div>
+                    <div>{{shareForm.keepTrail ? t('Keep a trail') : t('No trail kept')}}</div>
+                    <div v-if="shareForm.label">{{t('Display name')}} · {{shareForm.label}}</div>
+                    <div v-if="shareForm.room">{{t('Includes future members of this circle.')}}</div>
+                    <div v-if="!shareForm.room && shareForm.link">{{t('Anyone with the link can see your location.')}}</div>
+                    <div v-if="!shareForm.room && shareForm.jids.length && shareForm.takeXmpp">{{t('Also use your XMPP location for XMPP contacts.')}}</div>
+                    <div>{{t('The server can read your position. You can stop sharing on the map.')}}</div>
+                </div>
+                <div v-if="shareError" role="alert" class="q-mt-sm">{{shareError}}</div>
                 <div class="row justify-end q-mt-md q-gutter-sm">
-                    <q-btn flat dense no-caps :label="t('Cancel')" @click="shareShown = false"></q-btn>
-                    <q-btn dense unelevated no-caps color="primary" icon="sym_o_share_location" :label="t('Share')" :loading="shareSaving" :disable="!shareAudience.length"
-                            @click="createShare" id="MapsShareCreate"></q-btn>
+                    <q-btn flat no-caps style="min-height:48px" :disable="shareSaving" :label="shareStep === 1 ? t('Cancel') : t('Back')"
+                           @click="shareStep === 1 ? shareShown = false : shareStep--" id="MapsShareBack"></q-btn>
+                    <q-btn v-if="shareStep !== 3" :key="shareStep" unelevated no-caps color="primary" style="min-height:48px"
+                           :label="shareStep === 1 ? t('Next') : t('Review')" :disable="!shareAudience.length || !shareTargets.loaded"
+                           @click="nextShareStep" id="MapsShareNext"></q-btn>
+                    <q-btn v-else key="confirm" unelevated no-caps color="primary" style="min-height:48px" icon="sym_o_share_location"
+                           :label="t('Share my location')" :loading="shareSaving" :disable="!shareAudience.length"
+                           @click="createShare" id="MapsShareCreate"></q-btn>
                 </div>
             </template>
         </div>
@@ -579,7 +613,7 @@ module.exports = {
             live: null, liveGone: [], liveSelected: '', sharesNotice: '', sessionHash: null, now: Date.now(), sending: [], sendInfo: {}, sendNotes: {}, geoError: '', sendError: '',
             // the shares the Android app's location service sends from this phone (plans/archive/Location-Sharing.md §3.4)
             nativeSending: [],
-            shareShown: false, shareSaving: false, shareError: '', shareMade: null, shareUserOptions: [],
+            mineReadFailed: false, shareStep: 1, shareEnd: null, shareShown: false, shareSaving: false, shareError: '', shareMade: null, shareUserOptions: [],
             shareForm: { room: null, ongoing: false, users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' },
             shareTargets: { loaded: false, rooms: [], ongoingAllowed: false, groups: [], xmpp: false, contacts: [], maxShareHours: 24, trailMaxDays: 30,
                 minIntervalSeconds: 5, approximateIntervalSeconds: 60 } };
@@ -659,6 +693,15 @@ module.exports = {
                 .map((hours) => ({ label: hours < 1 ? Math.round(hours * 60) + ' ' + t('min') : hours + ' ' + t('h'), value: hours }));
         },
         // the audience the dialog sends: people, groups, XMPP contacts and a link, as create#Share takes them
+        shareOpenEnded() { return !!(this.shareForm.room && this.shareForm.ongoing && this.shareTargets.ongoingAllowed); },
+        shareNames() {
+            const f = this.shareForm, choices = this.shareTargets;
+            if (f.room) return f.room.label;
+            return f.users.map(u => u.label).concat(
+                f.groups.map(id => (choices.groups.find(g => g.userGroupId === id) || {}).label || id),
+                f.jids.map(id => (choices.contacts.find(c => c.jid === id) || {}).label || id),
+                f.link ? [t('Anyone with the guest link')] : []).join(', ');
+        },
         shareAudience() {
             const form = this.shareForm;
             if (form.room) return [{ audienceTypeEnumId: 'LsaChatRoom', chatRoomId: form.room.value }];
@@ -1359,11 +1402,14 @@ module.exports = {
             const lat = Number(share.position.lat).toFixed(6), lon = Number(share.position.lon).toFixed(6);
             return 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=17/' + lat + '/' + lon;
         },
-        // Directions: in the Android app the phone's maps app (geo:, which its openExternal hands to the system); elsewhere
-        // Open in OpenStreetMap, the place in a new window at openstreetmap.org (offered only while outside requests are on):
-        // the position leaves this server only by this act
+        // a build whose app shell has walking directions of its own gives the page window.walkToSharedPoint({lat, lon, label})
+        walks() { return typeof window.walkToSharedPoint === 'function'; },
+        // Directions: a build's own walking directions when it has them; in the Android app the phone's maps app (geo:,
+        // which its openExternal hands to the system); elsewhere Open in OpenStreetMap, the place in a new window at
+        // openstreetmap.org (offered only while outside requests are on): the position leaves this server only by this act
         directions(share) {
             if (!share.position) return;
+            if (this.walks()) { window.walkToSharedPoint({ lat: share.position.lat, lon: share.position.lon, label: share.label }); return; }
             const desktop = window.moquiDesktop;
             if (this.phoneApp) {
                 // the phone's maps app; OpenStreetMap only as its fallback and only while outside requests are on
@@ -1380,17 +1426,34 @@ module.exports = {
                 this.shareTargets = { loaded: true, rooms: json.rooms || [], ongoingAllowed: !!json.ongoingAllowed, groups: json.groups || [], xmpp: !!json.xmpp, contacts: json.contacts || [],
                     maxShareHours: Number(json.maxShareHours) || 24, trailMaxDays: Number(json.trailMaxDays) || 30,
                     minIntervalSeconds: Number(json.minIntervalSeconds) || 5, approximateIntervalSeconds: Number(json.approximateIntervalSeconds) || 60 };
-            }, (err) => console.warn('Maps: the share choices were not read', err));
+            }, () => { this.shareError = t('Could not load sharing options. Close and try again.'); });
+        },
+        nextShareStep() {
+            if (!this.shareShown || !this.shareTargets.loaded || !this.shareAudience.length || this.shareStep >= 3) return;
+            this.shareError = '';
+            if (!this.untilOptions.some(o => o.value === this.shareForm.hours)) this.shareForm.hours = this.untilOptions[0]?.value;
+            if (this.shareStep === 2) {
+                if (!this.shareOpenEnded && !this.shareForm.hours) return;
+                this.shareEnd = this.shareOpenEnded ? null : Date.now() + this.shareForm.hours * 3600000;
+            }
+            this.shareStep++;
         },
         openShare() {
+            if (this.shareSaving) return;
+            this.shareStep = 1;
+            this.shareEnd = null;
+            this.shareUserOptions = [];
             this.shareForm = { room: null, ongoing: false, users: [], groups: [], jids: [], link: false, hours: 1, precision: 'LspExact', keepTrail: false, takeXmpp: false, label: '' };
             this.shareError = '';
             this.shareMade = null;
             this.shareShown = true;
             this.shareTargets.loaded = false;
+            this.shareTargets.groups = [];
+            this.shareTargets.contacts = [];
+            this.shareTargets.xmpp = false;
             this.shareTargets.rooms = [];
             this.shareTargets.ongoingAllowed = false;
-            this.loadShareTargets();
+            return this.loadShareTargets();
         },
         filterShareUsers(text, update) {
             const term = String(text || '').trim();
@@ -1400,12 +1463,17 @@ module.exports = {
             }, () => update(() => { this.shareUserOptions = []; }));
         },
         createShare() {
-            if (this.shareSaving || !this.shareAudience.length) return Promise.resolve(null);
+            if (!this.shareShown || this.shareStep !== 3 || !this.shareTargets.loaded || this.shareSaving || !this.shareAudience.length) return Promise.resolve(null);
+            if (!this.shareOpenEnded && !(this.shareEnd > Date.now())) {
+                this.shareError = t('Choose a new duration.');
+                this.shareStep = 2;
+                return Promise.resolve(null);
+            }
             this.shareSaving = true;
             this.shareError = '';
-            const params = { audience: JSON.stringify(this.shareAudience), thruDate: String(Date.now() + this.shareForm.hours * 3600000),
+            const params = { audience: JSON.stringify(this.shareAudience), thruDate: String(this.shareEnd || Date.now() + this.shareForm.hours * 3600000),
                 precisionEnumId: this.shareForm.precision, keepTrail: this.shareForm.keepTrail ? 'true' : 'false',
-                ongoing: this.shareForm.room && this.shareForm.ongoing ? 'true' : 'false',
+                ongoing: this.shareOpenEnded ? 'true' : 'false',
                 takeXmppLocation: !this.shareForm.room && this.shareForm.takeXmpp && this.shareForm.jids.length ? 'true' : 'false', label: this.shareForm.label.trim() };
             // in the Android app, the location permission first, after the app's dialog that says why (LL3): no share is
             // started that this phone could not send
@@ -1413,7 +1481,7 @@ module.exports = {
             const allowed = native ? Promise.resolve(native.allow(params.precisionEnumId !== 'LspApproximate')) : Promise.resolve(true);
             return allowed.then((ok) => (ok ? null : t('Allow the app to use this phone\'s location to share it, then try again'))).then((refused) => {
                 if (refused) { this.shareError = refused; return null; }
-                return this.postShare(params);
+                return this.shareShown && this.shareStep === 3 ? this.postShare(params) : null;
             }, () => null).then((shareId) => { this.shareSaving = false; return shareId; });
         },
         postShare(params) {
@@ -1422,13 +1490,9 @@ module.exports = {
                 this.shareMade = { shareId: json.shareId, thruDate: json.thruDate, linkUrl: json.linkUrl || null, linkPathOnly: !!json.linkPathOnly };
                 // shared by this page from now on, while it is open, at the share's precision and interval
                 const approximate = params.precisionEnumId === 'LspApproximate';
-                const form = this.shareForm;
-                const whom = form.room ? [form.room.label] : form.users.map((user) => user.label).concat(this.shareTargets.groups.filter((group) => form.groups.includes(group.userGroupId))
-                    .map((group) => group.label), this.shareTargets.contacts.filter((contact) => form.jids.includes(contact.jid)).map((contact) => contact.label),
-                    form.link ? [t('a guest link')] : []);
                 if (!json.linkUrl) this.shareShown = false;
                 // shared once it is sent: in the app only after the person's Send in its own dialog
-                return this.sendShare(json.shareId, { approximate, thruDate: json.thruDate, whomText: whom.join(', '), fresh: true, created: true, audienceVersion: 1,
+                return this.sendShare(json.shareId, { approximate, thruDate: json.thruDate, whomText: this.shareNames, ongoing: this.shareOpenEnded, fresh: true, created: true, audienceVersion: 1,
                     intervalSeconds: approximate ? this.shareTargets.approximateIntervalSeconds : this.shareTargets.minIntervalSeconds })
                     .then(() => {
                         // the app bar's chip at once, before the share's started push
@@ -1566,7 +1630,7 @@ module.exports = {
         // another one does now and stops; a reload goes on sending what this tab sent, as it was
         sendFromHere(share, restored) {
             if (!share) return Promise.resolve();
-            const info = { approximate: !!share.approximate, intervalSeconds: share.reportIntervalSeconds, thruDate: share.thruDate,
+            const info = { approximate: !!share.approximate, intervalSeconds: share.reportIntervalSeconds, thruDate: share.thruDate, ongoing: !!share.ongoing,
                 whomText: this.audienceText(share), restored: !!restored, fresh: !restored };
             if (restored) { this.startSending(share.shareId, info); return Promise.resolve(); }
             const native = this.nativeLocation();
@@ -1587,15 +1651,15 @@ module.exports = {
             if (native && typeof native.stop === 'function') Promise.resolve(native.stop(shareId)).catch(() => {});
             this.noteSending();
         },
-        // info: approximate, intervalSeconds (the share's report interval), thruDate and whomText (for its banner before the
-        // share is read), fresh (a share just started: no fix taken before it is sent), restored (after a reload)
+        // info: approximate, intervalSeconds (the share's report interval), thruDate, ongoing and whomText (for its banner before
+        // the share is read), fresh (a share just started: no fix taken before it is sent), restored (after a reload)
         startSending(shareId, info) {
             if (this.closed) return;
             const given = info || {};
             if (!this.sending.includes(shareId)) this.sending = this.sending.concat([shareId]);
             this.sendInfo = Object.assign({}, this.sendInfo, { [shareId]: { approximate: !!given.approximate, intervalSeconds: Number(given.intervalSeconds) || 0,
                 audienceVersion: Number(given.audienceVersion) || 0,
-                thruDate: given.thruDate || null, whomText: given.whomText || '', startedAt: Date.now() } });
+                thruDate: given.thruDate || null, ongoing: !!given.ongoing, whomText: given.whomText || '', startedAt: Date.now() } });
             this.storeSending();
             this.sendError = '';
             this.noteSending();

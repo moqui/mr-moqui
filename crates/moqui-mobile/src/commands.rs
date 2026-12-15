@@ -1600,7 +1600,56 @@ pub(crate) async fn sim_call_log(
     sim_command(app, webview, nonce, args, crate::sim::call_log).await
 }
 
-/// Download public Overture catalog JSON or a bounded range of a regional Parquet file.
+/// The hosts of Overture's public data: its catalog, the releases' Parquet files and the tile archives.
+const OVERTURE_HOSTS: [&str; 3] = [
+    "stac.overturemaps.org",
+    "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+    "overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com",
+];
+/// The tile archives a region is read from.
+const OVERTURE_TILES: [&str; 4] = [
+    "addresses.pmtiles",
+    "base.pmtiles",
+    "places.pmtiles",
+    "transportation.pmtiles",
+];
+/// The most bytes one read asks of a Parquet file or a tile archive.
+const OVERTURE_RANGE_MAX: u64 = 2_097_152;
+
+/// The request headers of a read of Overture's public data, when `url` is one the shell may read: a catalog's JSON
+/// whole, a release's Parquet file or a tile archive only as a range of bytes `start..end`. The User-Agent is the same
+/// for every phone and user; the catalog answers 403 to a request without one.
+pub(crate) fn overture_headers(
+    url: &str,
+    start: Option<u64>,
+    end: Option<u64>,
+) -> Result<Vec<(String, String)>, String> {
+    let parsed = crate::web::allowed_url(url, &OVERTURE_HOSTS.map(str::to_string))?;
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("Expected a public Overture asset".into());
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let path = parsed.path();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let mut headers = vec![("user-agent".to_string(), "MRMoqui/1.0 (offline maps)".to_string())];
+    match (start, end) {
+        (None, None) if host == OVERTURE_HOSTS[0] && path.ends_with(".json") => {}
+        (Some(start), Some(end))
+            if end > start
+                && end - start <= OVERTURE_RANGE_MAX
+                && ((host == OVERTURE_HOSTS[1] && path.starts_with("/release/") && path.ends_with(".parquet"))
+                    || (host == OVERTURE_HOSTS[2]
+                        && path.starts_with("/tiles/")
+                        && OVERTURE_TILES.contains(&name))) =>
+        {
+            headers.push(("range".to_string(), format!("bytes={start}-{}", end - 1)));
+        }
+        _ => return Err("Invalid Overture asset or byte range".into()),
+    }
+    Ok(headers)
+}
+
+/// Download public Overture catalog JSON or bounded ranges of geographic data ([`overture_headers`]).
 /// Only the signed app shell can request this. Never forward account headers or cookies.
 #[tauri::command]
 pub(crate) async fn overture_read(
@@ -1615,27 +1664,8 @@ pub(crate) async fn overture_read(
     if !moqui_client_tauri::ShellHost::is_shell_page(host.as_ref(), &webview, nonce.as_deref()) {
         return Err("Only the application shell can download a region".into());
     }
-    let hosts = [
-        "stac.overturemaps.org".to_string(),
-        "overturemaps-us-west-2.s3.us-west-2.amazonaws.com".to_string(),
-    ];
-    let parsed = crate::web::allowed_url(&url, &hosts)?;
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("Expected a public Overture asset".into());
-    }
-    let headers = match (parsed.host_str(), start, end) {
-        (Some(domain), None, None) if domain == hosts[0] && parsed.path().ends_with(".json") => Vec::new(),
-        (Some(domain), Some(a), Some(b))
-            if domain == hosts[1]
-                && parsed.path().starts_with("/release/")
-                && parsed.path().ends_with(".parquet")
-                && b > a
-                && b - a <= 2_097_152 =>
-        {
-            vec![("range".to_string(), format!("bytes={a}-{}", b - 1))]
-        }
-        _ => return Err("Invalid Overture asset or byte range".into()),
-    };
+    let headers = overture_headers(&url, start, end)?;
+    let hosts = OVERTURE_HOSTS.map(str::to_string);
     tauri::async_runtime::spawn_blocking(move || crate::web::request("GET", &url, &headers, None, &hosts))
         .await
         .map_err(|err| format!("Region download stopped: {err}"))?

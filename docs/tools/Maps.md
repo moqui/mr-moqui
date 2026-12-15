@@ -1124,13 +1124,18 @@ accepted invite:
 - **The Live location panel.** *Shared with me*: each person's label, the age of the position, the end, Show on map,
   and Directions (in the Android app a `geo:` link its `openExternal` hands to the phone's maps app; elsewhere Open in
   OpenStreetMap, the place at openstreetmap.org in a new window, offered only while `maps@external-requests` is on,
-  which is the only way a position leaves the server from here, by the user's act). *Who sees my location*: each share
+  which is the only way a position leaves the server from here, by the user's act; a build with walking directions of
+  its own gives the page `window.walkToSharedPoint({lat, lon, label})`, which is used instead). *Who sees my location*: each share
   of the user's own with its audience and end, where its last position came from, Stop, Extend (a new end, the
   audience never sent again), Delete trail, a person or group taken out, and for a group Add the group again.
-- **Share my location** (the panel's button): people the user may message (as Chat finds them), groups the user is
-  in, XMPP contacts when the server has XMPP (`xmpp-server@enabled`, with "Also use my XMPP app's location": [Over XMPP](#over-xmpp)), a guest
-  link (its page's link shown once, in the dialog: [Guest links](#guest-links)), until (15 minutes to
-  `location@max-share-hours`), exact or approximate, a trail or not, and the name they see.
+- **The status above the map** says whether the user shares their location now (or that it could not be read), with
+  the Share my location button, and under it a banner for each share, with its precision and Stop.
+- **Share my location** asks in three steps, and nothing is shared, nor the phone's permission asked, before the last is
+  confirmed. *Who*: people the user may message (as Chat finds them) or an invite-only circle, and under More ways to
+  share the groups the user is in, XMPP contacts when the server has XMPP (`xmpp-server@enabled`, with "Also use my XMPP app's location": [Over XMPP](#over-xmpp)), a guest
+  link (its page's link shown once, in the dialog: [Guest links](#guest-links)). *How long*: 15 minutes to
+  `location@max-share-hours`, exact or approximate, and under Advanced settings a trail or not and the name they see.
+  *Confirm*: all of it in words, with the end it will have; a review left open past that end asks for the duration again.
 - **The terminal.** Browse's twin lists, under its map, the user's own shares (with whom, until, the last position's
   age and coordinates, Stop) and those shared with them (`Maps/LocationSharesTui.xml`).
 - **My location shares** (`Maps/MyShares.xml`), where the chip goes, which every signed-in user may open, Maps user or

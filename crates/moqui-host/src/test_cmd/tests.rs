@@ -667,7 +667,9 @@ fn an_acceptance_run_finds_the_models_of_the_real_runtime() {
         acceptance_models_location(real, scratch, "ml/models"),
         Some(PathBuf::from("/work/checkout/runtime/ml/models"))
     );
-    // set to a place of its own, or run on the real runtime: as it is
-    assert_eq!(acceptance_models_location(real, scratch, "/data/models"), None);
+    // set to a place of its own (absolute on this platform: "/data" is not on Windows), or run on the real runtime: as
+    // it is
+    let own = std::env::temp_dir().join("models");
+    assert_eq!(acceptance_models_location(real, scratch, &own.to_string_lossy()), None);
     assert_eq!(acceptance_models_location(real, real, ""), None);
 }
