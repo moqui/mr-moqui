@@ -95,6 +95,14 @@ FAILED PartyDuplicates > a user without the right is refused
         (brief_of(&answer), brief_of(&passing)),
         ("1 failed, 1 passed".into(), "1 passed".into())
     );
+    // a spec's setup or cleanup that failed is in no feature's count, and fails the run
+    let cleanup = read_output(
+        "X > one  PASSED (0.01s)\n1 features: 1 passed, 0 failed, 0 ignored, 0 skipped; 1 specs, 1 spec setup or cleanup failures in 2s\n",
+    );
+    assert_eq!(
+        (cleanup["passed"].clone(), brief_of(&cleanup)),
+        (json!(false), "failed, 1 passed".into())
+    );
     // a run with no summary (a spec that did not load) answers the output's tail
     let broken = read_output("error: SyntaxError: unexpected token in PartyDuplicates.spec.js:12\n");
     assert_eq!(broken["passed"], false);

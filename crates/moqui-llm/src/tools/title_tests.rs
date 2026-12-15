@@ -115,10 +115,31 @@ fn a_line_holds_no_secret_and_is_one_line() {
         ),
         (
             "curl -H 'Authorization: Basic aHVudGVy' x",
-            "curl -H 'Authorization: Basic [redacted] x",
+            "curl -H 'Authorization: [redacted]' x",
         ),
+        ("Authorization: token abcdef1234 x", "Authorization: [redacted] x"),
+        (
+            r#"curl -d '{"user":"joe","password":"hunter2"}' x"#,
+            r#"curl -d '{"user":"joe","password":[redacted]}' x"#,
+        ),
+        (
+            r#"curl -d "{\"password\": \"hunter2\"}" x"#,
+            r#"curl -d "{\"password\": [redacted]}" x"#,
+        ),
+        (
+            "get /x?user=joe&token=abc123&page=2",
+            "get /x?user=joe&token=[redacted]&page=2",
+        ),
+        ("X=1;DB_PASSWORD=hunter2", "X=1;DB_PASSWORD=[redacted]"),
+        (r#"PASSWORD="correct horse" ./run"#, "PASSWORD=[redacted] ./run"),
+        (
+            "psql postgres://joe:hunter2@db:5432/x",
+            "psql postgres://joe:[redacted]@db:5432/x",
+        ),
+        ("see http://localhost:8080/a@b", "see http://localhost:8080/a@b"),
         ("ssn: 123 is", "ssn: [redacted] is"),
         ("a\u{1b}[31m red\u{1b}[0m\n\tb\u{202e}", "a red b"),
+        ("\u{1b}(Bok\u{1b}Phidden\u{1b}\\ done", "ok done"),
     ] {
         assert_eq!(of(json!({"text": typed})), Some(format!("typed · {wanted}")));
     }

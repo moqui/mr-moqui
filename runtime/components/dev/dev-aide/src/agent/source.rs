@@ -120,7 +120,9 @@ fn brief_of(answer: &Json) -> Option<String> {
         });
     }
     if let Some(lines) = listed("outline") {
-        return Some(title::counted(lines, "element"));
+        // a page of one, or the note that the text is not XML, says no number of elements
+        let whole = answer["more"].is_null() && answer["outline"][0].as_str().is_some_and(|line| line.contains('<'));
+        return whole.then(|| title::counted(lines, "element"));
     }
     if let (Some(from), Some(to)) = (number("from"), number("to")) {
         return Some(title::counted((to + 1).saturating_sub(from), "line"));

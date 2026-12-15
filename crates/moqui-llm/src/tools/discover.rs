@@ -199,7 +199,12 @@ impl AgentTool for Discover {
     }
 
     fn title(&self, args: &Json) -> Option<String> {
-        let what = super::title::text(args, "what").unwrap_or("summary");
+        let (text, under) = text_and_under(args);
+        let what = super::title::text(args, "what").unwrap_or(if text.is_empty() && under.is_empty() {
+            "summary"
+        } else {
+            "screens"
+        });
         Some(match super::title::text(args, "text") {
             Some(text) => format!("{what} \"{text}\""),
             None => what.to_string(),

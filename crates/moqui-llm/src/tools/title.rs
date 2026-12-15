@@ -188,8 +188,8 @@ fn plain(text: &str) -> String {
                     }
                 }
             }
-            // OSC: to BEL or ESC \
-            Some(']') => {
+            // OSC, DCS, SOS, PM and APC: a string, to BEL or ESC \
+            Some(']' | 'P' | 'X' | '^' | '_') => {
                 while let Some(ch) = chars.next() {
                     if ch == '\u{7}' {
                         break;
@@ -200,44 +200,116 @@ fn plain(text: &str) -> String {
                     }
                 }
             }
+            // an escape with intermediate characters (a character set, `ESC ( B`): to its final one
+            Some('\u{20}'..='\u{2f}') => {
+                for ch in chars.by_ref() {
+                    if !('\u{20}'..='\u{2f}').contains(&ch) {
+                        break;
+                    }
+                }
+            }
             _ => {}
         }
     }
     out
 }
 
-/// The values of secret-named words of a line replaced: `--token x`, `API_KEY=x`, `Authorization: Basic x`.
+/// The secrets a line names replaced: the value after a secret-named word (`--token x`, `API_KEY=x`,
+/// `Authorization: Basic x`, `"password":"x"`, `?token=x&`), quoted or not, and the password in an address
+/// (`postgres://joe:x@db`).
 fn hide_named(line: &str, extra_keys: &[String]) -> String {
-    let secret = |name: &str| {
-        let name = name.trim_matches(|ch: char| !ch.is_alphanumeric());
-        !name.is_empty() && usage::secret_name(name, extra_keys)
-    };
-    let mut out: Vec<String> = Vec::new();
-    let mut hide_next = false;
-    for word in line.split(' ') {
-        if hide_next {
-            // the scheme of an Authorization header stands before its value
-            hide_next = word.eq_ignore_ascii_case("basic") || word.eq_ignore_ascii_case("bearer");
-            out.push(if hide_next { word } else { usage::REDACTED }.to_string());
+    let line = hide_userinfo(line);
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(first) = rest.chars().next() {
+        let end = rest.find(|ch| !in_name(ch)).unwrap_or(rest.len());
+        if end == 0 {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
             continue;
         }
-        match word.split_once(['=', ':']) {
-            Some((name, "")) if secret(name) => {
-                hide_next = true;
-                out.push(word.to_string());
-            }
-            Some((name, _)) if secret(name) => {
-                let kept = &word[..=name.len()];
-                out.push(format!("{kept}{}", usage::REDACTED));
-            }
-            None if word.starts_with("--") && secret(word) => {
-                hide_next = true;
-                out.push(word.to_string());
-            }
-            _ => out.push(word.to_string()),
+        let name = &rest[..end];
+        out.push_str(name);
+        rest = &rest[end..];
+        let word = name.trim_matches(|ch: char| !ch.is_alphanumeric());
+        if word.is_empty() || !usage::secret_name(word, extra_keys) {
+            continue;
+        }
+        let Some(start) = value_start(rest, name.starts_with("--")) else {
+            continue;
+        };
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = value_end(rest);
+        if end > 0 {
+            out.push_str(usage::REDACTED);
+            rest = &rest[end..];
         }
     }
-    out.join(" ")
+    out
+}
+
+fn in_name(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
+}
+
+/// Where the value of the name before `rest` starts: after `=` or `:` (the name may be quoted), or the spaces after a
+/// `flag`.
+fn value_start(rest: &str, flag: bool) -> Option<usize> {
+    let after_quote = rest.strip_prefix('\\').unwrap_or(rest);
+    let after_quote = after_quote.strip_prefix(['"', '\'']).unwrap_or(after_quote);
+    let value = match after_quote.trim_start().strip_prefix(['=', ':']) {
+        Some(value) => value.trim_start(),
+        None if flag && rest.starts_with(' ') => rest.trim_start(),
+        None => return None,
+    };
+    Some(rest.len() - value.len())
+}
+
+/// Where the value `rest` starts with ends: at its closing quote (or the line's end with none), else at a space or what
+/// parts values. The scheme of an Authorization header is a part of it.
+fn value_end(rest: &str) -> usize {
+    for quote in ["\\\"", "\"", "'"] {
+        if let Some(inner) = rest.strip_prefix(quote) {
+            return inner
+                .find(quote)
+                .map_or(rest.len(), |at| quote.len() + at + quote.len());
+        }
+    }
+    let bare = |text: &str| {
+        text.find(|ch: char| ch == ' ' || matches!(ch, '&' | ';' | '"' | '\''))
+            .unwrap_or(text.len())
+    };
+    let end = bare(rest);
+    let scheme = ["basic", "bearer", "token", "apikey", "digest"]
+        .iter()
+        .any(|scheme| rest[..end].eq_ignore_ascii_case(scheme));
+    if scheme && rest[end..].starts_with(' ') {
+        return end + 1 + bare(&rest[end + 1..]);
+    }
+    end
+}
+
+/// The password of each address with one (`scheme://user:password@host`) replaced.
+fn hide_userinfo(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        rest = after;
+        let host = rest.find([' ', '/']).unwrap_or(rest.len());
+        let Some(sign) = rest[..host].rfind('@') else {
+            continue;
+        };
+        if let Some(colon) = rest[..sign].find(':') {
+            out.push_str(&rest[..=colon]);
+            out.push_str(usage::REDACTED);
+            rest = &rest[sign..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]

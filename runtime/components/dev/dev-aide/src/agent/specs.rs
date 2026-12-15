@@ -149,7 +149,13 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
     answer["specs"] = json!(names);
     answer["seconds"] = json!(started.elapsed().as_secs());
     match ended {
-        Ended::Exited(code) => answer["exitCode"] = json!(code),
+        Ended::Exited(code) => {
+            answer["exitCode"] = json!(code);
+            // a spec whose setup or cleanup failed counts in neither the passed nor the failed features
+            if code != 0 {
+                answer["passed"] = json!(false);
+            }
+        }
         Ended::TimedOut => {
             answer["passed"] = json!(false);
             answer["stopped"] = json!(format!("stopped after {} seconds", TIMEOUT.as_secs()));
@@ -222,7 +228,7 @@ enum Ended {
     Canceled,
 }
 
-/// A run in a few words: `32 passed`, `2 failed, 30 passed`.
+/// A run in a few words: `32 passed`, `2 failed, 30 passed`, `failed, 5 passed` (a spec's setup or cleanup failed).
 fn brief_of(answer: &Json) -> String {
     if answer["stopped"].is_string() {
         return "stopped".to_string();
@@ -234,6 +240,7 @@ fn brief_of(answer: &Json) -> String {
     };
     match (counted("failed"), counted("passed")) {
         (Some(failed), Some(passed)) if failed > 0 => format!("{failed} failed, {passed} passed"),
+        (_, Some(passed)) if answer["passed"] == false => format!("failed, {passed} passed"),
         (_, Some(passed)) => format!("{passed} passed"),
         _ => "no result".to_string(),
     }
@@ -342,7 +349,10 @@ fn read_output(output: &str) -> Json {
         at += 1;
     }
     let failed = features.iter().filter(|feature| feature["result"] == "failed").count();
-    let passed = summary.as_deref().is_some_and(|summary| summary.contains(" 0 failed")) && failed == 0;
+    let passed = summary
+        .as_deref()
+        .is_some_and(|summary| summary.contains(" 0 failed") && !summary.contains("setup or cleanup failures"))
+        && failed == 0;
     let mut answer = json!({
         "passed": passed,
         "summary": summary,
