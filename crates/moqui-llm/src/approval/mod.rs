@@ -50,6 +50,7 @@ use moqui_lib::object::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use self::mode::Mode;
 use crate::prompt::Surface;
 use crate::run::context::TurnContext;
 use crate::run::{self, in_tx, quietly, EventSink, Hold};
@@ -287,7 +288,7 @@ pub struct ApprovalRequest {
 pub enum Requested {
     /// The run pauses for the user's decision: the tool returns it as [`crate::tools::ToolOutcome::Pause`].
     Pause(Pause),
-    /// A background agent's policy approved it: the tool runs it now, through [`begin`] with the grant's id.
+    /// A background agent's policy approved it, or Plan its own file: the tool runs it now, through [`begin`] with the grant's id.
     Approved(Grant),
     /// It cannot be approved here (the agent may not write, nobody can be asked, the row could not be written): the
     /// model reads why, and nothing was changed.
@@ -515,8 +516,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             "a write needs a run that can wait for the user's approval, so nothing was changed".to_string(),
         );
     };
-    let policy =
-        (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
+    let by_mode = mode::approves(ctx, request);
+    let policy = by_mode
+        || (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx))
+        || ctx.approvals.mcp_policy.is_some();
     let what = if request.summary.is_empty() {
         request.target_name.clone()
     } else {
@@ -587,7 +590,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             },
         )
     });
+    let channel = if by_mode { Channel::Mode } else { Channel::Policy };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
+        _ if by_mode => Mode::Plan.as_str().to_string(),
         (Some(exposure), _) => exposure.clone(),
         (None, Some(sequence)) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
         (None, None) => format!("AgentToolPolicy {}", ctx.agent.agent_id),
@@ -625,7 +630,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                         row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
                         row.set("decisionUserId", Value::string(&ctx.user.user_id));
                         row.set("decisionDate", run::stamp(now));
-                        row.set("decisionChannel", Value::string(Channel::Policy.as_str()));
+                        row.set("decisionChannel", Value::string(channel.as_str()));
                         row.set("policy", Value::string(name));
                     }
                     None => row.set("statusId", Value::string(ApprovalStatus::Pending.status_id())),
@@ -652,7 +657,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         ctx.events.emit(
             "approval.decided",
             json!({"approvalId": approval_id, "toolCallId": tool_call_id, "decision": "approve",
-                "status": ApprovalStatus::Approved.as_str(), "channel": Channel::Policy.as_str(), "policy": name}),
+                "status": ApprovalStatus::Approved.as_str(), "channel": channel.as_str(), "policy": name}),
         );
         return Requested::Approved(Grant {
             approval_id,
@@ -1126,6 +1131,8 @@ pub enum Channel {
     Link,
     /// A background agent's policy rule.
     Policy,
+    /// The conversation's mode ([`mode`]): a plan's file written in Plan.
+    Mode,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
     Canvas,
     /// A confirmation number from a registered mesh address inside its unlocked admin session
@@ -1141,6 +1148,7 @@ impl Channel {
             Channel::Tui => "tui",
             Channel::Link => "link",
             Channel::Policy => "policy",
+            Channel::Mode => "mode",
             Channel::Canvas => "canvas",
             Channel::Mesh => "mesh",
         }

@@ -27,7 +27,7 @@ use moqui_devkit::index::{self, extract};
 use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
 use moqui_llm::approval::{
-    self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
+    self, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::check::{problems_of, upstream_problem};
+use super::plan_files;
 use super::{file, session_context, NamedFile};
 use crate::tier::Tier;
 use crate::workspace::{save_text, sha256, Context};
@@ -186,6 +187,11 @@ impl AgentTool for ProposeEditTool {
         (!files.is_empty()).then(|| format!("{}: {}", title::counted(files.len(), "file"), title::names(&files, 2)))
     }
 
+    /// A plan's file ([`plan_files`]); any other change set is refused when it is proposed.
+    fn plans(&self) -> bool {
+        true
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         if ctx.run.is_some() && moqui_llm::skills::loaded(ctx, SKILL).is_none() {
             return ToolError::new(
@@ -277,6 +283,9 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
     }
     let context = session_context(ctx, Tier::Extend)?;
     let prepared = prepare(&context, &set)?;
+    let plan_allows = mode::planning(ctx)
+        .then(|| plan_files::allowed(ctx, &context, &prepared))
+        .transpose()?;
     // every file is checked first: an error goes back to the model, and nothing is proposed
     let mut problems: Vec<Problem> = Vec::new();
     for file in &prepared {
@@ -358,7 +367,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             extra_path: Vec::new(),
             fields: Vec::new(),
         }),
-        plan_allows: None,
+        plan_allows,
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
@@ -440,6 +449,7 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
             }
             Ok(out) => written.push(json!({
                 "file": file.named.shown,
+                "hash": std::fs::read(&file.named.path).map(|bytes| sha256(&bytes)).ok(),
                 "reload": out.get("reload").map(moqui_lib::json::to_json),
                 "problems": out.get("problems").map(moqui_lib::json::to_json),
                 "status": out.get("status").map(moqui_lib::object::to_plain_string),
@@ -451,8 +461,13 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
         }
     }
     let ok = failed.is_none();
-    let result = json!({"written": written, "failed": failed});
+    // in Plan what it wrote is its own to write again ([`plan_files`])
+    let planning = mode::planning(ctx);
+    let result = json!({"written": written, "failed": failed, "plan": planning});
     approval::finish(ctx, approval_id, ok, &result);
+    if planning && ok {
+        return ToolOutcome::text(plan_files::written_text(&written));
+    }
     let mut text = format!(
         "The user accepted the change set: {} of {} files written.",
         written.len(),

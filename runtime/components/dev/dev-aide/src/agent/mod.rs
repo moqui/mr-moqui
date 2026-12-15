@@ -22,6 +22,7 @@
 pub mod artifact;
 pub mod check;
 pub mod hosting;
+mod plan_files;
 pub mod propose;
 pub mod source;
 pub mod specs;

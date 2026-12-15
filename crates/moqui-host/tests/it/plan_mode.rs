@@ -238,8 +238,84 @@ fn rows(factory: &Arc<ExecutionContextFactory>, entity: &str, field: &str, value
         .collect()
 }
 
+/// A plan's `.md` file is written with no card, recorded with the channel `mode`, and again when it is as Plan left it;
+/// a link, another type, another folder, an upstream component and a path out of the folder are refused; and a file that
+/// was there before asks.
+fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
+    std::fs::create_dir_all(site.join("plan")).unwrap();
+    std::fs::write(site.join("plan/Mine.md"), "# Mine\n").unwrap();
+    std::os::unix::fs::symlink(site.join("component.xml"), site.join("plan/link.md")).unwrap();
+    std::os::unix::fs::symlink(site.join("new.xml"), site.join("plan/dangling.md")).unwrap();
+    let propose = |file: &str, change: Json| {
+        let mut change = change;
+        change["file"] = json!(file);
+        (
+            "propose_edit".to_string(),
+            json!({"summary": "the plan", "files": [change]}),
+        )
+    };
+    let text = || json!({"text": "# Orders\n\nAdd a field.\n"});
+    let orders = "component://my-site/plan/Orders.md";
+    let made = [
+        (propose(orders, text()), true),
+        (
+            propose(orders, json!({"edits": [{"old": "a field", "new": "two fields"}]})),
+            true,
+        ),
+        (propose("component://my-site/plan/../screen/Orders.md", text()), false),
+        (propose("component://my-site/plan/link.md", text()), false),
+        (propose("component://my-site/plan/dangling.md", text()), false),
+        (propose("component://my-site/plan/Orders.xml", text()), false),
+        (propose("component://my-site/screen/Orders.md", text()), false),
+        (propose("component://upstream-app/plan/Orders.md", text()), false),
+    ];
+    let made_calls: Vec<(String, Json)> = made.iter().map(|(call, _)| call.clone()).collect();
+    let (run_id, state, results) = planning(
+        factory,
+        vec![
+            calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]),
+            calls(&made_calls),
+            calls(&[propose("component://my-site/plan/Mine.md", text())]),
+        ],
+    );
+    assert_eq!(
+        state,
+        RunState::InputRequired,
+        "a file Plan did not write asks: {results:?}"
+    );
+    for (((_, arguments), written), result) in made.iter().zip(&results[1..]) {
+        assert_eq!(result.starts_with("Written: "), *written, "{arguments}: {result}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(site.join("plan/Orders.md")).unwrap(),
+        "# Orders\n\nAdd two fields.\n"
+    );
+    assert_eq!(std::fs::read_to_string(site.join("plan/Mine.md")).unwrap(), "# Mine\n");
+    for absent in ["screen/Orders.md", "plan/Orders.xml", "new.xml"] {
+        assert!(!site.join(absent).exists(), "{absent}");
+    }
+    let mut decided: Vec<String> = factory
+        .entity()
+        .unwrap()
+        .find("moqui.agent.AgentApproval")
+        .unwrap()
+        .eq("runId", Value::string(&run_id))
+        .disable_authz()
+        .list()
+        .unwrap()
+        .values()
+        .iter()
+        .map(|row| {
+            let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
+            format!("{} {}", text("statusId"), text("decisionChannel"))
+        })
+        .collect();
+    decided.sort();
+    assert_eq!(decided, ["AgaExecuted mode", "AgaExecuted mode", "AgaPending "]);
+}
+
 #[test]
-fn every_write_an_agent_can_make_is_refused_in_plan() {
+fn an_agent_in_plan_writes_nothing_but_its_plan() {
     if !crate::common::own_process() {
         return;
     }
@@ -288,4 +364,6 @@ fn every_write_an_agent_can_make_is_refused_in_plan() {
     assert!(rows(&factory, "moqui.agent.AgentMemory", "userId", "EX_JOHN_DOE").is_empty());
     let site = gate.runtime.join("components/addon/my-site");
     assert!(!site.join("screen/Plan.xml").exists());
+
+    plan_files(&factory, &site);
 }

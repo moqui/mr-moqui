@@ -28,10 +28,11 @@
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use serde_json::Value as Json;
 
 use super::ApprovalRequest;
 use crate::run::context::TurnContext;
-use crate::run::{AgentDef, RunRow, CONVERSATION};
+use crate::run::{AgentDef, RunRow, CONVERSATION, RUN};
 use crate::text_of;
 use crate::tools::format::ToolError;
 use crate::tools::{caps, AgentTool, ToolOutcome};
@@ -188,8 +189,10 @@ pub(crate) fn of_run(facade: &EntityFacade, run: &RunRow) -> Result<Mode, Error>
 pub enum PlanAllows {
     /// The first read of a terminal session in a run, which covers reading it alone.
     TerminalRead,
-    /// A Markdown file of a plan folder (`propose_edit` checks the place).
+    /// A Markdown file of a plan folder (`propose_edit` checks the place) that Plan did not write in this conversation.
     PlanFile,
+    /// One that is new, or as Plan wrote it in this conversation: approved at once, with the decision channel `mode`.
+    OwnPlanFile,
     /// The plan itself (`present_plan`).
     Plan,
 }
@@ -229,6 +232,54 @@ pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Opt
     }
     ctx.approvals.plan_refused = true;
     Some(refusal(ctx).to_text())
+}
+
+/// Whether `request` is approved by Plan itself, with no card.
+pub(super) fn approves(ctx: &TurnContext<'_>, request: &ApprovalRequest) -> bool {
+    planning(ctx) && request.plan_allows == Some(PlanAllows::OwnPlanFile)
+}
+
+/// The files the change sets made in Plan wrote in this conversation, oldest first: each entry of their results'
+/// `written` (`file`, `hash`). Empty with no run, and when the rows cannot be read.
+#[must_use]
+pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
+    let (Some(run), Some((_, facade))) = (ctx.run, super::factory_and_facade()) else {
+        return Vec::new();
+    };
+    let read = || -> Result<Vec<Json>, Error> {
+        let runs: Vec<Value> = facade
+            .find(RUN)?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .disable_authz()
+            .list()?
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "runId"))
+            .map(Value::string)
+            .collect();
+        Ok(facade
+            .find(super::APPROVAL)?
+            .condition(moqui_db::sql::Condition::is_in("runId", runs))
+            .eq("targetKind", Value::string(super::TargetKind::File.as_str()))
+            .eq("statusId", Value::string(super::ApprovalStatus::Executed.status_id()))
+            .order_by("createdDate", false)
+            .disable_authz()
+            .list()?
+            .values()
+            .iter()
+            .filter_map(|row| text_of(row, "resultJson"))
+            .filter_map(|text| serde_json::from_str::<Json>(&text).ok())
+            .filter(|result| result["plan"] == true)
+            .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
+            .collect())
+    };
+    crate::run::quietly(read).unwrap_or_else(|error| {
+        tracing::error!(
+            "the plan files of agent conversation {} could not be read: {error}",
+            run.conversation_id
+        );
+        Vec::new()
+    })
 }
 
 /// The refusal of a new call of a tool classed as a write, before it runs: one added later is refused with no thought

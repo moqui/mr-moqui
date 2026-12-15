@@ -497,7 +497,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id" enable-audit-log="true"/>
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
-        <field name="decisionChannel" type="text-short"><description>drawer, chat, tui or link</description></field>
+        <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
+            (a background agent's) or mode (a plan file written in Plan)</description></field>
         <field name="feedback" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>

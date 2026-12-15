@@ -236,6 +236,11 @@ choice. Only the drawer's and the terminal's conversations have modes.
 - **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
   canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
+- **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file: in `plan/` of a site
+  component or one developed here, or in `plans/` of the framework's repository when Settings marks it as developed here
+  (`dev-aide/src/agent/plan_files.rs`; no link, no other folder). A new file, or one that is as Plan wrote it earlier in
+  the conversation, is written with no card: its approval row is Executed with the decision channel `mode` and its
+  `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first.
 - **What the user does is never refused**: approving a card that already waited when Plan was turned on, and a button of a
   canvas. Going to a looser mode approves no card that waits.
 - **How the model knows.** A note at the end of the history, when the mode begins or ends, with a message or while the
