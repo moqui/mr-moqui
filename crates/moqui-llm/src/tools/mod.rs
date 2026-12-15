@@ -487,6 +487,12 @@ macro_rules! submit_tool {
     };
 }
 
+/// [`AgentTool::runs_again`] with `args` as they were stored: repaired as the call's are, and no for any that do not fit.
+pub fn runs_again(tool: &dyn AgentTool, args: &Json) -> bool {
+    let args = repair::repair(args, &tool.spec().parameters).args;
+    schema::check_arguments(&args, &tool.spec().parameters).is_ok() && tool.runs_again(&args)
+}
+
 /// Every registered Rust tool, sorted by name; a second tool of a name is logged and left out.
 pub fn registered() -> &'static [Arc<dyn AgentTool>] {
     static TOOLS: OnceLock<Vec<Arc<dyn AgentTool>>> = OnceLock::new();

@@ -160,7 +160,7 @@ impl AgentTool for TerminalTool {
 
     /// Keystrokes are never typed twice: after a crash the model reads the screen to see whether they went in.
     fn runs_again(&self, args: &Json) -> bool {
-        !matches!(arg(args, "action"), Some("send" | "run"))
+        matches!(arg(args, "action"), Some("list" | "read" | "wait" | "events"))
     }
 
     fn resume(&self, ctx: &mut TurnContext<'_>, _args: Json, _input: &ToolInput) -> ToolOutcome {
@@ -481,29 +481,43 @@ fn run_line(ctx: &mut TurnContext<'_>, args: &Json, session_id: &str) -> Result<
         ];
         let mut live = LiveLine::of(ctx);
         let (cancel, events) = (ctx.cancel, &mut *ctx.events);
-        wait_in_slices(cancel, &until, left, out["from"].as_u64(), |lines| {
+        let ended = wait_in_slices(cancel, &until, left, out["from"].as_u64(), |lines| {
             live.show(events, lines)
-        })?;
-        out = service(
-            "run#TerminalCommand",
-            &[
-                id,
-                max,
-                ("fromCount", text_of(&out, "from")),
-                ("timeoutSeconds", "0".to_string()),
-            ],
-        )?;
+        })
+        .and_then(|_| {
+            service(
+                "run#TerminalCommand",
+                &[
+                    id,
+                    max,
+                    ("fromCount", text_of(&out, "from")),
+                    ("timeoutSeconds", "0".to_string()),
+                ],
+            )
+        });
+        out = match ended {
+            Ok(out) => out,
+            Err(error) => return Ok(ToolOutcome::text(typed_but(&error.instruction))),
+        };
     }
     let brief = match out["exitStatus"].as_i64() {
         Some(status) if out["finished"] == true => Some(exit_brief(status, started.elapsed().as_secs())),
         _ if out["finished"] != true && out["started"] == true => Some("still running".to_string()),
         _ => None,
     };
-    Ok(ToolOutcome::text(ran(&out, session_id, seconds)).with_brief(brief))
+    Ok(ToolOutcome::text(ran(&out, session_id, seconds, arg(args, "text").is_some())).with_brief(brief))
 }
 
-/// What a run came to, for the model.
-fn ran(out: &Json, session_id: &str, seconds: u64) -> String {
+/// A run whose wait failed once its line was typed: the model must not type it again.
+fn typed_but(why: &str) -> String {
+    format!(
+        "The line was typed and may still be running, but the wait for its end stopped: {why} Do not run it again: call \
+         run with no text to go on waiting, or read the screen."
+    )
+}
+
+/// What a run came to, for the model; `typed` when this call typed its line.
+fn ran(out: &Json, session_id: &str, seconds: u64, typed: bool) -> String {
     let status = out["exitStatus"].as_i64();
     let mut about = match (out["finished"] == true, status) {
         (true, Some(status)) if out["state"] == "ended" => {
@@ -511,7 +525,7 @@ fn ran(out: &Json, session_id: &str, seconds: u64) -> String {
         }
         (true, Some(status)) => format!("It finished with exit status {status}."),
         (true, None) => "The shell is at its prompt again and gave no exit status (the line started no command).".into(),
-        (false, _) if out["started"] == true => format!(
+        (false, _) if out["started"] == true || !typed => format!(
             "It is still running after {seconds} s. Call run with no text to go on waiting, or send keys C-c to stop it."
         ),
         (false, _) => format!(
@@ -649,12 +663,25 @@ mod tests {
                 .find(|tool| tool.spec().name == name)
                 .unwrap()
         };
-        for (action, again) in [("run", false), ("send", false), ("read", true), ("wait", true)] {
+        let again = |name: &str, args: &serde_json::Value| moqui_llm::tools::runs_again(tool(name).as_ref(), args);
+        for (action, expected) in [("run", false), ("send", false), ("read", true), ("wait", true)] {
             let args = json!({"action": action, "sessionId": "s1", "text": "make"});
-            assert_eq!(tool("terminal").runs_again(&args), again, "{action}");
-            let lazily = json!({"name": "terminal", "parameters": args});
-            assert_eq!(tool("run_tool").runs_again(&lazily), again, "{action} by run_tool");
+            assert_eq!(again("terminal", &args), expected, "{action}");
+            // as a model may write them, and the call takes them: another case, the parameters as text, a padded name
+            let cased = json!({"Action": action, "sessionId": "s1"});
+            assert_eq!(again("terminal", &cased), expected, "Action {action}");
+            for parameters in [args.clone(), json!(args.to_string()), cased] {
+                let lazily = json!({"name": "terminal ", "parameters": parameters});
+                assert_eq!(again("run_tool", &lazily), expected, "{lazily}");
+            }
         }
+        // what cannot be read may have typed
+        assert!(!again("terminal", &json!({"sessionId": "s1"})));
+        assert!(!again(
+            "run_tool",
+            &json!({"name": "terminal", "parameters": "{\"action\": \"read"})
+        ));
+        assert!(!again("run_tool", &json!({"parameters": {}})));
     }
 
     /// Stop ends a wait at its next slice.
@@ -674,18 +701,33 @@ mod tests {
             &json!({"finished": true, "started": true, "exitStatus": 101, "output": "1 failed", "state": "running"}),
             "s1",
             120,
+            true,
         );
         assert!(
             done.contains("exit status 101") && done.contains("<untrusted from=\"terminal\">1 failed"),
             "{done}"
         );
-        let running = ran(&json!({"finished": false, "started": true, "output": ""}), "s1", 120);
+        let running = ran(
+            &json!({"finished": false, "started": true, "output": ""}),
+            "s1",
+            120,
+            true,
+        );
         assert!(running.contains("still running after 120 s"), "{running}");
         let comment = ran(
             &json!({"finished": true, "started": false, "exitStatus": null}),
             "s1",
             120,
+            true,
         );
+        // waiting on after an answer sent into a running program: its start was before
+        let went_on = ran(
+            &json!({"finished": false, "started": false, "output": ""}),
+            "s1",
+            120,
+            false,
+        );
+        assert!(went_on.contains("still running"), "{went_on}");
         assert!(comment.contains("gave no exit status"), "{comment}");
     }
 
