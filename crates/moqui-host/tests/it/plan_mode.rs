@@ -73,6 +73,8 @@ fn table() -> Vec<(&'static str, Does)> {
                 json!({"action": "do", "press": "Save"}),
             ]),
         ),
+        // the plan and its steps are the conversation's
+        ("present_plan", Does::Reads),
         (
             "propose_edit",
             Does::Writes(vec![json!({"summary": "a screen", "files": [

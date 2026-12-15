@@ -1,0 +1,227 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! `present_plan` against the scripted fake provider: a plan sent back and approved, what approving it changes and what
+//! it does not, its steps, and who has the tool.
+
+use serde_json::{json, Value as Json};
+
+use super::{of_conversation, NAME};
+use crate::approval::mode::{self, Mode};
+use crate::approval::plan_tests::{bed, choose, say, sent, tool_step, Bed, USER, WAIT};
+use crate::approval::{self, Channel, DecideError, Decider, Decision, TargetKind};
+use crate::provider::fake;
+use crate::run::{self, RunState, StartRequest};
+use crate::tools::tests::calls;
+
+fn plan(title: &str) -> Json {
+    json!({"title": title, "summary": "Two orders get a new date", "steps": ["Change order 1", "Change order 2"],
+        "text": "# Dates\n\nOrders 1 and 2."})
+}
+
+fn waiting(bed: &Bed, run_id: &str) -> approval::ApprovalView {
+    assert_eq!(
+        run::wait_for(&bed.factory, run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let run = run::load_run(&bed.facade, run_id).unwrap().unwrap();
+    approval::load(&bed.facade, &run.pause_ref.unwrap()).unwrap().unwrap()
+}
+
+fn decide(bed: &Bed, approval_id: &str, decision: Decision) -> Result<approval::Decided, DecideError> {
+    let user = Decider::scripted(USER, Channel::Drawer);
+    approval::decide(&bed.factory, approval_id, &user, &decision)
+}
+
+fn mode_now(bed: &Bed, run_id: &str) -> Mode {
+    let run = run::load_run(&bed.facade, run_id).unwrap().unwrap();
+    mode::of_run(&bed.facade, &run).unwrap()
+}
+
+/// Sent back, the same run plans on with the feedback and presents the same plan again; approved, it goes on in Manual
+/// with its steps, and a write still asks.
+#[test]
+fn an_approved_plan_ends_planning_and_approves_no_write() {
+    let bed = bed("present");
+    let _entered = bed.ctx.enter();
+    let (run_id, conversation_id, _) = say(
+        &bed,
+        None,
+        "Move the dates",
+        Some(Mode::Plan),
+        vec![
+            tool_step("p1", NAME, plan("Dates")),
+            tool_step("p2", NAME, plan("New dates")),
+            tool_step("w1", "test_approve", json!({"key": "plan-step"})),
+        ],
+    );
+    let card = waiting(&bed, &run_id);
+    assert_eq!(card.target_kind, TargetKind::Plan);
+    let shown = card.to_json();
+    assert_eq!(shown["plan"]["steps"], json!(["Change order 1", "Change order 2"]));
+    assert_eq!(shown["plan"]["text"], "# Dates\n\nOrders 1 and 2.");
+    assert_eq!(
+        (&shown["plan"]["next"], &shown["canPreview"]),
+        (&json!(["manual"]), &Json::Null)
+    );
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Reject {
+            feedback: "Call it New dates".to_string(),
+        },
+    )
+    .unwrap();
+    let card = waiting(&bed, &run_id);
+    let told = sent(&bed).last().unwrap().1.clone();
+    assert!(
+        told.contains("Plan is still on") && told.contains("Call it New dates"),
+        "{told}"
+    );
+    assert_eq!(mode_now(&bed, &run_id), Mode::Plan);
+    let kept = of_conversation(&bed.facade, &conversation_id);
+    assert_eq!(
+        (&kept["title"], &kept["version"], &kept["status"]),
+        (&json!("New dates"), &json!(2), &json!("presented"))
+    );
+
+    // Auto-approve is not accepted yet, Plan is no way to go on, and neither decides the card
+    for (mode, why) in [(Mode::Auto, "not available"), (Mode::Plan, "not planned")] {
+        let refused = decide(&bed, &card.approval_id, Decision::ApprovePlan { mode, arguments: None });
+        assert!(
+            matches!(&refused, Err(DecideError::Refused(text)) if text.contains(why)),
+            "{refused:?}"
+        );
+    }
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::ApprovePlan {
+            mode: Mode::Manual,
+            arguments: None,
+        },
+    )
+    .unwrap();
+    let write = waiting(&bed, &run_id);
+    assert_eq!(write.target_kind, TargetKind::Tool, "the first step's write asks");
+    assert!(calls("plan-step").is_empty());
+    assert_eq!(mode_now(&bed, &run_id), Mode::Manual);
+    let messages = sent(&bed);
+    let approved = &messages[messages.len() - 2].1;
+    assert!(
+        approved.contains("approved the plan") && approved.contains("1. Change order 1"),
+        "{messages:?}"
+    );
+    assert!(
+        messages.last().unwrap().1.starts_with("<mode name=\"manual\">"),
+        "{messages:?}"
+    );
+
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tool_step("d1", NAME, json!({"action": "done", "step": 1})),
+            tool_step("d2", NAME, json!({"action": "done", "step": 3})),
+            tool_step("p3", NAME, plan("Again")),
+            fake::Reply::text("One step is left."),
+        ],
+    );
+    decide(&bed, &write.approval_id, Decision::Approve { arguments: None }).unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let kept = of_conversation(&bed.facade, &conversation_id);
+    assert_eq!(
+        (&kept["status"], &kept["steps"][0]["done"], &kept["steps"][1]["done"]),
+        (&json!("approved"), &json!(true), &json!(false))
+    );
+    let results: Vec<String> = sent(&bed)
+        .into_iter()
+        .filter(|(role, _)| role == "tool")
+        .map(|(_, text)| text)
+        .collect();
+    let last: Vec<&String> = results.iter().rev().take(3).collect();
+    assert!(last[2].contains("Next is step 2"), "{last:?}");
+    assert!(last[1].contains("no_step"), "{last:?}");
+    assert!(
+        last[0].contains("not_planning"),
+        "a plan is presented only in Plan: {last:?}"
+    );
+}
+
+/// The user's edits of the plan are what is approved, and the model reads them.
+#[test]
+fn an_edited_plan_is_the_one_approved() {
+    let bed = bed("edited-plan");
+    let _entered = bed.ctx.enter();
+    let (run_id, conversation_id, _) = say(
+        &bed,
+        None,
+        "Move the dates",
+        Some(Mode::Plan),
+        vec![tool_step("p1", NAME, plan("Dates")), fake::Reply::text("Going on.")],
+    );
+    let card = waiting(&bed, &run_id);
+    let mut edited = card.args.clone();
+    edited["steps"] = json!(["Change order 2"]);
+    edited["text"] = json!("Order 2 alone.");
+    decide(
+        &bed,
+        &card.approval_id,
+        Decision::Approve {
+            arguments: Some(edited),
+        },
+    )
+    .unwrap();
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert!(sent(&bed)
+        .iter()
+        .any(|(_, text)| text.contains("which they edited") && text.contains("Order 2 alone.")));
+    let kept = of_conversation(&bed.facade, &conversation_id);
+    assert_eq!(kept["steps"], json!([{"text": "Change order 2", "done": false}]));
+    assert_eq!(mode_now(&bed, &run_id), Mode::Manual);
+}
+
+/// The tool is in the list of an agent with Plan whatever the mode, so the list does not change with it, and never in
+/// another agent's.
+#[test]
+fn only_an_agent_with_plan_has_the_tool_and_its_list_stays() {
+    let bed = bed("offered");
+    let _entered = bed.ctx.enter();
+    let tools = || fake::requests(&bed.endpoint).last().unwrap()["tools"].clone();
+    let has = |tools: &Json| tools.as_array().unwrap().iter().any(|tool| tool["name"] == NAME);
+    let (_, conversation_id, _) = say(&bed, None, "Hello", None, vec![fake::Reply::text("Hi.")]);
+    let manual = tools();
+    assert!(has(&manual), "{manual}");
+    choose(&bed, &conversation_id, Mode::Plan);
+    say(
+        &bed,
+        Some(&conversation_id),
+        "Plan it",
+        None,
+        vec![fake::Reply::text("Yes.")],
+    );
+    assert_eq!(tools(), manual);
+
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Hi.")]);
+    let started = run::start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: USER.to_string(),
+            agent_id: "helper".to_string(),
+            text: "Hello".to_string(),
+            ..StartRequest::default()
+        },
+    )
+    .unwrap();
+    run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
+    assert!(!has(&tools()));
+}

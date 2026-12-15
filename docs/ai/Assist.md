@@ -249,6 +249,13 @@ choice. Only the drawer's and the terminal's conversations have modes.
   role `system` (`run/mode_note.rs`), sent as a user message; nothing sent before is changed, so the prompt cache and
   Claude's preserved thinking stay valid. The conversation's `items` and an export leave it out. A compaction that
   summarizes the note says the mode again.
+- **Plans.** An agent with Plan has the tool `present_plan` (`tools/plan.rs`) in every mode, so its tool list does not
+  change with the mode. `present` (title, summary, steps, and the plan's Markdown as `text` or the `file` Plan wrote)
+  ends planning: the plan is kept as an artifact of the conversation, of kind `plan`, and its approval is asked, of
+  target kind `plan`, whose hash binds the text. [`POST decide`](#post-decide) says what comes next: `approve`, with the
+  `mode` to go on in (`manual`, the only one now), or `reject` with feedback, which keeps Plan on and the run planning.
+  Approved, the same run goes on with the plan and **each write still asks: approving a plan approves no write**. The
+  agent marks each step done (`action: "done"`, `step`), which the event `plan.update` and the conversation's `plan` show.
 - **A skill of kind `plan`** says what a plan for some work must give (a period close, a price change). It is named in
   Plan's note alone, never in the catalog.
 
@@ -405,14 +412,18 @@ messages before that sequence, for an earlier page).
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
-  (read|write|destructive|external), targetKind (screen|service|tool), targetName, summary, changes: [{field, label,
+  (read|write|destructive|external), targetKind (screen|service|tool|file|plan), targetName, summary, changes: [{field, label,
   current, proposed}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
-  canPreview}`.
+  canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
+  `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
+  steps, for a card that draws no plan.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
   the run's turns again ([Turns](#turns-and-the-window)).
+- `plan` is the conversation's newest plan, null when it has none: `{artifactId, runId, title, version, summary, steps:
+  [{text, done}], status (presented|approved|done), file, text, updatedDate}`.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -572,8 +583,9 @@ sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (60
 ### `POST decide`
 
 The user's decision on an approval of theirs: `approvalId` and `decision` (required): `approve` (with `arguments`, an
-object of edited arguments, for a service or tool call; they are checked again and hashed anew), `reject` (with
-`feedback`, which becomes the agent's next task) or `edit` (Edit in screen: the write is handed to the page; with
+object of edited arguments, for a service or tool call, or a plan's `{title, summary, steps, text, file}`; they are
+checked again and hashed anew; and for a plan `mode`, the mode it goes on in, Manual when left out), `reject` (with
+`feedback`, which becomes the agent's next task; for a plan, keep planning with it) or `edit` (Edit in screen: the write is handed to the page; with
 `clientId` and `contextVersion` the deciding tab becomes the follow owner at the higher of its version and the stored one,
 so it gets the hand-off's `ui.*` events even when it never reported its page). `{"approvalId", "status", "statusId",
 "handoffId", "follow"}`: `follow` (`{clientId, contextVersion}`, for an `edit` with `clientId`) is what the hand-off's
@@ -880,7 +892,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
-| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?` |
+| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan) |
+| `plan.update` | stored | `artifactId, version, title, status (presented|approved|done), steps: [{text, done}]` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
 | `question.answered` | stored | `toolCallId, answer` or `questionId, continue` |
 | `handoff.started` | stored | `handoffId, approvalId, path, parameters, form, transition, values: [{field, label, value}], expiresAt, clientId, contextVersion` |

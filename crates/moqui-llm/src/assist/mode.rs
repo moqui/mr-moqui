@@ -44,13 +44,18 @@ fn agent_of(caller: &Caller, conversation: &EntityValue) -> Result<AgentDef, Dra
     quietly(|| AgentDef::load(&caller.facade, &agent_id))?.ok_or_else(|| DrawerError::not_found("agent", &agent_id))
 }
 
+/// The mode the `mode` parameter names.
+pub(super) fn named(params: &Params) -> Result<Mode, DrawerError> {
+    let name = params.required("mode")?;
+    Mode::parse(&name).ok_or_else(|| DrawerError::invalid(format!("{name} is not a mode; it is manual, plan or auto")))
+}
+
 /// The `mode` parameter, when there is one that `agent` has.
 fn asked(params: &Params, agent: &AgentDef) -> Result<Option<Mode>, DrawerError> {
-    let Some(name) = params.text("mode") else {
+    if params.text("mode").is_none() {
         return Ok(None);
-    };
-    let mode = Mode::parse(&name)
-        .ok_or_else(|| DrawerError::invalid(format!("{name} is not a mode; it is manual, plan or auto")))?;
+    }
+    let mode = named(params)?;
     mode::choosable(agent, mode).map_err(DrawerError::invalid)?;
     Ok(Some(mode))
 }

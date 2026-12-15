@@ -32,7 +32,7 @@ pub(crate) fn anchor_of(view: &ApprovalView) -> Option<crate::memory::Anchor> {
             .and_then(Json::as_str)
             .and_then(crate::memory::Anchor::parse),
         TargetKind::Service => crate::memory::Anchor::parse(&view.target_name),
-        TargetKind::Tool | TargetKind::File => None,
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan => None,
     }
 }
 

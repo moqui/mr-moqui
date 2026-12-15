@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="classificationEnumId"><header-field title="Class"/><default-field>
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="targetKind"><header-field title="Kind"><drop-down allow-empty="true"><option key="screen"/><option key="service"/>
-                    <option key="tool"/></drop-down></header-field><default-field><display/></default-field></field>
+                    <option key="tool"/><option key="file"/><option key="plan"/></drop-down></header-field><default-field><display/></default-field></field>
             <field name="targetName"><header-field title="Target"><text-find size="15" hide-options="true"/></header-field>
                 <default-field><display/></default-field></field>
             <field name="statusId"><header-field title="Status" show-order-by="true"><drop-down allow-empty="true"><entity-options key="${statusId}" text="${description}">

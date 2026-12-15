@@ -575,7 +575,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="artifactId" type="id" is-pk="true"/>
         <field name="runId" type="id"/>
         <field name="conversationId" type="id"/>
-        <field name="artifactKind" type="text-short"><description>response, canvas, file or report</description></field>
+        <field name="artifactKind" type="text-short"><description>response, canvas, file, report or plan (an
+            agent's plan: its text, then {summary, steps, status, file}; docs/ai/Assist.md, Plans)</description></field>
         <field name="artifactName" type="text-medium"/>
         <field name="description" type="text-long"/>
         <field name="dialect" type="text-short"/>

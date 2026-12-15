@@ -30,17 +30,17 @@ use crate::run::{AgentDef, RunState, StartRequest};
 use crate::tools::tests::{calls, TEST_CAP};
 use crate::tools::ClientCaps;
 
-const USER: &str = "plan.tester";
-const WAIT: Duration = Duration::from_secs(15);
+pub(crate) const USER: &str = "plan.tester";
+pub(crate) const WAIT: Duration = Duration::from_secs(15);
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
-    endpoint: String,
+pub(crate) struct Bed {
+    pub(crate) ctx: ExecutionContext,
+    pub(crate) factory: Arc<ExecutionContextFactory>,
+    pub(crate) facade: EntityFacade,
+    pub(crate) endpoint: String,
 }
 
-fn bed(name: &str) -> Bed {
+pub(crate) fn bed(name: &str) -> Bed {
     let endpoint = format!("plan-{name}");
     let conf = format!(
         r#"<moqui-conf><llm-facade>
@@ -92,7 +92,7 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     value.create(facade).unwrap();
 }
 
-fn tool_step(id: &str, name: &str, arguments: Json) -> fake::Reply {
+pub(crate) fn tool_step(id: &str, name: &str, arguments: Json) -> fake::Reply {
     fake::Reply::steps(vec![
         Step::Tool {
             id: id.to_string(),
@@ -106,7 +106,7 @@ fn tool_step(id: &str, name: &str, arguments: Json) -> fake::Reply {
 
 /// A drawer message in `conversation` (a new one for none), in `mode` when given, answered by `replies`: the run and
 /// its conversation, settled.
-fn say(
+pub(crate) fn say(
     bed: &Bed,
     conversation: Option<&str>,
     text: &str,
@@ -130,12 +130,12 @@ fn say(
     (started.run_id, started.conversation_id, state)
 }
 
-fn choose(bed: &Bed, conversation_id: &str, mode: Mode) {
+pub(crate) fn choose(bed: &Bed, conversation_id: &str, mode: Mode) {
     run::in_tx(&bed.facade, || mode::choose(&bed.facade, conversation_id, mode)).unwrap();
 }
 
 /// The messages of the last request: role and text.
-fn sent(bed: &Bed) -> Vec<(String, String)> {
+pub(crate) fn sent(bed: &Bed) -> Vec<(String, String)> {
     let requests = fake::requests(&bed.endpoint);
     requests.last().unwrap()["messages"]
         .as_array()

@@ -788,12 +788,17 @@ pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST decide`: the user's decision on an approval of theirs (approve, with edited arguments for a service or tool
-/// call; reject with feedback; edit, which hands the write to the page: the deciding tab becomes the follow owner).
+/// call, and for a plan with the `mode` it goes on in; reject with feedback; edit, which hands the write to the page: the deciding tab becomes the follow owner).
 /// Only from the browser session by its cookie with the session token: a header login is refused (403).
 pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
     let approval_id = params.required("approvalId")?;
     let decider = drawer_decider(params)?;
     let decision = match params.required("decision")?.as_str() {
+        // a plan, with the mode it goes on in
+        "approve" if params.text("mode").is_some() => Decision::ApprovePlan {
+            mode: super::mode::named(params)?,
+            arguments: params.json("arguments").filter(Json::is_object),
+        },
         "approve" => Decision::Approve {
             arguments: params.json("arguments").filter(Json::is_object),
         },

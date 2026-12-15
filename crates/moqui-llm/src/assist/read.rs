@@ -452,13 +452,7 @@ pub(super) fn approval_card(row: &EntityValue, tool: Option<&str>, can_preview: 
     let mut card = view.to_json();
     card["tool"] = json!(tool);
     // a tool call's write (another system's, a canvas Mutation) has no sim preview
-    card["canPreview"] = json!(
-        can_preview
-            && !matches!(
-                view.target_kind,
-                approval::TargetKind::Tool | approval::TargetKind::File
-            )
-    );
+    card["canPreview"] = json!(can_preview && view.target_kind.in_sim());
     card
 }
 
@@ -889,6 +883,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "queued": queued,
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
+        "plan": crate::tools::plan::of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {

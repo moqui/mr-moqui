@@ -42,6 +42,7 @@ pub mod format;
 pub mod lazy;
 pub mod live;
 pub mod mcp_client;
+pub mod plan;
 pub mod present;
 pub mod remember;
 pub mod repair;
