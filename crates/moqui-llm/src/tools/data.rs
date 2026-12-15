@@ -180,10 +180,19 @@ impl AgentTool for Data {
             .skill("data-reads"))
         };
         match outcome {
-            Ok(text) => ToolOutcome::text(text),
+            Ok(text) => {
+                let brief = brief_of(&text);
+                ToolOutcome::text(text).with_brief(brief)
+            }
             Err(error) => error.outcome(),
         }
     }
+}
+
+/// `25 of 100 rows`, from the `(showing 25 of 100)` of a table's title line.
+fn brief_of(text: &str) -> Option<String> {
+    let (_, counts) = text.lines().next()?.rsplit_once("(showing ")?;
+    Some(format!("{} rows", counts.split([',', ')']).next()?))
 }
 
 /// For a read that found no rows: when a `where` value is plain text (no `%`, comparison, list or range), that it was

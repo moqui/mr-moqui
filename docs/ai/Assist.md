@@ -354,7 +354,8 @@ messages before that sequence, for an earlier page).
   characters, the call's status and class, its approval,
   and for a decided one `approval`, `{approvalId, runId, toolCallId, classification, targetName, summary, status,
   decisionChannel}`, so a decided card is drawn collapsed after a reload and in another tab),
-  `tool-result` (redacted, cut at 2000), `file` and `data`. A user message never shows its `<context>` tail.
+  `tool-result` (redacted, cut at 2000, with its `brief` or null), `file` and `data`. A user message never
+  shows its `<context>` tail.
 - `activeRun` is the run working or paused now (null when none), with `lastEventSeq`: open the event stream after it.
   `runs` give the done line of each (steps, tokens, seconds; `cost` only for an `AgentAdmin`).
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
@@ -817,7 +818,8 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `reasoning.summary` | stored | `messageId, text` |
 | `tool.args` | live | `messageId, index, callId?, name?, text` |
 | `tool.call` | stored | `toolCallId, messageId, name, title?, arguments, classification`; [Tool lines](#tool-lines) |
-| `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text` |
+| `tool.output` | live | `toolCallId, line`: the last line a tool printed while it works, in place of the one before |
+| `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?` |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `digests, reasoning, canvas, tails, summary, current`; `full` ends the run `context_full` |
@@ -862,6 +864,12 @@ The server makes the line, so the drawer, the terminal client and the history ag
   text; the row's arguments have it too.
 - **Without one**, the client makes the line from the arguments (`assist.stepTitle`, `step_line` of `moqui-tui`). The
   drawer cuts a line to its width, with the whole of it as the tooltip.
+- **While it works**, `tools/live.rs` (`LiveLine`) sends the last line of a tool's output as `tool.output`, at most two a
+  second, for the drawer to show under the line. `run_specs` does so. It is live only, so the terminal client, which
+  reads the stored events, has none.
+- **After it**, a tool's short result ends the line (`32 passed`, `180 lines`, `25 of 100 rows`):
+  `ToolOutcome::with_brief`, at most 40 characters, in the `tool.result` event and the stored part. The model does not
+  get it. Both are redacted as the line is.
 
 ## Follow
 
@@ -961,8 +969,9 @@ element with `data-assist-self` (a terminal's has `"terminal"`) is never in reac
   stream's part `n` is the message's `n`-th text part (the stream counts from 0, the stored parts from 1), only the text past
   what is there is added, a live delta past the end waits for its stored chunk, and a stored chunk past the end or a
   `part.done` longer than the text reads the conversation again (`{kind: "refresh"}`); `step.restart` empties the message's
-  text. A tool call is one step row by `toolCallId`; `tool.result` sets its status and result. The cards: an approval is
-  pending until `approval.decided` (its status, or one from the decision: approved, rejected, handed-off, expired), a
+  text. A tool call is one step row by `toolCallId`; `tool.result` sets its status and result, and
+  `tool.output` the line shown under it until then. The cards: an approval is pending until `approval.decided` (its
+  status, or one from the decision: approved, rejected, handed-off, expired), a
   question open until `question.answered` (by `questionId` or `toolCallId`; the budget question's options are its
   choices), a hand-off watching until `handoff.done`. `input.folded` moves a queued message into the history (an unknown
   input id refreshes). `run.state` and `run.done` answer `paused` or `ended`: a paused run stays the active one.

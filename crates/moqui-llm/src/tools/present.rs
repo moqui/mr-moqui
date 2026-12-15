@@ -279,6 +279,7 @@ fn start(factory: &Arc<ExecutionContextFactory>, user: &str, args: &Json) -> Too
                     control.presenter_session_id
                 ),
                 data: Some(json!({"session": control.presenter_session_id, "status": control.status})),
+                ..ToolResult::default()
             })
         }
         Err(why) => ToolOutcome::Failed(why),
@@ -343,6 +344,7 @@ fn browse(control: &Control, user: &str, command: &BrowserCommand) -> ToolOutcom
                     json!({"url": answer.url, "title": answer.title, "action": command.action(),
                     "session": control.presenter_session_id}),
                 ),
+                ..ToolResult::default()
             })
         }
         Err(BrowserError::NoSession) => ToolOutcome::Failed(format!(

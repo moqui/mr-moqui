@@ -63,7 +63,7 @@ pub enum Part {
     Step(Step),
 }
 
-/// A tool call's step row: `· source · mr-mantle/…/OrderServices.xml 120-180  ok`.
+/// A tool call's step row: `· source · mr-mantle/…/OrderServices.xml 120-180  ok, 61 lines`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Step {
     pub tool_call_id: String,
@@ -73,6 +73,8 @@ pub struct Step {
     pub arguments: String,
     /// `running`, `done`, `failed`, `denied`, `unknown-outcome`, or the stored call's status.
     pub status: String,
+    /// The short result the tool gives (`tool.result`'s `brief`), or empty.
+    pub brief: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -388,7 +390,7 @@ impl Thread {
         }
         self.title = text(&conversation, "title");
         let mut items: Vec<Item> = Vec::new();
-        let mut results: BTreeMap<String, String> = BTreeMap::new();
+        let mut results: BTreeMap<String, (&str, String)> = BTreeMap::new();
         for item in list(json, "items") {
             let role = match text(item, "role").as_str() {
                 "user" => Role::User,
@@ -396,7 +398,8 @@ impl Thread {
                 _ => {
                     for part in list(item, "parts").filter(|part| text(part, "kind") == "tool-result") {
                         let failed = part.get("isError").and_then(Value::as_bool).unwrap_or(false);
-                        results.insert(text(part, "toolCallId"), if failed { "failed" } else { "done" }.into());
+                        let status = if failed { "failed" } else { "done" };
+                        results.insert(text(part, "toolCallId"), (status, text(part, "brief")));
                     }
                     continue;
                 }
@@ -410,6 +413,7 @@ impl Thread {
                         title: text(part, "title"),
                         arguments: text(part, "arguments"),
                         status: text(part, "status"),
+                        brief: String::new(),
                     })),
                     _ => None,
                 })
@@ -426,8 +430,9 @@ impl Thread {
         for item in &mut items {
             for part in &mut item.parts {
                 if let Part::Step(step) = part {
-                    if let Some(status) = results.get(&step.tool_call_id) {
-                        step.status.clone_from(status);
+                    if let Some((status, brief)) = results.remove(&step.tool_call_id) {
+                        step.status = status.to_string();
+                        step.brief = brief;
                     }
                 }
             }
@@ -733,6 +738,7 @@ impl Thread {
                         title: text(&p, "title"),
                         arguments,
                         status: "running".into(),
+                        brief: String::new(),
                     }));
                     if let Some(run) = self.runs.get_mut(run_id) {
                         run.steps += 1;
@@ -747,6 +753,7 @@ impl Thread {
                     .unwrap_or_else(|| if failed { "failed" } else { "done" }.into());
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
+                    step.brief = text(&p, "brief");
                 }
                 self.tool = None;
             }
@@ -995,6 +1002,11 @@ fn step_line(step: &Step) -> String {
         "failed" | "AgtcFailed" => "failed",
         "denied" => "denied",
         other => other,
+    };
+    let status = if step.brief.is_empty() {
+        status.to_string()
+    } else {
+        format!("{status}, {}", step.brief)
     };
     if !step.title.is_empty() {
         return format!("· {}  {status}", step.title);

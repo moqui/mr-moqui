@@ -162,7 +162,7 @@ impl AgentTool for ArtifactTool {
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
-            Ok(answer) => super::json(&answer),
+            Ok(answer) => super::json(&answer).with_brief(brief_of(&answer)),
             Err(error) => error.outcome(),
         }
     }
@@ -326,6 +326,15 @@ pub(crate) fn project_file(project: &ProjectIndex, named: &str) -> Result<PathBu
             ),
         )
     })
+}
+
+/// How many artifacts a find found, or uses a refs has.
+fn brief_of(answer: &Json) -> Option<String> {
+    if let Some(count) = answer["count"].as_u64() {
+        return Some(title::counted(usize::try_from(count).ok()?, "reference"));
+    }
+    let found = answer["artifacts"].as_array()?;
+    Some(format!("{} found", found.len()))
 }
 
 fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {

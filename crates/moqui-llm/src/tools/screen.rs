@@ -241,6 +241,7 @@ impl AgentTool for ScreenTool {
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters,
                     "title": answer.title}),
                 ),
+                ..ToolResult::default()
             }),
         }
     }
@@ -321,6 +322,7 @@ fn refused(answer: &ScreenAnswer, why: &str) -> ToolOutcome {
             json!({"ok": false, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
             "approval": "refused"}),
         ),
+        ..ToolResult::default()
     })
 }
 
@@ -627,6 +629,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
                     json!({"ok": answer.ok, "path": answer.path, "parameters": answer.parameters, "title": answer.title,
                     "approval": if answer.ok { "executed" } else { "failed" }, "approvalId": grant.approval_id}),
                 ),
+                ..ToolResult::default()
             })
         }
         Err(error) => {

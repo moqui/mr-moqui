@@ -713,17 +713,18 @@ fn store_result(
     sink: &mut EventSink,
     hold: Hold,
 ) -> Result<(), Error> {
-    store_result_with(facade, run, call, text, is_error, status_id, sink, hold, None)
+    store_result_with(facade, run, call, text, None, is_error, status_id, sink, hold, None)
 }
 
-/// [`store_result`] with the artifact of a spilled result, written in the same transaction under the lease check; an
-/// artifact whose result is not stored is removed.
+/// [`store_result`] with the short result the clients show (`brief`), and the artifact of a spilled result, written in
+/// the same transaction under the lease check; an artifact whose result is not stored is removed.
 #[allow(clippy::too_many_arguments)]
 fn store_result_with(
     facade: &EntityFacade,
     run: &RunRow,
     call: &StoredCall,
     text: &str,
+    brief: Option<&str>,
     is_error: bool,
     status_id: &str,
     sink: &mut EventSink,
@@ -765,7 +766,11 @@ fn store_result_with(
                 kind: "AgpkToolResult",
                 text: Some(text.to_string()),
                 tool_call_id: Some(call.tool_call_id.clone()),
-                metadata: Some(json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error})),
+                metadata: Some(with_text(
+                    json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error}),
+                    "brief",
+                    brief,
+                )),
                 ..Part::default()
             }],
             None,
@@ -785,11 +790,9 @@ fn store_result_with(
         "AgtcDenied" => "denied",
         _ => "failed",
     };
-    sink.emit(
-        "tool.result",
-        json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
-            "text": text.chars().take(2000).collect::<String>()}),
-    );
+    let payload = json!({"toolCallId": call.tool_call_id, "name": call.name, "status": status, "isError": is_error,
+        "text": text.chars().take(2000).collect::<String>()});
+    sink.emit("tool.result", with_text(payload, "brief", brief));
     Ok(())
 }
 
@@ -3058,12 +3061,16 @@ impl Turn {
                     spill.finish(&result.text)
                 };
                 let text = text + &note;
+                let llm = crate::facade(&self.factory);
+                let redact_keys = &llm.conf().content_log.redact_keys;
+                let brief = result.brief.and_then(|brief| tools::live::brief(&brief, redact_keys));
                 quietly(|| {
                     store_result_with(
                         &facade,
                         &run,
                         call,
                         &text,
+                        brief.as_deref(),
                         false,
                         "AgtcDone",
                         &mut self.sink,

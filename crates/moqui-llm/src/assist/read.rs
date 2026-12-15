@@ -597,6 +597,7 @@ pub(crate) fn part_json(
                 "toolCallId": text_of(part, "toolCallId"),
                 "name": meta.get("name"),
                 "isError": meta.get("isError").and_then(Json::as_bool).unwrap_or(false),
+                "brief": meta.get("brief"),
                 "text": cut(&crate::usage::redact(&text, extra_keys), STEP_TEXT_CHARS),
             })
         }

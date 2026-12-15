@@ -456,7 +456,7 @@
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
-            return { conversationId: null, title: "", agentId: null, items: [], results: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
+            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
                 follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false };
@@ -542,7 +542,7 @@
             });
             const results = {};
             items.forEach((item) => item.parts.forEach((part) => {
-                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name };
+                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name, brief: part.brief || "" };
             }));
             const pending = data.pending || {};
             const queued = (pending.queued || []).map((entry) => ({ inputId: entry.inputId, clientMessageId: entry.clientMessageId || null, text: entry.text || "",
@@ -739,9 +739,15 @@
                     break;
                 }
                 case "tool.result": {
-                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name };
+                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "" };
+                    delete state.output[p.toolCallId];
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
+                    break;
+                }
+                // the last line a tool printed while it works: shown under its step in place of the one before, never stored
+                case "tool.output": {
+                    if (p.toolCallId && !state.results[p.toolCallId]) state.output[p.toolCallId] = String(p.line || "");
                     break;
                 }
                 case "input.folded": {
@@ -881,6 +887,7 @@
         },
         // the messages of a run that ended stream no more
         endStreaming(state, runId) {
+            state.output = {};
             state.items.forEach((item) => {
                 if (item.runId !== runId) return;
                 item.streaming = false;
@@ -969,6 +976,7 @@
                             const result = state.results[part.toolCallId] || null;
                             rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
+                                brief: result ? result.brief : "", output: result ? "" : state.output[part.toolCallId] || "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
                         }
                     });
@@ -3878,7 +3886,8 @@
                         '<div class="m-assist-step text-caption q-mb-xs" data-assist-item="step" :data-tool="row.name" :data-status="row.status">' +
                             '<div class="row items-center no-wrap cursor-pointer" @click="toggleStep(row.key)">' +
                                 '<q-spinner v-if="row.status === \'running\'" size="14px" class="q-mr-xs"></q-spinner><q-icon v-else :name="stepIcon(row.status)" size="xs" :color="row.isError ? \'negative\' : undefined" class="q-mr-xs"></q-icon>' +
-                                '<span class="ellipsis" :title="row.title">{{row.title}}</span></div>' +
+                                '<span class="ellipsis" :title="row.title">{{row.title}}</span><span v-if="row.brief" class="m-assist-step-brief q-pl-sm">{{row.brief}}</span></div>' +
+                            '<div v-if="row.output" class="m-assist-step-output ellipsis" aria-hidden="true">{{row.output}}</div>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +

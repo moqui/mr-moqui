@@ -27,7 +27,7 @@ use moqui_llm::approval::{self, ApprovalRequest, PreviewMode, Requested, Resumed
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
@@ -286,7 +286,21 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     if let Some(shown) = shown {
         answer["overlay"] = shown;
     }
-    Ok(super::json(&answer))
+    Ok(super::json(&answer).with_brief(brief_of(&answer)))
+}
+
+/// How a try in the sim came out: failed, its errors, or the rows it would write.
+fn brief_of(answer: &Json) -> String {
+    let many = |key: &str| answer[key].as_array().map_or(0, Vec::len);
+    if answer["failed"].is_string() || answer["out"]["error"].is_string() {
+        return "failed".to_string();
+    }
+    match (many("errors"), many("rows")) {
+        (0, 0) => "no rows changed".to_string(),
+        (0, rows) if answer["moreRows"] == true => format!("over {}", title::counted(rows, "row")),
+        (0, rows) => title::counted(rows, "row"),
+        (errors, _) => title::counted(errors, "error"),
+    }
 }
 
 /// Why a try that names proposed text (`asks_proposal`: a change set or files) is refused before anything is read:

@@ -94,7 +94,7 @@ test("a snapshot: the server's items, runs and cards; this tab's unanswered mess
     assert.deepEqual(state.follow, { clientId: "tab-a", contextVersion: 3, following: true });
     assert.equal(state.contextVersion, 3);
     assert.equal(state.approvals.AP1.status, "pending");
-    assert.deepEqual(state.results.T1, { status: "done", isError: false, text: "on Orders", name: "screen" });
+    assert.deepEqual(state.results.T1, { status: "done", isError: false, text: "on Orders", name: "screen", brief: "" });
     assert.deepEqual(state.items.map((item) => item.messageId || item.clientMessageId), ["U0", "A0", "U1", "A1", "X1", "m-local"]);
     // the replay: the streamed text the snapshot has, the tool call it has; then what is new
     [ev(1, "run.state", { state: "TASK_STATE_WORKING" }), ev(2, "message.start", { messageId: "A1" }),

@@ -19,8 +19,8 @@
 //!   until [`EventSink::flush`], which writes them to `AgentRunEvent` in one short transaction, numbered from
 //!   `AgentRun.lastEventSeq` read for update (as chat numbers `ChatRoom.lastEventSeq`), and puts them in the hub once
 //!   committed.
-//! - **Live** events (`text.delta`, `reasoning.delta`, `tool.args`, `canvas.delta`, `status`) go only to this node's
-//!   [`RunHub`](super::hub::RunHub).
+//! - **Live** events (`text.delta`, `reasoning.delta`, `tool.args`, `tool.output`, `canvas.delta`, `status`) go only to
+//!   this node's [`RunHub`](super::hub::RunHub).
 //!
 //! Text is coalesced: the deltas go live at once, and a `text.chunk` is stored every 300 ms (the conf's
 //! `event-text-flush-ms`) or 512 characters. Each text event carries `(messageId, part, offset)`, the offset in
@@ -53,7 +53,14 @@ pub const SIGNAL_TOPIC: &str = "AgentRun";
 pub const TEXT_FLUSH_CHARS: usize = 512;
 
 /// The live-only event types.
-pub const LIVE_TYPES: &[&str] = &["text.delta", "reasoning.delta", "tool.args", "canvas.delta", "status"];
+pub const LIVE_TYPES: &[&str] = &[
+    "text.delta",
+    "reasoning.delta",
+    "tool.args",
+    "tool.output",
+    "canvas.delta",
+    "status",
+];
 
 /// A stored event as read back.
 #[derive(Clone, Debug, PartialEq)]

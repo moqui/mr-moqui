@@ -488,7 +488,11 @@ impl DelegateTool {
         let data = json!({"remote": self.1.remote_id, "taskId": task.id, "contextId": task.context_id,
             "state": task.state, "approvalId": approval_id});
         if ok {
-            ToolOutcome::Done(ToolResult { text, data: Some(data) })
+            ToolOutcome::Done(ToolResult {
+                text,
+                data: Some(data),
+                ..ToolResult::default()
+            })
         } else {
             ToolOutcome::Failed(text)
         }

@@ -201,6 +201,7 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
     // with the server's title, in the history and in a live call
     let mut titled = json.clone();
     titled["items"][1]["parts"][0]["title"] = json!("screen · Save on /apps/tasks/EditTask");
+    titled["items"][2]["parts"][0]["brief"] = json!("2 problems");
     thread.snapshot(&titled, "tui-1");
     let call =
         json!({"toolCallId": "t2", "messageId": "a1", "name": "source", "title": "source · roots", "arguments": {}});
@@ -208,9 +209,14 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
     let lines: Vec<String> = thread.rows().into_iter().skip(1).take(2).map(|row| row.text).collect();
     assert_eq!(
         lines,
-        ["· screen · Save on /apps/tasks/EditTask  failed", "· source · roots  …"]
+        [
+            "· screen · Save on /apps/tasks/EditTask  failed, 2 problems",
+            "· source · roots  …"
+        ]
     );
-    thread.snapshot(&json, "tui-1");
+    let result = json!({"toolCallId": "t2", "status": "done", "brief": "12 roots"});
+    thread.apply("r1", &event(9, "tool.result", result), ME);
+    assert_eq!(thread.rows()[2].text, "· source · roots  ok, 12 roots");
     assert_eq!(rows[2].1, "> Also this  (sending)");
     assert!(rows[3].1.starts_with("This answer has a canvas \"Hits\""));
 }

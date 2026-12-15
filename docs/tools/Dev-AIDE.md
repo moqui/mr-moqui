@@ -727,7 +727,8 @@ ends it.
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
 waits for, the component and specs of `run_specs`, the files of a change set
-([Assist, Tool lines](../ai/Assist.md#tool-lines)).
+([Assist, Tool lines](../ai/Assist.md#tool-lines)). A short result ends it (`180 lines`, `32 passed`), and under
+`run_specs` the last feature's result shows while the specs run.
 
 Dev AIDE's own writes (a file, a git command that changes a repository, a call of a group server) never run under an
 agent's fence or in a sim: `try_service` refuses them, and the writes refuse themselves.

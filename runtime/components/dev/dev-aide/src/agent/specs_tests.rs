@@ -91,6 +91,10 @@ FAILED PartyDuplicates > a user without the right is refused
     let passing =
         read_output("X > one  PASSED (0.01s)\n1 features: 1 passed, 0 failed, 0 ignored, 0 skipped; 1 specs in 2s\n");
     assert_eq!(passing["passed"], true);
+    assert_eq!(
+        (brief_of(&answer), brief_of(&passing)),
+        ("1 failed, 1 passed".into(), "1 passed".into())
+    );
     // a run with no summary (a spec that did not load) answers the output's tail
     let broken = read_output("error: SyntaxError: unexpected token in PartyDuplicates.spec.js:12\n");
     assert_eq!(broken["passed"], false);
@@ -103,12 +107,42 @@ fn a_run_stopped_with_the_agents_run_ends_its_child() {
     let mut command = Command::new("sleep");
     command.arg("30");
     let started = Instant::now();
-    let (_, ended) = run_child(command, || true).unwrap();
+    let (_, ended) = run_child(command, || true, |_| ()).unwrap();
     assert_eq!(ended, Ended::Canceled);
     assert!(started.elapsed() < Duration::from_secs(5));
     let mut quick = Command::new("sh");
     quick.args(["-c", "echo out; echo err >&2; exit 3"]);
-    let (output, ended) = run_child(quick, || false).unwrap();
+    let (output, ended) = run_child(quick, || false, |_| ()).unwrap();
     assert_eq!(ended, Ended::Exited(3));
     assert!(output.contains("out") && output.contains("err"), "{output}");
+}
+
+/// What a child prints is seen while it runs, not only at its end: it waits for the file made when its line came.
+#[cfg(unix)]
+#[test]
+fn a_childs_output_is_seen_while_it_runs() {
+    let dir = component("live", &["test/x"]);
+    let go = dir.join("go");
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        "echo one; echo two; while [ ! -e \"$0\" ]; do sleep 0.1; done; echo end",
+    ]);
+    command.arg(&go);
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    let (output, ended) = run_child(
+        command,
+        || started.elapsed() > Duration::from_secs(10),
+        |line| {
+            seen.push(line.to_string());
+            if line == "two" {
+                std::fs::write(&go, "").unwrap();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!((output.as_str(), ended), ("one\ntwo\nend\n", Ended::Exited(0)));
+    assert!(seen.iter().any(|line| line == "two"), "{seen:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

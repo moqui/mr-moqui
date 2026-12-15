@@ -138,7 +138,8 @@ impl AgentTool for TestRead {
         pause_for(&args);
         let key = key_of(&args);
         note(&key, started);
-        ToolOutcome::text(format!("read {key} #{}", calls(&key).len()))
+        live::LiveLine::of(ctx).show(ctx.events, &format!("first\nreading {key}"));
+        ToolOutcome::text(format!("read {key} #{}", calls(&key).len())).with_brief("1 key".to_string())
     }
 }
 

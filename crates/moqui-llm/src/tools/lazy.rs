@@ -1406,7 +1406,11 @@ fn answer(
     if ran.is_err() && !text.starts_with("The user") {
         return ToolOutcome::Failed(text);
     }
-    ToolOutcome::Done(ToolResult { text, data: Some(data) })
+    ToolOutcome::Done(ToolResult {
+        text,
+        data: Some(data),
+        ..ToolResult::default()
+    })
 }
 
 crate::submit_tool!(FindTools);

@@ -3483,7 +3483,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "374f759d", make: function (Vue) {
+        "m-assist-thread": { hash: "9163b8f", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -3821,11 +3821,24 @@
                                       _createElementVNode("span", {
                                         class: "ellipsis",
                                         title: row.title
-                                      }, _toDisplayString(row.title), 9, ["title"])
+                                      }, _toDisplayString(row.title), 9, ["title"]),
+                                      (row.brief)
+                                        ? (_openBlock(), _createElementBlock("span", {
+                                            key: 2,
+                                            class: "m-assist-step-brief q-pl-sm"
+                                          }, _toDisplayString(row.brief), 1))
+                                        : _createCommentVNode("", true)
                                     ], 8, ["onClick"]),
-                                    (_ctx.openSteps[row.key])
+                                    (row.output)
                                       ? (_openBlock(), _createElementBlock("div", {
                                           key: 0,
+                                          class: "m-assist-step-output ellipsis",
+                                          "aria-hidden": "true"
+                                        }, _toDisplayString(row.output), 1))
+                                      : _createCommentVNode("", true),
+                                    (_ctx.openSteps[row.key])
+                                      ? (_openBlock(), _createElementBlock("div", {
+                                          key: 1,
                                           class: "m-assist-step-detail q-pl-md"
                                         }, [
                                           _createElementVNode("div", { class: "m-assist-pre" }, _toDisplayString(row.arguments), 1),

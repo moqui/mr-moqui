@@ -371,6 +371,19 @@ fn tool_calls_run_in_model_order_with_independent_reads_in_parallel() {
             .collect::<Vec<_>>(),
         [Some("test_read · par-a"), Some("test_read · par-b"), None, None]
     );
+    // so is the short result of one that gives it; its output line while it worked went out live and is not kept
+    let ended = all.iter().find(|event| event.event_type == "tool.result").unwrap();
+    assert_eq!(ended.payload["brief"], "1 key");
+    let results = history_parts(&bed, &started.conversation_id, "tool-result");
+    assert_eq!(
+        (&results[0]["brief"], &results[2]["brief"]),
+        (&json!("1 key"), &Json::Null)
+    );
+    let live = engine(&bed.factory).hub().wait(&started.run_id, None, Duration::ZERO);
+    assert!(live
+        .iter()
+        .any(|event| event.event_type == "tool.output" && event.payload["line"] == "reading par-a"));
+    assert!(!types(&all).contains(&"tool.output"));
     assert_eq!(kinds.iter().filter(|kind| **kind == "tool.result").count(), 4);
     assert_eq!(int_of(&run_row(&bed, &started.run_id), "toolCallCount"), Some(3));
 }

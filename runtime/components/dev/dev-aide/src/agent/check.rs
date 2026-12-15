@@ -78,10 +78,23 @@ impl AgentTool for CheckTool {
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
-            Ok(answer) => super::json(&answer),
+            Ok(answer) => super::json(&answer).with_brief(brief_of(&answer)),
             Err(error) => error.outcome(),
         }
     }
+}
+
+/// What a check found: its errors, else its problems.
+fn brief_of(answer: &Json) -> Option<String> {
+    let errors = answer["errors"]
+        .as_u64()
+        .and_then(|errors| usize::try_from(errors).ok());
+    let problems = answer["problems"].as_array()?.len();
+    Some(match errors {
+        Some(errors) if errors > 0 => title::counted(errors, "error"),
+        _ if problems > 0 => title::counted(problems, "problem"),
+        _ => "no problems".to_string(),
+    })
 }
 
 fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {

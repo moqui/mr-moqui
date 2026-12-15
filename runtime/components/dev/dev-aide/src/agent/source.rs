@@ -97,10 +97,35 @@ impl AgentTool for SourceTool {
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
-            Ok(answer) => super::json(&answer),
+            Ok(answer) => super::json(&answer).with_brief(brief_of(&answer)),
             Err(error) => error.outcome(),
         }
     }
+}
+
+/// How much an answer has: its lines, matches, entries, elements or roots.
+fn brief_of(answer: &Json) -> Option<String> {
+    let number = |key: &str| answer[key].as_u64().and_then(|number| usize::try_from(number).ok());
+    let listed = |key: &str| answer[key].as_array().map(Vec::len);
+    if let Some(matches) = number("matches") {
+        return Some(match matches {
+            1 => "1 match".to_string(),
+            matches => format!("{matches} matches"),
+        });
+    }
+    if let Some(entries) = number("entries") {
+        return Some(match entries {
+            1 => "1 entry".to_string(),
+            entries => format!("{entries} entries"),
+        });
+    }
+    if let Some(lines) = listed("outline") {
+        return Some(title::counted(lines, "element"));
+    }
+    if let (Some(from), Some(to)) = (number("from"), number("to")) {
+        return Some(title::counted((to + 1).saturating_sub(from), "line"));
+    }
+    listed("roots").map(|roots| title::counted(roots, "root"))
 }
 
 fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {

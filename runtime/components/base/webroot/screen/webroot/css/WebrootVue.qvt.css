@@ -1344,6 +1344,8 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-actions { opacity:0.6; }
 .m-assist-answer:hover .m-assist-actions { opacity:1; }
 .m-assist-step, .m-assist-thought { color:var(--m-text-muted); }
+.m-assist-step-brief { flex:none; white-space:nowrap; }
+.m-assist-step-output { padding-left:18px; font-family:var(--m-font-mono); font-size:0.8em; }
 .m-assist-step-detail { font-family:var(--m-font-mono); font-size:0.8em; max-height:240px; overflow:auto; }
 .m-assist-note { padding:6px 8px; border-radius:6px; background:rgba(127,127,127,0.1); }
 .m-assist-changes { border-collapse:collapse; width:100%; font-size:0.9em; }

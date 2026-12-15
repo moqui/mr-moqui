@@ -40,6 +40,7 @@ pub mod delegate;
 pub mod discover;
 pub mod format;
 pub mod lazy;
+pub mod live;
 pub mod mcp_client;
 pub mod present;
 pub mod remember;
@@ -337,16 +338,27 @@ impl ToolOutcome {
     pub fn text(text: impl Into<String>) -> Self {
         ToolOutcome::Done(ToolResult {
             text: text.into(),
-            data: None,
+            ..ToolResult::default()
         })
+    }
+
+    /// With the short result shown at the end of the call's line (`exit 0, 14 s`, `180 lines`), when it has a result.
+    #[must_use]
+    pub fn with_brief(mut self, brief: impl Into<Option<String>>) -> Self {
+        if let ToolOutcome::Done(result) = &mut self {
+            result.brief = brief.into();
+        }
+        self
     }
 }
 
-/// A tool's result: the text the model reads, and data a client may show.
+/// A tool's result: the text the model reads, data a client may show, and a few words for the end of the call's line
+/// ([`live::brief`]), which the model does not read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolResult {
     pub text: String,
     pub data: Option<Json>,
+    pub brief: Option<String>,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).

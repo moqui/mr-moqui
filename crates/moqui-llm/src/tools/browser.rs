@@ -108,6 +108,7 @@ impl AgentTool for BrowserTool {
                 ToolOutcome::Done(ToolResult {
                     text,
                     data: Some(json!({ "url": answer.url, "title": answer.title, "action": command.action() })),
+                    ..ToolResult::default()
                 })
             }
             Err(BrowserError::Refused(why)) => ToolOutcome::Failed(format!("refused: {why}")),

@@ -600,6 +600,7 @@ impl McpTool {
                     ),
                     data: Some(json!({"server": self.server.server_id, "tool": self.remote_name,
                         "approvalId": approval_id, "structured": structured})),
+                    ..ToolResult::default()
                 })
             }
             Ok(Outcome::InputRequired {
