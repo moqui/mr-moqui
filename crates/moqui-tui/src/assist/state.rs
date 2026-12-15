@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::plan::{self, Plan, PlanCard};
+
 const PAUSED: [&str; 2] = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
 const ENDED: [&str; 4] = [
     "TASK_STATE_COMPLETED",
@@ -108,6 +110,8 @@ pub struct Approval {
     pub status: String,
     /// Edit in screen is offered.
     pub can_edit: bool,
+    /// A plan's card.
+    pub plan: Option<PlanCard>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -239,9 +243,25 @@ pub struct Thread {
     pub context_version: u64,
     /// The tool the active run calls now, for the status line.
     pub tool: Option<String>,
+    /// The agent the conversation is with, once the server said it.
+    pub agent_id: String,
+    /// The mode chosen; empty is Manual.
+    pub mode: String,
+    /// The mode the server was told or said last.
+    pub mode_told: String,
+    /// The modes there are, once the server said it; empty for none.
+    pub modes: Option<Vec<String>>,
+    pub plan: Option<Plan>,
 }
 
-fn text(value: &Value, name: &str) -> String {
+/// The status of a call Plan refused (the error code `plan_mode`): nothing failed, so it is not drawn as a failure.
+const PLAN_REFUSED: &str = "not done, Plan is on";
+
+fn plan_refused(result: &Value) -> bool {
+    text(result, "text").starts_with("{\"error\":\"plan_mode\"")
+}
+
+pub(super) fn text(value: &Value, name: &str) -> String {
     match value.get(name) {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(number)) => number.to_string(),
@@ -258,7 +278,7 @@ fn number(value: &Value, name: &str) -> u64 {
     }
 }
 
-fn list<'a>(value: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn list<'a>(value: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
     value.get(name).and_then(Value::as_array).into_iter().flatten()
 }
 
@@ -319,6 +339,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "pending".into()),
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
+        plan: PlanCard::of(card),
     }
 }
 
@@ -389,6 +410,19 @@ impl Thread {
             self.conversation_id = id;
         }
         self.title = text(&conversation, "title");
+        self.agent_id = text(&conversation, "agentId");
+        if conversation.get("modes").is_some_and(Value::is_array) {
+            self.modes = Some(
+                list(&conversation, "modes")
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+            );
+            self.mode_is(&text(&conversation, "mode"));
+        }
+        if let Some(plan) = json.get("plan") {
+            self.plan = plan.is_object().then(|| Plan::over(self.plan.as_ref(), plan, ""));
+        }
         let mut items: Vec<Item> = Vec::new();
         let mut results: BTreeMap<String, (&str, String)> = BTreeMap::new();
         for item in list(json, "items") {
@@ -398,7 +432,11 @@ impl Thread {
                 _ => {
                     for part in list(item, "parts").filter(|part| text(part, "kind") == "tool-result") {
                         let failed = part.get("isError").and_then(Value::as_bool).unwrap_or(false);
-                        let status = if failed { "failed" } else { "done" };
+                        let status = match failed {
+                            true if plan_refused(part) => PLAN_REFUSED,
+                            true => "failed",
+                            false => "done",
+                        };
                         results.insert(text(part, "toolCallId"), (status, text(part, "brief")));
                     }
                     continue;
@@ -604,7 +642,8 @@ impl Thread {
             })
     }
 
-    fn note(&mut self, text: String) {
+    /// A line of the pane's own in the thread.
+    pub fn note(&mut self, text: String) {
         self.items.push(Item {
             role: Role::Note,
             parts: vec![Part::Text(text)],
@@ -751,6 +790,11 @@ impl Thread {
                 let status = Some(text(&p, "status"))
                     .filter(|status| !status.is_empty())
                     .unwrap_or_else(|| if failed { "failed" } else { "done" }.into());
+                let status = if failed && plan_refused(&p) {
+                    PLAN_REFUSED.to_string()
+                } else {
+                    status
+                };
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
                     step.brief = text(&p, "brief");
@@ -770,8 +814,25 @@ impl Thread {
                     None => effects.push(Effect::Refresh),
                 }
             }
+            "mode.changed" => self.mode_is(&text(&p, "mode")),
+            "plan.update" => {
+                let plan = Plan::over(self.plan.as_ref(), &p, run_id);
+                // a plan another replaced is not the conversation's any more
+                if plan.status != "superseded" {
+                    self.plan = Some(plan);
+                } else if self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|own| own.artifact_id == plan.artifact_id)
+                {
+                    self.plan = None;
+                }
+            }
             "approval.requested" => {
                 let card = approval_of(&p, run_id);
+                if card.plan.is_some() {
+                    self.plan = Some(Plan::over(self.plan.as_ref(), &p["plan"], run_id));
+                }
                 self.approvals.retain(|other| other.approval_id != card.approval_id);
                 self.approvals.push(card);
             }
@@ -780,14 +841,20 @@ impl Thread {
                 let status = Some(text(&p, "status"))
                     .filter(|s| !s.is_empty())
                     .unwrap_or(text(&p, "decision"));
-                let summary = self
-                    .approvals
-                    .iter()
-                    .find(|card| card.approval_id == id)
-                    .map(|card| card.summary.clone())
-                    .unwrap_or_default();
+                let mode = text(&p, "mode");
+                if !mode.is_empty() {
+                    self.mode_is(&mode);
+                }
+                let card = self.approvals.iter().find(|card| card.approval_id == id);
+                let summary = card.map(|card| card.summary.clone()).unwrap_or_default();
+                let planned = card.is_some_and(|card| card.plan.is_some());
                 self.approvals.retain(|card| card.approval_id != id);
+                // a file of Plan's own asked for no card, and its step says it
+                if text(&p, "channel") == "mode" {
+                    return effects;
+                }
                 let word = match status.as_str() {
+                    "rejected" if planned => "Changes asked",
                     "approved" | "executing" | "executed" => "Approved",
                     "rejected" => "Rejected",
                     "handed-off" => "Handed to you",
@@ -871,6 +938,31 @@ impl Thread {
             && seq.is_some_and(|seq| seq > self.floor.get(run_id).copied().unwrap_or(0))
     }
 
+    /// The server's word on the mode: the conversation's from here on.
+    pub fn mode_is(&mut self, mode: &str) {
+        self.mode = mode.to_string();
+        self.mode_told = mode.to_string();
+    }
+
+    /// The mode chosen.
+    pub fn mode(&self) -> &str {
+        if self.mode.is_empty() {
+            plan::MANUAL
+        } else {
+            &self.mode
+        }
+    }
+
+    /// The chosen mode is not the server's yet.
+    pub fn mode_untold(&self) -> bool {
+        let told = if self.mode_told.is_empty() {
+            plan::MANUAL
+        } else {
+            &self.mode_told
+        };
+        self.mode() != told
+    }
+
     fn end(&mut self, run_id: &str) {
         if self.active_run.as_deref() == Some(run_id) {
             self.active_run = None;
@@ -951,6 +1043,14 @@ impl Thread {
             {
                 rows.push(row(RowKind::User, format!("> {}  (queued)", entry.text)));
             }
+        }
+        if let Some(plan) = &self.plan {
+            let waits = self.approvals.iter().any(|card| {
+                card.plan
+                    .as_ref()
+                    .is_some_and(|own| own.artifact_id == plan.artifact_id)
+            });
+            rows.extend(plan.rows(waits, last_run));
         }
         if let Some(title) = &self.canvas {
             let name = if title.is_empty() {
