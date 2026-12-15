@@ -173,6 +173,14 @@ impl History {
                     if entry.reasoning_stripped {
                         message.replay = None;
                     }
+                    // a call that ended with nothing (refused, failed, canceled) said nothing to send again
+                    if message.text.trim().is_empty()
+                        && message.tool_calls.is_empty()
+                        && message.replay.is_none()
+                        && message.raw.is_none()
+                    {
+                        continue;
+                    }
                 }
                 Role::Tool => {
                     if let Some(digest) = &entry.digest {

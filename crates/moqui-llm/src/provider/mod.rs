@@ -938,6 +938,8 @@ pub struct CallOptions<'a> {
     /// attempt (a retry, the larger-output re-ask, a nudge) is checked with what it may use at most and reserves that
     /// until its `LlmCall` row is written ([`usage::admit`]); one refused ends the call with a `quota` error.
     pub quota: Option<&'static str>,
+    /// What the provider's cache should still hold of the prompt, which the quota's reserve counts at the cache's price.
+    pub cached: Option<CachedPrompt>,
     /// Make the call though a transaction is open on this thread (the caller's explicit choice, `allowInTransaction`):
     /// it is suspended for the call and the call's deadline is cut to the time the transaction has left. Without it a
     /// call with a transaction open is refused ([`call`]).
@@ -962,6 +964,7 @@ impl<'a> CallOptions<'a> {
             idle: None,
             max_attempts: classify::MAX_ATTEMPTS,
             quota: None,
+            cached: None,
             allow_in_transaction: false,
         }
     }
@@ -991,6 +994,17 @@ impl<'a> CallOptions<'a> {
         self.lend = Some(lend);
         out
     }
+}
+
+/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
+/// they are counted on.
+#[derive(Clone, Copy, Debug)]
+pub struct CachedPrompt {
+    pub tokens: u64,
+    pub until: Instant,
 }
 
 /// The default nudge of an empty reply.
@@ -1217,6 +1231,8 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
                 match options.compact.as_mut().and_then(|compact| compact(&request)) {
                     Some(smaller) => {
                         request = Cow::Owned(smaller);
+                        // the compaction rewrote what the cache holds
+                        options.cached = None;
                         Some("the prompt was over the context window; compacted".to_string())
                     }
                     None => None,
@@ -1584,11 +1600,12 @@ fn exchange(
 /// server's, not the provider's.
 pub const QUOTA_REFUSED: &str = "the LLM quota does not allow the call: ";
 
-/// Whether `finish` is an attempt the quota refused.
-pub fn quota_refused(finish: &Finish) -> bool {
+/// Why the quota refused the attempt, when `finish` is one it refused.
+pub fn quota_refused(finish: &Finish) -> Option<&str> {
     finish
         .error()
-        .is_some_and(|error| error.class == ErrorClass::Quota && error.message.starts_with(QUOTA_REFUSED))
+        .filter(|error| error.class == ErrorClass::Quota)
+        .and_then(|error| error.message.strip_prefix(QUOTA_REFUSED))
 }
 
 /// The most of a streamed reply the content log keeps, as the gateway's: past it, the events are left out and the log
@@ -1627,7 +1644,8 @@ impl EventsLog {
 }
 
 /// Admit one attempt in `options.quota`'s scope, for the user and with the recorder's facade: what it may use at most
-/// is its prompt (estimated from the request's characters) and its output limit. With no scope, user or recorder, no
+/// is its prompt (estimated from the request's characters; the part `options.cached` expects from the provider's cache
+/// as a cache read) and its output limit. With no scope, user or recorder, no
 /// quota applies. A refusal is the attempt's `quota` error; a check that fails is logged and lets the attempt go, as
 /// the quota check before the run has passed.
 fn admit_attempt(
@@ -1642,8 +1660,13 @@ fn admit_attempt(
     let chars = crate::tokens::RequestChars::sent(request, target).total();
     let input = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(chars);
     let output = u64::from(request.max_output(target).unwrap_or(crate::tokens::DEFAULT_MAX_OUTPUT));
+    let cached_input = options
+        .cached
+        .filter(|cached| Instant::now() < cached.until)
+        .map_or(0, |cached| cached.tokens.min(input));
     let most = Usage {
         input,
+        cached_input,
         output,
         ..Usage::default()
     };
@@ -1655,7 +1678,7 @@ fn admit_attempt(
         scope,
         client: None,
         reserve: usage::Reserve {
-            tokens: most.total(),
+            tokens: most.quota_tokens(),
             cost: usage::cost(&target.model.prices, &most).unwrap_or_default(),
         },
         ttl,

@@ -233,8 +233,6 @@ pub enum Exhausted {
     Tokens,
     Cost,
     Time,
-    /// The user's daily quota.
-    Quota,
 }
 
 impl Exhausted {
@@ -245,7 +243,6 @@ impl Exhausted {
             Exhausted::Tokens => "tokens",
             Exhausted::Cost => "cost",
             Exhausted::Time => "time",
-            Exhausted::Quota => "daily quota",
         }
     }
 }

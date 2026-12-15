@@ -1330,8 +1330,11 @@ impl Turn {
                     .emit("input.folded", json!({"inputId": input.input_id, "kind": input.kind}));
             }
         }
-        if let Some(exhausted) = self.exhausted()? {
+        if let Some(exhausted) = self.budget.exhausted() {
             return self.budget_stop(exhausted);
+        }
+        if let Some(reason) = self.over_quota()? {
+            return self.quota_stop(&reason);
         }
         if self.local.cancel.is_canceled() {
             return self.end_canceled();
@@ -1339,23 +1342,62 @@ impl Turn {
         self.call_model(target, started)
     }
 
-    /// The run's own caps, then whether the user's quota is used up (with the calls in flight); each attempt of the
-    /// step's model call is then admitted with what it may use at most (`CallOptions::quota`).
-    fn exhausted(&self) -> Result<Option<Exhausted>, Error> {
-        if let Some(exhausted) = self.budget.exhausted() {
-            return Ok(Some(exhausted));
-        }
+    /// Why the user's quota is used up (with the calls in flight), when it is; each attempt of the step's model call is
+    /// then admitted with what it may use at most (`CallOptions::quota`).
+    fn over_quota(&self) -> Result<Option<String>, Error> {
         let limits = crate::facade(&self.factory).conf().limits.clone();
         let quota =
             quietly(|| crate::usage::check_quota(&self.facade, &limits, &self.run.user_id, "agent", now_millis()))?;
-        Ok(quota.exceeded.is_some().then_some(Exhausted::Quota))
+        Ok(quota.exceeded)
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one (or a used-up quota) fails.
+    /// The user's quota does not allow the next call: the run fails, saying which limit, what is left of it and where it
+    /// is set.
+    fn quota_stop(&mut self, reason: &str) -> Result<Next, Error> {
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = format!("the run reached the user's model usage quota: {reason}");
+        fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text)
+    }
+
+    /// What the run's last step left in the provider's cache, when that was the same model and not too long ago.
+    fn cached_prompt(&self, target: &Target) -> Option<provider::CachedPrompt> {
+        let row = quietly(|| {
+            self.facade
+                .find("moqui.agent.AgentRunStep")?
+                .eq("runId", Value::string(&self.run.run_id))
+                .eq("stepSeq", Value::I64(self.run_ref.step_seq - 1))
+                .disable_authz()
+                .one()
+        });
+        let row = match row {
+            Ok(row) => row?,
+            Err(error) => {
+                tracing::error!(
+                    "the last step of agent run {} could not be read for its cached prompt: {error}",
+                    self.run.run_id
+                );
+                return None;
+            }
+        };
+        if text_of(&row, "modelId").as_deref() != Some(target.model.id.as_str()) {
+            return None;
+        }
+        let count = |field: &str| int_of(&row, field).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+        let tokens = count("cachedInputTokens") + count("cacheWriteTokens");
+        let age = now_millis().saturating_sub(row.get("endedDate").and_then(crate::millis_of)?);
+        let left = provider::CACHE_HELD.checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
+        (tokens > 0).then(|| provider::CachedPrompt {
+            tokens,
+            until: Instant::now() + left,
+        })
+    }
+
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if exhausted == Exhausted::Quota || !self.run.caps.interactive() {
+        if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
@@ -1747,6 +1789,8 @@ impl Turn {
             overflowed = Some(outcome);
             smaller
         };
+        // a compaction of this step rewrote the prompt the cache holds
+        let cached = compactions.is_empty().then(|| self.cached_prompt(target)).flatten();
         let sink = &mut self.sink;
         // the program of a write_ui call as it streams, for the canvas's canvas.delta
         let mut canvases = crate::ui::StreamingPrograms::default();
@@ -1786,6 +1830,7 @@ impl Turn {
         options.nudge = Some(provider::EMPTY_NUDGE.to_string());
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
+        options.cached = cached;
         options.compact = Some(&mut compact);
         options.recorder = Some(Recorder {
             llm: &llm,
@@ -1979,9 +2024,9 @@ impl Turn {
         if canceled {
             return self.end_canceled();
         }
-        // an attempt the quota refused (the user's other calls hold what was left): stopped as at a used-up quota
-        if provider::quota_refused(&reply.finish) {
-            return self.budget_stop(Exhausted::Quota);
+        // an attempt the quota refused (it may use more than is left): stopped as at a used-up quota
+        if let Some(reason) = provider::quota_refused(&reply.finish) {
+            return self.quota_stop(reason);
         }
         match &reply.finish {
             Finish::Stop | Finish::ToolCalls | Finish::Length => {
@@ -2291,18 +2336,23 @@ impl Turn {
                 }
                 calls.push(stored);
             }
-            append_message_as(
-                &facade,
-                &run.conversation_id,
-                Some(&run.run_id),
-                "assistant",
-                None,
-                None,
-                &parts,
-                metadata,
-                reply.replay.as_ref(),
-                Some(message.clone()),
-            )?;
+            // a call that ended with nothing (refused, failed, canceled) leaves its step but no message: an empty one
+            // would go with every later request of the conversation, which a provider may refuse
+            let raw = metadata.is_some_and(|metadata| metadata.get("raw").is_some());
+            if !parts.is_empty() || reply.replay.is_some() || raw {
+                append_message_as(
+                    &facade,
+                    &run.conversation_id,
+                    Some(&run.run_id),
+                    "assistant",
+                    None,
+                    None,
+                    &parts,
+                    metadata,
+                    reply.replay.as_ref(),
+                    Some(message.clone()),
+                )?;
+            }
             let add = |row: &EntityValue, field: &str, value: u64| {
                 Value::I64(int_of(row, field).unwrap_or(0) + i64::try_from(value).unwrap_or(i64::MAX))
             };

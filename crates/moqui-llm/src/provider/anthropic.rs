@@ -141,16 +141,17 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
                         }
                     }
                 }
-                if !message.text.is_empty() {
+                // the API refuses a text block that is empty or only whitespace
+                if !message.text.trim().is_empty() {
                     blocks.push(json!({"type": "text", "text": message.text}));
                 }
                 for call in &message.tool_calls {
                     blocks.push(json!({"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}));
                 }
-                if blocks.is_empty() {
-                    blocks.push(json!({"type": "text", "text": ""}));
+                // a reply with nothing to send again (its reasoning was another model's) is left out
+                if !blocks.is_empty() {
+                    push("assistant", blocks);
                 }
-                push("assistant", blocks);
             }
         }
     }

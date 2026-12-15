@@ -199,8 +199,10 @@ leave room for both.
 - **Continue.** A drawer or terminal run that reaches its turns (or its tool calls, tokens, cost or time) asks "This run
   reached its limit of N turns. Continue?"; Continue adds the run's turns again (the user's, else the agent's) and goes
   on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead. A run's time is
-  `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens a day `limits@user-daily-tokens`
-  (10,000,000).
+  `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens and cost a day
+  `limits@user-daily-tokens` (10,000,000) and `limits@user-daily-cost` (20; the dev conf sets 100), unless an `LlmQuota`
+  row applies. A run on any surface whose next call may pass the quota fails with `budget_exhausted`, and its error says
+  what is left, what the call may use, and the conf attribute or `LlmQuota` row that sets the limit.
 - **The window.** A model's `context-window`, else the window its agent needs (`AgentDefinition.minContextWindow`:
   65,536 for Assist, 131,072 for Dev Assist), else 65,536. A model that sets no `max-output` keeps 16,000 tokens of it
   free for the reply (at most a quarter of a small window). When a model's own window is less than its agent needs, the

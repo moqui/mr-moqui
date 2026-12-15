@@ -96,6 +96,10 @@
         default-model is a model id of the llm-facade, the model of every feature bound to none. -->
     <llm-facade>
         <endpoint id="default" url="http://127.0.0.1:1234" local="true"/>
+        <!-- The most a user's model calls may cost in a day, at the models' prices below, when no LlmQuota row applies to
+            the user. Higher than the default of 20, which a day of Dev Assist on a large model passes; a run over it ends
+            with an error naming this attribute. -->
+        <limits user-daily-cost="100"/>
         <!-- Claude Haiku 5.5 on the Claude API, native Messages. Thinking is adaptive and on
             unless turned off; effort is the reasoning level (Haiku's own default is medium). context-window keeps a
             conversation under 200k tokens; prompts over 100k cost five times as much. Prices are per million tokens; a

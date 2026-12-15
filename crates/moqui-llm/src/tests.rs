@@ -898,7 +898,11 @@ fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let status = usage::check_quota(&facade, &conf.limits, "U1", "all", now).unwrap();
     assert!(!status.is_within());
     assert_eq!(status.limit.from, "conf");
-    assert!(status.exceeded.unwrap().contains("token quota of 1000 today"));
+    let reason = status.exceeded.unwrap();
+    assert!(
+        reason.contains("token quota of 1000 today") && reason.ends_with("(conf llm-facade/limits@user-daily-tokens)"),
+        "{reason}"
+    );
     // the conf's limit is for all sources together: a gateway call counts the agent's calls too
     let status = usage::check_quota(&facade, &conf.limits, "U1", "gateway", now).unwrap();
     assert!(!status.is_within() && status.limit.all_sources);
@@ -956,7 +960,11 @@ fn the_quota_is_the_users_row_else_the_largest_group_row_else_the_conf() {
     let status = usage::check_quota(&facade, &conf.limits, "U1", "all", now).unwrap();
     assert_eq!(status.limit.from, "Q3");
     assert_eq!(status.limit.max_tokens, None);
-    assert!(status.exceeded.unwrap().contains("cost quota of 0.005"));
+    let reason = status.exceeded.unwrap();
+    assert!(
+        reason.contains("cost quota of 0.005") && reason.ends_with("(LlmQuota Q3)"),
+        "{reason}"
+    );
     // a row for the gateway counts gateway calls only; the all row still counts every source for other scopes
     row(
         &facade,

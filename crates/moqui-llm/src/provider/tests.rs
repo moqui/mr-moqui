@@ -461,6 +461,8 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
             },
         ],
     );
+    // a reply with nothing in it (a call that failed) is not sent: the API refuses an empty text block
+    request.history.push(Message::assistant(""));
     request.history.push(Message::user("Thanks"));
     request.response_schema = Some(ResponseSchema {
         name: "answer".to_string(),
@@ -1507,7 +1509,10 @@ fn one_of_concurrent_agent_calls_takes_the_room_left() {
         handles.into_iter().map(|handle| handle.join().unwrap()).collect()
     });
     let answered = replies.iter().filter(|reply| reply.finish == Finish::Stop).count();
-    let refused = replies.iter().filter(|reply| quota_refused(&reply.finish)).count();
+    let refused = replies
+        .iter()
+        .filter(|reply| quota_refused(&reply.finish).is_some())
+        .count();
     assert_eq!(
         (answered, refused),
         (1, 3),
@@ -1522,6 +1527,44 @@ fn one_of_concurrent_agent_calls_takes_the_room_left() {
         .count()
         .unwrap();
     assert_eq!(open, 0);
+}
+
+/// The part of the prompt the provider's cache should hold is reserved as a cache read (a tenth of its tokens), until
+/// the time the cache is counted on; past it the whole prompt counts again.
+#[test]
+fn a_calls_reserve_counts_its_cached_prompt_at_the_caches_price() {
+    let facade = moqui_core::testing::open();
+    let llm = crate::LlmFacade::new(LlmConf::from_conf_text(QUOTA_CONF).unwrap());
+    let mut target = fake_target("quota-fake-cached");
+    target.model.max_output = Some(1000);
+    fake::script("quota-fake-cached", vec![fake::Reply::text("Done")]);
+    let mut request = simple_request();
+    request.history = vec![Message::user("word ".repeat(1600))];
+    let ask = |cached: Option<CachedPrompt>| {
+        let mut options = fast(CallSource::Agent);
+        options.user_id = Some("QC1".to_string());
+        options.quota = Some("agent");
+        options.cached = cached;
+        options.recorder = Some(Recorder {
+            llm: &llm,
+            facade: &facade,
+        });
+        call(&target, &request, &mut options)
+    };
+    let tokens = 1_000_000;
+    let reply = ask(None);
+    let reason = quota_refused(&reply.finish).unwrap();
+    assert!(reason.contains("limits@user-daily-tokens"), "{reason}");
+    let expired = ask(Some(CachedPrompt {
+        tokens,
+        until: Instant::now(),
+    }));
+    assert!(quota_refused(&expired.finish).is_some(), "{:?}", expired.finish);
+    let held = ask(Some(CachedPrompt {
+        tokens,
+        until: Instant::now() + CACHE_HELD,
+    }));
+    assert_eq!(held.finish, Finish::Stop);
 }
 
 /// The content log of an agent or API call keeps at most 1 MiB of a streamed reply, as the gateway's does.

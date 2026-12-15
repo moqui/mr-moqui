@@ -985,7 +985,7 @@ impl Reserve {
 }
 
 /// [`check_quota`] with what the call may use at most: a limit is over when the use reaches it, or when the use and
-/// `reserve` go past it.
+/// `reserve` go past it. The reason names where the limit is set: the conf attribute or the `LlmQuota` row.
 ///
 /// # Errors
 ///
@@ -1028,9 +1028,16 @@ pub fn check_quota_reserving(
         }
         let period = if limit.period == "month" { "this month" } else { "today" };
         let exceeded = reserve.exceeds(&used, limit.max_tokens, limit.max_cost).map(|reason| {
-            reason
+            // where the limit is set, so whoever reads the reason can find it
+            let set_by = match limit.from.as_str() {
+                "conf" if reason.starts_with("the cost quota") => "conf llm-facade/limits@user-daily-cost".to_string(),
+                "conf" => "conf llm-facade/limits@user-daily-tokens".to_string(),
+                rows => format!("LlmQuota {rows}"),
+            };
+            let reason = reason
                 .replacen(" is used up", &format!(" {period} is used up"), 1)
-                .replacen(" has ", &format!(" {period} has "), 1)
+                .replacen(" has ", &format!(" {period} has "), 1);
+            format!("{reason} ({set_by})")
         });
         let status = QuotaStatus { limit, used, exceeded };
         if !status.is_within() {
