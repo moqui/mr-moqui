@@ -338,6 +338,7 @@ const TERM: &str = "\
 moqui term list
 moqui term capture <sessionId> [--scope visible|scrollback|last] [--lines N] [--ansi]
 moqui term send <sessionId> [--keys Enter,C-c,...] [text...]
+moqui term run <sessionId> [--timeout S] line...
 moqui term wait <sessionId> [--status idle,done,...] [--pattern RE] [--prompt] [--quiet-ms N] [--ended] [--timeout S]
 moqui term events <sessionId> [--after N]
     Read and drive your terminal sessions (command lines and shells) on a running server.
@@ -346,10 +347,12 @@ list prints each session you may drive: id, kind, state, status and title. captu
 (the rows shown; scrollback, what scrolled off then the screen; last, its last --lines lines), or as escape
 sequences with --ansi. send types the text (a line end is Enter; several lines go as one paste to a program
 that asked for it), then the named keys: Enter, Tab, Esc, Backspace, Up, Down, Left, Right, Home, End,
-PageUp, PageDown, Insert, Delete, F1 to F12, S-Tab, C-x for Ctrl, M-x for Alt. wait returns when the
-session's status is one of --status, what it wrote since the last send matches --pattern (its whole screen
-when nothing was sent), its shell marks a prompt, its output is quiet for --quiet-ms, or it ends, printing
-its last lines; it exits 2 when --timeout (300 s at most) passes.
+PageUp, PageDown, Insert, Delete, F1 to F12, S-Tab, C-x for Ctrl, M-x for Alt. run types one line at the
+shell's prompt, prints its output and exits with its status (124 when --timeout passes, 300 s by default),
+in a shell that marks its commands (the shell integration). wait returns when the session's status is one
+of --status, what it wrote since the last send matches --pattern (its whole screen when nothing was sent),
+its shell marks a prompt, its output is quiet for --quiet-ms, or it ends, printing its last lines; it exits
+2 when --timeout (300 s at most) passes.
 events prints the session's events after number --after: number, kind, status, text.
 
 Inside one of your shells on the server it uses that session's MOQUI_TERMINAL_URL and MOQUI_TERMINAL_TOKEN,

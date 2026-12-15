@@ -65,6 +65,8 @@ pub(crate) mod record;
 mod recording;
 pub(crate) mod registry;
 mod ring;
+#[cfg(feature = "devtools")]
+mod run;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod runas;
 #[cfg(feature = "devtools")]

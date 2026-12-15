@@ -406,6 +406,7 @@ along with this software (see the LICENSE.md file). If not, see
             <resource name="screen" require-authentication="false"><method type="get" require-authentication="false"><service name="org.moqui.terminal.TerminalServices.get#TerminalScreen"/></method></resource>
             <resource name="input" require-authentication="false"><method type="post" require-authentication="false"><service name="org.moqui.terminal.TerminalServices.send#TerminalInput"/></method></resource>
             <resource name="wait" require-authentication="false"><method type="post" require-authentication="false"><service name="org.moqui.terminal.TerminalServices.wait#TerminalSession"/></method></resource>
+            <resource name="run" require-authentication="false"><method type="post" require-authentication="false"><service name="org.moqui.terminal.TerminalServices.run#TerminalCommand"/></method></resource>
             <resource name="events" require-authentication="false"><method type="get" require-authentication="false"><service name="org.moqui.terminal.TerminalServices.find#TerminalEvents"/></method></resource>
         </id>
     </resource>

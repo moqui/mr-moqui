@@ -152,6 +152,8 @@ mod system_sync;
 mod telemetry_partitions;
 mod telemetry_rollup;
 mod termws;
+#[cfg(feature = "devtools")]
+mod termws_run;
 mod test_client;
 mod tool_components;
 mod tools_screens;

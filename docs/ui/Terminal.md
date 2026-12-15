@@ -141,7 +141,9 @@ session can be set to always or off from the session list.
 
 **Shell integration.** A profile with `integration="true"` (the default shell, bash and zsh profiles) starts bash in
 POSIX mode with `ENV` naming a script of ours that leaves POSIX mode and reads your own startup files as the login shell
-would, or zsh with `ZDOTDIR` naming a `.zshenv` that puts your own `ZDOTDIR` back. The script writes OSC 133 around each
+would, or zsh with `ZDOTDIR` naming a `.zshenv` that puts your own `ZDOTDIR` back. In bash 4.4 and later the start of a
+command is written from `PS0`, put before your own; in an older bash a DEBUG trap does it, in place of your own, and the
+output of a line that is only a subshell comes before its mark. The script writes OSC 133 around each
 prompt and command and OSC 7 with the directory, which gives jump to prompt, the directory in the title, the last
 command's status on the dot and "command finished". macOS's own `/bin/bash` is left alone. A shell whose prompt already
 writes these (starship and the like) needs no script.
@@ -260,7 +262,8 @@ apps session cannot be driven.
   (scope visible, scrollback or last, as text or escape sequences); `send#TerminalInput` (text as typed, a line end
   is Enter, several lines one paste to a program that asked for bracketed paste; then named keys such as `Enter`,
   `Up`, `C-c`, `M-x`, in the program's cursor mode; at most 64 KiB); `wait#TerminalSession` (until a status, a pattern,
-  a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `find#TerminalEvents`
+  a prompt mark, quiet output or the end; 300 s at most, 4 at once for a user); `run#TerminalCommand` (one line run at
+  the prompt, below); `find#TerminalEvents`
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
@@ -270,7 +273,14 @@ apps session cannot be driven.
   before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. With
   no such input yet the whole screen is matched, and in a full-screen program its screen. The answer's `from` is the
   count it looked from; given as `fromCount`, another call goes on with the same wait and misses nothing between them.
-- **`moqui term`** `list`, `capture`, `send`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
+- **Running a command.** `run#TerminalCommand` types one line at the shell's prompt, waits for its end and answers its
+  exit status and its own output as text (`maxChars`, 20,000 by default, with the middle left out). It reads the
+  shell's marks (OSC 133), so it needs the shell integration or a shell that writes them, and it refuses a shell without
+  them (`noMarks`: send and wait instead), one that is not at its prompt (`busy`: a command or another shell is open in
+  it), and several lines. When its time runs out the command goes on; called again with no text it waits for the same
+  line. A comment has no exit status, nor may a line that does not parse. The marks are output like any other, so a
+  program can write false ones: take the status as what the terminal showed, not as proof.
+- **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
   `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
   `terminal@token-key` (generated into `runtime/.env`), reaches your command lines and shells, only from the server's
   own machine, only while its session runs, and holds through a restart of the server. Elsewhere `--server URL` uses

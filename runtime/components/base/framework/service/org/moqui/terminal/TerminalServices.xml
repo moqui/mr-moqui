@@ -232,6 +232,35 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="lastEvent" type="Long"/><parameter name="reasonCode"/>
         </out-parameters>
     </service>
+    <service verb="run" noun="TerminalCommand" type="rust" location="moqui_host::term::run::run_terminal_command"
+            authenticate="anonymous-all" allow-remote="true" transaction="ignore">
+        <description>Run one line at a shell's prompt: type text and Enter, wait for its end (at most timeoutSeconds, 300)
+            and answer finished, exitStatus and output, the command's own output as text, its middle left out past
+            maxChars (truncated; startLost when the session no longer keeps its start). With no text it goes on waiting
+            for the line typed at fromCount (from in the answer before; else the last input sent). Needs a shell that
+            marks its commands (OSC 133, the shell integration; else reasonCode noMarks) and is at its prompt (else
+            busy); refuses several lines and control characters (badInput). A line that starts no command, a comment, has
+            no exitStatus (started false). When the line ends the session, exitStatus is the session's. The marks are the
+            terminal's output, which any program can write, so the status and the cut of the output are not proof. Never
+            under an agent's fence or in a sim. Counts among a user's 4 waits.</description>
+        <in-parameters>
+            <parameter name="sessionId" required="true"/>
+            <parameter name="text"/>
+            <parameter name="fromCount" type="Long"/>
+            <parameter name="timeoutSeconds" type="Integer" default-value="300"/>
+            <parameter name="maxChars" type="Integer" default-value="20000"/>
+            <parameter name="ticket"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="finished" type="Boolean"/><parameter name="timedOut" type="Boolean"/><parameter name="started" type="Boolean"/>
+            <parameter name="exitStatus" type="Integer"/><parameter name="output"/><parameter name="truncated" type="Boolean"/>
+            <parameter name="startLost" type="Boolean"/><parameter name="from" type="Long"/>
+            <parameter name="sessionId"/><parameter name="kind"/><parameter name="title"/><parameter name="cwd"/>
+            <parameter name="status"/><parameter name="state"/>
+            <parameter name="cols" type="Integer"/><parameter name="rows" type="Integer"/><parameter name="count" type="Long"/>
+            <parameter name="lastEvent" type="Long"/><parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
     <service verb="find" noun="TerminalEvents" type="rust" location="moqui_host::term::drive::find_terminal_events"
             authenticate="anonymous-all" allow-remote="true" transaction="ignore">
         <description>The session's events after number after (0 for all of its last 256), oldest first: each with

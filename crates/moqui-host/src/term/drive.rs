@@ -55,7 +55,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     moqui_core::rust_service!(map, wait_terminal_session)?;
     moqui_core::rust_service!(map, find_terminal_events)?;
     moqui_core::rust_service!(map, find_drivable_terminal_sessions)?;
-    Ok(())
+    super::run::register(map)
 }
 
 /// Who drives: the signed-in user from where the request says, or a program in one of the user's sessions.

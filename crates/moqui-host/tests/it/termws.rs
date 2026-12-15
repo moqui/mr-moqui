@@ -1062,7 +1062,7 @@ fn a_forced_recording_cannot_be_stopped_and_plays_for_its_owner_alone() {
 }
 
 /// A service of the terminal as `username`, in the server's process: its answer as JSON, and its errors.
-fn terminal_service(
+pub(crate) fn terminal_service(
     gate: &crate::common::Gate,
     username: &str,
     service: &str,
@@ -1694,7 +1694,7 @@ fn a_session_says_its_status_and_notifies_when_nobody_looks() {
 
 /// Whether the first `bash` on the `PATH` is one the server integrates: any but macOS's own `/bin/bash`, as
 /// `term::host` decides on the resolved program.
-fn integrated_bash_on_path() -> bool {
+pub(crate) fn integrated_bash_on_path() -> bool {
     let Some(path) = std::env::var_os("PATH") else {
         return false;
     };
