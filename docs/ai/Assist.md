@@ -860,6 +860,8 @@ The server makes the line, so the drawer, the terminal client and the history ag
 - **Redacted**: the tool gets its arguments after `usage::redact`, and the values of secret-named words in what is typed
   are taken out of the line (`--password …`, `DB_PASSWORD=…`). A password typed at a prompt cannot be told from other
   text; the row's arguments have it too.
+- **Without one**, the client makes the line from the arguments (`assist.stepTitle`, `step_line` of `moqui-tui`). The
+  drawer cuts a line to its width, with the whole of it as the tooltip.
 
 ## Follow
 

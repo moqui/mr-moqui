@@ -733,7 +733,7 @@
                 }
                 case "tool.call": {
                     const item = assist.itemOf(state, String(p.messageId), "assistant", id);
-                    if (!assist.stepOf(state, p.toolCallId)) item.parts.push({ part: item.parts.length + 1, kind: "tool-call", toolCallId: p.toolCallId, name: p.name,
+                    if (!assist.stepOf(state, p.toolCallId)) item.parts.push({ part: item.parts.length + 1, kind: "tool-call", toolCallId: p.toolCallId, name: p.name, title: p.title || null,
                         arguments: typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments || {}), classification: p.classification || null, status: "running" });
                     if (state.live[p.messageId]) { state.live[p.messageId].args = ""; state.live[p.messageId].tool = null; }
                     break;
@@ -967,7 +967,7 @@
                         } else if (part.kind === "reasoning") rows.push({ key: partKey, kind: "reasoning", text: part.text });
                         else if (part.kind === "tool-call") {
                             const result = state.results[part.toolCallId] || null;
-                            rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: assist.stepTitle(part.name, part.arguments),
+                            rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
                         }
@@ -994,7 +994,8 @@
             if (!text || /Run|Start|Pend|running/i.test(text)) return "running";
             return text.toLowerCase();
         },
-        // A step's title: its tool and what it was asked, from the arguments (the action, a path, a query or the tool run).
+        // The title of a step whose tool gave none (tool.call's title, which the server makes): its tool and what it was asked, from
+        // the arguments (the action, a path, a query or the tool run).
         stepTitle(name, args) {
             let parsed = null;
             if (args && typeof args === "object") parsed = args;
@@ -3877,7 +3878,7 @@
                         '<div class="m-assist-step text-caption q-mb-xs" data-assist-item="step" :data-tool="row.name" :data-status="row.status">' +
                             '<div class="row items-center no-wrap cursor-pointer" @click="toggleStep(row.key)">' +
                                 '<q-spinner v-if="row.status === \'running\'" size="14px" class="q-mr-xs"></q-spinner><q-icon v-else :name="stepIcon(row.status)" size="xs" :color="row.isError ? \'negative\' : undefined" class="q-mr-xs"></q-icon>' +
-                                '<span class="ellipsis">{{row.title}}</span></div>' +
+                                '<span class="ellipsis" :title="row.title">{{row.title}}</span></div>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +

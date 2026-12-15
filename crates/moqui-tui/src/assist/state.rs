@@ -63,11 +63,13 @@ pub enum Part {
     Step(Step),
 }
 
-/// A tool call's step row: `· screen go /apps/…  ok`.
+/// A tool call's step row: `· source · mr-mantle/…/OrderServices.xml 120-180  ok`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Step {
     pub tool_call_id: String,
     pub name: String,
+    /// The line the server makes of the call (`tool.call`'s `title`); empty when the tool gives none.
+    pub title: String,
     pub arguments: String,
     /// `running`, `done`, `failed`, `denied`, `unknown-outcome`, or the stored call's status.
     pub status: String,
@@ -405,6 +407,7 @@ impl Thread {
                     "tool-call" => Some(Part::Step(Step {
                         tool_call_id: text(part, "toolCallId"),
                         name: text(part, "name"),
+                        title: text(part, "title"),
                         arguments: text(part, "arguments"),
                         status: text(part, "status"),
                     })),
@@ -727,6 +730,7 @@ impl Thread {
                     item.parts.push(Part::Step(Step {
                         tool_call_id: id,
                         name: text(&p, "name"),
+                        title: text(&p, "title"),
                         arguments,
                         status: "running".into(),
                     }));
@@ -983,8 +987,18 @@ fn follow_of(kind: &str, p: &Value) -> Option<Follow> {
     })
 }
 
-/// `· screen go /apps/…  ok`: the tool, its arguments cut short, and how it went.
+/// The call's title, else the tool and its arguments cut short (`· screen go /apps/…  ok`), and how it went.
 fn step_line(step: &Step) -> String {
+    let status = match step.status.as_str() {
+        "running" | "AgtcRunning" | "AgtcPending" => "…",
+        "done" | "AgtcDone" => "ok",
+        "failed" | "AgtcFailed" => "failed",
+        "denied" => "denied",
+        other => other,
+    };
+    if !step.title.is_empty() {
+        return format!("· {}  {status}", step.title);
+    }
     let arguments: String = serde_json::from_str::<Value>(&step.arguments)
         .ok()
         .and_then(|value| {
@@ -999,14 +1013,6 @@ fn step_line(step: &Step) -> String {
             })
         })
         .unwrap_or_else(|| step.arguments.clone());
-    let status = match step.status.as_str() {
-        "running" | "AgtcRunning" | "AgtcPending" => "…",
-        "done" | "AgtcDone" => "ok",
-        "failed" | "AgtcFailed" => "failed",
-        "denied" => "denied",
-        "" => "",
-        other => other,
-    };
     let arguments: String = arguments.chars().take(60).collect();
     format!("· {} {arguments}  {status}", step.name).replace("   ", "  ")
 }

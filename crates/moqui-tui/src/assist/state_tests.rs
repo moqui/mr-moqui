@@ -198,6 +198,19 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
     assert!(thread.apply("r1", &old, ME).is_empty());
     let rows: Vec<(RowKind, String)> = thread.rows().into_iter().map(|row| (row.kind, row.text)).collect();
     assert_eq!(rows[1], (RowKind::StepFailed, "· screen   failed".replace("   ", "  ")));
+    // with the server's title, in the history and in a live call
+    let mut titled = json.clone();
+    titled["items"][1]["parts"][0]["title"] = json!("screen · Save on /apps/tasks/EditTask");
+    thread.snapshot(&titled, "tui-1");
+    let call =
+        json!({"toolCallId": "t2", "messageId": "a1", "name": "source", "title": "source · roots", "arguments": {}});
+    thread.apply("r1", &event(8, "tool.call", call), ME);
+    let lines: Vec<String> = thread.rows().into_iter().skip(1).take(2).map(|row| row.text).collect();
+    assert_eq!(
+        lines,
+        ["· screen · Save on /apps/tasks/EditTask  failed", "· source · roots  …"]
+    );
+    thread.snapshot(&json, "tui-1");
     assert_eq!(rows[2].1, "> Also this  (sending)");
     assert!(rows[3].1.starts_with("This answer has a canvas \"Hits\""));
 }

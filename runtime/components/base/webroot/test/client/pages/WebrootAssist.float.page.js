@@ -276,6 +276,23 @@ test("issue 206: a new approval is scrolled into view though the user scrolled u
     assert.equal($("#m-assist-status").getAttribute("role"), null, "nothing to go to");
 });
 
+test("a step's line is the title the server gives, cut to the drawer's width with the whole of it as its tooltip; else one from the arguments", async () => {
+    assist.openDrawer();
+    await settle();
+    let seq = s.convo.seq.R1;
+    const next = (type, payload) => assist.apply(s.convo, "R1", { seq: ++seq, type, payload }, { clientId: "tab-a", followOn: true });
+    const title = "run_specs · mr-mantle OrderFlow, OrderSplit, OrderReturns, OrderPayments, OrderShipments \"places an order\"";
+    next("tool.call", { toolCallId: "T2", messageId: "M41", name: "run_tool", title, arguments: { name: "run_specs", parameters: {} } });
+    next("tool.call", { toolCallId: "T3", messageId: "M41", name: "source", arguments: { path: "a/b.xml" } });
+    await settle();
+    const lines = Array.from(document.querySelectorAll('#m-assist-thread [data-assist-item="step"]')).slice(-2).map((step) => step.querySelector(".ellipsis"));
+    assert.deepEqual(lines.map((line) => line.textContent), [title, "source · a/b.xml"]);
+    assert.equal(lines[0].title, title);
+    assert.equal(lines[0].scrollWidth > lines[0].clientWidth, true, "cut");
+    assert.equal(lines[0].getBoundingClientRect().right <= thread().getBoundingClientRect().right, true, "inside the thread");
+    ["T2", "T3"].forEach((toolCallId) => next("tool.result", { toolCallId, status: "done", text: "" }));
+});
+
 test("issue 206: docked, a page dialog leaves the drawer's strip, the focus may go to Assist, and Esc there gives it back", async () => {
     assist.openDrawer();
     await settle();

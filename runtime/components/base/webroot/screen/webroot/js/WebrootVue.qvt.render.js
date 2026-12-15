@@ -3483,7 +3483,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "aae11e34", make: function (Vue) {
+        "m-assist-thread": { hash: "374f759d", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -3818,7 +3818,10 @@
                                             color: row.isError ? 'negative' : undefined,
                                             class: "q-mr-xs"
                                           }, null, 8, ["name", "color"])),
-                                      _createElementVNode("span", { class: "ellipsis" }, _toDisplayString(row.title), 1)
+                                      _createElementVNode("span", {
+                                        class: "ellipsis",
+                                        title: row.title
+                                      }, _toDisplayString(row.title), 9, ["title"])
                                     ], 8, ["onClick"]),
                                     (_ctx.openSteps[row.key])
                                       ? (_openBlock(), _createElementBlock("div", {
