@@ -5,8 +5,8 @@
 > commit `8304034`), from a measure of what changed in the code since round 1 read it, and from the security items of this
 > week's three reviews ([Redundancy](proposals/Redundancy-Review.md), [Gotcha](proposals/Gotcha-Review.md),
 > [Easy wins](proposals/Easy-Wins-Review.md)). Nothing was run and no code was changed to write it. The owner decided its
-> ten open points on 2026-12-15 ([Decisions](#decisions)) and the plan below agrees with them; what those answers leave
-> open is listed after them.
+> open points on 2026-12-15, ten and then five more that the first ten left ([Decisions](#decisions)), and the plan below
+> agrees with all fifteen. Nothing is left for the owner to decide before it starts.
 
 This is the plan for the last security review before 0.1.0. It keeps round 1's terms so the two documents read as one
 record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity scale and status values, the same report
@@ -153,7 +153,7 @@ Round 2 keeps all of these.
 - **Units cut by exposure and read whole**, with a report that says what was read whole, sampled or not reached. The
   skill cuts units of about 12 files by a script.
 - **Openness before 0.1.0.** Findings are recorded in the repository. The skill advises keeping its report and
-  baseline private; round 2 keeps round 1's way (decision 6).
+  baseline private; round 2 keeps round 1's way (decisions 6 and 15).
 
 ### What in the skill does not apply here
 
@@ -238,8 +238,18 @@ today. So about two fifths of today's Rust did not exist when round 3 read the t
    server; the proof tests, to see they still pass at the pinned commit; `cargo deny`, with its advisories, over the
    lock files (unit E1; decision 7); and a reproduction of a High candidate where reading cannot settle it. For
    `cargo deny` the advisory database is fetched to the machine before the container starts and mounted read-only, so
-   the check itself sends nothing. Nothing else is run, and the skill's own check against a public service is not
-   used. Each report says what was run and what it showed.
+   the check itself sends nothing.
+
+   A fifth kind was allowed after those (decision 12): the usual advisory checks for the two npm locks, the Gradle
+   dependencies and the webroot libraries (unit E2). These ask a public registry or advisory service about package
+   names and versions, so they cannot run without a network. They are the one exception to "no network", kept
+   narrow: a container of their own that holds only the lock files and manifests, not the repository; outbound access
+   to the registry or advisory service and nothing else; nothing installed and no package script run. What leaves the
+   machine is package names and versions, which are already public in the lock files. The four kinds above keep
+   their rule, and no project code runs in a container that has a network.
+
+   Nothing else is run, and the skill's own check against a public service is not used. Each report says what was
+   run and what it showed.
 9. **The register.** One writer for each area writes the entries and brings the area's map file up to date from the
    reports, as round 3's step 7. Entries carry ids from 201 up in each area ([ids](#severity-status-and-ids)). Every
    entry, Critical and High included, is recorded in the open in this document as it is found, as SECURITY.md says
@@ -294,12 +304,12 @@ dependency, a contributor or a release channel reaches.
 | D19 | Access rules across Mantle, BOSS and Marble: every copy of a money, privacy or organization rule against its original; authorization by call stack; groups used as permissions; `disable-authz` wrappers over services with no check of their own | The patterns this week's reviews found, searched as classes |
 | D20 | The Mantle REST root and the services that are authorized but have no caller | A grant with no screen is still reachable |
 | E1 | The Cargo graph: `cargo deny` with advisories over every committed lock file (the root's, the mobile app's and the client glue's; the desktop app's is copied from the root's at build) and the GPL helper's, over the whole graph (all features, every target); the git sources and forks, `ring`, build scripts | Round 1 did not check advisories; 115 crates are new |
-| E2 | npm, Gradle and the webroot libraries; the generated bundles that are committed; CEF, Chromium, OpenSearch and the Postgres payload: version, source and how each is verified | Outside every scan today |
+| E2 | npm, Gradle and the webroot libraries: the usual advisory check for each (npm's own for the two locks; a standard scanner over the Gradle dependencies and the webroot manifest), run as step 8's fifth kind (decision 12); the generated bundles that are committed; CEF, Chromium, OpenSearch and the Postgres payload: version, source and how each is verified | Outside every scan today |
 | E3 | The project's own pipelines and release: `ci.xml`, `windows.yml`, `moq`, `scripts/moq/`, `podman/`; who can run what on which runner; what is signed and what a user can verify; the updater | The release is the one artifact every user trusts |
 | E4 | The deployment files and defaults: `systemd/`, `quadlet/`, the compose files, the default conf, the image contents | What an operator gets without changing anything |
 | E5 | Native code: every `unsafe` site, the JNI and `extern "C"` exports, the vendored patches, the parsers that come from dependencies; which of them see untrusted bytes; whether fuzzing a few is worth it before the release | The proofs' count of `unsafe` sites covers the server only |
 | E6 | mr-gpl-helper, whole (31 Rust files, about 13,000 lines): the media helper's jobs, probe, transcode and Landlock sandbox, the Meshtastic framing, link and session, the JSON lines protocol with the server, `build.rs` and the FFmpeg build script, its own lock and `deny.toml`, and its pin of mr-moqui's `moqui-mesh` and `moqui-media` by commit. Read with A22 and A23 | It links FFmpeg, the one C library that is fed untrusted media, and talks to a radio; never read |
-| E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
+| E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English. That is what "in full" means here; the meaning of every string is not checked (decision 11) | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
 | E8 | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
 
 ### Carried over from round 1
@@ -435,11 +445,11 @@ localized text and wiki seed data under `SCR`, agent cast files under `AI`.
 | 3 | Passes P5 to P7 and P9; the second check (P8) and the lead's Re-check run throughout | Yes |
 | 4 | The register; fixes in batches, High then Medium then confirmed Low; the maps and proofs brought up to date | Yes for High and Medium |
 | 5 | A diff review of what landed after the pin, by the same method on the changed files; the closing sections; the archive | Yes |
-| 6 | The baseline and a review of each change in the pipeline, reporting only (decision 10) | After |
+| 6 | The baseline, kept in the repository, and a review of each change in the pipeline, reporting only and to the maintainers (decisions 10, 14, 15) | After |
 
-A gate for the release, proposed and not one of the ten decisions: no Critical or High open; every Medium fixed or decided by the owner with its
-reason in the entry; every anonymous entry point of pass P1 read by two reviewers; unit E3's answer to "what can a
-user verify about a release" written into the release notes.
+The gate for the release (decision 13), four conditions: no Critical or High open; every Medium fixed, or decided
+by the owner with its reason in the entry; every anonymous entry point of pass P1 read by two reviewers; unit E3's
+answer to "what can a user verify about a release" written into the release notes.
 
 Because findings are recorded openly as found (decision 6), a High found late is public before it is fixed. The gate
 is what covers that: the release waits for its fix.
@@ -452,7 +462,8 @@ parallelize as round 3's did.
 
 ## Decisions
 
-Decided by the owner on 2026-12-15. Each line gives the answer and where the plan carries it.
+Decided by the owner on 2026-12-15, the first ten and then five that those left open. Each line gives the answer and
+where the plan carries it.
 
 | # | Point | Decided 2026-12-15 | In the plan |
 | --- | --- | --- | --- |
@@ -466,27 +477,28 @@ Decided by the owner on 2026-12-15. Each line gives the answer and where the pla
 | 8 | Easy wins that add surface | They wait for round 2 | The paragraph under [check first](#check-first) |
 | 9 | The threat model | The owner owns it and corrects a draft | Step 1; phase 0 |
 | 10 | After the release | A review of each change in the project's own pipeline that reports only and never blocks a merge | [After the release](#after-the-release) |
+| 11 | What "in full" means for mr-l10n | The scan: every message scanned, every flagged one read, the security-relevant ones compared with the English. The meaning of every Spanish and Chinese string is not checked | Unit E7 |
+| 12 | Advisories outside Cargo | The usual tool checks for npm, Gradle and the webroot libraries. `cargo deny` stays for Cargo | Step 8, its fifth kind of run; unit E2 |
+| 13 | The release gate | Accepted as proposed: its four conditions are the gate | [Order of work](#order-of-work) |
+| 14 | After 0.1.0, where a change review's report goes | To the maintainers only. The public log shows only that the review ran | [After the release](#after-the-release) |
+| 15 | The baseline file | In the repository | [After the release](#after-the-release) |
 
-### What the answers leave open
+### How two of the answers fit the rest
 
-None of these stops phase 0. Each needs a word from the owner before the phase named.
+- **Decision 12 and step 8's "no network".** A registry check needs a network, and step 8 gave the four kinds of
+  run none. The plan squares them by making the registry checks a fifth kind with its own container: lock files and
+  manifests only, access to the registry or advisory service only, nothing installed, no project code. The rule
+  that no project code runs with a network holds everywhere.
+- **Decisions 14 and 15.** The baseline is public in the tree and a change review's report is not. So a finding made
+  after 0.1.0 enters the baseline only once SECURITY.md's process has made it public; until then it stays in the
+  maintainers' report.
 
-1. **What "in full" means for mr-l10n** (before unit E7). Unit E7 scans all 73,572 messages by script, reads every one
-   the scan flags, and compares the security-relevant ones with the English. It does not check the meaning of every
-   Spanish and Chinese string, which is a translation review and needs readers of both languages. If "in full" means
-   that too, E7 grows by that much.
-2. **Advisories outside Cargo** (before unit E2). `cargo deny` covers the Cargo lock files. The two npm locks
-   (656 packages), the Gradle dependencies and the webroot libraries have no check chosen. The usual npm check asks
-   the registry about package names, which are public in the lock files; the alternative is reading versions against
-   the advisory lists by hand.
-3. **The release gate** (before phase 4). It is still this plan's proposal. With the whole plan before 0.1.0 and
-   findings open as found, the gate is what decides when the release can go.
-4. **After 0.1.0, where a change review's report goes** (before phase 6). SECURITY.md has findings reported privately
-   from 0.1.0, and a job's log in a public repository is public. A report-only review either writes where only the
-   maintainers read, or its findings are public the moment the job ends.
-5. **The baseline file** (before phase 6). What it would hold (the accepted, kept by decision and deferred entries)
-   is already public in the two registers, so it can live in the tree. It was part of the suggestion the owner did
-   not take under decision 6, so the plan no longer says to keep it private; say if it should be.
+### Left to the reviewers
+
+Nothing is left for the owner. Two choices are left to whoever does the work, and each is recorded in its report: which
+standard scanner reads the Gradle dependencies and the webroot manifest (unit E2; it has to work from the lock or
+manifest alone), and where the maintainers-only report is written when the pipeline job is built (phase 6;
+SECURITY.md's private report to the Board is the model).
 
 ## Coverage
 
@@ -515,11 +527,12 @@ in full after the tables, each with **Holds if**, **Re-check** and **Fix**.
 ## After the release
 
 - A baseline of the known findings (accepted, kept by decision, deferred) so that a later review reports only what
-  is new. Its contents are already public in the two registers ([open point 5](#what-the-answers-leave-open)).
+  is new. It is kept in the repository (decision 15): what it holds is already public in the two registers. A
+  finding made after 0.1.0 joins it only once it is public under SECURITY.md.
 - A review of each change, bounded and read-only, on the files the change touches and their callers. It reports only
   and never blocks a merge (decision 10). On the project's own pipeline it is a job in `ci.xml`'s `check` pipeline,
-  made by the method of this plan and not with the skill's scripts (decision 4). Where its report goes after 0.1.0
-  is [open point 4](#what-the-answers-leave-open).
+  made by the method of this plan and not with the skill's scripts (decision 4). Its report is written where only the
+  maintainers read it, and the public log shows only that the review ran (decision 14).
 - The entry point table of pass P1 and the limits table of pass P4 regenerated in the pipeline, so a new route with
   a missing control shows as a diff.
 - `cargo deny` with advisories in the `check` pipeline (decision 7), and the checks [Release-Checks](Release-Checks.md) plans for
