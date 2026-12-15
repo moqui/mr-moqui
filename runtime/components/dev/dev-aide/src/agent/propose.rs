@@ -282,6 +282,14 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         return Err(ToolError::new("no_files", "A change set names at least one file."));
     }
     let context = session_context(ctx, Tier::Extend)?;
+    if mode::planning(ctx) {
+        for change in &mut set.files {
+            let text = format!("{} {}", set.summary, change.text.as_deref().unwrap_or_default());
+            if let Some(file) = plan_files::placed(ctx, &context, &change.file, &text) {
+                change.file = file;
+            }
+        }
+    }
     let prepared = prepare(&context, &set)?;
     let plan_allows = mode::planning(ctx)
         .then(|| plan_files::allowed(ctx, &context, &prepared))

@@ -14,4 +14,4 @@ Leave out a part with nothing to say.
 - **Commits**: one line each, in order, by repository.
 - **Risks and questions**: what is hard to undo, what you did not check, what is left out on purpose.
 
-The plan is kept in a file the user can read and edit: give `present_plan` its `text`, with the files named as `component://...`, and it is written in the plan folder of the component it is about. Or write the `.md` there yourself with `propose_edit` (no approval) and present it with `file`.
+The plan is kept in a file the user can read and edit: give `present_plan` its `text`, with each file named as `component://...` (or `crates/...`), and it is written in `plans/assist/` (or `plan/assist/`) of the project it is most about. Or write it yourself with `propose_edit`, no approval needed: a name alone (`Order-Dates.md`) goes in that folder, and a path in `plan/` or `plans/` of another project where you say. Then present it with `file`.

@@ -236,9 +236,10 @@ choice. Only the drawer's and the terminal's conversations have modes.
 - **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
   canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
-- **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file: in `plan/` of a site
-  component or one developed here, or in `plans/` of the framework's repository when Settings marks it as developed here
-  (`dev-aide/src/agent/plan_files.rs`; no link, no other folder). A new file, or one that is as Plan wrote it earlier in
+- **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file, in `plan/` or `plans/` of
+  a site component, a component developed here, or a repository developed here, the framework's included
+  (`dev-aide/src/agent/plan_files.rs`; no link on the way, no other folder). A name with no folder goes in the default
+  folder below. A new file, or one that is as Plan wrote it earlier in
   the conversation, is written with no card: its approval row is Executed with the decision channel `mode` and its
   `targetName` is the file, which is what a client shows as a step that opens it. Any other file asks first.
 - **What the user does is never refused**: approving a card that already waited when Plan was turned on, and a button of a
@@ -264,11 +265,13 @@ choice. Only the drawer's and the terminal's conversations have modes.
   it, so nothing is written anew.
 - **Where a plan is kept.** For a run with the development tools, in a file wherever the user has a place for it: a plan
   presented as `text` is written by `present_plan` itself (`PlanKeeper`, which dev-aide's `agent/plan_files.rs`
-  registers) under the rules of a plan file above. It goes in the plan folder of the component its text names most, else
-  the framework's `plans/`, else the site component's `plan/`; its name is from the title (`Order-Dates.md`), with a
-  number when that is taken, so no file Plan did not write is changed. The plan's `file` names it, git shows it as an
+  registers) under the rules of a plan file above. Such plans are for the work at hand, so they have a folder of their own in
+  the project the plan names most (the framework's components and crates are one project, its repository), else in the
+  site component: `plans/assist/` when the project has a `plans/` folder, else `plan/assist/`, made when a plan is
+  written. The name is from the title (`Order-Dates.md`), with a number when that is taken, so no file Plan did not write
+  is changed. The plan's `file` names it, git shows it as an
   uncommitted change, and nothing is committed. The user may edit it: what the file says when it is presented is what
-  the approval binds. Assist, and a user with no such folder, have the plan in the conversation alone.
+  the approval binds. Assist, and a user with no site component and nothing developed here, have the plan in the conversation alone.
 - **Tried, not only described.** `present_plan` with `action: "try"` runs a list of service tools (`calls`, each as
   `run_tool` takes it) in order in one [sim run](#on-the-server), where nothing is kept, and answers for each the rows it
   would change and how many (`tools/plan_try.rs`). Where the server has no sim it says so. A screen save, and what

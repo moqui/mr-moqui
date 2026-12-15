@@ -285,6 +285,17 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
     })
 }
 
+/// The file of `written` ([`files_written`]) that `name` names: as it is answered, or by its file name alone, the last
+/// written of those.
+#[must_use]
+pub fn file_named(written: &[Json], name: &str) -> Option<String> {
+    let files = || written.iter().rev().filter_map(|entry| entry["file"].as_str());
+    files()
+        .find(|file| *file == name)
+        .or_else(|| files().find(|file| file.rsplit('/').next() == Some(name)))
+        .map(str::to_string)
+}
+
 /// The refusal of a new call of a tool classed as a write, before it runs: one added later is refused with no thought
 /// of Plan. A tool that writes what Plan allows says so ([`AgentTool::plans`]) and is checked when it asks.
 pub(crate) fn before(ctx: &TurnContext<'_>, tool: &dyn AgentTool) -> Option<ToolOutcome> {

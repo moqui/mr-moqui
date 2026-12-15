@@ -729,8 +729,9 @@ ends it.
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
 each change still asking. `propose_edit`, a real `try_service` run, the git and group
 server writes and what `terminal` types are refused until then; `terminal` may read a session when you let it. Its
-plan is kept in a `.md` file, which it writes without asking: in `plan/` of a site component or one you develop, or in
-`plans/` of the framework's checkout when you develop that, never over a file that was there before. You can read it, edit
+plan is kept in a `.md` file, which it writes without asking: in `plans/assist/` of the site component or the project you
+develop that it is about (the framework's checkout too), or `plan/assist/` when that has no `plans/` folder, never over a
+file that was there before. Name another place in a `plan/` or `plans/` folder if you want it there. You can read it, edit
 it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or

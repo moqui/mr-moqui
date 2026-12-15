@@ -752,8 +752,11 @@ fn read(ctx: &TurnContext<'_>) -> Result<ToolOutcome, ToolError> {
 fn show(ctx: &mut TurnContext<'_>, mut plan: Presented) -> Result<ToolOutcome, ToolError> {
     let mut hash = None;
     if let Some(file) = &plan.file {
-        let now = file_now(ctx, file)?;
+        // by its file name alone too
+        let file = mode::file_named(&mode::files_written(ctx), file).unwrap_or_else(|| file.clone());
+        let now = file_now(ctx, &file)?;
         hash = now.hash;
+        plan.file = Some(now.file);
         plan = Presented::of(&Presented { text: now.text, ..plan }.args())?;
     } else {
         let earlier = waiting(ctx).ok().and_then(|stored| stored.file().map(str::to_string));

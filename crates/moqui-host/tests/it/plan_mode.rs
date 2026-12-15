@@ -178,6 +178,10 @@ fn gate() -> crate::common::Gate {
                 "components/addon/upstream-app/component.xml",
                 r#"<component name="upstream-app"/>"#,
             ),
+            (
+                "components/addon/bare-app/component.xml",
+                r#"<component name="bare-app"/>"#,
+            ),
         ],
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
     )
@@ -251,6 +255,7 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
     std::fs::write(site.join("plan/Mine.md"), "# Mine\n").unwrap();
     std::os::unix::fs::symlink(site.join("component.xml"), site.join("plan/link.md")).unwrap();
     std::os::unix::fs::symlink(site.join("new.xml"), site.join("plan/dangling.md")).unwrap();
+    std::os::unix::fs::symlink(site.join("nowhere"), site.join("plan/away")).unwrap();
     let propose = |file: &str, change: Json| {
         let mut change = change;
         change["file"] = json!(file);
@@ -273,6 +278,14 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
         (propose("component://my-site/plan/Orders.xml", text()), false),
         (propose("component://my-site/screen/Orders.md", text()), false),
         (propose("component://upstream-app/plan/Orders.md", text()), false),
+        (propose("component://my-site/plans/../plan.md", text()), false),
+        (propose("component://my-site/plan/away/Orders.md", text()), false),
+        // a name with no folder goes to the folder of the plans made here, which is not there yet
+        (propose("Short.md", text()), true),
+        (
+            propose("Short.md", json!({"edits": [{"old": "a field", "new": "no field"}]})),
+            true,
+        ),
     ];
     let made_calls: Vec<(String, Json)> = made.iter().map(|(call, _)| call.clone()).collect();
     let (run_id, state, results) = planning(
@@ -296,7 +309,11 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
         "# Orders\n\nAdd two fields.\n"
     );
     assert_eq!(std::fs::read_to_string(site.join("plan/Mine.md")).unwrap(), "# Mine\n");
-    for absent in ["screen/Orders.md", "plan/Orders.xml", "new.xml"] {
+    assert_eq!(
+        std::fs::read_to_string(site.join("plan/assist/Short.md")).unwrap(),
+        "# Orders\n\nAdd no field.\n"
+    );
+    for absent in ["screen/Orders.md", "plan/Orders.xml", "new.xml", "nowhere", "plan.md"] {
         assert!(!site.join(absent).exists(), "{absent}");
     }
     let mut decided: Vec<String> = factory
@@ -316,23 +333,28 @@ fn plan_files(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
         })
         .collect();
     decided.sort();
-    assert_eq!(decided, ["AgaExecuted mode", "AgaExecuted mode", "AgaPending "]);
+    let mut expected = vec!["AgaExecuted mode"; 4];
+    expected.push("AgaPending ");
+    assert_eq!(decided, expected);
 }
 
-/// A plan presented as text goes in a file of the plan folder of the component it names, the site's or one of a root
-/// developed here, with no card for the file and never over one that is there. It outlives its approval: the user edits
-/// the file, and what it says then is what the next run presents.
+/// A plan presented as text goes in a file of the project it names, the site component or one of a root developed here:
+/// in `plans/assist/` when it has a `plans/` folder, else in `plan/assist/`, made for it when neither is there; with no
+/// card for the file and never over one that is there. It outlives its approval: the user edits the file, and what it
+/// says then is what the next run presents.
 fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::path::Path) {
-    let upstream = site.with_file_name("upstream-app");
-    let mut root = factory.entity().unwrap().make_value("moqui.dev.DevAideRoot").unwrap();
-    root.set("rootId", Value::string("PLAN_UP"));
-    root.set("location", Value::string(upstream.display().to_string()));
-    root.set("developed", Value::string("Y"));
+    let (upstream, bare) = (site.with_file_name("upstream-app"), site.with_file_name("bare-app"));
     {
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();
-        root.create(&factory.entity().unwrap()).unwrap();
+        for (id, location) in [("PLAN_UP", &upstream), ("PLAN_BARE", &bare)] {
+            let mut root = factory.entity().unwrap().make_value("moqui.dev.DevAideRoot").unwrap();
+            root.set("rootId", Value::string(id));
+            root.set("location", Value::string(location.display().to_string()));
+            root.set("developed", Value::string("Y"));
+            root.create(&factory.entity().unwrap()).unwrap();
+        }
     }
     let plan = |component: &str| {
         calls(&[(
@@ -341,7 +363,8 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
                 "text": format!("Add it in component://{component}/entity/Orders.xml.")}),
         )])
     };
-    std::fs::write(site.join("plan/Order-Dates.md"), "# Mine\n").unwrap();
+    std::fs::write(site.join("plan/assist/Order-Dates.md"), "# Mine\n").unwrap();
+    std::fs::create_dir(upstream.join("plans")).unwrap();
     let card = |run_id: &str| {
         let facade = factory.entity().unwrap();
         let run = run::load_run(&facade, run_id).unwrap().unwrap();
@@ -349,14 +372,15 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
             .unwrap()
             .unwrap()
     };
+    let kept_at = "component://my-site/plan/assist/Order-Dates-2.md";
     let (run_id, state, _) = planning(factory, vec![plan("my-site")]);
     assert_eq!(state, RunState::InputRequired);
-    assert_eq!(card(&run_id).args["file"], "component://my-site/plan/Order-Dates-2.md");
+    assert_eq!(card(&run_id).args["file"], kept_at);
     assert_eq!(
-        std::fs::read_to_string(site.join("plan/Order-Dates.md")).unwrap(),
+        std::fs::read_to_string(site.join("plan/assist/Order-Dates.md")).unwrap(),
         "# Mine\n"
     );
-    let file = site.join("plan/Order-Dates-2.md");
+    let file = site.join("plan/assist/Order-Dates-2.md");
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(
         kept.starts_with("# Order dates\n") && kept.contains("1. Add the field"),
@@ -364,12 +388,20 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
     );
     assert_eq!(card(&run_id).args["text"].as_str().map(str::trim), Some(kept.trim()));
 
-    let (developed, _, _) = planning(factory, vec![plan("upstream-app")]);
-    assert_eq!(
-        card(&developed).args["file"],
-        "component://upstream-app/plan/Order-Dates.md"
-    );
-    assert!(upstream.join("plan/Order-Dates.md").exists());
+    assert!(!bare.join("plan").exists());
+    for (component, folder) in [("upstream-app", "plans/assist"), ("bare-app", "plan/assist")] {
+        let (other, _, _) = planning(factory, vec![plan(component)]);
+        assert_eq!(
+            card(&other).args["file"],
+            format!("component://{component}/{folder}/Order-Dates.md")
+        );
+        assert!(site
+            .with_file_name(component)
+            .join(folder)
+            .join("Order-Dates.md")
+            .exists());
+    }
+    assert!(!upstream.join("plan").exists());
 
     // the first one's wait runs out, the user edits the file, and it is presented as it is now
     let facade = factory.entity().unwrap();
@@ -411,7 +443,7 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
         RunState::InputRequired
     );
     let again = card(&next.run_id);
-    assert_eq!(again.args["file"], "component://my-site/plan/Order-Dates-2.md");
+    assert_eq!(again.args["file"], kept_at);
     assert!(
         again.args["text"]
             .as_str()
@@ -420,7 +452,7 @@ fn a_plan_is_kept_in_a_file(factory: &Arc<ExecutionContextFactory>, site: &std::
         "{}",
         again.args
     );
-    assert!(!site.join("plan/Order-Dates-3.md").exists());
+    assert!(!site.join("plan/assist/Order-Dates-3.md").exists());
 }
 
 /// A plan's service calls are tried in order in the sim: each says the rows it would change on what the one before it

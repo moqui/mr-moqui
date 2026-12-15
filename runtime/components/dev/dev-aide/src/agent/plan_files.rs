@@ -11,16 +11,18 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! The files Plan may write (docs/ai/Assist.md, Modes): a Markdown file of a plan folder, `plans/` of the framework's
-//! repository when Settings marks it as developed here, or `plan/` of a developed or a site component. `propose_edit`
-//! takes nothing else in Plan. Such a file is written with no card, recorded with the decision channel `mode`, when it
-//! is new or as Plan wrote it earlier in the conversation; any other asks first.
+//! The files Plan may write (docs/ai/Assist.md, Modes): a Markdown file in `plan/` or `plans/` of a project of the
+//! instance's own work, a site component, one developed here, or the top of a repository developed here (the
+//! framework's). `propose_edit` takes nothing else in Plan. Such a file is written with no card, recorded with the
+//! decision channel `mode`, when it is new or as Plan wrote it earlier in the conversation; any other asks first.
 //!
-//! A plan presented as text goes in such a file too, where the user has a folder for it ([`PlanFolder`]): it outlives
-//! its approval, shows in git status, and the user may edit it.
+//! The plans of Plan are for work at hand and mostly pass, so by default they have a folder of their own: `plans/assist/`
+//! of the project the plan is about when it has a `plans/` folder, else `plan/assist/` ([`default_folder`]). A plan
+//! presented as text goes there ([`PlanFolder`]), and so does a file named with no folder: it outlives its approval,
+//! shows in git status, and the user may edit it.
 
 use std::cmp::Reverse;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use moqui_llm::approval::mode::{self, PlanAllows};
 use moqui_llm::run::context::TurnContext;
@@ -30,55 +32,64 @@ use serde_json::Value as Json;
 
 use super::propose::Prepared;
 use super::NamedFile;
-use crate::roots::{self, Root};
+use crate::roots::Root;
 use crate::tier::Tier;
 use crate::workspace::{save_text, sha256, Context};
 
-/// The plan folder of the framework's repository, and that of a component.
-const FRAMEWORK_FOLDER: &str = "plans";
-const COMPONENT_FOLDER: &str = "plan";
+/// The plan folders of a project, the one looked for first first, and the folder in it of the plans made here.
+const FOLDERS: [&str; 2] = ["plans", "plan"];
+const ASSIST: &str = "assist";
 
-/// Whether `inside` (a path in the folder's parent) is a Markdown file in `folder`.
-fn is_plan(inside: &str, folder: &str) -> bool {
-    inside
-        .strip_prefix(folder)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .is_some_and(|name| {
-            name.ends_with(".md") && !name.split('/').any(|part| part.is_empty() || part.starts_with('.'))
-        })
+/// Whether `inside` (a path in a project) is a Markdown file in one of its plan folders.
+fn is_plan(inside: &str) -> bool {
+    FOLDERS.iter().any(|folder| {
+        inside
+            .strip_prefix(folder)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|name| {
+                name.ends_with(".md") && !name.split('/').any(|part| part.is_empty() || part.starts_with('.'))
+            })
+    })
 }
 
-/// Whether the file at `relative` in `root`, the instance's own work, is a plan's: `framework` says the root is the
-/// framework's repository, developed here.
-fn is_plan_of(root: &Root, relative: &str, framework: bool) -> bool {
-    if let Some(component) = root.component_of(relative).filter(|_| root.is_own_path(relative)) {
-        let inside = relative.strip_prefix(&component.path).unwrap_or(relative);
-        if is_plan(inside.trim_start_matches('/'), COMPONENT_FOLDER) {
-            return true;
-        }
-    }
-    framework && is_plan(relative, FRAMEWORK_FOLDER)
+/// Whether the file at `relative` in `root` is a plan's: of a component that is the instance's own work, or of a root
+/// developed here.
+fn is_plan_of(root: &Root, relative: &str) -> bool {
+    let inside = root
+        .component_of(relative)
+        .filter(|_| root.is_own_path(relative))
+        .and_then(|component| relative.strip_prefix(&component.path));
+    inside.is_some_and(|inside| is_plan(inside.trim_start_matches('/'))) || (root.developed && is_plan(relative))
 }
 
-/// Whether `root` is the framework's repository, developed here (a session's worktree of it too).
+/// Where the plans made in Plan go in the project at `project`; the folder may not be there yet.
+fn default_folder(project: &Path) -> PathBuf {
+    // a link is no folder of the project's
+    let plans = project.join(FOLDERS[0]);
+    let there = std::fs::symlink_metadata(&plans).is_ok_and(|meta| meta.is_dir());
+    let folder = if there { plans } else { project.join(FOLDERS[1]) };
+    folder.join(ASSIST)
+}
+
+/// Whether `root` is the framework's repository.
 fn is_framework(context: &Context, root: &Root) -> bool {
-    let main = root
-        .worktree_of
-        .as_deref()
-        .and_then(|id| roots::find(&context.roots, id))
-        .unwrap_or(root);
-    main.developed
-        && std::fs::canonicalize(context.factory.framework_dir()).is_ok_and(|dir| dir.starts_with(&main.path))
+    std::fs::canonicalize(context.factory.framework_dir()).is_ok_and(|dir| dir.starts_with(&root.path))
 }
 
 /// Whether `file` is a plan's: in a plan folder of the instance's own work, with no link in the way.
 fn is_plan_file(context: &Context, file: &NamedFile<'_>) -> bool {
-    // a link in the way, or the file itself one, leads somewhere else: the path must be where it says
-    let straight = context
-        .resolve(file.root, &file.relative)
-        .is_ok_and(|resolved| resolved.real == file.relative)
-        && !std::fs::symlink_metadata(file.root.path.join(&file.relative)).is_ok_and(|meta| meta.is_symlink());
-    straight && is_plan_of(file.root, &file.relative, is_framework(context, file.root))
+    // a link on the way, or the file itself one, leads somewhere else, a link to nothing too: the path must be where it
+    // says
+    let mut at = file.root.path.clone();
+    let linked = file.relative.split('/').any(|part| {
+        at.push(part);
+        std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.is_symlink())
+    });
+    let straight = !linked
+        && context
+            .resolve(file.root, &file.relative)
+            .is_ok_and(|resolved| resolved.real == file.relative);
+    straight && is_plan_of(file.root, &file.relative)
 }
 
 /// Whether `text` is what Plan wrote to the file `shown` in this conversation, one of `written`
@@ -103,13 +114,8 @@ pub(super) fn allowed(
     for file in prepared {
         if !is_plan_file(context, &file.named) {
             return Err(mode::refusal(ctx).hint(format!(
-                "Plan writes only a plan's own .md file: in {COMPONENT_FOLDER}/ of a site component or one developed \
-                 here{}. {} is not one. Give the plan's text to present_plan, which keeps it in its file.",
-                if is_framework(context, file.named.root) {
-                    format!(", or in {FRAMEWORK_FOLDER}/ of the framework")
-                } else {
-                    String::new()
-                },
+                "Plan writes only a plan's own .md file, in plan/ or plans/ of a site component or a project developed \
+                 here. {} is not one. Give the plan's text to present_plan, which keeps it in its file.",
                 file.named.shown
             )));
         }
@@ -127,43 +133,78 @@ pub(super) fn allowed(
     })
 }
 
-/// The plan folders a plan of `text` may go in, the best first: of the component it names most, the framework's when it
-/// is there (the plans of the framework's own components go there), the site component's, then those the instance's other
-/// own components have, and last the first of them.
+/// A project of the instance's own work that a plan may be about.
+#[derive(Debug)]
+struct Project {
+    path: PathBuf,
+    /// How often the plan names it.
+    named: usize,
+    /// The default site component, where an extension goes when nothing else is said.
+    site: bool,
+}
+
+/// The projects of `root` that are the instance's own work, with how often `text` names each: a site component or one
+/// developed here by its location, and the framework's repository, when it is developed here, by its components and its
+/// crates, since they are one project. `loaded` are the loaded components and `site` the default site component.
+fn projects_of(root: &Root, framework: bool, loaded: &[String], site: Option<&str>, text: &str) -> Vec<Project> {
+    let mut projects = Vec::new();
+    let mut whole = text.matches("crates/").count();
+    for component in &root.components {
+        if !(component.site || root.developed) || !loaded.contains(&component.name) {
+            continue;
+        }
+        let named = text.matches(&format!("component://{}/", component.name)).count();
+        if framework && !component.site {
+            whole += named;
+            continue;
+        }
+        projects.push(Project {
+            path: root.path.join(&component.path),
+            named,
+            site: site == Some(component.name.as_str()),
+        });
+    }
+    // a repository that is no component: the framework's, or one added in Settings
+    if root.developed && (framework || root.components.is_empty()) {
+        projects.push(Project {
+            path: root.path.clone(),
+            named: if framework { whole } else { 0 },
+            site: false,
+        });
+    }
+    projects
+}
+
+/// The default plan folders of the projects a plan of `text` may be about, the best first: the one it names most, then
+/// the site component's.
 fn folders(context: &Context, text: &str) -> Vec<PathBuf> {
     let loaded = super::loaded_names(context);
     let site = super::loaded_site(context);
-    let mut ranked: Vec<((u8, Reverse<usize>), PathBuf)> = Vec::new();
-    for root in &context.roots {
-        if root.read_only || root.worktree_of.is_some() || root.hosted_branch.is_some() {
-            continue;
-        }
-        let framework = is_framework(context, root);
-        let plans = root.path.join(FRAMEWORK_FOLDER);
-        if framework && plans.is_dir() {
-            ranked.push(((1, Reverse(0)), plans));
-        }
-        for component in &root.components {
-            if !(component.site || root.developed) || !loaded.contains(&component.name) {
-                continue;
-            }
-            let folder = root.path.join(&component.path).join(COMPONENT_FOLDER);
-            let there = folder.is_dir();
-            let named = text.matches(&format!("component://{}/", component.name)).count();
-            let rank = if named > 0 && (component.site || there || !framework) {
-                0
-            } else if site.as_deref() == Some(component.name.as_str()) {
-                2
-            } else if there {
-                3
-            } else {
-                4
-            };
-            ranked.push(((rank, Reverse(named)), folder));
-        }
+    let mut projects: Vec<Project> = context
+        .roots
+        .iter()
+        .filter(|root| !root.read_only && root.worktree_of.is_none() && root.hosted_branch.is_none())
+        .flat_map(|root| projects_of(root, is_framework(context, root), &loaded, site.as_deref(), text))
+        .collect();
+    projects.sort_by_key(|project| (Reverse(project.named), !project.site));
+    projects
+        .into_iter()
+        .map(|project| default_folder(&project.path))
+        .collect()
+}
+
+/// The file of a change set in Plan that is named with no folder (`Orders.md`): the one Plan wrote by that name, else one
+/// in the default folder of the project `text` is about. `None` for a name with a place.
+pub(super) fn placed(ctx: &TurnContext<'_>, context: &Context, named: &str, text: &str) -> Option<String> {
+    let name = named.trim();
+    if name.contains(['/', '\\', ':']) || !name.ends_with(".md") {
+        return None;
     }
-    ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().map(|(_, folder)| folder).collect()
+    if let Some(known) = mode::file_named(&mode::files_written(ctx), name) {
+        return Some(known);
+    }
+    let folder = folders(context, text).into_iter().next()?;
+    Some(folder.join(name).display().to_string())
 }
 
 /// A plan's file name from its title, as the plans of this repository are named: `Order-Dates` of "Order dates".
@@ -302,7 +343,7 @@ pub(super) fn written_text(written: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_plan, is_plan_of, name_of};
+    use super::{default_folder, is_plan, is_plan_of, name_of, projects_of};
     use crate::roots::{Root, RootComponent, RootKind};
 
     fn root(developed: bool) -> Root {
@@ -336,11 +377,12 @@ mod tests {
     /// A plan's file is a Markdown file in its folder and nowhere else.
     #[test]
     fn only_a_markdown_file_of_the_folder_is_a_plans() {
-        assert!(is_plan("plan/Orders.md", "plan") && is_plan("plan/2026/Orders.md", "plan"));
+        for plan in ["plan/Orders.md", "plans/Orders.md", "plans/assist/Orders.md"] {
+            assert!(is_plan(plan), "{plan}");
+        }
         for other in [
             "plan/Orders.xml",
             "plan/Orders.md.sh",
-            "plans/Orders.md",
             "plan.md",
             "planning/Orders.md",
             "screen/plan/Orders.md",
@@ -348,7 +390,7 @@ mod tests {
             "plan/.git/x.md",
             "plan/../screen/x.md",
         ] {
-            assert!(!is_plan(other, "plan"), "{other}");
+            assert!(!is_plan(other), "{other}");
         }
     }
 
@@ -361,19 +403,50 @@ mod tests {
         assert!(name_of(&"x".repeat(200)).len() <= 60);
     }
 
-    /// A site component's `plan/` is the site's; an upstream one's only where the root is developed here, as the
-    /// framework's `plans/` is.
+    /// A plan is written in a plan folder of a site component, and of a component or a repository only where it is
+    /// developed here.
     #[test]
     fn a_plan_is_written_only_in_the_instances_own_work() {
         let site = "runtime/components/addon/my-site/plan/Orders.md";
-        let upstream = "runtime/components/base/framework/plan/Orders.md";
-        let framework = "plans/Orders.md";
+        let upstream = "runtime/components/base/framework/plans/Orders.md";
+        let repository = "plans/Orders.md";
         let installed = root(false);
-        assert!(is_plan_of(&installed, site, false));
-        assert!(!is_plan_of(&installed, upstream, false));
-        assert!(!is_plan_of(&installed, framework, false));
+        assert!(is_plan_of(&installed, site));
+        assert!(!is_plan_of(&installed, upstream) && !is_plan_of(&installed, repository));
         let developed = root(true);
-        assert!(is_plan_of(&developed, upstream, true) && is_plan_of(&developed, framework, true));
-        assert!(!is_plan_of(&developed, "docs/plans/Orders.md", true));
+        assert!(is_plan_of(&developed, upstream) && is_plan_of(&developed, repository));
+        assert!(!is_plan_of(&developed, "docs/plans/Orders.md"));
+    }
+
+    /// The plans made here have a folder of their own in the project's plans, `plan/` when it has no `plans/`.
+    #[test]
+    fn plans_go_in_the_assist_folder_of_the_projects_plans() {
+        let dir = std::env::temp_dir().join(format!("moqui-plan-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(default_folder(&dir), dir.join("plan/assist"), "neither is there");
+        assert!(!dir.join("plan").exists(), "nothing is made for a plan not written");
+        std::fs::create_dir(dir.join("plan")).unwrap();
+        assert_eq!(default_folder(&dir), dir.join("plan/assist"));
+        std::fs::create_dir(dir.join("plans")).unwrap();
+        assert_eq!(default_folder(&dir), dir.join("plans/assist"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The framework's own components and crates are one project, its repository; a site component is its own, and an
+    /// upstream repository is none.
+    #[test]
+    fn a_plan_is_about_the_project_it_names() {
+        let loaded = ["framework".to_string(), "my-site".to_string()];
+        let text =
+            "Change component://framework/entity/A.xml and crates/moqui-llm/src/b.rs, then component://my-site/x.xml";
+        let named = |developed: bool| -> Vec<(String, usize, bool)> {
+            projects_of(&root(developed), true, &loaded, Some("my-site"), text)
+                .into_iter()
+                .map(|project| (project.path.display().to_string(), project.named, project.site))
+                .collect()
+        };
+        let site = ("/r/runtime/components/addon/my-site".to_string(), 1, true);
+        assert_eq!(named(true), [site.clone(), ("/r".to_string(), 2, false)]);
+        assert_eq!(named(false), [site]);
     }
 }
