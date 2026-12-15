@@ -1290,6 +1290,21 @@ said in the polite region.
 - A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
   plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
 
+**The plan's card** (`m-assist-plan`, the card body of the kind `plan`, with buttons of its own: `assist.approvalCards`).
+While it waits it has the plan as Markdown, rendered as an answer is, in a box that scrolls (Show all of it); its summary and
+steps where the text does not say them; what was tried first with nothing kept (`present_plan`'s try, `try_service`,
+`run_specs`, each with its short result) or that nothing was; and its file, a link to Dev AIDE's Workspace for a user who has
+Dev Assist.
+
+- **Approve, ask for each change** (for Assist **Approve, show me each step**), and **Approve, auto-approve** when the server
+  offers it (`plan.next`): `decide` with the `mode`. **Keep planning** asks what should change and sends it as the feedback.
+  **Edit the plan**, for one in a file, has its Markdown and its steps, one a line, and approves them as edited; a refusal of the
+  edits shows on the card, which stays open with them.
+- Decided, the card is its steps with their state, and the text folds. It reads Approved, Completed, Changes asked,
+  Replaced by a newer plan, or Expired with **Go on with the plan**, which asks the agent to present it again.
+- Copy, Download and the apps' response actions (saving to Files or Knowledge where an app has one) take the whole plan as
+  one document.
+
 **Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
 through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the
 English stays in `moqui.assist.labelsEn`. mr-l10n carries their es and zh rows (`EsWebrootDelta.xml`,

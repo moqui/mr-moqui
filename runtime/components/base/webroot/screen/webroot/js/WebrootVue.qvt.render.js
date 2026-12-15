@@ -2910,6 +2910,347 @@
               ], 8, ["data-mode"]))
             }
         } },
+        "m-assist-plan": { hash: "9355b23c", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, createVNode: _createVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_m_assist_markdown = _resolveComponent("m-assist-markdown")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_input = _resolveComponent("q-input")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_m_assist_plan_file = _resolveComponent("m-assist-plan-file")
+
+              return (_openBlock(), _createElementBlock("div", {
+                class: "m-assist-plan",
+                "data-assist-plan": "",
+                "data-state": _ctx.state
+              }, [
+                (_ctx.state === 'expired')
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 0,
+                      class: "text-caption q-mb-xs"
+                    }, _toDisplayString(_ctx.labels.planExpiredNote), 1))
+                  : _createCommentVNode("", true),
+                (_ctx.plan)
+                  ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                      (_ctx.summary)
+                        ? (_openBlock(), _createBlock(_component_m_assist_markdown, {
+                            key: 0,
+                            text: _ctx.summary,
+                            class: "q-mb-xs",
+                            "data-assist-plan-summary": ""
+                          }, null, 8, ["text"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.list.length)
+                        ? (_openBlock(), _createElementBlock("ol", {
+                            key: 1,
+                            class: "m-assist-plan-steps",
+                            "data-assist-plan-steps": ""
+                          }, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.list, (step, at) => {
+                              return (_openBlock(), _createElementBlock("li", {
+                                key: at,
+                                "data-done": _ctx.tracked ? (step.done ? 'true' : 'false') : undefined
+                              }, [
+                                (_ctx.tracked)
+                                  ? (_openBlock(), _createBlock(_component_q_icon, {
+                                      key: 0,
+                                      name: step.done ? 'sym_o_check_circle' : 'sym_o_radio_button_unchecked',
+                                      size: "xs",
+                                      class: _normalizeClass(step.done ? 'm-assist-plan-done' : 'm-muted'),
+                                      "aria-label": step.done ? _ctx.labels.planStepDone : _ctx.labels.planStepOpen,
+                                      role: "img"
+                                    }, null, 8, ["name", "class", "aria-label"]))
+                                  : (_openBlock(), _createElementBlock("span", {
+                                      key: 1,
+                                      "aria-hidden": "true"
+                                    }, _toDisplayString(at + 1) + ".", 1)),
+                                _createElementVNode("span", null, _toDisplayString(_ctx.plain(step.text)), 1)
+                              ], 8, ["data-done"]))
+                            }), 128))
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_ctx.textShown)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 2,
+                            class: _normalizeClass(["m-assist-plan-text", {'m-assist-plan-text--all': _ctx.all || !_ctx.long}]),
+                            tabindex: "0",
+                            role: "region",
+                            "aria-label": _ctx.plan.title,
+                            "data-assist-plan-text": ""
+                          }, [
+                            _createVNode(_component_m_assist_markdown, { text: _ctx.body }, null, 8, ["text"])
+                          ], 10, ["aria-label"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.editing)
+                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                            _createVNode(_component_q_input, {
+                              modelValue: _ctx.text,
+                              "onUpdate:modelValue": $event => ((_ctx.text) = $event),
+                              type: "textarea",
+                              autogrow: "",
+                              dense: "",
+                              outlined: "",
+                              "stack-label": "",
+                              label: _ctx.labels.planText,
+                              "input-class": "m-assist-plan-edit",
+                              class: "q-mt-sm",
+                              "data-assist-plan-edit": "text"
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                            _createVNode(_component_q_input, {
+                              modelValue: _ctx.steps,
+                              "onUpdate:modelValue": $event => ((_ctx.steps) = $event),
+                              type: "textarea",
+                              autogrow: "",
+                              dense: "",
+                              outlined: "",
+                              "stack-label": "",
+                              label: _ctx.labels.planSteps,
+                              class: "q-mt-sm",
+                              "data-assist-plan-edit": "steps"
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
+                          ], 64))
+                        : _createCommentVNode("", true),
+                      _createElementVNode("div", { class: "row items-center q-gutter-x-xs" }, [
+                        (_ctx.textShown && _ctx.long)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 0,
+                              flat: "",
+                              dense: "",
+                              "no-caps": "",
+                              size: "sm",
+                              icon: _ctx.all ? 'sym_o_unfold_less' : 'sym_o_unfold_more',
+                              label: _ctx.all ? _ctx.labels.planShowLess : _ctx.labels.planShowAll,
+                              "data-assist-action": "plan-all",
+                              onClick: $event => (_ctx.all = !_ctx.all)
+                            }, null, 8, ["icon", "label", "onClick"]))
+                          : _createCommentVNode("", true),
+                        (!_ctx.pending && _ctx.body)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 1,
+                              flat: "",
+                              dense: "",
+                              "no-caps": "",
+                              size: "sm",
+                              icon: _ctx.textShown ? 'sym_o_expand_less' : 'sym_o_expand_more',
+                              label: _ctx.textShown ? _ctx.labels.planHide : _ctx.labels.planShow,
+                              "aria-expanded": _ctx.textShown ? 'true' : 'false',
+                              "data-assist-action": "plan-show",
+                              onClick: $event => (_ctx.open = !_ctx.textShown)
+                            }, null, 8, ["icon", "label", "aria-expanded", "onClick"]))
+                          : _createCommentVNode("", true),
+                        (!_ctx.editing)
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                round: "",
+                                dense: "",
+                                size: "sm",
+                                icon: "sym_o_content_copy",
+                                "aria-label": _ctx.labels.copy,
+                                "data-assist-action": "plan-copy",
+                                onClick: _ctx.copy
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_tooltip, null, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.labels.copy), 1)
+                                    ]),
+                                    _: 1
+                                  })
+                                ]),
+                                _: 1
+                              }, 8, ["aria-label", "onClick"]),
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.actions, (action) => {
+                                return (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: action.key,
+                                  flat: "",
+                                  round: "",
+                                  dense: "",
+                                  size: "sm",
+                                  icon: action.icon || 'sym_o_bolt',
+                                  "aria-label": action.label,
+                                  "data-assist-response-action": action.key,
+                                  onClick: $event => (_ctx.keep(action))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_tooltip, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(action.label), 1)
+                                      ]),
+                                      _: 2
+                                    }, 1024)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["icon", "aria-label", "data-assist-response-action", "onClick"]))
+                              }), 128))
+                            ], 64))
+                          : _createCommentVNode("", true)
+                      ]),
+                      (_ctx.plan.file)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 4,
+                            class: "text-caption"
+                          }, [
+                            _createVNode(_component_m_assist_plan_file, {
+                              file: _ctx.plan.file
+                            }, null, 8, ["file"])
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_ctx.pending)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 5,
+                            class: "text-caption m-muted q-mt-xs",
+                            "data-assist-plan-tried": ""
+                          }, [
+                            (_ctx.tried.length)
+                              ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                  _createTextVNode(_toDisplayString(_ctx.labels.planTried) + ":", 1),
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.tried, (one) => {
+                                    return (_openBlock(), _createElementBlock("div", {
+                                      key: one.key,
+                                      class: "m-assist-plan-try"
+                                    }, [
+                                      _createVNode(_component_q_icon, {
+                                        name: one.failed ? 'sym_o_error' : 'sym_o_science',
+                                        size: "xs",
+                                        color: one.failed ? 'negative' : undefined
+                                      }, null, 8, ["name", "color"]),
+                                      _createTextVNode(" " + _toDisplayString(one.text), 1),
+                                      (one.brief)
+                                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                            _createTextVNode(" (" + _toDisplayString(one.brief) + ")", 1)
+                                          ], 64))
+                                        : _createCommentVNode("", true)
+                                    ]))
+                                  }), 128))
+                                ], 64))
+                              : (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                                  _createTextVNode(_toDisplayString(_ctx.labels.planNotTried), 1)
+                                ], 64))
+                          ]))
+                        : _createCommentVNode("", true)
+                    ], 64))
+                  : _createCommentVNode("", true),
+                (_ctx.error)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 2,
+                      class: "text-caption text-negative q-mt-xs",
+                      role: "alert",
+                      "data-assist-plan-error": ""
+                    }, _toDisplayString(_ctx.error), 1))
+                  : _createCommentVNode("", true),
+                (_ctx.waits)
+                  ? (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
+                      (_ctx.asking)
+                        ? (_openBlock(), _createBlock(_component_q_input, {
+                            key: 0,
+                            modelValue: _ctx.feedback,
+                            "onUpdate:modelValue": $event => ((_ctx.feedback) = $event),
+                            type: "textarea",
+                            autogrow: "",
+                            dense: "",
+                            outlined: "",
+                            autofocus: "",
+                            label: _ctx.labels.planFeedback,
+                            class: "q-mt-sm",
+                            "data-assist-feedback": ""
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]))
+                        : _createCommentVNode("", true),
+                      _createElementVNode("div", { class: "row q-gutter-xs q-mt-xs" }, [
+                        (!_ctx.asking)
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.next, (choice, at) => {
+                                return (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: choice.mode,
+                                  unelevated: "",
+                                  "no-caps": "",
+                                  dense: "",
+                                  color: at ? undefined : 'primary',
+                                  class: _normalizeClass(at ? 'm-btn-tonal' : undefined),
+                                  label: choice.label,
+                                  loading: _ctx.busy,
+                                  disable: _ctx.editing && !_ctx.editedSteps.length,
+                                  "data-assist-action": "approve",
+                                  "data-mode": choice.mode,
+                                  onClick: $event => (_ctx.approve(choice.mode))
+                                }, null, 8, ["color", "class", "label", "loading", "disable", "data-mode", "onClick"]))
+                              }), 128)),
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                "no-caps": "",
+                                dense: "",
+                                label: _ctx.labels.planKeep,
+                                disable: _ctx.busy,
+                                "data-assist-action": "reject",
+                                onClick: $event => (_ctx.asking = true)
+                              }, null, 8, ["label", "disable", "onClick"]),
+                              (_ctx.plan && _ctx.plan.file && !_ctx.editing)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 0,
+                                    flat: "",
+                                    "no-caps": "",
+                                    dense: "",
+                                    label: _ctx.labels.planEdit,
+                                    disable: _ctx.busy,
+                                    "data-assist-action": "plan-edit",
+                                    onClick: _ctx.edit
+                                  }, null, 8, ["label", "disable", "onClick"]))
+                                : _createCommentVNode("", true),
+                              (_ctx.editing)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 1,
+                                    flat: "",
+                                    "no-caps": "",
+                                    dense: "",
+                                    label: _ctx.labels.planDiscardEdits,
+                                    disable: _ctx.busy,
+                                    "data-assist-action": "plan-edit-discard",
+                                    onClick: $event => (_ctx.editing = false)
+                                  }, null, 8, ["label", "disable", "onClick"]))
+                                : _createCommentVNode("", true)
+                            ], 64))
+                          : (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                              _createVNode(_component_q_btn, {
+                                unelevated: "",
+                                "no-caps": "",
+                                dense: "",
+                                color: "primary",
+                                label: _ctx.labels.planKeep,
+                                loading: _ctx.busy,
+                                "data-assist-action": "reject-send",
+                                onClick: _ctx.keepPlanning
+                              }, null, 8, ["label", "loading", "onClick"]),
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                "no-caps": "",
+                                dense: "",
+                                label: _ctx.labels.cancel,
+                                disable: _ctx.busy,
+                                "data-assist-action": "reject-cancel",
+                                onClick: $event => (_ctx.asking = false)
+                              }, null, 8, ["label", "disable", "onClick"])
+                            ], 64))
+                      ])
+                    ], 64))
+                  : _createCommentVNode("", true),
+                (_ctx.view.canGoOn)
+                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                      key: 4,
+                      unelevated: "",
+                      "no-caps": "",
+                      dense: "",
+                      color: "primary",
+                      class: "q-mt-xs",
+                      label: _ctx.labels.planGoOn,
+                      "data-assist-action": "plan-go-on",
+                      onClick: _ctx.goOn
+                    }, null, 8, ["label", "onClick"]))
+                  : _createCommentVNode("", true)
+              ], 8, ["data-state"]))
+            }
+        } },
         "m-assist-plan-file": { hash: "9b065eb1", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode } = Vue
 

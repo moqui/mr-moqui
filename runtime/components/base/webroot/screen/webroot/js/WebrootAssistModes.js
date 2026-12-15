@@ -5,6 +5,7 @@
  *   - the mode of the conversation: Manual (each change asks), Plan (nothing changes until the user approves a plan) or
  *     Auto-approve where the server lists it. The chip under the composer (m-assist-mode) shows it, and a click, its menu,
  *     Shift+Tab in the composer, /plan and /mode change it;
+ *   - the plan's card (m-assist-plan, an approval of the kind "plan"): the plan, its decisions, and its steps as they are done;
  *   - what Plan says of a step (m-assist-step-mode): a write it refused, and a plan file it wrote, which opens in Dev AIDE.
  *
  * Loaded after WebrootAssist.js and before WebrootVue.qvt.js (qapps.xml), whose registry takes its components. The drawer
@@ -361,6 +362,107 @@
         template: '<div v-if="result.planRefused" class="m-assist-step-mode" data-assist-plan-refused>{{labels.modeRefused}}</div>' +
             '<div v-else-if="files.length" class="m-assist-step-mode"><m-assist-plan-file v-for="file in files" :key="file" :file="file"></m-assist-plan-file></div>'
     };
+
+    // The plan on its card, with its own buttons. While it waits: the plan as text, what was tried, the approvals the server
+    // offers, Keep planning with what to change, and Edit for a plan in a file. Decided: its steps with their state, the text folded.
+    components["m-assist-plan"] = {
+        name: "mAssistPlan",
+        props: { card: Object, pending: Boolean },
+        data() { return { asking: false, feedback: "", editing: false, text: "", steps: "", open: null, all: false, error: "" }; },
+        computed: {
+            labels() { return assist.namedLabels(); },
+            view() { return modes.of(S().convo, this.card); },
+            state() { return this.view.state; },
+            plan() { return this.view.plan; },
+            busy() { return !!S().busy["approval:" + this.card.approvalId]; },
+            next() {
+                const next = (this.card.plan && this.card.plan.next) || [];
+                return (next.length ? next : ["manual"]).map((mode) => ({ mode, label: mode === "auto" ? this.labels.planApproveAuto
+                    : modes.isAssist() ? this.labels.planApproveManualAssist : this.labels.planApproveManual }));
+            },
+            body() { return this.plan ? String(this.plan.text || "").trim() : ""; },
+            // what the text says already is not said twice while the plan waits; decided, its steps are its state
+            summary() { return this.plan && this.plan.summary && !(this.pending && this.body.indexOf(this.plan.summary) >= 0) && (this.pending || !this.body) ? this.plan.summary : ""; },
+            list() {
+                if (!this.plan || this.state === "superseded") return [];
+                return this.pending && this.plan.steps.every((step) => this.body.indexOf(step.text) >= 0) ? [] : this.plan.steps;
+            },
+            tracked() { return this.view.tracked; },
+            textShown() { return !!this.body && !this.editing && (this.open === null ? this.pending : this.open); },
+            long() { return this.body.length > 900; },
+            tried() { return this.pending ? modes.tried(S().convo, this.card) : []; },
+            editedSteps() { return this.steps.split("\n").map((step) => step.trim()).filter((step) => step); },
+            actions() { return assist.responseActions(); },
+            waits() { return this.pending && this.state === "pending"; }
+        },
+        methods: {
+            plain,
+            // a refusal (edits that are no plan) is said on the card, which stays open with them
+            decide(decision, extra) {
+                this.error = "";
+                return assist.decide(this.card, decision, extra).then((json) => { if (!json) { this.error = S().error; S().error = ""; } });
+            },
+            approve(mode) {
+                const extra = { mode };
+                if (this.editing) {
+                    const { title, summary, file } = this.card.plan;
+                    extra.arguments = { title, summary, steps: this.editedSteps, text: this.text, file };
+                }
+                this.decide("approve", extra);
+            },
+            keepPlanning() { this.decide("reject", { feedback: this.feedback }); },
+            edit() {
+                this.text = this.card.plan.text || "";
+                this.steps = this.plan.steps.map((step) => step.text).join("\n");
+                this.editing = true;
+            },
+            goOn() { assist.send(this.labels.planGoOn); },
+            copy() { if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(modes.document(this.plan)); },
+            keep(action) { assist.runResponseAction(action, modes.document(this.plan)); }
+        },
+        template:
+            '<div class="m-assist-plan" data-assist-plan :data-state="state">' +
+                '<div v-if="state === \'expired\'" class="text-caption q-mb-xs">{{labels.planExpiredNote}}</div>' +
+                '<template v-if="plan">' +
+                    '<m-assist-markdown v-if="summary" :text="summary" class="q-mb-xs" data-assist-plan-summary></m-assist-markdown>' +
+                    '<ol v-if="list.length" class="m-assist-plan-steps" data-assist-plan-steps><li v-for="(step, at) in list" :key="at" :data-done="tracked ? (step.done ? \'true\' : \'false\') : undefined">' +
+                        '<q-icon v-if="tracked" :name="step.done ? \'sym_o_check_circle\' : \'sym_o_radio_button_unchecked\'" size="xs" :class="step.done ? \'m-assist-plan-done\' : \'m-muted\'" :aria-label="step.done ? labels.planStepDone : labels.planStepOpen" role="img"></q-icon>' +
+                        '<span v-else aria-hidden="true">{{at + 1}}.</span><span>{{plain(step.text)}}</span></li></ol>' +
+                    '<div v-if="textShown" class="m-assist-plan-text" :class="{\'m-assist-plan-text--all\': all || !long}" tabindex="0" role="region" :aria-label="plan.title" data-assist-plan-text>' +
+                        '<m-assist-markdown :text="body"></m-assist-markdown></div>' +
+                    '<template v-if="editing">' +
+                        '<q-input v-model="text" type="textarea" autogrow dense outlined stack-label :label="labels.planText" input-class="m-assist-plan-edit" class="q-mt-sm" data-assist-plan-edit="text"></q-input>' +
+                        '<q-input v-model="steps" type="textarea" autogrow dense outlined stack-label :label="labels.planSteps" class="q-mt-sm" data-assist-plan-edit="steps"></q-input></template>' +
+                    '<div class="row items-center q-gutter-x-xs">' +
+                        '<q-btn v-if="textShown && long" flat dense no-caps size="sm" :icon="all ? \'sym_o_unfold_less\' : \'sym_o_unfold_more\'" :label="all ? labels.planShowLess : labels.planShowAll" data-assist-action="plan-all" @click="all = !all"></q-btn>' +
+                        '<q-btn v-if="!pending && body" flat dense no-caps size="sm" :icon="textShown ? \'sym_o_expand_less\' : \'sym_o_expand_more\'" :label="textShown ? labels.planHide : labels.planShow" :aria-expanded="textShown ? \'true\' : \'false\'" data-assist-action="plan-show" @click="open = !textShown"></q-btn>' +
+                        '<template v-if="!editing"><q-btn flat round dense size="sm" icon="sym_o_content_copy" :aria-label="labels.copy" data-assist-action="plan-copy" @click="copy"><q-tooltip>{{labels.copy}}</q-tooltip></q-btn>' +
+                            '<q-btn v-for="action in actions" :key="action.key" flat round dense size="sm" :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label" :data-assist-response-action="action.key" @click="keep(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn></template>' +
+                    '</div>' +
+                    '<div v-if="plan.file" class="text-caption"><m-assist-plan-file :file="plan.file"></m-assist-plan-file></div>' +
+                    '<div v-if="pending" class="text-caption m-muted q-mt-xs" data-assist-plan-tried>' +
+                        '<template v-if="tried.length">{{labels.planTried}}:<div v-for="one in tried" :key="one.key" class="m-assist-plan-try"><q-icon :name="one.failed ? \'sym_o_error\' : \'sym_o_science\'" size="xs" :color="one.failed ? \'negative\' : undefined"></q-icon> {{one.text}}<template v-if="one.brief"> ({{one.brief}})</template></div></template>' +
+                        '<template v-else>{{labels.planNotTried}}</template></div>' +
+                '</template>' +
+                '<div v-if="error" class="text-caption text-negative q-mt-xs" role="alert" data-assist-plan-error>{{error}}</div>' +
+                '<template v-if="waits">' +
+                    '<q-input v-if="asking" v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.planFeedback" class="q-mt-sm" data-assist-feedback></q-input>' +
+                    '<div class="row q-gutter-xs q-mt-xs">' +
+                        '<template v-if="!asking">' +
+                            '<q-btn v-for="(choice, at) in next" :key="choice.mode" unelevated no-caps dense :color="at ? undefined : \'primary\'" :class="at ? \'m-btn-tonal\' : undefined" :label="choice.label" :loading="busy" :disable="editing && !editedSteps.length"' +
+                                ' data-assist-action="approve" :data-mode="choice.mode" @click="approve(choice.mode)"></q-btn>' +
+                            '<q-btn flat no-caps dense :label="labels.planKeep" :disable="busy" data-assist-action="reject" @click="asking = true"></q-btn>' +
+                            '<q-btn v-if="plan && plan.file && !editing" flat no-caps dense :label="labels.planEdit" :disable="busy" data-assist-action="plan-edit" @click="edit"></q-btn>' +
+                            '<q-btn v-if="editing" flat no-caps dense :label="labels.planDiscardEdits" :disable="busy" data-assist-action="plan-edit-discard" @click="editing = false"></q-btn>' +
+                        '</template>' +
+                        '<template v-else><q-btn unelevated no-caps dense color="primary" :label="labels.planKeep" :loading="busy" data-assist-action="reject-send" @click="keepPlanning"></q-btn>' +
+                            '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="reject-cancel" @click="asking = false"></q-btn></template>' +
+                    '</div></template>' +
+                '<q-btn v-if="view.canGoOn" unelevated no-caps dense color="primary" class="q-mt-xs" :label="labels.planGoOn" data-assist-action="plan-go-on" @click="goOn"></q-btn>' +
+            '</div>'
+    };
+    assist.approvalRenderers.plan = "m-assist-plan";
+    assist.approvalCards.plan = { icon: "sym_o_map", badge: (card) => modes.badge(S().convo, card) };
 
     // Before WebrootVue.qvt.js its registry takes them; after it they are registered late on the running application.
     const qvt = moqui.qvt;
