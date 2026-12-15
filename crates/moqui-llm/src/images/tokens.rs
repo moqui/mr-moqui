@@ -26,7 +26,7 @@ use serde_json::{json, Map, Value as Json};
 use moqui_core::service::model_image::fitted;
 
 use super::send::Limits;
-use super::{side_of, ImageRef};
+use super::{side_of, Gone, ImageRef};
 use crate::provider::ModelRequest;
 use crate::registry::Target;
 
@@ -39,7 +39,7 @@ const CLAUDE_PATCH: u32 = 28;
 /// The patch other models are counted by: OpenAI's newer models and Qwen take one token for 32 by 32 pixels, and those
 /// that count by tiles come near it. An estimate: nothing but the provider's report gives the number.
 const OTHER_PATCH: u32 = 32;
-/// Claude scales an image down to this many tokens: the models that take 1568 pixels, and those that take more.
+/// Claude scales an image down to this many tokens: the models before 4.7, and those since.
 const CLAUDE_CAP: u64 = 1568;
 const CLAUDE_LARGE_CAP: u64 = 4784;
 
@@ -60,7 +60,7 @@ impl ImageRule {
         let side = side_of(target.model.behavior.image_max_side);
         let (patch, cap) = if !target.is_claude() {
             (OTHER_PATCH, u64::MAX)
-        } else if side > super::DEFAULT_SIDE {
+        } else if takes_large(&target.model.name) {
             (CLAUDE_PATCH, CLAUDE_LARGE_CAP)
         } else {
             (CLAUDE_PATCH, CLAUDE_CAP)
@@ -79,7 +79,7 @@ impl ImageRule {
         images
             .into_iter()
             .map(|image| {
-                if !self.sees || image.left_out {
+                if !self.sees || image.gone.is_some() {
                     return LINE_TOKENS;
                 }
                 let (width, height) = fitted(image.width, image.height, self.side);
@@ -108,41 +108,68 @@ impl ImageRule {
     }
 }
 
+/// Whether a Claude model's name says 4.7 or later, in any provider's form of it (`claude-opus-4-7`,
+/// `claude-haiku-4-5-20251001`, `claude-3.5-sonnet`, `us.anthropic.claude-sonnet-5-v1:0`). A name with no version is
+/// taken as a later one: counting too many tokens only compacts sooner.
+fn takes_large(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let after = name.split_once("claude").map_or(name.as_str(), |(_, after)| after);
+    // a date is no version
+    let number = |word: &str| word.parse::<u32>().ok().filter(|_| word.len() <= 2);
+    let mut words = after.split(|ch: char| !ch.is_ascii_alphanumeric());
+    let Some(major) = words.by_ref().find_map(number) else {
+        return true;
+    };
+    let minor = words.next().and_then(number).unwrap_or(0);
+    (major, minor) >= (4, 7)
+}
+
 /// Whether `request` carries more images than `target` takes, so the older ones must go.
 pub fn over_limits(request: &ModelRequest, target: &Target) -> bool {
     let shown: Vec<&ImageRef> = request
         .history
         .iter()
         .flat_map(|message| &message.images)
-        .filter(|image| !image.left_out)
+        .filter(|image| image.gone.is_none())
         .collect();
     !shown.is_empty() && ImageRule::of(target).over_limits(&shown).is_some()
 }
 
-/// The key, in a message's or a result part's metadata, of the images left out.
-const LEFT_OUT: &str = "imagesLeftOut";
+/// The keys, in a message's or a result part's metadata, of the images no longer sent, by why.
+const MARKS: [(&str, Gone); 2] = [("imagesLeftOut", Gone::LeftOut), ("imagesLost", Gone::Lost)];
 
 fn key(image: &ImageRef) -> String {
     format!("{}:{}", image.artifact_id, image.part_seq)
 }
 
-/// Mark the `images` the stored `metadata` says were left out.
+/// Mark the `images` the stored `metadata` says are no longer sent.
 pub fn mark(images: &mut [ImageRef], metadata: &Map<String, Json>) {
-    let Some(left_out) = metadata.get(LEFT_OUT).and_then(Json::as_array) else {
-        return;
-    };
-    for image in images {
-        let key = key(image);
-        image.left_out = left_out.iter().any(|known| known.as_str() == Some(&key));
+    for (name, gone) in MARKS {
+        let Some(marked) = metadata.get(name).and_then(Json::as_array) else {
+            continue;
+        };
+        for image in images.iter_mut() {
+            let key = key(image);
+            if marked.iter().any(|known| known.as_str() == Some(&key)) {
+                image.gone = Some(gone);
+            }
+        }
     }
 }
 
-/// Put which of `images` were left out in `metadata`, to be stored. Out: whether any was.
+/// Put which of `images` are no longer sent in `metadata`, to be stored. Out: whether any is.
 pub fn marks(images: &[ImageRef], metadata: &mut Map<String, Json>) -> bool {
-    let left_out: Vec<String> = images.iter().filter(|image| image.left_out).map(key).collect();
-    if left_out.is_empty() {
-        return false;
+    let mut any = false;
+    for (name, gone) in MARKS {
+        let marked: Vec<String> = images
+            .iter()
+            .filter(|image| image.gone == Some(gone))
+            .map(key)
+            .collect();
+        if !marked.is_empty() {
+            metadata.insert(name.to_string(), json!(marked));
+            any = true;
+        }
     }
-    metadata.insert(LEFT_OUT.to_string(), json!(left_out));
-    true
+    any
 }

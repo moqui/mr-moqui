@@ -46,6 +46,7 @@ use super::{
     RUN, TOOL_CALL,
 };
 use crate::images::tokens::{self as image_tokens, ImageRule};
+use crate::images::{send, steady};
 use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
     self, CallOptions, Finish, Message, ModelRequest, ProviderEvent, Recorder, ReplayBag, Role, Signal,
@@ -1836,6 +1837,7 @@ impl Turn {
                 );
             }
         }
+        compactor.settle_images(target, &frozen, &mut history, &mut request)?;
         let mut message = quietly(|| -> Result<EntityValue, Error> {
             let mut row = facade.make_value(MESSAGE)?;
             row.set_sequenced_id_primary(&facade)?;
@@ -1867,7 +1869,11 @@ impl Turn {
                 }
             };
             let smaller = (outcome.changed() && !outcome.full)
-                .then(|| request_from(&frozen, &history, target, compactor.conversation_id));
+                .then(|| request_from(&frozen, &history, target, compactor.conversation_id))
+                .map(|smaller| ModelRequest {
+                    pictures: request.pictures.clone(),
+                    ..smaller
+                });
             overflowed = Some(outcome);
             smaller
         };
@@ -1937,7 +1943,13 @@ impl Turn {
                 reply.finish.error().map(ToString::to_string).unwrap_or_default(),
                 fallback.model.id
             );
-            let again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            let mut again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            if image_tokens::over_limits(&again, fallback) {
+                let window = Window::for_agent(&fallback.model, None, false, self.agent.min_context_window);
+                compactions.push(compactor.run(fallback, &again, &mut history, &window, How::Watermark)?);
+                again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
+            }
+            compactor.settle_images(fallback, &frozen, &mut history, &mut again)?;
             let mut options = CallOptions::new(CallSource::Agent);
             options.user_id = Some(self.run.user_id.clone());
             options.run_id = Some(run_id.clone());
@@ -1952,6 +1964,8 @@ impl Turn {
             });
             options.sink = Some(&mut on_signal);
             reply = provider::call(fallback, &again, &mut options);
+            drop(options);
+            request = again;
         }
         if let Some(fallback) = &fallback {
             down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
@@ -2035,6 +2049,9 @@ impl Turn {
         let mut metadata = serde_json::Map::new();
         if let Some(raw) = &raw {
             metadata.insert("raw".to_string(), json!(raw));
+        }
+        if steady::has_images(&request.history) {
+            metadata.insert(steady::FORM.to_string(), json!(steady::form(target)));
         }
         if reply.attempts == 1 && reply.usage.input > 0 {
             message.set(
@@ -3326,9 +3343,10 @@ impl Compactor<'_> {
         how: How,
     ) -> Result<window::Outcome, Error> {
         let chars = crate::tokens::RequestChars::sent(request, target);
-        // the conversation's own ratio when the provider counted a request of it, else the model's calibration
+        // the conversation's own ratio when the provider counted a request of it without images, else the model's
+        // calibration
         let chars_per_token = match history.anchor {
-            Some((tokens, at)) if tokens > 0 && at > 0 => at as f64 / tokens as f64,
+            Some((tokens, at)) if tokens > 0 && at > 0 && !history.anchor_has_images => at as f64 / tokens as f64,
             _ => crate::tokens::Estimator::for_model(&target.model).k,
         };
         let budget = window::Budget {
@@ -3344,15 +3362,7 @@ impl Compactor<'_> {
             How::Watermark | How::Overflow => window::compact(history, &budget, how == How::Overflow, &mut summarize),
         };
         if outcome.changed() {
-            quietly(|| {
-                in_tx(self.facade, || {
-                    held(self.facade, self.run_id, self.holder, Hold::Lease)?;
-                    window::persist(self.facade, self.conversation_id, history)
-                })
-            })?;
-            for entry in &mut history.entries {
-                entry.dirty = false;
-            }
+            self.store(history)?;
             self.notes.after_compaction(history)?;
             history.anchor = None;
             tracing::info!(
@@ -3365,6 +3375,52 @@ impl Compactor<'_> {
             );
         }
         Ok(outcome)
+    }
+
+    /// Read the images of `request` for `target`, and keep the rule that a model gets an image with the same bytes in
+    /// every call ([`steady`]): what changed since its last reply (the model's side or its sight, a file that is gone)
+    /// is stored, with the reasoning after it stripped, and `request` is made again. Images that cannot be read for
+    /// now are left to the call, which tries again.
+    fn settle_images(
+        &self,
+        target: &Target,
+        frozen: &prompt::FrozenPrefix,
+        history: &mut window::History,
+        request: &mut ModelRequest,
+    ) -> Result<(), Error> {
+        if !send::unresolved(request) {
+            return Ok(());
+        }
+        let (pictures, lost) = match send::resolve(request, target, Some(self.facade)) {
+            Ok((pictures, lost)) => (Some(pictures), lost),
+            Err(error) => {
+                tracing::warn!(
+                    "the images of agent run {} are read again by its call: {error}",
+                    self.run_id
+                );
+                (None, Vec::new())
+            }
+        };
+        if steady::settle(history, target, &lost) {
+            self.store(history)?;
+            *request = request_from(frozen, history, target, self.conversation_id);
+        }
+        request.pictures = pictures;
+        Ok(())
+    }
+
+    /// Store what changed in `history`, while this node holds the run's lease.
+    fn store(&self, history: &mut window::History) -> Result<(), Error> {
+        quietly(|| {
+            in_tx(self.facade, || {
+                held(self.facade, self.run_id, self.holder, Hold::Lease)?;
+                window::persist(self.facade, self.conversation_id, history)
+            })
+        })?;
+        for entry in &mut history.entries {
+            entry.dirty = false;
+        }
+        Ok(())
     }
 
     /// The summary of older turns on the agent's model (answered question 9); `None` when the call does not answer, so

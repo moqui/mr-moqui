@@ -356,7 +356,7 @@ fn image_request(target: &Target, sees: bool) -> ModelRequest {
         height: 800,
         size: 2,
         sha256: "00".to_string(),
-        left_out: false,
+        gone: None,
     };
     let mut request = full_request(target, Vec::new());
     request.history[2].images = vec![image("7", "plan.png")];

@@ -23,9 +23,11 @@ use std::sync::Arc;
 use base64::Engine as _;
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
+use moqui_lib::error::Error;
 use serde_json::{json, Map, Value as Json};
 
-use super::{side_of, store, ImageRef};
+use super::store::{self, Unread};
+use super::{side_of, Gone, ImageRef};
 use crate::conf::ProtocolId;
 use crate::provider::ModelRequest;
 use crate::registry::Target;
@@ -109,12 +111,8 @@ impl std::fmt::Debug for Picture {
     }
 }
 
-/// Which image of the conversation.
-type Key = (String, i64);
-
-fn key(image: &ImageRef) -> Key {
-    (image.artifact_id.clone(), image.part_seq)
-}
+/// Which image of the conversation: its artifact and part.
+pub type Key = (String, i64);
 
 /// What became of an image in a request.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,19 +147,21 @@ impl Pictures {
     }
 
     pub fn show(&mut self, image: &ImageRef, picture: Picture) {
-        self.shown.insert(key(image), Arc::new(picture));
+        self.shown.insert(image.key(), Arc::new(picture));
     }
 
     pub fn sight(&self, image: &ImageRef) -> Sight<'_> {
-        if image.left_out {
-            return Sight::LeftOut;
+        match image.gone {
+            Some(Gone::LeftOut) => return Sight::LeftOut,
+            Some(Gone::Lost) => return Sight::Unread,
+            None => {}
         }
         if let Some(may_turn_on) = self.blind {
             return Sight::Blind { may_turn_on };
         }
-        match self.shown.get(&key(image)) {
+        match self.shown.get(&image.key()) {
             Some(picture) => Sight::Shown(picture),
-            None if self.left_out.contains(&key(image)) => Sight::LeftOut,
+            None if self.left_out.contains(&image.key()) => Sight::LeftOut,
             None => Sight::Unread,
         }
     }
@@ -196,39 +196,56 @@ pub fn unresolved(request: &ModelRequest) -> bool {
 }
 
 /// The images of `request` as `target` gets them, read from where they are stored (through `facade`, else the one of
-/// the context entered): the newest that fit its [`Limits`] (a run left the older ones out for good before, but not for
-/// a fallback model that takes fewer). One that cannot be read is logged and its line says so.
-pub fn resolve(request: &ModelRequest, target: &Target, facade: Option<&EntityFacade>) -> Pictures {
+/// the context entered), and those whose files are gone for good, whose line says so: a run stores that
+/// ([`super::steady::settle`]). The newest that fit its [`Limits`] are shown (a run left the older ones out for good
+/// before).
+///
+/// # Errors
+///
+/// Returns why one could not be read for now: the call is not made, since the model would be sent something else than
+/// before, and may be tried again.
+pub fn resolve(
+    request: &ModelRequest,
+    target: &Target,
+    facade: Option<&EntityFacade>,
+) -> Result<(Pictures, Vec<Key>), Error> {
     if !target.sees_images() {
-        return Pictures::blind(target.endpoint.protocol != ProtocolId::Local);
+        let blind = Pictures::blind(target.endpoint.protocol != ProtocolId::Local);
+        return Ok((blind, Vec::new()));
     }
     let images: Vec<&ImageRef> = request
         .history
         .iter()
         .flat_map(|message| &message.images)
-        .filter(|image| !image.left_out)
+        .filter(|image| image.gone.is_none())
         .collect();
     let (older, newest) = images.split_at(images.len() - Limits::of(target).newest_that_fit(&images));
     let mut pictures = Pictures {
-        left_out: older.iter().map(|image| key(image)).collect(),
+        left_out: older.iter().map(|image| image.key()).collect(),
         ..Pictures::default()
     };
-    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
-        tracing::error!("the images of a model call were not read: no execution context is entered");
-        return pictures;
-    };
-    let Some(facade) = facade.cloned().or_else(|| factory.entity()) else {
-        tracing::error!("the images of a model call were not read: the entity facade is not installed");
-        return pictures;
-    };
+    let mut lost = Vec::new();
+    if newest.is_empty() {
+        return Ok((pictures, lost));
+    }
+    let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| Error::new("no execution context is entered"))?;
+    let facade = facade
+        .cloned()
+        .or_else(|| factory.entity())
+        .ok_or_else(|| Error::new("the entity facade is not installed"))?;
     let side = side_of(target.model.behavior.image_max_side);
     for image in newest {
         match store::rendition(factory.resource(), &facade, image, side) {
             Ok((media_type, bytes)) => pictures.show(image, Picture::new(&media_type, &bytes)),
-            Err(error) => tracing::error!("an image is not sent to model {}: {error}", target.model.id),
+            Err(Unread::Lasting(error)) => {
+                tracing::error!("an image is no longer sent to model {}: {error}", target.model.id);
+                lost.push(image.key());
+            }
+            Err(Unread::Passing(error)) => return Err(error),
         }
     }
-    pictures
+    Ok((pictures, lost))
 }
 
 /// A request's body for the content log: each inline file as its type, size and SHA-256 (the [`ImageRef`]'s own when it

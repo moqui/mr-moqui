@@ -1740,10 +1740,16 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   content log keeps an image's type, size and hash, not the image.
   An image's tokens are counted by its model's rule and apart from the text's (`AgentMessage.metadataJson`
   `promptImageTokens`), so they do not skew the characters a token: on Claude one for each 28 by 28 pixels, at most
-  1,568, or 4,784 with an `image-max-side` over 1568; elsewhere an estimate of one for each 32 by 32. An older image is
+  4,784, or 1,568 on a model before 4.7; elsewhere an estimate of one for each 32 by 32. An older image is
   left out only when the window is compacted, or when a request would pass its provider's limits (then down to half of
   them): its line stays, saying so. Until then every image is sent again in each call, since a changed message loses
   the provider's cache and the reasoning after it.
+  A model gets an image with the same bytes in every call of a conversation (`llm::images::steady`), since the reasoning
+  it gives back is bound to them. Each reply keeps how its images were sent (`AgentMessage.metadataJson` `imageForm`: the
+  long side, or `unseen`). When an administrator changes the model's `image-max-side` or its `vision`, the next call sends
+  the images the new way without that model's reasoning from before. An image whose file is missing or changed is marked
+  lost (`imagesLost`), once, and its line says so. One that cannot be read for now, or waits too long to be scaled, fails
+  the attempt, which is tried again as a provider's error is.
 - **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
   prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
   calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: the images before the

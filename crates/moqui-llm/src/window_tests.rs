@@ -443,7 +443,7 @@ fn image(id: usize) -> ImageRef {
         height: 1568,
         size: 300_000,
         sha256: String::new(),
-        left_out: false,
+        gone: None,
     }
 }
 
@@ -466,7 +466,7 @@ fn seeing(tokens: u64) -> Budget {
 
 /// Which of the conversation's images are still shown.
 fn shown(history: &History) -> Vec<&str> {
-    let images = history.images().filter(|image| !image.left_out);
+    let images = history.images().filter(|image| image.gone.is_none());
     images.map(|image| image.artifact_id.as_str()).collect()
 }
 

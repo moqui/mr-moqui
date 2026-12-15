@@ -1265,15 +1265,28 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
-        // the images are read for this target, again after a compaction
+        // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
+        // of this attempt, never a request without it
+        let mut unread = None;
         if send::unresolved(&request) {
-            let pictures = options.nested(|options| {
+            let read = options.nested(|options| {
                 let facade = options.recorder.as_ref().map(|recorder| recorder.facade);
                 send::resolve(&request, target, facade)
             });
-            request.to_mut().pictures = Some(pictures.unwrap_or_default());
+            match read.unwrap_or_else(|| Err(Error::new("the script engine was not lent"))) {
+                Ok((pictures, _)) => request.to_mut().pictures = Some(pictures),
+                Err(error) => unread = Some(error),
+            }
         }
-        let mut reply = exchange(protocol, target, &request, options, attempts);
+        let mut reply = match unread {
+            Some(error) => {
+                let mut reply = Reply::empty();
+                let message = format!("an image of the request could not be read: {error}");
+                reply.finish = Finish::Error(ProviderError::new(ErrorClass::Server, message));
+                reply
+            }
+            None => exchange(protocol, target, &request, options, attempts),
+        };
         usage.add(&reply.usage);
         call_ids.append(&mut reply.call_ids);
         let out_of_time = options.deadline.is_some_and(|deadline| Instant::now() >= deadline);

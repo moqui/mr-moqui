@@ -17,9 +17,10 @@
 //! `AgentArtifact` with its media type, size in pixels and hash. [`store`] makes and keeps it: once, upright and
 //! without metadata, at the largest size any model takes ([`STORED_SIDE`]). [`send`] reads it for a request, scaled
 //! for the model, or says in the text why the model is not shown it. [`tokens`] counts it, and says which are left out
-//! when a conversation must give room.
+//! when a conversation must give room. [`steady`] keeps what a model was sent the same in every later call.
 
 pub mod send;
+pub mod steady;
 pub mod store;
 pub mod tokens;
 
@@ -61,9 +62,19 @@ pub struct ImageRef {
     pub size: u64,
     /// The SHA-256 of its bytes, in hex.
     pub sha256: String,
-    /// No longer sent ([`tokens`]): its message keeps the line that names it. Never in what is stored of the image.
+    /// Why it is no longer sent: its message keeps the line that names it. Stored with the message ([`tokens::marks`]),
+    /// not with the image.
     #[serde(skip)]
-    pub left_out: bool,
+    pub gone: Option<Gone>,
+}
+
+/// Why an image of a conversation is no longer sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gone {
+    /// To give room ([`tokens`]).
+    LeftOut,
+    /// Its file is missing or changed, or cannot be scaled ([`steady`]).
+    Lost,
 }
 
 impl ImageRef {
@@ -71,18 +82,20 @@ impl ImageRef {
     pub fn reference(&self) -> String {
         crate::assist::files::attachment_ref(&self.artifact_id)
     }
+
+    fn key(&self) -> send::Key {
+        (self.artifact_id.clone(), self.part_seq)
+    }
 }
 
 /// An image a tool gives with its result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToolImage {
+    /// One stored before, of the same user and conversation: the run checks that ([`store::keep`]).
     Stored(ImageRef),
     /// The bytes of one just taken. The run stores it with the result: a read tool runs under the read fence and
     /// writes nothing itself.
-    Taken {
-        name: String,
-        bytes: Arc<[u8]>,
-    },
+    Taken { name: String, bytes: Arc<[u8]> },
 }
 
 /// The data of a tool result's part that names its images; `None` for a result with none.

@@ -16,13 +16,13 @@
 //! ([`crate::retention`]).
 //!
 //! An image is stored once, at [`STORED_SIDE`], and a smaller one for a model that takes less is made the first time it
-//! is sent and stored beside it, as the part whose number is its long side ([`rendition`]). So a conversation may change
-//! models, and every call sends the same bytes, on every node and after an upgrade whose encoder differs: other bytes
+//! is sent and stored beside it, as the part whose number is its long side ([`rendition`]). So a conversation may
+//! change models, and every call sends the same bytes, on every node and after an upgrade whose encoder differs: other bytes
 //! would lose the provider's cache and refuse the reasoning bound to them.
 
 use moqui_core::context::ResourceFacade;
 use moqui_core::entity::{EntityFacade, EntityValue};
-use moqui_core::service::model_image::{self, ModelImage};
+use moqui_core::service::model_image::{self, ModelImage, RenderError};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
@@ -120,7 +120,7 @@ pub fn store_beside(
 }
 
 /// The images of a tool's result, stored, at most [`MAX_RESULT_IMAGES`]; and the lines that say which were not kept and
-/// why. One that fails is logged, and the others are kept.
+/// why. A stored one must be of the same user and conversation. One that fails is logged, and the others are kept.
 pub fn keep(
     resources: &ResourceFacade,
     facade: &EntityFacade,
@@ -130,17 +130,17 @@ pub fn keep(
     let mut kept = Vec::new();
     let mut notes = String::new();
     for image in images {
+        let full = kept.len() >= MAX_RESULT_IMAGES;
         let (name, stored) = match image {
-            ToolImage::Stored(image) if kept.len() < MAX_RESULT_IMAGES => {
-                kept.push(image);
-                continue;
+            ToolImage::Stored(image) => {
+                let found = owned(facade, place, &image.artifact_id, image.part_seq);
+                let mine = found.and_then(|found| found.ok_or_else(|| Error::new("it is not of this conversation")));
+                (image.name, (!full).then_some(mine))
             }
-            ToolImage::Stored(image) => (image.name, None),
-            ToolImage::Taken { name, bytes } if kept.len() < MAX_RESULT_IMAGES => {
-                let stored = store(resources, facade, place, &name, &bytes);
-                (name, Some(stored))
+            ToolImage::Taken { name, bytes } => {
+                let stored = (!full).then(|| store(resources, facade, place, &name, &bytes));
+                (name, stored)
             }
-            ToolImage::Taken { name, .. } => (name, None),
         };
         let why = match stored {
             Some(Ok(image)) => {
@@ -148,7 +148,7 @@ pub fn keep(
                 continue;
             }
             Some(Err(error)) => {
-                tracing::error!("the image {name} of a tool result was not stored: {error}");
+                tracing::error!("the image {name} of a tool result was not kept: {error}");
                 error.to_string()
             }
             None => format!("a result keeps at most {MAX_RESULT_IMAGES} images"),
@@ -202,7 +202,7 @@ fn write_part(
         height: image.height,
         size: image.bytes.len() as u64,
         sha256: moqui_core::resource::blob::blob_id(&image.bytes),
-        left_out: false,
+        gone: None,
     };
     resources.write_bytes(&location, &image.bytes)?;
     let data = json!({
@@ -260,43 +260,137 @@ fn read_part(row: &EntityValue, artifact_id: &str, part_seq: i64) -> Option<(Ima
         height: side("height")?,
         size: data.get("size").and_then(Json::as_u64)?,
         sha256: text("sha256")?,
-        left_out: false,
+        gone: None,
     };
     Some((image, data))
 }
 
+/// The image `name` (`F12`) of the conversation `conversation_id` that belongs to `user_id`: the way in for a name given
+/// from outside, a model's or a client's. `None` when there is no such image, or it is another's.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn of_conversation(
+    facade: &EntityFacade,
+    user_id: &str,
+    conversation_id: &str,
+    name: &str,
+) -> Result<Option<ImageRef>, Error> {
+    let name = name.trim();
+    let id = name.strip_prefix(['F', 'f']).unwrap_or(name);
+    let place = Place {
+        user_id,
+        conversation_id: Some(conversation_id),
+        run_id: None,
+    };
+    // an attached file's own part is first, and its image beside it
+    for part_seq in [i64::from(STORED_SIDE), 1] {
+        if let Some(image) = owned(facade, &place, id, part_seq)? {
+            return Ok(Some(image));
+        }
+    }
+    Ok(None)
+}
+
+/// The image of part `part_seq` of the artifact, when it is `place`'s: the same user's, and the same conversation's
+/// (or with none, the same run's).
+fn owned(
+    facade: &EntityFacade,
+    place: &Place<'_>,
+    artifact_id: &str,
+    part_seq: i64,
+) -> Result<Option<ImageRef>, Error> {
+    let row = quietly(|| {
+        facade
+            .find(ARTIFACT)?
+            .eq("artifactId", Value::string(artifact_id))
+            .disable_authz()
+            .one()
+    })?;
+    let (field, id) = match place.conversation_id {
+        Some(id) => ("conversationId", Some(id)),
+        None => ("runId", place.run_id),
+    };
+    let bound = row.and_then(|row| text_of(&row, field));
+    if id.is_none() || bound.as_deref() != id {
+        return Ok(None);
+    }
+    let image = part(facade, artifact_id, part_seq)?;
+    Ok(image
+        .filter(|(_, data)| data.get("userId").and_then(Json::as_str) == Some(place.user_id))
+        .map(|(image, _)| image))
+}
+
+/// Why a stored image was not read.
+#[derive(Debug)]
+pub enum Unread {
+    /// For now (the database did not answer, every image slot is busy): the call fails and may be tried again.
+    Passing(Error),
+    /// For good (its file is missing or changed, or cannot be scaled).
+    Lasting(Error),
+}
+
+impl Unread {
+    fn lasting(why: String) -> Self {
+        Unread::Lasting(Error::new(why))
+    }
+}
+
+impl From<Error> for Unread {
+    fn from(error: Error) -> Self {
+        Unread::Passing(error)
+    }
+}
+
+/// The images (by artifact) whose next read fails for now, for the tests.
+#[cfg(test)]
+pub(crate) static FAIL_ONCE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// The bytes of a stored image and its part's data, checked against its hash.
-fn read(resources: &ResourceFacade, facade: &EntityFacade, image: &ImageRef) -> Result<(Vec<u8>, Json), Error> {
+fn read(resources: &ResourceFacade, facade: &EntityFacade, image: &ImageRef) -> Result<(Vec<u8>, Json), Unread> {
+    #[cfg(test)]
+    {
+        let mut failing = moqui_lib::sync::lock(&FAIL_ONCE);
+        if let Some(at) = failing.iter().position(|id| *id == image.artifact_id) {
+            failing.remove(at);
+            return Err(Error::new("a read that fails once").into());
+        }
+    }
     let named = || format!("{} ({})", image.reference(), image.name);
     let (_, data) = part(facade, &image.artifact_id, image.part_seq)?
-        .ok_or_else(|| Error::new(format!("the image {} is not stored", named())))?;
+        .ok_or_else(|| Unread::lasting(format!("the image {} is not stored", named())))?;
     let location = data.get("location").and_then(Json::as_str).unwrap_or_default();
-    let bytes = quietly(|| resources.location_bytes(location))?
-        .ok_or_else(|| Error::new(format!("the file of the image {} is missing", named())))?;
+    let bytes = quietly(|| resources.location_bytes(location))
+        .map_err(Error::from)?
+        .ok_or_else(|| Unread::lasting(format!("the file of the image {} is missing", named())))?;
     if moqui_core::resource::blob::blob_id(&bytes) != image.sha256 {
-        return Err(Error::new(format!("the file of the image {} was changed", named())));
+        return Err(Unread::lasting(format!(
+            "the file of the image {} was changed",
+            named()
+        )));
     }
     Ok((bytes, data))
 }
 
 /// `image` with its long side at most `side`, as its media type and bytes: itself when it fits, else the one stored for
-/// that side, made and stored the first time. A build that cannot scale it, or an image that does not decode, sends it
-/// as it is: a provider scales down what is too large.
+/// that side, made and stored the first time. Nothing else is ever sent in its place: other bytes would not be what the
+/// model was sent before ([`super::steady`]).
 ///
 /// # Errors
 ///
-/// Returns an error when the image is not stored, or its file is missing or changed.
+/// Returns why it was not read or made, for now or for good.
 pub fn rendition(
     resources: &ResourceFacade,
     facade: &EntityFacade,
     image: &ImageRef,
     side: u32,
-) -> Result<(String, Vec<u8>), Error> {
+) -> Result<(String, Vec<u8>), Unread> {
     if image.width.max(image.height) <= side {
         let (bytes, _) = read(resources, facade, image)?;
         return Ok((image.media_type.clone(), bytes));
     }
-    let made_before = || -> Result<Option<(String, Vec<u8>)>, Error> {
+    let made_before = || -> Result<Option<(String, Vec<u8>)>, Unread> {
         let Some((scaled, _)) = part(facade, &image.artifact_id, i64::from(side))? else {
             return Ok(None);
         };
@@ -307,13 +401,10 @@ pub fn rendition(
         return Ok(made);
     }
     let (bytes, data) = read(resources, facade, image)?;
-    let scaled = match model_image::render(&bytes, side) {
-        Ok(scaled) => scaled,
-        Err(error) => {
-            tracing::warn!("the image {} is sent at its stored size: {error}", image.reference());
-            return Ok((image.media_type.clone(), bytes));
-        }
-    };
+    let scaled = model_image::render(&bytes, side).map_err(|error| match error {
+        RenderError::Busy(why) => Unread::Passing(Error::new(why)),
+        RenderError::Refused(why) => Unread::lasting(format!("{} cannot be scaled: {why}", image.reference())),
+    })?;
     // a read tool's own model call writes nothing
     if !moqui_core::entity::fence::active() {
         let user_id = data.get("userId").and_then(Json::as_str).unwrap_or_default();
@@ -325,13 +416,7 @@ pub fn rendition(
         });
         if let Err(error) = stored {
             // another call stored it first: both send the stored one
-            if let Some(made) = made_before()? {
-                return Ok(made);
-            }
-            tracing::error!(
-                "the image {} was not stored at {side} px, and is scaled again by the next call: {error}",
-                image.reference()
-            );
+            return made_before()?.ok_or(Unread::Passing(error));
         }
     }
     Ok((scaled.media_type.to_string(), scaled.bytes))

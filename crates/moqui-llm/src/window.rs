@@ -51,7 +51,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Map, Value as Json};
 
 use super::images::tokens::{self as image_tokens, ImageRule, KEEP_IMAGES};
-use super::images::ImageRef;
+use super::images::{Gone, ImageRef};
 use super::prompt::caps;
 use super::provider::{Message, ReplayBag, Role, ToolCall};
 use super::tokens::Window;
@@ -144,6 +144,8 @@ pub struct History {
     /// The prompt tokens the provider reported for the newest reply's request, less those of its images, and that
     /// request's characters.
     pub anchor: Option<(u64, usize)>,
+    /// That request had images, whose tokens are an estimate, so it does not give the text's characters a token.
+    pub anchor_has_images: bool,
 }
 
 impl History {
@@ -342,7 +344,7 @@ pub fn compact(
     };
     let low = budget.window.low;
     let done = |history: &History, outcome: &Outcome| budget.tokens(history) <= low && (!force || outcome.changed());
-    let shown: Vec<&ImageRef> = history.images().filter(|image| !image.left_out).collect();
+    let shown: Vec<&ImageRef> = history.images().filter(|image| image.gone.is_none()).collect();
     let only_images = budget
         .images
         .over_limits(&shown)
@@ -452,12 +454,18 @@ fn leave_images_out(history: &mut History, keep: usize) -> usize {
     let mut kept = 0;
     let mut left_out = 0;
     for entry in history.entries.iter_mut().rev().filter(|entry| !entry.compacted) {
-        for image in entry.message.images.iter_mut().rev().filter(|image| !image.left_out) {
+        for image in entry
+            .message
+            .images
+            .iter_mut()
+            .rev()
+            .filter(|image| image.gone.is_none())
+        {
             if kept < keep {
                 kept += 1;
                 continue;
             }
-            image.left_out = true;
+            image.gone = Some(Gone::LeftOut);
             entry.dirty = true;
             left_out += 1;
         }
@@ -541,7 +549,7 @@ fn strip_reasoning(history: &mut History) -> bool {
 /// left out, since a provider may have bound it to the history before it, which is no longer what is sent (Claude
 /// refuses such a block: "bound to a different conversation"). The reasoning before the first change keeps its
 /// prefix and is sent as it was. Out: whether any was left out.
-fn strip_reasoning_after_change(history: &mut History) -> bool {
+pub(crate) fn strip_reasoning_after_change(history: &mut History) -> bool {
     let Some(first) = history.entries.iter().position(|entry| entry.dirty) else {
         return false;
     };
@@ -1164,6 +1172,7 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
                     metadata.get("promptChars").and_then(Json::as_u64),
                 ) {
                     let of_images = metadata.get("promptImageTokens").and_then(Json::as_u64).unwrap_or(0);
+                    history.anchor_has_images = of_images > 0;
                     history.anchor = Some((
                         tokens.saturating_sub(of_images),
                         usize::try_from(chars).unwrap_or(usize::MAX),
@@ -1206,8 +1215,8 @@ pub fn load(facade: &EntityFacade, conversation_id: &str) -> Result<History, Err
 }
 
 /// Store what a compaction changed, in the transaction in place: digests on the result parts, the images left out on
-/// theirs or on their message, one-line tails and stripped reasoning on the messages, replaced canvases on the call parts, summarized messages as `compacted`, and the
-/// summary on the conversation.
+/// theirs or on their message, one-line tails and stripped reasoning on the messages, replaced canvases on the call
+/// parts, summarized messages as `compacted`, and the summary on the conversation.
 ///
 /// # Errors
 ///

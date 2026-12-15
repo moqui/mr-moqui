@@ -30,6 +30,35 @@ pub struct ModelImage {
     pub height: u32,
 }
 
+/// Why there is no image.
+#[derive(Clone, Debug)]
+pub enum RenderError {
+    /// No image slot came free in time: the same image may be made later.
+    Busy(String),
+    /// The bytes are no image the server reads, are past its limits, or it has no image decoder.
+    Refused(String),
+}
+
+impl std::fmt::Display for RenderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (RenderError::Busy(why) | RenderError::Refused(why)) = self;
+        f.write_str(why)
+    }
+}
+
+impl From<RenderError> for LibError {
+    fn from(error: RenderError) -> Self {
+        LibError::new(error.to_string())
+    }
+}
+
+#[cfg(feature = "image")]
+impl From<LibError> for RenderError {
+    fn from(error: LibError) -> Self {
+        RenderError::Refused(error.message().to_string())
+    }
+}
+
 /// The size of an image of `width` by `height` with its long side at most `max_side`: the same when it fits, else
 /// scaled down with its proportions, no side under 1.
 pub fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
@@ -52,7 +81,7 @@ pub fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
 /// Returns an error when the bytes are not an image the server reads or are past its limits, when no slot came free,
 /// and in a build without the `image` feature.
 #[cfg(feature = "image")]
-pub fn render(bytes: &[u8], max_side: u32) -> Result<ModelImage, LibError> {
+pub fn render(bytes: &[u8], max_side: u32) -> Result<ModelImage, RenderError> {
     render_with(bytes, max_side, LOSSLESS_MAX)
 }
 
@@ -62,9 +91,9 @@ pub fn render(bytes: &[u8], max_side: u32) -> Result<ModelImage, LibError> {
 ///
 /// Always.
 #[cfg(not(feature = "image"))]
-pub fn render(_bytes: &[u8], _max_side: u32) -> Result<ModelImage, LibError> {
-    Err(LibError::new(
-        "no image decoder is built into this server (the image feature)",
+pub fn render(_bytes: &[u8], _max_side: u32) -> Result<ModelImage, RenderError> {
+    Err(RenderError::Refused(
+        "no image decoder is built into this server (the image feature)".to_string(),
     ))
 }
 
@@ -76,12 +105,12 @@ const LOSSLESS_MAX: usize = 1024 * 1024;
 const QUALITIES: [u8; 3] = [90, 80, 65];
 #[cfg(feature = "image")]
 const LOSSY_MAX: usize = 3 * 1024 * 1024;
-/// How long an image waits for its slot: it is made outside any transaction, and a picture is worth the wait.
+/// How long an image waits for its slot: it is made outside any transaction, and a caller may try again.
 #[cfg(feature = "image")]
-const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(feature = "image")]
-fn render_with(bytes: &[u8], max_side: u32, lossless_max: usize) -> Result<ModelImage, LibError> {
+fn render_with(bytes: &[u8], max_side: u32, lossless_max: usize) -> Result<ModelImage, RenderError> {
     use super::images::{decode, image_slot_within, on_white};
     use ::image::codecs::jpeg::JpegEncoder;
     use ::image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
@@ -89,7 +118,7 @@ fn render_with(bytes: &[u8], max_side: u32, lossless_max: usize) -> Result<Model
     use ::image::DynamicImage;
 
     let _slot = image_slot_within(SLOT_WAIT).ok_or_else(|| {
-        LibError::new(format!(
+        RenderError::Busy(format!(
             "no image slot came free in {} s (resource-facade@image-max-concurrent)",
             SLOT_WAIT.as_secs()
         ))

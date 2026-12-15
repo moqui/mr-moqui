@@ -154,8 +154,12 @@ fn turn(bed: &Bed, conversation_id: Option<&str>, camera: &Json) -> String {
         arguments: camera.to_string(),
         pieces: 1,
     };
-    let calls = fake::Reply::steps(vec![call, Step::Finish("tool_calls".to_string())]);
-    fake::script(&bed.endpoint, vec![calls, fake::Reply::text("Done.")]);
+    // each reply gives reasoning back, named by how many requests came before it
+    let replay = |more: usize| Step::Replay(format!("thought {}", fake::requests(&bed.endpoint).len() + more));
+    let calls = fake::Reply::steps(vec![replay(0), call, Step::Finish("tool_calls".to_string())]);
+    let answer = Step::Text("Done.".to_string());
+    let answer = fake::Reply::steps(vec![replay(1), answer, Step::Finish("stop".to_string())]);
+    fake::script(&bed.endpoint, vec![calls, answer]);
     let request = StartRequest {
         user_id: USER.to_string(),
         text: "Look".to_string(),
@@ -169,6 +173,35 @@ fn turn(bed: &Bed, conversation_id: Option<&str>, camera: &Json) -> String {
         RunState::Completed
     );
     started.conversation_id
+}
+
+/// The administrator says the bed's model sees.
+fn see(bed: &Bed) {
+    crate::registry::store_verdict(
+        &bed.facade,
+        &bed.endpoint,
+        "vision",
+        crate::registry::Verdict::Yes,
+        crate::registry::VerdictSource::Admin,
+        None,
+    )
+    .unwrap();
+}
+
+/// The reasoning the last request gave back.
+fn replayed(bed: &Bed) -> Vec<String> {
+    let sent = fake::requests(&bed.endpoint);
+    let messages = sent.last().unwrap()["messages"].as_array().unwrap().clone();
+    messages
+        .iter()
+        .filter_map(|message| message["replay"][0]["token"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The artifacts of the conversation's images, oldest first.
+fn image_ids(bed: &Bed, conversation_id: &str) -> Vec<String> {
+    let history = crate::window::load(&bed.facade, conversation_id).unwrap();
+    history.images().map(|image| image.artifact_id.clone()).collect()
 }
 
 /// The tool results of the last request the model got.
@@ -209,10 +242,8 @@ fn an_image_is_stored_once_and_a_smaller_one_beside_it() {
     assert_eq!(again, small);
 
     resources.write_bytes(&location, b"another picture").unwrap();
-    assert!(store::rendition(resources, &bed.facade, &image, 1568)
-        .unwrap_err()
-        .message()
-        .contains("was changed"));
+    let changed = store::rendition(resources, &bed.facade, &image, 1568);
+    assert!(matches!(changed, Err(store::Unread::Lasting(_))), "{changed:?}");
     assert!(store::store(resources, &bed.facade, &place, "x.png", b"not an image").is_err());
 }
 
@@ -231,15 +262,7 @@ fn a_model_is_shown_pictures_by_its_vision_verdict() {
         "{text}"
     );
 
-    crate::registry::store_verdict(
-        &bed.facade,
-        &bed.endpoint,
-        "vision",
-        crate::registry::Verdict::Yes,
-        crate::registry::VerdictSource::Admin,
-        None,
-    )
-    .unwrap();
+    see(&bed);
     turn(&bed, Some(&conversation_id), &json!({}));
     let seen = results(&bed);
     assert_eq!(seen.len(), 2);
@@ -260,7 +283,7 @@ fn a_model_is_shown_pictures_by_its_vision_verdict() {
     // a compaction leaves the oldest out, and is stored: each call after it sends that
     let mut history = crate::window::load(&bed.facade, &conversation_id).unwrap();
     let (tokens, chars) = history.anchor.unwrap();
-    assert!(tokens > 0 && chars > 0);
+    assert!(tokens > 0 && chars > 0 && history.anchor_has_images);
     let target = crate::facade(&bed.factory)
         .resolve_feature(&bed.facade, "assist")
         .unwrap();
@@ -355,18 +378,38 @@ fn an_images_tokens_follow_the_models_rule() {
         height,
         size: 1,
         sha256: String::new(),
-        left_out: false,
+        gone: None,
     };
     let tokens = |target: &crate::registry::Target, width: u32, height: u32| {
         let rule = ImageRule::of(target);
         // less the line that names it, all an image left out costs
-        let mut gone = image(width, height);
-        gone.left_out = true;
-        rule.tokens([&image(width, height)]) - rule.tokens([&gone])
+        let mut unsent = image(width, height);
+        unsent.gone = Some(Gone::LeftOut);
+        rule.tokens([&image(width, height)]) - rule.tokens([&unsent])
     };
     assert_eq!(tokens(&target, 200, 200), 64);
     assert_eq!(tokens(&target, 1092, 1092), 1521);
-    assert_eq!(tokens(&target, 1920, 1080), 1568, "the standard tier's most");
+    // a later model at the default side: the side is the setting's, the most tokens its own
+    assert_eq!(tokens(&target, 1920, 1080), 56 * 32);
+    assert_eq!(tokens(&target, 1568, 1568), 56 * 56);
+    for older in [
+        "claude-haiku-4-5-20251001",
+        "claude-opus-4-20250514",
+        "claude-3.5-sonnet",
+        "us.anthropic.claude-sonnet-4-6-v1:0",
+    ] {
+        target.model.name = older.to_string();
+        assert_eq!(tokens(&target, 1920, 1080), 1568, "{older}");
+    }
+    for later in [
+        "claude-opus-4-7",
+        "anthropic/claude-opus-4.8",
+        "claude-opus-5",
+        "claude-sonnet-5-5",
+    ] {
+        target.model.name = later.to_string();
+        assert_eq!(tokens(&target, 1920, 1080), 56 * 32, "{later}");
+    }
     target.model.behavior.image_max_side = Some(2576);
     assert_eq!(tokens(&target, 1920, 1080), 2691);
     assert_eq!(tokens(&target, 2576, 1449), 4784);
@@ -374,4 +417,187 @@ fn an_images_tokens_follow_the_models_rule() {
     assert_eq!(tokens(&target, 1920, 1080), 0, "not shown to a model that does not see");
     target.model.behavior.vision = Some(true);
     assert_eq!(tokens(&target, 1920, 1080), 60 * 34);
+}
+
+/// An administrator changes the model's side in the middle of a conversation: the images go at the new one, and the
+/// reasoning made with the old is not sent with them. Nothing more changes after that.
+#[test]
+fn another_side_takes_the_reasoning_made_with_the_old_one_along() {
+    let bed = bed("side", r#"image-max-side="500" reasoning-replay="all""#);
+    let _entered = bed.ctx.enter();
+    see(&bed);
+    let conversation_id = turn(&bed, None, &json!({}));
+    turn(&bed, Some(&conversation_id), &json!({}));
+    let before = results(&bed);
+    // the first came before any picture
+    assert_eq!(replayed(&bed), ["thought 0", "thought 1", "thought 2"]);
+
+    row(
+        &bed.facade,
+        "moqui.llm.LlmModel",
+        &[("modelId", &bed.endpoint), ("imageMaxSide", "400")],
+    );
+    turn(&bed, Some(&conversation_id), &json!({}));
+    let after = results(&bed);
+    assert_ne!(after[0]["images"], before[0]["images"]);
+    assert_eq!(after[0]["text"], before[0]["text"]);
+    assert_eq!(replayed(&bed), ["thought 0", "thought 4"]);
+    turn(&bed, Some(&conversation_id), &json!({}));
+    assert_eq!(results(&bed)[..3], after[..]);
+    assert_eq!(replayed(&bed), ["thought 0", "thought 4", "thought 5", "thought 6"]);
+}
+
+/// A picture that cannot be read for now fails the attempt, and the next sends the same bytes as before. One whose file
+/// is gone is said so for good, though the file comes back, and the reasoning after it goes.
+#[test]
+fn a_picture_not_read_is_never_sent_as_something_else() {
+    let bed = bed("unread", r#"image-max-side="500" reasoning-replay="all""#);
+    let _entered = bed.ctx.enter();
+    see(&bed);
+    let conversation_id = turn(&bed, None, &json!({}));
+    let before = results(&bed);
+    let id = image_ids(&bed, &conversation_id)[0].clone();
+    // the step's own read, and the first attempt of its call
+    moqui_lib::sync::lock(&store::FAIL_ONCE).extend([id.clone(), id.clone()]);
+    turn(&bed, Some(&conversation_id), &json!({}));
+    assert!(!moqui_lib::sync::lock(&store::FAIL_ONCE).contains(&id));
+    let sent = fake::requests(&bed.endpoint);
+    assert_eq!(sent.len(), 4, "the attempt that could not read it sent nothing");
+    for request in &sent[2..] {
+        let messages = request["messages"].as_array().unwrap();
+        assert!(messages.contains(&before[0]), "the same bytes");
+    }
+    assert_eq!(replayed(&bed), ["thought 0", "thought 1", "thought 2"]);
+
+    let location = format!("dbresource://agent/files/{USER}/{id}/image/500.png");
+    let file = bed.facade.read_db_resource_bytes(&location).unwrap().unwrap();
+    bed.factory.resource().delete(&location).unwrap();
+    turn(&bed, Some(&conversation_id), &json!({}));
+    let lost = results(&bed);
+    assert_eq!(lost[0]["images"], Json::Null);
+    let text = lost[0]["text"].as_str().unwrap();
+    assert!(text.contains("Not shown: its file could not be read"), "{text}");
+    assert!(lost[1]["images"].is_array(), "the others are sent");
+    assert_eq!(replayed(&bed), ["thought 0", "thought 4"]);
+    bed.factory.resource().write_bytes(&location, &file).unwrap();
+    turn(&bed, Some(&conversation_id), &json!({}));
+    assert_eq!(results(&bed)[..3], lost[..]);
+    assert_eq!(replayed(&bed), ["thought 0", "thought 4", "thought 5", "thought 6"]);
+}
+
+/// A request over the provider's size for images leaves the oldest out, for this and every later call.
+#[test]
+fn a_run_over_the_providers_limit_leaves_the_oldest_out() {
+    let bed = bed("limit", r#"image-max-side="500" reasoning-replay="all""#);
+    let _entered = bed.ctx.enter();
+    see(&bed);
+    let conversation_id = turn(&bed, None, &json!({}));
+    turn(&bed, Some(&conversation_id), &json!({}));
+    turn(&bed, Some(&conversation_id), &json!({}));
+    // each said to be 8 MB: three are past the 24 MB of base64 of a request, two are not
+    for part in bed
+        .facade
+        .find("moqui.agent.AgentMessagePart")
+        .unwrap()
+        .eq("partKindEnumId", Value::string("AgpkToolResult"))
+        .list()
+        .unwrap()
+        .into_values()
+    {
+        let mut data: Json = serde_json::from_str(&text_of(&part, "dataJson").unwrap()).unwrap();
+        data["images"][0]["size"] = json!(8_000_000);
+        let mut part = part;
+        part.set("dataJson", Value::string(data.to_string()));
+        part.update(&bed.facade).unwrap();
+    }
+    turn(&bed, Some(&conversation_id), &json!({}));
+    let after = results(&bed);
+    let shown: Vec<bool> = after.iter().map(|result| result["images"].is_array()).collect();
+    assert_eq!(shown, [false, true, true, true]);
+    assert!(after[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("An older image, no longer shown"));
+    assert_eq!(
+        replayed(&bed),
+        ["thought 0", "thought 6"],
+        "the reasoning after it goes"
+    );
+    turn(&bed, Some(&conversation_id), &json!({}));
+    assert_eq!(results(&bed)[..4], after[..]);
+}
+
+/// The form is each model's own: a change of one leaves the reasoning of its fallback.
+#[test]
+fn a_changed_form_strips_the_reasoning_of_its_own_model_only() {
+    use crate::conf::{EndpointConf, ModelConf, ProtocolId, ReasoningLevel};
+    use crate::provider::{Message, ReplayBag, ReplayItem};
+    let target = |id: &str| crate::registry::Target {
+        endpoint: EndpointConf::new(id, ProtocolId::ChatCompletions, "http://127.0.0.1:1234"),
+        model: ModelConf::new(id, id, "claude-sonnet-5-5"),
+        reasoning: ReasoningLevel::None,
+        feature: None,
+        fell_back_from: None,
+    };
+    let (mut first, fallback) = (target("first"), target("fallback"));
+    let mut history = crate::window::History::default();
+    let mut user = Message::user("Look");
+    user.images = vec![ImageRef {
+        artifact_id: "1".to_string(),
+        part_seq: 1,
+        name: "x".to_string(),
+        media_type: "image/png".to_string(),
+        width: 10,
+        height: 10,
+        size: 1,
+        sha256: String::new(),
+        gone: None,
+    }];
+    history.entries.push(crate::window::Entry::new(user, "M0", 1));
+    for (seq, by) in [(2, &first), (3, &fallback)] {
+        let mut reply = Message::assistant("Seen.");
+        reply.replay = Some(ReplayBag {
+            endpoint_id: by.endpoint.id.clone(),
+            model_id: by.model.id.clone(),
+            items: vec![ReplayItem::Fake { token: "t".to_string() }],
+        });
+        let mut entry = crate::window::Entry::new(reply, "M", seq);
+        entry.metadata.insert(steady::FORM.to_string(), json!(steady::form(by)));
+        history.entries.push(entry);
+    }
+    assert!(!steady::settle(&mut history, &first, &[]), "nothing changed");
+    first.model.behavior.vision = Some(false);
+    assert!(steady::settle(&mut history, &first, &[]));
+    assert!(!steady::settle(&mut history, &fallback, &[]));
+    let stripped: Vec<bool> = history.entries.iter().map(|entry| entry.reasoning_stripped).collect();
+    assert_eq!(stripped, [false, true, false]);
+}
+
+/// A name from outside finds only an image of the same user and conversation, and a tool cannot give another's.
+#[test]
+fn a_stored_image_is_found_by_its_user_in_its_conversation_only() {
+    let bed = bed("owner", "");
+    let _entered = bed.ctx.enter();
+    let resources = bed.factory.resource();
+    let place = Place {
+        user_id: USER,
+        conversation_id: Some("C1"),
+        run_id: None,
+    };
+    let image = store::store(resources, &bed.facade, &place, "plan.png", &png(40, 20)).unwrap();
+    let find = |user: &str, conversation: &str| {
+        store::of_conversation(&bed.facade, user, conversation, &image.reference()).unwrap()
+    };
+    assert_eq!(find(USER, "C1"), Some(image.clone()));
+    assert_eq!(find("another", "C1"), None);
+    assert_eq!(find(USER, "C2"), None);
+    let given = || vec![ToolImage::Stored(image.clone())];
+    let (kept, note) = store::keep(resources, &bed.facade, &place, given());
+    assert!(kept.contains(&image) && note.is_empty(), "{note}");
+    let elsewhere = Place {
+        conversation_id: Some("C2"),
+        ..place
+    };
+    let (kept, note) = store::keep(resources, &bed.facade, &elsewhere, given());
+    assert!(kept.is_empty() && note.contains("not of this conversation"), "{note}");
 }

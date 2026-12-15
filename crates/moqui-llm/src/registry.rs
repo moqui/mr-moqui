@@ -200,7 +200,7 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns an error when one of the entities cannot be read at all.
+    /// Returns an error when one of the three entities of them cannot be read at all.
     pub fn load(conf: &LlmConf, facade: &EntityFacade) -> Result<Self, Error> {
         let mut registry = Self::from_conf(conf);
         let rows = |entity: &str| -> Result<Vec<EntityValue>, Error> {
@@ -215,7 +215,13 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
-        registry.apply_vision_rows(&rows(LLM_MODEL_CAPABILITY)?);
+        // the verdicts only add to the models: without them each has its default
+        match rows(LLM_MODEL_CAPABILITY) {
+            Ok(rows) => registry.apply_vision_rows(&rows),
+            Err(error) => registry.problems.push(format!(
+                "the LlmModelCapability rows could not be read, so no vision verdict applies: {error}"
+            )),
+        }
         Ok(registry)
     }
 

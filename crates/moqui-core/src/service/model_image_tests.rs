@@ -64,11 +64,11 @@ fn a_screenshot_stays_lossless_and_a_photo_is_a_jpeg() {
     .unwrap();
     assert_eq!(photo.media_type, "image/jpeg");
 
-    assert!(render(b"not an image", 1568).is_err());
+    assert!(matches!(render(b"not an image", 1568), Err(RenderError::Refused(_))));
 }
 
 #[cfg(not(feature = "image"))]
 #[test]
 fn a_build_with_no_decoder_says_so() {
-    assert!(render(b"", 1568).unwrap_err().message().contains("image feature"));
+    assert!(render(b"", 1568).unwrap_err().to_string().contains("image feature"));
 }
