@@ -2964,7 +2964,12 @@ impl Turn {
         match outcome {
             ToolOutcome::Done(result) => {
                 // outside the read fence: an over-cap result is stored as the call's artifact, with the result
-                let (text, artifact) = spill.finish(&result.text);
+                // (a page of an artifact is never stored as another: it fits the cap, else it is cut)
+                let (text, artifact) = if call.name == "data" && call.arguments.get("artifact").is_some() {
+                    (spill.fit(&result.text), None)
+                } else {
+                    spill.finish(&result.text)
+                };
                 let text = text + &note;
                 quietly(|| {
                     store_result_with(

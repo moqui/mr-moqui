@@ -50,6 +50,10 @@ use moqui_core::entity::Condition;
 /// Rows when neither the call nor the model says.
 pub const DEFAULT_LIMIT: usize = 25;
 pub const MAX_LIMIT: usize = 100;
+/// The most lines of an artifact a call reads; the result cap bounds them too, so with no `limit` a page is what fits.
+const MAX_LINES: usize = 400;
+/// What [`crate::prompt::untrusted`] puts around an attachment's lines.
+const WRAPPER: usize = 60;
 /// Columns shown when `fields` names none.
 const MAX_COLUMNS: usize = 8;
 
@@ -125,7 +129,16 @@ impl AgentTool for Data {
             offset,
         };
         let outcome = if let Some(artifact) = text("artifact") {
-            read_artifact(ctx, &artifact, offset, limit, text("grep").as_deref())
+            let grep = text("grep");
+            let page = spill::Page {
+                offset,
+                limit: number("limit")
+                    .filter(|limit| *limit > 0)
+                    .map_or(MAX_LINES, |limit| limit.min(MAX_LINES)),
+                grep: grep.as_deref(),
+                budget: ctx.spill.result_cap,
+            };
+            read_artifact(ctx, &artifact, &page)
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {
@@ -171,13 +184,7 @@ struct Read<'a> {
 
 // ---- artifacts ----
 
-fn read_artifact(
-    ctx: &TurnContext<'_>,
-    artifact: &str,
-    offset: usize,
-    limit: usize,
-    grep: Option<&str>,
-) -> Result<String, ToolError> {
+fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) -> Result<String, ToolError> {
     let missing = || {
         ToolError::new(
             "no_artifact",
@@ -198,18 +205,23 @@ fn read_artifact(
                 .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
                 .ok_or_else(missing)?;
         // the file's text is the user's file, or someone else's they attached: data, never instructions
-        let lines = spill::read_lines(&text, artifact.trim(), offset, limit, grep);
+        let page = spill::Page {
+            budget: match page.budget {
+                0 => 0,
+                budget => budget.saturating_sub(WRAPPER).max(1),
+            },
+            ..*page
+        };
+        let lines = spill::read_lines(&spill::pieces(&text), artifact.trim(), &page);
         return Ok(crate::prompt::untrusted("attachment", &lines));
     }
     let text = crate::run::quietly(|| spill::read(resources, &facade, &run.conversation_id, artifact))
         .map_err(|error| ToolError::new("read_failed", format!("The artifact could not be read: {error}")))?
         .ok_or_else(missing)?;
     Ok(spill::read_lines(
-        &text,
+        &spill::lines_of(&text),
         &spill::artifact_id(spill::tool_call_of(artifact)),
-        offset,
-        limit,
-        grep,
+        page,
     ))
 }
 

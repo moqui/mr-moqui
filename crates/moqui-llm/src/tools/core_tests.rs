@@ -605,7 +605,7 @@ fn a_result_over_the_cap_is_spilled_and_read_back_in_the_next_turn() {
     assert!(whole.contains("E30 | Thing number 30"), "the whole result is stored");
 
     // the next turn of the conversation reads it on, and greps it
-    let (_, results) = run_turn(
+    let (second, results) = run_turn(
         &bed,
         StartRequest {
             conversation_id: Some(first.conversation_id.clone()),
@@ -616,6 +616,7 @@ fn a_result_over_the_cap_is_spilled_and_read_back_in_the_next_turn() {
                 tool("p2", "data", json!({"artifact": artifact, "offset": 30, "limit": 3})),
                 tool("p3", "data", json!({"artifact": artifact, "grep": "number 17 "})),
                 tool("p4", "data", json!({"artifact": "A999999"})),
+                tool("p6", "data", json!({"artifact": artifact})),
             ]),
             fake::Reply::text("The last are E28 to E30."),
         ],
@@ -631,6 +632,28 @@ fn a_result_over_the_cap_is_spilled_and_read_back_in_the_next_turn() {
     assert!(read[2].starts_with("E29 |"), "{}", results[0]);
     assert!(results[1].contains(": E17 | Thing number 17"), "{}", results[1]);
     assert!(results[2].starts_with("{\"error\":\"no_artifact\""), "{}", results[2]);
+    // a page with no limit is what fits the cap, and no read of an artifact stores another
+    assert!(results[3].chars().count() <= 1500, "{}", results[3]);
+    assert!(
+        results[3]
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with(&format!("more: data artifact={artifact} offset=")),
+        "{}",
+        results[3]
+    );
+    let calls_made = bed
+        .facade
+        .find("moqui.agent.AgentToolCall")
+        .unwrap()
+        .eq("runId", Value::string(&second.run_id))
+        .list()
+        .unwrap();
+    assert!(calls_made
+        .values()
+        .iter()
+        .all(|call| text_of(call, "spillLocation").is_none()));
 
     // another conversation does not see it
     let (_, results) = run_turn(

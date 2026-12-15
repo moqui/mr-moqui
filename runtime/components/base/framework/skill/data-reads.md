@@ -34,5 +34,7 @@ field, `-field` for descending.
 
 ## Artifacts and grep
 A result past the size limit ends `artifact A12 (312 rows, 48,210 chars): data artifact=A12 offset=40, or grep=text`.
-`data artifact=A12 offset=40` reads on from that line; `data artifact=A12 grep=Acme` gives the lines with Acme,
-numbered. Read only what the answer needs.
+`data artifact=A12 offset=40` reads on from that line, as many lines as fit, and `more:` gives the next offset.
+`data artifact=A12 grep=Acme` gives the lines with Acme, each with its number: use that number (or a few less) as
+`offset` to read around it. A file in a service's result reads as its own lines, under `result.text (812 lines):`.
+Read only what the answer needs.

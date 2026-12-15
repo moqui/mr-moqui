@@ -1540,6 +1540,10 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
 - **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
   prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
   calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool
+- **Large results** (plan 7.7, `tools/spill.rs`). A result over the model's `result-cap-chars` is stored whole for the
+  conversation and the model gets its start with `artifact A12 (...)`, which `data artifact=A12` reads on by `offset` or
+  `grep`. It is read by lines: a service's JSON as `path: value` lines, a text in it (a file's) as its own lines, a line
+  over 600 characters in pieces. A page is what fits the cap, so reading an artifact never stores another.
   results, replayed reasoning, old canvases, old tails, a summary of the turns before the last three user messages (on the
   agent's model, `summary.md`), and last the turn in progress. What a compaction did is stored with the messages (a
   result part's `digest`, a message's `tailLine` and `reasoningStripped`, a call part's `compactedArguments`, `compacted`

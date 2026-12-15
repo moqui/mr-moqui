@@ -16,8 +16,9 @@
 //! `dbresource://agent/<runId>/<toolCallId>` (the call's `spillLocation`), and the model gets a preview with the first
 //! lines (a table's header with every column name among them), or the JSON shrunk by whole values, and the line that
 //! says how to read on: `artifact A12 (312 rows, 48,210 chars): data artifact=A12 offset=40, or grep=text`. The run
-//! writes it after the tool returns, outside the read fence. `data` reads an artifact back by lines
-//! ([`read_lines`]), only one of the same conversation.
+//! writes it after the tool returns, outside the read fence. `data` reads an artifact back by lines ([`lines_of`],
+//! [`read_lines`]), only one of the same conversation: a page fits the result cap, so reading an artifact never makes
+//! another one.
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -62,9 +63,107 @@ pub fn grouped(number: usize) -> String {
     out
 }
 
+/// The longest line a read gives: a longer one is read in pieces, so every page has room for some of them.
+const PIECE: usize = 600;
+/// A JSON value up to this long, with no text of several lines in it, is one line of [`lines_of`].
+const COMPACT: usize = 300;
+
+/// `text` by lines, those over [`PIECE`] characters in pieces.
+pub fn pieces(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some((at, _)) = rest.char_indices().nth(PIECE) {
+            let (piece, after) = rest.split_at(at);
+            out.push(piece.to_string());
+            rest = after;
+        }
+        out.push(rest.to_string());
+    }
+    out
+}
+
+/// The compact JSON a tool answered (a service's result), with the line an approval puts before it.
+fn compact_json(text: &str) -> Option<(Option<&str>, Json)> {
+    let value = |text: &str| {
+        serde_json::from_str::<Json>(text)
+            .ok()
+            .filter(|value| value.is_object() || value.is_array())
+    };
+    let mut lines = text.lines();
+    match (lines.next(), lines.next(), lines.next()) {
+        (Some(only), None, _) => value(only).map(|value| (None, value)),
+        (Some(first), Some(second), None) => value(second).map(|value| (Some(first), value)),
+        _ => None,
+    }
+}
+
+/// Whether a string in `value` has more than one line.
+fn has_lines(value: &Json) -> bool {
+    match value {
+        Json::String(text) => text.contains('\n'),
+        Json::Array(items) => items.iter().any(has_lines),
+        Json::Object(map) => map.values().any(has_lines),
+        _ => false,
+    }
+}
+
+/// `value` as lines under its path: `result.size: 40229`, a list's items as `rows[3]: {...}`, and a text of several
+/// lines as its own lines between two that name it.
+fn json_lines(path: &str, value: &Json, out: &mut String) {
+    let mut line = |text: &str| {
+        out.push_str(text);
+        out.push('\n');
+    };
+    if let Json::String(text) = value {
+        if text.contains('\n') {
+            line(&format!("{path} ({} lines):", grouped(text.lines().count())));
+            text.lines().for_each(&mut line);
+            line(&format!("(end of {path})"));
+        } else {
+            line(&format!("{path}: {text}"));
+        }
+        return;
+    }
+    let compact = value.to_string();
+    if !path.is_empty() && compact.chars().count() <= COMPACT && !has_lines(value) {
+        line(&format!("{path}: {compact}"));
+        return;
+    }
+    match value {
+        Json::Object(map) => {
+            for (key, item) in map {
+                let under = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                json_lines(&under, item, out);
+            }
+        }
+        Json::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                json_lines(&format!("{path}[{index}]"), item, out);
+            }
+        }
+        _ => line(&format!("{path}: {compact}")),
+    }
+}
+
+/// The lines an artifact is read by: the compact JSON of a service's result as [`json_lines`], so a file's text in it is
+/// the file's lines, and any other text as it is; a long line in [`pieces`].
+pub fn lines_of(text: &str) -> Vec<String> {
+    let Some((before, value)) = compact_json(text) else {
+        return pieces(text);
+    };
+    let mut out = before.map(|line| format!("{line}\n")).unwrap_or_default();
+    json_lines("", &value, &mut out);
+    pieces(&out)
+}
+
 /// The preview of `text` within `cap` characters, for the artifact `artifact`.
 pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines = lines_of(text);
     let chars = text.chars().count();
     let footer_of = |offset: usize| {
         format!(
@@ -74,7 +173,8 @@ pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
         )
     };
     let budget = cap.saturating_sub(footer_of(lines.len()).chars().count() + 1).max(200);
-    if let Ok(value @ (Json::Object(_) | Json::Array(_))) = serde_json::from_str::<Json>(text) {
+    // JSON with a text of several lines (a file's) previews as the lines it is read by, any other shrinks by values
+    if let Some((None, value)) = compact_json(text).filter(|(_, value)| !has_lines(value)) {
         return format!("{}\n{}", format::shrink(&value, budget), footer_of(0));
     }
     let mut kept: Vec<String> = Vec::new();
@@ -88,7 +188,7 @@ pub fn preview(text: &str, cap: usize, artifact: &str) -> String {
             break;
         }
         used += size;
-        kept.push((*line).to_string());
+        kept.push(line.clone());
     }
     let shown = kept.len();
     format!("{}\n{}", kept.join("\n"), footer_of(shown))
@@ -181,119 +281,84 @@ pub fn read(
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// Lines `offset..offset+limit` of an artifact, or the lines that hold `grep` (case ignored) from the `offset`th match,
-/// numbered from 0; a table's header line comes first when the lines start past it.
-pub fn read_lines(text: &str, artifact: &str, offset: usize, limit: usize, grep: Option<&str>) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let header = lines
-        .iter()
-        .take(3)
-        .position(|line| line.contains(" | "))
-        .map(|at| lines[at]);
-    let mut out = Vec::new();
-    let (picked, total, what): (Vec<(usize, &str)>, usize, String) = match grep.map(str::trim).filter(|g| !g.is_empty())
-    {
-        Some(grep) => {
-            let wanted = grep.to_lowercase();
-            let matches: Vec<(usize, &str)> = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| line.to_lowercase().contains(&wanted))
-                .map(|(at, line)| (at, *line))
-                .collect();
-            let total = matches.len();
-            (
-                matches.into_iter().skip(offset).take(limit).collect(),
-                total,
-                format!("lines with \"{grep}\""),
-            )
-        }
-        None => (
-            lines
-                .iter()
-                .enumerate()
-                .skip(offset)
-                .take(limit)
-                .map(|(at, line)| (at, *line))
-                .collect(),
-            lines.len(),
-            "lines".to_string(),
-        ),
+/// What a read of an artifact's lines asks for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Page<'a> {
+    /// The first line, or with `grep` the first match.
+    pub offset: usize,
+    pub limit: usize,
+    /// Only the lines that hold this text, case ignored, each with its number.
+    pub grep: Option<&'a str>,
+    /// The most characters of the answer; 0 is no limit.
+    pub budget: usize,
+}
+
+/// A page of an artifact's `lines`: those from `offset`, or the lines that hold `grep` from the `offset`th match with
+/// their numbers (from 0, as `offset` counts them, so a read from one shows what is around it), as many as the limit
+/// and the budget allow, with how to read on. A table's header line comes first when the lines start past it.
+pub fn read_lines(lines: &[String], artifact: &str, page: &Page<'_>) -> String {
+    let grep = page.grep.map(str::trim).filter(|grep| !grep.is_empty());
+    let matches: Vec<usize> = match grep.map(str::to_lowercase) {
+        Some(wanted) => (0..lines.len())
+            .filter(|at| lines[*at].to_lowercase().contains(&wanted))
+            .collect(),
+        None => (0..lines.len()).collect(),
     };
-    out.push(format!(
-        "artifact {artifact} {what} (showing {} of {total}, from {offset})",
-        picked.len()
-    ));
-    if let Some(header) = header {
-        if picked.first().is_some_and(|(at, line)| *at > 0 && *line != header) {
-            out.push(header.to_string());
-        }
-    }
-    for (at, line) in &picked {
-        if grep.is_some() {
-            out.push(format!("{at}: {line}"));
-        } else {
-            out.push((*line).to_string());
-        }
-    }
-    if offset + picked.len() < total {
+    let total = matches.len();
+    let what = grep.map_or_else(|| "lines".to_string(), |grep| format!("lines with \"{grep}\""));
+    let title = |shown: usize| {
+        format!(
+            "artifact {artifact} {what} (showing {shown} of {total}, from {})",
+            page.offset
+        )
+    };
+    let more = |next: usize| {
         let grep = grep.map(|grep| format!(" grep={grep}")).unwrap_or_default();
-        out.push(format!(
-            "more: data artifact={artifact} offset={}{grep}",
-            offset + picked.len()
-        ));
+        format!("more: data artifact={artifact} offset={next}{grep}")
+    };
+    let around = title(total).chars().count() + more(total).chars().count() + 2;
+    let mut left = match page.budget {
+        0 => usize::MAX,
+        budget => budget.saturating_sub(around),
+    };
+    let mut given: Vec<String> = Vec::new();
+    let header = lines.iter().take(3).find(|line| line.contains(" | "));
+    if let Some(header) = header {
+        let starts = matches.get(page.offset).copied();
+        let size = header.chars().count() + 1;
+        // a header that would crowd out the rows is left out
+        if starts.is_some_and(|at| at > 0 && lines[at] != *header) && size <= left / 4 {
+            left -= size;
+            given.push(header.clone());
+        }
+    }
+    let mut shown = 0;
+    for at in matches.iter().copied().skip(page.offset).take(page.limit) {
+        let line = match grep {
+            Some(_) => format!("{at}: {}", lines[at]),
+            None => lines[at].clone(),
+        };
+        let size = line.chars().count() + 1;
+        if size > left {
+            if shown == 0 {
+                // a budget too small for one line: some of it, rather than the same page again and again
+                given.push(format::cut(&line, left.saturating_sub(20)));
+                shown = 1;
+            }
+            break;
+        }
+        left -= size;
+        given.push(line);
+        shown += 1;
+    }
+    let mut out = vec![title(shown)];
+    out.append(&mut given);
+    if page.offset + shown < total {
+        out.push(more(page.offset + shown));
     }
     out.join("\n")
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn big_table() -> String {
-        let mut lines = vec!["enumId | description | enumTypeId".to_string()];
-        for n in 0..300 {
-            lines.push(format!("E{n} | Enumeration number {n} | TestType"));
-        }
-        lines.join("\n")
-    }
-
-    #[test]
-    fn a_preview_keeps_the_header_and_says_how_to_read_on() {
-        let text = big_table();
-        let preview = preview(&text, 1000, "A7");
-        assert!(preview.chars().count() <= 1000, "{}", preview.chars().count());
-        assert!(
-            preview.starts_with("enumId | description | enumTypeId\nE0 |"),
-            "{preview}"
-        );
-        let footer = preview.lines().last().unwrap();
-        assert!(
-            footer.starts_with("artifact A7 (301 rows, ") && footer.contains("data artifact=A7 offset="),
-            "{footer}"
-        );
-        let json = serde_json::json!({"error": "x", "rows": (0..500).collect::<Vec<_>>()}).to_string();
-        let shrunk = super::preview(&json, 600, "A8");
-        assert!(
-            shrunk.contains("\"error\":\"x\"") && shrunk.contains("more)"),
-            "{shrunk}"
-        );
-        assert_eq!(grouped(48210), "48,210");
-        assert_eq!(tool_call_of("A12"), "12");
-    }
-
-    #[test]
-    fn lines_are_read_by_offset_and_grep_with_the_header_first() {
-        let text = big_table();
-        let page = read_lines(&text, "A7", 100, 3, None);
-        let lines: Vec<&str> = page.lines().collect();
-        assert_eq!(lines[0], "artifact A7 lines (showing 3 of 301, from 100)");
-        assert_eq!(lines[1], "enumId | description | enumTypeId");
-        assert_eq!(lines[2], "E99 | Enumeration number 99 | TestType");
-        assert_eq!(lines.last().unwrap(), &"more: data artifact=A7 offset=103");
-        let found = read_lines(&text, "A7", 0, 10, Some("number 25 |"));
-        assert!(found.contains("(showing 1 of 1, from 0)"), "{found}");
-        assert!(found.contains("26: E25 | Enumeration number 25"), "{found}");
-        assert!(!found.contains("more:"), "{found}");
-    }
-}
+#[path = "spill_tests.rs"]
+mod tests;
