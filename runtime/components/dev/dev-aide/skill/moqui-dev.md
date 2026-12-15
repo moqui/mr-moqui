@@ -18,8 +18,11 @@ The dev tools change the files of the components this dev instance runs. The use
 
 ## Components
 A component is a directory with `component.xml`. The site component (Settings names it; Repositories creates one) holds what
-this site adds and changes. Every other component is upstream: the framework, the apps, the libraries. The `artifact`
-and `source` tools say `side: site` or `side: upstream` for each artifact and file, and an `artifact` answer names the
+this site adds and changes. A root Settings marks as developed here is the app (or framework) this instance is built to
+change: its files are changed in place, as the site's are. Every other component is upstream: the framework, the apps,
+the libraries. The `artifact` and `source` tools say `side: site`, `side: developed` or `side: upstream` for each
+artifact and file; a developed file is changed in place (`target: in-place`), an upstream one is extended. An `artifact`
+answer names the
 site components (`siteComponents`, the first is the default): an extension goes there, without asking the user. With
 none (`siteNote`), tell the user to name one in Settings or create one in Repositories.
 

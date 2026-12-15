@@ -189,14 +189,15 @@ fn js_problems(path: &std::path::Path, text: &str) -> Vec<Problem> {
     }]
 }
 
-/// D17's rule: a change to a file of an upstream component while the lock is on, with where the extension goes.
+/// D17's rule: a change to a file of an upstream component while the lock is on, with where the extension goes. A site
+/// component's file and any file of a root Settings marks as developed here are the instance's own work: no problem.
 pub(crate) fn upstream_problem(
     context: &Context,
     root: &crate::roots::Root,
     relative: &str,
     path: &std::path::Path,
 ) -> Option<Problem> {
-    if root.is_site_path(relative) || context.upstream_edits() {
+    if root.is_own_path(relative) || context.upstream_edits() {
         return None;
     }
     let component = root

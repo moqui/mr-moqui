@@ -113,11 +113,11 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
     }
     let text = std::fs::read_to_string(&named.path)
         .map_err(|err| ToolError::new("not_read", format!("{}: {err}", named.shown)))?;
-    let site = named.root.is_site_path(&named.relative);
+    let site = named.root.side_of(&named.relative);
     let status = git_status(&context, named.root, &named.relative);
     let line_count = text.lines().count();
     let mut out = json!({
-        "file": named.shown, "side": if site { "site" } else { "upstream" },
+        "file": named.shown, "side": site,
         "lines": line_count, "status": status,
     });
     if let Some(grep) = grep {

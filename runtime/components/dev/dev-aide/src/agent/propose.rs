@@ -466,11 +466,11 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
     for (position, file) in prepared.iter().enumerate() {
         let old = file.current.clone().unwrap_or_default();
         let diff = moqui_core::resource::textdiff::diff(&old, &file.new_text, &file.named.shown, &file.named.shown);
-        let site = file.named.root.is_site_path(&file.named.relative);
+        let site = file.named.root.side_of(&file.named.relative);
         files.push(json!({
             "file": file.named.shown, "rootId": file.named.root.id, "path": file.named.relative,
             "added": diff.stats.insertions, "removed": diff.stats.deletions, "new": file.current.is_none(),
-            "side": if site { "site" } else { "upstream" },
+            "side": site,
         }));
         let described = describe(file);
         if described.is_empty() {
