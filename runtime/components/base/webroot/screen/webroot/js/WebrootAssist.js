@@ -116,7 +116,7 @@
             contextShort: "this model's window is less than the {n} tokens this assistant needs",
             settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
             settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
-            settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
+            settingsNote: "Applies to Assist in the browser and the terminal from the next message, and to a run at work from its next step, as a change of its mode does. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
             settingsLocked: "Locked", settingsDeny: "Denied: read-only", settingsMembers: "Members", settingsPattern: "pattern",
@@ -245,6 +245,7 @@
             const admin = !!(options && options.admin);
             if (assist.commands.indexOf(name) < 0 && !(admin && assist.adminCommands.indexOf(name) >= 0)) return null;
             const arg = (match[2] || "").trim();
+            if (assist.modes && assist.modes.commands.indexOf(name) >= 0) return assist.modes.parse(name, arg);
             if (name === "tier") {
                 const tier = arg.toLowerCase();
                 return ["fast", "balanced", "thorough"].indexOf(tier) >= 0 ? { name, arg: tier } : { name, arg: "", error: "fast, balanced or thorough" };
@@ -459,7 +460,9 @@
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
                 follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
-                canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false };
+                canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
+                // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
+                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, runMode: {}, plan: null, plans: {} };
         },
         // the store's view of a run (the conversation's activeRun and runs shape, and what run.state, usage and run.done add)
         runOf(state, runId) {
@@ -590,6 +593,7 @@
                     following: !!data.follow.clientId && data.follow.clientId === (ctx && ctx.clientId) };
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
+            if (assist.modes) assist.modes.snapshot(state, data);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -804,7 +808,8 @@
                     const status = p.status || ({ approve: "approved", reject: "rejected", edit: "handed-off", expire: "expired" })[p.decision] || "decided";
                     if (card) Object.assign(card, { status, decision: p.decision, feedback: p.feedback || card.feedback || null, handoffId: p.handoffId || card.handoffId || null,
                         decisionChannel: p.channel || card.decisionChannel || null, local: null });
-                    else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id };
+                    else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id,
+                        decisionChannel: p.channel || null, targetKind: p.targetKind || null, targetName: p.targetName || null };
                     break;
                 }
                 case "question.asked": {
@@ -859,6 +864,7 @@
                 }
                 default: break;
             }
+            if (assist.modes) assist.modes.apply(state, id, event);
             state.status = assist.statusOf(state);
             return effects;
         },
@@ -1564,6 +1570,9 @@
     // An approval kind's own card body (plans/archive/design-dev-aide.md 13.3): a component name by targetKind, given the card; it
     // may emit "arguments" with the edited arguments that Approve then sends (the dev-aide registers "file").
     assist.approvalRenderers = {};
+    // What else a kind with a card body of its own has of the card: { icon, badge(card) }, its icon and, once decided, its
+    // {label, color}. Its body then has the card's buttons too (a plan's, js/WebrootAssistModes.js).
+    assist.approvalCards = {};
     // What an approval's Approve does in the page before it decides, by the approval's targetName: given the card and
     // its arguments (as edited), a promise of the arguments to approve with. The dev tools' terminal "open" opens the
     // shell from this page (the terminal's checks are this request's) and approves with its sessionId.
@@ -2147,8 +2156,10 @@
                 webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
+            const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
             return assist.call("turn", params, "POST").then((json) => {
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
+                if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 // a queued message's input id, and an earlier send's run, come from the conversation
                 // A run that ended before this answer has no stream; the conversation carries its persisted failure reason.
@@ -2159,6 +2170,7 @@
                 return json;
             }, (err) => {
                 assist.turnFailed(convo, clientMessageId, err.errors);
+                if (assist.modes) assist.modes.turnFailed(convo, params);
                 S().error = err.errors;
                 return null;
             });
@@ -2182,7 +2194,7 @@
             switch (command.name) {
                 case "new": assist.newConversation(); break;
                 case "tier": S().tier = command.arg; note(assist.labels.tier + ": " + command.arg); break;
-                case "help": note(assist.labels.help + (assist.isAdmin() ? " " + assist.labels.adminHelp : "")); break;
+                case "help": note(assist.labels.help + (assist.modes ? assist.modes.help() : "") + (assist.isAdmin() ? " " + assist.labels.adminHelp : "")); break;
                 case "skill": {
                     // an @name loads the skill on the server, after the message (a synthetic skill call)
                     const parts = command.arg.split(/\s+/);
@@ -2198,7 +2210,7 @@
                 case "skills":
                     assist.call("mentions", { kind: "skills", q: command.arg }).then((json) => note((json.items || []).map((item) => item.name + (item.description ? " — " + item.description : "")).join("\n") || "-"));
                     break;
-                default: break;
+                default: return assist.modes ? assist.modes.run(command) : null;
             }
             return null;
         },
@@ -3727,10 +3739,17 @@
             saveSkillOn() { return assist.featureOn("saveSkill"); },
             queuedOn() { return !st().off.queued; },
             streaming() { return !!this.convo.activeRunId; },
+            modesOn() { return !!assist.modes; },
             // the approval cards by their tool call, the rest at the end
             approvalsByCall() {
                 const out = {};
                 Object.keys(this.convo.approvals).forEach((key) => { const card = this.convo.approvals[key]; if (card.toolCallId) out[card.toolCallId] = card; });
+                return out;
+            },
+            // what Plan approved itself (a plan's file) has no card: its step says it
+            cardsByCall() {
+                const out = {};
+                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode") out[key] = card; });
                 return out;
             },
             loose() {
@@ -3892,8 +3911,9 @@
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
                             '</div>' +
+                            '<m-assist-step-mode v-if="modesOn" :tool-call-id="row.toolCallId" :approval="approvalsByCall[row.toolCallId]"></m-assist-step-mode>' +
                         '</div>' +
-                        '<m-assist-card v-if="approvalsByCall[row.toolCallId]" kind="approval" :card="approvalsByCall[row.toolCallId]"></m-assist-card>' +
+                        '<m-assist-card v-if="cardsByCall[row.toolCallId]" kind="approval" :card="cardsByCall[row.toolCallId]"></m-assist-card>' +
                     '</template>' +
                     '<div v-else-if="row.kind === \'done\'" class="m-assist-done text-caption m-muted q-mb-sm" data-assist-item="done" :data-state="row.state">' +
                         '<span v-if="row.failed" class="text-negative">{{row.errorText || row.errorCode || labels.errorTitle}} </span>{{doneText(row)}}' +
@@ -4067,6 +4087,14 @@
             editableArgs() { return this.card.targetKind && this.card.targetKind !== "screen" && !this.renderer && (this.card.arguments || (this.card.tool && this.card.tool.arguments)); },
             // a kind's own card body (a change set's artifacts and files)
             renderer() { return assist.approvalRenderers[this.card.targetKind] || null; },
+            // a kind whose body has the buttons too
+            own() { return assist.approvalCards[this.card.targetKind] || null; },
+            badge() {
+                if (this.own) return this.own.badge(this.card);
+                const s = this.status;
+                return { label: this.statusLabel, color: s === "executed" || s === "approved" ? "positive" : s === "rejected" || s === "failed" || s === "conflict" ? "negative" : "grey" };
+            },
+            icon() { return this.own ? this.own.icon : this.card.classification === "destructive" ? "sym_o_warning" : "sym_o_approval"; },
             approveLabel() { return this.card.targetKind === "file" ? this.labels.acceptAll : this.editing ? this.labels.approveEdited : this.labels.approve; },
             editLabel() { return this.card.targetKind === "file" ? this.labels.reviewInEditor : this.labels.editInScreen; },
             statusLabel() {
@@ -4140,9 +4168,9 @@
             '<q-card flat bordered class="m-assist-card q-mb-sm" :data-assist-card="kind" :data-status="status" :data-approval-id="card.approvalId" :data-question-id="card.questionId" :data-handoff-id="card.handoffId">' +
                 '<template v-if="kind === \'approval\'">' +
                     '<q-card-section class="q-pa-sm">' +
-                        '<div class="row items-center no-wrap"><q-icon :name="card.classification === \'destructive\' ? \'sym_o_warning\' : \'sym_o_approval\'" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
+                        '<div class="row items-center no-wrap"><q-icon :name="icon" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
                             '<div class="text-weight-medium ellipsis">{{card.summary || card.targetName}}</div><q-space></q-space>' +
-                            '<q-badge v-if="!pending" outline :color="status === \'executed\' || status === \'approved\' ? \'positive\' : status === \'rejected\' || status === \'failed\' || status === \'conflict\' ? \'negative\' : \'grey\'" data-assist-card-status>{{statusLabel}}</q-badge></div>' +
+                            '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
@@ -4159,7 +4187,7 @@
                         '<div v-if="rejecting" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
-                    '<q-card-actions v-if="pending" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
+                    '<q-card-actions v-if="pending && !own" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
                         '<template v-if="!rejecting">' +
                             '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy || acting" data-assist-action="approve" @click="approve"></q-btn>' +
                             '<q-btn v-if="card.canEdit" unelevated no-caps dense class="m-btn-tonal" :label="editLabel" :disable="busy" data-assist-action="edit" @click="edit"></q-btn>' +
@@ -4227,11 +4255,14 @@
             },
             // the suggested prompts above the composer once the thread has rows (the empty state shows them before)
             prompts() { return st().convo.items.length || st().convo.notes.length ? st().prompts.list.slice(0, 4) : []; },
-            commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; }
+            commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.modes ? assist.modes.help() : "") + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; },
+            // the chip of the conversation's mode, for an agent that has modes (js/WebrootAssistModes.js)
+            modesOn() { return !!assist.modes && assist.modes.list().length > 0; }
         },
         methods: {
             input() { return this.$el && this.$el.querySelector ? this.$el.querySelector("textarea") : null; },
             onKey(event) {
+                if (assist.modes && assist.modes.key(event, !!this.commandHint || !!(this.mention && this.mentionRows.length))) return;
                 if (this.mention && this.mentionRows.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                     event.preventDefault();
                     const count = this.mentionRows.length;
@@ -4345,6 +4376,7 @@
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +
                 '</div>' +
+                '<m-assist-mode v-if="modesOn" class="q-mt-xs"></m-assist-mode>' +
             '</div>'
     };
 

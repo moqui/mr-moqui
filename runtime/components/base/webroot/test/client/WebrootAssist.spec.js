@@ -3,7 +3,7 @@
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
-    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootChat.js", "/js/WebrootAssist.js", "/libs/vue/compiler-dom.cjs.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootChat.js", "/js/WebrootAssist.js", "/js/WebrootAssistModes.js", "/libs/vue/compiler-dom.cjs.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.page.js",
 })
 
@@ -14,6 +14,14 @@ browser.runInPage({
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
         "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.float.page.js",
+})
+
+// The modes and the plan's card (js/WebrootAssistModes.js), in the drawer mounted with Vue and Quasar.
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
+        "/js/WebrootAssistModes.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistModes.page.js",
 })
 
 // From WebrootAssistCanvas.spec.js, merged here to share a spec run.

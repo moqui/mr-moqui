@@ -750,7 +750,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 approvals.push(card);
             } else if let Some(id) = text_of(approval_row, "approvalId") {
                 let compact = json!({"approvalId": card["approvalId"], "runId": card["runId"], "toolCallId": card["toolCallId"],
-                    "classification": card["classification"], "targetName": card["targetName"], "summary": card["summary"],
+                    "classification": card["classification"], "targetKind": card["targetKind"], "targetName": card["targetName"],
+                    "summary": card["summary"],
                     "status": card["status"], "decisionChannel": card["decisionChannel"]});
                 decided.insert(id, compact);
             }

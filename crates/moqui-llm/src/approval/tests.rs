@@ -792,6 +792,13 @@ fn a_background_agent_writes_by_policy_and_a_read_capped_one_gets_no_approval() 
     assert_eq!(decided.status, ApprovalStatus::Executed);
     assert_eq!(decided.decision_channel.as_deref(), Some("policy"));
     assert_eq!(decided.policy.as_deref(), Some("AgentToolPolicy jobber#1"));
+    // it asked for no card, so its event says what was approved
+    let event = run::events::stored_after(&bed.facade, &started.run_id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "approval.decided")
+        .unwrap();
+    assert_eq!(event.payload["targetName"], decided.target_name.as_str());
 
     // an agent capped at READ: its held write is no approval, and the model reads why
     row(

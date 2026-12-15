@@ -690,7 +690,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         ctx.events.emit(
             "approval.decided",
             json!({"approvalId": approval_id, "toolCallId": tool_call_id, "decision": "approve",
-                "status": ApprovalStatus::Approved.as_str(), "channel": channel.as_str(), "policy": name}),
+                "status": ApprovalStatus::Approved.as_str(), "channel": channel.as_str(), "policy": name,
+                "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
         );
         return Requested::Approved(Grant {
             approval_id,

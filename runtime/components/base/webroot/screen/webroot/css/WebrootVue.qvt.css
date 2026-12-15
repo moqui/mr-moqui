@@ -1354,6 +1354,29 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-proposed { font-weight:500; }
 .m-assist-composer .m-assist-textarea { max-height:200px; }
 .m-assist-mentions { max-height:220px; overflow-y:auto; }
+/* the mode under the composer and the plan's card (js/WebrootAssistModes.js): a color for each mode, beside its name and icon */
+.m-assist-mode { display:inline-flex; align-items:center; border:1px solid currentColor; border-radius:12px; overflow:hidden; }
+.m-assist-mode-line .q-btn { font-size:.75rem; min-height:2em; }
+.m-assist-mode--manual { color:var(--m-text-muted); }
+.m-assist-mode--plan { color:var(--m-blue-text); }
+.m-assist-mode--auto { color:var(--m-warning-text); }
+.m-assist-mode.m-assist-mode--plan, .m-assist-mode.m-assist-mode--auto { background:color-mix(in srgb, currentColor 10%, transparent); }
+.m-assist-mode-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 10%, transparent); }
+.m-assist-plan, .m-assist-plan-text { overflow-wrap:anywhere; }
+.m-assist-plan-text { max-height:40vh; overflow-y:auto; overscroll-behavior:contain; padding:6px 8px; border:1px solid var(--m-border); border-radius:6px; }
+.m-assist-plan-text--all { max-height:none; }
+.m-assist-plan-text :is(h1,h2,h3) { font-size:1.05em; line-height:1.4; margin:.6em 0 .3em; font-weight:600; }
+.m-assist-plan-text .m-markdown-body > :first-child { margin-top:0; }
+.m-assist-plan-steps { list-style:none; margin:4px 0; padding:0; }
+.m-assist-plan-steps li { display:flex; gap:6px; align-items:baseline; padding:1px 0; }
+.m-assist-plan-steps li > :first-child { flex:none; }
+.m-assist-plan-steps li > .q-icon { align-self:flex-start; margin-top:3px; }
+.m-assist-plan-done { color:var(--m-positive-text); }
+.m-assist-plan-file { color:inherit; overflow-wrap:anywhere; }
+a.m-assist-plan-file { color:var(--m-link); }
+.m-assist-plan-file .q-icon, .m-assist-plan-try .q-icon { margin-right:4px; }
+.m-assist-plan-edit { font-family:var(--m-font-mono); font-size:12px; }
+.m-assist-step-mode { padding-left:18px; color:var(--m-text); }
 .m-assist-image { display:inline-block; padding:2px 6px; border:1px dashed rgba(127,127,127,0.6); border-radius:4px; font-size:0.85em; }
 .m-markdown-body a.m-assist-external::after { content:" (" attr(title) ")"; font-size:0.85em; opacity:0.7; }
 .m-markdown-body a.m-assist-chip { display:inline-block; padding:0 6px; border-radius:4px; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }

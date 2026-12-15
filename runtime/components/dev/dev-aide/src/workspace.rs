@@ -321,10 +321,18 @@ fn first_segments(listing: &str, dir: &str) -> HashSet<String> {
 fn get_roots(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
-    _parameters: &Parameters,
+    parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let mut out = Parameters::new();
+    let named = text(parameters, "file");
+    if let Some(file) = (!named.is_empty())
+        .then(|| crate::agent::file(&context, &named).ok())
+        .flatten()
+    {
+        out.insert("fileRootId".into(), Value::string(&file.root.id));
+        out.insert("filePath".into(), Value::string(&file.relative));
+    }
     out.insert("roots".into(), json_value(&context.roots));
     out.insert("gitAvailable".into(), Value::Bool(context.git().available()));
     out.insert("tier".into(), Value::string(context.tier.name()));

@@ -429,8 +429,8 @@ messages before that sequence, for an earlier page).
 - `items` are the stored messages in order: `role` is `user`, `assistant` or `tool`; parts are `text`, `reasoning`,
   `tool-call` (the step row: its `title`, or null ([Tool lines](#tool-lines)), arguments redacted and cut at 2000
   characters, the call's status and class, its approval,
-  and for a decided one `approval`, `{approvalId, runId, toolCallId, classification, targetName, summary, status,
-  decisionChannel}`, so a decided card is drawn collapsed after a reload and in another tab),
+  and for a decided one `approval`, `{approvalId, runId, toolCallId, classification, targetKind, targetName, summary,
+  status, decisionChannel}`, so a decided card is drawn collapsed after a reload and in another tab),
   `tool-result` (redacted, cut at 2000, with its `brief` or null), `file` and `data`. A user message never
   shows its `<context>` tail.
 - `activeRun` is the run working or paused now (null when none), with `lastEventSeq`: open the event stream after it.
@@ -921,7 +921,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
-| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan) |
+| `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire), status, channel?, feedback?, handoffId?, policy?, mode?` (`mode` of an approved plan; `targetKind, targetName` of one approved with no card) |
 | `plan.update` | stored | `artifactId, version, title, status (presented|expired|approved|done), steps: [{text, done}], file` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
 | `question.answered` | stored | `toolCallId, answer` or `questionId, continue` |
@@ -1158,8 +1158,8 @@ they stay links.
 
 **The composer.** Enter sends, Shift+Enter is a new line, ↑ in an empty composer recalls the last message. `@` searches
 `mentions` with `kind=skills` and `kind=records` (the palette's sources; a row with `recordEntity` and `recordId`): up to
-three skills first, inserted as `@name`, then records, inserted as their record chip. `/new`, `/tier
-fast|balanced|thorough`, `/skill <name> [text]` (sent as `@name text`) and `/help`; an admin also has `/prompt`, `/tools` and
+three skills first, inserted as `@name`, then records, inserted as their record chip. `/new`, `/plan` and `/mode` (the mode, below),
+`/tier fast|balanced|thorough`, `/skill <name> [text]` (sent as `@name text`) and `/help`; an admin also has `/prompt`, `/tools` and
 `/usage` (the System › LLM screens), `/context` (the page state the next turn sends) and `/skills` (`mentions kind=skills`).
 Any other text that starts with `/` (a pasted `/apps` path) is a message. Stop posts `cancel` (the partial answer stays).
 
@@ -1265,9 +1265,30 @@ follows there. They are acceptance tests of the framework, run by `./moq accept-
   `-count`, `-all-on`, `-all-off`, `-list`), rows `[data-assist-setting=<id>][data-on][data-locked][data-deny]`, action
   `settings-members` and `[data-assist-setting-members]`. These run in
   `test/client/WebrootAssist.spec.js` (`moqui test-client webroot --offline`).
+- The mode and the plan: `#m-assist-mode` (`data-mode`; actions `mode-next|mode-menu|plan-progress`, `[data-assist-mode=<mode>]` in its
+  menu, `[data-assist-mode-waits]`), `[data-assist-plan][data-state]` (`pending|approved|completed|sent-back|superseded|expired|failed`)
+  with `[data-assist-plan-text]`, `[data-assist-plan-steps]` (`li[data-done]`), `[data-assist-plan-tried]`,
+  `[data-assist-plan-edit=text|steps]`, `[data-assist-plan-error]`, actions `approve` (with `data-mode`), `reject`, `reject-send`, `reject-cancel`, `plan-edit`,
+  `plan-edit-discard`, `plan-show`, `plan-all`, `plan-copy` and `plan-go-on`; `[data-assist-plan-file]`, `[data-assist-plan-refused]`.
 
 The composer is a plain text area: the agent reads plain text and Markdown, and the `@` picker and the slash commands
 work on its text.
+
+**The mode** (`js/WebrootAssistModes.js`, `moqui.assist.modes`; [Modes](#modes)). For an agent with modes a line under
+the composer has the chip `m-assist-mode`: the mode's name, icon and color (Manual, Plan, Auto-approve where the server lists
+it). A click goes to the next mode, the arrow beside it lists them with what each does, and **Shift+Tab in the composer** goes to
+the next; with the commands or the mentions listed, and everywhere else, Shift+Tab moves back as always. `/plan` turns Plan on,
+`/plan <text>` also sends the text, `/mode manual|plan` picks one. For Assist the mode reads "Plan first". A change is
+said in the polite region.
+
+- The mode is the conversation's, and a new one starts in Manual. Chosen before the first message it goes with that
+  turn (`mode`); after it, `POST mode` tells the server, one call at a time with the latest choice last, and a refusal puts the
+  server's back. While a run works in another mode the line says "from the next step" until its `mode.changed`.
+- While an approved plan is worked on, the line says how far it is ("2 of 5 steps done"), which goes to its card.
+- The store keeps `mode`, `modes` and `plan` of the conversation (`modes.snapshot`, `modes.apply`); an event a reload
+  replays changes none of them.
+- A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
+  plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
 
 **Labels.** The drawer's labels (`moqui.assist.labels`) are English in the script and localized once when Assist starts,
 through the page's l10n catalog (`moqui.l10n.localize`, [Qvt-Client](../ui/Qvt-Client.md)), as the chat card's are; the
