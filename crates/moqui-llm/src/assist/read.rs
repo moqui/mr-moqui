@@ -547,7 +547,7 @@ fn json_field(row: &EntityValue, field: &str) -> Json {
 
 /// The part of a message as the thread shows it. A tool call with an approval carries the approval as it stands
 /// (`decided`: id, status, summary), so a decided card is drawn collapsed after a reload or in another tab.
-fn part_json(
+pub(crate) fn part_json(
     part: &EntityValue,
     calls: &HashMap<String, EntityValue>,
     decided: &HashMap<String, Json>,
@@ -579,6 +579,7 @@ fn part_json(
                 "toolCallId": tool_call_id,
                 "name": data.get("name").and_then(Json::as_str),
                 "arguments": arguments,
+                "title": data.get("title"),
                 "status": call.and_then(|call| text_of(call, "statusId")),
                 "classification": classification,
                 "approvalId": approval_id,

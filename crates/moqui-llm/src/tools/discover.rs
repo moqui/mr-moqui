@@ -198,6 +198,14 @@ impl AgentTool for Discover {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let what = super::title::text(args, "what").unwrap_or("summary");
+        Some(match super::title::text(args, "text") {
+            Some(text) => format!("{what} \"{text}\""),
+            None => what.to_string(),
+        })
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let (text, under) = text_and_under(&args);
         let limit = args

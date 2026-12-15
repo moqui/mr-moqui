@@ -51,6 +51,7 @@ pub mod search;
 pub mod skill;
 pub mod spill;
 pub mod suggest;
+pub mod title;
 pub mod ui;
 pub mod worker;
 
@@ -423,6 +424,14 @@ pub trait AgentTool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome;
+
+    /// What a call with `args` works on, for the line the user sees of it ([`title`] puts the tool's name before it):
+    /// `grep "createOrder" in mr-mantle/service`. The arguments come redacted, but may still not fit the schema (no
+    /// required one is sure to be there). `None` leaves the line to the client, which shows the first of the usual
+    /// arguments (`action`, `path`, `query`, `name`, `text` ...).
+    fn title(&self, _args: &Json) -> Option<String> {
+        None
+    }
 
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {

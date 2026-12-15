@@ -75,6 +75,15 @@ impl AgentTool for BrowserTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = super::title::text(args, "action")?;
+        Some(super::title::page_act(
+            args,
+            action,
+            &["url", "kind", "ref", "label", "text", "size"],
+        ))
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let Some(sessions) = browser::sessions() else {
             return ToolOutcome::Failed("the presenter's browser is not available on this server".to_string());

@@ -37,6 +37,9 @@ use serde_json::{json, Value as Json};
 use super::arg;
 use crate::tier::Tier;
 
+#[path = "terminal_title.rs"]
+mod title;
+
 const SERVICES: &str = "org.moqui.terminal.TerminalServices.";
 /// What a run reads and types in once approved for a session.
 const DRIVE: [&str; 4] = ["read", "send", "wait", "events"];
@@ -90,6 +93,10 @@ impl Default for TerminalTool {
 impl AgentTool for TerminalTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        title::of(args)
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

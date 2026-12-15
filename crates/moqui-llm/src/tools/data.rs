@@ -88,6 +88,35 @@ impl AgentTool for Data {
         &self.0
     }
 
+    /// The rows read: a screen's list, a table with the fields it is picked by (their values are the rows'), or an
+    /// earlier result.
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        let source = match (text("artifact"), text("path"), text("entity")) {
+            (Some(artifact), ..) => match text("grep") {
+                Some(grep) => format!("grep \"{grep}\" in {artifact}"),
+                None => artifact.to_string(),
+            },
+            (_, Some(path), _) => [Some(path), text("list")]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+            (_, _, Some(entity)) => entity.to_string(),
+            _ => return None,
+        };
+        let by: Vec<String> = args
+            .get("where")
+            .and_then(Json::as_object)
+            .map(|fields| fields.keys().cloned().collect())
+            .unwrap_or_default();
+        Some(if by.is_empty() {
+            source
+        } else {
+            format!("{source} by {}", super::title::names(&by, 3))
+        })
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let text = |key: &str| {
             args.get(key)

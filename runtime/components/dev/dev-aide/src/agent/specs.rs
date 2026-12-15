@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, list_arg, session_context};
@@ -80,6 +80,14 @@ impl Default for RunSpecsTool {
 impl AgentTool for RunSpecsTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let specs = title::names(&list_arg(args, "specs"), MAX_SPECS);
+        let feature = arg(args, "feature")
+            .map(|feature| format!(" \"{feature}\""))
+            .unwrap_or_default();
+        Some(format!("{} {specs}{feature}", arg(args, "component")?))
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

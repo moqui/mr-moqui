@@ -25,7 +25,7 @@ use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, 
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, list_arg, session_context, session_root};
@@ -68,6 +68,20 @@ impl Default for VcsTool {
 impl AgentTool for VcsTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = arg(args, "action")?;
+        let root = arg(args, "root")?;
+        Some(match (action, arg(args, "path")) {
+            ("commit", _) => {
+                let files = title::counted(list_arg(args, "files").len(), "file");
+                let summary = arg(args, "summary").unwrap_or_default();
+                format!("commit {files} in {root}: {summary}")
+            }
+            (_, Some(path)) => format!("{action} {}", title::path(&format!("{root}:{path}"))),
+            _ => format!("{action} {root}"),
+        })
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

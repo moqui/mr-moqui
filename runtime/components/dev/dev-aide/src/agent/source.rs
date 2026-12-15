@@ -23,7 +23,7 @@ use moqui_lib::xml_edit::{Doc, Kind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::{cut, ToolError};
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, file, session_allows, session_context, NamedFile};
@@ -70,6 +70,29 @@ impl Default for SourceTool {
 impl AgentTool for SourceTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let number = |key: &str| args.get(key).and_then(Json::as_u64);
+        let place = arg(args, "artifact")
+            .map(title::artifact)
+            .or_else(|| arg(args, "file").map(title::path));
+        if let Some(grep) = arg(args, "grep") {
+            let place = place.map(|place| format!(" in {place}")).unwrap_or_default();
+            return Some(format!("grep \"{grep}\"{place}"));
+        }
+        let Some(place) = place else {
+            return Some("roots".to_string());
+        };
+        if args.get("outline").and_then(Json::as_bool) == Some(true) {
+            return Some(format!("outline {place}"));
+        }
+        Some(match (number("from"), number("to")) {
+            (Some(from), Some(to)) => format!("{place} {from}-{to}"),
+            (Some(from), None) => format!("{place} from {from}"),
+            (None, Some(to)) => format!("{place} 1-{to}"),
+            (None, None) => place,
+        })
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

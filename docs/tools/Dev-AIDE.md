@@ -725,6 +725,10 @@ the conversation is archived (Assist's History › Archive) or deleted, a clean 
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
 ends it.
 
+In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
+waits for, the component and specs of `run_specs`, the files of a change set
+([Assist, Tool lines](../ai/Assist.md#tool-lines)).
+
 Dev AIDE's own writes (a file, a git command that changes a repository, a call of a group server) never run under an
 agent's fence or in a sim: `try_service` refuses them, and the writes refuse themselves.
 

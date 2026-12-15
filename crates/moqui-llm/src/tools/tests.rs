@@ -119,6 +119,10 @@ impl AgentTool for TestRead {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        title::text(args, "key").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         // a probe of the lazy catalog when the tool policy cannot be read in the middle of a step (SEC-AI-87): what
         // find_tools answers then

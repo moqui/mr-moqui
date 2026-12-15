@@ -692,6 +692,14 @@ fn has_result(facade: &EntityFacade, tool_call_id: &str) -> Result<bool, Error> 
         > 0)
 }
 
+/// `object` with `key` when there is a text for it.
+fn with_text(mut object: Json, key: &str, text: Option<&str>) -> Json {
+    if let Some(text) = text {
+        object[key] = json!(text);
+    }
+    object
+}
+
 /// Store a tool call's result: its row's status and summary, and the tool message the model reads; only while `hold`
 /// allows this node to write the run.
 #[allow(clippy::too_many_arguments)]
@@ -2253,6 +2261,19 @@ impl Turn {
                 Some(call.error.clone()),
             )
         }));
+        // the line the clients show of each call; one whose arguments did not parse has none
+        let llm = crate::facade(&self.factory);
+        let redact_keys = &llm.conf().content_log.redact_keys;
+        let titles: Vec<Option<String>> = wanted
+            .iter()
+            .map(|(_, name, arguments, error)| {
+                let offered = self.offered.iter().find(|offered| offered.tool.spec().name == *name);
+                let tool = offered.map(|offered| offered.tool.as_ref());
+                error
+                    .is_none()
+                    .then(|| tools::title::of_call(name, tool, arguments, redact_keys))?
+            })
+            .collect();
         let holder = self.sink.holder().clone();
         let (calls, bad) = in_cache_tx(&facade, || {
             // the run's row as the lease check locked it, updated at the end with the step's counts
@@ -2294,7 +2315,7 @@ impl Turn {
             }
             let mut calls = Vec::new();
             let mut bad = Vec::new();
-            for (provider_id, name, arguments, error) in &wanted {
+            for ((provider_id, name, arguments, error), title) in wanted.iter().zip(&titles) {
                 let mut row = facade.make_value(TOOL_CALL)?;
                 row.set_sequenced_id_primary(&facade)?;
                 let tool_call_id = text_of(&row, "toolCallId").unwrap_or_default();
@@ -2319,7 +2340,11 @@ impl Turn {
                 row.create(&facade)?;
                 parts.push(Part {
                     kind: "AgpkToolCall",
-                    data: Some(json!({"id": provider_id, "name": name, "arguments": arguments})),
+                    data: Some(with_text(
+                        json!({"id": provider_id, "name": name, "arguments": arguments}),
+                        "title",
+                        title.as_deref(),
+                    )),
                     tool_call_id: Some(tool_call_id.clone()),
                     ..Part::default()
                 });
@@ -2369,12 +2394,11 @@ impl Turn {
             Ok((calls, bad))
         })?;
         let message_id = text_of(message, "messageId");
-        for call in &calls {
-            self.sink.emit(
-                "tool.call",
-                json!({"toolCallId": call.tool_call_id, "messageId": message_id, "name": call.name,
-                    "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)}),
-            );
+        for (call, title) in calls.iter().zip(&titles) {
+            let payload = json!({"toolCallId": call.tool_call_id, "messageId": message_id, "name": call.name,
+                "arguments": call.arguments, "classification": call.classification.map(Classification::as_str)});
+            self.sink
+                .emit("tool.call", with_text(payload, "title", title.as_deref()));
         }
         for (call, error) in &bad {
             let text = format!(

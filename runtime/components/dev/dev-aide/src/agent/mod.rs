@@ -274,6 +274,10 @@ pub(crate) fn list_arg(args: &Json, key: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[path = "title_tests.rs"]
+mod title_tests;
+
+#[cfg(test)]
 mod tests {
     /// The dev agent's instructions fit the prompt's agent section whole: one over its cap is cut at a line, and the
     /// dev agent lost its last rules so (an eval run logged the cut on every task).

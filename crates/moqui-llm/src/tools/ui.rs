@@ -88,6 +88,16 @@ impl AgentTool for WriteUi {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        match (text("title"), text("run"), text("patch")) {
+            (_, Some(run), _) => Some(format!("run {run}")),
+            (Some(title), ..) => Some(title.to_string()),
+            (None, None, Some(_)) => Some("change the view".to_string()),
+            _ => None,
+        }
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let text = |key: &str| {
             args.get(key)

@@ -126,6 +126,20 @@ fn stored(bed: &Bed, run_id: &str) -> Vec<StoredEvent> {
     events::stored_after(&bed.facade, run_id, 0, 10_000).unwrap()
 }
 
+/// The parts of `kind` of a conversation's messages, as the clients read them.
+fn history_parts(bed: &Bed, conversation_id: &str, kind: &str) -> Vec<Json> {
+    let rows = |entity: &str, field: &str, id: &str, order: &str| {
+        let find = bed.facade.find(entity).unwrap().eq(field, Value::string(id));
+        find.order_by(order, false).list().unwrap().values().to_vec()
+    };
+    rows(MESSAGE, "conversationId", conversation_id, "messageSeq")
+        .iter()
+        .flat_map(|message| rows(PART, "messageId", &text_of(message, "messageId").unwrap(), "partSeq"))
+        .map(|part| crate::assist::read::part_json(&part, &HashMap::new(), &HashMap::new(), &[]))
+        .filter(|part| part["kind"] == kind)
+        .collect()
+}
+
 fn types(events: &[StoredEvent]) -> Vec<&str> {
     events.iter().map(|event| event.event_type.as_str()).collect()
 }
@@ -347,6 +361,16 @@ fn tool_calls_run_in_model_order_with_independent_reads_in_parallel() {
         .filter(|kind| kind.starts_with("tool."))
         .collect::<Vec<_>>();
     assert_eq!(kinds.iter().filter(|kind| **kind == "tool.call").count(), 4);
+    // the line a tool gives its call is in the start event and in the history; the others have none
+    let called = all.iter().find(|event| event.event_type == "tool.call").unwrap();
+    assert_eq!(called.payload["title"], "test_read · par-a");
+    assert_eq!(
+        history_parts(&bed, &started.conversation_id, "tool-call")
+            .iter()
+            .map(|part| part["title"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("test_read · par-a"), Some("test_read · par-b"), None, None]
+    );
     assert_eq!(kinds.iter().filter(|kind| **kind == "tool.result").count(), 4);
     assert_eq!(int_of(&run_row(&bed, &started.run_id), "toolCallCount"), Some(3));
 }

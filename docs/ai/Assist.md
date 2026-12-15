@@ -331,7 +331,7 @@ messages before that sequence, for an earlier page).
     {"messageId": "100061", "seq": 2, "role": "assistant", "runId": "100051", "clientMessageId": null, "createdDate": 0,
      "compacted": false, "feedback": {"rating": "up", "note": "good", "userId": "EX_JOHN_DOE", "date": 0},
      "parts": [{"part": 1, "kind": "text", "text": "Hello."},
-               {"part": 2, "kind": "tool-call", "toolCallId": "100062", "name": "run_tool", "arguments": "{…}",
+               {"part": 2, "kind": "tool-call", "toolCallId": "100062", "name": "run_tool", "title": "vcs · commit 2 files in my-site: …", "arguments": "{…}",
                 "status": "AgtcDone", "classification": "write", "approvalId": "9f…", "startedDate": 0, "endedDate": 0}]},
     {"messageId": "100063", "seq": 3, "role": "tool", "runId": "100051", "parts": [
                {"part": 1, "kind": "tool-result", "toolCallId": "100062", "name": "run_tool", "isError": false, "text": "…"}]}
@@ -350,7 +350,8 @@ messages before that sequence, for an earlier page).
 ```
 
 - `items` are the stored messages in order: `role` is `user`, `assistant` or `tool`; parts are `text`, `reasoning`,
-  `tool-call` (the step row: arguments redacted and cut at 2000 characters, the call's status and class, its approval,
+  `tool-call` (the step row: its `title`, or null ([Tool lines](#tool-lines)), arguments redacted and cut at 2000
+  characters, the call's status and class, its approval,
   and for a decided one `approval`, `{approvalId, runId, toolCallId, classification, targetName, summary, status,
   decisionChannel}`, so a decided card is drawn collapsed after a reload and in another tab),
   `tool-result` (redacted, cut at 2000), `file` and `data`. A user message never shows its `<context>` tail.
@@ -815,7 +816,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `reasoning.delta` | live | `messageId, text` |
 | `reasoning.summary` | stored | `messageId, text` |
 | `tool.args` | live | `messageId, index, callId?, name?, text` |
-| `tool.call` | stored | `toolCallId, messageId, name, arguments, classification` |
+| `tool.call` | stored | `toolCallId, messageId, name, title?, arguments, classification`; [Tool lines](#tool-lines) |
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text` |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
@@ -846,6 +847,19 @@ summary}`, `{runId, approvalId, event: "approval.decided", status}`, `{runId, ap
 approvalId, status, channel: "canvas", conversationId}` (no run carries these: a canvas is used after its run ended).
 A tab that is not streaming reads
 `conversation` or `tasks` again when one arrives.
+
+### Tool lines
+
+The step row of a tool call says what it works on: `source · mr-mantle/…/OrderServices.xml 120-180`, `terminal · send: y ⏎`.
+The server makes the line, so the drawer, the terminal client and the history agree.
+
+- **From the tool**: `AgentTool::title(&self, args)` gives the part after the tool's name, or `None` (the default).
+  `tools/title.rs` (`of_call`) makes the line of it: at most 120 characters, in the `tool.call` event and beside the
+  arguments of the stored part. A long path keeps its component and file name (`title::path`).
+- **`run_tool`** is named as the tool it runs (`vcs · push my-site`). A service or a remote tool has no title.
+- **Redacted**: the tool gets its arguments after `usage::redact`, and the values of secret-named words in what is typed
+  are taken out of the line (`--password …`, `DB_PASSWORD=…`). A password typed at a prompt cannot be told from other
+  text; the row's arguments have it too.
 
 ## Follow
 

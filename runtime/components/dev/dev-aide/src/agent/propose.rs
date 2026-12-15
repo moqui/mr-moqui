@@ -32,7 +32,7 @@ use moqui_llm::approval::{
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
@@ -173,6 +173,17 @@ impl Default for ProposeEditTool {
 impl AgentTool for ProposeEditTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let files: Vec<String> = args
+            .get("files")?
+            .as_array()?
+            .iter()
+            .filter_map(|change| super::arg(change, "file"))
+            .map(|file| title::file_name(file).to_string())
+            .collect();
+        (!files.is_empty()).then(|| format!("{}: {}", title::counted(files.len(), "file"), title::names(&files, 2)))
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

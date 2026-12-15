@@ -137,6 +137,15 @@ impl AgentTool for PresentTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = super::title::text(args, "action")?;
+        Some(super::title::page_act(
+            args,
+            action,
+            &["path", "url", "press", "kind", "ref", "text", "size"],
+        ))
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
             return ToolOutcome::Failed("the present tool runs only in a request's context".to_string());

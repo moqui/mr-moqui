@@ -111,6 +111,10 @@ impl AgentTool for RememberTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        super::title::text(args, "fact").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let keep = match Keep::of(&args) {
             Ok(keep) => keep,

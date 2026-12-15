@@ -33,7 +33,7 @@ use moqui_devkit::project::cache::{self as projects, ProjectIndex};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, list_arg, session_context};
@@ -142,6 +142,22 @@ pub(crate) fn shown(context: &Context, artifact: &ArtifactRow) -> Json {
 impl AgentTool for ArtifactTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = arg(args, "action")?;
+        let line = args.get("line").and_then(Json::as_u64);
+        let mut title = match (arg(args, "text"), arg(args, "id"), arg(args, "file"), line) {
+            (Some(text), ..) => format!("{action} \"{text}\""),
+            (_, Some(id), ..) => format!("{action} {}", title::artifact(id)),
+            (_, _, Some(file), Some(line)) => format!("{action} {}:{line}", title::path(file)),
+            (_, _, Some(file), None) => format!("{action} {}", title::path(file)),
+            _ => action.to_string(),
+        };
+        if let Some(project) = arg(args, "project") {
+            title.push_str(&format!(" in {}", title::file_name(project)));
+        }
+        Some(title)
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

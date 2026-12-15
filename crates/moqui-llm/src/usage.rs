@@ -355,13 +355,19 @@ const SECRET_KEYS: [&str; 17] = [
     "privatekey",
 ];
 
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 fn normalized_key(key: &str) -> String {
     key.chars()
         .filter(|ch| *ch != '-' && *ch != '_')
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether a word names a secret: one of the keys redacted in JSON, or one that ends with it (`GITHUB_TOKEN`).
+pub(crate) fn secret_name(name: &str, extra_keys: &[String]) -> bool {
+    let name = normalized_key(name);
+    SECRET_KEYS.iter().any(|key| name.ends_with(key)) || extra_keys.iter().any(|key| normalized_key(key) == name)
 }
 
 /// `text` with secrets replaced by `[redacted]`: in JSON, the values of secret-looking keys (`api_key`, `authorization`,

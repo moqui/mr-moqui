@@ -45,7 +45,7 @@ use moqui_core::service::call::ToolService;
 const FIND: &str = "find_tools";
 const TOOL_CALL: &str = "moqui.agent.AgentToolCall";
 const DESCRIBE: &str = "describe_tools";
-const RUN: &str = "run_tool";
+pub(super) const RUN: &str = "run_tool";
 
 /// The most names one `describe_tools` call describes.
 const DESCRIBE_MAX: usize = 8;
@@ -209,6 +209,14 @@ impl Default for DescribeTools {
 impl AgentTool for DescribeTools {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        let names: Vec<String> = match args.get("names")? {
+            Json::Array(names) => names.iter().filter_map(Json::as_str).map(str::to_string).collect(),
+            other => vec![other.as_str()?.to_string()],
+        };
+        Some(super::title::names(&names, DESCRIBE_MAX))
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {

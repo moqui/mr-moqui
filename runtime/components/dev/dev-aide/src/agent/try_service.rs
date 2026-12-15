@@ -81,6 +81,16 @@ impl AgentTool for TryServiceTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let service = arg(args, "service")?;
+        let proposed = args.get("files").is_some_and(|files| !files.is_null()) || arg(args, "changeSet").is_some();
+        Some(match args.get("real").and_then(Json::as_bool) {
+            Some(true) => format!("{service} for real"),
+            _ if proposed => format!("{service} as proposed"),
+            _ => service.to_string(),
+        })
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
             Ok(outcome) => outcome,
