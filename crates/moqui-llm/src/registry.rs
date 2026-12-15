@@ -420,6 +420,7 @@ impl Registry {
                 behavior.no_side_calls = !on;
             }
             set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
+            set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,
                 decimal_of(row, "charsPerToken").and_then(|value| value.to_string().parse().ok()),

@@ -1721,6 +1721,15 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   conversation and the model gets its start with `artifact A12 (...)`, which `data artifact=A12` reads on by `offset` or
   `grep`. It is read by lines: a service's JSON as `path: value` lines, a text in it (a file's) as its own lines, a line
   over 600 characters in pieces. A page is what fits the cap, so reading an artifact never stores another.
+- **Images** (`llm::images`). A message or a tool's result names its images and never holds one: each is a part of an
+  `AgentArtifact` (kind `image`, or the attached file's own) with its media type, width, height, size and SHA-256. It is
+  stored once, upright, with none of its metadata and with its long side at most 2576 pixels: a PNG when it came
+  lossless (a screenshot) and is at most 1 MB, so its text stays sharp, else a JPEG. A model's `image-max-side`
+  (`LlmModel.imageMaxSide`, 1568 unless set; 2576 for Claude 4.7 and later) is the long side it is sent at. The smaller
+  image is made the first time a model needs it and stored beside the large one, so a conversation may change models
+  and every call still sends the same bytes. A tool gives images with its result (`ToolResult.images`); the run stores
+  them, since a read tool may write nothing. They are deleted with their conversation. A server built without the
+  `image` feature stores none, and says so in the result.
 - **The window** (plan 7.8, `llm::window`). Before each call the step estimates the request (the newest reply's reported
   prompt tokens, `AgentMessage.tokenCount` with its request's `promptChars`, plus the characters since, at the model's
   calibrated characters a token) and compacts only above 85% of the budget, down to 55%, in stages: digests of older tool

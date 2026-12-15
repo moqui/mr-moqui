@@ -192,7 +192,7 @@ pub(crate) fn decode_limited(bytes: &[u8]) -> Option<DynamicImage> {
 
 /// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too), and the name of its format
 /// as a file suffix. A HEIC or HEIF goes to [`heic`].
-fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
+pub(super) fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
     if is_heif(bytes) {
         let (image, suffix) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS)?;
         return Ok((image, suffix.to_string()));
@@ -363,7 +363,7 @@ fn encode(image: &DynamicImage, format_name: &str) -> Result<Vec<u8>, LibError> 
 }
 
 /// The image drawn on a white background, as Java's `drawImage(image, 0, 0, Color.WHITE, null)`.
-fn on_white(image: &DynamicImage) -> DynamicImage {
+pub(super) fn on_white(image: &DynamicImage) -> DynamicImage {
     let rgba = image.to_rgba8();
     let mut rgb = ::image::RgbImage::new(rgba.width(), rgba.height());
     for (target, source) in rgb.pixels_mut().zip(rgba.pixels()) {
@@ -838,13 +838,13 @@ pub(crate) fn jpeg_rendition(bytes: &[u8], max_side: u32) -> Result<Rendition, L
 
 /// Image conversions and rich-text uploads that may run at once (`resource-facade` `image-max-concurrent`, 2): a decoded
 /// image may take hundreds of MB.
-struct Slots {
+pub(super) struct Slots {
     used: std::sync::Mutex<usize>,
     freed: std::sync::Condvar,
 }
 
 /// A conversion's slot, given back when dropped.
-struct Slot(&'static Slots);
+pub(super) struct Slot(&'static Slots);
 
 impl Drop for Slot {
     fn drop(&mut self) {
@@ -879,7 +879,7 @@ fn image_slot() -> Slot {
 
 /// A slot within `timeout`, or None when none came free in that time: for work that is skipped rather than waited
 /// for in a caller's transaction (a chat rendition).
-fn image_slot_within(timeout: std::time::Duration) -> Option<Slot> {
+pub(super) fn image_slot_within(timeout: std::time::Duration) -> Option<Slot> {
     let most = most_slots();
     let deadline = std::time::Instant::now() + timeout;
     let mut used = moqui_lib::sync::lock(&SLOTS.used);

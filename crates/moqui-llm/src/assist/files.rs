@@ -40,7 +40,7 @@ const NAME_CHARS: usize = 200;
 pub const READ_CHARS: usize = 2_000_000;
 
 /// Where the files of the composer go.
-fn root() -> String {
+pub(crate) fn root() -> String {
     std::env::var("agent_attachment_root")
         .ok()
         .filter(|root| !root.trim().is_empty())

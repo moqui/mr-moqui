@@ -63,6 +63,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::images::ImageRef;
 use super::registry::Target;
 use super::usage::{self, CallRecord, CallSource, Usage};
 use super::LlmFacade;
@@ -152,6 +153,9 @@ pub struct Message {
     /// turn and takes no tail.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// A user message's or a tool result's images ([`crate::images`]): where they are stored, never their bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
 }
 
 impl Message {
@@ -166,6 +170,7 @@ impl Message {
             replay: None,
             raw: None,
             note: false,
+            images: Vec::new(),
         }
     }
 

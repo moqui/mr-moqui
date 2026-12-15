@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row><field-ref name="listLimit"/><field-ref name="catalogSize"/></field-row>
                                 <field-row><field-ref name="maxToolCalls"/><field-ref name="maxConcurrency"/></field-row>
                                 <field-row><field-ref name="compactHighPercent"/><field-ref name="compactLowPercent"/></field-row>
-                                <field-ref name="charsPerToken"/>
+                                <field-row><field-ref name="charsPerToken"/><field-ref name="imageMaxSide"/></field-row>
                                 <fields-not-referenced/>
                             </field-group>
                         </field-col>

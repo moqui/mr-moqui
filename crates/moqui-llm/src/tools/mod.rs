@@ -357,13 +357,14 @@ impl ToolOutcome {
     }
 }
 
-/// A tool's result: the text the model reads, data a client may show, and a few words for the end of the call's line
-/// ([`live::brief`]), which the model does not read.
+/// A tool's result: the text the model reads, data a client may show, a few words for the end of the call's line
+/// ([`live::brief`]), which the model does not read, and the images that go with the text ([`super::images`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolResult {
     pub text: String,
     pub data: Option<Json>,
     pub brief: Option<String>,
+    pub images: Vec<super::images::ToolImage>,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).

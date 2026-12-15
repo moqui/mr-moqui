@@ -723,11 +723,23 @@ fn store_result(
     sink: &mut EventSink,
     hold: Hold,
 ) -> Result<(), Error> {
-    store_result_with(facade, run, call, text, None, is_error, status_id, sink, hold, None)
+    store_result_with(
+        facade,
+        run,
+        call,
+        text,
+        None,
+        &[],
+        is_error,
+        status_id,
+        sink,
+        hold,
+        None,
+    )
 }
 
-/// [`store_result`] with the short result the clients show (`brief`), and the artifact of a spilled result, written in
-/// the same transaction under the lease check; an artifact whose result is not stored is removed.
+/// [`store_result`] with the short result the clients show (`brief`), its stored images, and the artifact of a spilled
+/// result, written in the same transaction under the lease check; an artifact whose result is not stored is removed.
 #[allow(clippy::too_many_arguments)]
 fn store_result_with(
     facade: &EntityFacade,
@@ -735,6 +747,7 @@ fn store_result_with(
     call: &StoredCall,
     text: &str,
     brief: Option<&str>,
+    images: &[crate::images::ImageRef],
     is_error: bool,
     status_id: &str,
     sink: &mut EventSink,
@@ -775,6 +788,7 @@ fn store_result_with(
             &[Part {
                 kind: "AgpkToolResult",
                 text: Some(text.to_string()),
+                data: crate::images::result_data(images),
                 tool_call_id: Some(call.tool_call_id.clone()),
                 metadata: Some(with_text(
                     json!({"providerCallId": call.provider_id, "name": call.name, "isError": is_error}),
@@ -3120,7 +3134,15 @@ impl Turn {
                 } else {
                     spill.finish(&result.text)
                 };
-                let text = text + &note;
+                // and its images, which a read tool could not store itself
+                let place = crate::images::store::Place {
+                    user_id: &run.user_id,
+                    conversation_id: Some(&run.conversation_id),
+                    run_id: Some(&run.run_id),
+                };
+                let (images, unkept) =
+                    crate::images::store::keep(self.factory.resource(), &facade, &place, result.images);
+                let text = text + &unkept + &note;
                 let llm = crate::facade(&self.factory);
                 let redact_keys = &llm.conf().content_log.redact_keys;
                 let brief = result.brief.and_then(|brief| tools::live::brief(&brief, redact_keys));
@@ -3131,6 +3153,7 @@ impl Turn {
                         call,
                         &text,
                         brief.as_deref(),
+                        &images,
                         false,
                         "AgtcDone",
                         &mut self.sink,

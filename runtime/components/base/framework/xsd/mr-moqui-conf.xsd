@@ -1807,6 +1807,9 @@ along with this software (see the LICENSE.md file). If not, see
                     true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
                     by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
                     it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="image-max-side" type="xs:string" default="1568"><xs:annotation><xs:documentation>The
+                    long side of an image sent to the model, in pixels: a larger image is scaled down to it. 256 to
+                    2576, what Claude 4.7 and later take.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="chars-per-token" type="xs:string"/>
                 <xs:attribute name="disabled" type="boolean-expandable" default="false"/>
             </xs:complexType></xs:element>
