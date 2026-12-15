@@ -32,6 +32,7 @@ use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, 
 use moqui_llm::provider::pump::CancelToken;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
+use moqui_llm::tools::live::{exit_brief, LiveLine};
 use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
@@ -417,12 +418,13 @@ fn seconds_of(args: &Json) -> u64 {
 }
 
 /// `wait#TerminalSession` with `parameters`, in slices that go on from one another, until it matched, `seconds` passed
-/// or the run was canceled.
+/// or the run was canceled. `look` gets the screen's last lines after each.
 fn wait_in_slices(
     cancel: &CancelToken,
     parameters: &[(&str, String)],
     seconds: u64,
     from: Option<u64>,
+    mut look: impl FnMut(&str),
 ) -> Result<Json, ToolError> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut from = from.map(|from| from.to_string()).unwrap_or_default();
@@ -439,12 +441,19 @@ fn wait_in_slices(
         if out["timedOut"] != true || Instant::now() >= deadline {
             return Ok(out);
         }
+        let lines: Vec<&str> = out["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .collect();
+        look(&lines.join("\n"));
         from = text_of(&out, "from");
     }
 }
 
 /// `run`: the line typed once, its end waited on in slices, then its status and output.
-fn run_line(ctx: &TurnContext<'_>, args: &Json, session_id: &str) -> Result<String, ToolError> {
+fn run_line(ctx: &mut TurnContext<'_>, args: &Json, session_id: &str) -> Result<ToolOutcome, ToolError> {
     let id = ("sessionId", session_id.to_string());
     let seconds = seconds_of(args);
     let room = match ctx.spill.result_cap {
@@ -452,7 +461,8 @@ fn run_line(ctx: &TurnContext<'_>, args: &Json, session_id: &str) -> Result<Stri
         cap => cap.saturating_sub(ABOUT_OUTPUT).min(OUTPUT),
     };
     let max = ("maxChars", room.to_string());
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(seconds);
     let mut out = service(
         "run#TerminalCommand",
         &[
@@ -469,7 +479,11 @@ fn run_line(ctx: &TurnContext<'_>, args: &Json, session_id: &str) -> Result<Stri
             ("prompt", "true".to_string()),
             ("ended", "true".to_string()),
         ];
-        wait_in_slices(ctx.cancel, &until, left, out["from"].as_u64())?;
+        let mut live = LiveLine::of(ctx);
+        let (cancel, events) = (ctx.cancel, &mut *ctx.events);
+        wait_in_slices(cancel, &until, left, out["from"].as_u64(), |lines| {
+            live.show(events, lines)
+        })?;
         out = service(
             "run#TerminalCommand",
             &[
@@ -480,7 +494,12 @@ fn run_line(ctx: &TurnContext<'_>, args: &Json, session_id: &str) -> Result<Stri
             ],
         )?;
     }
-    Ok(ran(&out, session_id, seconds))
+    let brief = match out["exitStatus"].as_i64() {
+        Some(status) if out["finished"] == true => Some(exit_brief(status, started.elapsed().as_secs())),
+        _ if out["finished"] != true && out["started"] == true => Some("still running".to_string()),
+        _ => None,
+    };
+    Ok(ToolOutcome::text(ran(&out, session_id, seconds)).with_brief(brief))
 }
 
 /// What a run came to, for the model.
@@ -517,28 +536,30 @@ fn ran(out: &Json, session_id: &str, seconds: u64) -> String {
 }
 
 /// What an action does, through the driving services as the user.
-fn execute(ctx: &TurnContext<'_>, args: &Json) -> Result<String, ToolError> {
+fn execute(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
     let session_id = text_of(args, "sessionId");
     let id = ("sessionId", session_id.clone());
-    match arg(args, "action").unwrap_or("") {
-        "run" => run_line(ctx, args, &session_id),
+    let answer = match arg(args, "action").unwrap_or("") {
+        "run" => return run_line(ctx, args, &session_id),
         "read" => {
             let out = service(
                 "get#TerminalScreen",
                 &[id, ("scope", text_of(args, "scope")), ("lines", text_of(args, "lines"))],
             )?;
-            Ok(as_data(&format!("The screen of session {session_id}"), &out))
+            as_data(&format!("The screen of session {session_id}"), &out)
         }
         "send" => {
             let out = service(
                 "send#TerminalInput",
                 &[id, ("text", text_of(args, "text")), ("keys", text_of(args, "keys"))],
             )?;
-            Ok(format!("Sent; the session had written {} bytes then.", out["count"]))
+            format!("Sent; the session had written {} bytes then.", out["count"])
         }
         "wait" => {
+            let mut live = LiveLine::of(ctx);
+            let (cancel, events) = (ctx.cancel, &mut *ctx.events);
             let out = wait_in_slices(
-                ctx.cancel,
+                cancel,
                 &[
                     id,
                     ("status", text_of(args, "status")),
@@ -549,26 +570,25 @@ fn execute(ctx: &TurnContext<'_>, args: &Json) -> Result<String, ToolError> {
                 ],
                 seconds_of(args),
                 None,
+                |lines| live.show(events, lines),
             )?;
-            Ok(as_data(&format!("The wait on session {session_id}"), &out))
+            as_data(&format!("The wait on session {session_id}"), &out)
         }
         "events" => {
             let out = service("find#TerminalEvents", &[id, ("after", text_of(args, "after"))])?;
-            Ok(as_data(&format!("The events of session {session_id}"), &out))
+            as_data(&format!("The events of session {session_id}"), &out)
         }
         "end" => {
             service("close#TerminalSession", &[id])?;
-            Ok(format!("Session {session_id} was ended."))
+            format!("Session {session_id} was ended.")
         }
-        other => Err(ToolError::new("bad_action", format!("No action {other}."))),
-    }
+        other => return Err(ToolError::new("bad_action", format!("No action {other}."))),
+    };
+    Ok(ToolOutcome::text(answer))
 }
 
-fn outcome(result: Result<String, ToolError>) -> ToolOutcome {
-    match result {
-        Ok(text) => ToolOutcome::text(text),
-        Err(error) => error.outcome(),
-    }
+fn outcome(result: Result<ToolOutcome, ToolError>) -> ToolOutcome {
+    result.unwrap_or_else(|error| error.outcome())
 }
 
 fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
@@ -577,14 +597,16 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
     }
     let _lifted = moqui_core::entity::fence::lift();
     let result = if arg(args, "action") == Some("open") {
-        root_directory(ctx, args).and_then(|_| opened(args))
+        root_directory(ctx, args)
+            .and_then(|_| opened(args))
+            .map(ToolOutcome::text)
     } else {
         execute(ctx, args)
     };
     match result {
-        Ok(text) => {
+        Ok(done) => {
             approval::finish(ctx, approval_id, true, &json!({"done": true}));
-            ToolOutcome::text(text)
+            done
         }
         Err(error) => {
             approval::finish(ctx, approval_id, false, &json!({"error": error.instruction}));
@@ -640,7 +662,10 @@ mod tests {
     fn a_canceled_run_waits_no_more() {
         let cancel = CancelToken::new();
         cancel.cancel();
-        assert_eq!(wait_in_slices(&cancel, &[], 300, None).unwrap_err().code, "canceled");
+        assert_eq!(
+            wait_in_slices(&cancel, &[], 300, None, |_| ()).unwrap_err().code,
+            "canceled"
+        );
     }
 
     #[test]

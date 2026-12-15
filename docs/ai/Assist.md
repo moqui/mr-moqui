@@ -866,7 +866,8 @@ The server makes the line, so the drawer, the terminal client and the history ag
 - **Without one**, the client makes the line from the arguments (`assist.stepTitle`, `step_line` of `moqui-tui`). The
   drawer cuts a line to its width, with the whole of it as the tooltip.
 - **While it works**, `tools/live.rs` (`LiveLine`) sends the last line of a tool's output as `tool.output`, at most two a
-  second, for the drawer to show under the line. `run_specs` does so. It is live only, so the terminal client, which
+  second, for the drawer to show under the line. `run_specs` and the
+  `terminal` tool's `run` and `wait` do so. It is live only, so the terminal client, which
   reads the stored events, has none.
 - **After it**, a tool's short result ends the line (`32 passed`, `180 lines`, `25 of 100 rows`):
   `ToolOutcome::with_brief`, at most 40 characters, in the `tool.result` event and the stored part. The model does not

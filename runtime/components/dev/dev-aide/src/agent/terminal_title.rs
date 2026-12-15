@@ -69,7 +69,7 @@ fn line(args: &Json, session: Option<&str>) -> Option<String> {
             } else {
                 "quiet".to_string()
             };
-            let seconds = number("timeoutSeconds").unwrap_or(super::WAIT_MAX);
+            let seconds = number("timeoutSeconds").unwrap_or(super::WAIT);
             format!("wait for {until} ({seconds} s)")
         }
         "read" => match (text(args, "scope"), number("lines")) {
