@@ -405,6 +405,10 @@ pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -
 /// below (the screen or service asking) is not taken, as it is by [`authorize`]. For the artifacts whose rights are their
 /// own whatever asks, git repositories (`AT_GIT_REPOSITORY`): the git server has no frames below, so the code screens
 /// and services must not grant more than a clone does. A deny of an ancestor frame still keeps an allow from applying.
+///
+/// Unlike [`permitted_own`], it answers yes whenever authorization is disabled (a `disableAuthz()` call, a job, a
+/// script that turned it off) and outside an execution context: a caller that means "whatever calls the service" must
+/// not be reached with authorization off, or must require it first (`ExecutionContext::require_authz`).
 pub fn authorize_own(artifact_type: &str, name: &str, action: &str) -> Result<(), Error> {
     authorize_own_as(artifact_type, name, action, /* is_access */ true)
 }
