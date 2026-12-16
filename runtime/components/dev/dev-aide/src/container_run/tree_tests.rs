@@ -48,7 +48,7 @@ pub(crate) fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn git() -> Git {
+pub(crate) fn git() -> Git {
     Git {
         command: "git".into(),
         read_timeout: Duration::from_secs(30),
@@ -68,7 +68,7 @@ impl Scratch {
         Self(std::fs::canonicalize(dir).unwrap())
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -88,11 +88,11 @@ fn commit(dir: &Path) {
     git_in(dir, &["commit", "-q", "-m", "Start"]);
 }
 
-const ADDON: &str = "runtime/components/addon";
+pub(crate) const ADDON: &str = "runtime/components/addon";
 
 /// A small checkout: the framework's repository with a component of its own, and two add-ons in repositories of their own,
 /// `shop` (which needs `stock`) and `stock`, beside `other`; and what a live one has that git ignores.
-fn checkout(scratch: &Scratch) -> Checkout {
+pub(crate) fn checkout(scratch: &Scratch) -> Checkout {
     scratch.write(
         "app/.gitignore",
         "/target\n/runtime/.env\n/runtime/db\n/runtime/cert\n/runtime/components/addon/*\n/runtime/worktrees\n\

@@ -14,8 +14,8 @@ crate is linked into the builds with the `devtools` feature: Maximal (the defaul
 What is here:
 
 - `src/`: the crate: the workspace files and their confinement (`confine.rs`), the git layer (`git.rs`, `vcs.rs`), the
-  views' services, the data load, hosted roots, Run locally, the container runs it shares with agents (`container_run/`),
-  worktrees, the group server client (`hosting/`), the
+  views' services, the data load, hosted roots, Run locally, the container runs it shares with agents' specs
+  (`container_run/`), worktrees, the group server client (`hosting/`), the
   dev agent's tools (`agent/`), and the HEMP services (`hemp/`, `HempServices.xml`: reading a component's `hemp/` set,
   the story editor's operations, the activity clipboard, links, Rename and Move, the Existing System's overlaps and
   gaps, and each activity's derived state in `hemp/state.rs`, which the story rows and the Overview share; Technical

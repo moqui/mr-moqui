@@ -20,8 +20,8 @@ use moqui_git::ci::driver::docker::{start_local, Hardening, LocalRun};
 use moqui_lib::docker::fake::FakeEngine;
 
 use super::{
-    copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, set_phase, sweep, Bounds,
-    End, Engine, Followed, Line, LocalEngine, NoRoom, Phase, Writes, LABEL_CONVERSATION,
+    copies_dir, engine_for, engine_sockets, find_container, follow, followed, labels, lock, sweep, Bounds, End, Engine,
+    Followed, Line, LocalEngine, NoRoom, Phase, Writes, LABEL_CONVERSATION,
 };
 
 /// A fake engine as one of this machine's.
@@ -259,18 +259,9 @@ fn the_sweep_removes_what_nobody_follows_and_nothing_else() {
     lock(followed()).remove("sweep-followed");
 }
 
-/// Stopping a conversation stops its runs alone; a run is found on the engine that has it.
+/// A run is found on the engine that has it.
 #[test]
-fn a_conversations_runs_are_stopped_together() {
-    follows("stop-1", Some("stop-conversation"));
-    follows("stop-2", Some("another"));
-    super::stop_conversation("stop-conversation");
-    assert!(super::cancelled("stop-1") && !super::cancelled("stop-2"));
-    assert!(set_phase("stop-1", Phase::Ended) && !set_phase("stop-2", Phase::Ended));
-    let mut runs = lock(followed());
-    runs.remove("stop-1");
-    runs.remove("stop-2");
-    drop(runs);
+fn a_run_is_found_on_the_engine_that_has_it() {
     let (podman, docker) = (FakeEngine::podman(), FakeEngine::docker());
     start_local(
         &docker.host(),

@@ -13,8 +13,8 @@
  */
 
 //! What every container run of the Dev AIDE shares: Run locally's in a job's image (`crate::local_run`) and an agent's
-//! specs and commands ([`agent`]). The container engine on this machine, the tree a run works on ([`tree`]), the runs this
-//! server follows, following one to its end within its limits, the line runs wait in, and the cleanup. A container is the
+//! specs and commands ([`agent`]). The container engine on this machine, the tree a run works on ([`tree`]; an agent's is its
+//! [`session`]'s), the runs this server follows, following one to its end within its limits, the line runs wait in, and the cleanup. A container is the
 //! CI driver's (`moqui_git::ci::driver::docker::start_local`), kept in as a pool's job is.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -35,11 +35,9 @@ use self::folder::Size;
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, Context};
 
-// the agent's tools that run on these two take more of them than the Dev AIDE's own services do
-#[allow(dead_code)]
 pub(crate) mod agent;
 mod folder;
-#[allow(dead_code)]
+pub(crate) mod session;
 pub(crate) mod tree;
 
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
@@ -288,16 +286,6 @@ pub(crate) fn set_phase(name: &str, phase: Phase) -> bool {
 /// Whether run `name` was asked to stop.
 pub(crate) fn cancelled(name: &str) -> bool {
     lock(followed()).get(name).is_none_or(|run| run.cancelled)
-}
-
-/// Stop what an agent's conversation has running in containers: the thread that follows each removes it.
-#[allow(dead_code)]
-pub(crate) fn stop_conversation(conversation: &str) {
-    for run in lock(followed()).values_mut() {
-        if run.conversation.as_deref() == Some(conversation) {
-            run.cancelled = true;
-        }
-    }
 }
 
 /// How a run ended.
@@ -843,6 +831,11 @@ fn sweep_container_runs(
 ) -> Result<Parameters, LibError> {
     let runtime = ec.factory().runtime_dir().to_path_buf();
     let removed = sweep(&engines(&runtime), &runtime);
+    if let Some(facade) = ec.factory().entity() {
+        if let Err(err) = crate::agent::specs::sweep_runs(&facade) {
+            tracing::error!("Dev AIDE: the old spec runs were not deleted: {err}");
+        }
+    }
     let mut out = Parameters::new();
     out.insert(
         "removedCount".into(),

@@ -30,7 +30,8 @@ use moqui_git::ci::driver::docker::{start_local, DockerHost, Hardening, LocalMou
 use moqui_lib::sync::lock;
 use serde::Serialize;
 
-use super::tree::{self, Checkout, Made, Swap, TreeCopy};
+use super::session::Session;
+use super::tree::{Made, TreeCopy};
 use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, Writes, LABEL_CONVERSATION};
 use crate::settings::Settings;
 use crate::workspace::Context;
@@ -60,6 +61,10 @@ const CLEANUP: Duration = Duration::from_secs(3);
 
 /// The line agents' runs wait in.
 static RUNS: Line = Line::new();
+/// The line of those that run on this machine with no container.
+static HOST: Line = Line::new();
+/// The setting that bounds a tree, for a refusal.
+const DISK_LIMIT: &str = "agent-run-disk-mb";
 
 /// The limits of an agent's runs (the conf's `dev-aide` `agent-run-*` attributes).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -720,47 +725,121 @@ pub(crate) struct AgentRun {
     commands: AtomicUsize,
 }
 
+/// Wait for a turn of `line` and fill the tree of the run `name`.
+#[allow(clippy::too_many_arguments)]
+fn made_tree(
+    line: &'static Line,
+    at_once: usize,
+    limits: &Limits,
+    runtime: &Path,
+    name: &str,
+    whose: Whose<'_>,
+    canceled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+    fill: &mut dyn FnMut(&mut TreeCopy) -> Result<Made, String>,
+) -> Result<(Kept, Made), Refused> {
+    let followed = Registered::new(name, whose.user, whose.conversation);
+    let stopped = || canceled() || super::cancelled(name);
+    let turn = line
+        .turn(at_once, &stopped, &mut |before| progress(Progress::Waits(before)))
+        .ok_or(Refused::Canceled)?;
+    progress(Progress::Copying);
+    let dir = runs_dir(runtime);
+    super::private_dir(&dir).map_err(Refused::Failed)?;
+    let writes = Writes {
+        folder: &dir,
+        most: limits.disk_bytes(),
+    };
+    if writes.disk_full() {
+        return Err(Refused::Failed(NoRoom::DiskFull.to_string()));
+    }
+    let mut tree = TreeCopy::new(dir.join(name), limits.disk_bytes(), DISK_LIMIT).map_err(Refused::Failed)?;
+    let made = fill(&mut tree).map_err(Refused::Failed)?;
+    if stopped() {
+        return Err(Refused::Canceled);
+    }
+    Ok((Kept(Arc::new(tree), Arc::new(followed), Arc::new(turn)), made))
+}
+
+/// A session's tree on this machine itself, for what runs with no container: one at a time on the server. The folder goes
+/// when it is dropped.
+pub(crate) struct HostTree {
+    kept: Kept,
+    pub made: Made,
+}
+
+impl HostTree {
+    /// Wait for the turn and make the tree, as [`AgentRun::prepare`] does.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none.
+    pub(crate) fn prepare(
+        context: &Context,
+        session: &Session,
+        whose: Whose<'_>,
+        component: &str,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Self, Refused> {
+        let name = super::run_name(NAME_PREFIX).map_err(|err| Refused::Failed(err.to_string()))?;
+        let (kept, made) = made_tree(
+            &HOST,
+            1,
+            &Limits::of(&context.settings),
+            context.factory.runtime_dir(),
+            &name,
+            whose,
+            canceled,
+            progress,
+            &mut |tree| session.fill(tree, &context.git(), Some(component)),
+        )?;
+        Ok(Self { kept, made })
+    }
+
+    pub(crate) fn tree(&self) -> &TreeCopy {
+        &self.kept.0
+    }
+}
+
+/// The turn of what runs on this machine in the server's own tree, in the line of [`HostTree`]; `None` when it was stopped.
+pub(crate) fn host_turn(canceled: &dyn Fn() -> bool, progress: &mut dyn FnMut(Progress)) -> Option<Turn> {
+    HOST.turn(1, canceled, &mut |before| progress(Progress::Waits(before)))
+}
+
+/// What the tree of `session` for a run for `component` is made of, with nothing copied.
+///
+/// # Errors
+///
+/// Why it cannot be made.
+pub(crate) fn looked_at(context: &Context, session: &Session, component: &str) -> Result<Made, String> {
+    let mut tree = TreeCopy::unwritten(Limits::of(&context.settings).disk_bytes(), DISK_LIMIT);
+    session.fill(&mut tree, &context.git(), Some(component))
+}
+
 impl AgentRun {
-    /// Wait for a turn and make the tree: the whole checkout as the session has it (`context.redirect`'s worktrees in
-    /// place of their main trees), with the components a run for `component` needs, or all of them when none is named.
+    /// Wait for a turn and make the tree of `session`, with the components a run for `component` needs, or all of them when
+    /// none is named.
     ///
     /// # Errors
     ///
     /// Why there is no run.
     pub(crate) fn prepare(
         context: &Context,
+        session: &Session,
         whose: Whose<'_>,
         component: Option<&str>,
         canceled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Self, Refused> {
-        let runtime = context.factory.runtime_dir().to_path_buf();
-        let image = image(context, canceled)?;
-        let checkout = Checkout::of(context.factory.framework_component_dir(), &context.factory.components())
-            .map_err(Refused::Failed)?;
-        // a worktree that is not found ends it: the main tree's files are never run in its place
-        let place = |id: &str| {
-            let root = context.root(id).map_err(|err| Refused::Failed(err.to_string()))?;
-            Ok(root.path.clone())
-        };
-        let swaps = context
-            .redirect
-            .iter()
-            .map(|(main, worktree)| {
-                Ok(Swap {
-                    main: place(main)?,
-                    worktree: place(worktree)?,
-                })
-            })
-            .collect::<Result<Vec<Swap>, Refused>>()?;
         Self::prepare_on(
-            image,
+            image(context, canceled)?,
             &Limits::of(&context.settings),
-            &runtime,
+            context.factory.runtime_dir(),
             whose,
             canceled,
             progress,
-            &mut |tree| tree::fill(tree, &context.git(), &checkout, component, &swaps),
+            &mut |tree| session.fill(tree, &context.git(), component),
         )
     }
 
@@ -775,32 +854,20 @@ impl AgentRun {
         fill: &mut dyn FnMut(&mut TreeCopy) -> Result<Made, String>,
     ) -> Result<Self, Refused> {
         let name = super::run_name(NAME_PREFIX).map_err(|err| Refused::Failed(err.to_string()))?;
-        let followed = Registered::new(&name, whose.user, whose.conversation);
-        let stopped = || canceled() || super::cancelled(&name);
-        let turn = RUNS
-            .turn(limits.at_once, &stopped, &mut |before| {
-                progress(Progress::Waits(before))
-            })
-            .ok_or(Refused::Canceled)?;
-        progress(Progress::Copying);
-        let dir = runs_dir(runtime);
-        super::private_dir(&dir).map_err(Refused::Failed)?;
-        let writes = Writes {
-            folder: &dir,
-            most: limits.disk_bytes(),
-        };
-        if writes.disk_full() {
-            return Err(Refused::Failed(NoRoom::DiskFull.to_string()));
-        }
-        let mut tree =
-            TreeCopy::new(dir.join(&name), limits.disk_bytes(), "agent-run-disk-mb").map_err(Refused::Failed)?;
-        let made = fill(&mut tree).map_err(Refused::Failed)?;
-        if stopped() {
-            return Err(Refused::Canceled);
-        }
+        let (kept, made) = made_tree(
+            &RUNS,
+            limits.at_once,
+            limits,
+            runtime,
+            &name,
+            whose,
+            canceled,
+            progress,
+            fill,
+        )?;
         Ok(Self {
             labels: labels(runtime, &name, whose.user, whose.conversation),
-            kept: Kept(Arc::new(tree), Arc::new(followed), Arc::new(turn)),
+            kept,
             made,
             image,
             name,

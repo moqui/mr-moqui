@@ -45,8 +45,8 @@ const CONVERSATION: &str = "moqui.agent.AgentConversation";
 
 /// What the session panel says of every worktree (question 19).
 pub const NOT_LOADED: &str = "A worktree is not loaded: its files are checked and committed here, and merged or \
-    proposed from its branch, but the running server keeps the main tree's. A session that needs to run what it changes \
-    works in the main tree.";
+    proposed from its branch, and run_specs tests it, but the running server keeps the main tree's. A session that needs \
+    to see what it changes live works in the main tree.";
 
 pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(get_worktrees), get_worktrees)?;

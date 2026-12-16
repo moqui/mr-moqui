@@ -28,6 +28,7 @@ pub mod preview;
 pub mod propose;
 pub mod source;
 pub mod specs;
+mod specs_output;
 pub mod terminal;
 pub mod try_service;
 pub mod vcs;

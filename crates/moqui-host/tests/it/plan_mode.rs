@@ -111,7 +111,9 @@ fn table() -> Vec<(&'static str, Does)> {
         ("rule", Does::Reads(json!({"id": "C01"}))),
         (
             "run_specs",
-            Does::Elsewhere("a process of its own with a database thrown away"),
+            Does::Elsewhere(
+                "a process of its own with a database thrown away; a worktree's on this machine: spec_runs.rs",
+            ),
         ),
         (
             "run_tool",
@@ -166,7 +168,7 @@ fn table() -> Vec<(&'static str, Does)> {
     ]
 }
 
-fn gate() -> crate::common::Gate {
+pub(crate) fn gate() -> crate::common::Gate {
     let judge = crate::auto_mode::JUDGE;
     let agent = crate::common::dev_agent_rows();
     let data = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
@@ -202,6 +204,8 @@ fn gate() -> crate::common::Gate {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            // specs run on this machine, whatever engine it has
+            ("moqui_conf__dev_aide__agent_container", "false"),
             ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
             ("moqui_conf__llm_facade__auto_approve__max_denials_in_row", "0"),
             ("moqui_conf__llm_facade__auto_approve__max_denials", "0"),
@@ -256,6 +260,16 @@ pub(crate) fn running(
     mode: Mode,
     replies: Vec<Reply>,
 ) -> (String, RunState, Vec<String>) {
+    running_in(factory, mode, None, replies)
+}
+
+/// [`running`] in `conversation`, a new one when none is given.
+pub(crate) fn running_in(
+    factory: &Arc<ExecutionContextFactory>,
+    mode: Mode,
+    conversation_id: Option<String>,
+    replies: Vec<Reply>,
+) -> (String, RunState, Vec<String>) {
     fake::clear(ENDPOINT);
     fake::script(ENDPOINT, replies);
     let started = run::start_run(
@@ -263,6 +277,7 @@ pub(crate) fn running(
         &StartRequest {
             user_id: "EX_JOHN_DOE".to_string(),
             agent_id: "dev".to_string(),
+            conversation_id,
             text: "Change it all".to_string(),
             extra_caps: [moqui_llm::tools::caps::PRESENT, moqui_llm::ai_task::AI_FIELD_CAP]
                 .map(str::to_string)

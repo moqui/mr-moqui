@@ -89,10 +89,15 @@ pub struct TreeCopy {
     entries: BTreeMap<String, Entry>,
     /// A container that may still write it was not seen to end ([`Self::hold`]).
     held: AtomicBool,
+    /// Nothing is written: only what would be there is known ([`Self::unwritten`]).
+    unwritten: bool,
 }
 
 impl Drop for TreeCopy {
     fn drop(&mut self) {
+        if self.unwritten {
+            return;
+        }
         if self.held.load(Ordering::Relaxed) {
             tracing::warn!(
                 "Dev AIDE: the run's folder {} is left to the sweep: its container was not seen to end",
@@ -162,16 +167,25 @@ impl TreeCopy {
     /// When it is there already or cannot be made.
     pub fn new(dir: PathBuf, max_bytes: u64, limit: &'static str) -> Result<Self, String> {
         std::fs::create_dir(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
-        let copy = Self {
-            dir,
+        let mut copy = Self::unwritten(max_bytes, limit);
+        copy.dir = dir;
+        copy.unwritten = false;
+        set_mode(&copy.dir, 0o700).map_err(|err| format!("{}: {err}", copy.dir.display()))?;
+        Ok(copy)
+    }
+
+    /// A copy of which nothing is written: for what the tree would be ([`Self::hash`]), with no folder and no copying.
+    #[must_use]
+    pub fn unwritten(max_bytes: u64, limit: &'static str) -> Self {
+        Self {
+            dir: PathBuf::new(),
             max_bytes,
             limit,
             total: 0,
             entries: BTreeMap::new(),
             held: AtomicBool::new(false),
-        };
-        set_mode(&copy.dir, 0o700).map_err(|err| format!("{}: {err}", copy.dir.display()))?;
-        Ok(copy)
+            unwritten: true,
+        }
     }
 
     /// A container writes it, or may: it is not deleted with this, and the sweep deletes it once the container is gone.
@@ -182,13 +196,13 @@ impl TreeCopy {
     }
 
     /// The bytes copied so far.
-    #[must_use]
+    #[cfg(test)]
     pub fn bytes(&self) -> u64 {
         self.total
     }
 
     /// The files and links put in it, by path.
-    #[must_use]
+    #[cfg(test)]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }
@@ -225,11 +239,7 @@ impl TreeCopy {
             let Some(path) = plain(relative) else {
                 continue;
             };
-            let target = if into.is_empty() {
-                relative.to_string()
-            } else {
-                format!("{into}/{relative}")
-            };
+            let target = below(into, relative);
             let source = tree.join(path);
             let (Ok(meta), Some(parent)) = (std::fs::symlink_metadata(&source), source.parent()) else {
                 continue;
@@ -266,14 +276,13 @@ impl TreeCopy {
     }
 
     fn link(&mut self, target: &str, link: PathBuf) -> Result<(), String> {
-        let at = self.dir.join(target);
-        if let Some(parent) = Path::new(target).parent() {
-            make_dirs(&self.dir, parent)?;
+        if !self.unwritten {
+            if let Some(parent) = Path::new(target).parent() {
+                make_dirs(&self.dir, parent)?;
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&link, self.dir.join(target)).map_err(|err| format!("{target}: {err}"))?;
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&link, &at).map_err(|err| format!("{target}: {err}"))?;
-        #[cfg(not(unix))]
-        let _ = at;
         self.entries.insert(target.to_string(), Entry::Link(link));
         Ok(())
     }
@@ -281,6 +290,16 @@ impl TreeCopy {
     fn write(&mut self, target: &str, bytes: &[u8], mode: u32, modified: Option<SystemTime>) -> Result<(), String> {
         use std::io::Write;
         let fault = |err: std::io::Error| format!("{target}: {err}");
+        let entry = |modified: Option<SystemTime>| Entry::File {
+            size: bytes.len() as u64,
+            modified,
+            mode,
+            sha256: Sha256::digest(bytes).into(),
+        };
+        if self.unwritten {
+            self.entries.insert(target.to_string(), entry(modified));
+            return Ok(());
+        }
         if let Some(parent) = Path::new(target).parent() {
             make_dirs(&self.dir, parent)?;
         }
@@ -298,37 +317,20 @@ impl TreeCopy {
         drop(file);
         set_mode(&at, mode).map_err(fault)?;
         let kept = std::fs::symlink_metadata(&at).map_err(fault)?;
-        self.entries.insert(
-            target.to_string(),
-            Entry::File {
-                size: bytes.len() as u64,
-                modified: kept.modified().ok(),
-                mode,
-                sha256: Sha256::digest(bytes).into(),
-            },
-        );
+        self.entries.insert(target.to_string(), entry(kept.modified().ok()));
         Ok(())
     }
 
     /// What tells this tree from another: a hash of each path with its text and permissions, or where its link leads.
     #[must_use]
     pub fn hash(&self) -> String {
-        let mut hash = Sha256::new();
-        for (path, entry) in &self.entries {
-            hash.update(path.as_bytes());
-            match entry {
-                Entry::File { mode, sha256, .. } => {
-                    hash.update(if mode & 0o100 == 0 { b"\0f" } else { b"\0x" });
-                    hash.update(sha256);
-                }
-                Entry::Link(link) => {
-                    hash.update(b"\0l");
-                    hash.update(link.as_os_str().as_encoded_bytes());
-                }
-            }
-            hash.update(b"\0");
-        }
-        hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        hash_of(self.entries.iter())
+    }
+
+    /// [`Self::hash`] of the files `listed` alone, which came from one tree to `place`.
+    fn part_hash(&self, listed: &[String], place: &str) -> String {
+        let targets: BTreeSet<String> = listed.iter().map(|path| below(place, path)).collect();
+        hash_of(targets.iter().filter_map(|target| self.entries.get_key_value(target)))
     }
 
     /// What became of the tree, path by path, as the server finds it: no link followed, and no list of the run's read. For
@@ -338,6 +340,8 @@ impl TreeCopy {
     /// # Errors
     ///
     /// When the run left more than the server looks through.
+    // for a tool that brings files back: none does yet
+    #[allow(dead_code)]
     pub fn changes(&self) -> Result<Vec<Change>, String> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut shut: HashSet<String> = HashSet::new();
@@ -466,6 +470,34 @@ impl TreeCopy {
         }
         Ok(bytes)
     }
+}
+
+/// `path` under `place`, a folder of the tree or "" for its top.
+fn below(place: &str, path: &str) -> String {
+    if place.is_empty() {
+        path.to_string()
+    } else {
+        format!("{place}/{path}")
+    }
+}
+
+fn hash_of<'a>(entries: impl Iterator<Item = (&'a String, &'a Entry)>) -> String {
+    let mut hash = Sha256::new();
+    for (path, entry) in entries {
+        hash.update(path.as_bytes());
+        match entry {
+            Entry::File { mode, sha256, .. } => {
+                hash.update(if mode & 0o100 == 0 { b"\0f" } else { b"\0x" });
+                hash.update(sha256);
+            }
+            Entry::Link(link) => {
+                hash.update(b"\0l");
+                hash.update(link.as_os_str().as_encoded_bytes());
+            }
+        }
+        hash.update(b"\0");
+    }
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The hash of what is in `file`.
@@ -616,6 +648,7 @@ impl Checkout {
     }
 
     /// The folder of `component` in the tree.
+    #[cfg(test)]
     pub(crate) fn place_of(&self, component: &str) -> Option<String> {
         self.loaded
             .iter()
@@ -626,7 +659,7 @@ impl Checkout {
 
 /// `dir` in the session's worktree of its repository, or itself: a worktree of the framework has none of the repositories
 /// that are inside its checkout.
-fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
+pub(super) fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
     let Some(top) = git_top(dir) else {
         return dir.to_path_buf();
     };
@@ -691,8 +724,10 @@ impl Listed {
 
 /// The line that says a file is not in the tree, so a run that misses it is not read as a fault.
 fn left_out(place: &str, path: &str) -> String {
-    let slash = if place.is_empty() { "" } else { "/" };
-    format!("{place}{slash}{path} is not in the tree: git does not track it, and its name is usually a secret's")
+    format!(
+        "{} is not in the tree: git does not track it, and its name is usually a secret's",
+        below(place, path)
+    )
 }
 
 /// What git lists in `dir`: its tracked files, and its untracked ones that nothing ignores, those with a secret's name apart.
@@ -765,6 +800,8 @@ pub struct Made {
     pub components: Vec<String>,
     /// What is not in it and why, a line each.
     pub notes: Vec<String>,
+    /// The session's worktrees that are in it, each with the hash of its files there.
+    pub worktrees: Vec<(PathBuf, String)>,
 }
 
 /// Put a whole checkout in `copy`, for a run for the component `asked` (any when `None`): the framework's files, then those
@@ -791,6 +828,10 @@ pub(crate) fn fill(
             .extend(committed_conf(copy, git, &top, &mut framework.files)?);
     }
     copy.add(&top, framework.files.iter().map(String::as_str), "")?;
+    if top != checkout.top {
+        let hash = copy.part_hash(&framework.files, "");
+        made.worktrees.push((top, hash));
+    }
     let needed = checkout.needed(asked);
     for component in &checkout.loaded {
         if needed
@@ -801,17 +842,17 @@ pub(crate) fn fill(
         }
         let place = checkout.place(component);
         if !checkout.is_frameworks(component) {
+            let dir = swapped(&component.dir, swaps);
             let files = if git_top(&component.dir).is_some() {
-                listed(git, &swapped(&component.dir, swaps))?
+                listed(git, &dir)?
             } else {
                 Listed::default()
             };
             made.notes.extend(files.notes(&place));
-            copy.add(
-                &swapped(&component.dir, swaps),
-                files.files.iter().map(String::as_str),
-                &place,
-            )?;
+            copy.add(&dir, files.files.iter().map(String::as_str), &place)?;
+            if dir != component.dir {
+                made.worktrees.push((dir, copy.part_hash(&files.files, &place)));
+            }
             made.components.push(component.name.clone());
         }
         if !copy.entries.contains_key(&format!("{place}/component.xml")) {
