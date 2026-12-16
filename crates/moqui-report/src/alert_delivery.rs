@@ -525,7 +525,7 @@ impl<'a> Pass<'a> {
             if standing.as_ref().is_some_and(|row| {
                 delivery::field(row, "statusId") == delivery::SENT
                     && delivery::field(row, "stateHash") == hash
-                    && now.saturating_sub(delivery::millis(row, "attemptDate").as_i64().unwrap_or(0)) < repeat
+                    && now.saturating_sub(delivery::millis(row, "lastAttemptDate").as_i64().unwrap_or(0)) < repeat
             }) {
                 continue;
             }
@@ -662,7 +662,7 @@ fn record(
         row.set("statusId", Value::string(status));
         row.set("reasonCode", Value::string(reason));
         row.set("scopeHash", Value::string(scope_hash));
-        row.set("attemptDate", Value::I64(now));
+        row.set("lastAttemptDate", Value::I64(now));
         row.set(
             "attemptCount",
             Value::I64(delivery::number(row.get("attemptCount")).unwrap_or(0) + 1),
@@ -680,11 +680,11 @@ fn record(
 fn delivery_json(row: &EntityValue) -> Json {
     let reason = delivery::field(row, "reasonCode");
     json!({
-        "deliveryId": delivery::field(row, "deliveryId"), "definitionId": delivery::field(row, "definitionId"),
+        "deliveryId": delivery::field(row, "alertRecipientDeliveryId"), "definitionId": delivery::field(row, "definitionId"),
         "channel": delivery::field(row, "channel"), "seriesGroupId": delivery::field(row, "groupId"),
         "userId": delivery::field(row, "userId"), "statusId": delivery::field(row, "statusId"),
         "alertState": delivery::field(row, "stateCode"), "reasonCode": reason,
-        "reason": delivery::reason_text(reason), "attemptDate": delivery::millis(row, "attemptDate"),
+        "reason": delivery::reason_text(reason), "attemptDate": delivery::millis(row, "lastAttemptDate"),
         "attemptCount": delivery::number(row.get("attemptCount")).unwrap_or(0),
     })
 }
@@ -778,8 +778,8 @@ fn find_alert_deliveries(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
             find = find.eq("definitionId", Value::string(wanted));
         }
         let rows: Vec<EntityValue> = find
-            .order_by("attemptDate", true)
-            .order_by("deliveryId", true)
+            .order_by("lastAttemptDate", true)
+            .order_by("alertRecipientDeliveryId", true)
             .list()?
             .iter()
             .cloned()
@@ -811,7 +811,7 @@ fn find_alert_deliveries(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramet
             .use_cache(false)
             .eq("definitionId", Value::string(id))
             .order_by("userId", false)
-            .order_by("deliveryId", false)
+            .order_by("alertRecipientDeliveryId", false)
             .list()?
             .iter()
         {

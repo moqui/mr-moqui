@@ -277,7 +277,7 @@ along with this software (see the LICENSE.md file). If not, see
             iMessageButton = iMessage.hasBridge ? L('Connect again') : L('Connect')
             // JMP: the numbers routed to the user, and which text through JMP (docs/interfaces/SMS.md#jmp)
             jmpNumberList = Array.from(jmp.numberList || []).filter((row) => row.jmp || (jmp.enabled && row.available)).map((row) => Object.assign({}, row,
-                {stateText: !row.jmp ? L('Not connected') : row.elsewhere ? (row.statusId === 'CbsConnected' ? L('Signed in') : row.lastErrorText || L('Signing in'))
+                {stateText: !row.jmp ? L('Not connected') : row.elsewhere ? (row.statusId === 'CbsConnected' ? L('Signed in') : row.lastError || L('Signing in'))
                     : row.statusId === 'CbsConnected' ? L('Connected') : L('Connected, waiting for the first message'),
                     jidText: row.elsewhere ? ec.resource.expand('Signs in as ${jid}', '', {jid: row.accountJid || ''}) : row.jid || '',
                     canConnect: !row.jmp && !!row.available && !!jmp.enabled && !!row.jid && !!jmp.federation}))

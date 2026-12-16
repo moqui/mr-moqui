@@ -51,10 +51,10 @@ function importTheme(themeId) {
     const deadline = Date.now() + 600000
     const going = () =>
         ["OviPending", "OviRunning"].includes(
-            sys(() => ec.entity.find(IMPORT).condition({importId: started.importId}).one())?.statusId
+            sys(() => ec.entity.find(IMPORT).condition({overtureImportId: started.importId}).one())?.statusId
         )
     while (Date.now() < deadline && going()) sleep(250)
-    const run = sys(() => ec.entity.find(IMPORT).condition({importId: started.importId}).one())
+    const run = sys(() => ec.entity.find(IMPORT).condition({overtureImportId: started.importId}).one())
     const outcome = {
         themeId,
         seconds: Math.round((Date.now() - startedAt) / 100) / 10,
@@ -93,7 +93,7 @@ spec({
         releaseVersion = releases.latest
         sys(() => {
             for (const themeId of ["PLACES", "BUILDINGS"]) {
-                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one()
+                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one()
                 themes[themeId] = {
                     licenses: theme.licenses,
                     licenseAckUserId: theme.licenseAckUserId,
@@ -110,13 +110,13 @@ spec({
         if (regionId) invoke(S + "remove#OvertureTheme", {regionId})
         sys(() => {
             if (regionId) {
-                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.importId)
+                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.overtureImportId)
                 if (importIds.length)
-                    ec.entity.find("moqui.maps.OverturePlace").condition("importId", "in", importIds).deleteAll()
+                    ec.entity.find("moqui.maps.OverturePlace").condition("overtureImportId", "in", importIds).deleteAll()
                 ec.entity.find(IMPORT).condition({regionId}).deleteAll()
             }
             for (const themeId of Object.keys(themes))
-                ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one().setAll(themes[themeId]).update()
+                ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one().setAll(themes[themeId]).update()
         })
         http.reset()
         log("results", results)
@@ -133,7 +133,7 @@ feature("the latest release's places of central Florence import, read by range, 
                 themeId: "PLACES",
                 licenses: String(places.run.newLicenses || "").split(",")
             })
-            activated = invoke(S + "activate#OvertureImport", {importId: places.run.importId})
+            activated = invoke(S + "activate#OvertureImport", {importId: places.run.overtureImportId})
         }
         const searchStarted = Date.now()
         const found = ec.resource
@@ -164,15 +164,15 @@ feature("the latest release's buildings of central Florence become the region's 
                 themeId: "BUILDINGS",
                 licenses: String(buildings.run.newLicenses || "").split(",")
             })
-            activated = invoke(S + "activate#OvertureImport", {importId: buildings.run.importId})
+            activated = invoke(S + "activate#OvertureImport", {importId: buildings.run.overtureImportId})
         }
         results.buildings = buildings.outcome
         const regionTheme = sys(() =>
-            ec.entity.find("moqui.maps.OvertureRegionTheme").condition({regionId, themeId: "BUILDINGS"}).one()
+            ec.entity.find("moqui.maps.OvertureRegionTheme").condition({regionId, overtureThemeId: "BUILDINGS"}).one()
         )
         const layer = sys(() =>
             ec.entity
-                .find("moqui.maps.MapLayer")
+                .find("moqui.maps.MapLayerAndSource")
                 .condition({layerId: regionTheme?.layerId || "_NA_"})
                 .one()
         )

@@ -399,7 +399,7 @@ impl RunRow {
                 .filter(|n| *n > 0)
         };
         Self {
-            run_id: text_of(row, "runId").unwrap_or_default(),
+            run_id: text_of(row, "agentRunId").unwrap_or_default(),
             conversation_id: text_of(row, "conversationId").unwrap_or_default(),
             agent_id: text_of(row, "agentId").unwrap_or_default(),
             user_id: text_of(row, "userId").unwrap_or_default(),
@@ -463,7 +463,7 @@ impl RunRow {
 pub fn load_run(facade: &EntityFacade, run_id: &str) -> Result<Option<RunRow>, Error> {
     Ok(facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?
         .map(|row| RunRow::of(&row)))
@@ -686,20 +686,20 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
         // row made it (AS27), with an error naming it once
-        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
-            && agent.row.as_ref().is_some_and(|row| {
-                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
-                if !sources.is_empty() && first_refusal(&agent.agent_id) {
-                    tracing::error!(
-                        agent = agent.agent_id.as_str(),
-                        "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
-                        agent.agent_id,
-                        sources.join("; ")
-                    );
-                }
-                !sources.is_empty()
-            });
-        let caps = caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc") && agent.row.as_ref().is_some_and(|row| {
+            let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+            if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                tracing::error!(
+                    agent = agent.agent_id.as_str(),
+                    "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
+                    agent.agent_id,
+                    sources.join("; ")
+                );
+            }
+            !sources.is_empty()
+        });
+        let caps =
+            caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
         // the user's Turns allowed on their own surfaces, the drawer and the terminal
         let user_steps = caps
@@ -1015,7 +1015,7 @@ fn begin_run(
     }
     let mut run = facade.make_value(RUN)?;
     run.set_sequenced_id_primary(facade)?;
-    let run_id = text_of(&run, "runId").unwrap_or_default();
+    let run_id = text_of(&run, "agentRunId").unwrap_or_default();
     for (field, value) in [
         ("conversationId", Value::string(&conversation_id)),
         ("agentId", Value::string(&agent.agent_id)),
@@ -1045,7 +1045,12 @@ fn begin_run(
     // a worker's run: its manager named, and narrowed as its manager is
     if let Some(parent) = &request.parent_run_id {
         run.set("parentRunId", Value::string(parent));
-        if let Some(manager) = facade.find(RUN)?.eq("runId", Value::string(parent)).disable_authz().one()? {
+        if let Some(manager) = facade
+            .find(RUN)?
+            .eq("agentRunId", Value::string(parent))
+            .disable_authz()
+            .one()?
+        {
             for field in ["narrowUserId", "narrowScope", "runAsUserId"] {
                 if let Some(value) = text_of(&manager, field) {
                     run.set(field, Value::string(value));
@@ -1223,7 +1228,7 @@ pub(crate) fn add_input_with(
 ) -> Result<String, Error> {
     let mut row = facade.make_value(INPUT)?;
     row.set_sequenced_id_primary(facade)?;
-    row.set("runId", Value::string(run_id));
+    row.set("agentRunId", Value::string(run_id));
     row.set("inputKindEnumId", Value::string(kind_enum_id));
     row.set("userId", Value::string(user_id));
     row.set("messageText", Value::string(text));
@@ -1268,7 +1273,7 @@ pub fn existing_message(
         .eq("clientMessageId", Value::string(client_message_id))
         .disable_authz()
         .one()?;
-    let (run_id, queued) = match message.and_then(|row| text_of(&row, "runId")) {
+    let (run_id, queued) = match message.and_then(|row| text_of(&row, "agentRunId")) {
         Some(run_id) => {
             // a message folded into a run that was active when it came was queued
             let folded = facade
@@ -1286,7 +1291,7 @@ pub fn existing_message(
             .eq("clientMessageId", Value::string(client_message_id))
             .disable_authz()
             .one()?
-            .and_then(|row| text_of(&row, "runId"))
+            .and_then(|row| text_of(&row, "agentRunId"))
         {
             Some(run_id) => (run_id, true),
             None => return Ok(None),
@@ -1499,7 +1504,7 @@ fn affirmative(input: &step::OpenInput) -> bool {
 fn raise_caps(facade: &EntityFacade, run: &RunRow, base: &RunLimits) -> Result<(), Error> {
     let Some(mut row) = facade
         .find(RUN)?
-        .eq("runId", Value::string(&run.run_id))
+        .eq("agentRunId", Value::string(&run.run_id))
         .for_update(true)
         .disable_authz()
         .one()?
@@ -1574,7 +1579,7 @@ pub fn cancel_run(
         in_tx(&facade, || {
             facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .for_update(true)
                 .disable_authz()
                 .update_all([("cancelRequested".to_string(), Value::string("Y"))])
@@ -1666,7 +1671,7 @@ pub fn is_lease_lost(error: &Error) -> bool {
 pub(crate) fn held(facade: &EntityFacade, run_id: &str, holder: &Holder, hold: Hold) -> Result<EntityValue, Error> {
     let row = facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .for_update(true)
         .disable_authz()
         .one()?

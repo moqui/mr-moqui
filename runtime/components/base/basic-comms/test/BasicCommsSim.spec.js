@@ -515,7 +515,7 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         notPending.status == 404
         mapped.reasonCode == "personalBridge"
         waiting.statusEnumId == "CdsPending"
-        waiting.lastErrorText == "Waiting for your phone"
+        waiting.lastError == "Waiting for your phone"
         Number(waiting.attemptCount) == 0
         listed.numbers[0] == ANA
         listed.subId == 1
@@ -608,11 +608,11 @@ feature(
                 signedIn.key
             )
             const unpushed = bridgesOf()
-            state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
+            state({statusId: "CbsNotConnected", lastError: "Waiting for your phone", lastStatusDate: seen})
             const waiting = bridgesOf()
-            state({lastErrorText: "Your phone is signed out of this account"})
+            state({lastError: "Your phone is signed out of this account"})
             const out = bridgesOf()
-            state({statusId: "CbsConnected", lastErrorText: null})
+            state({statusId: "CbsConnected", lastError: null})
             return {seen: seen.getTime(), waiting, out, pushed, noPush, unpushed}
         },
         then({seen, waiting, out, pushed, noPush, unpushed}) {
@@ -623,7 +623,7 @@ feature(
             waiting.phone.lastSeenDate == seen
             waiting.phone.signedOut == false
             out.phone.signedOut == true
-            waiting.lastErrorText == null
+            waiting.lastError == null
         }
     }
 )

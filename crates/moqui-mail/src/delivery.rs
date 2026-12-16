@@ -83,7 +83,7 @@ pub const FULL_TOPIC: &str = "EmailMailboxFull";
 /// `mailbox-quota` (10 GiB). The listener then answers its recipients 452 at `RCPT TO`, and [`deliver`] holds mail
 /// an edge node queued for it (a temporary failure, tried again), so nothing is lost while its owner makes room.
 ///
-/// Each check keeps `EmailAccount.quotaFullDate`: set when the account is found over, cleared when found under. The
+/// Each check keeps `EmailAccountSync.quotaFullDate` (the account's sync row, D4): set when the account is found over, cleared when found under. The
 /// field is replicated to an edge node (`mailRecipients`), whose listener answers 452 for it too, and the job
 /// `check#FullMailboxes` checks the accounts it marks again, since a full account gets no mail that would. The first
 /// time an account is found over, a warning names it and its users are told ([`FULL_TOPIC`]). False for an account
@@ -109,7 +109,9 @@ fn over_quota_of(facade: &EntityFacade, account: &EntityValue) -> Result<bool, L
         .and_then(|row| value_number(row.get("totalBytes")))
         .unwrap_or(0);
     let over = used >= quota;
-    let marked = !field_text(account, "quotaFullDate").is_empty();
+    // the mark is the account's sync state (EmailAccountSync), not the account (D4)
+    let marked = find_one(facade, super::sync::ACCOUNT_SYNC, "emailAccountId", &account_id)?
+        .is_some_and(|sync| !field_text(&sync, "quotaFullDate").is_empty());
     if over == marked {
         return Ok(over);
     }
@@ -136,7 +138,8 @@ fn over_quota_of(facade: &EntityFacade, account: &EntityValue) -> Result<bool, L
     Ok(over)
 }
 
-/// Set (`full`) or clear `EmailAccount.quotaFullDate` of `account_id` in a transaction of its own: true when it changed,
+/// Set (`full`) or clear `EmailAccountSync.quotaFullDate` of `account_id` in a transaction of its own (the account's row
+/// locked, as the one place that orders two checks): true when it changed,
 /// so a change is told once though several sessions find it. A mark set runs `tell` in that same transaction, so the
 /// notice is stored and sent at its commit and the mark and the notice are kept or lost together: whatever transaction
 /// the caller is in, a notice that fails leaves the account unmarked, to be marked and told at the next check.
@@ -147,23 +150,33 @@ pub(super) fn mark_full(
     tell: impl FnOnce() -> Result<(), LibError>,
 ) -> Result<bool, LibError> {
     force_new(facade, || {
-        let Some(mut row) = facade
+        if facade
             .find(ACCOUNT)?
             .eq("emailAccountId", Value::string(account_id))
             .for_update(true)
             .disable_authz()
             .one()?
-        else {
-            return Ok(false);
-        };
-        if field_text(&row, "quotaFullDate").is_empty() != full {
+            .is_none()
+        {
             return Ok(false);
         }
-        row.set(
-            "quotaFullDate",
-            if full { stamp_millis(now_millis()) } else { Value::Null },
-        );
-        row.update(facade)?;
+        let marked = facade
+            .find(super::sync::ACCOUNT_SYNC)?
+            .eq("emailAccountId", Value::string(account_id))
+            .disable_authz()
+            .one()?
+            .is_some_and(|sync| !field_text(&sync, "quotaFullDate").is_empty());
+        if marked == full {
+            return Ok(false);
+        }
+        super::sync::write_account_sync(
+            facade,
+            account_id,
+            vec![(
+                "quotaFullDate",
+                if full { stamp_millis(now_millis()) } else { Value::Null },
+            )],
+        )?;
         if full {
             tell()?;
         }
@@ -207,8 +220,9 @@ pub(super) fn check_full_mailboxes(
     _parameters: &std::collections::BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<std::collections::BTreeMap<String, Value>, LibError> {
+    // the accounts with their sync state, those marked full
     let marked = facade
-        .find(ACCOUNT)?
+        .find(super::sync::ACCOUNT_AND_SYNC)?
         .condition(Condition::is_not_null("quotaFullDate"))
         .disable_authz()
         .list()?;
@@ -404,6 +418,8 @@ impl RecipientMap {
 
 /// The server entity, whose `storeHost` makes an account one the sync feeds.
 const EDGE_SERVER: &str = "moqui.basic.email.EmailServer";
+/// An account's sync state, whose `quotaFullDate` makes the edge node refuse its mail (replicated in `mailRecipients`).
+const ACCOUNT_SYNC_REPLICA: &str = "moqui.basic.email.EmailAccountSync";
 
 fn replica_field(fields: &serde_json::Value, name: &str) -> String {
     match &fields[name] {
@@ -422,9 +438,16 @@ pub fn recipient_maps(values: &[moqui_core::edge::replica::ReplicaValue]) -> Vec
         std::collections::BTreeMap::new();
     let mut identities: std::collections::BTreeMap<&str, Vec<RecipientIdentity>> = std::collections::BTreeMap::new();
     let mut stores: HashSet<(&str, String)> = HashSet::new();
+    // the accounts marked full, from the copies of their sync state (EmailAccountSync.quotaFullDate)
+    let mut full: HashSet<(&str, String)> = HashSet::new();
     for value in values {
         let node = value.paired_node_id.as_str();
         match value.entity_name.as_str() {
+            ACCOUNT_SYNC_REPLICA => {
+                if !replica_field(&value.fields, "quotaFullDate").trim().is_empty() {
+                    full.insert((node, replica_field(&value.pk, "emailAccountId")));
+                }
+            }
             ACCOUNT => accounts.entry(node).or_default().push((
                 RecipientAccount {
                     email_account_id: replica_field(&value.pk, "emailAccountId"),
@@ -432,7 +455,7 @@ pub fn recipient_maps(values: &[moqui_core::edge::replica::ReplicaValue]) -> Vec
                     account_kind_enum_id: replica_field(&value.fields, "accountKindEnumId"),
                     status_id: replica_field(&value.fields, "statusId"),
                     has_store_server: false,
-                    quota_full: !replica_field(&value.fields, "quotaFullDate").trim().is_empty(),
+                    quota_full: false,
                 },
                 replica_field(&value.fields, "emailServerId"),
             )),
@@ -458,6 +481,7 @@ pub fn recipient_maps(values: &[moqui_core::edge::replica::ReplicaValue]) -> Vec
             .into_iter()
             .map(|(mut account, server)| {
                 account.has_store_server = !server.is_empty() && stores.contains(&(node, server));
+                account.quota_full = full.contains(&(node, account.email_account_id.clone()));
                 account
             })
             .collect();

@@ -135,7 +135,7 @@ pub fn record(
                 row.set_sequenced_id_primary(facade)?;
                 row.set("skillId", Value::string(&skill.skill_id));
                 if let Some(run_id) = run_id {
-                    row.set("runId", Value::string(run_id));
+                    row.set("agentRunId", Value::string(run_id));
                 }
                 if let Some(conversation_id) = conversation_id {
                     row.set("conversationId", Value::string(conversation_id));

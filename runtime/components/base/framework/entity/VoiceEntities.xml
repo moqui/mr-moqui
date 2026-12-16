@@ -30,8 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
             they answer, and algorithms the only digest algorithms (SHA-256 first). inboundAddresses are the provider's
             signaling addresses (IPs or CIDRs no wider than a /8, or a /32 for IPv6; comma separated) whose INVITEs need no
             digest. Only a trunk whose profile is a PBX's (VppPlainLan) takes calls signed with its digest credentials from
-            other addresses; a provider's credentials never sign a call in. statusId is what the SIP
-            engine last reported: registered (or reachable without registering), failed with lastErrorText.</description>
+            other addresses; a provider's credentials never sign a call in. What the SIP engine last reported (the status,
+            the error, when) is its VoiceTrunkState, so a report does not rewrite the trunk (D4).</description>
         <field name="voiceTrunkId" type="id" is-pk="true"/>
         <field name="name" type="text-medium"/>
         <field name="host" type="text-medium"/>
@@ -39,22 +39,33 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="transportEnumId" type="id"/>
         <field name="mediaEncryptionEnumId" type="id"/>
         <field name="providerProfileEnumId" type="id"/>
-        <field name="authJson" type="text-long" encrypt="true"/>
-        <field name="registerFlag" type="text-indicator"/>
+        <field name="authJson" type="text-very-long" encrypt="true"/>
+        <field name="isRegister" type="text-indicator"/>
         <field name="emergencyCapable" type="text-indicator"/>
         <field name="inboundAddresses" type="text-long"/>
         <field name="fromDomain" type="text-medium"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="statusId" type="id"/>
-        <field name="lastErrorText" type="text-long"/>
-        <field name="lastStatusDate" type="date-time"/>
-        <field name="alertedDate" type="date-time"><description>When the voice admins last heard this trunk failed.</description></field>
         <relationship type="one" title="VoiceTransport" related="moqui.basic.Enumeration" short-alias="transport">
             <key-map field-name="transportEnumId"/></relationship>
         <relationship type="one" title="VoiceMediaEncryption" related="moqui.basic.Enumeration" short-alias="mediaEncryption">
             <key-map field-name="mediaEncryptionEnumId"/></relationship>
         <relationship type="one" title="VoiceProviderProfile" related="moqui.basic.Enumeration" short-alias="profile">
             <key-map field-name="providerProfileEnumId"/></relationship>
+    </entity>
+
+    <entity entity-name="VoiceTrunkState" package="moqui.call" use="transactional" cache="never">
+        <description>What the SIP engine last reported of a trunk (Voice.js trunkStatus): statusId registered (or
+            reachable without registering), failed with lastError, VtsDisabled while the trunk is disabled; when, and when
+            the voice admins last heard it failed. Kept apart from the trunk's configuration so a report does not rewrite
+            the trunk, bump its revision or replicate it to the edge node (plans/Data-Model-Review.md D4). No row: not
+            checked yet (VtsUnknown).</description>
+        <field name="voiceTrunkId" type="id" is-pk="true"/>
+        <field name="statusId" type="id"/>
+        <field name="lastError" type="text-long"/>
+        <field name="lastStatusDate" type="date-time"/>
+        <field name="alertedDate" type="date-time"><description>When the voice admins last heard this trunk failed.</description></field>
+        <!-- no foreign key: delete#VoiceTrunk removes the row with its trunk -->
+        <relationship type="one-nofk" related="moqui.call.VoiceTrunk" short-alias="trunk"/>
         <relationship type="one" title="VoiceTrunk" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
     </entity>
@@ -93,11 +104,11 @@ along with this software (see the LICENSE.md file). If not, see
             number with nothing to fall back to has no row (the edge node answers 480 so the trunk's failover acts).
             forwardNumber: an outside number to ring first (the user's mobile they ring with their calls and may forward
             to, or a ring group's outside fallback), already checked against the fraud policy, for forwardSeconds;
-            voicemailFlag: then a message, with the box's greeting (greetingLocation, copied to the edge node through the
+            isVoicemail: then a message, with the box's greeting (greetingLocation, copied to the edge node through the
             queue); the box itself is resolved again here when the message comes.</description>
         <field name="phoneNumber" type="id" is-pk="true"/>
         <field name="voiceTrunkId" type="id"/>
-        <field name="voicemailFlag" type="text-indicator"/>
+        <field name="isVoicemail" type="text-indicator"/>
         <field name="greetingLocation" type="text-medium"/>
         <field name="forwardNumber" type="text-short"/>
         <field name="forwardSeconds" type="number-integer"/>
@@ -281,7 +292,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="trashedDate" type="date-time"/>
         <field name="noticeSentDate" type="date-time"><description>When the email notice went (sent once)</description></field>
         <field name="statusId" type="id"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="lastError" type="text-long"/>
         <relationship type="one" related="moqui.call.VoicemailBox" short-alias="box"/>
         <relationship type="one-nofk" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one" title="Voicemail" related="moqui.basic.StatusItem" short-alias="status">
@@ -317,8 +328,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A user's desk or soft phone that registers with Moqui's registrar: its generated SIP username and the
             realm its credentials are for, a name, the revision of its credentials (each rotation adds one, which ends the
             older verifiers and their bindings), its profile (deviceProfile standard: SHA-256 digest only; legacy: MD5 too,
-            for a phone that has no SHA-256), its status (SdsActive, SdsRevoked) and when it last registered. The password is
-            never stored: it is shown once, and only its verifiers are kept (SipDeviceVerifier).</description>
+            for a phone that has no SHA-256) and its status (SdsActive, SdsRevoked); when it last registered is its
+            SipDeviceState. The password is never stored: it is shown once, and only its verifiers are kept
+            (SipDeviceVerifier).</description>
         <field name="sipDeviceId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="username" type="text-medium"/>
@@ -328,11 +340,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deviceProfile" type="text-short"/>
         <field name="statusId" type="id"/>
         <field name="createdDate" type="date-time"/>
-        <field name="lastSeenDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
-        <field name="edgeDigestDate" type="date-time"><description>When the edge node's registrar last had a digest
-            answer of this phone checked here (check#SipDeviceDigest, E8): the edge node may store its bindings and place
-            its calls only shortly after, since it holds no verifier and cannot sign a phone in itself</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="SipDevice" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
@@ -342,6 +350,19 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="sipDeviceId"/></relationship>
         <index name="SIP_DEVICE_USERNAME" unique="true"><index-field name="username"/></index>
         <index name="SIP_DEVICE_USER"><index-field name="userId"/></index>
+    </entity>
+
+    <entity entity-name="SipDeviceState" package="moqui.call" use="transactional" cache="never">
+        <description>A device's running state, kept apart from its configuration so a registration does not rewrite the
+            device (plans/Data-Model-Review.md D4): when it last registered, and when the edge node last had a digest
+            answer of it checked here. No row: never seen.</description>
+        <field name="sipDeviceId" type="id" is-pk="true"/>
+        <field name="lastSeenDate" type="date-time"/>
+        <field name="edgeDigestDate" type="date-time"><description>When the edge node's registrar last had a digest
+            answer of this phone checked here (check#SipDeviceDigest, E8): the edge node may store its bindings and place
+            its calls only shortly after, since it holds no verifier and cannot sign a phone in itself</description></field>
+        <!-- no foreign key: a device is never deleted (a revoke ends it), so the row lives as long as its device -->
+        <relationship type="one-nofk" related="moqui.call.SipDevice" short-alias="device"/>
     </entity>
 
     <entity entity-name="SipDeviceVerifier" package="moqui.call" use="configuration" cache="never">
@@ -374,9 +395,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="cseq" type="number-integer"/>
         <field name="instanceKey" type="text-medium"/>
         <field name="regId" type="number-integer"/>
-        <field name="outboundFlag" type="text-indicator"/>
+        <field name="isOutbound" type="text-indicator"/>
         <field name="credentialRevision" type="number-integer"/>
-        <field name="expiresDate" type="date-time"/>
+        <field name="expireDate" type="date-time"><description>The binding's expiry (RFC 3261 Expires)</description></field>
         <field name="lastRefreshDate" type="date-time"/>
         <field name="createdDate" type="date-time"/>
         <field name="userAgent" type="text-medium"/>
@@ -434,7 +455,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="RingGroup" package="moqui.call" use="configuration" cache="never">
         <description>A ring or hunt group: a number routed to it (PhoneNumber PnrRingGroup) rings its members by strategy:
             RgsSimultaneous (all at once, their tabs and phones), RgsInOrder (one at a time by sequenceNum, ringSeconds each)
-            or RgsRoundRobin (in order, starting after the member rung first last time: lastMemberUserId). Members in do not
+            or RgsRoundRobin (in order, starting after the member rung first last time: RingGroupState.lastMemberUserId). Members in do not
             disturb, or in a call with call waiting off, are skipped. With nobody answering, or outside its schedule
             (commsScheduleId, when set), the fallback runs: RgfVoicemail (the group's own box, which its members share),
             RgfGroup (another group, fallbackId), RgfNumber (an outside number, fallbackId, through the full fraud policy) or
@@ -446,8 +467,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fallbackTypeEnumId" type="id"/>
         <field name="fallbackId" type="text-medium"/>
         <field name="commsScheduleId" type="id"/>
-        <field name="lastMemberUserId" type="id"/>
-        <field name="lastRungDate" type="date-time"/>
         <relationship type="one" title="RingGroupStrategy" related="moqui.basic.Enumeration" short-alias="strategy">
             <key-map field-name="strategyEnumId"/></relationship>
         <relationship type="one" title="RingGroupFallback" related="moqui.basic.Enumeration" short-alias="fallbackType">
@@ -466,6 +485,18 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="An outside number" enumId="RgfNumber" enumCode="number" enumTypeId="RingGroupFallback" sequenceNum="3"/>
             <moqui.basic.Enumeration description="End the call" enumId="RgfNone" enumCode="none" enumTypeId="RingGroupFallback" sequenceNum="4"/>
         </seed-data>
+    </entity>
+
+    <entity entity-name="RingGroupState" package="moqui.call" use="transactional" cache="never">
+        <description>A ring group's running state, kept apart from its configuration so each call does not rewrite the
+            group (plans/Data-Model-Review.md D4): the member a round-robin group rang first last time, and when.</description>
+        <field name="ringGroupId" type="id" is-pk="true"/>
+        <field name="lastMemberUserId" type="id"/>
+        <field name="lastRungDate" type="date-time"/>
+        <!-- no foreign key: delete#RingGroup removes the row with its group -->
+        <relationship type="one-nofk" related="moqui.call.RingGroup" short-alias="group"/>
+        <relationship type="one-nofk" title="LastMember" related="moqui.security.UserAccount" short-alias="lastMember">
+            <key-map field-name="lastMemberUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="RingGroupMember" package="moqui.call" use="configuration" cache="never">
@@ -671,7 +702,7 @@ along with this software (see the LICENSE.md file). If not, see
             hears hold music (holdMusicLocation, else the deployment's calls@hold-music-location, else a tone pattern) and,
             every announceSeconds, their place in the queue. Its agents (CallQueueAgent) are offered calls in order by
             strategyEnumId: CqsLongestIdle (the agent idle longest), CqsRoundRobin (after the last one offered,
-            lastAgentUserId) or CqsAllAtOnce, each offer ringing ringSeconds. After a call an agent is in wrap-up for
+            CallQueueState.lastAgentUserId) or CqsAllAtOnce, each offer ringing ringSeconds. After a call an agent is in wrap-up for
             wrapUpSeconds. A call that waited maxWaitSeconds, one that finds maxLength calls waiting, or one outside its
             schedule goes to the fallback (a CallTarget).</description>
         <field name="callQueueId" type="id" is-pk="true"/>
@@ -690,7 +721,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fallbackTypeEnumId" type="id"/>
         <field name="fallbackId" type="text-medium"/>
         <field name="commsScheduleId" type="id"/>
-        <field name="lastAgentUserId" type="id"/>
         <relationship type="one" title="CallQueueStrategy" related="moqui.basic.Enumeration" short-alias="strategy">
             <key-map field-name="strategyEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.call.CommsSchedule" short-alias="schedule"/>
@@ -702,6 +732,17 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Round robin" enumId="CqsRoundRobin" enumCode="roundRobin" enumTypeId="CallQueueStrategy" sequenceNum="2"/>
             <moqui.basic.Enumeration description="All agents at once" enumId="CqsAllAtOnce" enumCode="allAtOnce" enumTypeId="CallQueueStrategy" sequenceNum="3"/>
         </seed-data>
+    </entity>
+
+    <entity entity-name="CallQueueState" package="moqui.call" use="transactional" cache="never">
+        <description>A call queue's running state, kept apart from its configuration so each offer does not rewrite the
+            queue (plans/Data-Model-Review.md D4): the agent a round-robin queue offered a call to last.</description>
+        <field name="callQueueId" type="id" is-pk="true"/>
+        <field name="lastAgentUserId" type="id"/>
+        <!-- no foreign key: delete#CallQueue removes the row with its queue -->
+        <relationship type="one-nofk" related="moqui.call.CallQueue" short-alias="queue"/>
+        <relationship type="one-nofk" title="LastAgent" related="moqui.security.UserAccount" short-alias="lastAgent">
+            <key-map field-name="lastAgentUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="CallQueueAgent" package="moqui.call" use="transactional" cache="never">
@@ -853,18 +894,14 @@ along with this software (see the LICENSE.md file). If not, see
             words of pattern, on word boundaries, ignoring case), SsrNumber (the sender is pattern, or starts with it when it
             ends in *), SsrReported (its weight for each distinct user here who reported the number, less its not-spam votes; an admin report reaches the threshold alone: SmsSpamVote), SsrLineType (the
             provider's lookup says pattern, with VoicePolicy.smsSpamLookup on). Patterns are plain text: no regular
-            expressions. hitCount, notSpamCount and spamCount count the texts it matched, and the Not spam and Report spam
-            of their rooms, for the admin who sets the weights.</description>
+            expressions. Its counts of the texts it matched, and of the Not spam and Report spam of their rooms, for the
+            admin who sets the weights, are its SmsSpamRuleState.</description>
         <field name="smsSpamRuleId" type="id" is-pk="true"/>
         <field name="ruleTypeEnumId" type="id"/>
         <field name="pattern" type="text-medium"/>
         <field name="weight" type="number-integer"/>
         <field name="description" type="text-medium"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="hitCount" type="number-integer"/>
-        <field name="notSpamCount" type="number-integer"/>
-        <field name="spamCount" type="number-integer"/>
-        <field name="lastHitDate" type="date-time"/>
         <relationship type="one" title="SmsSpamRuleType" related="moqui.basic.Enumeration" short-alias="ruleType">
             <key-map field-name="ruleTypeEnumId"/></relationship>
         <seed-data>
@@ -878,6 +915,19 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="The provider's line type" enumId="SsrLineType" enumCode="lineType" enumTypeId="SmsSpamRuleType" sequenceNum="7"/>
         </seed-data>
     </entity>
+    <entity entity-name="SmsSpamRuleState" package="moqui.call" use="transactional" cache="never">
+        <description>A spam rule's counts, kept apart from the rule so each judged text does not rewrite it
+            (plans/Data-Model-Review.md D4): hitCount, notSpamCount and spamCount count the texts it matched, and the Not
+            spam and Report spam of their rooms, for the admin who sets the weights; lastHitDate is its last match.</description>
+        <field name="smsSpamRuleId" type="id" is-pk="true"/>
+        <field name="hitCount" type="number-integer"/>
+        <field name="notSpamCount" type="number-integer"/>
+        <field name="spamCount" type="number-integer"/>
+        <field name="lastHitDate" type="date-time"/>
+        <!-- no foreign key: delete#SmsSpamRule removes the row with its rule -->
+        <relationship type="one-nofk" related="moqui.call.SmsSpamRule" short-alias="rule"/>
+    </entity>
+
     <entity entity-name="SmsSpamNumber" package="moqui.call" use="transactional" cache="never">
         <description>What this deployment knows of an outside number for the spam filter: its last verdict (lastScore and
             lastReasonsJson, the rules that matched: the banner's reasons, the counts Not spam and Report spam add to) and the
@@ -885,9 +935,9 @@ along with this software (see the LICENSE.md file). If not, see
             VoicePolicy.smsSpamLookupDays.</description>
         <field name="phoneNumber" type="id" is-pk="true"/>
         <field name="lastScore" type="number-integer"/>
-        <field name="lastReasonsJson" type="text-medium"/>
+        <field name="lastReasonsJson" type="text-very-long"/>
         <field name="lastJudgedDate" type="date-time"/>
-        <field name="lookupJson" type="text-medium"/>
+        <field name="lookupJson" type="text-very-long"/>
         <field name="lookupDate" type="date-time"/>
         <field name="lookupBridgeId" type="id"/>
     </entity>
@@ -904,7 +954,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="voteDate" type="date-time"/>
         <field name="byAdmin" type="text-indicator"/>
         <field name="chatRoomId" type="id"/>
-        <field name="filteredJson" type="text-medium"/>
+        <field name="filteredJson" type="text-very-long"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="SmsSpamVote" related="moqui.basic.Enumeration" short-alias="vote">
             <key-map field-name="voteEnumId"/></relationship>
@@ -922,7 +972,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="receiptStatus" type="text-short"><description>What the network's delivery receipt last said: sent,
             delivered, read (RCS), failed or unconfirmed (C4-SMS)</description></field>
         <field name="receiptDate" type="date-time"/>
-        <field name="recipientReceipts" type="text-medium"><description>A group text's receipts, one a recipient: JSON of
+        <field name="recipientReceiptsJson" type="text-very-long"><description>A group text's receipts, one a recipient: JSON of
             number to sent, delivered, failed or unconfirmed (plans/archive/Comms-Messaging.md §9); receiptStatus is then theirs
             together, failed only when every recipient failed</description></field>
         <field name="deliveryPath" type="text-short"><description>An RCS bridge's: the way the message went, rcs, sms or

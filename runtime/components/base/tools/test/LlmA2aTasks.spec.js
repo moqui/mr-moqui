@@ -9,9 +9,9 @@ const systemRoot = "component://tools/screen/System.xml"
 
 function removeAll() {
     ec.artifactExecution.disableAuthz()
-    ec.entity.find("moqui.agent.AgentPushDelivery").condition("deliveryId", DELIVERY).deleteAll()
+    ec.entity.find("moqui.agent.AgentPushDelivery").condition("agentPushDeliveryId", DELIVERY).deleteAll()
     ec.entity.find("moqui.agent.AgentPushConfig").condition("pushConfigId", CONFIG).deleteAll()
-    ec.entity.find("moqui.agent.AgentRun").condition("runId", "in", [RUN, DRAWER_RUN]).deleteAll()
+    ec.entity.find("moqui.agent.AgentRun").condition("agentRunId", "in", [RUN, DRAWER_RUN]).deleteAll()
     ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", CONVERSATION).deleteAll()
     ec.artifactExecution.enableAuthz()
 }
@@ -25,13 +25,13 @@ spec({
         const now = ec.user.nowTimestamp
         put("moqui.agent.AgentConversation", {conversationId: CONVERSATION, userId: "EX_JOHN_DOE", agentId: "assist",
             surfaceEnumId: "AgsfA2a"})
-        put("moqui.agent.AgentRun", {runId: RUN, conversationId: CONVERSATION, userId: "EX_JOHN_DOE", agentId: "assist",
+        put("moqui.agent.AgentRun", {agentRunId: RUN, conversationId: CONVERSATION, userId: "EX_JOHN_DOE", agentId: "assist",
             surfaceEnumId: "AgsfA2a", statusId: "AgrCompleted", submittedDate: now, endedDate: now})
-        put("moqui.agent.AgentRun", {runId: DRAWER_RUN, userId: "EX_JOHN_DOE", agentId: "assist", surfaceEnumId: "AgsfDrawer",
+        put("moqui.agent.AgentRun", {agentRunId: DRAWER_RUN, userId: "EX_JOHN_DOE", agentId: "assist", surfaceEnumId: "AgsfDrawer",
             statusId: "AgrCompleted", submittedDate: now})
-        put("moqui.agent.AgentPushConfig", {pushConfigId: CONFIG, runId: RUN, userId: "EX_JOHN_DOE",
+        put("moqui.agent.AgentPushConfig", {pushConfigId: CONFIG, agentRunId: RUN, userId: "EX_JOHN_DOE",
             url: "https://client.example/a2a/push", token: "SPEC-PUSH-TOKEN", createdDate: now})
-        put("moqui.agent.AgentPushDelivery", {deliveryId: DELIVERY, pushConfigId: CONFIG, runId: RUN, eventSeq: 3,
+        put("moqui.agent.AgentPushDelivery", {agentPushDeliveryId: DELIVERY, pushConfigId: CONFIG, agentRunId: RUN, eventSeq: 3,
             payloadJson: "{\"text\": \"SPEC-RUN-CONTENT\"}", attemptCount: 2, lastStatus: 502, lastError: "bad gateway",
             failedDate: now})
         ec.artifactExecution.enableAuthz()

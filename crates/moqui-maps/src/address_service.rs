@@ -137,8 +137,8 @@ pub fn address_fields(point: &AddressPoint, keys: &Keys, import_id: &str, index:
     let locality = point.levels.last().cloned();
     let region = (point.levels.len() > 1).then(|| point.levels[0].clone());
     vec![
-        ("addressId", Value::string(format!("{import_id}-{index}"))),
-        ("importId", Value::string(import_id)),
+        ("overtureAddressId", Value::string(format!("{import_id}-{index}"))),
+        ("overtureImportId", Value::string(import_id)),
         ("gersId", Value::string(cut(&point.gers_id, 63))),
         ("featureVersion", point.version.map_or(Value::Null, Value::I64)),
         ("countryCode", Value::string(&point.country)),
@@ -272,12 +272,14 @@ pub fn read_set(facade: &EntityFacade, import_id: &str) -> Result<AddressSet, Er
     loop {
         let mut find = facade
             .find(ADDRESS)?
-            .eq("importId", Value::string(import_id))
-            .select_field("addressId,countryCode,streetNorm,numberNorm,unitNorm,postcodeNorm,latitude,longitude");
+            .eq("overtureImportId", Value::string(import_id))
+            .select_field(
+                "overtureAddressId,countryCode,streetNorm,numberNorm,unitNorm,postcodeNorm,latitude,longitude",
+            );
         if !last.is_empty() {
-            find = find.condition(Condition::greater("addressId", Value::string(&last)));
+            find = find.condition(Condition::greater("overtureAddressId", Value::string(&last)));
         }
-        let rows = find.order_by("addressId", false).limit(PAGE).list()?;
+        let rows = find.order_by("overtureAddressId", false).limit(PAGE).list()?;
         let rows = rows.into_values();
         if rows.is_empty() {
             break;
@@ -293,7 +295,10 @@ pub fn read_set(facade: &EntityFacade, import_id: &str) -> Result<AddressSet, Er
                 set.add(keys.digest(&field(row, "countryCode")), lon, lat);
             }
         }
-        last = rows.last().map(|row| field(row, "addressId")).unwrap_or_default();
+        last = rows
+            .last()
+            .map(|row| field(row, "overtureAddressId"))
+            .unwrap_or_default();
         if rows.len() < usize::try_from(PAGE).unwrap_or(usize::MAX) {
             break;
         }
@@ -323,7 +328,7 @@ pub fn active_run(facade: &EntityFacade, region_id: &str) -> Result<Option<Strin
     Ok(facade
         .find(REGION_THEME)?
         .eq("regionId", Value::string(region_id))
-        .eq("themeId", Value::string(THEME_ID))
+        .eq("overtureThemeId", Value::string(THEME_ID))
         .one()?
         .map(|row| field(&row, "activeImportId"))
         .filter(|id| !id.is_empty()))
@@ -381,14 +386,18 @@ fn active_runs(facade: &EntityFacade) -> Result<Vec<ActiveRun>, Error> {
     let mut out = Vec::new();
     for row in facade
         .find(REGION_THEME)?
-        .eq("themeId", Value::string(THEME_ID))
+        .eq("overtureThemeId", Value::string(THEME_ID))
         .condition(Condition::is_not_null("activeImportId"))
         .limit(100)
         .list()?
         .iter()
     {
         let import_id = field(row, "activeImportId");
-        let Some(run) = facade.find(IMPORT)?.eq("importId", Value::string(&import_id)).one()? else {
+        let Some(run) = facade
+            .find(IMPORT)?
+            .eq("overtureImportId", Value::string(&import_id))
+            .one()?
+        else {
             continue;
         };
         out.push(ActiveRun {
@@ -415,7 +424,7 @@ fn point_of(row: &EntityValue, releases: &HashMap<String, String>) -> Option<Poi
         places.push(postal_city);
     }
     Some(Point {
-        address_id: field(row, "addressId"),
+        address_id: field(row, "overtureAddressId"),
         country: field(row, "countryCode"),
         street: field(row, "streetName"),
         number: field(row, "houseNumber"),
@@ -430,7 +439,10 @@ fn point_of(row: &EntityValue, releases: &HashMap<String, String>) -> Option<Poi
         lon: number(row, "longitude")?,
         lat: number(row, "latitude")?,
         gers_id: field(row, "gersId"),
-        release: releases.get(&field(row, "importId")).cloned().unwrap_or_default(),
+        release: releases
+            .get(&field(row, "overtureImportId"))
+            .cloned()
+            .unwrap_or_default(),
         datasets: field(row, "sourceDatasets"),
         licenses: field(row, "sourceLicenses"),
     })
@@ -453,7 +465,7 @@ fn rows(
     *budget -= 1;
     let mut find = facade
         .find(ADDRESS)?
-        .condition(Condition::is_in("importId", imports.to_vec()))
+        .condition(Condition::is_in("overtureImportId", imports.to_vec()))
         .eq("streetNorm", Value::string(street))
         .eq("countryCode", Value::string(country));
     let limit = match number {
@@ -464,7 +476,7 @@ fn rows(
         None => STREET_ROWS,
     };
     Ok(find
-        .order_by("addressId", false)
+        .order_by("overtureAddressId", false)
         .limit(limit)
         .list()?
         .iter()

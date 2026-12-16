@@ -106,7 +106,7 @@
         <out-parameters><parameter name="policies" type="List"/><parameter name="adapters" type="List"/>
             <parameter name="actions" type="List"/><parameter name="stopped" type="Boolean"/></out-parameters></service>
     <service verb="store" noun="RecoveryPolicy" type="rust" location="moqui_core::monitor::store_policy">
-        <in-parameters><parameter name="policyId"/><parameter name="description"/><parameter name="enabled"/>
+        <in-parameters><parameter name="policyId"/><parameter name="description"/><parameter name="disabled"/>
             <parameter name="sequenceNum" type="Integer"/><parameter name="serviceName"/><parameter name="minSeverity"/>
             <parameter name="mode"/><parameter name="ladderJson" allow-html="any"/><parameter name="adapterId"/>
             <parameter name="contactJson" allow-html="any"/><parameter name="minConfidence" type="BigDecimal"/>

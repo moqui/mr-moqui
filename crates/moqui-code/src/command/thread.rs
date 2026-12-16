@@ -376,7 +376,7 @@ fn latest_run(call: &Call<'_>) -> Result<Option<String>, CommandError> {
                 .list()
         })
         .map_err(|err| failed(&err))?;
-    let run_id = rows.iter().next().and_then(|row| text_of(row, "runId"));
+    let run_id = rows.iter().next().and_then(|row| text_of(row, "agentRunId"));
     Ok(run_id)
 }
 

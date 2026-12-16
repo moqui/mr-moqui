@@ -887,7 +887,7 @@ impl Lfs {
             _ => String::new(),
         };
         json!({
-            "id": text(row.get("lockId")).unwrap_or_default(),
+            "id": text(row.get("gitLfsLockId")).unwrap_or_default(),
             "path": text(row.get("lockPath")).unwrap_or_default(),
             "locked_at": locked_at,
             "owner": { "name": name },
@@ -941,7 +941,7 @@ impl Lfs {
             locks.retain(|row| text(row.get("lockPath")).as_deref() == Some(path));
         }
         if let Some(id) = param("id") {
-            locks.retain(|row| text(row.get("lockId")).as_deref() == Some(id));
+            locks.retain(|row| text(row.get("gitLfsLockId")).as_deref() == Some(id));
         }
         let (page, next) = Self::page(
             &locks,
@@ -1037,7 +1037,7 @@ impl Lfs {
         let locks = self.locks()?;
         let row = locks
             .iter()
-            .find(|row| text(row.get("lockId")).as_deref() == Some(id))
+            .find(|row| text(row.get("gitLfsLockId")).as_deref() == Some(id))
             .ok_or_else(|| message(404, "no such lock"))?;
         let me = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
         if text(row.get("ownerUserId")).as_deref() != Some(me.as_str()) {

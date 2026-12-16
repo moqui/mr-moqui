@@ -33,7 +33,7 @@
 //! - **The status** is the session's alone (the adapter [`keeps_status`](super::GroupMeAdapter)): connected once
 //!   subscribed; a refused token (`tokenRefused: ...`) at once; another failure (`connectFailed: ...`) from the third in
 //!   a row; `roomLimit: ...` while a room was refused for the bridge's limit. Each is written only when the row says
-//!   otherwise. A wait of 30 s or more is kept as the bridge's `retryDate`, so a node that takes the connection over
+//!   otherwise. A wait of 30 s or more is kept as the bridge's `nextAttemptDate`, so a node that takes the connection over
 //!   waits it out.
 //! - **Waits.** A refused token waits 5 minutes or a new token; another failure 2 s, twice as long each time up to 5
 //!   minutes (a rate limit at least a minute).
@@ -67,7 +67,7 @@ const TOPICS_EVERY: Duration = Duration::from_secs(3600);
 const SYNC_AGAIN: Duration = Duration::from_secs(60);
 const REFUSED_WAIT: Duration = Duration::from_secs(300);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
-/// A wait at least this long is kept as the bridge's `retryDate`.
+/// A wait at least this long is kept as the bridge's `nextAttemptDate`.
 const KEPT_WAIT: Duration = Duration::from_secs(30);
 /// How far past the server's own timeout (at most 60 s) a long poll waits for its answer.
 pub const POLL_SLACK: Duration = Duration::from_secs(15);
@@ -104,7 +104,7 @@ impl Default for Timing {
 
 // ---- a bridge as its session sees it ----
 
-/// A bridge as the coordinator last read it: its configuration, status, last error and `retryDate`.
+/// A bridge as the coordinator last read it: its configuration, status, last error and `nextAttemptDate`.
 #[derive(Clone, Debug)]
 pub struct Slot {
     pub info: BridgeInfo,
@@ -141,19 +141,19 @@ pub fn slot_of(facade: &EntityFacade, bridge_id: &str) -> Result<Option<Slot>, L
                 .unwrap_or(Json::Null),
         },
         status: text(&row, "statusId").unwrap_or_default(),
-        error: text(&row, "lastErrorText"),
-        retry: row.get("retryDate").and_then(moqui_core::user::value_millis),
+        error: text(&row, "lastError"),
+        retry: row.get("nextAttemptDate").and_then(moqui_core::user::value_millis),
         stamp: text(&row, "lastUpdatedStamp"),
     }))
 }
 
-/// Keep (or clear) bridge `bridge_id`'s `retryDate`.
+/// Keep (or clear) bridge `bridge_id`'s `nextAttemptDate`.
 fn set_retry(facade: &EntityFacade, bridge_id: &str, at: Option<i64>) {
     let value = at.map_or(Value::Null, moqui_core::user::stamp_value);
     let result = facade.find(BRIDGE).and_then(|find| {
         find.eq("chatBridgeId", Value::string(bridge_id))
             .disable_authz()
-            .update_all(vec![("retryDate".to_string(), value)])
+            .update_all(vec![("nextAttemptDate".to_string(), value)])
     });
     if let Err(error) = result {
         tracing::warn!("GroupMe bridge {bridge_id}: its retry time was not kept: {error}");
@@ -189,7 +189,7 @@ pub struct Session {
     topics_synced: Option<Instant>,
     timeout: Duration,
     failures: u32,
-    /// The bridge's retryDate was read (a hand-over waits it out).
+    /// The bridge's nextAttemptDate was read (a hand-over waits it out).
     restored: bool,
     /// What the session last wrote, and when: not written again until the coordinator's read of the row agrees.
     noted: Option<((bool, Option<String>), Instant)>,
@@ -462,7 +462,7 @@ impl Session {
     }
 
     /// A failure's wait, and the bridge's status: a refused token at once, another failure from the third in a row. A
-    /// long wait is kept as the bridge's retryDate.
+    /// long wait is kept as the bridge's nextAttemptDate.
     fn failed(&mut self, facade: &EntityFacade, slot: &Slot, config: &Config, error: &ApiError) -> Step {
         self.client_id = None;
         let id = &slot.info.chat_bridge_id;
@@ -706,8 +706,8 @@ impl Coordinator {
                 ]))
                 .select_field("chatBridgeId")
                 .select_field("statusId")
-                .select_field("lastErrorText")
-                .select_field("retryDate")
+                .select_field("lastError")
+                .select_field("nextAttemptDate")
                 .select_field("lastUpdatedStamp")
                 .disable_authz()
                 .list()
@@ -748,8 +748,8 @@ impl Coordinator {
                 if let Some(known) = state.known.get(&id) {
                     let mut slot = lock(&known.slot);
                     slot.status = text(row, "statusId").unwrap_or_default();
-                    slot.error = text(row, "lastErrorText");
-                    slot.retry = row.get("retryDate").and_then(moqui_core::user::value_millis);
+                    slot.error = text(row, "lastError");
+                    slot.retry = row.get("nextAttemptDate").and_then(moqui_core::user::value_millis);
                 }
             } else {
                 match slot_of(facade, &id) {

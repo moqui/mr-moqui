@@ -1952,7 +1952,7 @@ fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: 
         .unwrap()
         .find("moqui.agent.AgentApproval")
         .unwrap()
-        .eq("runId", moqui_lib::object::Value::string(run_id))
+        .eq("agentRunId", moqui_lib::object::Value::string(run_id))
         .disable_authz()
         .list()
         .unwrap()
@@ -1999,8 +1999,8 @@ pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
     let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml").replace(
         "</entity-facade-xml>",
         &format!(
-            r#"{agent}    <moqui.llm.LlmEndpoint endpointId="{TOOL_ENDPOINT}" protocol="fake" description="Terminal tool fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{TOOL_ENDPOINT}" endpointId="{TOOL_ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="32768"/>
+            r#"{agent}    <moqui.llm.LlmEndpoint llmEndpointId="{TOOL_ENDPOINT}" protocol="fake" description="Terminal tool fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{TOOL_ENDPOINT}" llmEndpointId="{TOOL_ENDPOINT}" providerModel="fake-1" tier="fast" contextWindow="32768"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="{TOOL_ENDPOINT}" reasoningLevel="none"/>
 </entity-facade-xml>"#
         ),
@@ -2028,18 +2028,19 @@ pub(crate) fn tool_gate(name: &str) -> crate::common::Gate {
 /// In Auto-approve a session's first read is judged and covers its later reads, and each line typed is judged by itself:
 /// one let through covers no other, keys that only move need no judging, and a push asks whatever was approved.
 #[cfg(feature = "devtools")]
-fn each_line_is_judged_in_auto(
-    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
-    session: &str,
-) {
+fn each_line_is_judged_in_auto(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, session: &str) {
     use serde_json::json;
     // with no model bound to judge, the agent's own does: its replies are the same script's
     let judged = |decision: &str| {
-        let answer = json!({"effect": "e", "rule": "none", "consent": "implied", "decision": decision, "reason": "So."});
+        let answer =
+            json!({"effect": "e", "rule": "none", "consent": "implied", "decision": decision, "reason": "So."});
         moqui_llm::provider::fake::Reply::text(&answer.to_string())
     };
     let send = |id: &str, text: &str, keys: &str| {
-        terminal_call(id, json!({"action": "send", "sessionId": session, "text": text, "keys": keys}))
+        terminal_call(
+            id,
+            json!({"action": "send", "sessionId": session, "text": text, "keys": keys}),
+        )
     };
     moqui_llm::provider::fake::clear(TOOL_ENDPOINT);
     moqui_llm::provider::fake::script(

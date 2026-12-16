@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="text-short" enable-audit-log="true"><description>waiting (for approval), queued,
             running, success, failure, error or cancelled</description></field>
         <field name="statusMessage" type="text-long"><description>Why it is an error, was refused or waits</description></field>
-        <field name="environmentId" type="id"/>
+        <field name="gitCiEnvironmentId" type="id"/>
         <field name="retryOfRunId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="startedDate" type="date-time"/>
@@ -76,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never">
         <description>One job of a pipeline run, run once in a container or on a registered runner. Its commit status
             has the context ci/pipeline/job.</description>
-        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id" is-pk="true"/>
         <field name="pipelineRunId" type="id"/>
         <field name="repositoryId" type="id"/>
         <field name="jobName" type="text-medium"/>
@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusMessage" type="text-long"/>
         <field name="exitCode" type="number-integer"/>
         <field name="timeoutMinutes" type="number-integer"/>
-        <field name="jobSpec" type="text-very-long"><description>The job as planned, JSON: what the runner is given</description></field>
+        <field name="jobSpecJson" type="text-very-long"><description>The job as planned, JSON: what the runner is given</description></field>
         <field name="instanceHostId" type="id"/>
         <field name="instanceRef" type="text-medium"><description>The container's id on the host</description></field>
         <field name="tokenHash" type="text-medium"><description>The SHA-256 of the job token. Kept when the job ends, so a late call with it is answered 410 Gone; only the token of a running job within tokenExpireDate is taken</description></field>
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="GIT_JOB_TOKEN"><index-field name="tokenHash"/></index>
     </entity>
     <entity entity-name="GitJobStep" package="moqui.resource" use="nontransactional" cache="never">
-        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id" is-pk="true"/>
         <field name="stepSeq" type="number-integer" is-pk="true"><description>From 1, in the job's order</description></field>
         <field name="stepName" type="text-medium"/>
         <field name="command" type="text-very-long"/>
@@ -137,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitRunLogChunk" package="moqui.resource" use="nontransactional" cache="never">
         <description>Lines of a running job's log, as its runner sent them, secrets masked. Removed when the job ends
             and its log becomes one content blob (GitJobRun.logBlobId).</description>
-        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id" is-pk="true"/>
         <field name="chunkSeq" type="number-integer" is-pk="true"/>
         <field name="stepSeq" type="number-integer"/>
         <field name="byteOffset" type="number-integer"><description>Where the chunk starts in the whole log</description></field>
@@ -148,8 +148,8 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GitRunArtifact" package="moqui.resource" use="nontransactional" cache="never">
         <description>A file a job uploaded, a content blob: an artifact (a tar.gz of the files), a report (one JUnit
             XML file) or a cache (a tar.gz of the directory, by key).</description>
-        <field name="artifactId" type="id" is-pk="true"/>
-        <field name="jobRunId" type="id"/>
+        <field name="gitRunArtifactId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id"/>
         <field name="pipelineRunId" type="id"/>
         <field name="repositoryId" type="id"/>
         <field name="ownerId" type="id-long"><description>The run's owner, whose uploads count toward git-ci
@@ -159,7 +159,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="path" type="text-medium"/>
         <field name="blobId" type="id-long"/>
         <field name="sizeBytes" type="number-integer"/>
-        <field name="sha256" type="id-long"/>
+        <field name="contentHash" type="id-long"><description>The SHA-256 of the file's bytes, lowercase hex (the
+            blob's id); the artifact API answers it as sha256</description></field>
         <field name="cacheKey" type="text-medium"><description>A cache's key, hashes and matrix values expanded</description></field>
         <field name="protectedRef" type="text-indicator"><description>A cache written by a run for a protected ref:
             such a run reads only these, an untrusted run never these, and another trusted run both</description></field>
@@ -170,14 +171,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitJobRun"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
-        <index name="GIT_ARTIFACT_JOB"><index-field name="jobRunId"/></index>
+        <index name="GIT_ARTIFACT_JOB"><index-field name="gitJobRunId"/></index>
         <index name="GIT_ARTIFACT_CACHE"><index-field name="repositoryId"/><index-field name="artifactKind"/><index-field name="cacheKey"/></index>
         <index name="GIT_ARTIFACT_EXPIRE"><index-field name="expireDate"/></index>
         <index name="GIT_ARTIFACT_OWNER"><index-field name="ownerId"/></index>
     </entity>
     <entity entity-name="GitRunTestFailure" package="moqui.resource" use="nontransactional" cache="never">
         <description>A test that failed in a job, from its JUnit reports.</description>
-        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id" is-pk="true"/>
         <field name="testSeq" type="number-integer" is-pk="true"/>
         <field name="suiteName" type="text-medium"/>
         <field name="testName" type="text-medium"/>
@@ -200,21 +201,30 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="name" type="text-medium"/>
         <field name="secretValue" type="text-long" encrypt="true"/>
         <field name="scope" type="text-short"><description>protected, tags or environment</description></field>
-        <field name="environmentId" type="id"/>
+        <field name="gitCiEnvironmentId" type="id"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
-        <field name="lastUsedDate" type="date-time"/>
+        <!-- lastUsedDate is GitCiSecretUse's: giving the secret to a job does not rewrite the row that holds its
+            encrypted value (plans/Data-Model-Review.md D4) -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <index name="GIT_CI_SECRET_REPO"><index-field name="repositoryId"/><index-field name="name"/></index>
         <index name="GIT_CI_SECRET_OWNER"><index-field name="ownerId"/><index-field name="name"/></index>
+    </entity>
+    <entity entity-name="GitCiSecretUse" package="moqui.resource" use="nontransactional" cache="never">
+        <description>When a secret was last given to a job (crates/moqui-git/src/ci/trust.rs), apart from the secret's
+            own row so a use does not rewrite it (plans/Data-Model-Review.md D4). Deleted with the secret.</description>
+        <field name="secretId" type="id" is-pk="true"/>
+        <field name="lastUsedDate" type="date-time"/>
+        <!-- no foreign key: a secret is deleted with its repository, which removes this row first -->
+        <relationship type="one-nofk" related="moqui.resource.GitCiSecret"/>
     </entity>
     <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never">
         <description>A place a repository deploys to, which scopes secrets. For deployments (plans/Dogfood.md §8.6,
             docs/interfaces/Pipelines.md "Deployments"): the managed instances' environment, or the target instance not
             managed here and the vault that holds the token it issued; the pipeline that must pass for a commit, and
             who approves.</description>
-        <field name="environmentId" type="id" is-pk="true"/>
+        <field name="gitCiEnvironmentId" type="id" is-pk="true"/>
         <field name="repositoryId" type="id"/>
         <field name="ownerId" type="id-long"/>
         <field name="name" type="text-medium"/>
@@ -225,10 +235,10 @@ along with this software (see the LICENSE.md file). If not, see
             the deployment's decision opening its lease; targetUrl and the token are then unused</description></field>
         <field name="vaultId" type="id"><description>A target not managed here: the operational vault holding the
             secret the target issued (its component-deploy attestation-secret), the item bound to
-            GitCiEnvironment:&lt;environmentId&gt;:targetToken (field secret). It signs each attestation under the
+            GitCiEnvironment:&lt;gitCiEnvironmentId&gt;:targetToken (field secret). It signs each attestation under the
             deployment's lease, or the environment's machine access; never sent, and no row holds it</description></field>
         <field name="machineAccess" type="text-indicator"><description>Y: the deploy step signs under the vault's machine
-            access for git-ci-&lt;environmentId&gt; (System › Vaults), with no approver of the lease; the deployment's own
+            access for git-ci-&lt;gitCiEnvironmentId&gt; (System › Vaults), with no approver of the lease; the deployment's own
             approval rule stands</description></field>
         <field name="cloneUrl" type="text-medium"><description>The URL the target fetches the repository from; the
             repository's public clone URL when empty</description></field>
@@ -236,7 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
             pass for a commit before it deploys</description></field>
         <field name="approvalRequired" type="text-indicator"><description>Y: its secrets go only to a run someone
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
-        <field name="approverGroupId" type="id"><description>The user group whose members approve; a maintainer of
+        <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
             the repository (the delete right) when empty. Never the requester.</description></field>
         <field name="allowedRefs" type="text-medium"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
@@ -248,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastDeployDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Approver" related="moqui.security.UserGroup">
-            <key-map field-name="approverGroupId" related="userGroupId"/></relationship>
+            <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
     <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
@@ -263,7 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="poolKind" type="text-short"><description>container or registered</description></field>
         <field name="trusted" type="text-indicator"><description>Y: takes trusted runs only. N: takes untrusted runs,
             and only those.</description></field>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: takes no jobs; empty is enabled (the services' enabled, inverted)</description></field>
         <field name="maxConcurrent" type="number-integer"><description>Jobs running at once; 1 when empty</description></field>
         <field name="allowedImages" type="text-long"><description>Image patterns (* is any run of characters),
             separated by spaces or lines. A job whose image none matches is an error. Empty allows none.</description></field>
@@ -307,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="GitRunnerUsage" package="moqui.resource" use="nontransactional" cache="never">
         <description>The runner time of one job run, written when it ends, so an application can keep a quota.</description>
-        <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="gitJobRunId" type="id" is-pk="true"/>
         <field name="pipelineRunId" type="id"/>
         <field name="repositoryId" type="id"/>
         <field name="ownerId" type="id-long"/>
@@ -327,7 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
             signed with the environment's token, to the target's Component-Deploy REST.</description>
         <field name="deploymentId" type="id" is-pk="true"/>
         <field name="repositoryId" type="id"/>
-        <field name="environmentId" type="id"/>
+        <field name="gitCiEnvironmentId" type="id"/>
         <field name="environmentName" type="text-medium"/>
         <field name="commitId" type="text-medium"/>
         <field name="refName" type="text-medium"><description>The branch deployed (refs/heads/...); the commit is its
@@ -365,7 +375,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
-        <index name="GIT_DEPLOY_ENV"><index-field name="environmentId"/><index-field name="createdDate"/></index>
+        <index name="GIT_DEPLOY_ENV"><index-field name="gitCiEnvironmentId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_REPO"><index-field name="repositoryId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_RUN"><index-field name="pipelineRunId"/></index>
         <index name="GIT_DEPLOY_FETCH"><index-field name="fetchTokenHash"/></index>

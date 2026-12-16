@@ -443,7 +443,7 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
             .eq("conversationId", text(&conversation_id))
             .one()
             .unwrap()
-            .and_then(|row| crate::text_of(&row, "runId"))
+            .and_then(|row| crate::text_of(&row, "agentRunId"))
             .unwrap()
     };
     assert_eq!(
@@ -576,7 +576,7 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
             .unwrap()
             .values()
             .iter()
-            .filter_map(|row| crate::text_of(row, "runId"))
+            .filter_map(|row| crate::text_of(row, "agentRunId"))
             .collect()
     };
     assert_eq!(
@@ -647,7 +647,7 @@ fn an_agent_member_replies_in_the_thread_and_a_room_member_approves_its_card() {
             .unwrap()
             .values()
             .iter()
-            .filter_map(|row| crate::text_of(row, "runId"))
+            .filter_map(|row| crate::text_of(row, "agentRunId"))
             .find(|id| *id != run_id && *id != second)
             .unwrap()
     };
@@ -821,7 +821,7 @@ fn a_form_question_is_answered_in_the_room_by_the_person_who_asked() {
             .eq("userId", text("ann"))
             .one()
             .unwrap()
-            .and_then(|row| crate::text_of(&row, "runId"))
+            .and_then(|row| crate::text_of(&row, "agentRunId"))
             .unwrap()
     };
     assert_eq!(
@@ -948,7 +948,7 @@ fn trigger_runs(bed: &Bed, trigger_id: &str) -> Vec<String> {
         .unwrap()
         .values()
         .iter()
-        .filter_map(|row| crate::text_of(row, "runId"))
+        .filter_map(|row| crate::text_of(row, "agentRunId"))
         .collect()
 }
 
@@ -964,7 +964,7 @@ fn trigger_events(bed: &Bed, trigger_id: &str) -> Vec<(Option<String>, Json)> {
         .iter()
         .map(|row| {
             (
-                crate::text_of(row, "runId"),
+                crate::text_of(row, "agentRunId"),
                 crate::text_of(row, "eventJson")
                     .and_then(|text| serde_json::from_str(&text).ok())
                     .unwrap_or(Json::Null),
@@ -1140,6 +1140,21 @@ fn a_failing_trigger_trips_its_breaker() {
             .unwrap()
             .unwrap()
     };
+    // the firings, failures and the reset below write the trigger's running state (AgentTriggerState, D4), never the
+    // cached configuration row: its stamp stays
+    let stored = |entity: &str, field: &str| {
+        let _authz = bed.ctx.disable_authz();
+        bed.facade
+            .find(entity)
+            .unwrap()
+            .eq("triggerId", text(&trigger_id))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .and_then(|row| row.get(field).map(moqui_lib::object::to_plain_string))
+    };
+    let stamp = stored("moqui.agent.AgentTrigger", "lastUpdatedStamp");
+    assert!(stamp.is_some());
     // a failure, then a success that resets the count
     fake::script(
         &bed.endpoint,
@@ -1197,7 +1212,17 @@ fn a_failing_trigger_trips_its_breaker() {
     assert_eq!(trigger().failure_count, 0);
     assert_eq!(job("paused").as_deref(), Some("N"));
     fake::script(&bed.endpoint, vec![fake::Reply::text("All clear.")]);
-    ran(fire());
+    let last = ran(fire());
+    assert_eq!(stored("moqui.agent.AgentTriggerState", "lastRunId"), Some(last));
+    assert_eq!(
+        stored("moqui.agent.AgentTriggerState", "breakerStateCode").as_deref(),
+        Some("closed")
+    );
+    assert_eq!(
+        stored("moqui.agent.AgentTrigger", "lastUpdatedStamp"),
+        stamp,
+        "the trigger row was not written"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1808,7 +1833,7 @@ fn the_usage_services_take_internal_work_their_admin_or_the_runs_user() {
         &bed.facade,
         crate::run::RUN,
         &[
-            ("runId", "US_RUN"),
+            ("agentRunId", "US_RUN"),
             ("userId", "usowner"),
             ("statusId", "AgrWorking"),
             ("externalHarnessId", "steward-us"),

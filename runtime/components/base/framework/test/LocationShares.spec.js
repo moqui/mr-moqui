@@ -76,8 +76,8 @@ function as(userId, verbNoun, parameters, prefix) {
 }
 const make = (entity, fields) => sys(() => ec.entity.makeValue(entity).setAll(fields).createOrUpdate())
 const rows = (entity, fields) => sys(() => Array.from(ec.entity.find(entity).condition(fields).list()))
-const latestOf = shareId => sys(() => ec.entity.find("moqui.maps.LocationLatest").condition("shareId", shareId).one())
-const trailCount = shareId => sys(() => ec.entity.find("moqui.maps.LocationTrailPoint").condition("shareId", shareId).count())
+const latestOf = shareId => sys(() => ec.entity.find("moqui.maps.LocationLatest").condition("locationShareId", shareId).one())
+const trailCount = shareId => sys(() => ec.entity.find("moqui.maps.LocationTrailPoint").condition("locationShareId", shareId).count())
 // time moves forward only: each step past the rate limit's interval
 const at = millis => ec.user.setEffectiveTime(millis)
 const later = millis => {
@@ -564,7 +564,7 @@ feature("an ended share shows nothing, refuses reports with 410, and the clean d
         const got = as(B, "get#Share", {shareId}).reasonCode
         const late = report(shareId, "51.5", "-0.12")
         const cleaned = sys(() => call(S + "clean#LocationShares", {}))
-        const share = rows("moqui.maps.LocationShare", {shareId})[0]
+        const share = rows("moqui.maps.LocationShare", {locationShareId: shareId})[0]
         return {
             kept,
             listed,
@@ -671,7 +671,7 @@ feature(
             later(6000)
             report(shareId, "35.6812", "139.7671")
             const extended = as(A, "update#Share", {shareId, thruDate: new Date(shared.now + 3 * HOUR)})
-            const audience = rows("moqui.maps.LocationShareAudience", {shareId})
+            const audience = rows("moqui.maps.LocationShareAudience", {locationShareId: shareId})
             const revoked = as(A, "revoke#Audience", {
                 shareId,
                 audienceSeqId: audience.find(row => row.userId === J).audienceSeqId
@@ -740,7 +740,7 @@ feature("a guest link's token is returned once and only its digest is kept; a sh
             audienceList: [toUser(B), {audienceTypeEnumId: "LsaLink"}],
             thruDate: new Date(shared.now + HOUR)
         })
-        const link = rows("moqui.maps.LocationShareAudience", {shareId: made.shareId, audienceTypeEnumId: "LsaLink"})[0]
+        const link = rows("moqui.maps.LocationShareAudience", {locationShareId: made.shareId, audienceTypeEnumId: "LsaLink"})[0]
         const mine = Array.from(as(A, "find#MyShares").shareList || []).find(row => row.shareId === made.shareId)
         const answers = JSON.stringify([
             mine,
@@ -751,7 +751,7 @@ feature("a guest link's token is returned once and only its digest is kept; a sh
             made,
             link,
             mine,
-            leaked: answers.includes(made.linkToken) || answers.includes(link.tokenDigest),
+            leaked: answers.includes(made.linkToken) || answers.includes(link.tokenHash),
             twoLinks: as(A, "create#Share", {
                 audienceList: [{audienceTypeEnumId: "LsaLink"}, {audienceTypeEnumId: "LsaLink"}],
                 thruDate: new Date(shared.now + HOUR)
@@ -764,8 +764,8 @@ feature("a guest link's token is returned once and only its digest is kept; a sh
         made.errors == ""
         // its selector, a dot and its secret (LL6, plans/archive/Location-Sharing.md §3.7): 16 and 32 characters
         made.linkToken.length == 49 && made.linkToken.split(".")[0] == link.tokenSelector
-        link.tokenDigest == ec.user.singleUseCodeHash(made.linkToken)
-        link.tokenDigest != made.linkToken
+        link.tokenHash == ec.user.singleUseCodeHash(made.linkToken)
+        link.tokenHash != made.linkToken
         mine.audienceList.find(row => row.audienceTypeEnumId == "LsaLink").hasLink == true
         leaked == false
         twoLinks == "ONE_LINK"
@@ -800,7 +800,7 @@ feature(
                 lockRows,
                 refused,
                 allowed,
-                snapshot: rows("moqui.maps.LocationShareAudienceMember", {shareId: allowed.shareId || "-"}).map(row => row.userId)
+                snapshot: rows("moqui.maps.LocationShareAudienceMember", {locationShareId: allowed.shareId || "-"}).map(row => row.userId)
             }
         },
         then({first, lockRows, refused, allowed, snapshot}) {
@@ -984,7 +984,7 @@ function asDevice(device, verbNoun, parameters) {
 }
 // the audience version the share is at, as the app confirmed it (a share sent from a device takes reports of it only)
 const versionOf = shareId =>
-    sys(() => String(ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion))
+    sys(() => String(ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().audienceVersion))
 const reportFrom = (device, shareId, latitude, version) => {
     later(6000)
     return asDevice(device, "report#Position", {
@@ -1016,7 +1016,7 @@ function postApp(transition, parameters, key) {
     }
     return {status: str.status, json, text: json ? null : String(str.output || "").slice(0, 300)}
 }
-const deviceOf = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().userLoginKeyId)
+const deviceOf = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().userLoginKeyId)
 
 feature(
     "a share started on a device takes that device's reports only; another device or a browser is told so, Send from here and Send from this device move it, and a renewed key keeps it",
@@ -1065,7 +1065,7 @@ feature(
             // a takeover by a browser clears the renewal's grace: the replaced key is refused from then on
             later(6000)
             out.takeOver = asDevice(null, "update#Share", {shareId, sendFromHere: true})
-            out.graceAfter = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().renewedFromKeyId)
+            out.graceAfter = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().renewedFromKeyId)
             out.oldKeyAfter = reportFrom(tablet, shareId, "40.786")
             // a share started in a browser has no device
             later(6000)
@@ -1138,7 +1138,7 @@ feature("revoking a device key stops the shares it sends, and its audience is to
         ec.service.sync().name("org.moqui.impl.UserServices.revoke#UserDeviceKey").parameters({loginKey: phone.hash}).disableAuthz().call()
         const errors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        const row = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one())
+        const row = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one())
         return {
             errors,
             before,
@@ -1165,20 +1165,20 @@ feature("a revoke goes through when stop#DeviceShares fails on a share that is n
         const phone = deviceKey("Spec tampered phone")
         later(6000)
         const own = asDevice(phone, "create#Share", {audienceList: [toUser(B)], thruDate: new Date(shared.now + HOUR)}).shareId
-        make("moqui.maps.LocationShare", {shareId: "LOC_SPEC_TAMPERED", ownerUserId: B, userLoginKeyId: phone.hash,
+        make("moqui.maps.LocationShare", {locationShareId: "LOC_SPEC_TAMPERED", ownerUserId: B, userLoginKeyId: phone.hash,
             fromDate: new Date(shared.now), thruDate: new Date(shared.now + HOUR), precisionEnumId: "LspExact"})
         ec.user.internalLoginUser(username(A))
         ec.service.sync().name("org.moqui.impl.UserServices.revoke#UserDeviceKey").parameters({loginKey: phone.hash}).disableAuthz().call()
         const revokeErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        const row = id => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", id).one())
+        const row = id => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", id).one())
         const keyEnded = sys(() => {
             const key = ec.entity.find("moqui.security.UserLoginKey").condition("loginKey", phone.hash).one()
             return key.thruDate != null && ec.user.timestampMillis(key.thruDate) <= Date.now() + 1000
         })
         const signsIn = asDevice(phone, "find#MyShares").errors === ""
         const out = {revokeErrors, keyEnded, signsIn, ownEnded: row(own).endedDate != null, tamperedLeft: row("LOC_SPEC_TAMPERED").endedDate == null}
-        sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", "LOC_SPEC_TAMPERED").deleteAll())
+        sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", "LOC_SPEC_TAMPERED").deleteAll())
         // logout's revoke of the key it signs in with (revoke#UserHeldKey, user::revoke_login_key)
         const laptop = deviceKey("Spec laptop")
         later(6000)
@@ -1217,7 +1217,7 @@ feature("a share sent from a device takes reports of the audience version its pe
         // no version from the device: refused (fail closed)
         out.none = reportFrom(phone, shareId, "41.15", "")
         // a person taken out (J) keeps the version: who is left was confirmed
-        const jEntry = rows("moqui.maps.LocationShareAudience", {shareId, userId: J})[0]
+        const jEntry = rows("moqui.maps.LocationShareAudience", {locationShareId: shareId, userId: J})[0]
         as(A, "revoke#Audience", {shareId, audienceSeqId: jEntry.audienceSeqId})
         out.afterRevoke = versionOf(shareId)
         out.stillSent = reportFrom(phone, shareId, "41.2", "1")
@@ -1271,11 +1271,11 @@ feature("a person added sees no position reported before they were added: no lat
         report(shareId, "42.2", "-111.9")
         later(6000)
         // C added after those reports, and a person already there given again (nothing new: the version stays)
-        const versionBefore = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion)
+        const versionBefore = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().audienceVersion)
         const sameAgain = as(A, "update#Share", {shareId, addAudienceList: [toUser(B)]})
-        const versionSame = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion)
+        const versionSame = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().audienceVersion)
         const added = as(A, "update#Share", {shareId, addAudienceList: [toUser(C)]})
-        const versionAdded = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion)
+        const versionAdded = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().audienceVersion)
         const seen = userId => sharedWith(userId).find(row => row.shareId === shareId) || null
         const out = {sameAgain, added, versionBefore, versionSame, versionAdded}
         out.cListed = seen(C)
@@ -1408,8 +1408,8 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
                     .getMessages(topic)
                     .map(row => Array.from(row.userIds || []).join())
             const versionOf = shareId =>
-                sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one().audienceVersion)
-            const xmppLatest = shareId => rows("moqui.maps.LocationXmppLatest", {shareId})
+                sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one().audienceVersion)
+            const xmppLatest = shareId => rows("moqui.maps.LocationXmppLatest", {locationShareId: shareId})
             const own = shareId => as(A, "get#Share", {shareId})
             // what a contact's XMPP session is sent when it first asks for user location: each share's last stored position
             const lastOf = (user, id) => Array.from(as(user, "get#XmppLastPositions").positionList || []).filter(row => row.shareId === id)
@@ -1424,7 +1424,7 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
             })
             const shareId = made.shareId
             out.made = made
-            out.contactRow = rows("moqui.maps.LocationShareAudience", {shareId, audienceTypeEnumId: "LsaXmpp"})[0] || null
+            out.contactRow = rows("moqui.maps.LocationShareAudience", {locationShareId: shareId, audienceTypeEnumId: "LsaXmpp"})[0] || null
             out.contactTold = told("LocationSharedXmpp")
             out.ownerContactName = (Array.from(own(shareId).share.audienceList || []).find(row => row.audienceTypeEnumId === "LsaXmpp") || {})
             // no opt-in: the XMPP app's position is refused, nothing written
@@ -1476,8 +1476,8 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
                 takeXmppLocation: true
             }).shareId
             const optInOf = id =>
-                sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", id).one().takeXmppLocation)
-            const entryOf = type => rows("moqui.maps.LocationShareAudience", {shareId: pair, audienceTypeEnumId: type})[0]
+                sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", id).one().takeXmppLocation)
+            const entryOf = type => rows("moqui.maps.LocationShareAudience", {locationShareId: pair, audienceTypeEnumId: type})[0]
             as(A, "revoke#Audience", {shareId: pair, audienceSeqId: entryOf("LsaUser").audienceSeqId})
             out.afterUserRevoke = optInOf(pair)
             as(A, "revoke#Audience", {shareId: pair, audienceSeqId: entryOf("LsaXmpp").audienceSeqId})
@@ -1561,10 +1561,10 @@ feature("over XMPP: a position from the owner's XMPP app feeds only a share they
             as(A, "stop#Share", {shareId})
             out.ended = xmppPushes(shareId).filter(push => push.event === "ended").map(push => push.userIds.join())
             out.xmppLatestAfter = xmppLatest(shareId).length
-            const row = rows("moqui.maps.LocationShareAudience", {shareId: rough, audienceTypeEnumId: "LsaXmpp"})[0]
+            const row = rows("moqui.maps.LocationShareAudience", {locationShareId: rough, audienceTypeEnumId: "LsaXmpp"})[0]
             as(A, "revoke#Audience", {shareId: rough, audienceSeqId: row.audienceSeqId})
             out.revoked = xmppPushes(rough).filter(push => push.event === "revoked").map(push => push.userIds.join())
-            const roughRow = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", rough).one())
+            const roughRow = sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", rough).one())
             out.roughOptIn = roughRow.takeXmppLocation
             out.roughReason = sys(() =>
                 Array.from(

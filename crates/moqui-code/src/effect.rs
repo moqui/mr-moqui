@@ -185,6 +185,7 @@ fn claim(facade: &EntityFacade, owner: &str, now: i64) -> Result<Vec<Effect>, Er
                 current.set("leaseOwner", Value::string(owner));
                 current.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
                 current.set("attemptCount", Value::I64(attempt));
+                current.set("lastAttemptDate", stamp(now));
                 current.update(facade)?;
                 Ok(true)
             })?;
@@ -216,7 +217,7 @@ fn finish(facade: &EntityFacade, effect: &Effect, owner: &str, outcome: Result<(
         Err(text) => {
             let status = if effect.attempt >= MAX_ATTEMPTS { FAILED } else { QUEUED };
             fields.push(("statusId".to_string(), Value::string(status)));
-            fields.push(("lastErrorText".to_string(), Value::string(text)));
+            fields.push(("lastError".to_string(), Value::string(text)));
             fields.push((
                 "nextAttemptDate".to_string(),
                 stamp(now + backoff_millis(effect.attempt)),

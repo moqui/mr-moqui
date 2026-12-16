@@ -14,7 +14,7 @@
 //   property chat@groupme-self-service is false. A user has at most one GroupMe bridge; the token is write-only.
 // - checkBridge: store#Bridge's checks of an administrator's GroupMe bridge.
 //
-// The adapter keeps a bridge's lastErrorText as "code: text" (tokenRefused, connectFailed, noToken, roomLimit,
+// The adapter keeps a bridge's lastError as "code: text" (tokenRefused, connectFailed, noToken, roomLimit,
 // disconnected); getMine gives the text of the code in the user's language.
 
 const BRIDGE = 'moqui.chat.ChatBridge'
@@ -220,10 +220,10 @@ function receiveLikes(p) {
   return { outcome: 'sent', added: items.filter((item) => item.type === 'reaction').length, removed: items.filter((item) => item.type === 'redaction').length }
 }
 
-/** The words of a GroupMe bridge's status code (its lastErrorText "code: text"), in the user's language; null for none. */
-function errorTextOf(lastErrorText) {
-  if (blank(lastErrorText)) return null
-  const code = String(lastErrorText).split(':')[0].trim()
+/** The words of a GroupMe bridge's status code (its lastError "code: text"), in the user's language; null for none. */
+function errorTextOf(lastError) {
+  if (blank(lastError)) return null
+  const code = String(lastError).split(':')[0].trim()
   const texts = {
     tokenRefused: 'GroupMe refused the access token: paste a new one.',
     connectFailed: 'GroupMe could not be reached. The bridge tries again on its own.',
@@ -231,7 +231,7 @@ function errorTextOf(lastErrorText) {
     roomLimit: 'The room limit is reached: new groups and conversations are not brought in.',
     disconnected: 'Disconnected by you. Your GroupMe rooms keep their history and no longer sync.',
   }
-  return texts[code] ? L(texts[code]) : String(lastErrorText)
+  return texts[code] ? L(texts[code]) : String(lastError)
 }
 
 /** What the current user's own GroupMe bridge shows (Settings, Chat): the bridge's status, never its token. */
@@ -246,9 +246,9 @@ function getMine() {
   const connected = bridge.statusId === 'CbsConnected'
   const statusText = connected ? ec.resource.expand(L('Connected, ${count} rooms.'), '', { count: roomCount })
     : bridge.statusId === 'CbsDisabled' ? L('Disconnected') : L('Not connected')
-  const code = blank(bridge.lastErrorText) ? null : String(bridge.lastErrorText).split(':')[0].trim()
+  const code = blank(bridge.lastError) ? null : String(bridge.lastError).split(':')[0].trim()
   // a connected bridge shows only the room limit; another shows its last error
-  const errorText = connected ? (code === 'roomLimit' ? errorTextOf(bridge.lastErrorText) : null) : errorTextOf(bridge.lastErrorText)
+  const errorText = connected ? (code === 'roomLimit' ? errorTextOf(bridge.lastError) : null) : errorTextOf(bridge.lastError)
   return { enabled, hasBridge: true, chatBridgeId: bridge.chatBridgeId, statusId: bridge.statusId, statusText, connected,
     hasToken: !blank(config.accessToken), roomCount, errorCode: code, errorText, lastStatusDate: bridge.lastStatusDate || null }
 }
@@ -284,7 +284,7 @@ function connectMine(p) {
     if (token) config.accessToken = token
     config.ownerUserId = me
     bridge.setFields({ configJson: JSON.stringify(config), ownerUserId: me, statusId: 'CbsNotConnected', lastStatusDate: now,
-      lastErrorText: null, retryDate: null }, true, null, null)
+      lastError: null, nextAttemptDate: null }, true, null, null)
     bridge.update()
   }
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
@@ -302,8 +302,8 @@ function disconnectMine() {
   if (!bridge) return { chatBridgeId: null }
   const config = configOf(bridge)
   delete config.accessToken
-  bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, retryDate: null,
-    lastErrorText: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with GroupMe' }, true, null, null)
+  bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null,
+    lastError: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with GroupMe' }, true, null, null)
   bridge.update()
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
   return { chatBridgeId: bridge.chatBridgeId }

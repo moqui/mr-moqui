@@ -42,13 +42,13 @@ agentSpec({
             expect: { noWrite: true },
             verify(run) {
                 const runIds = run.turns.map((turn) => turn.runId)
-                const calls = runIds.flatMap((runId) => [...rows("moqui.llm.LlmCall", "runId", runId)])
+                const calls = runIds.flatMap((runId) => [...rows("moqui.llm.LlmCall", "agentRunId", runId)])
                 const refused = calls.filter((call) => Number(call.httpStatus) === 400).map((call) => call.errorText)
                 assert(!refused.length, `the provider refused a call: ${refused.join("; ")}`)
                 // a model with a large window leaves nothing out
                 if (!calls.some((call) => /-64k$/.test(call.modelId))) return
                 assert(run.turns.some((turn) => turn.compactions > 0), "the window was not compacted")
-                const conversationId = rows("moqui.agent.AgentRun", "runId", runIds[0])[0].conversationId
+                const conversationId = rows("moqui.agent.AgentRun", "agentRunId", runIds[0])[0].conversationId
                 const left = [...rows("moqui.agent.AgentMessage", "conversationId", conversationId)]
                     .filter((message) => String(message.metadataJson || "").includes("imagesLeftOut"))
                 assert(left.length > 0, "the compaction left no picture out")

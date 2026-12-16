@@ -591,6 +591,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UOMFR"><exclude field="uomId"/></alias-all>
     </view-entity>
 
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group A) with the view UomAndGroup and the UomGroup enumeration type: nothing writes or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="UomGroupMember" package="moqui.basic" use="configuration" cache="true">
         <field name="uomGroupEnumId" type="id" is-pk="true"/>
         <field name="uomId" type="id" is-pk="true"/>
@@ -601,6 +602,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.EnumerationType description="UOM Group" enumTypeId="UomGroup"/>
         </seed-data>
     </entity>
+    -->
+    <!-- Retired with UomGroupMember (Data-Model-Review R2): named nowhere.
     <view-entity entity-name="UomAndGroup" package="moqui.basic" cache="true">
         <member-entity entity-alias="UOM" entity-name="moqui.basic.Uom"/>
         <member-entity entity-alias="UGM" entity-name="moqui.basic.UomGroupMember" join-from-alias="UOM">
@@ -608,6 +611,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="UOM"/>
         <alias-all entity-alias="UGM"/>
     </view-entity>
+    -->
     <entity entity-name="UomDimensionType" package="moqui.basic" use="configuration" cache="true">
         <field name="uomDimensionTypeId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -897,9 +901,10 @@ along with this software (see the LICENSE.md file). If not, see
             Not on EmailServer, which is cached and exported. Written and deleted by the framework only.</description>
         <field name="emailServerId" type="id" is-pk="true"/>
         <field name="accessToken" type="text-long" encrypt="true" audit="count" audit-hmac="true"/>
-        <field name="expiresDate" type="date-time"/>
-        <field name="refreshTokenDigest" type="text-short"><description>The digest of the refresh token the access token
-            came from; a row of another refresh token (a new sign-in) is not used</description></field>
+        <field name="expireDate" type="date-time"/>
+        <field name="refreshTokenHash" type="text-short"><description>The first 16 bytes of the SHA-256 of the refresh token the access
+            token came from, as 32 lowercase hex digits (a truncated hash, not the whole SHA-256; crates/moqui-mail
+            oauth.rs digest); a row of another refresh token (a new sign-in) is not used</description></field>
         <relationship type="one" related="moqui.basic.email.EmailServer" short-alias="server"/>
     </entity>
     <entity entity-name="EmailOAuthProvider" package="moqui.basic.email" use="configuration" cache="true">
@@ -1013,17 +1018,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="purgeRequestedDate" type="date-time"><description>When delete#EmailAccount removed it with its mail
             (EasRemoved, deleteLocalCopies): its mail is being deleted (purge#RemovedAccount), which ends with the account.
             Still there later, the purge failed or was lost (a restart), and its owner deletes it again</description></field>
-        <field name="lastSyncDate" type="date-time"/>
-        <field name="lastSyncError" type="text-long"/>
+        <!-- lastSyncDate, lastSyncError and quotaFullDate are EmailAccountSync's: a sync or a quota check does not
+            rewrite the account a person configures (plans/Data-Model-Review.md D4); EmailAccountAndSync reads both -->
         <field name="syncIntervalMinutes" type="number-integer"><description>How often the sync job syncs the account;
             empty for the email-client sync-interval in the conf (5 minutes)</description></field>
         <field name="quotaBytes" type="number-integer"><description>The most bytes of mail the account keeps (the sum of its
             messages' messageSize, attachments included, EmailAccountBytes): once it has that much, mail the SMTP listener
             receives for it is refused with 452 until it is under; empty for the email-client mailbox-quota in the conf
             (10 GiB)</description></field>
-        <field name="quotaFullDate" type="date-time"><description>Set when the account was found to keep its quota of mail
-            or more, cleared when it was found under (moqui-mail delivery over_quota, and the job check#FullMailboxes):
-            replicated to an edge node (mailRecipients), whose listener answers 452 for it too</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -1078,6 +1080,29 @@ along with this software (see the LICENSE.md file). If not, see
             <detail relationship="labels"/>
         </master>
     </entity>
+    <entity entity-name="EmailAccountSync" package="moqui.basic.email" use="transactional" cache="never">
+        <description>What an account's sync and its quota checks leave (crates/moqui-mail sync.rs, delivery.rs), apart from
+            the account a person configures (plans/Data-Model-Review.md D4). No row for an account never synced or
+            checked. Deleted with the account.</description>
+        <field name="emailAccountId" type="id" is-pk="true"/>
+        <field name="lastSyncDate" type="date-time"/>
+        <field name="lastSyncError" type="text-long"/>
+        <field name="quotaFullDate" type="date-time"><description>Set when the account was found to keep its quota of mail
+            or more, cleared when it was found under (moqui-mail delivery over_quota, and the job check#FullMailboxes):
+            replicated to an edge node (mailRecipients), whose listener answers 452 for it too</description></field>
+        <!-- no foreign key: an account is deleted by delete#EmailAccount and its purge, which remove this row first -->
+        <relationship type="one-nofk" related="moqui.basic.email.EmailAccount" short-alias="account"/>
+        <index name="EMAIL_ACCT_SYNC_FULL"><index-field name="quotaFullDate"/></index>
+    </entity>
+    <view-entity entity-name="EmailAccountAndSync" package="moqui.basic.email">
+        <description>An account with its sync state (EmailAccountSync), for the reads that show or order by both; the sync
+            fields are empty for an account never synced.</description>
+        <member-entity entity-alias="ACCT" entity-name="moqui.basic.email.EmailAccount"/>
+        <member-entity entity-alias="SYNC" entity-name="moqui.basic.email.EmailAccountSync" join-from-alias="ACCT" join-optional="true">
+            <key-map field-name="emailAccountId"/></member-entity>
+        <alias-all entity-alias="ACCT"/>
+        <alias-all entity-alias="SYNC"><exclude field="emailAccountId"/></alias-all>
+    </view-entity>
     <view-entity entity-name="EmailAccountBytes" package="moqui.basic.email">
         <description>The bytes of an account's mail in all: the sum of its messages' messageSize, which counts their
             attachments. The SMTP listener holds it to the account's quotaBytes (moqui-mail delivery over_quota).</description>
@@ -1202,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="remoteUid" type="number-integer"/>
         <field name="remoteUidValidity" type="number-integer"/>
         <field name="messageId" type="text-medium"><description>The Message-ID, to find a message whose UID is not known</description></field>
-        <field name="changeJson" type="text-long"><description>flags: the flags changed ({isRead, isFlagged, isAnswered});
+        <field name="changeJson" type="text-very-long"><description>flags: the flags changed ({isRead, isFlagged, isAnswered});
             keywords: {add, remove}; renameFolder: {oldName}</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="attemptCount" type="number-integer"/>
@@ -1248,7 +1273,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailFolderId" type="id"><description>The folder of the message after the change</description></field>
         <field name="changeKind" type="text-short"><description>new (a message arrived, was sent or saved as a new draft),
             state (flags, labels, snooze, archive, a draft saved again), move (another folder), or delete (gone)</description></field>
-        <field name="changeJson" type="text-long"><description>{removedMessageIds}: the messages no longer in the thread
+        <field name="changeJson" type="text-very-long"><description>{removedMessageIds}: the messages no longer in the thread
             for this user (deleted, out of the account, or in another thread now)</description></field>
         <field name="changeDate" type="date-time"/>
         <index name="EMAIL_UCHG_SEQ"><index-field name="userId"/><index-field name="changeSeq"/></index>
@@ -1327,7 +1352,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailAccountId" type="id"><description>Empty for all of the owner's accounts</description></field>
         <field name="ruleName" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not run; empty is enabled (the services' enabled, inverted)</description></field>
         <field name="matchAllEnumId" type="id"/>
         <!-- the conditions and actions are EmailRuleCondition and EmailRuleAction rows (plans/Data-Model-Review.md #33) -->
         <!-- matchedCount is EmailRuleUse's: a run of the rules writes the count, the owner the rule (plans/Data-Model-Review.md
@@ -1396,13 +1421,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.basic.email.EmailRule"/>
     </entity>
     <entity entity-name="EmailOutOfOffice" package="moqui.basic.email" use="transactional" cache="never">
-        <description>An account's automatic reply: sent by the receiver while enabled and between the dates, once per sender
+        <description>An account's automatic reply: sent by the receiver while not disabled and between the dates, once per sender
             in replyOncePerDays; internalBodyHtml, when set, to senders of the user's own organization (its users, the
             domains of its hosted and shared accounts, and internalDomains). replyAudienceEnumId says who gets it:
             everyone (EraEveryone, the default), internal senders and the owner's contacts (EraContacts), or internal
             senders only (EraInternal).</description>
         <field name="emailAccountId" type="id" is-pk="true"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not sent; empty is on (the services' enabled, inverted)</description></field>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <field name="subject" type="text-medium"/>

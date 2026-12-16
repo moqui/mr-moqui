@@ -578,7 +578,7 @@ impl GitProvider {
                         .eq("ecaStatus", Value::string("pending"))
                         .update_all([
                             ("ecaStatus".to_string(), Value::string("failed")),
-                            ("ecaError".to_string(), Value::string(err.message())),
+                            ("lastError".to_string(), Value::string(err.message())),
                         ])?;
                 }
             }
@@ -608,7 +608,7 @@ impl GitProvider {
                         .eq("ecaStatus", Value::string("running"))
                         .update_all([
                             ("ecaStatus".to_string(), Value::string("failed")),
-                            ("ecaError".to_string(), Value::string(err.message())),
+                            ("lastError".to_string(), Value::string(err.message())),
                         ])
                 });
                 if let Err(mark) = marked {
@@ -680,12 +680,17 @@ impl GitProvider {
         };
         let status = if errors.is_empty() { "done" } else { "failed" };
         let _rows = rows_guard();
+        // a run of its rules is an attempt of the retried row's one field set (M7): a "Run again" counts too
+        let attempts = text(update.get("attemptCount"))
+            .and_then(|count| count.split('.').next().and_then(|whole| whole.parse::<i64>().ok()))
+            .unwrap_or(0);
         let mut fields = vec![
             ("ecaStatus".to_string(), Value::string(status)),
             ("processedDate".to_string(), moqui_core::user::now_value()),
+            ("attemptCount".to_string(), Value::I64(attempts + 1)),
         ];
         fields.push((
-            "ecaError".to_string(),
+            "lastError".to_string(),
             if errors.is_empty() {
                 Value::Null
             } else {

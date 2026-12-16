@@ -66,6 +66,7 @@ pub(super) fn digest(parts: &[&str]) -> String {
 /// An id made from a source key: `JAVA_`, two letters of its kind, and 128 bits of the [`digest`] of `parts`. It fits
 /// the 40 characters of an id and is outside the numeric sequences.
 pub(super) fn java_id(kind: &str, parts: &[&str]) -> Value {
+    debug_assert!(kind.len() == 2, "an id's kind is two letters, got {kind}");
     Value::string(format!("JAVA_{kind}_{:.32}", digest(parts)))
 }
 

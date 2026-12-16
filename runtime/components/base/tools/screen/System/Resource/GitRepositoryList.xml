@@ -29,7 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
 
     <actions>
-        <entity-find entity-name="moqui.resource.GitRepository" list="gitRepositoryList">
+        <!-- with each one's state (head, last fetch: GitRepositoryState) -->
+        <entity-find entity-name="moqui.resource.GitRepositoryAndState" list="gitRepositoryList">
             <search-form-inputs default-order-by="repositoryId"/>
         </entity-find>
     </actions>

@@ -325,11 +325,11 @@ pub(crate) fn bind(facade: &EntityFacade, parts: &[Json], started: &run::Started
             run::in_tx(facade, || {
                 facade
                     .find(ARTIFACT)?
-                    .eq("artifactId", Value::string(id))
+                    .eq("agentArtifactId", Value::string(id))
                     .disable_authz()
                     .update_all([
                         ("conversationId".to_string(), Value::string(&started.conversation_id)),
-                        ("runId".to_string(), Value::string(&started.run_id)),
+                        ("agentRunId".to_string(), Value::string(&started.run_id)),
                     ])
             })
         });
@@ -351,9 +351,9 @@ pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<Json> {
     let named = quietly(|| -> Result<Vec<Json>, Error> {
         let files: Vec<Value> = facade
             .find(ARTIFACT)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .condition(moqui_db::sql::Condition::is_not_null("chatAttachmentId"))
-            .order_by("artifactId", false)
+            .order_by("agentArtifactId", false)
             .disable_authz()
             .list()?
             .iter()

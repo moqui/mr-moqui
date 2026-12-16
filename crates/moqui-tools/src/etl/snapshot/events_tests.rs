@@ -201,3 +201,111 @@ fn scans_keep_their_time_entry_and_dimensions_keep_both_parts_of_the_scope() {
         assert_eq!(row["value"], Value::Decimal("120.25".parse().unwrap()));
     }
 }
+
+#[test]
+fn a_password_history_keeps_only_hashes_mrs_login_verifies() {
+    for (kind, stored, kept) in [
+        // no type is no type: the caller gives Java's
+        ("", "abc", false),
+        ("SHA-256", "abc", true),
+        ("sha", "abc", true),
+        ("argon2", "$argon2id$v=19$m=65536", true),
+        ("", "$argon2id$v=19$m=65536", true),
+        ("SHA-512", "abc", false),
+        ("MD5", "abc", false),
+    ] {
+        assert_eq!(events::verifiable(kind, stored), kept, "{kind}");
+    }
+    let (set, mut mapper) = frozen("java-events", "hashes", events::prepare());
+    let t = set
+        .mappings
+        .iter()
+        .find(|m| m.name == "user_password_history")
+        .unwrap()
+        .table
+        .clone();
+    let rows = [
+        "user_id=U1 from_date=1000 password=abc password_hash_type=SHA-256",
+        "user_id=U1 from_date=2000 password=def password_hash_type=SHA-512",
+    ];
+    let mut tables: Vec<_> = set.mappings.iter().map(|m| (m.table.clone(), Vec::new())).collect();
+    tables[0] = (t.clone(), rows.iter().map(|text| named(&t, text)).collect());
+    let mut source = MemorySource::new(tables);
+    let file = File::new();
+    let mut j = file.open(&set, "hashes", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 8, |_| Ok(())).unwrap();
+    assert_eq!(sink.rows.len(), 1);
+    let stamp = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let key = encode(&[Value::string("U1"), stamp(2000)]).unwrap();
+    let sql = "SELECT reason FROM outcome WHERE mapping='user_password_history' AND source_key=?";
+    let why: String = j.conn.query_row(sql, [key], |r| r.get(0)).unwrap();
+    assert_eq!(why, "password-hash-unverifiable");
+}
+
+#[test]
+fn a_sites_sign_ins_get_ids_of_their_java_keys_and_never_read_the_password_used() {
+    let (set, mut mapper) = frozen("java-logins", "logins", events::logins());
+    let t = set.mappings[0].table.clone();
+    assert_eq!(t.key, ["user_id", "from_date"]);
+    assert!(!t.columns.iter().any(|c| c == "password_used"));
+    let rows = [
+        "user_id=U1 from_date=1000 thru_date=1500 visit_id=V1 successful_login=Y",
+        "user_id=U1 from_date=2000 successful_login=N",
+    ];
+    let mut source = MemorySource::new(vec![(t.clone(), rows.iter().map(|text| named(&t, text)).collect())]);
+    let file = File::new();
+    let mut j = file.open(&set, "logins", true);
+    let mut sink = Sink::default();
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 1, |_| Ok(())).unwrap();
+    let stamp = |us| Value::Timestamp(jiff::Timestamp::from_microsecond(us).unwrap());
+    let key = j
+        .resolve("user_login_history", &[Value::string("U1"), stamp(1000)])
+        .unwrap()
+        .unwrap();
+    assert!(key[0].as_str().unwrap().starts_with("JAVA_EV_"));
+    let row = &sink.rows[&encode(&key).unwrap()];
+    assert_eq!(row["userLoginHistoryId"], key[0]);
+    assert_eq!(row["visitId"].as_str(), Some("V1"));
+    assert_eq!(row["fromDate"], stamp(1000));
+    assert_eq!(sink.rows.len(), 2);
+}
+
+#[test]
+fn a_password_history_of_no_type_has_the_one_javas_conf_gave_it() {
+    let (set, mut mapper) = frozen("java-events", "typeless", events::prepare());
+    let mut tables: Vec<_> = set.mappings.iter().map(|m| (m.table.clone(), Vec::new())).collect();
+    let t = tables[0].0.clone();
+    tables[0].1 = vec![named(&t, "user_id=U1 from_date=1000 password=abc")];
+    let file = File::new();
+    let mut j = file.open(&set, "default", true);
+    let mut sink = Sink::default();
+    run(
+        &set,
+        &mut MemorySource::new(tables.clone()),
+        &mut j,
+        &mut mapper,
+        &mut sink,
+        8,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let row = sink.rows.values().next().unwrap();
+    assert_eq!(row["passwordHashType"].as_str(), Some("SHA-256"));
+    // a source whose conf hashed with SHA-512, which MR's login does not verify
+    let file = File::new();
+    let mut j = file.open(&set, "configured", true);
+    let mut sink = Sink::default();
+    let mut source = Converting::new(MemorySource::new(tables), Zones::default()).with_password_hash_type("SHA-512");
+    run(&set, &mut source, &mut j, &mut mapper, &mut sink, 8, |_| Ok(())).unwrap();
+    assert!(sink.rows.is_empty());
+    let why: String = j
+        .conn
+        .query_row(
+            "SELECT reason FROM outcome WHERE mapping='user_password_history'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(why, "password-hash-unverifiable");
+}

@@ -153,7 +153,7 @@ along with this software (see the LICENSE.md file). If not, see
             greeting or a box): writes each number's PhoneNumberFallback, what the edge node's SIP engine does with its
             calls while this node is away: ring forwardNumber first (a ring group's outside fallback, or the user's
             mobile they ring with their calls and may forward to, checked against the fraud policy), then take a message
-            (voicemailFlag, with the box's greetingLocation). Only the rows that changed are written, and a number with
+            (isVoicemail, with the box's greetingLocation). Only the rows that changed are written, and a number with
             nothing to fall back to has none. On a paired local node, each greeting named is queued to the edge node
             (callAudio, keyed by its location, so each goes once). phoneNumber: only that number's.</description>
         <in-parameters><parameter name="phoneNumber"/></in-parameters>
@@ -357,7 +357,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="authUsername"/>
             <parameter name="realm"/>
             <parameter name="algorithms"/>
-            <parameter name="registerFlag"/>
+            <parameter name="isRegister"/>
             <parameter name="emergencyCapable"/>
             <parameter name="inboundAddresses"/>
             <parameter name="fromDomain"/>
@@ -393,7 +393,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="TrunkPresets">
         <description>The settings each provider profile starts a trunk with (plans/archive/JMP-Chat.md J7): presetList
-            [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, registerFlag, emergencyCapable, port}], as
+            [{providerProfileEnumId, transportEnumId, mediaEncryptionEnumId, isRegister, emergencyCapable, port}], as
             docs/interfaces/SIP.md says of each provider. The add dialog of System, Voice, Trunks fills from these.</description>
         <out-parameters><parameter name="presetList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Voice.js').execute('trunkPresets', context))</script></actions>

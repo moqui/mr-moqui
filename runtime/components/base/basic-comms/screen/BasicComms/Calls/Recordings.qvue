@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-item-section>
                         <q-item-label>{{(r.people || []).join(', ') || t('Call')}}</q-item-label>
                         <q-item-label caption>{{whenText(r.startedDate)}}<span v-if="r.durationMs"> · {{lengthText(r.durationMs)}}</span> · {{stateText(r)}}</q-item-label>
-                        <q-item-label v-if="r.lastErrorText" caption class="text-warning">{{r.lastErrorText}}</q-item-label>
+                        <q-item-label v-if="r.lastError" caption class="text-warning">{{r.lastError}}</q-item-label>
                     </q-item-section>
                     <q-item-section side v-if="r.canDelete">
                         <q-btn flat dense round size="sm" icon="sym_o_delete" :aria-label="t('Delete')" @click.stop="remove(r)"><q-tooltip>{{t('Delete')}}</q-tooltip></q-btn>

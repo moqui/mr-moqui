@@ -478,7 +478,12 @@ fn first_sync_maps_folders_and_stores_messages_files_and_threads() {
     assert_eq!(field(&inbox, "remoteUidValidity"), "1000");
     assert_eq!(field(&inbox, "remoteUidNext"), "3");
     assert_eq!(field(&inbox, "totalCount"), "2");
-    let row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
+    let row = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &account,
+    );
     assert_eq!(field(&row, "statusId"), "EasActive");
     assert!(!field(&row, "lastSyncDate").is_empty());
     assert!(moqui_core::cluster::lock::Name::new("MailSync", &account)
@@ -1188,7 +1193,12 @@ fn a_store_failing_in_five_sessions_is_skipped_and_reported() {
         assert_eq!(field(&inbox, "storeFailCount"), session.to_string());
         assert!(field(&inbox, "storeFailError").contains("failed for the test"));
         assert_eq!(field(&inbox, "remoteUidNext"), "1", "read again from the failing UID");
-        let account_row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
+        let account_row = one(
+            &facade,
+            "moqui.basic.email.EmailAccountAndSync",
+            "emailAccountId",
+            &account,
+        );
         assert!(field(&account_row, "lastSyncError").is_empty(), "{session}");
     }
     assert!(by_message_id(&facade, &account, "<good@example.com>").is_some());
@@ -1198,7 +1208,12 @@ fn a_store_failing_in_five_sessions_is_skipped_and_reported() {
     assert_eq!(field(&inbox, "storeFailUid"), "");
     assert_eq!(field(&inbox, "storeFailCount"), "");
     assert_eq!(field(&inbox, "remoteUidNext"), "3");
-    let account_row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
+    let account_row = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &account,
+    );
     let error = field(&account_row, "lastSyncError");
     assert!(error.contains("UID 1") && error.contains("skipped"), "{error}");
     // not read again
@@ -1288,7 +1303,12 @@ fn a_refused_sign_in_marks_the_account() {
         answered.contains("refused the sign-in") && !answered.contains("Invalid credentials"),
         "{answered}"
     );
-    let row = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
+    let row = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &account,
+    );
     assert_eq!(field(&row, "statusId"), "EasAuthFailed");
     let stored = field(&row, "lastSyncError");
     assert!(
@@ -1918,7 +1938,12 @@ fn the_job_syncs_due_accounts_and_the_lock_keeps_one_at_a_time() {
     }
     assert!(by_message_id(&facade, &due, "<job@example.com>").is_some());
     assert!(field(
-        &one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &paused),
+        &one(
+            &facade,
+            "moqui.basic.email.EmailAccountAndSync",
+            "emailAccountId",
+            &paused
+        ),
         "lastSyncDate"
     )
     .is_empty());
@@ -2224,7 +2249,6 @@ fn rules_conditions_actions_block_and_spam() {
             ("emailAccountId", text(&account)),
             ("ruleName", text("Broken")),
             ("sequenceNum", Value::I64(1)),
-            ("enabled", text("Y")),
         ],
     );
     let inbox = folder_id(&facade, &account, "EfkInbox");
@@ -2295,6 +2319,24 @@ fn rules_conditions_actions_block_and_spam() {
     ok(
         "update#EmailRule",
         &[("emailRuleId", text(&news)), ("enabled", text("N"))],
+    );
+    // the service's enabled N is the row's disabled Y (empty is enabled), and find#EmailRules answers it inverted back
+    assert_eq!(
+        one(&facade, "moqui.basic.email.EmailRule", "emailRuleId", &news)
+            .get("disabled")
+            .map(to_plain_string),
+        Some("Y".to_string())
+    );
+    ok(
+        "update#EmailRule",
+        &[("emailRuleId", text(&news)), ("enabled", text("Y"))],
+    );
+    assert_eq!(
+        one(&facade, "moqui.basic.email.EmailRule", "emailRuleId", &news)
+            .get("disabled")
+            .map(to_plain_string)
+            .filter(|v| !v.is_empty()),
+        None
     );
     user(&facade, "eve");
     login("eve");
@@ -3445,7 +3487,12 @@ fn a_sync_whose_lease_lapsed_stops_and_leaves_the_lock_to_the_next() {
         .len(),
         1
     );
-    let released = one(&facade, "moqui.basic.email.EmailAccount", "emailAccountId", &account);
+    let released = one(
+        &facade,
+        "moqui.basic.email.EmailAccountAndSync",
+        "emailAccountId",
+        &account,
+    );
     assert!(lock.holder(&facade).unwrap().is_none());
     assert!(
         field(&released, "lastSyncError").is_empty(),

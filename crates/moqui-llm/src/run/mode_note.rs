@@ -155,7 +155,7 @@ impl ModeNotes<'_> {
         let seq = quietly(|| {
             self.facade
                 .find(MESSAGE)?
-                .eq("messageId", Value::string(&message_id))
+                .eq("agentMessageId", Value::string(&message_id))
                 .disable_authz()
                 .one()
         })?

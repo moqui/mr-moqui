@@ -643,7 +643,7 @@ impl AgentTool for Ask {
                     crate::run::held(&facade, &run.run_id, &holder, crate::run::Hold::Lease)?;
                     let mut row = facade.make_value(QUESTION)?;
                     row.set_sequenced_id_primary(&facade)?;
-                    row.set("runId", Value::string(&run.run_id));
+                    row.set("agentRunId", Value::string(&run.run_id));
                     row.set("toolCallId", Value::string(&ctx.call.tool_call_id));
                     row.set("userId", Value::string(&ctx.user.user_id));
                     row.set("questionText", Value::string(&question.text));
@@ -718,7 +718,7 @@ impl AgentTool for Ask {
                     crate::run::held(&facade, &run.run_id, &holder, crate::run::Hold::Lease)?;
                     facade
                         .find(QUESTION)?
-                        .eq("runId", Value::string(&run.run_id))
+                        .eq("agentRunId", Value::string(&run.run_id))
                         .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
                         .eq("statusId", Value::string("AgqOpen"))
                         .update_all([

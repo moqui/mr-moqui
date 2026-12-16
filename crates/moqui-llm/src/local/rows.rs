@@ -101,7 +101,7 @@ impl LocalModelRow {
             },
             mode: text_of(row, "mode"),
             script_location: text_of(row, "scriptLocation"),
-            script_sha256: text_of(row, "scriptSha256").map(|hash| hash.to_ascii_lowercase()),
+            script_sha256: text_of(row, "scriptHash").map(|hash| hash.to_ascii_lowercase()),
             confirmed_by: text_of(row, "confirmedByUserId"),
             confirmed_date: row.get("confirmedDate").and_then(millis_of),
             settings: text_of(row, "settingsJson").and_then(|text| match serde_json::from_str::<Json>(&text) {

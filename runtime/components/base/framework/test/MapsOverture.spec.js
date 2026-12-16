@@ -133,11 +133,11 @@ function importRun(themeId, releaseVersion) {
     const started = invoke(S + "start#OvertureImport", {regionId, themeId, releaseVersion})
     if (!started.importId) return {started, run: null}
     const deadline = Date.now() + 15000
-    const going = () => ["OviPending", "OviRunning"].includes(one(IMPORT, {importId: started.importId})?.statusId)
+    const going = () => ["OviPending", "OviRunning"].includes(one(IMPORT, {overtureImportId: started.importId})?.statusId)
     while (Date.now() < deadline && going()) sleep(50)
-    return {started, run: one(IMPORT, {importId: started.importId})}
+    return {started, run: one(IMPORT, {overtureImportId: started.importId})}
 }
-const activeOf = themeId => one("moqui.maps.OvertureRegionTheme", {regionId, themeId})?.activeImportId || null
+const activeOf = themeId => one("moqui.maps.OvertureRegionTheme", {regionId, overtureThemeId: themeId})?.activeImportId || null
 
 spec({
     setupSpec() {
@@ -147,7 +147,7 @@ spec({
         setConf("maps@external-requests", "true")
         sys(() => {
             for (const themeId of ["PLACES", "BUILDINGS"]) {
-                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one()
+                const theme = ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one()
                 themes[themeId] = {
                     licenses: theme.licenses,
                     licenseAckUserId: theme.licenseAckUserId,
@@ -169,12 +169,12 @@ spec({
         if (regionId) invoke(S + "remove#OvertureTheme", {regionId})
         sys(() => {
             if (regionId) {
-                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.importId)
-                if (importIds.length) ec.entity.find(PLACE).condition("importId", "in", importIds).deleteAll()
+                const importIds = Array.from(ec.entity.find(IMPORT).condition({regionId}).list()).map(run => run.overtureImportId)
+                if (importIds.length) ec.entity.find(PLACE).condition("overtureImportId", "in", importIds).deleteAll()
                 ec.entity.find(IMPORT).condition({regionId}).deleteAll()
             }
             for (const themeId of Object.keys(themes))
-                ec.entity.find("moqui.maps.OvertureTheme").condition({themeId}).one().setAll(themes[themeId]).update()
+                ec.entity.find("moqui.maps.OvertureTheme").condition({overtureThemeId: themeId}).one().setAll(themes[themeId]).update()
             ec.entity.find("moqui.security.UserAccount").condition("userId", USER).deleteAll()
         })
         http.reset()
@@ -193,9 +193,9 @@ feature(
             const userNoAuthz = sys(() => invoke(S + "start#OvertureImport", {regionId, themeId: "PLACES"}))
             const deadline = Date.now() + 15000
             const going = () =>
-                ["OviPending", "OviRunning"].includes(one(IMPORT, {importId: userNoAuthz.importId || "_NA_"})?.statusId)
+                ["OviPending", "OviRunning"].includes(one(IMPORT, {overtureImportId: userNoAuthz.importId || "_NA_"})?.statusId)
             while (Date.now() < deadline && going()) sleep(50)
-            const userRun = one(IMPORT, {importId: userNoAuthz.importId || "_NA_"})
+            const userRun = one(IMPORT, {overtureImportId: userNoAuthz.importId || "_NA_"})
             ec.user.internalLoginUser("john.doe")
             const off = withConf("maps@external-requests", "false", () =>
                 invoke(S + "start#OvertureImport", {regionId, themeId: "PLACES"})
@@ -204,7 +204,7 @@ feature(
                 sys(() =>
                     ec.entity
                         .find("moqui.maps.OvertureTheme")
-                        .condition({themeId: "BUILDINGS"})
+                        .condition({overtureThemeId: "BUILDINGS"})
                         .one()
                         .setAll({licenseAckUserId})
                         .update()
@@ -267,7 +267,7 @@ feature("a holder's Places import is active and searched, reading only the item 
         run.rowsRejected == 1
         run.rowGroupsRead == 1
         run.rowGroupsSkipped == 1
-        active == run.importId
+        active == run.overtureImportId
         byName.results.length == 1
         byName.results[0].label == "Cattedrale di Santa Maria del Fiore"
         byName.results[0].sourceText.includes("religious organization")
@@ -301,7 +301,7 @@ feature(
                 run,
                 replaced,
                 active: activeOf("PLACES"),
-                staged: count(PLACE, {importId: run?.importId || "_NA_"}),
+                staged: count(PLACE, {overtureImportId: run?.overtureImportId || "_NA_"}),
                 found: search("cattedrale")
             }
         },
@@ -310,8 +310,8 @@ feature(
             run.reasonCode == "READ_FAILED"
             replaced.statusId == "OviFailed"
             replaced.failureText.includes("changed while it was read")
-            active != run.importId
-            one(IMPORT, {importId: active}).releaseVersion == R1
+            active != run.overtureImportId
+            one(IMPORT, {overtureImportId: active}).releaseVersion == R1
             staged == 0
             found.results.length == 1
         }
@@ -325,21 +325,21 @@ feature(
             const first = activeOf("PLACES")
             const {run} = importRun("PLACES", R2)
             const waiting = {active: activeOf("PLACES"), market: search("mercato")}
-            const early = invoke(S + "activate#OvertureImport", {importId: run.importId})
+            const early = invoke(S + "activate#OvertureImport", {importId: run.overtureImportId})
             const acknowledged = invoke(S + "acknowledge#OvertureLicense", {themeId: "PLACES", licenses: ["CC-BY-4.0"]})
-            const activated = invoke(S + "activate#OvertureImport", {importId: run.importId})
+            const activated = invoke(S + "activate#OvertureImport", {importId: run.overtureImportId})
             const after = {
                 active: activeOf("PLACES"),
-                previous: one(IMPORT, {importId: first}),
+                previous: one(IMPORT, {overtureImportId: first}),
                 market: search("mercato"),
                 renamed: search("cattedrale"),
-                regionTheme: one("moqui.maps.OvertureRegionTheme", {regionId, themeId: "PLACES"})
+                regionTheme: one("moqui.maps.OvertureRegionTheme", {regionId, overtureThemeId: "PLACES"})
             }
             const rolledBack = invoke(S + "rollback#OvertureTheme", {regionId, themeId: "PLACES"})
             const again = {
                 active: activeOf("PLACES"),
-                run: one(IMPORT, {importId: run.importId}),
-                staged: count(PLACE, {importId: run.importId}),
+                run: one(IMPORT, {overtureImportId: run.overtureImportId}),
+                staged: count(PLACE, {overtureImportId: run.overtureImportId}),
                 found: search("cattedrale"),
                 nothing: invoke(S + "rollback#OvertureTheme", {regionId, themeId: "PLACES"})
             }
@@ -353,7 +353,7 @@ feature(
             early.error.includes("LICENSE_NOT_ACKNOWLEDGED")
             acknowledged.error == ""
             activated.error == ""
-            after.active == run.importId
+            after.active == run.overtureImportId
             after.previous.statusId == "OviPrevious"
             after.regionTheme.previousImportId == first
             after.market.results[0].label == "Mercato Centrale"
@@ -377,7 +377,7 @@ feature(
             const cancelled = sys(() => {
                 const value = ec.entity.makeValue(IMPORT).setAll({
                     regionId,
-                    themeId: "PLACES",
+                    overtureThemeId: "PLACES",
                     statusId: "OviPending",
                     releaseVersion: R2,
                     cancelRequested: "Y",
@@ -386,29 +386,29 @@ feature(
                 })
                 value.setSequencedIdPrimary()
                 value.create()
-                return String(value.importId)
+                return String(value.overtureImportId)
             })
             const ran = invoke(S + "run#OvertureImport", {importId: cancelled})
             // the acknowledgement as it was before the review feature added CC-BY-4.0: release 2 waits for review again
             sys(() =>
                 ec.entity
                     .find("moqui.maps.OvertureTheme")
-                    .condition({themeId: "PLACES"})
+                    .condition({overtureThemeId: "PLACES"})
                     .one()
                     .setAll({licenses: themes.PLACES.licenses})
                     .update()
             )
             const {run} = importRun("PLACES", R2)
-            const discarded = invoke(S + "discard#OvertureImport", {importId: run.importId})
+            const discarded = invoke(S + "discard#OvertureImport", {importId: run.overtureImportId})
             return {
                 active,
                 ran,
-                cancelledRun: one(IMPORT, {importId: cancelled}),
-                cancelledStaged: count(PLACE, {importId: cancelled}),
+                cancelledRun: one(IMPORT, {overtureImportId: cancelled}),
+                cancelledStaged: count(PLACE, {overtureImportId: cancelled}),
                 review: run,
                 discarded,
-                discardedRun: one(IMPORT, {importId: run.importId}),
-                discardedStaged: count(PLACE, {importId: run.importId}),
+                discardedRun: one(IMPORT, {overtureImportId: run.overtureImportId}),
+                discardedStaged: count(PLACE, {overtureImportId: run.overtureImportId}),
                 after: activeOf("PLACES")
             }
         },
@@ -428,8 +428,9 @@ feature(
 feature("a Buildings import is the region's layer with the theme's attribution, and is removed with its archive", {
     when() {
         const {run} = importRun("BUILDINGS", R1)
-        const regionTheme = one("moqui.maps.OvertureRegionTheme", {regionId, themeId: "BUILDINGS"})
-        const layer = one("moqui.maps.MapLayer", {layerId: regionTheme?.layerId || "_NA_"})
+        const regionTheme = one("moqui.maps.OvertureRegionTheme", {regionId, overtureThemeId: "BUILDINGS"})
+        // with its registered revision (MapLayerSource)
+        const layer = one("moqui.maps.MapLayerAndSource", {layerId: regionTheme?.layerId || "_NA_"})
         const archiveThere = sys(() => ec.resource.getLocationReference(run.archiveLocation).exists)
         const removed = invoke(S + "remove#OvertureTheme", {regionId, themeId: "BUILDINGS"})
         return {
@@ -438,12 +439,13 @@ feature("a Buildings import is the region's layer with the theme's attribution, 
             archiveThere,
             removed,
             layerAfter: layer ? one("moqui.maps.MapLayer", {layerId: layer.layerId}) : "none",
+            sourceAfter: layer ? one("moqui.maps.MapLayerSource", {layerId: layer.layerId}) : "none",
             archiveAfter: sys(() => ec.resource.getLocationReference(run.archiveLocation).exists),
-            runAfter: one(IMPORT, {importId: run.importId}),
+            runAfter: one(IMPORT, {overtureImportId: run.overtureImportId}),
             places: activeOf("PLACES")
         }
     },
-    then({run, layer, archiveThere, removed, layerAfter, archiveAfter, runAfter, places}) {
+    then({run, layer, archiveThere, removed, layerAfter, sourceAfter, archiveAfter, runAfter, places}) {
         run.statusId == "OviActive"
         run.rowsKept == 3
         run.tileCount > 0
@@ -456,7 +458,7 @@ feature("a Buildings import is the region's layer with the theme's attribution, 
         layer.sourceRevision != null
         layer.disabled == "N"
         removed.error == ""
-        layerAfter == null
+        layerAfter == null && sourceAfter == null
         archiveAfter == false
         runAfter.statusId == "OviRemoved"
         places != null

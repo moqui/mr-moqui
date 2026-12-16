@@ -40,7 +40,7 @@ function ask({ callSessionId, callLegId, runId, requestId, askedByUserId }) {
   if (!leg || leg.callSessionId !== callSessionId) return {}
   const row = ec.entity.makeValue(LOOK)
   row.setSequencedIdPrimary()
-  row.setFields({ callSessionId, callLegId, callParticipantId: leg.callParticipantId, askedByUserId, runId,
+  row.setFields({ callSessionId, callLegId, callParticipantId: leg.callParticipantId, askedByUserId, agentRunId: runId,
     askedDate: ec.user.nowTimestamp }, true, null, null)
   row.create()
   calls('lookFrame', { callSessionId, callLegId, frame: { action: 'ask', leg: callLegId, runId, requestId, by: nameOf(askedByUserId) } })
@@ -49,7 +49,7 @@ function ask({ callSessionId, callLegId, runId, requestId, askedByUserId }) {
 
 /** note#AssistLooked: the picture run `runId` asked for last came; every leg is told. */
 function looked({ callSessionId, runId }) {
-  const row = find(LOOK).condition({ callSessionId, runId }).orderBy('-askedDate').limit(1).list()[0]
+  const row = find(LOOK).condition({ callSessionId, agentRunId: runId }).orderBy('-askedDate').limit(1).list()[0]
   if (!row || row.takenDate) return {}
   row.set('takenDate', ec.user.nowTimestamp)
   row.update()

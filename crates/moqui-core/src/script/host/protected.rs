@@ -14,6 +14,9 @@
 
 //! Trusted business scripts check access to the relying action. Resolve the persisted use against
 //! that action's exact identity before touching its bytes. A blob digest is never a read capability.
+//! A read also finds the relying record under the caller's authorization (its artifact authorization and entity filters),
+//! so a script that forgot its own check reads no evidence of a record its user may not read. A service that checked its
+//! caller and disabled authorization reads as itself, as its own finds do; the record's domain rule stays the domain's.
 use super::{entity_facade, method, Call, HostError, Method, Ret};
 use crate::resource::protected::{self, Evidence, Reliance};
 use moqui_lib::object::Value;
@@ -67,6 +70,30 @@ fn matches_use(expected: &Reliance, actual: &Reliance) -> bool {
         && actual.audience == expected.audience
 }
 
+/// Whether the relying record of a use is there and readable under the caller's authorization: an entity of one primary key
+/// field, found by `recordId` with the authorization and entity filters in effect (none when the caller disabled them).
+fn record_readable(facade: &crate::entity::EntityFacade, reliance: &Reliance) -> Result<bool, moqui_lib::error::Error> {
+    let pks = crate::entity::cache::pk_field_names(facade, &reliance.record_entity_name)?;
+    let [pk] = &pks[..] else {
+        return Ok(false);
+    };
+    Ok(facade
+        .find(&reliance.record_entity_name)?
+        .eq(pk, Value::string(&reliance.record_id))
+        .use_cache(false)
+        .one()?
+        .is_some())
+}
+
+/// The check of a read: the use the script names, and its relying record readable by the caller.
+fn readable(
+    facade: &crate::entity::EntityFacade,
+    expected: &Reliance,
+    actual: &Reliance,
+) -> Result<bool, moqui_lib::error::Error> {
+    Ok(matches_use(expected, actual) && record_readable(facade, actual)?)
+}
+
 fn protect(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let facade = entity_facade()?;
     if facade.sim_active() {
@@ -93,19 +120,17 @@ fn protect(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn read(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let reliance = relying(call)?;
-    let data = protected::read_verified(&entity_facade()?, &call.text_or_empty(0), |_, r| {
-        Ok(matches_use(&reliance, r))
-    })
-    .map_err(HostError::Lib)?;
+    let facade = entity_facade()?;
+    let data = protected::read_verified(&facade, &call.text_or_empty(0), |_, r| readable(&facade, &reliance, r))
+        .map_err(HostError::Lib)?;
     Ok(Value::Bytes(data).into())
 }
 
 fn read_observed(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let reliance = relying(call)?;
-    let data = protected::read_observed(&entity_facade()?, &call.text_or_empty(0), |_, r| {
-        Ok(matches_use(&reliance, r))
-    })
-    .map_err(HostError::Lib)?;
+    let facade = entity_facade()?;
+    let data = protected::read_observed(&facade, &call.text_or_empty(0), |_, r| readable(&facade, &reliance, r))
+        .map_err(HostError::Lib)?;
     Ok(Value::Bytes(data).into())
 }
 

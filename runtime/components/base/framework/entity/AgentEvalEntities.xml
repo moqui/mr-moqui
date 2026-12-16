@@ -15,7 +15,7 @@
         <field name="scorerTypeEnumId" type="id"/>
         <field name="serviceName" type="text-medium"/>
         <field name="rubric" type="text-very-long"/>
-        <field name="configJson" type="text-long"/>
+        <field name="configJson" type="text-very-long"/>
         <field name="passThreshold" type="number-decimal"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" title="AgentScorerType" related="moqui.basic.Enumeration" short-alias="scorerType">
@@ -23,29 +23,36 @@
     </entity>
     <entity entity-name="AgentScorerAttach" package="moqui.agent" use="configuration" cache="never">
         <description>A scorer attached to a dataset (it scores each experiment result) or to an agent (live scoring of a
-            samplingRate share, 0 to 1, of the agent's finished runs). lastScoredDate is the end date of the newest run live
-            scoring has looked at.</description>
+            samplingRate share, 0 to 1, of the agent's finished runs). How far live scoring has read is its
+            AgentScorerAttachState.</description>
         <field name="attachId" type="id" is-pk="true"/>
         <field name="scorerId" type="id"/>
-        <field name="datasetId" type="id"/>
+        <field name="agentDatasetId" type="id"/>
         <field name="agentId" type="id"/>
         <field name="samplingRate" type="number-decimal"/>
         <field name="attachedByUserId" type="id"><description>Who attached it: live scoring runs a scorer of another service
             as them (plans/archive/Security-Review-Low.md SEC-AI-95).</description></field>
-        <field name="lastScoredDate" type="date-time"/>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <relationship type="one" related="moqui.agent.AgentScorer" short-alias="scorer"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
-        <index name="AGENT_SCATT_DS"><index-field name="datasetId"/></index>
+        <index name="AGENT_SCATT_DS"><index-field name="agentDatasetId"/></index>
         <index name="AGENT_SCATT_AGENT"><index-field name="agentId"/></index>
+    </entity>
+    <entity entity-name="AgentScorerAttachState" package="moqui.agent" use="transactional" cache="never">
+        <description>How far live scoring of an agent's attach has read (D4: running state off the attach, a configuration
+            row): lastScoredDate is the end date of the newest run it has looked at. attach#Scorer makes it for an agent's
+            attach, at the attach's date; score#LiveRuns moves it on after each pass.</description>
+        <field name="attachId" type="id" is-pk="true"/>
+        <field name="lastScoredDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentScorerAttach" short-alias="attach"/>
     </entity>
     <entity entity-name="AgentDataset" package="moqui.agent" use="configuration" cache="never">
         <description>Test cases for an agent. versionNum goes up with each change to its items; an experiment records the
             version it ran, and the items of a version are those with fromVersion at or below it and thruVersion above it
             or empty. agentId is the agent an experiment runs by default.</description>
-        <field name="datasetId" type="id" is-pk="true"/>
+        <field name="agentDatasetId" type="id" is-pk="true"/>
         <field name="datasetName" type="text-medium"/>
         <field name="description" type="text-long"/>
         <field name="agentId" type="id"/>
@@ -61,10 +68,10 @@
             (groundTruth), and metadata (JSON, such as tags). sourceRunId is the run it was saved from. A change ends the
             item (thruVersion) and adds a new one, so older versions stay as they were.</description>
         <field name="itemId" type="id" is-pk="true"/>
-        <field name="datasetId" type="id"/>
+        <field name="agentDatasetId" type="id"/>
         <field name="inputText" type="text-very-long"/>
         <field name="groundTruth" type="text-very-long"/>
-        <field name="metadataJson" type="text-long"/>
+        <field name="metadataJson" type="text-very-long"/>
         <field name="sourceRunId" type="id"/>
         <field name="fromVersion" type="number-integer"/>
         <field name="thruVersion" type="number-integer"/>
@@ -75,8 +82,8 @@
         <field name="humanPassed" type="text-indicator"><description>The newest HUMAN_REVIEW score of the case: passed</description></field>
         <field name="humanScore" type="number-decimal"><description>The newest HUMAN_REVIEW score of the case. Its date is the item's createdDate</description></field>
         <relationship type="one" related="moqui.agent.AgentDataset" short-alias="dataset"/>
-        <index name="AGENT_DSITEM_DS"><index-field name="datasetId"/></index>
-        <index name="AGENT_DSITEM_CASE"><index-field name="datasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
+        <index name="AGENT_DSITEM_DS"><index-field name="agentDatasetId"/></index>
+        <index name="AGENT_DSITEM_CASE"><index-field name="agentDatasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
         <index name="AGENT_DSITEM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
     <entity entity-name="AgentExperiment" package="moqui.agent" use="transactional" cache="never">
@@ -86,7 +93,7 @@
             passRate (the share of scores that passed) are set as results finish.</description>
         <field name="experimentId" type="id" is-pk="true"/>
         <field name="experimentName" type="text-medium"/>
-        <field name="datasetId" type="id"/>
+        <field name="agentDatasetId" type="id"/>
         <field name="datasetVersion" type="number-integer"/>
         <field name="agentId" type="id"/>
         <field name="serviceName" type="text-medium"/>
@@ -114,7 +121,7 @@
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" title="Base" related="moqui.agent.AgentExperiment" short-alias="baseExperiment">
             <key-map field-name="baseExperimentId" related="experimentId"/></relationship>
-        <index name="AGENT_EXP_DS"><index-field name="datasetId"/><index-field name="startedDate"/></index>
+        <index name="AGENT_EXP_DS"><index-field name="agentDatasetId"/><index-field name="startedDate"/></index>
         <index name="AGENT_EXP_STATUS"><index-field name="statusId"/></index>
         <index name="AGENT_EXP_SKILL"><index-field name="skillId"/><index-field name="skillVersion"/></index>
     </entity>
@@ -125,7 +132,7 @@
         <field name="experimentId" type="id"/>
         <field name="itemId" type="id"/>
         <field name="trialNum" type="number-integer"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="statusId" type="id"/>
         <field name="outputText" type="text-very-long"/>
         <field name="errorText" type="text-long"/>
@@ -148,14 +155,14 @@
         <field name="scoreId" type="id" is-pk="true"/>
         <field name="scorerId" type="id"/>
         <field name="sourceEnumId" type="id"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="experimentId" type="id"/>
         <field name="resultId" type="id"/>
         <field name="itemId" type="id"/>
         <field name="score" type="number-decimal"/>
         <field name="passed" type="text-indicator"/>
         <field name="reason" type="text-long"/>
-        <field name="judgeJson" type="text-long"/>
+        <field name="judgeJson" type="text-very-long"/>
         <field name="errorText" type="text-long"/>
         <field name="scoredByUserId" type="id"/>
         <field name="scoredDate" type="date-time"/>
@@ -163,7 +170,7 @@
         <relationship type="one" title="AgentScoreSource" related="moqui.basic.Enumeration" short-alias="source">
             <key-map field-name="sourceEnumId"/></relationship>
         <index name="AGENT_SCORE_EXP"><index-field name="experimentId"/></index>
-        <index name="AGENT_SCORE_RUN"><index-field name="runId"/></index>
+        <index name="AGENT_SCORE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SCORE_SCORER"><index-field name="scorerId"/><index-field name="scoredDate"/></index>
     </entity>
 </entities>

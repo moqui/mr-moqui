@@ -55,6 +55,39 @@ use super::drivers::{Driver, RadioDriver};
 use super::{inbound, now_millis, Inner};
 
 const RADIO: &str = "moqui.chat.MeshRadio";
+/// What the node holding a radio reads of it as it runs (D4): written here, never on [`RADIO`].
+pub(crate) const STATE: &str = "moqui.chat.MeshRadioState";
+/// A radio with its [`STATE`], for the reads that need both.
+pub(crate) const RADIO_STATE: &str = "moqui.chat.MeshRadioAndState";
+/// The fields of [`STATE`] beside its key: [`update_radio`] writes these to the state row, the rest to the radio's.
+pub(crate) const STATE_FIELDS: &[&str] = &[
+    "statusId",
+    "lastStatusDate",
+    "lastError",
+    "lastErrorDate",
+    "lastFrameDate",
+    "batteryMv",
+    "heardJson",
+    "heardDate",
+    "testRequestJson",
+    "testResultText",
+    "airtimeLegalPct",
+    "airtimeUsedMs",
+    "airtimeAllowedMs",
+    "airtimeMeasured",
+    "airtimeDate",
+    "queueDepth",
+    "droppedCount",
+    "limitedDate",
+    "unackedCount",
+    "queueOldestDate",
+    "downSinceDate",
+    "helperFound",
+    "helperVersion",
+    "firmwareVersion",
+    "channelUtilPct",
+    "airUtilTxPct",
+];
 const MAPPING: &str = "moqui.chat.ChatRoomBridge";
 /// How long an answer to a radio waits for room in its table of expected acknowledgements (a delivery does not wait:
 /// it answers Wait).
@@ -144,14 +177,14 @@ impl RadioRow {
         }
     }
 
-    /// The radio of bridge `bridge_id`, read now.
+    /// The radio of bridge `bridge_id`, read now with its state.
     ///
     /// # Errors
     ///
     /// When the row cannot be read.
     pub fn of_bridge(facade: &EntityFacade, bridge_id: &str) -> Result<Option<RadioRow>, moqui_lib::error::Error> {
         Ok(facade
-            .find(RADIO)?
+            .find(RADIO_STATE)?
             .eq("chatBridgeId", Value::string(bridge_id))
             .disable_authz()
             .one()?
@@ -159,15 +192,50 @@ impl RadioRow {
     }
 }
 
-/// Write `fields` to radio `radio_id`'s row; a failure is logged.
+/// Write `fields` to radio `radio_id`: its running state ([`STATE_FIELDS`]) to its [`STATE`] row, made when it has
+/// none, and the rest (what it said of itself at a connect) to its own row; a failure is logged.
 pub fn update_radio(facade: &EntityFacade, radio_id: &str, fields: Vec<(String, Value)>) {
-    let result = facade.find(RADIO).and_then(|find| {
-        find.eq("meshRadioId", Value::string(radio_id))
-            .disable_authz()
-            .update_all(fields)
+    let (state, own): (Vec<_>, Vec<_>) = fields
+        .into_iter()
+        .partition(|(name, _)| STATE_FIELDS.contains(&name.as_str()));
+    if !own.is_empty() {
+        let result = facade.find(RADIO).and_then(|find| {
+            find.eq("meshRadioId", Value::string(radio_id))
+                .disable_authz()
+                .update_all(own)
+        });
+        if let Err(error) = result {
+            tracing::warn!("Mesh radio {radio_id}: its row was not written: {error}");
+        }
+    }
+    if !state.is_empty() {
+        update_state(facade, radio_id, None, state);
+    }
+}
+
+/// Write `fields` to radio `radio_id`'s [`STATE`] row, made when it has none; with `only`, only while that row's
+/// condition holds. The number of rows written; a failure is logged as none.
+pub(crate) fn update_state(
+    facade: &EntityFacade,
+    radio_id: &str,
+    only: Option<Condition>,
+    fields: Vec<(String, Value)>,
+) -> i64 {
+    let result = facade.make_value(STATE).and_then(|mut row| {
+        row.set("meshRadioId", Value::string(radio_id));
+        row.create_if_missing(facade)?;
+        let mut find = facade.find(STATE)?.eq("meshRadioId", Value::string(radio_id));
+        if let Some(only) = only {
+            find = find.condition(only);
+        }
+        find.disable_authz().update_all(fields)
     });
-    if let Err(error) = result {
-        tracing::warn!("Mesh radio {radio_id}: its row was not written: {error}");
+    match result {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("Mesh radio {radio_id}: its state was not written: {error}");
+            0
+        }
     }
 }
 
@@ -842,7 +910,7 @@ impl Session {
                 let mut fields = vec![
                     ("statusId".to_string(), Value::string("MrsNotConnected")),
                     ("lastStatusDate".to_string(), stamp(now)),
-                    ("lastErrorText".to_string(), Value::string(&reason)),
+                    ("lastError".to_string(), Value::string(&reason)),
                     ("lastErrorDate".to_string(), stamp(now)),
                 ];
                 // a helper's radio: whether its helper was found (CM11b)
@@ -926,7 +994,7 @@ impl Session {
             ("statusId".to_string(), Value::string("MrsConnected")),
             ("lastStatusDate".to_string(), stamp(now)),
             ("lastFrameDate".to_string(), stamp(now)),
-            ("lastErrorText".to_string(), Value::Null),
+            ("lastError".to_string(), Value::Null),
             ("publicKey".to_string(), Value::string(identity.key.to_hex())),
             ("radioName".to_string(), Value::string(&identity.name)),
         ];
@@ -1198,7 +1266,7 @@ impl Session {
         let dropped = meter.take_dropped();
         if dropped > 0 {
             let before = facade
-                .find(RADIO)
+                .find(STATE)
                 .and_then(|find| {
                     find.eq("meshRadioId", Value::string(&self.row.mesh_radio_id))
                         .disable_authz()
@@ -1217,7 +1285,7 @@ impl Session {
     /// A test send the administrator asked for (`testRequestJson`): to a key, or on the network's public channel; the
     /// outcome in `testResultText`.
     fn send_test(&mut self, facade: &EntityFacade) {
-        let row = facade.find(RADIO).and_then(|find| {
+        let row = facade.find(STATE).and_then(|find| {
             find.eq("meshRadioId", Value::string(&self.row.mesh_radio_id))
                 .select_field("testRequestJson")
                 .disable_authz()

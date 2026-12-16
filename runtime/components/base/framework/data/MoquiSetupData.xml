@@ -192,7 +192,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="sync_EmailAccounts_frequent" description="Sync the mail accounts that are due"
             serviceName="org.moqui.mail.EmailClientServices.sync#DueEmailAccounts" cronExpression="0 * * * * ?" paused="N"
             errorHistoryOnly="Y"/>
-    <!-- The accounts marked full (EmailAccount.quotaFullDate) checked again, so one with room takes mail again
+    <!-- The accounts marked full (EmailAccountSync.quotaFullDate) checked again, so one with room takes mail again
          (SEC-MAIL-07). A success is not kept: the account is the record. -->
     <moqui.service.job.ServiceJob jobName="check_FullMailboxes_frequent" description="Clear the full mark of mail accounts with room again"
             serviceName="org.moqui.mail.EmailClientServices.check#FullMailboxes" cronExpression="0 0/15 * * * ?" paused="N"

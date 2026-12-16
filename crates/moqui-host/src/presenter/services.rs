@@ -529,7 +529,7 @@ pub(crate) fn settle_orphaned(
             let stuck = started.is_some_and(|at| moqui_core::user::now_millis() - at >= STUCK_CLAIM_MINUTES * 60_000);
             stuck.then_some("AgpqFailed")
         } else {
-            let run = one(facade, "moqui.agent.AgentRun", "runId", &run_id)?;
+            let run = one(facade, "moqui.agent.AgentRun", "agentRunId", &run_id)?;
             match run {
                 None => Some("AgpqFailed"),
                 Some(run) => {
@@ -1678,7 +1678,7 @@ fn basic_i64(row: &EntityValue, field: &str) -> i64 {
 
 /// Add the run's tokens and cost to the session's totals.
 fn add_usage(facade: &EntityFacade, session: &mut EntityValue, run_id: &str) -> Result<(), LibError> {
-    let Some(run) = one(facade, "moqui.agent.AgentRun", "runId", run_id)? else {
+    let Some(run) = one(facade, "moqui.agent.AgentRun", "agentRunId", run_id)? else {
         return Ok(());
     };
     let tokens = basic_i64(&run, "inputTokens") + basic_i64(&run, "outputTokens");

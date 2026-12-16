@@ -628,10 +628,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
         row.get("clusterBaseUrl").map(to_plain_string).as_deref(),
         Some(base_url.as_str())
     );
-    assert_eq!(
-        row.get("sshHostKeyFingerprint").map(to_plain_string),
-        Some(real.clone())
-    );
+    assert_eq!(row.get("sshHostKeyHash").map(to_plain_string), Some(real.clone()));
     let sender = moqui_host::ssh::cluster::sender(&factory).unwrap();
     let payload = br#"{"origin_id": "peer-1", "message_id": "m-1", "body": {"entityName": "moqui.basic.Enumeration"}}"#;
     let before = gate.server.cluster_posts().len();

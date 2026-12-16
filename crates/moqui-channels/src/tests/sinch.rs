@@ -378,7 +378,7 @@ fn sinch_answers_are_read_by_their_class() {
             &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(held))],
         );
         assert_eq!(row["statusEnumId"], "CdsPending", "{said}: {row:?}");
-        assert!(row["lastErrorText"].starts_with(said), "{row:?}");
+        assert!(row["lastError"].starts_with(said), "{row:?}");
         assert_eq!(
             bed.one("moqui.chat.ChatBridge", &[("chatBridgeId", text(BRIDGE))])["statusId"],
             "CbsNotConnected",
@@ -454,7 +454,7 @@ fn sinch_texts_files_receipts_and_opt_outs_come_in() {
         "moqui.chat.ChatBridgeDelivery",
         &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(other))],
     );
-    assert!(row["lastErrorText"].contains("The phone is off"), "{row:?}");
+    assert!(row["lastError"].contains("The phone is off"), "{row:?}");
 
     // an opt-out Sinch took: STOP for the bridge's smsSender; the same request again is a duplicate
     let opt_out = bed.signed(

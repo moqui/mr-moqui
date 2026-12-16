@@ -34,6 +34,20 @@
 // no credentials, no redirect, CORS required, since the browser reads it directly); nothing of it is pinned.
 
 const LAYER = "moqui.maps.MapLayer"
+// a layer's registered revision (D4: written when a file is registered, never on the cached layer row) and the layer
+// with it, which the reads of a registered archive use
+const SOURCE = "moqui.maps.MapLayerSource"
+const LAYER_SOURCE = "moqui.maps.MapLayerAndSource"
+const SOURCE_FIELDS = [
+    "sourceEdition",
+    "sourceRevision",
+    "sourceTag",
+    "sourceSize",
+    "sourceVersionName",
+    "sourceAddressKind",
+    "sourceModifiedDate",
+    "sourceRegisteredDate"
+]
 const PROVIDER = "moqui.maps.MapProvider"
 const DRIVE = "moqui.resource.ResourceDrive"
 const PROFILE = "moqui.maps.MapProfile"
@@ -68,6 +82,21 @@ const find = (entity, conditions) =>
         .useCache(true)
         .disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
+// a layer's fields (with its layerId) to its row, and those of its registered revision to its MapLayerSource, made
+// when it has none. With `current` (the layer as read), only the layer's fields that differ are written, so a
+// registration that changes nothing but the revision leaves the cached layer row alone (D4)
+function writeLayer(fields, current) {
+    const own = {}
+    const source = {}
+    const same = (a, b) => (a == null || a === "" ? "" : String(a)) === (b == null || b === "" ? "" : String(b))
+    for (const [name, value] of Object.entries(fields)) {
+        if (SOURCE_FIELDS.includes(name)) source[name] = value
+        else if (name !== "layerId" && !(current && same(current[name], value))) own[name] = value
+    }
+    if (Object.keys(own).length) ec.entity.makeValue(LAYER).setAll(Object.assign(own, {layerId: fields.layerId})).update()
+    if (Object.keys(source).length)
+        ec.entity.makeValue(SOURCE).setAll(Object.assign(source, {layerId: fields.layerId})).createOrUpdate()
+}
 // a location's scheme: file:/path and file:///path alike; a one-letter "scheme" (a Windows drive) is none
 const schemeOf = location => {
     const match = /^([a-z][a-z0-9+.-]*):/i.exec(text(location))
@@ -247,7 +276,7 @@ function check(layer, layerId, revision) {
 // get#SourceAccess: for the transition, every request
 function sourceAccess(p) {
     const layerId = text(p.layerId)
-    const layer = layerId ? one(LAYER, {layerId}) : null
+    const layer = layerId ? one(LAYER_SOURCE, {layerId}) : null
     const out = check(layer, layerId || "(none)", text(p.revision))
     return out.ok
         ? {ok: true, status: 200, location: out.location, tag: out.tag, size: out.size, fileName: out.fileName}
@@ -261,7 +290,8 @@ function sourceAccess(p) {
 // removed member is refused at the next request), as the overlay transition decides it. Then the tile is read by range in
 // Rust (read#ArchiveTile: the header and directories kept by the archive's tag), writing nothing.
 const TILE_PATH = "/apps/maps/LocalMap/tile/"
-const OVERLAY = "moqui.maps.MapOverlay"
+// an overlay with its tiles run (MapOverlayTiles), the run's status as tilesStatusId
+const OVERLAY_TILES = "moqui.maps.MapOverlayAndTiles"
 const cleanPath = value =>
     String(value ?? "")
         .split("/")
@@ -273,9 +303,9 @@ const tileUrl = (layerId, revision) =>
 // {ok, location, tag, size} of an overlay's generalized archive for the current user, or the refusal
 function overlayArchive(overlayId, revision) {
     const missing = refusal("OVERLAY_MISSING", L("The overlay is not available"), 404)
-    const row = overlayId ? ec.entity.find(OVERLAY).condition({overlayId}).disableAuthz().one() : null
+    const row = overlayId ? ec.entity.find(OVERLAY_TILES).condition({overlayId}).disableAuthz().one() : null
     if (!row || !text(ec.user.userId)) return missing
-    if (text(row.tilesStatus) !== "ready" || !text(row.tilesRevision) || !text(row.tilesPath) || row.tilesSize == null)
+    if (text(row.tilesStatusId) !== "MotReady" || !text(row.tilesRevision) || !text(row.tilesPath) || row.tilesSize == null)
         return missing
     const drive = text(row.driveId) ? one(DRIVE, {driveId: row.driveId}) : null
     const root = drive ? text(drive.rootLocation).replace(/\/+$/, "") : ""
@@ -306,7 +336,7 @@ function archiveTile(p) {
     let target
     if (layerId.startsWith("overlay:")) target = overlayArchive(layerId.slice("overlay:".length), revision)
     else {
-        const layer = layerId ? one(LAYER, {layerId}) : null
+        const layer = layerId ? one(LAYER_SOURCE, {layerId}) : null
         // a COG has no tiles of this kind: its ranges are the map-source transition's
         if (layer && text(layer.formatEnumId) === COG)
             return {ok: false, status: 404, reasonCode: "NOT_TILED", reason: L("A GeoTIFF is read by range, not as tiles")}
@@ -348,7 +378,9 @@ function archiveTile(p) {
 
 // For MapConfig.js: the URL a map reads a layer's archive at, or the refusal
 function servedUrl(layer) {
-    const out = check(layer, layer?.layerId || "(none)", null)
+    // the caller's layer row with its registered revision (MapLayerSource), as it is now
+    const withSource = text(layer?.layerId) ? one(LAYER_SOURCE, {layerId: text(layer.layerId)}) : null
+    const out = check(withSource, layer?.layerId || "(none)", null)
     return out.ok ? {ok: true, url: out.url} : refusal(out.reasonCode, out.reason, out.status)
 }
 
@@ -356,7 +388,7 @@ function servedUrl(layer) {
 // now, as the map-source transition decides it, with what an extract pins it by: its location, tag and size, its
 // registered revision and, for a file on disk, its modification time; or the refusal
 function packageSource(layerId) {
-    const layer = text(layerId) ? one(LAYER, {layerId: text(layerId)}) : null
+    const layer = text(layerId) ? one(LAYER_SOURCE, {layerId: text(layerId)}) : null
     if (layer && text(layer.formatEnumId) === COG) return refusal("NOT_TILED", L("A GeoTIFF is not packaged"), 404)
     const out = check(layer, text(layerId) || "(none)", null)
     if (!out.ok) return out
@@ -368,7 +400,7 @@ function packageSource(layerId) {
 }
 // For MapPackages.js: a user's overlay generalized into tiles, read by the current user now, pinned as packageSource is
 function packageOverlayArchive(overlayId) {
-    const row = text(overlayId) ? ec.entity.find(OVERLAY).condition({overlayId: text(overlayId)}).disableAuthz().one() : null
+    const row = text(overlayId) ? ec.entity.find(OVERLAY_TILES).condition({overlayId: text(overlayId)}).disableAuthz().one() : null
     if (!row) return refusal("OVERLAY_MISSING", L("The overlay is not available"), 404)
     const out = overlayArchive(text(overlayId), text(row.tilesRevision))
     if (!out.ok) return out
@@ -587,7 +619,7 @@ function registerCogUrl(layer, refused) {
         {layerId: layer.layerId, sourceRegisteredDate: ec.user.nowTimestamp, disabled: "N"},
         cogFields(header.cog || {}, {cors: true})
     )
-    asCaller(() => ec.entity.makeValue(LAYER).setAll(fields).update())
+    asCaller(() => writeLayer(fields, layer))
     const name = text(layer.layerName) ? L(layer.layerName) : layer.layerId
     return {
         applied: true,
@@ -614,7 +646,7 @@ function register(p) {
     if (!canConfigure() || !canChangeConfiguration())
         return refused("PERMISSION_DENIED", L("Changing the maps configuration is not available to you"))
     const layerId = text(p.layerId)
-    const layer = layerId ? ec.entity.find(LAYER).condition({layerId}).disableAuthz().one() : null
+    const layer = layerId ? ec.entity.find(LAYER_SOURCE).condition({layerId}).disableAuthz().one() : null
     if (!layer) return refused("RECORD_UNAVAILABLE", say("The map layer ${layerId} is not registered", {layerId}))
     if (!ARCHIVE_FORMATS.includes(text(layer.formatEnumId)))
         return refused(
@@ -655,7 +687,7 @@ function register(p) {
         .filter(id => id && id !== layerId)
     const others = []
     for (const id of asked) {
-        const row = ec.entity.find(LAYER).condition({layerId: id}).disableAuthz().one()
+        const row = ec.entity.find(LAYER_SOURCE).condition({layerId: id}).disableAuthz().one()
         if (!row) return refused("RECORD_UNAVAILABLE", say("The map layer ${layerId} is not registered", {layerId: id}))
         if (text(row.formatEnumId) !== format)
             return refused(
@@ -667,7 +699,7 @@ function register(p) {
         if (!others.some(other => other.layerId === row.layerId)) others.push(row)
     }
     for (const row of Array.from(
-        ec.entity.find(LAYER).condition({resourceLocation: location, formatEnumId: format}).disableAuthz().limit(50).list()
+        ec.entity.find(LAYER_SOURCE).condition({resourceLocation: location, formatEnumId: format}).disableAuthz().limit(50).list()
     ))
         if (row.layerId !== layerId && !others.some(other => other.layerId === row.layerId)) others.push(row)
     const change = quietly(() => ec.resource.getLastChange(location))
@@ -763,7 +795,7 @@ function register(p) {
     const layerIds = [layerId].concat(others.map(row => String(row.layerId)))
     const previous = text(layer.sourceRevision)
     asCaller(() => {
-        for (const row of [layer].concat(others)) ec.entity.makeValue(LAYER).setAll(fieldsOf(row)).update()
+        for (const row of [layer].concat(others)) writeLayer(fieldsOf(row), row)
         // a profile drawn from it that still starts at the seed's whole-world view starts at the archive's center
         const centered = isCog
             ? []
@@ -774,7 +806,7 @@ function register(p) {
             ec.entity
                 .makeValue(PROFILE)
                 .setAll({
-                    profileId: profile.profileId,
+                    mapProfileId: profile.mapProfileId,
                     centerLongitude: Number(head.centerLongitude),
                     centerLatitude: Number(head.centerLatitude),
                     zoom: Math.min(Math.max(Number(head.centerZoom) || Number(head.minZoom) || 0, 0), Number(head.maxZoom) || 14)
@@ -912,7 +944,7 @@ function findArchives() {
     const limits = LIMITS()
     const layers = Array.from(
         ec.entity
-            .find(LAYER)
+            .find(LAYER_SOURCE)
             .condition("formatEnumId", "in", ARCHIVE_FORMATS)
             .orderBy("layerName")
             .limit(MAX_ARCHIVES)
@@ -950,8 +982,8 @@ function findArchives() {
                 ? limitNotes(text(layer.resourceLocation), num(layer.sourceSize), text(layer.driveId))
                 : [],
             profiles: using.map(profile => ({
-                profileId: profile.profileId,
-                profileName: text(profile.profileName) || profile.profileId,
+                profileId: profile.mapProfileId,
+                profileName: text(profile.profileName) || profile.mapProfileId,
                 enabled: profile.disabled !== "Y"
             }))
         }
@@ -1213,7 +1245,7 @@ function readiness(p) {
     }
     const layers = Array.from(
         ec.entity
-            .find(LAYER)
+            .find(LAYER_SOURCE)
             .condition("formatEnumId", "in", ARCHIVE_FORMATS)
             .orderBy("layerName")
             .limit(MAX_ARCHIVES)

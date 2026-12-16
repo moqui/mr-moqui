@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             // Custom services need no local AgentRun. Native services accept the explicit run or the active one.
             if (operation !== 'start' && service === nativeService) {
                 input.runId = runId || row.get('activeRunId');
-                const run = input.runId && ec.entity.find('moqui.agent.AgentRun').condition('runId', input.runId).disableAuthz().one();
+                const run = input.runId && ec.entity.find('moqui.agent.AgentRun').condition('agentRunId', input.runId).disableAuthz().one();
                 if (!run || run.get('conversationId') !== conversationId || run.get('userId') !== ec.user.userId)
                     throw new Error('No agent run in conversation ' + conversationId);
             }

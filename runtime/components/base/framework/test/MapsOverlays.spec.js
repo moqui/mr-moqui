@@ -105,8 +105,10 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
+        for (const overlay of Array.from(ec.entity.find("moqui.maps.MapOverlay").condition("ownerUserId", "in", users).list()))
+            ec.entity.find("moqui.maps.MapOverlayTiles").condition("overlayId", overlay.overlayId).deleteAll()
         del("moqui.maps.MapOverlay", "ownerUserId", users)
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, FILE_SHARE])
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, FILE_SHARE])
         del("moqui.service.job.ServiceJobRun", "jobRunId", [FAKE_RUN])
         del("moqui.resource.ResourceRecent", "userId", users)
         del("moqui.service.OperationReceipt", "userId", users)
@@ -181,10 +183,10 @@ feature(
             out.before = overlay(READER, state.overlayId)
             ec.artifactExecution.disableAuthz()
             make("moqui.resource.ResourceShare", {
-                shareId: SHARE,
+                resourceShareId: SHARE,
                 driveId: ownerDrive().driveId,
                 path: "Maps/overlays",
-                sharedWithUserId: READER,
+                userId: READER,
                 permissionEnumId: "RspView",
                 createdByUserId: OWNER,
                 createdDate: ec.user.nowTimestamp
@@ -195,7 +197,7 @@ feature(
             out.other = overlay(OTHER, state.overlayId)
             out.recentAfter = recentCount(READER)
             ec.artifactExecution.disableAuthz()
-            const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", SHARE).one()
+            const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", SHARE).one()
             share.set("revokedDate", ec.user.nowTimestamp)
             share.update()
             out.revoked = overlay(READER, state.overlayId)
@@ -516,16 +518,20 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
                 invoke(S + "store#Overlay", {file: uploadedFile("many.geojson", geojson(3)), generalize: true})
             )
         })
-        // the MapOverlayTiles job runs after the add commits
+        // the MapOverlayTiles job runs after the add commits; the run is the overlay's MapOverlayTiles row (D4), so its
+        // progress and outcome leave the overlay's own row as the add wrote it
+        const own = () => ec.entity.find("moqui.maps.MapOverlay").condition("overlayId", out.added.overlayId || "_NA_").disableAuthz().one()
         const row = () =>
             ec.entity
-                .find("moqui.maps.MapOverlay")
+                .find("moqui.maps.MapOverlayAndTiles")
                 .condition("overlayId", out.added.overlayId || "_NA_")
                 .disableAuthz()
                 .one()
+        out.stampAdded = Number(own()?.lastUpdatedStamp)
         const deadline = Date.now() + 10000
-        while (Date.now() < deadline && !["ready", "failed", "cancelled"].includes(String(row()?.tilesStatus))) pause(50)
+        while (Date.now() < deadline && !["MotReady", "MotFailed", "MotCancelled"].includes(String(row()?.tilesStatusId))) pause(50)
         out.row = row() || {}
+        out.stampDone = Number(own()?.lastUpdatedStamp)
         out.listed =
             (as(OWNER, () => invoke(S + "find#Overlays").overlayList) || []).find(entry => entry.overlayId == out.added.overlayId) || {}
         out.owner = tile(OWNER, out.listed.tileUrl, "0/0/0")
@@ -536,10 +542,10 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         out.archive = !!out.row.tilesPath && ec.resource.getLocationReference(drive.rootLocation + "/" + out.row.tilesPath).getExists()
         // a holder of the file's share reads its tiles, and may not simplify it (no file of theirs can go beside it)
         make("moqui.resource.ResourceShare", {
-            shareId: FILE_SHARE,
+            resourceShareId: FILE_SHARE,
             driveId: drive.driveId,
             path: "Maps/overlays/many.geojson",
-            sharedWithUserId: READER,
+            userId: READER,
             permissionEnumId: "RspView",
             createdByUserId: OWNER,
             createdDate: ec.user.nowTimestamp
@@ -548,7 +554,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         const pick = {driveId: drive.driveId, path: "Maps/overlays/many.geojson", generalize: true}
         out.notWritable = withConf("maps@max-features", "2", () => as(READER, () => invoke(S + "store#Overlay", pick)))
         ec.artifactExecution.disableAuthz()
-        const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", FILE_SHARE).one()
+        const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", FILE_SHARE).one()
         share.set("revokedDate", ec.user.nowTimestamp)
         share.update()
         out.revoked = tile(READER, out.listed.tileUrl, "0/0/0")
@@ -556,8 +562,8 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         ec.artifactExecution.disableAuthz()
         make("moqui.service.job.ServiceJobRun", {jobRunId: FAKE_RUN, jobName: "MapOverlayTiles", startTime: ec.user.nowTimestamp})
         ec.entity
-            .makeValue("moqui.maps.MapOverlay")
-            .setAll({overlayId: out.added.overlayId, tilesStatus: "running", tilesJobRunId: FAKE_RUN})
+            .makeValue("moqui.maps.MapOverlayTiles")
+            .setAll({overlayId: out.added.overlayId, statusId: "MotRunning", tilesJobRunId: FAKE_RUN})
             .update()
         out.running = withConf("maps@max-features", "2", () => as(OWNER, () => invoke(S + "store#Overlay", pick)))
         ec.artifactExecution.disableAuthz()
@@ -569,7 +575,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
     then(out) {
         out.offered.applied == false && out.offered.reasonCode == "TOO_MANY_FEATURES" && out.offered.canGeneralize == true
         out.added.applied == true && out.added.generalizing == true && out.added.featureCount == 3
-        out.row.tilesStatus == "ready"
+        out.row.tilesStatusId == "MotReady" && out.stampDone == out.stampAdded
         out.row.tilesPath == "Maps/overlays/many.tiles.pmtiles" && out.archive
         out.listed.tileUrl.startsWith("/apps/maps/LocalMap/tile/overlay:" + out.added.overlayId + "/")
         out.owner.status == 200 && out.owner.type.startsWith("application/vnd.mapbox-vector-tile")
@@ -580,6 +586,6 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         out.notWritable.reasonCode == "TILES_NOT_WRITABLE"
         out.revoked.status == 404
         out.running.reasonCode == "TILES_RUNNING"
-        out.ended.applied == true && out.endedRow.tilesStatus == "cancelled"
+        out.ended.applied == true && out.endedRow.tilesStatusId == "MotCancelled"
     }
 })

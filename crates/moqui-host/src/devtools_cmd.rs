@@ -701,10 +701,17 @@ pub(crate) fn dispatch_entity_lint(args: &[String]) -> Result<(), Error> {
         [flag, file] if !file.starts_with("--") && !file.is_empty() => match flag.as_str() {
             "--baseline" => Mode::Lint(Some(Path::new(file))),
             "--write-baseline" => Mode::WriteBaseline(Path::new(file)),
-            "--snapshot" => Mode::Snapshot(Path::new(file)),
+            "--snapshot" => Mode::Snapshot(Path::new(file), None),
             "--compare" => Mode::Compare(Path::new(file)),
             _ => return Err(crate::usage::command_usage("lint")),
         },
+        [flag, file, base_flag, base]
+            if flag == "--snapshot"
+                && base_flag == "--base"
+                && ![file, base].iter().any(|f| f.is_empty() || f.starts_with("--")) =>
+        {
+            Mode::Snapshot(Path::new(file), Some(Path::new(base)))
+        }
         _ => return Err(crate::usage::command_usage("lint")),
     };
     let factory = model_only(None)?;

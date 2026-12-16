@@ -127,10 +127,10 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="adapterList" type="List"/></out-parameters>
         <actions>
             <entity-find entity-name="moqui.maps.MapAdapter" list="rowList" cache="true" disable-authz="true">
-                <econdition field-name="adapterKey" ignore-if-empty="true"/>
+                <econdition field-name="mapAdapterKey" from="adapterKey" ignore-if-empty="true"/>
                 <econdition field-name="disabled" operator="not-equals" value="Y" or-null="true"/>
                 <order-by field-name="sequenceNum"/>
-                <order-by field-name="adapterKey"/>
+                <order-by field-name="mapAdapterKey"/>
             </entity-find>
             <set field="adapterList" from="[]"/>
             <set field="contracts" from="{contextServiceName: 'get#RecordMapContext', storeServiceName: 'store#RecordLocation', featuresServiceName: 'find#LayerFeatures'}"/>
@@ -157,13 +157,13 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!problem && !row.contextServiceName && !row.featuresServiceName) problem = "names no context or features service"
                 ]]></script>
                 <if condition="problem">
-                    <log level="error" message="Map adapter ${row.adapterKey} ${problem}: left out"/>
+                    <log level="error" message="Map adapter ${row.mapAdapterKey} ${problem}: left out"/>
                     <continue/>
                 </if>
                 <script>
                     adapterList.push({
-                        adapterKey: row.adapterKey,
-                        description: row.description ? ec.l10n.localize(row.description) : row.adapterKey,
+                        adapterKey: row.mapAdapterKey,
+                        description: row.description ? ec.l10n.localize(row.description) : row.mapAdapterKey,
                         operations: [
                             row.contextServiceName ? "context" : null,
                             row.storeServiceName ? "store" : null,

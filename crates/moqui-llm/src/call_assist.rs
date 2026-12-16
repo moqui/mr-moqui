@@ -641,7 +641,7 @@ pub(crate) fn start(
 fn last_seq(facade: &EntityFacade, run_id: &str) -> Result<i64, Error> {
     Ok(facade
         .find("moqui.agent.AgentRunEvent")?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("eventSeq", false)
         .limit(1)
         .disable_authz()

@@ -210,7 +210,7 @@ fn job_of(facade: &EntityFacade, parameters: &Parameters) -> Result<Option<(Enti
     };
     let found = {
         let _rows = crate::rows_guard();
-        match super::one(facade, JOB_RUN, "jobRunId", &id)? {
+        match super::one(facade, JOB_RUN, "gitJobRunId", &id)? {
             Some(job) => field(&job, "pipelineRunId")
                 .map(|run| super::one(facade, PIPELINE_RUN, "pipelineRunId", &run))
                 .transpose()?
@@ -258,7 +258,7 @@ fn run_value(run: &EntityValue) -> Value {
         copy("approvedByUserId"),
         copy("statusId"),
         copy("statusMessage"),
-        copy("environmentId"),
+        ("environmentId", field_value(run, "gitCiEnvironmentId")),
         copy("retryOfRunId"),
         copy("createdDate"),
         copy("startedDate"),
@@ -270,7 +270,7 @@ fn run_value(run: &EntityValue) -> Value {
 fn job_value(run: &EntityValue, job: &EntityValue) -> Value {
     let copy = |name: &'static str| (name, field_value(job, name));
     map([
-        copy("jobRunId"),
+        ("jobRunId", field_value(job, "gitJobRunId")),
         copy("pipelineRunId"),
         copy("jobName"),
         copy("matrixKey"),
@@ -540,7 +540,7 @@ fn get_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let rows = facade
         .find(JOB_RUN)?
         .eq("pipelineRunId", Value::string(&run_id))
-        .order_by("jobRunId", false)
+        .order_by("gitJobRunId", false)
         .list()?;
     let all = flag(parameters, "includeSuperseded");
     let mut jobs: Vec<&EntityValue> = rows.iter().filter(|job| all || !is_yes(job, "superseded")).collect();
@@ -577,11 +577,11 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((job, run)) = job_of(facade, parameters)? else {
         return none();
     };
-    let id = field(&job, "jobRunId").unwrap_or_default();
+    let id = field(&job, "gitJobRunId").unwrap_or_default();
     let _rows = crate::rows_guard();
     let steps: Vec<Value> = facade
         .find(JOB_STEP)?
-        .eq("jobRunId", Value::string(&id))
+        .eq("gitJobRunId", Value::string(&id))
         .order_by("stepSeq", false)
         .list()?
         .iter()
@@ -602,7 +602,7 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .collect();
     let failures: Vec<Value> = facade
         .find(TEST_FAILURE)?
-        .eq("jobRunId", Value::string(&id))
+        .eq("gitJobRunId", Value::string(&id))
         .order_by("testSeq", false)
         .list()?
         .iter()
@@ -621,8 +621,8 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .collect();
     let artifacts: Vec<Value> = facade
         .find(RUN_ARTIFACT)?
-        .eq("jobRunId", Value::string(&id))
-        .order_by("artifactId", false)
+        .eq("gitJobRunId", Value::string(&id))
+        .order_by("gitRunArtifactId", false)
         .list()?
         .iter()
         .filter(|artifact| field(artifact, "artifactKind").as_deref() != Some("cache"))
@@ -640,13 +640,14 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
 fn artifact_value(artifact: &EntityValue) -> Value {
     let copy = |name: &'static str| (name, field_value(artifact, name));
     map([
-        copy("artifactId"),
-        copy("jobRunId"),
+        ("artifactId", field_value(artifact, "gitRunArtifactId")),
+        ("jobRunId", field_value(artifact, "gitJobRunId")),
         copy("artifactKind"),
         copy("name"),
         copy("path"),
         copy("sizeBytes"),
-        copy("sha256"),
+        // the API's name for the stored contentHash
+        ("sha256", field_value(artifact, "contentHash")),
         ("keep", Value::Bool(is_yes(artifact, "keep"))),
         copy("expireDate"),
         copy("createdDate"),
@@ -654,7 +655,7 @@ fn artifact_value(artifact: &EntityValue) -> Value {
         (
             "location",
             Value::string(super::location::location_of(
-                &field(artifact, "artifactId").unwrap_or_default(),
+                &field(artifact, "gitRunArtifactId").unwrap_or_default(),
                 &file_name(artifact),
             )),
         ),
@@ -690,7 +691,7 @@ fn get_job_log(parameters: &Parameters, facade: &EntityFacade) -> Out {
         max_bytes,
     )?;
     if flag(parameters, "watch") && !read.finished {
-        super::log::watch(&field(&job, "jobRunId").unwrap_or_default());
+        super::log::watch(&field(&job, "gitJobRunId").unwrap_or_default());
     }
     let chunks: Vec<Value> = read
         .chunks
@@ -844,7 +845,7 @@ fn artifact_and_run(
     id: &str,
 ) -> Result<Option<(EntityValue, EntityValue)>, moqui_core::context::Error> {
     let _rows = crate::rows_guard();
-    let artifact = super::one(facade, RUN_ARTIFACT, "artifactId", id)?
+    let artifact = super::one(facade, RUN_ARTIFACT, "gitRunArtifactId", id)?
         .filter(|artifact| field(artifact, "artifactKind").as_deref() != Some("cache"));
     Ok(match artifact {
         Some(artifact) => field(&artifact, "pipelineRunId")
@@ -880,12 +881,12 @@ fn set_run_artifact_keep(parameters: &Parameters, facade: &EntityFacade) -> Out 
         super::set_fields(
             facade,
             RUN_ARTIFACT,
-            "artifactId",
+            "gitRunArtifactId",
             &id,
             None,
             vec![("keep", Value::string(if keep { "Y" } else { "N" }))],
         )?;
-        super::one(facade, RUN_ARTIFACT, "artifactId", &id)?
+        super::one(facade, RUN_ARTIFACT, "gitRunArtifactId", &id)?
     };
     Ok(out([(
         "artifact",
@@ -1051,7 +1052,7 @@ fn rerun_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     request.merge_request_id = field(&run, "mergeRequestId");
     request.source_repository_id = field(&run, "sourceRepositoryId");
     request.hidden = is_yes(&run, "hidden");
-    request.environment_id = field(&run, "environmentId");
+    request.environment_id = field(&run, "gitCiEnvironmentId");
     request.retry_of_run_id = field(&run, "pipelineRunId");
     // a run that was not trusted for where its commits came from is not made trusted by who runs it again, and a
     // merge request's run is hidden while its merge request is
@@ -1111,7 +1112,7 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(why);
         return none();
     }
-    match engine::retry_job(facade, &field(&job, "jobRunId").unwrap_or_default()) {
+    match engine::retry_job(facade, &field(&job, "gitJobRunId").unwrap_or_default()) {
         Ok(id) => Ok(out([
             ("jobRunId", Value::string(id)),
             ("statusId", Value::string("queued")),
@@ -1135,7 +1136,7 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let specs: Vec<serde_json::Value> =
         engine::current_jobs(facade, &field(&run, "pipelineRunId").unwrap_or_default())?
             .iter()
-            .filter_map(|job| serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).ok())
+            .filter_map(|job| serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).ok())
             .collect();
     let environments =
         super::trust::approval_environments(facade, &repository, field(&run, "ownerId").as_deref(), specs.iter())?;

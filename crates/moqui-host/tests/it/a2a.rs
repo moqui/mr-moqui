@@ -41,8 +41,8 @@ const CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="60" allow-o
     <push allow-http="false" allow-hosts="127.0.0.1" timeout="5" max-attempts="3"/></a2a></llm-facade>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="a2a-fake" protocol="fake" description="A2A fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="a2a-model" endpointId="a2a-fake" providerModel="fake-a2a" tier="balanced"
+    <moqui.llm.LlmEndpoint llmEndpointId="a2a-fake" protocol="fake" description="A2A fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="a2a-model" llmEndpointId="a2a-fake" providerModel="fake-a2a" tier="balanced"
         contextWindow="32768"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="a2a-model" reasoningLevel="none"/>
     <moqui.agent.AgentDefinition agentId="assist" surfaces="drawer,chat,tui,a2a" exposeA2a="Y"

@@ -257,7 +257,7 @@ function sendLive(p) {
   const location = { liveShareId: share.shareId, label: name, thruDate: ec.user.timestampMillis(share.thruDate), approximate, source: 'live' }
   setOn(p.chatRoomId, sent.eventSeq, location)
   // the room and message of the share, for a member taken out or blocked later (revokeLive)
-  ec.entity.makeValue('moqui.chat.ChatLiveShare').setAll({ chatRoomId: p.chatRoomId, eventSeq: sent.eventSeq, shareId: share.shareId, ownerUserId: me,
+  ec.entity.makeValue('moqui.chat.ChatLiveShare').setAll({ chatRoomId: p.chatRoomId, eventSeq: sent.eventSeq, locationShareId: share.shareId, ownerUserId: me,
     createdDate: ec.user.nowTimestamp }).create()
   return Object.assign(out, { event: Object.assign({}, sent.event, { location }), shareId: share.shareId, thruDate: location.thruDate,
     intervalSeconds: intervalOf(approximate) })
@@ -278,15 +278,15 @@ function revokeLive(p) {
     let rows = ec.entity.find('moqui.chat.ChatLiveShare').disableAuthz()
     if (!blank(p.chatRoomId)) rows = rows.condition('chatRoomId', p.chatRoomId)
     if (!blank(p.ownerUserId)) rows = rows.condition('ownerUserId', p.ownerUserId)
-    const linked = Array.from(rows.selectField('shareId,ownerUserId').list()).filter((row) => row.shareId && row.ownerUserId)
+    const linked = Array.from(rows.selectField('locationShareId,ownerUserId').list()).filter((row) => row.locationShareId && row.ownerUserId)
     if (!linked.length) return { revokedCount: 0 }
     // only the shares still on: an ended share's links are kept until the hourly clean removes the share, and one past
     // its end that the clean has not ended yet is skipped as well
     const now = ec.user.nowTimestamp
-    const active = new Set(Array.from(ec.entity.find('moqui.maps.LocationShare').condition('shareId', 'in', linked.map((row) => row.shareId))
-      .condition('endedDate', null).condition('revokedDate', null).condition('thruDate', 'greater', now).selectField('shareId').disableAuthz().list())
-      .map((row) => row.shareId))
-    const shareList = linked.filter((row) => active.has(row.shareId)).map((row) => ({ shareId: row.shareId, ownerUserId: row.ownerUserId }))
+    const active = new Set(Array.from(ec.entity.find('moqui.maps.LocationShare').condition('locationShareId', 'in', linked.map((row) => row.locationShareId))
+      .condition('endedDate', null).condition('revokedDate', null).condition('thruDate', 'greater', now).selectField('locationShareId').disableAuthz().list())
+      .map((row) => row.locationShareId))
+    const shareList = linked.filter((row) => active.has(row.locationShareId)).map((row) => ({ shareId: row.locationShareId, ownerUserId: row.ownerUserId }))
     if (!shareList.length) return { revokedCount: 0 }
     const done = ec.service.sync().name(LIVE + 'revoke#ChatAudience').parameters({ shareList, userId }).disableAuthz().call() || {}
     if (ec.message.hasError()) ec.logger.error(`A person was not taken out of the live locations of ${p.chatRoomId || 'the rooms of ' + p.ownerUserId}: ${ec.message.getErrorsString()}`)

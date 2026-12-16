@@ -87,9 +87,9 @@ const MEMBER_COLUMNS: &[&str] = &[
     "instanceId",
     "clusterBaseUrl",
     "heartbeat",
-    "sessionKeyFingerprint",
-    "certFingerprint",
-    "sshHostKeyFingerprint",
+    "sessionKeyHash",
+    "certHash",
+    "sshHostKeyHash",
     "binaryVersion",
     "edgeLinkUrl",
     "edgeMemberKey",
@@ -1819,9 +1819,9 @@ fn member_from_row(row: &DbRow) -> LoadedMember {
         instance_id: row_text(row, "instanceId"),
         base_url: row_text(row, "clusterBaseUrl"),
         heartbeat: row.get("heartbeat").and_then(value_millis),
-        session_fp: row_text(row, "sessionKeyFingerprint"),
-        cert_fp: row_text(row, "certFingerprint"),
-        ssh_fp: row_text(row, "sshHostKeyFingerprint"),
+        session_fp: row_text(row, "sessionKeyHash"),
+        cert_fp: row_text(row, "certHash"),
+        ssh_fp: row_text(row, "sshHostKeyHash"),
         version: row_text(row, "binaryVersion"),
         edge_link_url: row_text(row, "edgeLinkUrl"),
         edge_member_key: row_text(row, "edgeMemberKey"),
@@ -1865,9 +1865,9 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
                 &[
                     "clusterBaseUrl",
                     "heartbeat",
-                    "sessionKeyFingerprint",
-                    "certFingerprint",
-                    "sshHostKeyFingerprint",
+                    "sessionKeyHash",
+                    "certHash",
+                    "sshHostKeyHash",
                     "binaryVersion",
                     "edgeLinkUrl",
                     "edgeMemberKey",
@@ -2039,7 +2039,11 @@ pub fn store_message(facade: &EntityFacade, topic: &str, payload: &str) -> Resul
     let id = crate::entity::uuid_v4().map_err(Error::from)?;
     let sql = facade
         .with_entity(MESSAGE, |entity, dialect, _| {
-            sql_insert(entity, dialect, &["messageId", "topic", "payload", "createdDate"])
+            sql_insert(
+                entity,
+                dialect,
+                &["clusterMessageId", "topic", "payload", "createdDate"],
+            )
         })
         .map_err(Error::from)?;
     let params = [
@@ -2065,7 +2069,7 @@ pub fn store_message(facade: &EntityFacade, topic: &str, payload: &str) -> Resul
 pub fn load_message(facade: &EntityFacade, id: &str) -> Result<Option<(String, String)>, Error> {
     let _authz = entered_authz();
     let fields = [FieldRef::new("topic"), FieldRef::new("payload")];
-    let by_id = Condition::equals("messageId", Value::string(id));
+    let by_id = Condition::equals("clusterMessageId", Value::string(id));
     let statement = facade
         .with_entity(MESSAGE, |entity, dialect, _| {
             sql_select(entity, dialect, &fields, Some(&by_id), &[], LimitOffset::default())

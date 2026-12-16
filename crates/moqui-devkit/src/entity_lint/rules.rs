@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moqui_core::entity::{cache, fence, sensitive};
 use moqui_core::service::mesh_admin::GUARDED_ENTITIES;
-use moqui_db::model::{EntityDefinition, EntityModel, FieldDefinition};
+use moqui_db::model::{EntityDefinition, EntityModel, FieldDefinition, MasterDetail};
 
 use super::Report;
 use crate::index::{extract::ORIGIN_DERIVED, MemoryIndex};
@@ -155,7 +155,12 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.server.instance.AppInstance", "AppInstanceObserved"),
     ("moqui.server.instance.AppInstance", "AppInstancePairing"),
     ("moqui.server.instance.AppInstance", "AppInstanceSeal"),
+    ("moqui.security.UserLoginKey", "UserLoginKeyUse"),
     ("moqui.basic.email.EmailMessage", "EmailMessageRemote"),
+    ("moqui.basic.email.EmailAccount", "EmailAccountSync"),
+    ("moqui.resource.GitRepository", "GitRepositoryState"),
+    ("moqui.resource.GitWebhook", "GitWebhookState"),
+    ("moqui.resource.GitCiSecret", "GitCiSecretUse"),
     ("moqui.basic.email.EmailRule", "EmailRuleCondition"),
     ("moqui.basic.email.EmailRule", "EmailRuleAction"),
     ("moqui.edge.EdgeSenderLock", "NamedLock"),
@@ -186,9 +191,16 @@ const LINEAGE: &[(&str, &str)] = &[
     ("moqui.report.DefinitionVersion", "ReportDefinitionVersion"),
     ("moqui.report.DefinitionReference", "ReportDefinitionReference"),
     ("moqui.agent.AgentTrigger", "AgentTriggerState"),
+    ("moqui.call.VoiceTrunk", "VoiceTrunkState"),
+    ("moqui.call.SipDevice", "SipDeviceState"),
+    ("moqui.call.RingGroup", "RingGroupState"),
+    ("moqui.call.CallQueue", "CallQueueState"),
+    ("moqui.call.SmsSpamRule", "SmsSpamRuleState"),
+    ("moqui.agent.AgentScorerAttach", "AgentScorerAttachState"),
     ("moqui.chat.MeshRadio", "MeshRadioState"),
     ("moqui.maps.MapLayer", "MapLayerSource"),
     ("moqui.maps.MapOverlay", "MapOverlayTiles"),
+    ("moqui.maps.GeoDataSet", "GeoDataSetState"),
     ("mantle.work.effort.WorkEffort", "WorkEffortMethod"),
     ("mantle.work.effort.WorkEffort", "ProductionRun"),
     ("mantle.work.effort.WorkEffort", "ProductionOperation"),
@@ -338,10 +350,49 @@ fn check_references(report: &mut Report, model: &EntityModel, index: &MemoryInde
     }
 }
 
+/// A master's details name relationships of the entity they read, by name or short alias as the master read resolves
+/// them (`query_rest.rs`, `attach_detail_list`), and a `use-master` names a master of the related entity: a retired
+/// relationship left in a master fails every read of it. `path` is the master and the details above, `master/a/b`.
+fn check_master_details(
+    report: &mut Report,
+    model: &EntityModel,
+    entity: &EntityDefinition,
+    path: &str,
+    details: &[MasterDetail],
+) {
+    for detail in details {
+        let here = format!("{path}/{}", detail.relationship);
+        let Some(relationship) = entity
+            .relationships
+            .iter()
+            .find(|rel| rel.matches(&detail.relationship))
+        else {
+            report
+                .errors
+                .insert(format!("master-detail-relationship {}#{here}", entity.full_name));
+            continue;
+        };
+        let Some(related) = model.entity_full(&relationship.related) else {
+            continue;
+        };
+        if let Some(name) = &detail.use_master {
+            if !related.masters.iter().any(|master| &master.name == name) {
+                report
+                    .errors
+                    .insert(format!("master-detail-use-master {}#{here} {name}", entity.full_name));
+            }
+        }
+        check_master_details(report, model, related, &here, &detail.details);
+    }
+}
+
 pub(super) fn lint(model: &EntityModel, index: &MemoryIndex) -> Report {
     let mut report = Report::default();
     let mut owners = BTreeMap::<_, Vec<_>>::new();
     for entity in model.entities() {
+        for master in &entity.masters {
+            check_master_details(&mut report, model, entity, &master.name, &master.details);
+        }
         if entity.is_view || entity.package_name == "moqui.test" {
             continue;
         }

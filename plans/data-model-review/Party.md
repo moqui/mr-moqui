@@ -136,6 +136,21 @@ to `messageSuppressionId`, `MessageSendingProfile.sendingProfileId` to `messageS
 `SupplierScorecardAction.scorecardActionId` to `supplierScorecardActionId`. `RecordLinkType`, `ConfidentialRecordType`
 and `FormPurpose` are registries keyed by a code-owned name (K6) and keep their keys.
 
+Built (December 16, K3 batch 4D): every rename of the two lists, with the same-named references that follow the keys:
+`MessageDeliveryAttempt`, `MessageDeliveryReceipt` and `MessageDeliveryReport` take `messageDeliveryId` (the receipt
+`messageDeliveryReportId`), the delivery and Marketing's `CampaignSend`, `MarketingAutomation` and Work's
+`EventRegistrationOffer` take `messageSendingProfileId`, `FormSubmission` and `FormInvitation` take `formPublicationId` and
+`formInvitationId` (with People's `PersonTrainingResult` and `PerformanceReviewStep.formInvitationId`, Marketing's
+`MarketingLeadCapture.formPublicationId`), `UserLifecycleOperationStep` and People's `ChecklistStep` take
+`userLifecycleOperationId`, `SupplierScorecard` takes `supplierScorecardActionId`, and the capability links of
+`SupplierPortalResponse`, `SalesQuoteResponse`, `PortalPaymentAttempt` and `SupplierBillSubmission` take
+`externalAccessCapabilityId`. Role fields with a prefix keep their names and their key-maps follow (`boundCapabilityId`,
+`verificationDeliveryId`); Sales' `acknowledgementDeliveryId` is a service answer, not a field, and keeps its name. Service parameters, JSON answers, screen parameters,
+bodyParameters stored in a delivery, the forum's PASS route `mail/deliveries/{deliveryId}/resolution` and the CSV export's
+columns keep the old names, mapped at the boundary; the Marketing delivery data document (`BossMarketingDelivery`) and its
+reports index the new names. No resource of the REST API holds one of these keys, so R34 changes no path. All new
+entities: no Java import set changes. A database made before this change is cleaned and loaded again (R28).
+
 ### Extensions (K5)
 
 Already in the form: `GeoPointProvenance [geoPointId]`, `CommunicationEventGitAnchor [communicationEventId]`,
@@ -281,6 +296,20 @@ screens show it.
 answer is unchanged, changed, missing or not recorded. It reads the whole file, so it runs when asked or before a use
 that depends on the file, never for each row of a file list.
 
+**Built (December 15): retention and verification.** An organization sets the years it keeps each kind of evidence
+(`EvidenceRetention`, the one form of a dated policy; the kinds are `EvidenceKind` enumerations whose `enumCode` is the
+use's purpose); none set means forever (R38). Every Mantle writer of a protected use goes through `record/Evidence.js`
+`protect`, which sets `ProtectedContentUse.retainUntilDate` from the row in effect and records the use with its organization
+(`EvidenceUse`). `find#ExpiredEvidence` lists the uses past their date; `release#Evidence`, by a holder of `EVIDENCE_ADMIN`,
+ends the attachments that held one and releases it (the host refuses before the date); a use a quote's issue or a claim's
+submitted receipt keeps as its evidence is not released (`EVIDENCE_HELD`). Nothing is released on its own; a
+use the import made has no `EvidenceUse` and is kept. `verify#ImportedEvidence` (R43) needs `EVIDENCE_VERIFY`, is refused
+to the user the import recorded on the attachment (a file whose import recorded none needs two verifiers, the second another
+user: `EVIDENCE_SECOND_VERIFIER`), checks the observed bytes against the digest the verifier saw, keeps
+them as a verified use, marks the attachment `verified` (so it may be reused) and records its proof in
+`RecordContentVerification`. A protected read in the host finds the relying record under the caller's authorization first
+([storage](Framework-Content.md#file-versions-and-recovery)).
+
 **Where it would be used.**
 
 | Use | Now | With the hash |
@@ -314,6 +343,11 @@ A record tag needs less: a registered type, the record checked visible on write,
 Use `recordTagId` for each dated assignment, matching on record type, id and tag, with an index on
 `tagId`. `ContactBookGroup` with `ContactBookGroupParty` (a label inside one book, synced with the book) and
 `CommunicationEventPartyLabel` (one party's `EmailLabel` on a message) are tags scoped to their owner and stay.
+Built (December 15): tagging is a change of the record, so a user tags only a record its registration's edit rule lets them
+change: `RecordLinkType.editService`, a service implementing `mantle.record.RecordServices.check#RecordEditable`
+(`canChange`). A request's is `SupportCaseServices.check#CaseEditable`, a support case its editor may change
+(`SupportCases` `checkChange`); a request that is no case, and a type whose registration names none, are refused
+(`TAG_EDIT_DENIED`).
 
 ### Notes (M2, Q3)
 

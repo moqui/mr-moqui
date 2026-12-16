@@ -138,7 +138,7 @@ fn postgres_report_authorization_cursor_counters_and_definitions() {
       <moqui.entity.document.DataDocumentField dataDocumentId="ReportFixture" fieldSeqId="03" fieldPath="sequenceNum" fieldType="long"/>
       <moqui.security.UserAccount userId="REPORT_OTHER" username="report.other" disabled="N"/>
       <moqui.resource.GitRepository repositoryId="report-sync" repositoryKind="db" description="Synced report definitions"/>
-      <moqui.report.DefinitionGitSync syncId="REPORT_SYNC" folder="Synced" repositoryId="report-sync" path="dash" userId="EX_JOHN_DOE" enabled="Y"/>
+      <moqui.report.DefinitionGitSync syncId="REPORT_SYNC" folder="Synced" repositoryId="report-sync" path="dash" userId="EX_JOHN_DOE"/>
       <moqui.basic.EnumerationType enumTypeId="REPORT_DISPLAY" description="Report labels"/>
       <moqui.basic.Enumeration enumId="visible" enumTypeId="REPORT_DISPLAY" description="Visible description"/>
       <moqui.security.UserGroup userGroupId="REPORT_VIEW" description="Scoped report viewer"/>

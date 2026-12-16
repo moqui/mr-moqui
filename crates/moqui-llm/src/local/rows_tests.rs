@@ -25,7 +25,7 @@ fn a_row_reads_as_the_engine_takes_it_and_a_speed_is_kept_per_model_and_device()
         ("location", "/models/tiny"),
         ("mode", "embed"),
         ("scriptLocation", "/models/tiny/run.js"),
-        ("scriptSha256", "ABCDEF"),
+        ("scriptHash", "ABCDEF"),
         ("settingsJson", r#"{"task": "search"}"#),
         ("device", "cpu"),
     ] {

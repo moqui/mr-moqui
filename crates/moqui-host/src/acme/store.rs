@@ -242,7 +242,7 @@ pub(crate) fn put_challenge(
     committed(&facade, CHALLENGE, || {
         let mut row = facade.make_value(CHALLENGE)?;
         row.set("hostName", Value::string(host));
-        row.set("keyAuthDigest", Value::string(crate::tls_pin::hex(digest)));
+        row.set("keyAuthHash", Value::string(crate::tls_pin::hex(digest)));
         row.set("expireDate", moqui_core::user::stamp_value(expires));
         row.set("probe", Value::string(if probe { "Y" } else { "N" }));
         row.create_or_update(&facade)
@@ -258,7 +258,7 @@ pub(crate) fn close_challenge(factory: &ExecutionContextFactory, host: &str, dig
     let hex = crate::tls_pin::hex(digest);
     committed(&facade, CHALLENGE, || {
         if let Some(row) = facade.find(CHALLENGE)?.eq("hostName", Value::string(host)).one()? {
-            if text(&row, "keyAuthDigest") == hex {
+            if text(&row, "keyAuthHash") == hex {
                 row.delete(&facade)?;
             }
         }
@@ -293,7 +293,7 @@ pub(crate) fn read_challenges(factory: &ExecutionContextFactory, acme: &Acme) ->
     let mut challenges = HashMap::new();
     for row in rows.iter() {
         let host = text(row, "hostName");
-        match (parse_digest(&text(row, "keyAuthDigest")), millis(row, "expireDate")) {
+        match (parse_digest(&text(row, "keyAuthHash")), millis(row, "expireDate")) {
             (Some(digest), Some(expires)) => {
                 match refused_challenge(&host, expires, text(row, "probe") == "Y", &set_up, now) {
                     None => {

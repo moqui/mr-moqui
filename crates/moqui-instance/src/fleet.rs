@@ -27,7 +27,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
-use crate::common::{field, find, one, rows, ACTION, APP_INSTANCE, ENVIRONMENT};
+use crate::common::{field, find, one, rows, ACTION, ENVIRONMENT, INSTANCE_DETAIL};
 use crate::monitor;
 
 /// How recent an instance's telemetry must be to be fresh.
@@ -54,7 +54,7 @@ fn telemetry_of(facade: &EntityFacade, instance_id: &str) -> Result<(bool, Optio
     if let Some(target) = one(
         facade,
         "moqui.monitor.ScrapeTarget",
-        "targetId",
+        "scrapeTargetId",
         &monitor::scrape_target_id(instance_id),
     )? {
         reports = true;
@@ -93,7 +93,7 @@ pub fn fleet(facade: &EntityFacade, now: i64) -> Result<Vec<BTreeMap<String, Val
         tracing::error!("Instances: the rotation ages of the fleet were not read: {err}");
         BTreeMap::new()
     });
-    let mut instances = find(facade, APP_INSTANCE)?.list()?.into_values();
+    let mut instances = find(facade, INSTANCE_DETAIL)?.list()?.into_values();
     instances.retain(|row| field(row, "desiredStateEnumId") != "IdsRemoved");
     instances.sort_by_key(|row| (field(row, "environmentId"), field(row, "instanceName")));
     let mut out = Vec::new();
@@ -147,7 +147,7 @@ pub fn fleet(facade: &EntityFacade, now: i64) -> Result<Vec<BTreeMap<String, Val
             ("instanceName", text(field(&row, "instanceName"))),
             ("instanceKindId", text(field(&row, "instanceKindId"))),
             ("version", text(monitor::version_of(&row))),
-            ("imageDigest", text(field(&row, "imageDigest"))),
+            ("imageHash", text(field(&row, "imageHash"))),
             ("observedState", text(observed.clone())),
             ("check", text(check.to_string())),
             ("telemetry", text(telemetry.to_string())),

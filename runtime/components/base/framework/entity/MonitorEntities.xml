@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
     <entity entity-name="IngestKey" package="moqui.monitor" use="configuration" cache="never">
-        <field name="keyId" type="text-medium" is-pk="true"/>
+        <field name="ingestKeyId" type="text-medium" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="source" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
-        <field name="expiresDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
         <field name="lastSeen" type="date-time"/>
         <field name="revoked" type="text-indicator"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
     <entity entity-name="ScrapeTarget" package="moqui.monitor" use="configuration" cache="never">
         <description>A Prometheus-text endpoint that scrape#Targets reads into otel_metrics each intervalSeconds.</description>
-        <field name="targetId" type="id" is-pk="true"/>
+        <field name="scrapeTargetId" type="id" is-pk="true"/>
         <field name="url" type="text-medium"><description>http or https URL of the exposition, such as http://host:9100/metrics</description></field>
         <field name="serviceName" type="text-medium"><description>service.name of the scraped metrics; the URL's host:port when empty</description></field>
         <field name="serviceInstanceId" type="text-medium"><description>service.instance.id of the scraped metrics: the
@@ -23,7 +23,7 @@
         <field name="allowPrivateNetwork" type="text-indicator" enable-audit-log="update"><description>Y: may reach
             loopback and private addresses, set only by a holder of MONITOR_PRIVATE_NETWORK. N: public addresses only. Empty:
             public addresses only on a production instance. A link-local or cloud metadata address is refused always.</description></field>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not run (not applied, for a policy); empty or N: on</description></field>
         <field name="lastScrapeDate" type="date-time"/>
         <field name="lastStatus" type="text-short"/>
         <field name="lastSamples" type="number-integer"/>
@@ -31,7 +31,7 @@
     </entity>
     <entity entity-name="SyntheticCheck" package="moqui.monitor" use="configuration" cache="never">
         <description>An HTTP request run#Checks makes each intervalSeconds, recorded as a root span with the request as its child.</description>
-        <field name="checkId" type="id" is-pk="true"/>
+        <field name="syntheticCheckId" type="id" is-pk="true"/>
         <field name="name" type="text-medium"/>
         <field name="url" type="text-medium"/>
         <field name="method" type="text-short"><description>GET (default), HEAD or POST</description></field>
@@ -42,7 +42,7 @@
             public addresses only on a production instance. A link-local or cloud metadata address is refused always.</description></field>
         <field name="intervalSeconds" type="number-integer"/>
         <field name="timeoutSeconds" type="number-integer"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not run (not applied, for a policy); empty or N: on</description></field>
         <field name="lastCheckDate" type="date-time"/>
         <field name="lastStatus" type="text-short"/>
         <field name="lastMessage" type="text-long"/>
@@ -52,7 +52,7 @@
     <entity entity-name="MonitorBaseline" package="moqui.monitor" use="transactional" cache="never">
         <description>The stats of a service version over a window, kept so a comparison does not change as raw telemetry
             ages out.</description>
-        <field name="baselineId" type="id" is-pk="true"/>
+        <field name="monitorBaselineId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"/>
         <field name="version" type="text-medium"/>
         <field name="baselineKind" type="text-short"><description>version (the previous version before a release) or
@@ -66,10 +66,10 @@
         <index name="MON_BASELINE_SCOPE"><index-field name="serviceName"/><index-field name="version"/><index-field name="baselineKind"/></index>
     </entity>
     <entity entity-name="MonitorRegression" package="moqui.monitor" use="transactional" cache="never">
-        <field name="regressionId" type="id" is-pk="true"/>
+        <field name="monitorRegressionId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"/>
         <field name="metric" type="text-short"><description>error_rate, latency_p95 or rollback_rate</description></field>
-        <field name="baselineId" type="id"/>
+        <field name="monitorBaselineId" type="id"/>
         <field name="baselineVersion" type="text-medium"/>
         <field name="candidateVersion" type="text-medium"/>
         <field name="baselineValue" type="number-float"/>
@@ -89,13 +89,13 @@
         <field name="firstObserved" type="date-time"/>
         <field name="lastObserved" type="date-time"/>
         <field name="resolvedDate" type="date-time"/>
-        <field name="incidentId" type="id"/>
+        <field name="monitorIncidentId" type="id"/>
         <relationship type="one" related="moqui.monitor.MonitorBaseline"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
         <index name="MON_REGRESSION_OPEN"><index-field name="serviceName"/><index-field name="statusId"/></index>
     </entity>
     <entity entity-name="MonitorIncident" package="moqui.monitor" use="transactional" cache="never">
-        <field name="incidentId" type="id" is-pk="true"/>
+        <field name="monitorIncidentId" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>
         <field name="severity" type="text-short"><description>minor, major or critical</description></field>
         <field name="statusId" type="text-short"><description>Open, Mitigating, Monitoring, Resolved or Reopened</description></field>
@@ -117,7 +117,7 @@
     </entity>
     <entity entity-name="MonitorIncidentEvidence" package="moqui.monitor" use="transactional" cache="never">
         <description>One row of an incident's timeline.</description>
-        <field name="incidentId" type="id" is-pk="true"/>
+        <field name="monitorIncidentId" type="id" is-pk="true"/>
         <field name="evidenceSeqId" type="id" is-pk="true"/>
         <field name="evidenceDate" type="date-time"/>
         <field name="kind" type="text-short"><description>release, config, deploy, regression, alert, error, trace,
@@ -125,22 +125,22 @@
         <field name="refId" type="text-medium"><description>The regression, annotation, error group, trace or action it
             is about</description></field>
         <field name="summary" type="text-long"/>
-        <field name="detailJson" type="text-long"/>
+        <field name="detailJson" type="text-very-long"/>
         <field name="userId" type="id"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
     </entity>
     <entity entity-name="MonitorIncidentCause" package="moqui.monitor" use="transactional" cache="never">
         <description>A ranked probable cause, with its supporting and contradicting evidence. A hypothesis until an
             operator confirms or rejects it.</description>
-        <field name="incidentId" type="id" is-pk="true"/>
+        <field name="monitorIncidentId" type="id" is-pk="true"/>
         <field name="causeSeqId" type="id" is-pk="true"/>
         <field name="causeRank" type="number-integer"/>
         <field name="kind" type="text-short"><description>release, change, instance, dependency or error</description></field>
         <field name="refId" type="text-medium"/>
         <field name="title" type="text-medium"/>
         <field name="score" type="number-float"/>
-        <field name="supportingJson" type="text-long"/>
-        <field name="contradictingJson" type="text-long"/>
+        <field name="supportingJson" type="text-very-long"/>
+        <field name="contradictingJson" type="text-very-long"/>
         <field name="statusId" type="text-short"><description>hypothesis, confirmed or rejected</description></field>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
     </entity>
@@ -148,20 +148,20 @@
     <entity entity-name="RecoveryPolicy" package="moqui.monitor" use="configuration" cache="never">
         <description>Which incidents a policy applies to, the actions it may take, least disruptive first, and how: advisory
             (the default) records the recommendation, approval waits for a MONITOR_RECOVER approval, automatic runs it
-            when telemetry/recovery allow-automatic is true. The first enabled policy that matches an incident applies.</description>
-        <field name="policyId" type="id" is-pk="true"/>
+            when telemetry/recovery allow-automatic is true. The first policy not disabled that matches an incident applies.</description>
+        <field name="recoveryPolicyId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y: not run (not applied, for a policy); empty or N: on</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="serviceName" type="text-medium"><description>A regular expression on the incident's service; empty for any</description></field>
         <field name="minSeverity" type="text-short"><description>minor, major (default) or critical</description></field>
         <field name="mode" type="text-short"><description>advisory, approval or automatic</description></field>
-        <field name="ladderJson" type="text-long"><description>The actions in order, each {action, target, adapterId}:
+        <field name="ladderJson" type="text-very-long"><description>The actions in order, each {action, target, adapterId}:
             observe, escalate, pause-job (target: jobName), pause-alert-rule (target: alert definitionId),
             disable-artifact (target: artifactGroupId), isolate-instance (the incident's instance), pause-rollout,
             restart, rollback (to the version before) or promote</description></field>
-        <field name="adapterId" type="id"><description>The adapter of steps that name none</description></field>
-        <field name="contactJson" type="text-long"><description>Where escalations go: a contact point as alert rules have
+        <field name="recoveryAdapterId" type="id"><description>The adapter of steps that name none</description></field>
+        <field name="contactJson" type="text-very-long"><description>Where escalations go: a contact point as alert rules have
             them; a notification to the ADMIN group when empty</description></field>
         <field name="minConfidence" type="number-float"><description>The least regression confidence for an action beyond
             observe and escalate; 0.99 when empty</description></field>
@@ -178,7 +178,7 @@
             /v1/recovery or through statusUrl), manual (an operator does it and marks it done) or instance (restart,
             isolate, pause-rollout, promote and rollback of a managed instance through the manager's own actions, which
             wait for their vault lease: plans/archive/Vault-Instances.md §4.8).</description>
-        <field name="adapterId" type="id" is-pk="true"/>
+        <field name="recoveryAdapterId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="adapterType" type="text-short"><description>in-process, webhook, manual or instance</description></field>
         <field name="url" type="text-medium"/>
@@ -187,18 +187,18 @@
             controller does not call back</description></field>
         <field name="secretProperty" type="text-medium"><description>A server property holding the HMAC-SHA256 key the
             request body is signed with (X-Moqui-Signature)</description></field>
-        <field name="headerPropertiesJson" type="text-long"><description>Header name to server property name</description></field>
+        <field name="headerPropertiesJson" type="text-very-long"><description>Header name to server property name</description></field>
         <field name="allowInternal" type="text-indicator"><description>Y lets the webhook reach private and loopback
             addresses, as a controller inside the cluster is; set only by MONITOR_RECOVER_ADMIN</description></field>
         <field name="instructions" type="text-long"><description>What an operator does, for a manual adapter</description></field>
     </entity>
     <entity entity-name="RecoveryDecision" package="moqui.monitor" use="transactional" cache="never">
-        <field name="decisionId" type="id" is-pk="true"/>
-        <field name="incidentId" type="id"/>
-        <field name="policyId" type="id"/>
+        <field name="recoveryDecisionId" type="id" is-pk="true"/>
+        <field name="monitorIncidentId" type="id"/>
+        <field name="recoveryPolicyId" type="id"/>
         <field name="action" type="text-short"/>
         <field name="target" type="text-medium"/>
-        <field name="adapterId" type="id"/>
+        <field name="recoveryAdapterId" type="id"/>
         <field name="scopeKey" type="text-medium"/>
         <field name="statusId" type="text-short"><description>Proposed (advisory), AwaitingApproval, Approved, Refused,
             Blocked or Superseded</description></field>
@@ -206,7 +206,7 @@
             escalation was allowed</description></field>
         <field name="confidence" type="number-float"/>
         <field name="blastRadius" type="text-medium"/>
-        <field name="rationaleJson" type="text-long"><description>Each step considered and why it was taken or not</description></field>
+        <field name="rationaleJson" type="text-very-long"><description>Each step considered and why it was taken or not</description></field>
         <field name="decisionHash" type="text-medium"><description>What an approval is bound to; a changed incident makes
             a new decision and supersedes this one</description></field>
         <field name="decidedBy" type="text-medium"/>
@@ -214,16 +214,16 @@
         <field name="approvedByUserId" type="id"/>
         <field name="approvedDate" type="date-time"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
-        <index name="MON_DECISION_INCIDENT"><index-field name="incidentId"/></index>
+        <index name="MON_DECISION_INCIDENT"><index-field name="monitorIncidentId"/></index>
     </entity>
     <entity entity-name="RecoveryAction" package="moqui.monitor" use="transactional" cache="never">
         <description>An action, persisted before it runs, with one active action per scope.</description>
-        <field name="actionId" type="id" is-pk="true"/>
-        <field name="decisionId" type="id"/>
-        <field name="incidentId" type="id"/>
+        <field name="recoveryActionId" type="id" is-pk="true"/>
+        <field name="recoveryDecisionId" type="id"/>
+        <field name="monitorIncidentId" type="id"/>
         <field name="action" type="text-short"/>
         <field name="target" type="text-medium"/>
-        <field name="adapterId" type="id"/>
+        <field name="recoveryAdapterId" type="id"/>
         <field name="scopeKey" type="text-medium"/>
         <field name="idempotencyKey" type="text-medium"/>
         <field name="callbackTokenHash" type="text-medium"/>
@@ -239,9 +239,9 @@
         <field name="verifyAfterDate" type="date-time"/>
         <field name="finishedDate" type="date-time"/>
         <field name="externalId" type="text-medium"/>
-        <field name="requestJson" type="text-long"/>
+        <field name="requestJson" type="text-very-long"/>
         <field name="responseText" type="text-long"/>
-        <field name="undoJson" type="text-long"><description>What reverting the action restores</description></field>
+        <field name="undoJson" type="text-very-long"><description>What reverting the action restores</description></field>
         <field name="resultingState" type="text-long"/>
         <field name="verificationStatus" type="text-short"><description>Verified, Failed or Inconclusive</description></field>
         <relationship type="one" related="moqui.monitor.RecoveryDecision"/>
@@ -250,17 +250,17 @@
         <index name="MON_ACTION_IDEM_UQ" unique="true"><index-field name="idempotencyKey"/></index>
     </entity>
     <entity entity-name="RecoveryVerification" package="moqui.monitor" use="transactional" cache="never">
-        <field name="actionId" type="id" is-pk="true"/>
+        <field name="recoveryActionId" type="id" is-pk="true"/>
         <field name="verificationSeqId" type="id" is-pk="true"/>
         <field name="verifiedDate" type="date-time"/>
         <field name="result" type="text-short"><description>Verified, Failed or Inconclusive</description></field>
-        <field name="checksJson" type="text-long"/>
+        <field name="checksJson" type="text-very-long"/>
         <relationship type="one" related="moqui.monitor.RecoveryAction"/>
     </entity>
     <entity entity-name="RecoveryControl" package="moqui.monitor" use="configuration" cache="never">
         <description>The emergency stop: while stopped, no recovery action runs or starts; decisions still record what
             would be done.</description>
-        <field name="controlId" type="id" is-pk="true"/>
+        <field name="recoveryControlId" type="id" is-pk="true"/>
         <field name="stopped" type="text-indicator"/>
         <field name="reason" type="text-medium"/>
         <field name="changedByUserId" type="id"/>
@@ -272,7 +272,7 @@
         <field name="instanceId" type="text-medium" is-pk="true"/>
         <field name="drained" type="text-indicator"/>
         <field name="reason" type="text-medium"/>
-        <field name="actionId" type="id"/>
+        <field name="recoveryActionId" type="id"/>
         <field name="changedDate" type="date-time"/>
     </entity>
 </entities>

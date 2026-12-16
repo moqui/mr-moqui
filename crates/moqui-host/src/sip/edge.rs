@@ -178,7 +178,7 @@ pub(crate) fn config_of(values: &[replica::ReplicaValue]) -> Json {
                     "authUsername": auth_text("authUsername"),
                     "realm": auth_text("realm"),
                     "algorithms": if algorithms.is_empty() { vec!["SHA-256".to_string(), "MD5".to_string()] } else { algorithms },
-                    "register": field_text(fields, "registerFlag") == "Y",
+                    "register": field_text(fields, "isRegister") == "Y",
                     "inboundAddresses": comma_list(&field_text(fields, "inboundAddresses")),
                     "emergencyCapable": field_text(fields, "emergencyCapable") == "Y",
                     "fromDomain": Some(field_text(fields, "fromDomain")).filter(|d| !d.is_empty()),
@@ -261,7 +261,7 @@ pub(crate) struct Fallback {
 pub(crate) fn fallback_from(fields: &Json) -> Option<Fallback> {
     let text = |name: &str| Some(field_text(fields, name)).filter(|v| !v.is_empty());
     let fallback = Fallback {
-        voicemail: field_text(fields, "voicemailFlag") == "Y",
+        voicemail: field_text(fields, "isVoicemail") == "Y",
         greeting: text("greetingLocation"),
         forward: text("forwardNumber"),
         forward_seconds: field_text(fields, "forwardSeconds")

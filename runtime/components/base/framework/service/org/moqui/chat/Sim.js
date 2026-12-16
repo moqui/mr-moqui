@@ -170,7 +170,7 @@ function phoneBridge(installId, opts) {
 function touch(bridge) {
     const fields = {deviceLoginKey: String(ec.user.loginKeyId), lastStatusDate: ec.user.nowTimestamp}
     if (bridge.statusId !== "CbsConnected" && bridge.statusId !== "CbsDisabled")
-        Object.assign(fields, {statusId: "CbsConnected", lastErrorText: null})
+        Object.assign(fields, {statusId: "CbsConnected", lastError: null})
     bridge.setFields(fields, true, null, null)
     bridge.update()
 }
@@ -224,7 +224,7 @@ function storeBridge(p) {
                 statusId: "CbsDisabled",
                 lastStatusDate: now,
                 deviceLoginKey: String(ec.user.loginKeyId),
-                lastErrorText: L("Texts on the server turned off on the phone")
+                lastError: L("Texts on the server turned off on the phone")
             },
             true,
             null,
@@ -257,7 +257,7 @@ function storeBridge(p) {
         deviceLoginKey: String(ec.user.loginKeyId),
         statusId: "CbsConnected",
         lastStatusDate: now,
-        lastErrorText: null
+        lastError: null
     }
     let created = false
     if (bridge) {
@@ -804,9 +804,9 @@ function finishSend(p) {
                     remoteEventId: externalEventId,
                     acceptedDate: now,
                     reasonCode: null,
-                    lastErrorText: null,
+                    lastError: null,
                     leaseOwner: null,
-                    leaseExpiresDate: null,
+                    leaseExpireDate: null,
                     nextAttemptDate: null
                 },
                 true,
@@ -845,11 +845,11 @@ function finishSend(p) {
             {
                 statusEnumId: "CdsFailed",
                 reasonCode: "simFailed",
-                lastErrorText: code
+                lastError: code
                     ? ec.resource.expand("The phone did not send it (${code})", "", {code})
                     : L("The phone did not send it"),
                 leaseOwner: null,
-                leaseExpiresDate: null
+                leaseExpireDate: null
             },
             true,
             null,
@@ -862,9 +862,9 @@ function finishSend(p) {
             {
                 statusEnumId: "CdsUncertain",
                 reasonCode: "uncertain",
-                lastErrorText: L("The phone may or may not have sent it"),
+                lastError: L("The phone may or may not have sent it"),
                 leaseOwner: null,
-                leaseExpiresDate: null
+                leaseExpireDate: null
             },
             true,
             null,

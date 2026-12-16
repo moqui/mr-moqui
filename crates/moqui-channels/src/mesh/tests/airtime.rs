@@ -28,6 +28,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::{login, ok, out_text, text, Bed, BRIDGE, MESH, RADIO_ID};
 use crate::mesh::budget::{Meter, ANSWERS_AN_HOUR, BUSY_LINE};
 use crate::mesh::policy::{send_digests, BUSY, DROPPED};
+use crate::mesh::radio::RADIO_STATE;
 
 const WINDOW_MS: i64 = 10 * 60_000;
 
@@ -221,7 +222,7 @@ fn a_commands_answer_goes_first_and_the_oldest_over_the_cap_are_dropped_and_coun
         let session = bed.session.borrow();
         session.as_ref().expect("an open session").write_airtime(&bed.facade);
     }
-    let field = |name: &str| bed.field("moqui.chat.MeshRadio", "meshRadioId", RADIO_ID, name);
+    let field = |name: &str| bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, name);
     assert_eq!(
         (field("droppedCount"), field("queueDepth")),
         ("3".to_string(), "2".to_string())

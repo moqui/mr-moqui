@@ -19,10 +19,11 @@ use std::fs::File;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
+use jiff::tz::TimeZone;
 use moqui_core::driver::ConfDb;
 use moqui_core::entity::crypto::CryptConfig;
 use moqui_lib::error::Error;
-use moqui_tools::etl::snapshot::{source::MAX_PAGE_SIZE, SetDef, SetOption};
+use moqui_tools::etl::snapshot::{source::MAX_PAGE_SIZE, SetDef, SetOption, Zones};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -157,7 +158,24 @@ pub(super) fn private_file(path: &Path) -> Result<File, Error> {
     Ok(file)
 }
 
-pub(super) fn source(path: &Path, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), Error> {
+/// A set's revision with the source's zones, by their names, when they are not UTC: a journal belongs to them too.
+pub(super) fn zoned(revision: &str, database: &str, server: &str) -> String {
+    if database == "UTC" && server == "UTC" {
+        revision.to_string()
+    } else {
+        format!("{revision}-zones-{database}-{server}")
+    }
+}
+
+/// The source's connection, the key of its encrypted fields and the zones Java wrote and printed its instants in.
+/// The hash type of Java's passwords, as the settings name it, when they do (Java's conf `password@encrypt-hash-type`).
+pub(super) type Source = (ConfDb, Option<CryptConfig>, Zones, Option<String>);
+
+/// The password hash types MR verifies a stored password by (moqui-core's `user/password.rs`): SimpleHash's SHA-256 and
+/// SHA-1, and argon2. Java's others (SHA-512, MD5, ...) would leave every imported password unable to sign in.
+const PASSWORD_HASH_TYPES: [&str; 6] = ["SHA-256", "SHA256", "SHA", "SHA-1", "SHA1", "argon2"];
+
+pub(super) fn source(path: &Path, snapshot: &str) -> Result<Source, Error> {
     let mut text = Zeroizing::new(String::new());
     private_file(path)?
         .take(65_537)
@@ -169,7 +187,7 @@ pub(super) fn source(path: &Path, snapshot: &str) -> Result<(ConfDb, Option<Cryp
     decode(&text, snapshot)
 }
 
-fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), Error> {
+fn decode(text: &str, snapshot: &str) -> Result<Source, Error> {
     let invalid = || Error::new("Invalid snapshot source settings");
     let mut settings: Value = serde_json::from_str(text).map_err(|_| invalid())?;
     let read =
@@ -181,24 +199,48 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
     if read(&mut settings, "snapshot", true)? != snapshot {
         return Err(Error::new("Source snapshot identity mismatch"));
     }
+    let mut zones = Vec::with_capacity(2);
     for (name, what) in [
         ("time_zone", "its database's dates and times"),
         ("server_time_zone", "its server"),
     ] {
         let zone = read(&mut settings, name, false)?;
-        if zone.trim().is_empty() {
+        let zone = zone.trim();
+        if zone.is_empty() {
             return Err(Error::new(format!(
                 "The source settings must give {name}, the zone of {what}. Java logs both at its start: \
                  \"Database time zone is\" and \"Default locale ..., time zone\""
             )));
         }
-        if !UTC.contains(&zone.trim()) {
-            return Err(Error::new(format!(
-                "The source's {name} is {zone}. Its columns keep no zone and the import reads them as UTC, so every \
-                 date and time would be wrong by that zone's offset. Only a source in UTC can be imported now"
-            )));
-        }
+        // a zone that is not UTC is read by the converting reader (snapshot::Converting)
+        zones.push(if UTC.contains(&zone) {
+            TimeZone::UTC
+        } else {
+            TimeZone::get(zone).map_err(|_| {
+                Error::new(format!(
+                    "The source's {name} is {zone}, which the time zone database does not have. Give the zone's \
+                     IANA name, as Java logs it"
+                ))
+            })?
+        });
     }
+    let server = zones.pop().ok_or_else(invalid)?;
+    let database = zones.pop().ok_or_else(invalid)?;
+    let hash_type = read(&mut settings, "password_hash_type", false)?;
+    let hash_type = hash_type.trim();
+    let password_hash_type = if hash_type.is_empty() {
+        None
+    } else if PASSWORD_HASH_TYPES
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(hash_type))
+    {
+        Some(hash_type.to_string())
+    } else {
+        return Err(Error::new(format!(
+            "The source's password_hash_type is {hash_type}, which MR cannot verify a password by: it verifies \
+             SHA-256, SHA-1 and argon2, so no imported password of that type would sign in"
+        )));
+    };
     let conf = ConfDb {
         db_type: read(&mut settings, "db_type", true)?,
         host: read(&mut settings, "host", true)?,
@@ -240,7 +282,7 @@ fn decode(text: &str, snapshot: &str) -> Result<(ConfDb, Option<CryptConfig>), E
     {
         return Err(invalid());
     }
-    Ok((conf, crypt))
+    Ok((conf, crypt, Zones { database, server }, password_hash_type))
 }
 
 #[cfg(test)]

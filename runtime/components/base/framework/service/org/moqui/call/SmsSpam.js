@@ -34,6 +34,7 @@
 const NUMBER = 'moqui.call.PhoneNumber'
 const POLICY = 'moqui.call.VoicePolicy'
 const RULE = 'moqui.call.SmsSpamRule'
+const RULE_STATE = 'moqui.call.SmsSpamRuleState'
 const KNOWN = 'moqui.call.SmsSpamNumber'
 const VOTE = 'moqui.call.SmsSpamVote'
 const countersApi = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
@@ -353,13 +354,22 @@ function noteJudged(p) {
   return {}
 }
 
+/**
+ * The rules' counts are their SmsSpamRuleState (D4): each judged text counts there, so it never rewrites a rule the admin
+ * sets. The rule's row is locked, not written, so two texts that match it take turns.
+ */
 function countRules(ruleIds, field, hitDate) {
   for (const smsSpamRuleId of Array.from(new Set(ruleIds))) {
-    const rule = find(RULE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()
-    if (!rule) continue
-    rule.set(field, Number(rule[field] || 0) + 1)
-    if (hitDate) rule.set('lastHitDate', ec.user.nowTimestamp)
-    rule.update()
+    if (!find(RULE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()) continue
+    let state = find(RULE_STATE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()
+    if (!state) {
+      state = ec.entity.makeValue(RULE_STATE)
+      state.setFields({ smsSpamRuleId, hitCount: 0, notSpamCount: 0, spamCount: 0 }, true, null, null)
+      state.create()
+    }
+    state.set(field, Number(state[field] || 0) + 1)
+    if (hitDate) state.set('lastHitDate', ec.user.nowTimestamp)
+    state.update()
   }
 }
 
@@ -556,10 +566,14 @@ function notAdmin() {
 function getFilter() {
   const refusal = notAdmin()
   if (refusal) return refusal
-  return { settings: policy(), ruleList: Array.from(find(RULE).orderBy('ruleTypeEnumId').orderBy('pattern').list()).map((rule) => ({
-    smsSpamRuleId: rule.smsSpamRuleId, ruleTypeEnumId: rule.ruleTypeEnumId, pattern: rule.pattern || null, weight: Number(rule.weight || 0),
-    description: rule.description || null, disabled: rule.disabled === 'Y', hitCount: Number(rule.hitCount || 0),
-    notSpamCount: Number(rule.notSpamCount || 0), spamCount: Number(rule.spamCount || 0), lastHitDate: rule.lastHitDate || null })),
+  const states = new Map(Array.from(find(RULE_STATE).list()).map((row) => [row.smsSpamRuleId, row]))
+  return { settings: policy(), ruleList: Array.from(find(RULE).orderBy('ruleTypeEnumId').orderBy('pattern').list()).map((rule) => {
+    const state = states.get(rule.smsSpamRuleId) || {}
+    return {
+      smsSpamRuleId: rule.smsSpamRuleId, ruleTypeEnumId: rule.ruleTypeEnumId, pattern: rule.pattern || null, weight: Number(rule.weight || 0),
+      description: rule.description || null, disabled: rule.disabled === 'Y', hitCount: Number(state.hitCount || 0),
+      notSpamCount: Number(state.notSpamCount || 0), spamCount: Number(state.spamCount || 0), lastHitDate: state.lastHitDate || null }
+  }),
     voteList: votesList(), trustVotes: TRUST_VOTES }
 }
 
@@ -642,7 +656,10 @@ function deleteRule(p) {
   const refusal = notAdmin()
   if (refusal) return refusal
   const rule = blank(p.smsSpamRuleId) ? null : one(RULE, { smsSpamRuleId: p.smsSpamRuleId })
-  if (rule) rule.delete()
+  if (rule) {
+    find(RULE_STATE).condition('smsSpamRuleId', rule.smsSpamRuleId).deleteAll()
+    rule.delete()
+  }
   return {}
 }
 

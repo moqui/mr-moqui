@@ -152,7 +152,6 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
                         ("tcpHost", Value::string("127.0.0.1")),
                         ("tcpPort", Value::I64(i64::from(hq.port()))),
                         ("strangersEnabled", Value::string("N")),
-                        ("statusId", Value::string("MrsNotConnected")),
                     ],
                 ),
             ] {

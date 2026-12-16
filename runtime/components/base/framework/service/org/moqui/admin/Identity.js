@@ -456,13 +456,20 @@ function accountCredentials(p) {
             fromDate: ms(row.fromDate),
             thruDate: ms(row.thruDate)
         })
-    for (const row of rows(SIP_DEVICE, {userId}).filter(row => all || row.statusId === "SdsActive"))
+    const devices = rows(SIP_DEVICE, {userId}).filter(row => all || row.statusId === "SdsActive")
+    // when a phone last registered is on its state row (SipDeviceState), not the device's
+    const seen = {}
+    if (devices.length)
+        for (const state of find("moqui.call.SipDeviceState", {}).condition("sipDeviceId", "in", devices.map(row => row.sipDeviceId))
+            .selectField("sipDeviceId,lastSeenDate").list())
+            seen[state.sipDeviceId] = state.lastSeenDate
+    for (const row of devices)
         credentials.push({
             kind: "sipDevice",
             credentialId: row.sipDeviceId,
             description: row.name || "Phone",
             fromDate: ms(row.createdDate),
-            lastUsedDate: ms(row.lastSeenDate),
+            lastUsedDate: ms(seen[row.sipDeviceId]),
             thruDate: ms(row.revokedDate)
         })
     return {factorList: factors, singleUseCodeCount: singleUse, credentialList: credentials}
@@ -757,7 +764,7 @@ function endEverywhere(kind, me, pausedJobNames) {
     if (kind === "deviceCredentials")
         return endRows("moqui.security.DeviceCredential", unset("revokedDate"), {revokedDate: now, revokedByUserId: me})
     if (kind === "passDelegations")
-        return endRows("moqui.security.public.DelegatedSession", unset("revokedAt"), {revokedAt: now})
+        return endRows("moqui.security.public.DelegatedSession", unset("revokedDate"), {revokedDate: now})
     if (kind === "ciTokens")
         return (
             endRows("moqui.resource.GitRunner", row => !!row.tokenHash && open("tokenExpireDate")(row), {tokenExpireDate: now}) +

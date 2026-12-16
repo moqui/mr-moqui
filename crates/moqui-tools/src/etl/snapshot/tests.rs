@@ -23,11 +23,14 @@ struct File(PathBuf);
 
 impl File {
     fn new() -> Self {
+        // the clock alone can give two tests starting at once one name (a microsecond clock, as macOS's)
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        Self(std::env::temp_dir().join(format!("moqui-import-{}-{nanos}.sqlite", std::process::id())))
+        Self(std::env::temp_dir().join(format!("moqui-import-{}-{nanos}-{n}.sqlite", std::process::id())))
     }
 
     fn open(&self, set: &Set, target: &str, create: bool) -> Journal {
@@ -504,7 +507,7 @@ fn every_set_of_the_registry_prepares_under_its_own_name_and_revision() {
         assert!(set.revision.starts_with(def.revision), "{}", set.revision);
         assert_eq!(
             set.revision.ends_with("-7"),
-            matches!(def.name, "java-owners" | "java-content")
+            matches!(def.name, "java-owners" | "java-content" | "java-boms")
         );
         journal::plan(&set).unwrap();
     }
@@ -546,6 +549,21 @@ mod sequences_tests;
 #[path = "zone_tests.rs"]
 mod zone_tests;
 
+#[path = "convert_tests.rs"]
+mod convert_tests;
+
+#[path = "shipments_tests.rs"]
+mod shipments_tests;
+
+#[path = "ledger_tests.rs"]
+mod ledger_tests;
+
+#[path = "gateways_tests.rs"]
+mod gateways_tests;
+
+#[path = "preferences_tests.rs"]
+mod preferences_tests;
+
 #[path = "prices_tests.rs"]
 mod prices_tests;
 
@@ -568,3 +586,21 @@ mod rates_tests;
 
 #[path = "approvals_tests.rs"]
 mod approvals_tests;
+
+#[path = "dimensions_tests.rs"]
+mod dimensions_tests;
+
+#[path = "boms_tests.rs"]
+mod boms_tests;
+
+#[path = "schema_tests.rs"]
+mod schema_tests;
+
+#[path = "copy_tests.rs"]
+mod copy_tests;
+
+#[path = "agents_tests.rs"]
+mod agents_tests;
+
+#[path = "held_tests.rs"]
+mod held_tests;

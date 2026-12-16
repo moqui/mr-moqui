@@ -279,7 +279,7 @@ fn turn_answer(caller: &Caller, started: &Started) -> Answer {
         caller
             .facade
             .find(run::RUN)?
-            .eq("runId", Value::string(&started.run_id))
+            .eq("agentRunId", Value::string(&started.run_id))
             .disable_authz()
             .one()
     })?;
@@ -570,11 +570,11 @@ fn last_user_message(caller: &Caller, conversation_id: &str) -> Result<Option<(S
     else {
         return Ok(None);
     };
-    let message_id = text_of(&message, "messageId").unwrap_or_default();
+    let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
     let parts = quietly(|| {
         facade
             .find(run::PART)?
-            .eq("messageId", Value::string(&message_id))
+            .eq("agentMessageId", Value::string(&message_id))
             .eq("partKindEnumId", Value::string("AgpkText"))
             .order_by("partSeq", false)
             .disable_authz()
@@ -816,7 +816,7 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
             caller
                 .facade
                 .find("moqui.agent.AgentHandoff")?
-                .eq("handoffId", Value::string(&handoff_id))
+                .eq("agentHandoffId", Value::string(&handoff_id))
                 .disable_authz()
                 .one()
         })?
@@ -832,8 +832,8 @@ pub(super) fn submitted(caller: &Caller, params: &Params) -> Answer {
     let row = read(caller)?;
     Ok(json!({
         "handoffId": handoff_id,
-        "approvalId": text_of(&row, "approvalId"),
-        "runId": text_of(&row, "runId"),
+        "approvalId": text_of(&row, "agentApprovalId"),
+        "runId": text_of(&row, "agentRunId"),
         "status": handoff_status(text_of(&row, "statusId").as_deref()),
     }))
 }
@@ -850,15 +850,15 @@ pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
         caller
             .facade
             .find("moqui.agent.AgentHandoff")?
-            .eq("handoffId", Value::string(&handoff_id))
+            .eq("agentHandoffId", Value::string(&handoff_id))
             .disable_authz()
             .one()
     })?
     .ok_or_else(|| DrawerError::not_found("hand-off", &handoff_id))?;
     Ok(json!({
         "handoffId": handoff_id,
-        "approvalId": text_of(&row, "approvalId"),
-        "runId": text_of(&row, "runId"),
+        "approvalId": text_of(&row, "agentApprovalId"),
+        "runId": text_of(&row, "agentRunId"),
         "status": handoff_status(text_of(&row, "statusId").as_deref()),
     }))
 }
@@ -1035,7 +1035,7 @@ pub(super) fn feedback(caller: &Caller, params: &Params) -> Answer {
         in_tx(facade, || {
             let Some(mut message) = facade
                 .find(run::MESSAGE)?
-                .eq("messageId", Value::string(&message_id))
+                .eq("agentMessageId", Value::string(&message_id))
                 .for_update(true)
                 .disable_authz()
                 .one()?
@@ -1075,7 +1075,7 @@ pub(super) fn feedback(caller: &Caller, params: &Params) -> Answer {
             }
             message.set("metadataJson", Value::string(metadata.to_string()));
             message.update(facade)?;
-            Ok(Some((feedback, text_of(&message, "runId"))))
+            Ok(Some((feedback, text_of(&message, "agentRunId"))))
         })
     })?;
     let (feedback, run_id) = kept.ok_or_else(|| DrawerError::not_found("assistant message", &message_id))?;

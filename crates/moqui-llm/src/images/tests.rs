@@ -338,7 +338,7 @@ fn a_tools_picture_is_stored_with_its_result_and_goes_with_the_conversation() {
     let kept = artifacts();
     assert_eq!(kept.len(), 1, "the broken one is not kept");
     assert_eq!(text_of(&kept[0], "artifactKind").as_deref(), Some("image"));
-    let artifact_id = text_of(&kept[0], "artifactId").unwrap();
+    let artifact_id = text_of(&kept[0], "agentArtifactId").unwrap();
     let location = format!("dbresource://agent/files/{USER}/{artifact_id}/image/2576.png");
     assert!(bed.facade.read_db_resource_bytes(&location).unwrap().is_some());
 
@@ -611,14 +611,14 @@ fn a_pdf_without_a_browser_says_what_to_do() {
         &bed.facade,
         "moqui.agent.AgentArtifact",
         &[
-            ("artifactId", "900"),
+            ("agentArtifactId", "900"),
             ("artifactKind", "file"),
             ("conversationId", "C1"),
         ],
     );
     let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf"}).to_string();
     let mut part = bed.facade.make_value("moqui.agent.AgentArtifactPart").unwrap();
-    part.set("artifactId", Value::string("900"));
+    part.set("agentArtifactId", Value::string("900"));
     part.set("partSeq", Value::I64(1));
     part.set("dataJson", Value::string(data));
     part.create(&bed.facade).unwrap();

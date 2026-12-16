@@ -26,6 +26,8 @@ pub mod remove;
 pub mod service;
 
 pub const DATA_SET: &str = "moqui.maps.GeoDataSet";
+/// A data set's removal under way (D4: off the cached registry row), the mark remove#GeoData keeps.
+pub const DATA_SET_STATE: &str = "moqui.maps.GeoDataSetState";
 pub const IMPORT: &str = "moqui.maps.GeoDataImport";
 pub const IMPORT_SERVICE: &str = "org.moqui.maps.GeoDataServices.import#GeoData";
 /// The ServiceJob that runs an import in the background, a run of it a run of `import#GeoData`.

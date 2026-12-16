@@ -162,7 +162,7 @@ function getMine() {
     return { phoneNumber: number.phoneNumber, jmp, available, chatBridgeId: jmp ? bridge.chatBridgeId : null,
       statusId: jmp ? bridge.statusId : null, jid: jidOf(number.phoneNumber), elsewhere,
       accountJid: elsewhere ? String(configOf(bridge).jid || '') || null : null,
-      lastErrorText: elsewhere && bridge.statusId !== 'CbsConnected' ? bridge.lastErrorText || null : null }
+      lastError: elsewhere && bridge.statusId !== 'CbsConnected' ? bridge.lastError || null : null }
   })
   return base
 }
@@ -208,8 +208,8 @@ function connectMine(p) {
   } else {
     // a JID elsewhere before: federation now, its account forgotten
     bridge.setFields({ adapterName: ADAPTER, ownerUserId: me, configJson: JSON.stringify({ number: number.phoneNumber,
-      gateway: String(configOf(bridge).gateway || GATEWAY) }), statusId: 'CbsNotConnected', lastStatusDate: now, lastErrorText: null,
-      retryDate: null }, true, null, null)
+      gateway: String(configOf(bridge).gateway || GATEWAY) }), statusId: 'CbsNotConnected', lastStatusDate: now, lastError: null,
+      nextAttemptDate: null }, true, null, null)
     bridge.update()
   }
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
@@ -261,7 +261,7 @@ function connectMineElsewhere(p) {
     number.update()
   } else {
     bridge.setFields({ adapterName: CLIENT_ADAPTER, ownerUserId: me, configJson: JSON.stringify(config), statusId: 'CbsNotConnected',
-      lastStatusDate: now, lastErrorText: null, retryDate: null }, true, null, null)
+      lastStatusDate: now, lastError: null, nextAttemptDate: null }, true, null, null)
     bridge.update()
   }
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
@@ -280,8 +280,8 @@ function disconnectMine(p) {
   // a JID elsewhere: its password is forgotten
   const config = configOf(bridge)
   delete config.password
-  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, retryDate: null, configJson: JSON.stringify(config),
-    lastErrorText: 'disconnected: Disconnected by its owner' }, true, null, null)
+  bridge.setFields({ statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null, configJson: JSON.stringify(config),
+    lastError: 'disconnected: Disconnected by its owner' }, true, null, null)
   bridge.update()
   number.set('messagingBridgeId', null)
   number.update()

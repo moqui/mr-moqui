@@ -462,8 +462,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="RecorderEnd" authenticate="false" allow-remote="false">
         <description>Internal (the media node's recorder): the recorder ended on its own. outcome failed (a full queue, a
-            file or store error: the recording fails with errorText as lastErrorText, its partial files already removed) or
-            limit (it reached calls/recording@max-mb: it stops, with that as lastErrorText). Either way the call goes on and
+            file or store error: the recording fails with errorText as lastError, its partial files already removed) or
+            limit (it reached calls/recording@max-mb: it stops, with that as lastError). Either way the call goes on and
             every leg is told the recording stopped.</description>
         <in-parameters>
             <parameter name="callRecordingId" required="true"/>

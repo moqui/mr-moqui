@@ -41,7 +41,7 @@
 //! `queuedCall` ([`QueuedCall`]), so lists and maps keep their shape (HL-025). The pass submits it
 //! when a slot is free and deletes it when it has run. Tx-commit rules are kept in the outbox, written
 //! in the committing transaction ([`super::outbox`]); the pass runs a row still there after its
-//! `availableDate` with the slots the jobs left.
+//! `nextAttemptDate` with the slots the jobs left.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;

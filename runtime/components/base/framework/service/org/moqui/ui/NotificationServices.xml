@@ -669,28 +669,28 @@ along with this software (see the LICENSE.md file). If not, see
             const toMillis = (value) => value == null || value === '' ? null : Number(value)
             const now = Number(ec.user.nowTimestamp)
             const devices = Array.from(ec.entity.find('moqui.security.user.WebPushSubscription').orderBy('-lastPushDate').limit(500)
-                    .selectField('subscriptionId').selectField('userId').selectField('pushProviderEnumId').selectField('platform').selectField('appId')
+                    .selectField('webPushSubscriptionId').selectField('userId').selectField('pushProviderEnumId').selectField('platform').selectField('appId')
                     .selectField('userAgent').selectField('p256dhKey').selectField('createdDate').selectField('lastRegisteredDate').selectField('lastPushDate')
                     .selectField('lastAckDate').selectField('sentCount').selectField('ackedCount').selectField('failedCount').selectField('failureCount')
                     .selectField('disabledDate').disableAuthz().list())
-            const ids = devices.map((row) => row.subscriptionId)
+            const ids = devices.map((row) => row.webPushSubscriptionId)
             const users = {}, providers = {}, waiting = {}, unacked = {}
             const userIds = Array.from(new Set(devices.map((row) => row.userId).filter((id) => id)))
             if (userIds.length) for (const row of ec.entity.find('moqui.security.UserAccount').condition('userId', 'in', userIds)
                     .selectField('userId').selectField('userFullName').selectField('username').disableAuthz().list()) users[row.userId] = row.userFullName || row.username || row.userId
             for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumTypeId', 'PushProvider').disableAuthz().list()) providers[row.enumId] = row.description
             if (ids.length) {
-                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('subscriptionId', 'in', ids)
-                        .condition('statusEnumId', 'in', ['PosPending', 'PosHeld']).selectField('subscriptionId').disableAuthz().list())
-                    waiting[row.subscriptionId] = (waiting[row.subscriptionId] || 0) + 1
-                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('subscriptionId', 'in', ids).condition('statusEnumId', 'PosSent')
+                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids)
+                        .condition('statusEnumId', 'in', ['PosPending', 'PosHeld']).selectField('webPushSubscriptionId').disableAuthz().list())
+                    waiting[row.webPushSubscriptionId] = (waiting[row.webPushSubscriptionId] || 0) + 1
+                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids).condition('statusEnumId', 'PosSent')
                         .condition('kindEnumId', 'PokMessage').condition('ackedDate', null).condition('sentDate', 'greater-equals', new Date(now - 86400000))
                         .condition('sentDate', 'less', new Date(now - 600000))
-                        .selectField('subscriptionId').disableAuthz().list())
-                    unacked[row.subscriptionId] = (unacked[row.subscriptionId] || 0) + 1
+                        .selectField('webPushSubscriptionId').disableAuthz().list())
+                    unacked[row.webPushSubscriptionId] = (unacked[row.webPushSubscriptionId] || 0) + 1
             }
             for (const row of devices) {
-                const id = row.subscriptionId
+                const id = row.webPushSubscriptionId
                 deviceList.push({subscriptionId: id, userId: row.userId ?? null, userName: users[row.userId] || row.userId || null,
                     providerText: providers[row.pushProviderEnumId || 'PushWeb'] || row.pushProviderEnumId || null, platform: row.platform ?? null,
                     appId: row.appId ?? null, userAgent: row.userAgent ?? null, keyed: !!row.p256dhKey, createdDate: toMillis(row.createdDate),

@@ -15,17 +15,25 @@
 //! Offline ordered snapshot imports. Register no service or web endpoint for these capabilities.
 //! Persist IDs before touching the target. A target commit can be replayed before its checkpoint.
 
+mod agents;
 mod approvals;
 mod audit;
+mod boms;
 mod classifications;
 mod contact_consent;
 mod content;
+mod convert;
+mod copy;
+mod dimensions;
 mod events;
 mod files;
+mod gateways;
 mod grants;
+mod held;
 mod identifications;
 mod invoices;
 mod journal;
+mod ledger;
 mod ledger_config;
 mod marketing;
 mod notes;
@@ -36,12 +44,14 @@ mod party_points;
 mod payments;
 mod people;
 mod periods;
+mod preferences;
 mod prices;
 mod proof;
 mod rates;
 mod registry;
 mod sequences;
 mod shared;
+mod shipments;
 pub mod source;
 mod writer;
 mod zone;
@@ -57,6 +67,8 @@ use journal::{db, decode, encode};
 pub use registry::{Inputs, Prepared, SetDef, SetOption, SETS};
 use source::{SnapshotSource, Table, MAX_PAGE_SIZE};
 pub use writer::{audit_secret, java_secret, EntityTarget};
+pub use convert::Converting;
+pub use source::Zones;
 pub use zone::check_time_zone;
 
 #[derive(Clone, Debug)]
@@ -348,14 +360,19 @@ fn page(
             let result = match &batch {
                 Ok(()) => Ok(()),
                 Err(_) if writes.len() > 1 => target.write(m, std::slice::from_ref(write)),
-                Err(_) => Err(Error::new("target write refused")),
+                Err(err) => Err(Error::new(err.to_string())),
             };
-            entries[i].state = if result.is_ok() {
-                "written"
-            } else {
-                entries[i].reason = Some("target-write-refused".to_string());
-                tracing::error!(mapping=%m.name,key=%entries[i].key,"snapshot target refused row");
-                "failed"
+            entries[i].state = match &result {
+                Ok(()) => "written",
+                Err(err) => {
+                    entries[i].reason = Some("target-write-refused".to_string());
+                    // what the target said, to its first detail: a database's DETAIL line quotes the row's values
+                    let said = err.to_string();
+                    let said = said.split("DETAIL").next().unwrap_or_default().trim();
+                    let said: String = said.chars().take(300).collect();
+                    tracing::error!(mapping=%m.name,key=%entries[i].key,error=%said,"snapshot target refused row");
+                    "failed"
+                }
             };
         }
         hook(m)?;

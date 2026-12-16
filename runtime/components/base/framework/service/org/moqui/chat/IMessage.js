@@ -14,7 +14,7 @@
 //   chat@imessage-self-service is false or the build has no adapter. A user has at most one; the password is write-only.
 // - checkBridge: store#Bridge's checks of an administrator's iMessage bridge.
 //
-// The adapter keeps a bridge's lastErrorText as "code: text" (passwordRefused, connectFailed, oldServer, noPassword,
+// The adapter keeps a bridge's lastError as "code: text" (passwordRefused, connectFailed, oldServer, noPassword,
 // notHttps, disconnected); getMine gives the text of the code in the user's language.
 
 const BRIDGE = 'moqui.chat.ChatBridge'
@@ -294,10 +294,10 @@ function receiveTapback(p) {
   return { outcome: 'sent' }
 }
 
-/** The words of a bridge's status code (its lastErrorText "code: text"), in the user's language; null for none. */
-function errorTextOf(lastErrorText) {
-  if (blank(lastErrorText)) return null
-  const code = String(lastErrorText).split(':')[0].trim()
+/** The words of a bridge's status code (its lastError "code: text"), in the user's language; null for none. */
+function errorTextOf(lastError) {
+  if (blank(lastError)) return null
+  const code = String(lastError).split(':')[0].trim()
   const texts = {
     passwordRefused: 'Your Mac\'s BlueBubbles Server refused the password: enter it again.',
     connectFailed: 'Your Mac could not be reached. The bridge tries again on its own; check that the Mac is on and BlueBubbles Server runs.',
@@ -307,7 +307,7 @@ function errorTextOf(lastErrorText) {
     roomLimit: 'The room limit is reached: new chats are not brought in.',
     disconnected: 'Disconnected by you. Your iMessage rooms keep their history and no longer sync.',
   }
-  return texts[code] ? L(texts[code]) : String(lastErrorText)
+  return texts[code] ? L(texts[code]) : String(lastError)
 }
 
 /** One line of the Mac's health, as the adapter last read it: its server, macOS, the Private API, the Apple ID and the webhook. */
@@ -335,12 +335,12 @@ function getMine() {
   const connected = bridge.statusId === 'CbsConnected'
   const statusText = connected ? ec.resource.expand(L('Connected, ${count} rooms.'), '', { count: roomCount })
     : bridge.statusId === 'CbsDisabled' ? L('Disconnected') : L('Not connected')
-  const code = blank(bridge.lastErrorText) ? null : String(bridge.lastErrorText).split(':')[0].trim()
+  const code = blank(bridge.lastError) ? null : String(bridge.lastError).split(':')[0].trim()
   let health = null
   try { health = bridge.healthJson ? JSON.parse(String(bridge.healthJson)) : null } catch (err) { health = null }
   return { available: built, enabled, hasBridge: true, chatBridgeId: bridge.chatBridgeId, statusId: bridge.statusId, statusText, connected,
     serverUrl: config.serverUrl || null, hasPassword: !blank(config.password), roomCount, errorCode: code,
-    errorText: connected ? null : errorTextOf(bridge.lastErrorText), health, healthText: bridge.statusId === 'CbsDisabled' ? '' : healthTextOf(health, config.syncMinutes) }
+    errorText: connected ? null : errorTextOf(bridge.lastError), health, healthText: bridge.statusId === 'CbsDisabled' ? '' : healthTextOf(health, config.syncMinutes) }
 }
 
 /** The Mac's answer to check#Server (Rust, the imessage feature): {ok, reason}; a build without it is not ok. */
@@ -410,7 +410,7 @@ function connectMine(p) {
     bridge.create()
   } else {
     bridge.setFields({ configJson: JSON.stringify(config), adapterName: ADAPTER, ownerUserId: me, statusId: 'CbsNotConnected', lastStatusDate: now,
-      lastErrorText: null, retryDate: null }, true, null, null)
+      lastError: null, nextAttemptDate: null }, true, null, null)
     bridge.update()
   }
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
@@ -428,8 +428,8 @@ function disconnectMine() {
   if (!bridge) return { chatBridgeId: null }
   const config = configOf(bridge)
   delete config.password
-  bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, retryDate: null,
-    lastErrorText: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with iMessage' }, true, null, null)
+  bridge.setFields({ configJson: JSON.stringify(config), statusId: 'CbsDisabled', lastStatusDate: ec.user.nowTimestamp, nextAttemptDate: null,
+    lastError: 'disconnected: Disconnected by its owner: the rooms keep their history and no longer sync with iMessage' }, true, null, null)
   bridge.update()
   ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
   return { chatBridgeId: bridge.chatBridgeId }

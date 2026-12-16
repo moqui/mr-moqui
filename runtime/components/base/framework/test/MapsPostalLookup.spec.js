@@ -151,7 +151,7 @@ spec({
             })
             // the framework's test adapter, granted here as a component grants its own
             make("moqui.maps.MapAdapter", {
-                adapterKey: ADAPTER,
+                mapAdapterKey: ADAPTER,
                 description: "Spec addresses",
                 contextServiceName: "org.moqui.mapstest.MapsTestServices.get#RecordMapContext"
             })
@@ -189,7 +189,7 @@ spec({
             ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GRANT).deleteAll()
             ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GRANT).deleteAll()
             ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GRANT).deleteAll()
-            ec.entity.find("moqui.maps.MapAdapter").condition("adapterKey", ADAPTER).deleteAll()
+            ec.entity.find("moqui.maps.MapAdapter").condition("mapAdapterKey", ADAPTER).deleteAll()
             ec.entity.find("moqui.security.UserAccount").condition("userId", USER).deleteAll()
             const file = ec.resource.getLocationReference(CSV)
             if (file.getExists()) file.delete()

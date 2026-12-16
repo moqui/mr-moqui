@@ -239,7 +239,7 @@ fn member_of(facade: &EntityFacade, user_id: &str) -> Result<Option<(EntityValue
         };
         let endpoint = facade
             .find(ENDPOINT)?
-            .eq("endpointId", Value::string(endpoint_id))
+            .eq("remoteEndpointId", Value::string(endpoint_id))
             .disable_authz()
             .one()?
             .filter(|row| crate::flag_of(row, "disabled") != Some(true));
@@ -287,7 +287,7 @@ pub fn member_writes(facade: &EntityFacade, user_id: &str) -> Result<Option<bool
         }
         let endpoint = facade
             .find(ENDPOINT)?
-            .eq("endpointId", Value::string(endpoint_id))
+            .eq("remoteEndpointId", Value::string(endpoint_id))
             .disable_authz()
             .one()?
             .filter(|row| crate::flag_of(row, "disabled") != Some(true));
@@ -582,10 +582,10 @@ fn fail_pending_wakes(facade: &EntityFacade, agent_id: &str, why: &str) -> Resul
         .list()?;
     let mut failed = 0;
     for row in waiting.values() {
-        let delivery_id = text_of(row, "deliveryId").unwrap_or_default();
+        let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
         failed += facade
             .find("moqui.agent.AgentPushDelivery")?
-            .eq("deliveryId", Value::string(&delivery_id))
+            .eq("agentPushDeliveryId", Value::string(&delivery_id))
             .condition(moqui_db::sql::Condition::is_null("deliveredDate"))
             .condition(moqui_db::sql::Condition::is_null("failedDate"))
             .disable_authz()
@@ -1194,7 +1194,7 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let endpoint_id = text_of(&agent, "remoteEndpointId").unwrap_or_else(|| agent_id.clone());
     let existing = facade
         .find(ENDPOINT)?
-        .eq("endpointId", Value::string(&endpoint_id))
+        .eq("remoteEndpointId", Value::string(&endpoint_id))
         .for_update(true)
         .one()?;
     // removed: the endpoint stays named by the agent, disabled and with no token, so its user is still known as a
@@ -1216,7 +1216,7 @@ fn store_remote_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out 
         Some(row) => row,
         None => {
             let mut row = facade.make_value(ENDPOINT)?;
-            row.set("endpointId", Value::string(&endpoint_id));
+            row.set("remoteEndpointId", Value::string(&endpoint_id));
             row
         }
     };

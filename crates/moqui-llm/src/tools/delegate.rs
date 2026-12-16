@@ -846,7 +846,7 @@ pub(crate) fn answer_of(ctx: &mut TurnContext<'_>, input: &ToolInput) -> Answere
                 crate::run::held(&facade, &run.run_id, &holder, crate::run::Hold::Lease)?;
                 facade
                     .find(QUESTION)?
-                    .eq("runId", Value::string(&run.run_id))
+                    .eq("agentRunId", Value::string(&run.run_id))
                     .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
                     .eq("statusId", Value::string("AgqOpen"))
                     .disable_authz()

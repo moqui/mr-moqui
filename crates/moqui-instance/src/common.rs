@@ -29,6 +29,11 @@ pub(crate) type Params = BTreeMap<String, Value>;
 pub(crate) type Out = Result<BTreeMap<String, Value>, LibError>;
 
 pub(crate) const APP_INSTANCE: &str = "moqui.server.instance.AppInstance";
+/// An instance with its observed, pairing and seal rows, for reads (K5: each is written on its own entity).
+pub(crate) const INSTANCE_DETAIL: &str = "moqui.server.instance.AppInstanceDetail";
+pub(crate) const INSTANCE_OBSERVED: &str = "moqui.server.instance.AppInstanceObserved";
+pub(crate) const INSTANCE_PAIRING: &str = "moqui.server.instance.AppInstancePairing";
+pub(crate) const INSTANCE_SEAL: &str = "moqui.server.instance.AppInstanceSeal";
 pub(crate) const INSTANCE_ENV: &str = "moqui.server.instance.AppInstanceEnv";
 pub(crate) const INSTANCE_SECRET: &str = "moqui.server.instance.AppInstanceSecret";
 pub(crate) const INSTANCE_DEPENDENCY: &str = "moqui.server.instance.AppInstanceDependency";
@@ -80,6 +85,166 @@ pub(crate) fn one(facade: &EntityFacade, entity: &str, key: &str, id: &str) -> R
         return Ok(None);
     }
     find(facade, entity)?.eq(key, Value::string(id)).one()
+}
+
+const OBSERVED_FIELDS: &[&str] = &[
+    "observedState",
+    "observedHealth",
+    "observedDate",
+    "sealState",
+    "sealCheckedDate",
+    "sealedSince",
+    "clusterMembers",
+    "linkState",
+    "linkCheckedDate",
+    "imageHash",
+    "componentCommits",
+    "schemaHash",
+];
+const PAIRING_FIELDS: &[&str] = &[
+    "pairingTokenHash",
+    "pairingTokenExpireDate",
+    "linkKeyHash",
+    "linkBundleKey",
+    "linkPairedDate",
+    "linkAddress",
+    "linkSignPublic",
+    "sshAddress",
+    "sshUser",
+    "sshHostKey",
+];
+const SEAL_FIELDS: &[&str] = &[
+    "approverSet",
+    "bootstrapDate",
+    "unsealProofKey",
+    "unsealProofTrust",
+    "recoverySetId",
+    "sealBundleDate",
+    "sealBundleHash",
+    "unsealKeyPublic",
+    "unsealKeySignature",
+    "unsealKeyExpireMillis",
+    "unsealAddresses",
+];
+
+/// The extension of AppInstance that holds `name` (K5), or none for a field of the instance's own row.
+pub(crate) fn part_of(name: &str) -> Option<&'static str> {
+    [
+        (INSTANCE_OBSERVED, OBSERVED_FIELDS),
+        (INSTANCE_PAIRING, PAIRING_FIELDS),
+        (INSTANCE_SEAL, SEAL_FIELDS),
+    ]
+    .into_iter()
+    .find(|(_, fields)| fields.contains(&name))
+    .map(|(entity, _)| entity)
+}
+
+/// The instance `id` with its observed, pairing and seal fields (empty where it has none): read only.
+pub(crate) fn detail(facade: &EntityFacade, id: &str) -> Result<Option<EntityValue>, LibError> {
+    one(facade, INSTANCE_DETAIL, "appInstanceId", id)
+}
+
+/// Fields of an instance's extensions, written together by [`Parts::store`]: each on the row of the extension that holds
+/// it (made when the instance has none yet), so the monitor, the link and the sealed start never rewrite the
+/// configuration row a person edits (D4).
+pub(crate) struct Parts {
+    instance_id: String,
+    fields: Vec<(String, Value)>,
+}
+
+impl Parts {
+    pub(crate) fn new(instance_id: &str) -> Self {
+        Self {
+            instance_id: instance_id.to_string(),
+            fields: Vec::new(),
+        }
+    }
+
+    /// Set a field of an extension; a name no extension holds makes [`Parts::store`] fail, naming it, rather than be
+    /// dropped.
+    pub(crate) fn set(&mut self, name: &str, value: Value) {
+        self.fields.push((name.to_string(), value));
+    }
+
+    /// What was set for `name`, last set first.
+    #[cfg(test)]
+    pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        self.fields
+            .iter()
+            .rev()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value)
+    }
+
+    /// Write what was set; nothing when nothing was.
+    ///
+    /// # Errors
+    ///
+    /// A field set that no extension holds (nothing is written then), or a failed read or write.
+    pub(crate) fn store(self, facade: &EntityFacade) -> Result<(), LibError> {
+        if let Some((name, _)) = self.fields.iter().find(|(name, _)| part_of(name).is_none()) {
+            return Err(fail(format!(
+                "{name} is not a field of an AppInstance extension (instance {})",
+                self.instance_id
+            )));
+        }
+        for entity in [INSTANCE_OBSERVED, INSTANCE_PAIRING, INSTANCE_SEAL] {
+            let fields: Vec<&(String, Value)> = self
+                .fields
+                .iter()
+                .filter(|(name, _)| part_of(name) == Some(entity))
+                .collect();
+            if fields.is_empty() {
+                continue;
+            }
+            let mut row = match one(facade, entity, "appInstanceId", &self.instance_id)? {
+                Some(row) => row,
+                None => {
+                    let mut made = facade.make_value(entity)?;
+                    made.set("appInstanceId", Value::string(&self.instance_id));
+                    made.create_if_missing(facade)?;
+                    one(facade, entity, "appInstanceId", &self.instance_id)?
+                        .ok_or_else(|| fail(format!("{entity} {} was not made", self.instance_id)))?
+                }
+            };
+            for (name, value) in fields {
+                row.set(name.as_str(), value.clone());
+            }
+            row.update(facade)?;
+        }
+        Ok(())
+    }
+}
+
+/// Write the fields set on `row`, an instance read with its extensions (`AppInstanceDetail`, [`detail`]): an
+/// extension's on its row, the instance's own on the instance's; nothing when none was set.
+pub(crate) fn store_detail(facade: &EntityFacade, row: &EntityValue) -> Result<(), LibError> {
+    let id = field(row, "appInstanceId");
+    let mut parts = Parts::new(&id);
+    let mut own: Option<EntityValue> = None;
+    for (name, value) in row.fields() {
+        let name: &str = &name[..];
+        if name == "appInstanceId" || !row.is_field_modified(name) {
+            continue;
+        }
+        if part_of(name).is_some() {
+            parts.set(name, value.clone());
+        } else {
+            if own.is_none() {
+                own = Some(
+                    one(facade, APP_INSTANCE, "appInstanceId", &id)?
+                        .ok_or_else(|| fail(format!("No AppInstance {id}")))?,
+                );
+            }
+            if let Some(own) = own.as_mut() {
+                own.set(name, value.clone());
+            }
+        }
+    }
+    if let Some(own) = own {
+        own.update(facade)?;
+    }
+    parts.store(facade)
 }
 
 /// The rows of `entity` whose `key` is `id`.

@@ -406,8 +406,8 @@ feature(
 feature("a retry sends only the failed recipient, and an uncertain delivery waits to be reconciled", {
     when() {
         const scheduleId = String(reportOf("RDA_OWNER").screenScheduledId)
-        const occurrenceId = String(one("moqui.report.ReportOccurrence", {screenScheduledId: scheduleId}).occurrenceId)
-        const row = userId => one("moqui.report.ReportRecipientDelivery", {occurrenceId, userId})
+        const occurrenceId = String(one("moqui.report.ReportOccurrence", {screenScheduledId: scheduleId}).reportOccurrenceId)
+        const row = userId => one("moqui.report.ReportRecipientDelivery", {reportOccurrenceId: occurrenceId, userId})
         const set = (userId, statusId, reasonCode) =>
             sys(() => {
                 const delivery = row(userId)
@@ -419,7 +419,7 @@ feature("a retry sends only the failed recipient, and an uncertain delivery wait
         set("RDA_FRENCH", "RptDlvFailed", "transport-failure")
         set("RDA_EQUAL", "RptDlvUncertain", "uncertain")
         const revision = as("rda.owner", "get#ReportOccurrence", {occurrenceId}).out?.occurrence?.revision
-        const deliveryIds = ["RDA_FRENCH", "RDA_EQUAL", "RDA_OWNER"].map(userId => String(row(userId).deliveryId))
+        const deliveryIds = ["RDA_FRENCH", "RDA_EQUAL", "RDA_OWNER"].map(userId => String(row(userId).reportRecipientDeliveryId))
         const stale = as("rda.owner", "retry#ReportRecipients", {occurrenceId, deliveryIds, expectedRevision: revision + 5})
         const notOwner = as("rda.equal", "retry#ReportRecipients", {occurrenceId, deliveryIds, expectedRevision: revision})
         capture.clear()
@@ -482,9 +482,9 @@ feature("an occurrence run again sends to nobody who was sent it, and leaves an 
             })
         due()
         const occurrenceId = String(
-            one("moqui.report.ReportOccurrence", {screenScheduledId: scheduleId, occurrenceKind: "scheduled"}).occurrenceId
+            one("moqui.report.ReportOccurrence", {screenScheduledId: scheduleId, occurrenceKind: "scheduled"}).reportOccurrenceId
         )
-        const row = userId => one("moqui.report.ReportRecipientDelivery", {occurrenceId, userId})
+        const row = userId => one("moqui.report.ReportRecipientDelivery", {reportOccurrenceId: occurrenceId, userId})
         const set = (userId, statusId, reasonCode) =>
             sys(() => {
                 const delivery = row(userId)
@@ -507,7 +507,7 @@ feature("an occurrence run again sends to nobody who was sent it, and leaves an 
             french: String(row("RDA_FRENCH").statusId),
             equal: String(row("RDA_EQUAL").statusId),
             ownerAttempts: Number(row("RDA_OWNER").attemptCount),
-            statusId: String(one("moqui.report.ReportOccurrence", {occurrenceId}).statusId)
+            statusId: String(one("moqui.report.ReportOccurrence", {reportOccurrenceId: occurrenceId}).statusId)
         }
     },
     then({sentTo, occurrences, french, equal, ownerAttempts, statusId}) {

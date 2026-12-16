@@ -27,12 +27,12 @@ use moqui_mesh::fake::FakeRadioConfig;
 use moqui_mesh::meshcore::{AdvertType, Contact, PublicKey};
 
 use super::{bed, key_of, login, ok, text, Bed, RADIO_ID, WAIT};
+use crate::mesh::radio::RADIO_STATE;
 
 const CARE: &str = "org.moqui.chat.MeshRadioServices";
-const RADIO: &str = "moqui.chat.MeshRadio";
 
 fn radio_field(bed: &Bed, field: &str) -> String {
-    bed.field(RADIO, "meshRadioId", RADIO_ID, field)
+    bed.field(RADIO_STATE, "meshRadioId", RADIO_ID, field)
 }
 
 /// The key request done as the session's step does it every few seconds, now; its outcome.
@@ -377,7 +377,7 @@ fn latest(bed: &Bed, share_id: &str) -> Option<(f64, f64, String)> {
         .facade
         .find("moqui.maps.LocationLatest")
         .unwrap()
-        .eq("shareId", text(share_id))
+        .eq("locationShareId", text(share_id))
         .one()
         .unwrap()?;
     let get = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
@@ -396,7 +396,7 @@ fn share(bed: &Bed, id: &str, take_mesh: bool) -> String {
         &bed.facade,
         "moqui.maps.LocationShare",
         &[
-            ("shareId", text(id)),
+            ("locationShareId", text(id)),
             ("ownerUserId", text("alice")),
             ("label", text("Alice")),
             ("fromDate", moqui_core::user::stamp_value(now)),
@@ -412,7 +412,7 @@ fn share(bed: &Bed, id: &str, take_mesh: bool) -> String {
         &bed.facade,
         "moqui.maps.LocationShareAudience",
         &[
-            ("shareId", text(id)),
+            ("locationShareId", text(id)),
             ("audienceSeqId", text("01")),
             ("audienceTypeEnumId", text("LsaUser")),
             ("userId", text("bob")),

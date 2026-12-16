@@ -160,9 +160,17 @@ fn delete_rows_of(entity: &EntityFacade, repository_id: &str) -> Result<(), Erro
             delete_where(entity, child, &Condition::is_in(key, chunk.to_vec()))?;
         }
     }
+    // the webhooks' last attempts (GitWebhookState), keyed by the webhook
+    let hooks = ids_of(entity, GIT_WEBHOOK, repository_id, "webhookId")?;
+    for chunk in hooks.chunks(ID_BATCH) {
+        delete_where(
+            entity,
+            crate::service::hosting::GIT_WEBHOOK_STATE,
+            &Condition::is_in("webhookId", chunk.to_vec()),
+        )?;
+    }
     // the queued deliveries of its webhooks go with them, as delete#GitWebhook cancels a webhook's
     if entity.table_ready(SYSTEM_MESSAGE) {
-        let hooks = ids_of(entity, GIT_WEBHOOK, repository_id, "webhookId")?;
         for chunk in hooks.chunks(ID_BATCH) {
             let _rows = rows_guard();
             entity
@@ -183,6 +191,8 @@ fn delete_rows_of(entity: &EntityFacade, repository_id: &str) -> Result<(), Erro
         GIT_BRANCH_RULE,
         GIT_LFS_LOCK,
         GIT_COMMIT_PUSH,
+        // what its pushes, fetches and collections left (D4)
+        super::GIT_REPOSITORY_STATE,
     ] {
         delete_where(entity, name, &of_repository)?;
     }

@@ -66,10 +66,18 @@ correction or expiry. Map the legacy date parameter to exactly one period or rep
 
 | Entity | Key now | Finding |
 |---|---|---|
-| `KioskDeviceNotice` | `deviceId` | Not a collision: it is an extension of the framework's `moqui.security.DeviceCredential [deviceId]` (the kiosk is a registered shared device, `hr/KioskIdentity.js:558-560`), holding when a burst of refusals was last told. Keep the name; add the `one-nofk` relationship to `DeviceCredential` so the model says so. It is also the companion entity D4 asks for. |
+| `KioskDeviceNotice` | `deviceCredentialId` | Not a collision: it is an extension of the framework's `moqui.security.DeviceCredential [deviceCredentialId]` (the kiosk is a registered shared device, `hr/KioskIdentity.js:558-560`), holding when a burst of refusals was last told. It takes its parent's key name (the framework renamed it in K3 batch 4A) and has the `one-nofk` relationship to `DeviceCredential`. It is also the companion entity D4 asks for. |
 | `EmploymentApplicationContent` | `applicationContentId` | Goes with the merge into `RecordContent`. |
 | `AttendanceImportRow`, `PayrollExchangeRow` | second part `rowSeqId` | The generic second part the first pass names: `attendanceImportRowSeqId`, `payrollExchangeRowSeqId`, or stay as children of one header each. Low value; the script's list. |
 | `ChecklistStep.operationId` | a `UserLifecycleOperation` id | A foreign key named as an operation key: `userLifecycleOperationId` (the relationship already says so, `ent/Approval...Entities.xml:220`). The same on `EmploymentChange.accessOperationId`: fine, it has a prefix. |
+
+Built (December 16, K3 batch 4D): `KioskDeviceNotice [deviceCredentialId]` with its `one-nofk` relationship to
+`DeviceCredential`; `AttendancePunch.deviceId` and `KioskAttempt.deviceId` to `deviceCredentialId`;
+`PayrollExchangeBatch.transferId` to `transferBatchId` (it names `moqui.server.TransferBatch`); `ChecklistStep.operationId`
+to `userLifecycleOperationId`; `PersonTrainingResult` and `PerformanceReviewStep.invitationId` to `formInvitationId` (Party's
+`FormInvitation` rename). The services' parameters and answers keep `deviceId`, `transferId`, `operationId` and
+`invitationId`. Left: the `rowSeqId` second parts (not decided: "low value"), and `EmploymentApplicationContent`, gone with the `RecordContent` merge (an
+application's files are its `RecordContent` rows). A database made before this change is cleaned and loaded again (R28).
 
 ### 2.5 Extensions (K5)
 
@@ -952,7 +960,12 @@ Typed `date` under a `*Date` name, in new entities, to rename: `PartyResume.from
 `PayrollExchangeRow.payDate`; `PayrollInput.inputDate`; `PayrollExchangeBatch.cutoverDate`. Legacy and kept:
 `EmploymentLeave.fromDate`, `thruDate`; `EmploymentPayHistory.payDate`, `EmploymentPayDetail.payDate`.
 `WorkEffortAllocation.fromDate` is the work domain's. `payDate` is the one to weigh: thirteen `hr/` files name it and
-the legacy entity keeps the name, so `payDay` on the new entities would sit beside `payDate` on the old.
+the legacy entity keeps the name, so `payDay` on the new entities would sit beside `payDate` on the old. Built (December 16): every
+field of the second list is named `*Day` on its entity (`PartyResume.fromDay`, `thruDay`; `ReviewCycle.periodFromDay`,
+`periodThruDay`, `selfDueDay`, `managerDueDay`; `PerformanceReviewStep.dueDay`; `attendanceDay`; `shiftDay`;
+`EmployeeAdvance.requiredDay`, `expectedSettlementDay`; `PayrollGroup.firstPeriodFromDay`; the four `payDay`s;
+`PayrollInput.inputDay`; `PayrollExchangeBatch.cutoverDay`), while the services' parameters and answers keep their `*Date`
+names.
 
 ## 7. The migration map
 
@@ -1036,7 +1049,7 @@ meanings of "step"; accounting sixteen columns on two documents and two legacy e
 | P6 | `EmploymentLeave` | Kept as history with a sequenced id. |
 | P7 | `EmplPositionClassParty` | Keep its periods under sequenced ids for time entries. |
 | P8 | People operation keys | Preserve existing guards during the move to R8. Retain business uniqueness beyond receipt expiry. |
-| P9 | `payDate` to `payDay` on the new payroll entities while the legacy ones keep `payDate` | Rename; the legacy pair is history. |
+| P9 | `payDate` to `payDay` on the new payroll entities while the legacy ones keep `payDate` | Rename; the legacy pair is history. Built (December 16) on `PayrollGroupPeriod`, `PayrollRun`, `Payslip` and `PayrollExchangeRow`; the payroll services' parameters, answers and the history file keep `payDate`. |
 | P10 | `EmploymentChangePay` as an extension for the four salary fields of a change | Yes: they have their own read rule. |
 
 Not checked, beside what the sections say: the BOSS and PASS People screens field by field (searched by name only);

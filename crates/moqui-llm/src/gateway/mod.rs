@@ -758,7 +758,10 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
         [] => return Ok(None),
         [row] => (*row).clone(),
         _ => {
-            let ids: Vec<String> = gateway.iter().filter_map(|row| text_of(row, "clientId")).collect();
+            let ids: Vec<String> = gateway
+                .iter()
+                .filter_map(|row| text_of(row, "llmApiClientId"))
+                .collect();
             tracing::error!(
                 "LlmApiClient rows {} name the same credential with the gateway scope; the call is refused",
                 ids.join(", ")
@@ -766,7 +769,7 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
             return Err("more than one LlmApiClient with the gateway scope names this key".to_string());
         }
     };
-    let client_id = text_of(&row, "clientId").unwrap_or_default();
+    let client_id = text_of(&row, "llmApiClientId").unwrap_or_default();
     if flag_of(&row, "disabled") == Some(true) {
         return Err(format!("client {client_id} is disabled"));
     }
@@ -789,7 +792,7 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
 
 /// Note a client's use, at most once a minute; a write that fails is logged and the call goes on.
 pub(crate) fn note_use(facade: &EntityFacade, row: &moqui_core::entity::EntityValue) {
-    let client_id = text_of(row, "clientId").unwrap_or_default();
+    let client_id = text_of(row, "llmApiClientId").unwrap_or_default();
     let now = jiff::Timestamp::now().as_millisecond();
     let used = row
         .get("lastUsedDate")
@@ -799,7 +802,7 @@ pub(crate) fn note_use(facade: &EntityFacade, row: &moqui_core::entity::EntityVa
         return;
     }
     let noted = facade.make_value(LLM_API_CLIENT).and_then(|mut update| {
-        update.set("clientId", Value::string(&client_id));
+        update.set("llmApiClientId", Value::string(&client_id));
         update.set("lastUsedDate", moqui_core::user::stamp_value(now));
         facade.transactions_for(LLM_API_CLIENT)?.run(
             moqui_core::transaction::TransactionAttribute::ForceNew,
@@ -2371,7 +2374,7 @@ fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some(mut row) = facade
         .find(LLM_API_CLIENT)?
-        .eq("clientId", Value::string(&client_id))
+        .eq("llmApiClientId", Value::string(&client_id))
         .for_update(true)
         .one()?
     else {
@@ -2425,7 +2428,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let existing = match &client_id {
         Some(id) => facade
             .find(LLM_API_CLIENT)?
-            .eq("clientId", Value::string(id))
+            .eq("llmApiClientId", Value::string(id))
             .for_update(true)
             .one()?,
         None => None,
@@ -2503,8 +2506,8 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 .eq(field, Value::string(value))
                 .list()?
                 .iter()
-                .find(|row| has_gateway_scope(row) && text_of(row, "clientId") != client_id)
-                .and_then(|row| text_of(row, "clientId"));
+                .find(|row| has_gateway_scope(row) && text_of(row, "llmApiClientId") != client_id)
+                .and_then(|row| text_of(row, "llmApiClientId"));
             if let Some(other) = other {
                 add_error(format!(
                     "client {other} already has the gateway scope for this credential; one credential may have one gateway client"
@@ -2519,7 +2522,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
         None => {
             let mut row = facade.make_value(LLM_API_CLIENT)?;
             match &client_id {
-                Some(id) => row.set("clientId", Value::string(id)),
+                Some(id) => row.set("llmApiClientId", Value::string(id)),
                 None => row.set_sequenced_id_primary(facade)?,
             }
             row.set("createdDate", moqui_core::user::now_value());
@@ -2548,7 +2551,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     } else {
         row.update(facade)?;
     }
-    let id = row.get("clientId").map(to_plain_string).unwrap_or_default();
+    let id = row.get("llmApiClientId").map(to_plain_string).unwrap_or_default();
     Ok(BTreeMap::from([("clientId".to_string(), Value::string(id))]))
 }
 

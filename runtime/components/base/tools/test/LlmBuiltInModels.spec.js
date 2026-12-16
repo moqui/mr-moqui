@@ -241,7 +241,7 @@ feature("A model for agents is made from a catalog chat model, and refused when 
     then({before, made, again, notChat, row}) {
         before == 0
         made.errors == "" && made.modelId == SMALL_CHAT
-        row != null && row.endpointId != null && row.providerModel == SMALL_CHAT
+        row != null && row.llmEndpointId != null && row.providerModel == SMALL_CHAT
         row.tier == "fast" && row.contextWindow == 8192 && row.maxOutput == 2048
         JSON.parse(row.reasoningJson).none.enable_thinking == false
         again.errors.includes("names " + SMALL_CHAT + " already")

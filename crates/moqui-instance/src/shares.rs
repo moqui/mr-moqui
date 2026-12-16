@@ -159,7 +159,7 @@ pub fn holders(facade: &EntityFacade, instance_id: &str) -> Result<Vec<HolderKey
                     checked_user_id: field(check, "checkedUserId"),
                     checked_encrypt: unhex(&field(check, "checkedEncrypt")).ok()?,
                     checked_verify: unhex(&field(check, "checkedVerify")).ok()?,
-                    checked_at: field(check, "checkedAt").parse().ok()?,
+                    checked_at: field(check, "checkedMillis").parse().ok()?,
                     signature: unhex(&field(check, "signature")).ok()?,
                 })
             })
@@ -195,7 +195,7 @@ pub fn record_shares(
 ) -> Result<(), LibError> {
     let _authz = authz_off();
     let mut row = instance(facade, instance_id)?;
-    let link = managed::pinned_link_key(link_public, &field(&row, "linkKeyFingerprint"))
+    let link = managed::pinned_link_key(link_public, &field(&row, "linkKeyHash"))
         .map_err(|err| fail(format!("the share set of AppInstance {instance_id} is refused: {err}")))?;
     if set_id.is_empty() || set_id.len() > 40 || shares.is_empty() {
         return Err(fail(
@@ -244,7 +244,7 @@ pub fn record_shares(
         }
         if delivery.delivery_id.is_empty()
             || delivery.delivery_id.len() > 40
-            || one(facade, DELIVERY, "deliveryId", &delivery.delivery_id)?.is_some()
+            || one(facade, DELIVERY, "vaultDeliveryId", &delivery.delivery_id)?.is_some()
         {
             return Err(fail(format!("the delivery id {} is not free", delivery.delivery_id)));
         }
@@ -257,7 +257,7 @@ pub fn record_shares(
             for share in shares {
                 let delivery = &share.delivery;
                 let mut sent = facade.make_value(DELIVERY)?;
-                sent.set("deliveryId", Value::string(&delivery.delivery_id));
+                sent.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
                 sent.set("recipientUserId", Value::string(&delivery.recipient_user_id));
                 sent.set("recipientKeyId", Value::string(&delivery.recipient_key_id));
                 sent.set("purpose", Value::string(&delivery.purpose));
@@ -273,14 +273,14 @@ pub fn record_shares(
                 kept.set("shareIndex", Value::I64(i64::from(share.index)));
                 kept.set("holderUserId", Value::string(&delivery.recipient_user_id));
                 kept.set("holderKeyId", Value::string(&delivery.recipient_key_id));
-                kept.set("deliveryId", Value::string(&delivery.delivery_id));
+                kept.set("vaultDeliveryId", Value::string(&delivery.delivery_id));
                 kept.set("threshold", Value::I64(i64::from(threshold)));
                 kept.set("sentDate", now());
                 kept.create(facade)?;
             }
             row.set("linkSignPublic", Value::string(hex(link.as_bytes())));
             row.set("recoverySetId", Value::string(set_id));
-            row.update(facade)?;
+            crate::common::store_detail(facade, &row)?;
             Ok(())
         },
     )?;
@@ -328,7 +328,7 @@ pub fn confirm(facade: &EntityFacade, delivery_id: &str, signature: &str) -> Res
         .ok_or_else(|| fail("a confirmation is its holder's, signed in"))?;
     let _authz = authz_off();
     let mut share = find(facade, SHARE)?
-        .eq("deliveryId", Value::string(delivery_id))
+        .eq("vaultDeliveryId", Value::string(delivery_id))
         .one()?
         .filter(|share| field(share, "holderUserId") == user)
         .ok_or_else(|| fail(format!("No recovery share of yours was delivered as {delivery_id}")))?;
@@ -389,12 +389,8 @@ pub fn offer_unseal_key(
     if key.instance_id != instance_id {
         return Err(fail("the unseal key names another instance"));
     }
-    key.verify(
-        link_public,
-        &field(&row, "linkKeyFingerprint"),
-        moqui_core::user::now_millis(),
-    )
-    .map_err(|err| fail(format!("the unseal key of AppInstance {instance_id} is refused: {err}")))?;
+    key.verify(link_public, &field(&row, "linkKeyHash"), moqui_core::user::now_millis())
+        .map_err(|err| fail(format!("the unseal key of AppInstance {instance_id} is refused: {err}")))?;
     let unseal_public = hex(&key.unseal_public);
     let mut taken = Vec::new();
     if field(&row, "unsealKeyPublic") == unseal_public {
@@ -414,9 +410,9 @@ pub fn offer_unseal_key(
     }
     row.set("unsealKeyPublic", Value::string(&unseal_public));
     row.set("unsealKeySignature", Value::string(hex(&key.signature)));
-    row.set("unsealKeyExpires", Value::I64(key.expires));
+    row.set("unsealKeyExpireMillis", Value::I64(key.expires));
     row.set("linkSignPublic", Value::string(hex(link_public)));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     Ok(taken)
 }
 
@@ -430,7 +426,7 @@ pub fn unseal_key(facade: &EntityFacade, instance_id: &str) -> Result<Option<(Un
     ) else {
         return Ok(None);
     };
-    let expires: i64 = field(&row, "unsealKeyExpires").parse().unwrap_or(0);
+    let expires: i64 = field(&row, "unsealKeyExpireMillis").parse().unwrap_or(0);
     if expires <= moqui_core::user::now_millis() {
         return Ok(None);
     }
@@ -458,7 +454,7 @@ pub fn post_sealed_share(
         return Err(fail("a sealed share is 1 to 4096 bytes"));
     }
     let _authz = authz_off();
-    let expires: i64 = field(&row, "unsealKeyExpires").parse().unwrap_or(0);
+    let expires: i64 = field(&row, "unsealKeyExpireMillis").parse().unwrap_or(0);
     if field(&row, "unsealKeyPublic") != hex(unseal_public) || expires <= moqui_core::user::now_millis() {
         return Err(fail(format!(
             "AppInstance {instance_id} does not ask for shares with that key now: fetch its unseal key again"
@@ -490,12 +486,12 @@ pub fn drop_relay(facade: &EntityFacade, instance_id: &str) {
         for sealed in rows(facade, SEALED_SHARE, "appInstanceId", instance_id)? {
             sealed.delete(facade)?;
         }
-        if let Some(mut row) = one(facade, crate::common::APP_INSTANCE, "appInstanceId", instance_id)? {
+        if let Some(mut row) = crate::common::detail(facade, instance_id)? {
             if !field(&row, "unsealKeyPublic").is_empty() {
                 row.set("unsealKeyPublic", Value::Null);
                 row.set("unsealKeySignature", Value::Null);
-                row.set("unsealKeyExpires", Value::Null);
-                row.update(facade)?;
+                row.set("unsealKeyExpireMillis", Value::Null);
+                crate::common::store_detail(facade, &row)?;
             }
         }
         Ok(())
@@ -519,7 +515,7 @@ fn require_holder(facade: &EntityFacade, instance_id: &str) -> Result<(String, E
     };
     let groups = moqui_core::user::user_group_ids(Some(&user)).unwrap_or_default();
     let _authz = authz_off();
-    let row = one(facade, crate::common::APP_INSTANCE, "appInstanceId", instance_id)?.ok_or_else(refused)?;
+    let row = crate::common::detail(facade, instance_id)?.ok_or_else(refused)?;
     let group = one(facade, ENVIRONMENT, "environmentId", &field(&row, "environmentId"))?
         .map(|environment| field(&environment, "recoveryUserGroupId"))
         .unwrap_or_default();
@@ -579,7 +575,7 @@ pub fn deposit_seal_bundle(facade: &EntityFacade, instance_id: &str, bundle: &st
     )?;
     row.set("sealBundleDate", now());
     row.set("sealBundleHash", Value::string(hash));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     tracing::info!("Instances: deposited the seal bundle of AppInstance {instance_id} into vault {vault_id}");
     Ok(Some(item_id))
 }

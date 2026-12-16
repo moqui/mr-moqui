@@ -75,7 +75,7 @@ fn run_inputs(bed: &Bed, run_id: &str) -> String {
         .facade
         .find(INPUT)
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .list()
         .unwrap();
     rows.values()

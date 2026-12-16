@@ -48,7 +48,7 @@ fn pool_value(pool: &EntityValue) -> Value {
         copy("instanceHostId"),
         copy("poolKind"),
         ("trusted", Value::Bool(is_yes(pool, "trusted"))),
-        ("enabled", Value::Bool(is_yes(pool, "enabled"))),
+        ("enabled", Value::Bool(crate::ci::pool_enabled(pool))),
         copy("maxConcurrent"),
         copy("allowedImages"),
         copy("cpuLimit"),
@@ -133,7 +133,6 @@ fn store_runner_pool(parameters: &Parameters, facade: &EntityFacade) -> Out {
             pool.set("poolName", Value::string("default"));
             pool.set("poolKind", Value::string("container"));
             pool.set("trusted", Value::string("Y"));
-            pool.set("enabled", Value::string("Y"));
             pool.set("maxConcurrent", int(1));
             pool
         }
@@ -176,10 +175,19 @@ fn store_runner_pool(parameters: &Parameters, facade: &EntityFacade) -> Out {
             );
         }
     }
-    for name in ["trusted", "enabled"] {
-        if parameters.contains_key(name) {
-            pool.set(name, yes_no(flag(parameters, name)));
-        }
+    if parameters.contains_key("trusted") {
+        pool.set("trusted", yes_no(flag(parameters, "trusted")));
+    }
+    // the parameter is the interface's enabled; the row keeps disabled (empty is enabled)
+    if parameters.contains_key("enabled") {
+        pool.set(
+            "disabled",
+            if flag(parameters, "enabled") {
+                Value::Null
+            } else {
+                Value::string("Y")
+            },
+        );
     }
     if let Some(kind) = text(parameters, "poolKind") {
         if !matches!(kind.as_str(), "container" | "registered") {

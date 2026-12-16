@@ -72,7 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
-        <entity-find-one entity-name="moqui.server.instance.AppInstance" value-field="appInstance"/>
+        <entity-find-one entity-name="moqui.server.instance.AppInstanceDetail" value-field="appInstance"/>
         <set field="recordFound" from="appInstance != null"/>
         <entity-find entity-name="moqui.server.instance.AppInstanceDependency" list="dependencyList">
             <econdition field-name="appInstanceId"/></entity-find>
@@ -175,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="observedDate"><default-field title="Seen"><display format="yyyy-MM-dd HH:mm"/></default-field></field>
                     <field name="sealState"><default-field title="Seal"><display/></default-field></field>
                     <field name="linkState"><default-field title="Link"><display/></default-field></field>
-                    <field name="imageDigest"><default-field title="Image digest"><display/></default-field></field>
+                    <field name="imageHash"><default-field title="Image digest"><display/></default-field></field>
                 </form-single>
             </box-body></container-box>
 
@@ -205,7 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="${linkError}" type="div" style="text-danger" condition="linkError"/>
                 <label text="${link?.linked ? 'Linked (generation ' + link.generation + ', from ' + link.remote + '), ' + (link.sealState || 'state not reported') + (link.serving ? ', taking commands' : '') : 'Not linked: ' + (link?.linkState || 'never paired')}" type="div" condition="link"/>
                 <label text="Health ${link?.health}, version ${link?.binaryVersion}, schema ${link?.schemaHash || '(sealed)'}, members ${link?.clusterMembers || '-'}" type="div" condition="link?.linked"/>
-                <label text="Its link key: ${link?.linkKeyFingerprint || '(not paired)'}" type="div" condition="link"/>
+                <label text="Its link key: ${link?.linkKeyHash || '(not paired)'}" type="div" condition="link"/>
                 <label text="Paired ${appInstance.linkPairedDate ? ec.l10n.format(appInstance.linkPairedDate, 'yyyy-MM-dd HH:mm') : '-'}; bootstrap bundle taken ${appInstance.bootstrapDate ? ec.l10n.format(appInstance.bootstrapDate, 'yyyy-MM-dd HH:mm') : '-'}; last from ${appInstance.linkAddress || '-'}" type="div" condition="link"/>
                 <label text="This manager's link key: ${link?.managerFingerprint || '(the listener takes no manager links)'}${link?.managerUrl ? ', dialed at ' + link.managerUrl : ''}" type="div" condition="link"/>
             </box-body></container-box>

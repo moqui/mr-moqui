@@ -187,7 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
             room; no row or an empty list: no suggestions.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
-        <field name="suggestionsJson" type="text-long"><description>[{text, ref}]: text is what goes in the composer (1 to
+        <field name="suggestionsJson" type="text-very-long"><description>[{text, ref}]: text is what goes in the composer (1 to
             200 characters), ref the app's own key of it (optional)</description></field>
         <field name="sourceRef" type="text-medium"><description>The app's key of this set (optional), given back on a use
             or a dismiss</description></field>
@@ -205,7 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
             list: no links.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
-        <field name="linksJson" type="text-long"><description>[{label, path}]: label 1 to 40 characters, path a same-server
+        <field name="linksJson" type="text-very-long"><description>[{label, path}]: label 1 to 40 characters, path a same-server
             path of at most 500 characters</description></field>
         <field name="setByUserId" type="id"/>
         <field name="setDate" type="date-time"/>
@@ -502,19 +502,19 @@ along with this software (see the LICENSE.md file). If not, see
             removes the ended share (LocationShares.js).</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="eventSeq" type="number-integer" is-pk="true"/>
-        <field name="shareId" type="id"/>
+        <field name="locationShareId" type="id"/>
         <field name="ownerUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <index name="CHAT_LIVE_SHARE_OWNER"><index-field name="ownerUserId"/></index>
-        <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="shareId"/></index>
+        <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="locationShareId"/></index>
     </entity>
 
     <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
         <description>A room's invite link, /join/&lt;token&gt; (plans/archive/Comms-Messaging.md §18.3 phase 17,
             org.moqui.chat.ChatInviteServices): a private room's moderators make them, any member of a public room. The token
             is found by its hash (tokenHash); its text is kept encrypted, so the room's moderators can copy it and show its QR
-            code again. A link takes people while it is not revoked, not past expiryDate (empty: never), not used up
+            code again. A link takes people while it is not revoked, not past expireDate (empty: never), not used up
             (maxUses, empty: no limit; a join or a request is a use) and its maker may still make one. approvalRequired Y: a
             join is a join request.</description>
         <field name="chatInviteLinkId" type="id" is-pk="true"/>
@@ -524,7 +524,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="label" type="text-medium"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
-        <field name="expiryDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
         <field name="maxUses" type="number-integer"/>
         <field name="useCount" type="number-integer" default="0"/>
         <field name="approvalRequired" type="text-indicator"/>
@@ -612,7 +612,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="changeSeq" type="number-integer" is-pk="true"/>
         <field name="eventSeq" type="number-integer"><description>The message that changed</description></field>
-        <field name="changeJson" type="text-long"/>
+        <field name="changeJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
         <index name="CHAT_ROOM_CHANGE_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
@@ -648,7 +648,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changeKindEnumId" type="id"/>
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
-        <field name="changeJson" type="text-long"/>
+        <field name="changeJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
@@ -750,16 +750,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="webhookToleranceSeconds" type="number-integer"/>
         <field name="statusId" type="id"/>
         <field name="lastStatusDate" type="date-time"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="lastError" type="text-long"/>
         <field name="lastErrorDate" type="date-time"/>
         <field name="sendsPerMinute" type="number-integer"/>
         <field name="ownerUserId" type="id"><description>A bridge that is one person's account (GroupMe): that local user,
             the same as its configJson's ownerUserId, kept plain so their own bridge is found without reading every
             bridge's configuration</description></field>
-        <field name="retryDate" type="date-time"><description>An adapter's own connection (GroupMe's push channel) tries
+        <field name="nextAttemptDate" type="date-time"><description>An adapter's own connection (GroupMe's push channel) tries
             again from then: a refused token, or failures in a row. Whichever node holds the connection reads it, so a
             hand-over keeps the wait</description></field>
-        <field name="healthJson" type="text-long"><description>What the adapter last read of the bridge's own server, as
+        <field name="healthJson" type="text-very-long"><description>What the adapter last read of the bridge's own server, as
             JSON (an iMessage bridge: its Mac's BlueBubbles Server, {serverVersion, osVersion, privateApi, helperConnected,
             imessageAddress, proxyService, webhook {on, reason}, checkedDate}), written by the node that holds the bridge
             and shown by System, Chat Bridges</description></field>
@@ -844,7 +844,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="welcomeDate" type="date-time"/>
         <field name="welcomeReasonCode" type="text-short"><description>Why the welcome text was not sent</description></field>
         <field name="helpReplyDate" type="date-time"><description>The last reply to a HELP of the text member (one a day)</description></field>
-        <field name="metadataJson" type="text-long"><description>What the mapping's adapter keeps of the room, as JSON: a
+        <field name="metadataJson" type="text-very-long"><description>What the mapping's adapter keeps of the room, as JSON: a
             SIM room (CbtSim, org.moqui.chat.SimServices) {members: a group's keys, sorted; subId: the SIM the thread last
             used}</description></field>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
@@ -897,7 +897,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="originEnumId" type="id"/>
         <field name="originDate" type="date-time"/>
         <field name="lastEditOriginDate" type="date-time"/>
-        <field name="metadataJson" type="text-long"/>
+        <field name="metadataJson" type="text-very-long"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatEvent" short-alias="event"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
@@ -975,7 +975,7 @@ along with this software (see the LICENSE.md file). If not, see
             the message an edit, reaction or delete needs first. statusEnumId: CdsPending, CdsAccepted (remoteEventId is the
             network's id), CdsFailed (permanent, or out of attempts: visible, with an authorized retry), CdsUncertain (an
             attempt whose result was lost to a destination that cannot dedupe: it may or may not have arrived). A worker
-            holds a row while it sends (leaseOwner until leaseExpiresDate). The row stays after the event's content is
+            holds a row while it sends (leaseOwner until leaseExpireDate). The row stays after the event's content is
             purged, as a dedupe tombstone, and keeps no message text.</description>
         <field name="chatBridgeDeliveryId" type="id" is-pk="true"/>
         <field name="chatRoomId" type="id"/>
@@ -989,10 +989,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="nextAttemptDate" type="date-time"/>
         <field name="lastAttemptDate" type="date-time"/>
         <field name="leaseOwner" type="text-medium"/>
-        <field name="leaseExpiresDate" type="date-time"/>
+        <field name="leaseExpireDate" type="date-time"/>
         <field name="remoteEventId" type="text-medium"/>
         <field name="reasonCode" type="text-short"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="lastError" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="acceptedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
@@ -1053,15 +1053,16 @@ along with this software (see the LICENSE.md file). If not, see
             (a message, or an edit that may mention someone), so a message that rolls back pushes nothing, and one row
             however many members the room has. The push worker reads the members after the commit, applies the rules, writes
             a PushOutbox row for each device and deletes the job. A worker holds a job while it works it (leaseOwner until
-            leaseExpiresDate); a job a crash left is taken again once its lease runs out.</description>
+            leaseExpireDate); a job a crash left is taken again once its lease runs out.</description>
         <field name="chatPushJobId" type="id" is-pk="true"/>
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <field name="attemptCount" type="number-integer"/>
+        <field name="lastAttemptDate" type="date-time"/>
         <field name="leaseOwner" type="text-medium"/>
-        <field name="leaseExpiresDate" type="date-time"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="lastError" type="text-long"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <index name="CHAT_PUSH_JOB_DATE"><index-field name="createdDate"/></index>
     </entity>
@@ -1076,9 +1077,9 @@ along with this software (see the LICENSE.md file). If not, see
             statusEnumId: PosPending, PosHeld (the user is on do not disturb: sent as one summary when it ends), PosSent
             (its push service took it: sentDate; ackedDate once the app showed it, ack#Push), PosFailed (gone, refused, out
             of tries or out of time), PosDropped (read before it was sent). A worker holds a row while it sends it
-            (leaseOwner until leaseExpiresDate). pushOutboxId is the push id the device acknowledges.</description>
+            (leaseOwner until leaseExpireDate). pushOutboxId is the push id the device acknowledges.</description>
         <field name="pushOutboxId" type="id" is-pk="true"/>
-        <field name="subscriptionId" type="id"/>
+        <field name="webPushSubscriptionId" type="id"/>
         <field name="userId" type="id"/>
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
@@ -1089,22 +1090,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="payloadJson" type="text-very-long"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="nextAttemptDate" type="date-time"/>
+        <field name="lastAttemptDate" type="date-time"/>
         <field name="leaseOwner" type="text-medium"/>
-        <field name="leaseExpiresDate" type="date-time"/>
+        <field name="leaseExpireDate" type="date-time"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"><description>The end of its time to live (4 weeks for a message): not sent after</description></field>
         <field name="sentDate" type="date-time"/>
         <field name="ackedDate" type="date-time"/>
         <field name="clearedDate" type="date-time"><description>A sent message push whose room was read since: its clear is queued</description></field>
         <field name="reasonCode" type="text-short"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="lastError" type="text-long"/>
         <relationship type="one-nofk" related="moqui.security.user.WebPushSubscription" short-alias="device"/>
         <relationship type="one" title="PushOutboxKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
         <relationship type="one" title="PushOutboxStatus" related="moqui.basic.Enumeration" short-alias="status">
             <key-map field-name="statusEnumId"/></relationship>
         <index name="PUSH_OUTBOX_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="PUSH_OUTBOX_DEVICE"><index-field name="subscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
+        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
         <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Push Outbox Kind" enumTypeId="PushOutboxKind"/>
@@ -1178,12 +1180,12 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="MeshRadio" package="moqui.chat" use="transactional" cache="never">
         <description>A radio attached to this server, the one radio of its bridge (chatBridgeId): how it is reached
             (connectionKind serial with serialPath, or tcp with tcpHost and tcpPort: a TCP companion has no authentication,
-            so its host is a loopback or private address unless chat/mesh@tcp-public-hosts is true), and what the adapter
-            last read of it: its key and name, its region preset (never changed from here), its status, last error, last
-            frame and battery, and what it hears (heardJson: the latest contacts and messages, for the Mesh section).
-            strangersEnabled Y: a key linked to no one and added to nothing gets one line of help at most once a day;
-            else (the default) the node stays silent to it. testRequestJson is a test send an administrator asked for,
-            which the node holding the radio sends and answers in testResultText.</description>
+            so its host is a loopback or private address unless chat/mesh@tcp-public-hosts is true), its key and name and
+            its region preset as the radio last said them at a connect (never changed from here), and the settings an
+            administrator stores. What the node holding it reads of it as it runs (its status, last error, last frame,
+            battery, what it hears, its airtime and queue) is its MeshRadioState, so the driver's writes do not change this
+            row. strangersEnabled Y: a key linked to no one and added to nothing gets one line of help at most once a day;
+            else (the default) the node stays silent to it.</description>
         <field name="meshRadioId" type="id" is-pk="true"/>
         <field name="chatBridgeId" type="id"/>
         <field name="networkEnumId" type="id"/>
@@ -1204,22 +1206,10 @@ along with this software (see the LICENSE.md file). If not, see
             radio, so its registered addresses' lines count as verified senders (a chat command), as a serial radio's and
             one on a loopback address do; anyone on that network can take the radio over and post as any registered
             user</description></field>
-        <field name="statusId" type="id"/>
-        <field name="lastStatusDate" type="date-time"/>
-        <field name="lastErrorText" type="text-long"/>
-        <field name="lastErrorDate" type="date-time"/>
-        <field name="lastFrameDate" type="date-time"/>
-        <field name="batteryMv" type="number-integer"/>
-        <field name="heardJson" type="text-very-long"/>
-        <field name="heardDate" type="date-time"/>
-        <field name="testRequestJson" type="text-medium"/>
-        <field name="testResultText" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="MeshNetwork" related="moqui.basic.Enumeration" short-alias="network">
             <key-map field-name="networkEnumId"/></relationship>
-        <relationship type="one" title="MeshRadio" related="moqui.basic.StatusItem" short-alias="status">
-            <key-map field-name="statusId"/></relationship>
         <index name="MESH_RADIO_BRIDGE" unique="true"><index-field name="chatBridgeId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Mesh Network" enumTypeId="MeshNetwork"/>
@@ -1229,6 +1219,73 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusItem statusId="MrsNotConnected" statusTypeId="MeshRadio" sequenceNum="2" description="Not connected"/>
         </seed-data>
     </entity>
+    <entity entity-name="MeshRadioState" package="moqui.chat" use="transactional" cache="never">
+        <description>What the node holding a radio last read of it as it runs (D4: running state off the radio's settings
+            row, so a frame, a refresh or a status change does not change MeshRadio): its status, last error, last frame and
+            battery, what it hears (heardJson: the latest contacts and messages, for the Mesh section), its airtime and
+            queue, its health (CM8) and what its helper says (CM11b); and the test send an administrator asked for
+            (testRequestJson), which the node holding the radio sends and answers in testResultText. Written by
+            crates/moqui-channels (mesh::radio::update_radio, health) and by the test request; no row is a radio its node
+            has not opened yet. Guarded over a mesh as MeshRadio is (GUARDED_ENTITIES): the driver's writes are its own,
+            not a mesh command's.</description>
+        <field name="meshRadioId" type="id" is-pk="true"/>
+        <field name="statusId" type="id"/>
+        <field name="lastStatusDate" type="date-time"/>
+        <field name="lastError" type="text-long"/>
+        <field name="lastErrorDate" type="date-time"/>
+        <field name="lastFrameDate" type="date-time"/>
+        <field name="batteryMv" type="number-integer"/>
+        <field name="heardJson" type="text-very-long"/>
+        <field name="heardDate" type="date-time"/>
+        <field name="testRequestJson" type="text-very-long"><description>A test send an administrator asked for ({to, text}),
+            which the node holding the radio sends, clears and answers in testResultText</description></field>
+        <field name="testResultText" type="text-medium"/>
+        <field name="airtimeLegalPct" type="number-decimal"><description>The region's duty cycle limit for the radio's
+            channel, in percent, as the adapter took it from its preset (written with the preset at connect); 0 for a
+            channel touching an EU alarm band, where the radio sends nothing; empty where none is known</description></field>
+        <field name="airtimeUsedMs" type="number-integer"><description>The airtime spent in the window, as the node holding
+            the radio last wrote it (airtimeDate)</description></field>
+        <field name="airtimeAllowedMs" type="number-integer"><description>The airtime the budget allows in the window,
+            as the adapter last took it from the settings and the radio's frequency</description></field>
+        <field name="airtimeMeasured" type="text-indicator"><description>Y: the radio counts its own airtime (stats,
+            protocol v8); N: estimated from its preset and the bytes sent</description></field>
+        <field name="airtimeDate" type="date-time"/>
+        <field name="queueDepth" type="number-integer"><description>The deliveries waiting on it when last written</description></field>
+        <field name="droppedCount" type="number-integer"><description>The deliveries dropped over the queue cap, in all</description></field>
+        <field name="limitedDate" type="date-time"><description>When a delivery was last held, put in a digest or dropped
+            for the budget</description></field>
+        <field name="unackedCount" type="number-integer"><description>The direct sends waiting for their acknowledgement
+            when last written (at most 8)</description></field>
+        <field name="queueOldestDate" type="date-time"><description>When the oldest delivery waiting on the radio was made,
+            when last written; empty for none</description></field>
+        <field name="downSinceDate" type="date-time"><description>When the radio first lost its link and has not stayed
+            connected two minutes since: kept through a link that drops and comes back, cleared by the node holding it once
+            it has been connected two minutes</description></field>
+        <field name="helperFound" type="text-indicator"><description>Y: the helper's program was found when the radio was
+            last opened; N: not installed (lastError says it needs moqui-gpl-helper); empty for a radio its server drives
+            itself (MeshCore)</description></field>
+        <field name="helperVersion" type="text-short"><description>The helper and its version, as its hello said them
+            (moqui-gpl-helper meshtastic 0.1.0)</description></field>
+        <field name="firmwareVersion" type="text-short"/>
+        <field name="channelUtilPct" type="number-decimal"><description>Percent of the channel's time in use, by every
+            sender, as the radio measures it</description></field>
+        <field name="airUtilTxPct" type="number-decimal"><description>Percent of the last hour the radio spent sending,
+            its own figure, which its airtime budget compares with its share</description></field>
+        <!-- no foreign key: nothing deletes a radio now (its bridge is disabled), and a delete of one by an older member
+            that does not know this row must not fail -->
+        <relationship type="one-nofk" related="moqui.chat.MeshRadio" short-alias="radio"/>
+        <relationship type="one" title="MeshRadio" related="moqui.basic.StatusItem" short-alias="status">
+            <key-map field-name="statusId"/></relationship>
+    </entity>
+    <view-entity entity-name="MeshRadioAndState" package="moqui.chat">
+        <description>A radio with what its node last read of it (MeshRadioState), for the screens, the readiness check and
+            the adapter's reads; the state fields are empty for a radio its node has not opened.</description>
+        <member-entity entity-alias="MR" entity-name="moqui.chat.MeshRadio"/>
+        <member-entity entity-alias="MRS" entity-name="moqui.chat.MeshRadioState" join-from-alias="MR" join-optional="true">
+            <key-map field-name="meshRadioId"/></member-entity>
+        <alias-all entity-alias="MR"/>
+        <alias-all entity-alias="MRS"><exclude field="meshRadioId"/></alias-all>
+    </view-entity>
     <entity entity-name="ChatAddress" package="moqui.chat" use="transactional" cache="never">
         <description>A registered address of a user: in the first version a mesh radio's key (networkEnumId MnMeshCore,
             externalKey its full public key in hex), linked by its holder with a one-time code. Its direct messages to the
@@ -1310,7 +1367,8 @@ along with this software (see the LICENSE.md file). If not, see
             radio set it) of the last command line accepted from it: a later line's may not be earlier</description></field>
         <field name="failureCount" type="number-integer"><description>Failures in a row (a wrong code, a bad MAC, a
             replay, a wrong confirmation): each doubles the wait before the next try, 30 seconds to an hour</description></field>
-        <field name="nextTryDate" type="date-time"/>
+        <field name="nextAttemptDate" type="date-time"><description>No command line from it is taken before then
+            (the backoff of failureCount)</description></field>
         <field name="commandKey" type="text-medium" encrypt="true"><description>An app's command key, 32 random bytes in
             base64url (create#CommandKey, over IP): each command line from it ends with ~(counter).(MAC)</description></field>
         <field name="lastCounter" type="number-integer"><description>The last command counter accepted under the key</description></field>
@@ -1399,6 +1457,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="agentRunId" type="id" is-pk="true"/>
         <field name="meshMark" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
+        <!-- an extension of the run (K5), keyed by its id -->
+        <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
     </entity>
     <!-- ========== end mesh admin ========== -->
     <!-- ========== Outbound policy and airtime (plans/archive/Chat-Mesh.md §4.4, CM4; docs/interfaces/Chat-Bridges.md#a-mappings-policy,
@@ -1447,20 +1507,6 @@ along with this software (see the LICENSE.md file). If not, see
             (a duty cycle is measured over any hour); empty for 60</description></field>
         <field name="queueCap" type="number-integer"><description>The deliveries that may wait on the radio; past it one
             is dropped when nothing of a lower priority waits (Failed, airtimeQueueFull). Empty for 50.</description></field>
-        <field name="airtimeLegalPct" type="number-decimal"><description>The region's duty cycle limit for the radio's
-            channel, in percent, as the adapter took it from its preset (written with the preset at connect); 0 for a
-            channel touching an EU alarm band, where the radio sends nothing; empty where none is known</description></field>
-        <field name="airtimeUsedMs" type="number-integer"><description>The airtime spent in the window, as the node holding
-            the radio last wrote it (airtimeDate)</description></field>
-        <field name="airtimeAllowedMs" type="number-integer"><description>The airtime the budget allows in the window,
-            as the adapter last took it from the settings and the radio's frequency</description></field>
-        <field name="airtimeMeasured" type="text-indicator"><description>Y: the radio counts its own airtime (stats,
-            protocol v8); N: estimated from its preset and the bytes sent</description></field>
-        <field name="airtimeDate" type="date-time"/>
-        <field name="queueDepth" type="number-integer"><description>The deliveries waiting on it when last written</description></field>
-        <field name="droppedCount" type="number-integer"><description>The deliveries dropped over the queue cap, in all</description></field>
-        <field name="limitedDate" type="date-time"><description>When a delivery was last held, put in a digest or dropped
-            for the budget</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatBridgeDelivery" package="moqui.chat">
         <field name="priorityEnumId" type="id"><description>The delivery's priority (ChatBridgePriority) as its adapter
@@ -1527,7 +1573,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="keyKeptDate" type="date-time" enable-audit-log="true"/>
         <field name="keyGivenDate" type="date-time" enable-audit-log="true"><description>When the kept key was last given
             to the radio attached (a replacement)</description></field>
-        <field name="keyRequestJson" type="text-medium" enable-audit-log="true"><description>What an administrator asked of
+        <field name="keyRequestJson" type="text-very-long" enable-audit-log="true"><description>What an administrator asked of
             the key ({op: keep or give, requestedBy, at, expectKey: the radio's public key they saw}), which the node holding
             the radio does and clears, within two minutes, only for that radio and only over serial or a loopback TCP
             address; its outcome in keyResultText</description></field>
@@ -1536,13 +1582,6 @@ along with this software (see the LICENSE.md file). If not, see
             setup by an administrator (set#RadioPosition) and public to everyone on the mesh who hears it; empty for
             none</description></field>
         <field name="advertLongitude" type="number-float"/>
-        <field name="unackedCount" type="number-integer"><description>The direct sends waiting for their acknowledgement
-            when last written (at most 8)</description></field>
-        <field name="queueOldestDate" type="date-time"><description>When the oldest delivery waiting on the radio was made,
-            when last written; empty for none</description></field>
-        <field name="downSinceDate" type="date-time"><description>When the radio first lost its link and has not stayed
-            connected two minutes since: kept through a link that drops and comes back, cleared by the node holding it once
-            it has been connected two minutes</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatAddress" package="moqui.chat">
         <field name="sendPosition" type="text-indicator"><description>Y: its user lets their position go out on the mesh
@@ -1576,20 +1615,10 @@ along with this software (see the LICENSE.md file). If not, see
         never linked. Its registered addresses are MnMeshtastic, externalKey a node's 32-byte public key in hex. What the
         node holding the radio writes of it beyond MeshCore's fields: -->
     <extend-entity entity-name="MeshRadio" package="moqui.chat">
-        <field name="helperFound" type="text-indicator"><description>Y: the helper's program was found when the radio was
-            last opened; N: not installed (the radio's lastErrorText says it needs moqui-gpl-helper); empty for a radio its
-            server drives itself (MeshCore)</description></field>
-        <field name="helperVersion" type="text-short"><description>The helper and its version, as its hello said them
-            (moqui-gpl-helper meshtastic 0.1.0)</description></field>
         <field name="regionName" type="text-short"><description>The radio's region by its network's name (US, EU_868), as
             it last said</description></field>
         <field name="presetName" type="text-short"><description>The radio's modem preset by name (LONG_FAST, CUSTOM), as
             it last said; set on the radio, never changed from here</description></field>
-        <field name="firmwareVersion" type="text-short"/>
-        <field name="channelUtilPct" type="number-decimal"><description>Percent of the channel's time in use, by every
-            sender, as the radio measures it</description></field>
-        <field name="airUtilTxPct" type="number-decimal"><description>Percent of the last hour the radio spent sending,
-            its own figure, which its airtime budget compares with its share</description></field>
         <field name="directTextMax" type="number-integer"><description>The most bytes of text in a direct message on the
             radio's network (its traits: MeshCore 160, Meshtastic 200), which an app's composer shows</description></field>
         <seed-data>

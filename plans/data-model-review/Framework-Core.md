@@ -152,16 +152,43 @@ New entities only; the legacy ones keep theirs. A registry keyed by its code-own
 | `SsoHandoff`, `RegistrationChallenge`, `DelegatedSession` | `handoffId`, `challengeId`, `delegationId` | `ssoHandoffId`, `registrationChallengeId`, `delegatedSessionId` | `handoffId` with `AgentHandoff` |
 | `EdgePairingCode`, `ClientPairingCode` | `pairingCodeId` both | `edgePairingCodeId`, `clientPairingCodeId` | each other |
 | `DeviceCredential`, `DeviceRouteGroup` | `deviceId`, `routeGroupId` | `deviceCredentialId`, `deviceRouteGroupId` | `deviceId` with `KioskDeviceNotice` |
-| `UserAppPassword`, `UserSshKey` | `appPasswordId`, `sshKeyId` | `userAppPasswordId`, `userSshKeyId` | |
-| `VaultLease`, `VaultKeyCheck`, `VaultDeviceMemory`, `VaultPersonalKey`, `VaultRecoveryKey`, `VaultRecoverySession` | `leaseId`, `keyCheckId`, `deviceMemoryId`, `personalKeyId`, `recoveryKeyId`, `recoverySessionId` | each with `vault` in front | |
-| `InstanceEnvironment`, `InstanceCluster` | `environmentId`, `clusterId` | `instanceEnvironmentId`, `instanceClusterId` | `GitCiEnvironment` |
-| `EdgeQueueItem`, `EdgeMailDelivery`, `ServiceOutbox` | `queueItemId`, `mailDeliveryId`, `outboxId` | `edgeQueueItemId`, `edgeMailDeliveryId`, `serviceOutboxId` | `outboxId` with `ForumOutbox` |
-| `ClusterMessage`, `HttpSession` | `messageId`, `sessionId` | `clusterMessageId`, `httpSessionId` | `messageId` with `AgentMessage` |
+| `UserAppPassword`, `UserSshKey` | `appPasswordId`, `sshKeyId` | `userAppPasswordId`, `userSshKeyId`. Not required now: left for later. | |
+| `VaultLease`, `VaultKeyCheck`, `VaultDeviceMemory`, `VaultPersonalKey`, `VaultRecoveryKey`, `VaultRecoverySession` | `leaseId`, `keyCheckId`, `deviceMemoryId`, `personalKeyId`, `recoveryKeyId`, `recoverySessionId` | each with `vault` in front. Not required now: left for later. | |
+| `InstanceEnvironment`, `InstanceCluster` | `environmentId`, `clusterId` | `instanceEnvironmentId`, `instanceClusterId`. Not required now: left for later. | `GitCiEnvironment` (now `gitCiEnvironmentId`) |
+| `EdgeQueueItem`, `EdgeMailDelivery`, `ServiceOutbox` | `queueItemId`, `mailDeliveryId`, `outboxId` | `edgeQueueItemId`, `edgeMailDeliveryId` (not required now: left for later), `serviceOutboxId` (built) | `outboxId` with `ForumOutbox` |
+| `ClusterMessage`, `HttpSession` | `messageId`, `sessionId` | `clusterMessageId` (built), `httpSessionId` (not required now: left for later) | `messageId` with `AgentMessage` |
 | `ClusterMember`, `InstanceDrain` | `instanceId` both | Keep: `InstanceDrain` is an extension of the member; `SipNode` and `CallMediaNode` (the comms read's) are the same id. | |
 | `EdgeClient` | `pairedNodeId` | Keep: every edge entity refers to it by this name. | |
 
 `DeviceCredential.deviceId` and the vault ids are named in client protocols; not checked which renames reach a wire
 format.
+
+**Built (December 15), the collisions and the small ones.** `VaultDelivery` (`vaultDeliveryId`, with
+`VaultEvent.vaultDeliveryId` and `InstanceRecoveryShare.vaultDeliveryId`), `WebPushSubscription`
+(`webPushSubscriptionId`, with `PushOutbox.webPushSubscriptionId`), the five recovery entities (`recoveryActionId`,
+`recoveryPolicyId`, `recoveryDecisionId`, `recoveryAdapterId`, `recoveryControlId`, with every field of the monitor
+package that names them, `InstanceDrain.recoveryActionId` among them), `MonitorIncident`, `MonitorRegression`,
+`MonitorBaseline` (`monitor*Id`, with their children), `SyntheticCheck`, `ScrapeTarget`, `IngestKey`, `TransferTarget`
+and `TransferBatch` (`transferTargetId`, `transferBatchId`, with `TransferItem.transferBatchId`), `SecretKeyring`
+(`secretKeyringId`, with `SecretKeyringAck`), `SsoHandoff`, `RegistrationChallenge`, `DelegatedSession`,
+`EdgePairingCode`, `ClientPairingCode`, `DeviceCredential` (`deviceCredentialId`) and `DeviceRouteGroup`
+(`deviceRouteGroupId`, also on the credential), `ServiceOutbox` (`serviceOutboxId`) and `ClusterMessage`
+(`clusterMessageId`). The services' parameters and answers keep their names (`deliveryId`, `subscriptionId`,
+`incidentId`, `actionId`, `targetId`, `checkId`, `keyId`, `deviceId`, `routeGroupId`, `handoffId`, `transferId`):
+the monitor answers map each row's key back (`regression::row_json`), the transfer library gives each registration its
+`targetId` (`DataTransferLib.checked`), and the device, vault event, ingest key and keyring answers name the old key. The
+device cookie, the vault's signed records and the push `pushId` carry values, not names, and are unchanged. Kept:
+`SecretAccessLog.keyId` (a key version written as text in a log, not a reference) and the vault and `InstanceHost`
+`environmentId` (a value, the CI environment of machine access; the AEAD takes the value, not the field's name). The
+app entities that name a renamed key by its old name (`PayrollExchangeBatch.transferId`, the kiosk and attendance
+entities' `deviceId`) go with the Mantle key batch. Not required now and left for later: `InstanceEnvironment`,
+`InstanceCluster`, `HttpSession`, `EdgeQueueItem`, `EdgeMailDelivery`, `UserAppPassword`, `UserSshKey` and the six vault
+keys. Their collisions are gone (`GitCiEnvironment` is `gitCiEnvironmentId`, `ClusterMessage` `clusterMessageId`,
+`ServiceOutbox` `serviceOutboxId`), so they are unshared names free to fix when their package next changes. A database
+made before this batch is cleaned and loaded again (R28), and so are what holds the old names as text: a saved SQL
+query, a grid view or an ETL mapping that names an old column is edited by hand. A rolling cluster upgrade across this
+batch is a full stop: `ClusterMessage` and `ServiceOutbox` are read by field name by every member, so an old and a new
+member cannot share them.
 
 ### Extensions (K5)
 
@@ -174,6 +201,15 @@ fields are four groups, three of which are written by a loop and not by the pers
 | `AppInstancePairing` (not `AppInstanceLink`, the name of a retired Java entity with another key, [4](#4-parallel-legacy-and-new-models)) | `pairingTokenHash`, `pairingTokenExpires`, `linkKeyFingerprint`, `linkBundleKey`, `linkPairedDate`, `linkAddress`, `linkSignPublic`, `sshAddress`, `sshUser`, `sshHostKey` | The pairing of the parent with the instance: a one-use token and pinned keys (`crates/moqui-instance/src/link.rs`). |
 | `AppInstanceSeal` | `approverSet`, `bootstrapDate`, `unsealProofKey`, `unsealProofTrust`, `recoverySetId`, `sealBundleDate`, `sealBundleHash`, `unsealKeyPublic`, `unsealKeySignature`, `unsealKeyExpires`, `unsealAddresses` | Sealed-secrets state of the instance. |
 | stays on `AppInstance` | `instanceKindId`, `environmentId`, `clusterId`, `hostPort`, `networkName`, `tlsCertificate`, `databaseName`, `databaseUser`, `desiredStateEnumId` | What a person sets. |
+
+Built (December 15): the three extensions, with the view `AppInstanceDetail` that reads an instance with them
+(`crates/moqui-instance` `common::detail`, `Parts`, `store_detail`); in the move `imageDigest` became `imageHash`,
+`linkKeyFingerprint` `linkKeyHash`, `pairingTokenExpires` `pairingTokenExpireDate`, and `unsealKeyExpires`, which the
+unseal key's signature covers, `unsealKeyExpireMillis`. The SSH fields are on `AppInstancePairing` as the table says.
+A database made before this batch is not converted: the table check adds the new columns and companion tables beside
+the old ones (a moved field's values are left behind, and an `enabled` that was N reads as on through its empty new
+`disabled`), so a development, test or demo database made before it is cleaned and loaded again (R28, [Run-Deploy,
+upgrade steps](../../docs/Run-Deploy.md)). Edge pairs and mail edge nodes upgrade in lockstep with their server.
 
 **Protection by name.** `AppInstance`, `UserLoginKey` and `DeviceCredential` are guarded by their entity names, in
 `sensitive.rs` (`crates/moqui-entity/src/entity`) and `GUARDED_ENTITIES`
@@ -347,10 +383,10 @@ The proposed set is `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `lastE
 
 | Entity | Has | Differs |
 |---|---|---|
-| `ServiceOutbox` (new) | `availableDate`, `attemptCount`, `lastAttemptDate`, `lastError` (`text-very-long`), `phase` | `availableDate` is `nextAttemptDate`. No lease: the scheduler pass runs it. |
-| `EdgeQueueItem` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `leaseOwner`, `leaseExpiresDate`, `lastErrorText`, `failedDate`, `waitCount`, `statusEnumId` | `leaseExpiresDate` to `leaseExpireDate`; `lastErrorText` to `lastError`; `statusEnumId` is a lifecycle ([6](#6-fields)). |
+| `ServiceOutbox` (new) | `availableDate`, `attemptCount`, `lastAttemptDate`, `lastError` (`text-very-long`), `phase` | `availableDate` is `nextAttemptDate` (renamed, built). No lease: the scheduler pass runs it. |
+| `EdgeQueueItem` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `leaseOwner`, `leaseExpiresDate`, `lastErrorText`, `failedDate`, `waitCount`, `statusEnumId` | `leaseExpiresDate` to `leaseExpireDate`; `lastErrorText` to `lastError` (both built); `statusEnumId` is a lifecycle ([6](#6-fields)). |
 | `EdgeMailDelivery` (new) | `attemptCount`, `nextAttemptDate`, `lastAttemptDate`, `lastReplyText`, `failedJson`, `sentCount`, `bouncedCount`, `statusEnumId` | No `lastError` (the reply text serves); the status as above. |
-| `TransferBatch`, `TransferItem` (new) | `state`, `lastError`; `result`, `errorMessage`, `attemptCount` | A batch a person runs, not a retried queue: only `errorMessage` to `lastError`, and `state` ([6](#6-fields)). |
+| `TransferBatch`, `TransferItem` (new) | `state`, `lastError`; `result`, `errorMessage`, `attemptCount` | A batch a person runs, not a retried queue: only `errorMessage` to `lastError` (built; the services' rows keep `errorMessage`, as `inputFingerprint` stays their name for the batch's `inputHash`), and `state` ([6](#6-fields)). |
 | `SystemMessage` (legacy) | `failCount`, `lastAttemptDate`, `processedDate`, `statusId`; errors as `SystemMessageError` rows | Legacy names stay. The port added seven fields and Mantle seven more ([7](#7-the-migration-map)). |
 | `DataFeedPending`, `ClusterMessage` | no retry fields | Not queues with tries. |
 
@@ -462,11 +498,11 @@ they become one `[blockScope, sourceKey]` entity is the comms read's.
 | `UserAppCode` | `codeHash`, the key | `expireDate` | `usedDate` | The form to copy. |
 | `EdgePairingCode` | `codeHash`, unique | `expireDate` | `usedDate` | |
 | `ClientPairingCode` | `codeHash`, **no unique index** | `expireDate` | `usedDate` | `attempts` for `attemptCount`. Package `moqui.security`, defined in agent-code, named in no code but a guard list (`mesh_admin.rs`): out with Q6. Moved instead into the framework's `EdgeEntities.xml` (M11, as decided), now with a unique index on `codeHash`. |
-| `RegistrationChallenge` | `tokenHash`, unique | `expiresAt` | `consumedAt` | `expireDate`, `usedDate`. |
-| `SsoHandoff` | `codeHash` and `verifierHash`, **no index** | `expiresAt`, `codeExpiresAt` | `consumedAt` | `expireDate`, `codeExpireDate`, `usedDate`. `state` is OAuth's parameter, not a lifecycle: `oauthState`. Found by `handoffId`. |
-| `DelegatedSession` | `tokenHash`, unique | `expiresAt` | `revokedAt` | `issuedAt` to `createdDate`, `expireDate`, `revokedDate`. |
-| `SignatureReplay` | `replayHash`, the key | `expireStamp`, integer milliseconds | `worked` | `expireDate` unless the integer is deliberate; not checked (`crates/moqui-core/src/service/replay_store.rs`). |
-| `AppInstance` | `pairingTokenHash` | `pairingTokenExpires` | | `pairingTokenExpireDate`. |
+| `RegistrationChallenge` | `tokenHash`, unique | `expiresAt` | `consumedAt` | `expireDate`, `usedDate` (built). |
+| `SsoHandoff` | `codeHash` and `verifierHash`, **no index** | `expiresAt`, `codeExpiresAt` | `consumedAt` | `expireDate`, `codeExpireDate`, `usedDate`. `state` is OAuth's parameter, not a lifecycle: `oauthState` (built; the PASS service keeps its `state` parameter). Found by `handoffId`. |
+| `DelegatedSession` | `tokenHash`, unique | `expiresAt` | `revokedAt` | `issuedAt` to `createdDate`, `expireDate`, `revokedDate`, and `accountStamp` to `credentialHash` (built; `issue#Delegation` still answers `expiresAt`). |
+| `SignatureReplay` | `replayHash`, the key | `expireStamp`, integer milliseconds | `worked` | Built: `expireDate`, a date-time: the hold is not among the bytes of any signature (`crates/moqui-core/src/service/replay_store.rs`). |
+| `AppInstance` | `pairingTokenHash` | `pairingTokenExpires` | | `pairingTokenExpireDate`, on `AppInstancePairing` (built). |
 
 One name for the hash: **`tokenHash`** for a token the server made and a client presents, **`codeHash`** for a code a
 person types; both are in use and say something, so two names, with `*Digest` gone. All are made by
@@ -575,7 +611,7 @@ ids that a merge would need, except `TransferTarget`'s mappings, which name enti
 
 | Entity | Fields | Written by | Proposal |
 |---|---|---|---|
-| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | `lastUsedDate` and `lastAuthDate` to a companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. `strongAuthDate` and `reauthPasswordDate` stay: they are evidence that a later check relies on (`user/login.rs:2343-2356`), not usage, and change only at a strong sign-in or re-authentication. |
+| `UserLoginKey` (legacy) | `lastUsedDate`, `lastAuthDate`, `strongAuthDate`, `reauthPasswordDate`, added by the port | Each authenticated request or re-authentication | Built: `UserLoginKeyUse [loginKey]` with the view `UserLoginKeyAndUse` for the device list. `lastUsedDate` and `lastAuthDate` to a companion `UserLoginKeyUse [loginKey]`: the key row is a credential, and every use rewrites it. `strongAuthDate` and `reauthPasswordDate` stay: they are evidence that a later check relies on (`user/login.rs:2343-2356`), not usage, and change only at a strong sign-in or re-authentication. |
 | `UserAppPassword`, `DeviceCredential`, `IngestKey`, `Vault` | `lastUsedDate`; `lastSeenDate`, `lastSeenAddress`, `lastSeenAgent`; `lastSeen`; `lastOpenedDate` | Each use | The same: a `*Use` companion keyed by the owner. |
 | `WebPushSubscription` | nine counters and dates (`sentCount`, `ackedCount`, `failedCount`, `failureCount`, `lastPushDate`, ...) | Each push | A companion; the subscription row is the browser's registration. |
 | `ScrapeTarget`, `SyntheticCheck`, `AcmeName`, `ConnectionCheck`, `EdgeClient` | `lastScrapeDate`, `lastStatus`, `lastSamples`, `lastError`; `lastCheckDate`, ...; `lastConnectDate`, `lastAddress`, `lastMemberId` | A loop | `ConnectionCheck` is already the companion of a connection. The monitor's two and `EdgeClient` mix configuration with the last result: companions. |

@@ -51,8 +51,8 @@ function embed(model, texts, opts) {
 ";
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmModel modelId="ml-embed" endpointId="local" providerModel="tiny-embed"/>
-    <moqui.llm.LlmModel modelId="ml-classify" endpointId="local" providerModel="tiny-classify"/>
+    <moqui.llm.LlmModel modelId="ml-embed" llmEndpointId="local" providerModel="tiny-embed"/>
+    <moqui.llm.LlmModel modelId="ml-classify" llmEndpointId="local" providerModel="tiny-classify"/>
     <moqui.llm.LlmFeatureBinding featureId="embed" modelId="ml-embed" reasoningLevel="none"/>
     <moqui.llm.LlmFeatureBinding featureId="classify" modelId="ml-classify" reasoningLevel="none"/>
 </entity-facade-xml>"#;
@@ -89,7 +89,9 @@ fn a_feature_bound_to_a_catalog_model_on_the_local_endpoint_runs_on_the_built_in
     match moqui_llm::local::remote::built_helper() {
         Some(helper) => std::env::set_var("moqui_conf__ml__helper", helper),
         None => {
-            eprintln!("passed over: no moqui-ml-helper built (cargo build -p moqui-ml-helper, or name it in MOQUI_ML_HELPER)");
+            eprintln!(
+                "passed over: no moqui-ml-helper built (cargo build -p moqui-ml-helper, or name it in MOQUI_ML_HELPER)"
+            );
             return;
         }
     }
@@ -180,7 +182,7 @@ fn a_feature_bound_to_a_catalog_model_on_the_local_endpoint_runs_on_the_built_in
 }
 
 const ASR_DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmModel modelId="ml-asr" endpointId="local" providerModel="qwen3-asr-0.6b"/>
+    <moqui.llm.LlmModel modelId="ml-asr" llmEndpointId="local" providerModel="qwen3-asr-0.6b"/>
     <moqui.llm.LlmFeatureBinding featureId="transcribe" modelId="ml-asr" reasoningLevel="none"/>
 </entity-facade-xml>"#;
 

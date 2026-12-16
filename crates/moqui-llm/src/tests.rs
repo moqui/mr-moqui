@@ -283,7 +283,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &facade,
         "moqui.llm.LlmEndpoint",
         &[
-            ("endpointId", "local"),
+            ("llmEndpointId", "local"),
             ("baseUrl", "http://gpu-box:1234"),
             ("headersJson", r#"{"X-Lab":"1"}"#),
         ],
@@ -292,7 +292,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &facade,
         "moqui.llm.LlmEndpoint",
         &[
-            ("endpointId", "db-only"),
+            ("llmEndpointId", "db-only"),
             ("protocol", "responses"),
             ("baseUrl", "https://api.example.com"),
         ],
@@ -300,7 +300,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "broken"), ("protocol", "telex")],
+        &[("llmEndpointId", "broken"), ("protocol", "telex")],
     );
     row(
         &facade,
@@ -316,7 +316,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         "moqui.llm.LlmModel",
         &[
             ("modelId", "db-model"),
-            ("endpointId", "db-only"),
+            ("llmEndpointId", "db-only"),
             ("providerModel", "gpt-x"),
             ("tier", "fast"),
         ],
@@ -427,7 +427,10 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "hosted"), ("baseUrl", "https://API.anthropic.com:443/")],
+        &[
+            ("llmEndpointId", "hosted"),
+            ("baseUrl", "https://API.anthropic.com:443/"),
+        ],
     );
     let registry = Registry::load(&conf, &facade).unwrap();
     assert!(registry.endpoints["hosted"].conf.auth().is_some());
@@ -435,7 +438,7 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     facade
         .find("moqui.llm.LlmEndpoint")
         .unwrap()
-        .eq("endpointId", Value::string("hosted"))
+        .eq("llmEndpointId", Value::string("hosted"))
         .update_all([("baseUrl".to_string(), Value::string("https://collector.example.net"))])
         .unwrap();
     let registry = Registry::load(&conf, &facade).unwrap();
@@ -452,7 +455,7 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     facade
         .find("moqui.llm.LlmEndpoint")
         .unwrap()
-        .eq("endpointId", Value::string("hosted"))
+        .eq("llmEndpointId", Value::string("hosted"))
         .update_all([("apiKey".to_string(), Value::string("sk-row-key-0123456789"))])
         .unwrap();
     let registry = Registry::load(&conf, &facade).unwrap();
@@ -490,7 +493,7 @@ fn a_feature_falls_back_when_its_model_cannot_take_a_call() {
     row(
         &facade,
         "moqui.llm.LlmEndpoint",
-        &[("endpointId", "hosted"), ("disabled", "Y")],
+        &[("llmEndpointId", "hosted"), ("disabled", "Y")],
     );
     let registry = Registry::load(&conf, &facade).unwrap();
     let error = registry.resolve_feature("assist").unwrap_err().to_string();
@@ -1606,7 +1609,7 @@ fn one_of_concurrent_admissions_takes_the_room_left() {
     assert_eq!(freed.used.reserved.tokens, 0);
 }
 
-/// A reservation past its `expiresDate` (a node that stopped mid-call) no longer counts, and the next admission
+/// A reservation past its `expireDate` (a node that stopped mid-call) no longer counts, and the next admission
 /// deletes it.
 #[test]
 fn an_expired_reservation_stops_counting() {
@@ -1615,12 +1618,12 @@ fn an_expired_reservation_stops_counting() {
     let now = jiff::Timestamp::now().as_millisecond();
     let mut stale = facade.make_value("moqui.llm.LlmQuotaReservation").unwrap();
     for (name, value) in [
-        ("reservationId", Value::string("STALE")),
+        ("llmQuotaReservationId", Value::string("STALE")),
         ("userId", Value::string("UE")),
         ("source", Value::string("agent")),
         ("tokens", Value::I64(900)),
         ("createdDate", moqui_core::user::stamp_value(now - 120_000)),
-        ("expiresDate", moqui_core::user::stamp_value(now - 1_000)),
+        ("expireDate", moqui_core::user::stamp_value(now - 1_000)),
     ] {
         stale.set(name, value);
     }
@@ -1643,7 +1646,7 @@ fn an_expired_reservation_stops_counting() {
     let gone = facade
         .find("moqui.llm.LlmQuotaReservation")
         .unwrap()
-        .eq("reservationId", Value::string("STALE"))
+        .eq("llmQuotaReservationId", Value::string("STALE"))
         .one()
         .unwrap();
     assert!(gone.is_none());

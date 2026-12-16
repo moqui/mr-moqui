@@ -561,6 +561,9 @@ The other way about, [Assist-Upgrades](Assist-Upgrades.md) moved two of agent-co
 (2026-12-15): Assist's code uses them on the first two, and on a trigger only Agent Code's threads do. It also added
 `AgentDefinition.modes` and `planInstructionsLocation`, and `LlmModel.imageMaxSide`. An image and a plan are kinds of
 `AgentArtifact`, not entities of their own.
+On 2026-12-16 its last batches added `moqui.call.CallAssistLook` (with the run and the call it belongs to),
+`AgentArtifact.chatAttachmentId`, `CallCaptions.assistLookOn`, `CallParticipant.assistLookOff` and
+`UserLoginHistory.madeForEnumId` (`LoginMadeFor`), named by the rules here, and gave the mode fields their relationships.
 
 ## 5. Denormalized, derived and redundant fields
 

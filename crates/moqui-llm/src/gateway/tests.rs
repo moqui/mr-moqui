@@ -923,7 +923,7 @@ fn the_audio_routes_answer_through_the_gateway() {
     assert_eq!(
         (
             text(row, "source").as_str(),
-            text(row, "endpointId").as_str(),
+            text(row, "llmEndpointId").as_str(),
             text(row, "usageEstimated").as_str()
         ),
         ("gateway", "local", "Y")
@@ -1038,7 +1038,7 @@ fn the_audio_routes_answer_through_the_gateway() {
     let row = logged.last().unwrap();
     assert_eq!(
         (
-            text(row, "endpointId").as_str(),
+            text(row, "llmEndpointId").as_str(),
             text(row, "inputTokens").as_str(),
             text(row, "usageEstimated") == "Y"
         ),

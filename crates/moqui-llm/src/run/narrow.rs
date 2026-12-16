@@ -123,7 +123,7 @@ pub fn started_narrowed(facade: &EntityFacade, user_id: &str) -> Option<String> 
 pub fn mark_queued(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result<(), Error> {
     facade
         .find(super::RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(moqui_db::sql::Condition::is_null("narrowUserId"))
         .disable_authz()
         .update_all([("narrowUserId".to_string(), Value::string(user_id))])?;

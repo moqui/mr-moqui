@@ -332,7 +332,7 @@ fn stage_free(facade: &EntityFacade, call_id: &str) -> bool {
     let Ok(Some(call)) = one(facade, "moqui.call.CallSession", "callSessionId", call_id) else {
         return false;
     };
-    serde_json::from_str::<Json>(&text(&call, "stageState"))
+    serde_json::from_str::<Json>(&text(&call, "stageStateJson"))
         .ok()
         .and_then(|stage| stage.get("callLegId").and_then(Json::as_str).map(str::to_string))
         .is_none_or(|leg| leg.is_empty())

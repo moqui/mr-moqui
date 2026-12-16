@@ -21,7 +21,7 @@ use moqui_core::transaction::TransactionAttribute;
 use moqui_lib::error::Error;
 use moqui_lib::object::{Value, ValueMap};
 
-use super::{sequences::SEQUENCE, shared::number, Mapping, Target, Write};
+use super::{copy, sequences::SEQUENCE, shared::number, Mapping, Target, Write};
 
 /// A mapping field explicitly marked as encrypted must decrypt. Returning an error lets the mapping
 /// quarantine just this row. Never pass undeciphered data to the target encryption layer.
@@ -149,19 +149,34 @@ impl Target for EntityTarget<'_> {
             let mut inserts = Vec::with_capacity(rows.len());
             for input in rows {
                 let mut row = facade.make_value(&m.entity)?;
-                for field in &stamps {
-                    row.set(field, Value::Null);
+                // A copy's links pass gives the row's key and the references to fill, and is compared on those alone:
+                // the row it completes can be one the target installed, with its own stamps.
+                let filling = m.role == copy::LINKS;
+                if !filling {
+                    for field in &stamps {
+                        row.set(field, Value::Null);
+                    }
                 }
                 for (field, value) in &input.row {
                     row.set(field, value.clone());
                 }
+                let given: Vec<&str> = if filling {
+                    let key = |name: &str| keys.iter().any(|key| key == name);
+                    input.row.keys().map(String::as_str).filter(|name| !key(name)).collect()
+                } else {
+                    Vec::new()
+                };
                 // Only fill forward references between rows already written by this journal.
                 let links: &[&str] = match (m.name.as_str(), m.entity.as_str()) {
+                    _ if filling => &given,
                     ("acctg_trans_links", "mantle.ledger.transaction.AcctgTrans") => {
                         &["reversedByAcctgTransId", "reverseOfAcctgTransId"]
                     }
                     ("communication_event_links", "mantle.party.communication.CommunicationEvent") => {
                         &["parentCommEventId", "rootCommEventId"]
+                    }
+                    ("shipment_links", "mantle.shipment.Shipment") => {
+                        &["shipWorkEffortId", "receiveWorkEffortId", "assemblyWorkEffortId"]
                     }
                     _ => &[],
                 };

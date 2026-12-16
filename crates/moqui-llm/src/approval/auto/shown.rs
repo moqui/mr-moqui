@@ -310,7 +310,7 @@ pub(crate) fn earlier_calls(
     let runs = runs_of(facade, &run.conversation_id)?;
     let mut find = facade
         .find(TOOL_CALL)?
-        .condition(Condition::is_in("runId", runs.clone()));
+        .condition(Condition::is_in("agentRunId", runs.clone()));
     if !tools.is_empty() {
         let tools = tools.iter().map(|name| Value::string(*name)).collect();
         find = find.condition(Condition::is_in("toolName", tools));
@@ -335,12 +335,12 @@ pub(crate) fn earlier_calls(
     });
     let approvals: HashMap<String, EntityValue> = facade
         .find(APPROVAL)?
-        .condition(Condition::is_in("runId", runs))
+        .condition(Condition::is_in("agentRunId", runs))
         .disable_authz()
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "approvalId").map(|id| (id, row.clone())))
+        .filter_map(|row| text_of(row, "agentApprovalId").map(|id| (id, row.clone())))
         .collect();
     Ok(rows
         .iter()
@@ -350,7 +350,7 @@ pub(crate) fn earlier_calls(
                     .and_then(|text| serde_json::from_str::<Json>(&text).ok())
                     .unwrap_or(Json::Null)
             };
-            let approval = text_of(row, "approvalId").and_then(|id| approvals.get(&id));
+            let approval = text_of(row, "agentApprovalId").and_then(|id| approvals.get(&id));
             let (tool, mut args) = inner(&text_of(row, "toolName").unwrap_or_default(), json_of(row));
             // what a terminal got is what was approved, its names as the tool reads them
             if let Some(approval) = approval.filter(|_| tool == "terminal") {
@@ -551,20 +551,22 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     let ids: Vec<Value> = messages
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "messageId"))
+        .filter_map(|row| text_of(row, "agentMessageId"))
         .map(Value::string)
         .collect();
     let mut parts: HashMap<String, (String, usize)> = HashMap::new();
     if !ids.is_empty() {
         for part in facade
             .find(PART)?
-            .condition(Condition::is_in("messageId", ids))
+            .condition(Condition::is_in("agentMessageId", ids))
             .order_by("partSeq", false)
             .disable_authz()
             .list()?
             .values()
         {
-            let entry = parts.entry(text_of(part, "messageId").unwrap_or_default()).or_default();
+            let entry = parts
+                .entry(text_of(part, "agentMessageId").unwrap_or_default())
+                .or_default();
             match text_of(part, "partKindEnumId").as_deref() {
                 Some("AgpkText") => entry.0.push_str(&text_of(part, "textValue").unwrap_or_default()),
                 _ => entry.1 += 1,
@@ -579,7 +581,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     let at = |row: &EntityValue, field: &str| row.get(field).and_then(millis_of).unwrap_or(0);
     for row in messages.values() {
         let (text, files) = parts
-            .remove(&text_of(row, "messageId").unwrap_or_default())
+            .remove(&text_of(row, "agentMessageId").unwrap_or_default())
             .unwrap_or_default();
         found.push((
             at(row, "createdDate"),
@@ -590,7 +592,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     // what they said while the run works, which it has not taken up yet: the latest word counts
     let waiting = facade
         .find(INPUT)?
-        .condition(Condition::is_in("runId", runs.clone()))
+        .condition(Condition::is_in("agentRunId", runs.clone()))
         .eq("inputKindEnumId", Value::string("AgikMessage"))
         .condition(Condition::is_null("consumedDate"))
         .disable_authz()
@@ -603,7 +605,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     }
     let plans = facade
         .find(APPROVAL)?
-        .condition(Condition::is_in("runId", runs.clone()))
+        .condition(Condition::is_in("agentRunId", runs.clone()))
         .eq("targetKind", Value::string(TargetKind::Plan.as_str()))
         .condition(Condition::is_in(
             "statusId",
@@ -622,7 +624,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     }
     let answers = facade
         .find(QUESTION)?
-        .condition(Condition::is_in("runId", runs))
+        .condition(Condition::is_in("agentRunId", runs))
         .condition(Condition::is_not_null("answeredDate"))
         .disable_authz()
         .list()?;
@@ -638,7 +640,7 @@ pub(crate) fn messages(facade: &EntityFacade, run: &RunRow, redact_keys: &[Strin
     }
     let rejected = facade
         .find(APPROVAL)?
-        .condition(Condition::is_in("runId", runs_of(facade, &run.conversation_id)?))
+        .condition(Condition::is_in("agentRunId", runs_of(facade, &run.conversation_id)?))
         .eq("statusId", Value::string(ApprovalStatus::Rejected.status_id()))
         .condition(Condition::is_not_null("feedback"))
         .disable_authz()
@@ -754,7 +756,7 @@ fn runs_of(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<Value>, E
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "runId"))
+        .filter_map(|row| text_of(row, "agentRunId"))
         .map(Value::string)
         .collect())
 }

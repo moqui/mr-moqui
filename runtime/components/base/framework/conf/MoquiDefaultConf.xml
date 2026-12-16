@@ -1830,7 +1830,9 @@
                 failed-service="org.moqui.mail.EmailServices.fail#EdgeOutboundMail"/>
         <queue-kind name="mailStatus" service="org.moqui.mail.EmailServices.note#EdgeMailStatus"/>
         <replicate set="mailRecipients">
-            <entity name="moqui.basic.email.EmailAccount" fields="emailAddress,accountKindEnumId,statusId,emailServerId,quotaFullDate"/>
+            <entity name="moqui.basic.email.EmailAccount" fields="emailAddress,accountKindEnumId,statusId,emailServerId"/>
+            <!-- the account's mark of a full mailbox: its sync state (plans/Data-Model-Review.md D4) -->
+            <entity name="moqui.basic.email.EmailAccountSync" fields="quotaFullDate"/>
             <entity name="moqui.basic.email.EmailIdentity" fields="emailAddress,emailAccountId"/>
             <entity name="moqui.basic.email.EmailServer" fields="storeHost"/>
         </replicate>
@@ -1892,13 +1894,13 @@
         <!-- its engine's trunks and policy (get#EngineConfig on the edge node reads the copy, so the trunks register
             and take calls while the local node is away), and each number's fallback for that time -->
         <replicate set="voiceTrunks">
-            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,registerFlag,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
+            <entity name="moqui.call.VoiceTrunk" fields="name,host,port,transportEnumId,mediaEncryptionEnumId,providerProfileEnumId,authJson,isRegister,emergencyCapable,inboundAddresses,fromDomain,disabled"/>
             <entity name="moqui.call.VoicePolicy" fields="internationalEnabled,premiumEnabled,maxConcurrentCalls,authFailureLimit,authFailureWindowSeconds,authBlockSeconds,homeCountryCode,emergencyNumbers,premiumPrefixes"/>
             <!-- the numbers alone, by which an edge node with several pairings finds the owner of a call (E16) -->
             <entity name="moqui.call.PhoneNumber" fields="voiceTrunkId"/>
         </replicate>
         <replicate set="voiceFallbacks">
-            <entity name="moqui.call.PhoneNumberFallback" fields="voiceTrunkId,voicemailFlag,greetingLocation,forwardNumber,forwardSeconds,forwardMaxConcurrent,forwardMaxPerDay"/>
+            <entity name="moqui.call.PhoneNumberFallback" fields="voiceTrunkId,isVoicemail,greetingLocation,forwardNumber,forwardSeconds,forwardMaxConcurrent,forwardMaxPerDay"/>
         </replicate>
     </edge>
 

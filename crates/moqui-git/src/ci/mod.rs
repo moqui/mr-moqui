@@ -56,6 +56,7 @@ pub(crate) const LOG_CHUNK: &str = "moqui.resource.GitRunLogChunk";
 pub(crate) const RUN_ARTIFACT: &str = "moqui.resource.GitRunArtifact";
 pub(crate) const TEST_FAILURE: &str = "moqui.resource.GitRunTestFailure";
 pub(crate) const CI_SECRET: &str = "moqui.resource.GitCiSecret";
+pub(crate) const CI_SECRET_USE: &str = "moqui.resource.GitCiSecretUse";
 pub(crate) const CI_ENVIRONMENT: &str = "moqui.resource.GitCiEnvironment";
 pub(crate) const RUNNER_POOL: &str = "moqui.resource.GitRunnerPool";
 pub(crate) const RUNNER: &str = "moqui.resource.GitRunner";
@@ -117,6 +118,20 @@ pub(crate) fn field_value(row: &EntityValue, name: &str) -> Value {
 
 pub(crate) fn is_yes(row: &EntityValue, name: &str) -> bool {
     field(row, name).as_deref() == Some("Y")
+}
+
+/// A runner pool that takes jobs: `disabled` not Y (empty is enabled; the services' `enabled`, inverted).
+pub(crate) fn pool_enabled(pool: &EntityValue) -> bool {
+    !is_yes(pool, "disabled")
+}
+
+/// The condition of a runner pool that takes jobs, as [`pool_enabled`].
+pub(crate) fn pool_enabled_condition() -> moqui_core::entity::Condition {
+    use moqui_core::entity::Condition;
+    Condition::or(vec![
+        Condition::is_null("disabled"),
+        Condition::not_equals("disabled", Value::string("Y")),
+    ])
 }
 
 pub(crate) fn long(row: &EntityValue, name: &str) -> Option<i64> {
@@ -314,19 +329,39 @@ pub(crate) fn delete_repository_rows(entity: &EntityFacade, repository_id: &str)
             .eq("pipelineRunId", Value::string(&run_id))
             .list()?;
         for job in jobs.iter() {
-            let Some(job_id) = field(job, "jobRunId") else { continue };
+            let Some(job_id) = field(job, "gitJobRunId") else {
+                continue;
+            };
             if field(job, "statusId").is_some_and(|status| !ENDED.contains(&status.as_str())) {
                 engine::release(entity, job);
             }
             for entity_name in [JOB_STEP, LOG_CHUNK, TEST_FAILURE, RUN_ARTIFACT, RUNNER_USAGE] {
                 entity
                     .find(entity_name)?
-                    .eq("jobRunId", Value::string(&job_id))
+                    .eq("gitJobRunId", Value::string(&job_id))
                     .delete_all()?;
             }
             job.delete(entity)?;
         }
         run.delete(entity)?;
+    }
+    // a secret's last use (GitCiSecretUse) is keyed by the secret: removed before the secrets
+    let secret_ids: Vec<String> = entity
+        .find(CI_SECRET)?
+        .eq("repositoryId", Value::string(repository_id))
+        .select_field("secretId")
+        .list()?
+        .iter()
+        .filter_map(|row| field(row, "secretId"))
+        .collect();
+    for chunk in secret_ids.chunks(500) {
+        entity
+            .find(CI_SECRET_USE)?
+            .condition(moqui_core::entity::Condition::is_in(
+                "secretId",
+                chunk.iter().map(Value::string).collect(),
+            ))
+            .delete_all()?;
     }
     for entity_name in [RUN_ARTIFACT, CI_SECRET, DEPLOYMENT, CI_ENVIRONMENT, queue::SCHEDULE] {
         entity

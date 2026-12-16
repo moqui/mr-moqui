@@ -1346,7 +1346,7 @@ name (`Token:` on the line above) is covered as well.
 (`moqui_core::user::picture_mark`). Each of its requests runs in the read fence, so it writes nothing, and with what the
 user turned off for agents withheld, so such a screen does not open in it. It has no notification socket and no service
 worker. It ends with the picture, or by itself a minute and a half after it was made when the server stopped meanwhile. The user's
-login history names it (`madeFor`), and it sends no notice of a new device. A run that does not work with the user's own
+login history names it (`madeForEnumId`), and it sends no notice of a new device. A run that does not work with the user's own
 sign-in (an agent with its own account, a narrow credential) takes no pictures.
 
 **Where it runs.** On a browser worker when one is connected on the same machine (`calls/presenter`), else by the server
@@ -2466,7 +2466,7 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   delete with `originAgentId`), and a trigger drops a document its own agent changed.
 - **Limits and the breaker.** A firing over a limit is skipped (logged), and a document trigger's events wait. A failed
   run, or a firing that cannot start one, counts; a completed run resets the count; at `failureLimit` in a row the
-  breaker opens (`breakerState` open, the cron job paused), the AgentAdmin users and the run-as user get an inbox
+  breaker opens (`AgentTriggerState.breakerStateCode` open, the cron job paused), the AgentAdmin users and the run-as user get an inbox
   message, and nothing fires until **Reset Breaker** (`reset#AgentTriggerBreaker`).
 - **The inbox** (`AgentInbox` topic, kept; System › LLM › Inbox lists the viewer's own, D12): a job-surface run's result or
   failure goes to its user, and so does an approval it waits for (the drawer's tasks pane lists it, and the user decides

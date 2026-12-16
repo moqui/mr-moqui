@@ -650,7 +650,7 @@ pub(crate) fn acts(facade: &EntityFacade, session_id: &str) -> Vec<Json> {
         for request in requests.values() {
             let calls = facade
                 .find("moqui.agent.AgentToolCall")?
-                .eq("runId", Value::string(text(request, "agentRunId")))
+                .eq("agentRunId", Value::string(text(request, "agentRunId")))
                 .order_by("createdDate", true)
                 .limit(20)
                 .use_cache(false)

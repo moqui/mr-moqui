@@ -309,7 +309,7 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
             ("primaryEntityName", "moqui.maps.LocationTrailPoint"),
         ],
     );
-    for (seq, path) in [("01", "shareId"), ("02", "observedDate")] {
+    for (seq, path) in [("01", "locationShareId"), ("02", "observedDate")] {
         create_row(
             &facade,
             "moqui.entity.document.DataDocumentField",
@@ -334,7 +334,7 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
     let millis = 1_700_000_000_123_i64;
     facade.begin("moqui.maps.LocationTrailPoint", None).unwrap();
     let mut point = facade.make_value("moqui.maps.LocationTrailPoint").unwrap();
-    point.set("shareId", Value::string("Trail1"));
+    point.set("locationShareId", Value::string("Trail1"));
     point.set(
         "observedDate",
         Value::Timestamp(Timestamp::from_millisecond(millis).unwrap()),

@@ -2077,6 +2077,16 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    ```
 
+   The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
+   (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,
+   `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The
+   table check only adds the new columns beside the old ones: an old `enabled` stays unread, and the new `disabled` is
+   empty, so every row that was off turns on. There is no conversion: a database made before this batch, all of them
+   development, test or demo databases (plans/Data-Model-Review.md R28), is cleaned and loaded again. An edge node and
+   its central server, and a mail edge node and the server it reports to, are upgraded in lockstep: the replicated
+   `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
+   names.
+
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
 ### Optional services
@@ -3166,7 +3176,7 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **Pairing.** A provision gives the new container its one-time token as the file `/run/secrets/moqui-pairing-token`
   (`manage@token-file`), never in its environment, labels or command. It works once, within 15 minutes, for that
   instance only: the manager finds the row by the token's SHA-256, checks it in constant time, clears it, and pins the
-  instance's link key and bundle key on the row (`linkKeyFingerprint`, `linkBundleKey`). An instance the manager did
+  instance's link key and bundle key on the row (`linkKeyHash`, `linkBundleKey` on `AppInstancePairing`). An instance the manager did
   not make (an existing server being adopted) pairs with a code made on its page in System › Instances (*Make a pairing
   code*, `create#InstancePairingCode`), shown once with the manager's address and link key fingerprint; on the instance
   `org.moqui.dev.InstanceLinkServices.pair#Manager` (`url`, `pin`, `code`, INSTANCE_ADMIN) pairs and dials. What the
@@ -3189,7 +3199,7 @@ every package; the manager's end needs `instances` too). The instance opens no p
   runs only on a link whose "unsealed" the manager took: it unsealed the instance on that link by transit, or the
   instance proved on it that it holds its root key, by a signature over the link's generation and a challenge of the
   manager's with an Ed25519 key derived from the root key (`moqui_core::seal::unsealed_proof_seed`), whose public half
-  the manager pinned (`AppInstance.unsealProofKey`). A claim with neither is taken as sealed, and the command is refused
+  the manager pinned (`AppInstanceSeal.unsealProofKey`). A claim with neither is taken as sealed, and the command is refused
   ("taken as sealed"). The manager pins that key from the root key it unwraps at a transit unseal (`unsealProofTrust`
   transit); for an environment whose method it does not unseal (tpm, passphrase, shamir) it takes the key the instance
   gives on its first unsealed link (first-use: nothing the manager holds checks that first one, so whoever held a new
@@ -3483,7 +3493,10 @@ whose `component-dir` is not named `components` (Moqui Java's `runtime/component
 | Hazelcast for a cluster | The shared database and HTTPS between members |
 | `JAVA_TOOL_OPTIONS` heap sizing | No JVM, so no heap to size |
 
-Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md).
+Component and data changes for a Java deployment are in [Moqui-Java-Migration.md](dev/Moqui-Java-Migration.md). A Java
+database is not upgraded in place: it is frozen, rehearsed with `./moq import-rehearsal` and imported into a clean target
+([Moving a Moqui Java database](dev/Moqui-Java-Migration.md#moving-a-moqui-java-database)), with the write cutoff and the
+recovery of [The cutover](dev/Moqui-Java-Migration.md#the-cutover).
 
 ## Directory layout
 

@@ -144,7 +144,7 @@ function recordingView(recording) {
     period: Number(recording.segmentPeriod || 0),
     startedDate: ms(recording.startedDate),
     endedDate: ms(recording.endedDate),
-    lastErrorText: recording.lastErrorText || null,
+    lastError: recording.lastError || null,
   }
 }
 
@@ -424,7 +424,7 @@ function stop(p) {
 
 function stopRecording(recording, errorText, failed) {
   recording.setFields({ statusId: failed ? 'CrsFailed' : 'CrsStopped', pauseReason: null, endedDate: ec.user.nowTimestamp,
-    lastErrorText: errorText || recording.lastErrorText || null }, true, null, null)
+    lastError: errorText || recording.lastError || null }, true, null, null)
   recording.update()
   const now = ec.user.nowTimestamp
   for (const track of find(TRACK).condition('callRecordingId', recording.callRecordingId).condition('endedDate', null).list()) {
@@ -633,8 +633,8 @@ function recorderEnd(p) {
   const recording = find(RECORDING).condition('callRecordingId', p.callRecordingId).forUpdate(true).one()
   if (!recording || !ACTIVE.includes(recording.statusId)) {
     // stopped already (the call ended): keep what it says, add the error
-    if (recording && p.outcome === 'failed' && !recording.lastErrorText) {
-      recording.setFields({ lastErrorText: String(p.errorText || 'The recorder failed').slice(0, 4000) }, true, null, null)
+    if (recording && p.outcome === 'failed' && !recording.lastError) {
+      recording.setFields({ lastError: String(p.errorText || 'The recorder failed').slice(0, 4000) }, true, null, null)
       recording.update()
     }
     return {}

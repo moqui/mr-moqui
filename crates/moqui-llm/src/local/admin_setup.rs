@@ -535,7 +535,7 @@ pub(super) fn create_agent_model(parameters: &Parameters, facade: &EntityFacade)
     let _authz = disable_authz();
     let mut row = facade.make_value("moqui.llm.LlmModel")?;
     row.set("modelId", Value::string(&model_id));
-    row.set("endpointId", Value::string(&endpoint));
+    row.set("llmEndpointId", Value::string(&endpoint));
     row.set("providerModel", Value::string(&entry.id));
     row.set("description", Value::string(format!("Built-in model {}", entry.name)));
     row.set("tier", Value::string(defaults.tier.as_deref().unwrap_or("fast")));

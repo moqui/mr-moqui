@@ -378,7 +378,7 @@ feature("a recorder failure ends the recording and not the call; a segment after
     },
     then({row, late, call, state}) {
         row.statusId == "CrsFailed"
-        row.lastErrorText.includes("fell behind")
+        row.lastError.includes("fell behind")
         row.endedDate != null
         late.stored == false
         call.call.status == "active"
@@ -470,7 +470,7 @@ feature("recordings count toward the host's drive quota: a segment that fills it
         afterFirst.statusId == "CrsRecording"
         second.stored == true
         afterSecond.statusId == "CrsStopped"
-        afterSecond.lastErrorText.includes("quota")
+        afterSecond.lastError.includes("quota")
         usage.usageList[0].usedBytes == used + 62
         full.reasonCode == "quotaFull"
         withRoom.errors == ""
@@ -500,7 +500,7 @@ feature("a recording whose media node restarted since it began has no recorder: 
         rec.recording.state == "recording"
         node == NODE
         row.statusId == "CrsFailed"
-        row.lastErrorText.includes("restarted")
+        row.lastError.includes("restarted")
         callNow.call.status == "active"
     }
 })
@@ -551,6 +551,6 @@ feature("an edge node's recorder's segment and end come through the edge link's 
         text == "OggS an edge node's segment"
         ended.errors == ""
         row.statusId == "CrsFailed"
-        row.lastErrorText.includes("fell behind")
+        row.lastError.includes("fell behind")
     }
 })

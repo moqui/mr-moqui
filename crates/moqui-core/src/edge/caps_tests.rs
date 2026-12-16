@@ -29,7 +29,7 @@ fn open() -> (ExecutionContext, EntityFacade) {
     ctx.factory().set_entity(facade.clone());
     let mut client = facade.make_value(CLIENT).unwrap();
     client.set("pairedNodeId", Value::string("local-a"));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string("EdgeClientActive"));
     client.create(&facade).unwrap();
     for name in [PAUSED_TOPIC, REFUSED_TOPIC] {

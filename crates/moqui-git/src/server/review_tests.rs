@@ -1194,6 +1194,7 @@ fn a_hidden_merge_request_is_its_authors_and_the_refs_alone_decide_after_it() {
     };
     assert_eq!(event("synchronize"), "0");
     assert!(webhook_bodies(&fixture).is_empty());
+    // the row's disabled is the inverse of the services' active
     let active = |flag: &str| {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -1202,7 +1203,7 @@ fn a_hidden_merge_request_is_its_authors_and_the_refs_alone_decide_after_it() {
             .find("moqui.resource.GitWebhook")
             .unwrap()
             .eq("repositoryId", s("solo"))
-            .update_all([("active".to_string(), s(flag))])
+            .update_all([("disabled".to_string(), if flag == "N" { s("Y") } else { Value::Null })])
             .unwrap();
     };
     // (off while the service shows it: the idle pool's error would take the service's transaction with it)

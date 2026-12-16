@@ -300,7 +300,11 @@ fn report(facade: &EntityFacade, import_id: &str, counts: &Counts) -> bool {
     let mut cancelled = false;
     let written = facade.transactions_for(IMPORT).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
-            let Some(mut row) = facade.find(IMPORT)?.eq("importId", Value::string(import_id)).one()? else {
+            let Some(mut row) = facade
+                .find(IMPORT)?
+                .eq("overtureImportId", Value::string(import_id))
+                .one()?
+            else {
                 return Ok(());
             };
             cancelled = field(&row, "cancelRequested") == "Y";
@@ -340,8 +344,8 @@ fn place_fields(place: &Place, import_id: &str, index: u64) -> Vec<(&'static str
     };
     let name = cut(place.name.trim(), 255);
     vec![
-        ("placeId", Value::string(format!("{import_id}-{index}"))),
-        ("importId", Value::string(import_id)),
+        ("overturePlaceId", Value::string(format!("{import_id}-{index}"))),
+        ("overtureImportId", Value::string(import_id)),
         ("gersId", Value::string(cut(&place.gers_id, 63))),
         ("featureVersion", place.version.map_or(Value::Null, Value::I64)),
         ("nameSearch", Value::string(name.to_lowercase())),
@@ -465,7 +469,10 @@ pub(crate) fn read_overture_theme(parameters: &BTreeMap<String, Value>, facade: 
     let import_id = text(parameters, "importId");
     let (run, region_row, attribution) = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-        let run = facade.find(IMPORT)?.eq("importId", Value::string(&import_id)).one()?;
+        let run = facade
+            .find(IMPORT)?
+            .eq("overtureImportId", Value::string(&import_id))
+            .one()?;
         let region_row = match &run {
             Some(run) => facade
                 .find(REGION)?
@@ -477,7 +484,7 @@ pub(crate) fn read_overture_theme(parameters: &BTreeMap<String, Value>, facade: 
         let attribution = match &run {
             Some(run) => facade
                 .find(THEME)?
-                .eq("themeId", Value::string(field(run, "themeId")))
+                .eq("overtureThemeId", Value::string(field(run, "overtureThemeId")))
                 .one()?
                 .map(|theme| field(&theme, "attribution"))
                 .unwrap_or_default(),
@@ -492,11 +499,11 @@ pub(crate) fn read_overture_theme(parameters: &BTreeMap<String, Value>, facade: 
             format!("there is no Overture import {import_id} with its region"),
         );
     };
-    let Some(theme) = Theme::parse(&field(&run, "themeId")) else {
+    let Some(theme) = Theme::parse(&field(&run, "overtureThemeId")) else {
         return refusal(
             out,
             "THEME_UNKNOWN",
-            format!("{} is not a theme this server imports", field(&run, "themeId")),
+            format!("{} is not a theme this server imports", field(&run, "overtureThemeId")),
         );
     };
     let region = match (

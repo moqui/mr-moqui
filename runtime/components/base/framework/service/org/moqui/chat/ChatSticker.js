@@ -194,14 +194,14 @@ function addSticker(p) {
   const location = `${base}/sticker.${TYPES[type]}`
   ec.resource.getLocationReference(upload).move(location)
   const thumb = { width: checked.thumbWidth, height: checked.thumbHeight }
-  const digest = ec.resource.digest(location, 'sha256')
-  if (digest && find(STICKER).condition({ chatStickerPackId: pack.chatStickerPackId, digest }).count()) {
+  const contentHash = ec.resource.digest(location, 'sha256')
+  if (contentHash && find(STICKER).condition({ chatStickerPackId: pack.chatStickerPackId, contentHash }).count()) {
     removeFiles({ contentLocation: location, thumbLocation })
     return refuse('duplicate', localize('That picture is in the pack already'))
   }
   row.setFields({ chatStickerPackId: pack.chatStickerPackId, sequenceNum: find(STICKER).condition('chatStickerPackId', pack.chatStickerPackId).count() + 1,
     emoji: emoji || null, altText: altText || null, contentLocation: location, thumbLocation, contentType: type, fileSize: size,
-    width: Number(thumb.width), height: Number(thumb.height), digest: digest || null, createdByUserId: ec.user.userId,
+    width: Number(thumb.width), height: Number(thumb.height), contentHash: contentHash || null, createdByUserId: ec.user.userId,
     createdDate: ec.user.nowTimestamp }, true, null, null)
   row.create()
   return { chatStickerId: row.chatStickerId, sticker: stickerOut(row) }

@@ -86,12 +86,19 @@ fn session_row(facade: &EntityFacade, session_id: &str, lock: bool) -> Result<En
         .ok_or_else(|| fail(format!("No recovery session {session_id}")))
 }
 
+/// When a session runs out, in epoch millis (its `expireDate`); 0 when it has none.
+fn expire_millis(row: &EntityValue) -> i64 {
+    row.get("expireDate")
+        .and_then(moqui_core::user::value_millis)
+        .unwrap_or(0)
+}
+
 /// Refuses a session that has ended or run out.
 fn require_open(row: &EntityValue) -> Result<(), LibError> {
     if field(row, "statusId") != OPEN {
         return Err(fail("That recovery has ended"));
     }
-    if int_field(row, "expiresAt") < moqui_core::user::now_millis() {
+    if expire_millis(row) < moqui_core::user::now_millis() {
         return Err(fail("That recovery ran out: start it again"));
     }
     Ok(())
@@ -204,7 +211,10 @@ fn start_vault_recovery(params: &Params, facade: &EntityFacade) -> Out {
     row.set("holderKeyId", Value::string(&my_key_id));
     row.set("signature", Value::string(hex(&session.signature)));
     row.set("statusId", Value::string(OPEN));
-    row.set("expiresAt", Value::I64(moqui_core::user::now_millis() + SESSION_MILLIS));
+    row.set(
+        "expireDate",
+        moqui_core::user::stamp_value(moqui_core::user::now_millis() + SESSION_MILLIS),
+    );
     row.set("startedDate", now());
     row.create(facade)?;
     events::write(
@@ -268,7 +278,7 @@ fn list_vault_recovery_sessions(_params: &Params, facade: &EntityFacade) -> Out 
                 "subjectFingerprint": fingerprint::personal(&subject),
                 "vaultKindEnumId": vault.as_ref().map(|v| field(v, "vaultKindEnumId")).unwrap_or_default(),
                 "vaultName": vault.as_ref().map(|v| field(v, "vaultName")).unwrap_or_default(),
-                "deliveredBy": delivered, "expiresAt": int_field(row, "expiresAt"),
+                "deliveredBy": delivered, "expiresAt": expire_millis(row),
                 // the starter's holder row, which a holder's client checks against the maker's key before sealing
                 "holderShare": holder_row(facade, &field(row, "recoveryKeyId"), &field(row, "holderUserId"))?
                     .map(|held| holder_share_json(&held)).unwrap_or(Json::Null),

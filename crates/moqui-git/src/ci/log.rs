@@ -91,7 +91,7 @@ fn state() -> Option<Arc<LogState>> {
 /// What to mask in the log of `job`: the values of the secrets it is given. An error when they cannot be read: then
 /// nothing of the job's log is stored, rather than stored with nothing masked (SEC-GIT-08); the runner sends it again.
 fn patterns(entity: &EntityFacade, job: &EntityValue) -> Result<Arc<Vec<String>>, Error> {
-    let id = field(job, "jobRunId").unwrap_or_default();
+    let id = field(job, "gitJobRunId").unwrap_or_default();
     let state = state();
     let now = super::now_millis();
     if let Some(known) = state.as_ref().and_then(|state| state.known(&id, now)) {
@@ -106,7 +106,7 @@ fn patterns(entity: &EntityFacade, job: &EntityValue) -> Result<Arc<Vec<String>>
             return Ok(Vec::new());
         };
         let spec: serde_json::Value =
-            serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+            serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
         let values: Vec<String> = trust::secrets_for(entity, &run, &spec, false)?
             .into_iter()
             .map(|given| given.value)
@@ -213,7 +213,7 @@ fn pieces(text: &str) -> Vec<&str> {
 /// the next chunk takes. Past the size limit the text is dropped, with one line that says so.
 pub fn append(entity: &EntityFacade, job: &EntityValue, step_seq: Option<i64>, text: &str) -> Result<i64, Error> {
     let _rows = crate::rows_guard();
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     let mut next = long(job, "nextChunkSeq").unwrap_or(1).max(1);
     let mut bytes = long(job, "logBytes").unwrap_or(0).max(0);
     if text.is_empty() {
@@ -227,7 +227,7 @@ pub fn append(entity: &EntityFacade, job: &EntityValue, step_seq: Option<i64>, t
     let continues = next > 1
         && entity
             .find(LOG_CHUNK)?
-            .eq("jobRunId", Value::string(&job_run_id))
+            .eq("gitJobRunId", Value::string(&job_run_id))
             .eq("chunkSeq", int(next - 1))
             .one()?
             .is_some_and(|chunk| !field_text(&chunk).ends_with('\n'));
@@ -251,7 +251,7 @@ pub fn append(entity: &EntityFacade, job: &EntityValue, step_seq: Option<i64>, t
     let first = next;
     for part in parts {
         let mut row = EntityValue::make(entity, LOG_CHUNK)?;
-        row.set("jobRunId", Value::string(&job_run_id));
+        row.set("gitJobRunId", Value::string(&job_run_id));
         row.set("chunkSeq", int(next));
         row.set("stepSeq", step_seq.map_or(Value::Null, int));
         row.set("byteOffset", int(bytes));
@@ -267,7 +267,7 @@ pub fn append(entity: &EntityFacade, job: &EntityValue, step_seq: Option<i64>, t
     super::set_fields(
         entity,
         JOB_RUN,
-        "jobRunId",
+        "gitJobRunId",
         &job_run_id,
         None,
         vec![("nextChunkSeq", int(next)), ("logBytes", int(bytes))],
@@ -276,7 +276,7 @@ pub fn append(entity: &EntityFacade, job: &EntityValue, step_seq: Option<i64>, t
         // the first chunk of the step, once
         let step = entity
             .find(JOB_STEP)?
-            .eq("jobRunId", Value::string(&job_run_id))
+            .eq("gitJobRunId", Value::string(&job_run_id))
             .eq("stepSeq", int(step_seq))
             .one()?;
         if let Some(mut step) = step.filter(|step| long(step, "firstChunkSeq").is_none()) {
@@ -293,7 +293,7 @@ pub fn finalize(entity: &EntityFacade, job_run_id: &str) -> Result<(), Error> {
     let _rows = crate::rows_guard();
     let chunks = entity
         .find(LOG_CHUNK)?
-        .eq("jobRunId", Value::string(job_run_id))
+        .eq("gitJobRunId", Value::string(job_run_id))
         .order_by("chunkSeq", false)
         .list()?;
     if !chunks.is_empty() {
@@ -306,7 +306,7 @@ pub fn finalize(entity: &EntityFacade, job_run_id: &str) -> Result<(), Error> {
         super::set_fields(
             entity,
             JOB_RUN,
-            "jobRunId",
+            "gitJobRunId",
             job_run_id,
             None,
             vec![
@@ -316,10 +316,10 @@ pub fn finalize(entity: &EntityFacade, job_run_id: &str) -> Result<(), Error> {
         )?;
         entity
             .find(LOG_CHUNK)?
-            .eq("jobRunId", Value::string(job_run_id))
+            .eq("gitJobRunId", Value::string(job_run_id))
             .delete_all()?;
     }
-    let next = super::one(entity, JOB_RUN, "jobRunId", job_run_id)?
+    let next = super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)?
         .and_then(|job| long(&job, "nextChunkSeq"))
         .unwrap_or(1);
     notify(job_run_id, next, true);
@@ -360,7 +360,7 @@ pub fn read(
     max_bytes: usize,
 ) -> Result<LogRead, Error> {
     let _rows = crate::rows_guard();
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     let finished = field(job, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str()));
     let log_bytes = long(job, "logBytes").unwrap_or(0);
     let mut out = LogRead {
@@ -383,7 +383,7 @@ pub fn read(
     }
     let chunks = entity
         .find(LOG_CHUNK)?
-        .eq("jobRunId", Value::string(&job_run_id))
+        .eq("gitJobRunId", Value::string(&job_run_id))
         .condition(moqui_core::entity::Condition::greater(
             "chunkSeq",
             int(after_seq.max(0)),

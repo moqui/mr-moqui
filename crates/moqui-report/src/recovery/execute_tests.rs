@@ -73,15 +73,25 @@ fn fake_instance_recovery(
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let id = params.get("recoveryActionId").map(to_plain_string).unwrap_or_default();
-    let action = facade.find(ACTION)?.eq("actionId", Value::string(&id)).one()?.unwrap();
+    let action = facade
+        .find(ACTION)?
+        .eq("recoveryActionId", Value::string(&id))
+        .one()?
+        .unwrap();
     let decision = facade
         .find("moqui.monitor.RecoveryDecision")?
-        .eq("decisionId", Value::string(text_of(&action, "decisionId")))
+        .eq(
+            "recoveryDecisionId",
+            Value::string(text_of(&action, "recoveryDecisionId")),
+        )
         .one()?
         .unwrap();
     let incident = facade
         .find(crate::incident::INCIDENT)?
-        .eq("incidentId", Value::string(text_of(&action, "incidentId")))
+        .eq(
+            "monitorIncidentId",
+            Value::string(text_of(&action, "monitorIncidentId")),
+        )
         .one()?
         .unwrap();
     let asked: BTreeMap<String, Value> = [
@@ -126,7 +136,11 @@ fn fake_cancel_instance_recovery(
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let id = params.get("recoveryActionId").map(to_plain_string).unwrap_or_default();
-    let action = facade.find(ACTION)?.eq("actionId", Value::string(&id)).one()?.unwrap();
+    let action = facade
+        .find(ACTION)?
+        .eq("recoveryActionId", Value::string(&id))
+        .one()?
+        .unwrap();
     let mut row = facade
         .find(INSTANCE_ACTION)?
         .eq("instanceActionId", Value::string(text_of(&action, "externalId")))
@@ -195,17 +209,17 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
     make(
         &facade,
         ADAPTER,
-        json!({"adapterId": "MANAGER", "adapterType": "instance"}),
+        json!({"recoveryAdapterId": "MANAGER", "adapterType": "instance"}),
     );
     let incident = make(
         &facade,
         crate::incident::INCIDENT,
-        json!({"incidentId": "INC1", "instanceId": "app-1", "serviceName": "app-1", "statusId": "Open",
+        json!({"monitorIncidentId": "INC1", "instanceId": "app-1", "serviceName": "app-1", "statusId": "Open",
                "severity": "major", "title": "app-1 sealed"}),
     );
     let action = |id: &str, verb: &str, target: &str, approver: Option<&str>| {
-        let mut decision = json!({"decisionId": format!("D-{id}"), "incidentId": "INC1", "action": verb, "target": target,
-                                  "adapterId": "MANAGER", "statusId": "Approved"});
+        let mut decision = json!({"recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": "INC1", "action": verb, "target": target,
+                                  "recoveryAdapterId": "MANAGER", "statusId": "Approved"});
         if let Some(approver) = approver {
             decision["approvedByUserId"] = json!(approver);
         }
@@ -213,8 +227,8 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
         make(
             &facade,
             ACTION,
-            json!({"actionId": id, "decisionId": format!("D-{id}"), "incidentId": "INC1", "action": verb,
-                   "target": target, "adapterId": "MANAGER", "statusId": "Persisted", "attempts": 0}),
+            json!({"recoveryActionId": id, "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": "INC1", "action": verb,
+                   "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Persisted", "attempts": 0}),
         )
     };
     let contact = json!({});
@@ -318,12 +332,12 @@ fn a_controllers_report_has_one_refusal_for_every_reason() {
     make(
         &facade,
         ACTION,
-        json!({"actionId": "CB_ACTIVE", "statusId": "Running", "callbackTokenHash": hash}),
+        json!({"recoveryActionId": "CB_ACTIVE", "statusId": "Running", "callbackTokenHash": hash}),
     );
     make(
         &facade,
         ACTION,
-        json!({"actionId": "CB_DONE", "statusId": "Succeeded", "callbackTokenHash": hash}),
+        json!({"recoveryActionId": "CB_DONE", "statusId": "Succeeded", "callbackTokenHash": hash}),
     );
     let report = |id: &str, token: &str| {
         let report = super::Report {

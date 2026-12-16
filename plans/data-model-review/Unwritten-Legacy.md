@@ -20,6 +20,18 @@ and dependent rows, continue independent work and reconcile before cutover. Keep
 for recovery (F5, F10). For retained fields marked `deprecated="true"`, verify legacy access, full backup
 and restore, default hiding in data tools and lint rejection of new references (F3).
 
+**Built (batch 4B).** Groups A, B, C and E are commented out as decided, each with its relationships, extensions,
+organization filters, owner and scope rules, the contact delete check's entries, the category delete check's entry, the
+data document and view of `ProductionEstimate` (with the planned production supply of the inventory projection, which
+read only that document), the access walk's entry and the `java-owners` mappings of `ReturnContactMech`,
+`ReturnSystemMessage` and `BudgetScenarioApplication`. `OrderDecisionReason` had left with M5. `paymentFraudEvidenceId` (`ContactMech`, `PaymentMethod`) and
+`FinancialAccountTrans.glReconciliationId` lose their relationships and keep a value as text; they are not marked
+deprecated, since F3 names only `billingAccountId` and `productParameterSetId` and a deprecated field fails the lint of
+every view that aliases it. `OlapEntities.xml` keeps its load entry
+with both entities commented out. The [import inventory](import/inventory.tsv) gives each table its disposition and
+source count ([Retired tables](import/README.md#retired-tables)). #43 retired `ProductDimension` and
+`ProductDimensionType` (F); `TaxAuthorityCategory` stays under R7.
+
 ## A. First-pass candidates (20)
 
 Retire 19. The facility group membership exception is included here in its original group.

@@ -43,7 +43,7 @@ fn paired_copies(facade: &EntityFacade) {
         "moqui.edge.EdgeClient",
         &[
             ("pairedNodeId", "local-a"),
-            ("keyFingerprint", "ab"),
+            ("keyHash", "ab"),
             ("statusId", "EdgeClientActive"),
         ],
     );

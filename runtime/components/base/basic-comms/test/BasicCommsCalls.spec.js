@@ -188,11 +188,11 @@ function speechProvider(present) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: SPEECH}).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", SPEECH).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", SPEECH).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", SPEECH).deleteAll()
         if (!present || ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
         for (const [entity, fields] of [
-            ["moqui.llm.LlmEndpoint", {endpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
-            ["moqui.llm.LlmModel", {modelId: SPEECH, endpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmEndpoint", {llmEndpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: SPEECH, llmEndpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
             ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: SPEECH, reasoningLevel: "none"}]]) {
             const row = ec.entity.makeValue(entity)
             row.setFields(fields, true, null, null)
@@ -525,7 +525,7 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
             ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", TRUNK).deleteAll()
             const trunk = ec.entity.makeValue("moqui.call.VoiceTrunk")
             trunk.setFields({voiceTrunkId: TRUNK, name: "Context trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"}, true, null, null)
+                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"}, true, null, null)
             trunk.create()
             const number = ec.entity.makeValue("moqui.call.PhoneNumber")
             number.setFields({phoneNumber: NUMBER, voiceTrunkId: TRUNK, routeTypeEnumId: "PnrUser", routeId: john()}, true, null, null)

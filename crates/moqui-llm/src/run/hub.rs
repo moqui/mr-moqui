@@ -457,7 +457,7 @@ pub(crate) fn tail_once(
         runs.iter()
             .map(|(run_id, after)| {
                 Condition::and(vec![
-                    Condition::equals("runId", Value::string(run_id)),
+                    Condition::equals("agentRunId", Value::string(run_id)),
                     Condition::greater("eventSeq", Value::I64(*after)),
                 ])
             })
@@ -466,7 +466,7 @@ pub(crate) fn tail_once(
     let rows = facade
         .find(super::events::RUN_EVENT)?
         .condition(condition)
-        .order_by("runId", false)
+        .order_by("agentRunId", false)
         .order_by("eventSeq", false)
         .limit(2000)
         .list()?;

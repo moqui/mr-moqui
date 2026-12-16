@@ -99,11 +99,28 @@ fn find_ci_secrets(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let environments: BTreeMap<String, String> = scoped(facade, CI_ENVIRONMENT, &scope)?
         .list()?
         .iter()
-        .filter_map(|row| Some((field(row, "environmentId")?, field(row, "name")?)))
+        .filter_map(|row| Some((field(row, "gitCiEnvironmentId")?, field(row, "name")?)))
         .collect();
-    let secrets: Vec<Value> = scoped(facade, CI_SECRET, &scope)?
-        .order_by("name", false)
-        .list()?
+    let rows = scoped(facade, CI_SECRET, &scope)?.order_by("name", false).list()?;
+    // the last use of each is its GitCiSecretUse row
+    let ids: Vec<String> = rows.iter().filter_map(|row| field(row, "secretId")).collect();
+    let mut used: BTreeMap<String, Value> = BTreeMap::new();
+    for chunk in ids.chunks(500) {
+        for row in facade
+            .find(crate::ci::CI_SECRET_USE)?
+            .condition(moqui_core::entity::Condition::is_in(
+                "secretId",
+                chunk.iter().map(Value::string).collect(),
+            ))
+            .list()?
+            .iter()
+        {
+            if let Some(id) = field(row, "secretId") {
+                used.insert(id, field_value(row, "lastUsedDate"));
+            }
+        }
+    }
+    let secrets: Vec<Value> = rows
         .iter()
         .map(|secret| {
             let copy = |name: &'static str| (name, field_value(secret, name));
@@ -111,14 +128,19 @@ fn find_ci_secrets(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 copy("secretId"),
                 copy("name"),
                 copy("scope"),
-                copy("environmentId"),
+                ("environmentId", field_value(secret, "gitCiEnvironmentId")),
                 (
                     "environmentName",
-                    opt(field(secret, "environmentId").and_then(|id| environments.get(&id).cloned())),
+                    opt(field(secret, "gitCiEnvironmentId").and_then(|id| environments.get(&id).cloned())),
                 ),
                 copy("createdByUserId"),
                 copy("createdDate"),
-                copy("lastUsedDate"),
+                (
+                    "lastUsedDate",
+                    field(secret, "secretId")
+                        .and_then(|id| used.get(&id).cloned())
+                        .unwrap_or(Value::Null),
+                ),
             ])
         })
         .collect();
@@ -163,11 +185,11 @@ fn store_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     }
     let environment = if secret_scope == "environment" {
-        let id =
-            text(parameters, "environmentId").or_else(|| existing.as_ref().and_then(|row| field(row, "environmentId")));
+        let id = text(parameters, "environmentId")
+            .or_else(|| existing.as_ref().and_then(|row| field(row, "gitCiEnvironmentId")));
         let known = match &id {
             Some(id) => scoped(facade, CI_ENVIRONMENT, &scope)?
-                .eq("environmentId", Value::string(id))
+                .eq("gitCiEnvironmentId", Value::string(id))
                 .one()?
                 .is_some(),
             None => false,
@@ -182,7 +204,7 @@ fn store_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     // a secret moved to another scope or environment takes a new value: its old one was given for the old one only
     let moved = existing.as_ref().is_some_and(|row| {
-        field(row, "scope").as_deref() != Some(secret_scope.as_str()) || field(row, "environmentId") != environment
+        field(row, "scope").as_deref() != Some(secret_scope.as_str()) || field(row, "gitCiEnvironmentId") != environment
     });
     if moved && text(parameters, "value").is_none() {
         add_error("a secret moved to another scope or environment needs a new value");
@@ -193,7 +215,7 @@ fn store_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .eq("name", Value::string(&name))
         .list()?
         .iter()
-        .any(|row| field(row, "secretId") != own_id && field(row, "environmentId") == environment);
+        .any(|row| field(row, "secretId") != own_id && field(row, "gitCiEnvironmentId") == environment);
     if taken {
         add_error(format!("a secret named {name} is already there"));
         return none();
@@ -217,7 +239,7 @@ fn store_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     row.set("name", Value::string(&name));
     row.set("scope", Value::string(&secret_scope));
-    row.set("environmentId", opt(environment));
+    row.set("gitCiEnvironmentId", opt(environment));
     if let Some(value) = parameters
         .get("value")
         .filter(|value| !is_empty(value))
@@ -248,8 +270,14 @@ fn delete_ci_secret(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let _rows = crate::rows_guard();
     let deleted = scoped(facade, CI_SECRET, &scope)?
-        .eq("secretId", Value::string(id))
+        .eq("secretId", Value::string(&id))
         .delete_all()?;
+    if deleted > 0 {
+        facade
+            .find(crate::ci::CI_SECRET_USE)?
+            .eq("secretId", Value::string(&id))
+            .delete_all()?;
+    }
     Ok(out([("deleted", Value::Bool(deleted > 0))]))
 }
 
@@ -289,14 +317,15 @@ fn find_ci_environments(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 (name, value)
             };
             map([
-                copy("environmentId"),
+                ("environmentId", field_value(row, "gitCiEnvironmentId")),
                 copy("name"),
                 maintainers("targetUrl"),
                 maintainers("cloneUrl"),
                 copy("dataTypes"),
                 copy("requiredPipeline"),
                 ("approvalRequired", Value::Bool(is_yes(row, "approvalRequired"))),
-                copy("approverGroupId"),
+                // the interface's name for the row's approverUserGroupId
+                ("approverGroupId", field_value(row, "approverUserGroupId")),
                 copy("allowedRefs"),
                 copy("instanceEnvironmentId"),
                 copy("vaultId"),
@@ -327,7 +356,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let existing = match text(parameters, "environmentId") {
         Some(id) => {
             let found = scoped(facade, CI_ENVIRONMENT, &scope)?
-                .eq("environmentId", Value::string(&id))
+                .eq("gitCiEnvironmentId", Value::string(&id))
                 .one()?;
             if found.is_none() {
                 add_error(format!("no environment {id}"));
@@ -342,12 +371,12 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("name is required: letters, digits, dot, dash and underscore");
         return none();
     };
-    let own_id = existing.as_ref().and_then(|row| field(row, "environmentId"));
+    let own_id = existing.as_ref().and_then(|row| field(row, "gitCiEnvironmentId"));
     let taken = scoped(facade, CI_ENVIRONMENT, &scope)?
         .eq("name", Value::string(&name))
         .list()?
         .iter()
-        .any(|row| field(row, "environmentId") != own_id);
+        .any(|row| field(row, "gitCiEnvironmentId") != own_id);
     if taken {
         add_error(format!("an environment named {name} is already there"));
         return none();
@@ -359,7 +388,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             field(row, "allowedRefs").unwrap_or_default(),
             is_yes(row, "approvalRequired"),
             field(row, "targetUrl"),
-            field(row, "approverGroupId"),
+            field(row, "approverUserGroupId"),
             field(row, "vaultId"),
         )
     });
@@ -382,7 +411,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // an approver group absent, empty or null on a change keeps the stored one: a caller that has no groups (Smithy sends
     // null on every save) does not clear one set elsewhere, nor clear the secrets with it (SEC-GIT-91)
     if let Some(group) = text(parameters, "approverGroupId") {
-        row.set("approverGroupId", Value::string(group));
+        row.set("approverUserGroupId", Value::string(group));
     }
     // the target and the clone URL are checked when stored, and again when a deployment calls the target
     for field_name in ["targetUrl", "cloneUrl"] {
@@ -398,7 +427,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     }
-    if let Some(group) = field(&row, "approverGroupId") {
+    if let Some(group) = field(&row, "approverUserGroupId") {
         let known = facade
             .find("moqui.security.UserGroup")?
             .eq("userGroupId", Value::string(&group))
@@ -480,12 +509,12 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let widened = refs_now.split_whitespace().any(|pattern| !named.contains(&pattern));
         let relaxed = *approval_before && !is_yes(&row, "approvalRequired");
         // who may approve a run that is given them changed: another group widens it as well
-        let approvers = is_yes(&row, "approvalRequired") && field(&row, "approverGroupId") != *approvers_before;
+        let approvers = is_yes(&row, "approvalRequired") && field(&row, "approverUserGroupId") != *approvers_before;
         if widened || relaxed || approvers {
-            let id = field(&row, "environmentId").unwrap_or_default();
+            let id = field(&row, "gitCiEnvironmentId").unwrap_or_default();
             let emptied = facade
                 .find(CI_SECRET)?
-                .eq("environmentId", Value::string(&id))
+                .eq("gitCiEnvironmentId", Value::string(&id))
                 .condition(Condition::is_not_null("secretValue"))
                 .update_all([("secretValue".to_string(), Value::Null)])?;
             if emptied > 0 {
@@ -509,7 +538,7 @@ fn store_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message(notice.clone()));
     }
     Ok(out([
-        ("environmentId", field_value(&row, "environmentId")),
+        ("environmentId", field_value(&row, "gitCiEnvironmentId")),
         ("cleared", notice.map_or(Value::Null, Value::string)),
     ]))
 }
@@ -558,14 +587,14 @@ fn delete_ci_environment(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let _rows = crate::rows_guard();
     let secrets = facade
         .find(CI_SECRET)?
-        .eq("environmentId", Value::string(&id))
+        .eq("gitCiEnvironmentId", Value::string(&id))
         .count()?;
     if secrets > 0 {
         add_error(format!("environment {id} has {secrets} secrets scoped to it"));
         return none();
     }
     let deleted = scoped(facade, CI_ENVIRONMENT, &scope)?
-        .eq("environmentId", Value::string(id))
+        .eq("gitCiEnvironmentId", Value::string(id))
         .delete_all()?;
     Ok(out([("deleted", Value::Bool(deleted > 0))]))
 }

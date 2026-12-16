@@ -43,19 +43,19 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.sso.AuthFlow authFlowId="GATE_FLOW" authFlowTypeEnumId="AftOauth" description="Gate sign-in" disabled="Y"/>
     <moqui.basic.email.EmailServer emailServerId="GATE_RELAY" smtpHost="smtp.gate.example.test" smtpPort="465" smtpSsl="Y"/>
     <moqui.entity.sync.EntitySync entitySyncId="GATE_SYNC" description="Gate sync" statusId="EsNotStarted" forPull="N"/>
-    <moqui.server.TransferBatch transferId="GATE_IMPORT" targetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
+    <moqui.server.TransferBatch transferBatchId="GATE_IMPORT" transferTargetId="messageTranslations" userId="EX_JOHN_DOE" state="partial"
         filename="gate-translations.csv" fileHash="0000" rowCount="1" stagedDate="2026-01-02 03:04:05"
         requestJson="{&quot;headers&quot;:[&quot;original&quot;,&quot;locale&quot;,&quot;localized&quot;]}"/>
-    <moqui.server.TransferItem transferId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" errorMessage="Gate row reason"
+    <moqui.server.TransferItem transferBatchId="GATE_IMPORT" itemSeqId="1" rowNumber="2" result="failed" lastError="Gate row reason"
         sourceJson="{&quot;sourceValues&quot;:{&quot;original&quot;:&quot;Gate original&quot;}}"/>
     <moqui.resource.GitRepository repositoryId="GATE_GIT" description="Gate git" repositoryKind="db"/>
     <moqui.server.Visit visitId="GATE_VISIT" userId="EX_JOHN_DOE" clientIpAddress="127.0.0.1" fromDate="2026-01-02 03:04:05"/>
     <moqui.server.instance.AppInstance appInstanceId="GATE_AI" instanceName="gate" hostName="gate.example"/>
-    <moqui.llm.LlmCall callId="GATE_CALL" modelId="default" endpointId="default" source="test" startDate="2999-01-02 03:04:05"
+    <moqui.llm.LlmCall callId="GATE_CALL" modelId="default" llmEndpointId="default" source="test" startDate="2999-01-02 03:04:05"
         inputTokens="10" outputTokens="2"/>
     <moqui.agent.AgentTrigger triggerId="GATE_TRIGGER" agentId="assist" triggerTypeEnumId="AgttCron" cronExpression="0 0 * * * ?"
-        description="Gate trigger" paused="Y" breakerState="closed" failureCount="0"/>
-    <moqui.llm.LlmApiClient clientId="GATE_CLIENT" userId="EX_JOHN_DOE" description="Gate client" scopes="gateway"
+        description="Gate trigger" paused="Y"/>
+    <moqui.llm.LlmApiClient llmApiClientId="GATE_CLIENT" userId="EX_JOHN_DOE" description="Gate client" scopes="gateway"
         loginKey="0000000000000000000000000000000000000000000000000000000000000000" allowedAliases="fast"/>
     <moqui.llm.LlmModelAlias alias="gate-fast" modelId="default" description="Gate alias"/>
     <moqui.basic.EnumerationType enumTypeId="GateEnumType" description="Gate enum type"/>
@@ -97,13 +97,13 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.screen.ScreenScheduledLock screenScheduledId="GATE_OWNER_MODE"/>
     <moqui.screen.ScreenScheduled screenScheduledId="GATE_SCREEN_SCHEDULE" screenPath="/apps/system/Operations/Jobs" userId="EX_JOHN_DOE"
         cronExpression="0 0 8 ? * *" renderMode="csv" emailSubject="Gate saved list" paused="Y"/>
-    <moqui.report.ReportOccurrence occurrenceId="GATE_OCCURRENCE" screenScheduledId="GATE_SCHEDULE" occurrenceKey="GATE_OCCURRENCE"
+    <moqui.report.ReportOccurrence reportOccurrenceId="GATE_OCCURRENCE" screenScheduledId="GATE_SCHEDULE" occurrenceKey="GATE_OCCURRENCE"
         occurrenceKind="manual" occurrenceDate="2026-01-02 03:04:05" completedDate="2026-01-02 03:04:06" ownerUserId="EX_JOHN_DOE"
         scheduleRevision="1" definitionId="monitor-overview" definitionVersion="1" renderMode="csv" deliveryMode="personal"
         statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1"
         versionNumber="1"/>
-    <moqui.report.ReportRecipientDelivery deliveryId="GATE_DELIVERY" occurrenceId="GATE_OCCURRENCE" userId="EX_JOHN_DOE" channel="email"
-        statusId="RptDlvSent" attemptCount="1" attemptDate="2026-01-02 03:04:06"/>
+    <moqui.report.ReportRecipientDelivery reportRecipientDeliveryId="GATE_DELIVERY" reportOccurrenceId="GATE_OCCURRENCE" userId="EX_JOHN_DOE" channel="email"
+        statusId="RptDlvSent" attemptCount="1" lastAttemptDate="2026-01-02 03:04:06"/>
     <!-- the alert screens of Dashboards: an operational rule of the viewer's with a contact point, a shared one and the
         state of one series; a rule over the business dataset, which tells an audience; and the shared contact point -->
     <moqui.report.ReportDefinition definitionId="gate-alert" definitionType="alert" title="Gate memory alert" ownerUserId="EX_JOHN_DOE"

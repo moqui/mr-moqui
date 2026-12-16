@@ -48,7 +48,7 @@ const later = millis => {
     return shared.now
 }
 const toUser = userId => ({audienceTypeEnumId: "LsaUser", userId})
-const shareRow = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("shareId", shareId).one())
+const shareRow = shareId => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId).one())
 const thruOf = shareId => ec.user.timestampMillis(shareRow(shareId).thruDate)
 const report = (shareId, latitude) => {
     later(6000)
@@ -223,7 +223,7 @@ feature("every location@ongoing-reminder-days the owner gets one notice listing 
         shared.omarShares = [first, second]
         // started 31 days ago, as a share kept on by its moving end
         sys(() =>
-            ec.entity.find("moqui.maps.LocationShare").condition("shareId", "in", shared.omarShares)
+            ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", "in", shared.omarShares)
                 .updateAll({fromDate: new Date(shared.now - 31 * DAY)})
         )
         capture().clear()

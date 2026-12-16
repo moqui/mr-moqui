@@ -138,7 +138,7 @@ shared, then the rest by rule.
 
 | Shared name | Entity | New name |
 |---|---|---|
-| `deliveryId`, `outboxId` | `ForumDelivery`, `ForumOutbox` | `forumDeliveryId`, `forumOutboxId` (if they stay; M7) |
+| `deliveryId`, `outboxId` | `ForumDelivery`, `ForumOutbox` | `forumDeliveryId`, `forumOutboxId` (both stayed after M7) |
 | `requestId` | `ForumDataRequest` | `forumDataRequestId` |
 | `runId` | `ForumJobRun` (and `ForumJobItem`) | `forumJobRunId` |
 | `importId` | `ForumImportRun`, `SmithyImportRun` | `forumImportRunId`, `smithyImportRunId` |
@@ -150,7 +150,7 @@ shared, then the rest by rule.
 | `previewId`, `themeId` | `PublicThemePreview`, `PublicTheme` | `publicThemePreviewId`, `publicThemeId` |
 | `assetId` | `SmithyReleaseAsset` | `smithyReleaseAssetId` (the legacy `Asset` keeps the name) |
 | `targetId`, `providerKey` | `FlowTarget`, `AttentionProvider` (mr-boss) | `flowTargetId`, `attentionProviderKey` |
-| `datasetId` | `DatasetClass` (mr-boss) | Keep if it is the report engine's dataset key: then the entity is an extension (K5). Not checked against the framework's definition. |
+| `datasetId` | `DatasetClass` (mr-boss) | Kept: it is the report engine's dataset key (`moqui.report.BusinessDataset`), so the entity is an extension (K5). |
 
 By the same rule, not shared today: `reviewId`, `noteId`, `draftId`, `attachmentId`, `sanctionId`, `routeId`,
 `heldId`, `ruleId`, `timerId`, `exportId`, `bookmarkId`, `pollId` with `optionId`, `cursorId` (forum);
@@ -161,6 +161,58 @@ field of another meaning); `tokenId` (`SubscriptionRequestToken`); `leadRuleId`,
 `siteId` is `PublicSite`'s key and a scope column on 89 entities; it keeps its name, as `organizationPartyId` does.
 `ContactListPolicy.publicSiteId` is the one other spelling and becomes `siteId`. The legacy
 `TrackingCodeOrder.siteId` (`text-medium`) is another thing and keeps its name.
+
+Built (December 16, K3 batch 4D), forum: `ForumDelivery.forumDeliveryId` and `ForumOutbox.forumOutboxId` (both stayed
+after M7; `ForumDelivery`'s outbox is `forumOutboxId`), `ForumDataRequest.forumDataRequestId`, `ForumJobRun.forumJobRunId`
+(with `ForumJobItem`'s, `ForumExport`'s and `ForumDataRequest`'s), `ForumImportRun.forumImportRunId` (with
+`ForumImportMapping`'s, `ForumImportMap`'s and `ForumLegacyUrl`'s), `ForumTag.forumTagId` (with `ForumTopicTag`'s,
+`ForumTagAlias`'s and the `ForumTaggedTopic` alias), `ForumModerationAction.forumModerationActionId`,
+`ForumReviewItem.forumReviewItemId` (with `ForumReviewReport`'s, `ForumReviewNote`'s and `ForumHeldMail`'s),
+`ForumReviewNote.forumReviewNoteId`, `ForumDraft.forumDraftId` (with `ForumAttachment`'s),
+`ForumAttachment.forumAttachmentId`, `ForumSanction.forumSanctionId`, `ForumMailRoute.forumMailRouteId` (with
+`ForumHeldMail`'s, `ForumInboundReceipt`'s and `ForumReplyToken`'s), `ForumHeldMail.forumHeldMailId`,
+`ForumRule.forumRuleId`, `ForumTopicTimer.forumTopicTimerId`, `ForumExport.forumExportId` (with `ForumDataRequest`'s),
+`ForumBookmark.forumBookmarkId`, `ForumPoll.forumPollId` with `ForumPollOption.forumPollOptionId` (and `ForumPollVote`'s),
+`ForumCursor.forumCursorId`. The prefixed role fields (`ForumReviewItem.linkedReviewId`, `ForumImportRun.stageRunId`,
+`importRunId`, `reportExportId`, `ForumDigestState.lastOutboxId`) keep their names. The forum API's parameters and
+answers keep the former names (`ForumCore.js` `pick` takes `name=field` for a key named otherwise: `draftId`, `reviewId`,
+`tagId`, `pollId` and `optionId`, `routeId`, `runId` and the rest), as do the worker services' parameters, the job
+checkpoints' stored `requestId`, `exportId` and `importId`, the export files and the deliveries report's column. No REST
+path holds these keys and no Java set imports them. The `tokenHash` keys, `ForumInboundReceipt.receiptId` and the
+`siteId` keys are not in the table and are left. A database made before this change is cleaned and loaded again (R28).
+
+Built (December 16, K3 batch 4D), marketing and mr-boss: `SubscriptionRequestToken.subscriptionRequestTokenId`,
+`MarketingLeadRule.marketingLeadRuleId` (and `MarketingLeadCapture`'s, with the `MarketingLeadCaptureCount` alias),
+`MarketingLeadCapture.marketingLeadCaptureId`, `MarketingTrackingEvent.marketingTrackingEventId` (and
+`MarketingOutcomeLink`'s), `MarketingOutcomeLink.marketingOutcomeLinkId`, `MarketingAutomationStep.marketingAutomationStepId`
+(and `AutomationStepExecution`'s and `CampaignSend`'s, which gets its `one-nofk` relationship), `ContactListPolicy.siteId`;
+in mr-boss `ReportCatalogEntry.reportCatalogEntryId` (`MetricRegistration.catalogEntryId` keeps its role name),
+`MetricRegistration.metricRegistrationId`, `AttentionProvider.attentionProviderKey`, `FlowTarget.flowTargetId`.
+`DatasetClass [datasetId]` is keyed by the report engine's `moqui.report.BusinessDataset [datasetId]`: an extension (K5),
+it keeps the name and gets a `one-nofk` relationship (a class may be seeded before its dataset is admitted). The prefixed
+role fields (`replacesLeadRuleId`, `supersedesLinkId`, `supersededByLinkId`) keep their names. The service parameters
+and answers keep the former names (`leadRuleId`, `leadCaptureId`, `outcomeLinkId`, `automationStepId`,
+`automationStepIdList`, `publicSiteId`; the Insights registry answers `entryId`, `metricId`, `providerKey` and `targetId`
+from `Registry.js` `registered`), as do the screen parameters and the flow map steps' stored `targetId`. No REST path
+holds these keys and no Java set imports them. `MarketingTrackingToken [tokenHash]` and `MarketingReportWatermark
+[watermarkKey]` are not in the table and are left. A database made before this change is cleaned and loaded again (R28).
+
+Built (December 16, K3 batch 4D), public and Smithy: `PublicSiteInvitation.publicSiteInvitationId`,
+`PublicAccessGrant.publicAccessGrantId`, `PublicDiscussionLink.publicDiscussionLinkId`,
+`PublicSiteRedirect.publicSiteRedirectId`, `PublicThemePreview.publicThemePreviewId`, `PublicTheme.publicThemeId` (with
+the preview's, release's and binding's), `PublicSiteNavigation.publicSiteNavigationId` (with its versions'),
+`PublicSitePage.publicSitePageId` (with `CampaignContent` and `TrackingCode`), `PublicThemeRelease.publicThemeReleaseId`
+(with its files' and the binding's; the binding's activation history is the audit log of `publicThemeReleaseId` from now
+on); `SmithyImportRun.smithyImportRunId` (with `SmithyImportMap`), `SmithyRedirect.smithyRedirectId`,
+`SmithyReleaseAsset.smithyReleaseAssetId`, its `gitRunArtifactId` (the framework's renamed key, now with a `one-nofk`
+relationship to `GitRunArtifact`), and `SmithyGroup.smithyGroupId` (with `SmithyGroupParty`, `SmithyRepository`,
+`SmithyPathRedirect` and `SmithyImportRun`). The prefixed role fields (`parentGroupId`, `homeGroupId`,
+`sourceReleaseId`) and the polymorphic `targetId` fields keep their names; `PublicSite.siteId` keeps its name. The
+service parameters and answers, the PASS routes' JSON (`access-grants/{grantId}`, `integrations/discussions/{linkId}`:
+the id is the same value under the new field), the theme manifest's `releaseId` and `themeId`, the screen parameters and
+the notification link `sitePageId` keep the former names, mapped at the boundary; a Smithy group's or repository's row is
+read by `SmithyCore.keyField`. No REST path of `mantle.rest.xml` holds these keys and no Java set imports them. A
+database made before this change is cleaned and loaded again (R28).
 
 ### Extensions (K5)
 
@@ -654,6 +706,26 @@ classification a user sees or chooses (an enumeration, `*EnumId`), **C** a close
 | `AutomationStepExecution`, `MarketingDecision` | `outcomeEnumId`, `decisionEnumId` | an outcome of one act | | E | Stay |
 | `EdiControlSequence`, the EDI envelopes | `controlLevel`, `usageCode`, `functionalIdCode`, `versionCode`, `ackCode` | X12's own codes | `EdiEnt` | C | Right as they are; `controlLevel` to `controlLevelCode`. EDI's lifecycles are `statusId` already. |
 | mr-boss registries | `ownerApp`, `purpose`, `aggregation`, `unitPolicy`, `resourceKind` (`text-short`); `version` | code-owned words; a descriptor's version | `mr-boss/entity/AdminEntities.xml` | C | `*Code`; `version` to `descriptorRevision`, with the plan's one name for a revision |
+
+Built (December 16, #31, #32): the forum's and the public site's fields as the table classes them, with the forum's bare
+`*Type` ids (`targetType`, `sourceType`, `mappingType`) as `*Code`; a lifecycle is a `StatusItem` of its own type with its
+moves as `Default` flow transitions, and the forum's and public writers refuse a move the flow does not have
+(`ForumCore.js` `checkStatusMove`, `ForumLifecycles.spec.js`); an enumeration's ids are a prefix and the word
+(`FcvMembers`, `FwlWatchingFirstPost`); a `*Code` keeps its words. The forum's API keeps its words: parameters and answers
+say `visibility: "members"`, `state: "pending"`, mapped to and from the ids in `ForumCore.js` (`idOf`, `wordOf`).
+`ForumDelivery.channel` is `channelCode` (only `in-app` is left; the ledger's channel enumeration has no in-app value).
+`ForumMemberState.dayKey` and `lastVisitDay` stay text days (the code compares them as `yyyy-MM-dd`), and
+`PublicSitePage.pageRole` is `pageRoleEnumId` (`PublicSitePageRole`, the API keeping its words). The public and Smithy
+fields map through `public/PublicWords.js`, which, like the forum's table, refuses a word it does not know; `SmithySite.repositoryKind` is `repositoryKindCode` while the framework's
+`GitRepository.repositoryKind` is not yet renamed; `PublicAccessGrant.targetType` and `sourceType` stay (M3). The `*At`
+fields of the new forum, public and Smithy entities are `*Date` (`expireDate` for an expiry); the forum's and the public
+answers and parameters are renamed with them, while Smithy's answers keep their `*At` keys (the Dev AIDE and the
+Forgejo-style API read them), as do the export archives and other stored formats. `ForumPostState.visibility` is `statusId`; a staff post is a shown post of a record
+topic whose event is `RecInternal`, and every other forum post is written `RecPublic`; the party communications list leaves
+out every forum post for a customer and the client record rule leaves out forum posts. Marketing:
+`AudienceImport`, `SubscriptionRequest`, `AutomationSourceEvent` and `MarketingLeadCapture` have `statusId` (their old enumeration ids as status
+ids), `AudienceImportItem`'s three fields and `EdiControlSequence.controlLevel` are `*Code`, and the mr-boss registries'
+fields are `*Code` with `descriptorRevision`.
 
 Three notes on the table:
 

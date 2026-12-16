@@ -34,8 +34,8 @@ use serde_json::json;
 use crate::common::{basic, exchange, http_request, start_with_files};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="members-fake" protocol="fake" description="Members fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="members-model" endpointId="members-fake" providerModel="fake-1" tier="fast" contextWindow="32768"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="members-fake" protocol="fake" description="Members fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="members-model" llmEndpointId="members-fake" providerModel="fake-1" tier="fast" contextWindow="32768"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="members-model" reasoningLevel="none"/>
     <moqui.agent.AgentDefinition agentId="loopwatch" agentName="Loop Watcher" featureId="assist" surfaces="job"
             runAsUserId="EX_JOHN_DOE"/>
@@ -187,7 +187,7 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
                     factory.entity().unwrap().find(entity).unwrap().count().unwrap()
                 })
             };
-            let trigger = rows(&factory, "moqui.agent.AgentTrigger", "triggerId", "LOOPWATCH");
+            let trigger = rows(&factory, "moqui.agent.AgentTriggerState", "triggerId", "LOOPWATCH");
             let events = rows(&factory, "moqui.agent.AgentTriggerEvent", "triggerId", "LOOPWATCH");
             panic!(
                 "no run of the trigger: {} pending feed rows, {} trigger events, {} runs; trigger {:?}; events {:?}",
@@ -196,18 +196,18 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
                 count("moqui.agent.AgentRun"),
                 trigger.first().map(|row| (
                     row.get("failureCount").map(to_plain_string),
-                    row.get("lastFailureText").map(to_plain_string)
+                    row.get("lastError").map(to_plain_string)
                 )),
                 events
                     .iter()
-                    .map(|row| row.get("runId").map(to_plain_string))
+                    .map(|row| row.get("agentRunId").map(to_plain_string))
                     .collect::<Vec<_>>()
             );
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let run = rows(&factory, "moqui.agent.AgentRun", "triggerId", "LOOPWATCH").remove(0);
-    let run_id = to_plain_string(run.get("runId").unwrap());
+    let run_id = to_plain_string(run.get("agentRunId").unwrap());
     assert_eq!(
         moqui_llm::run::wait_for(&factory, &run_id, WAIT).unwrap(),
         RunState::Completed
@@ -218,7 +218,7 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
         "touched by the agent",
         "the policy approved the write"
     );
-    let approvals = rows(&factory, "moqui.agent.AgentApproval", "runId", &run_id);
+    let approvals = rows(&factory, "moqui.agent.AgentApproval", "agentRunId", &run_id);
     assert_eq!(to_plain_string(approvals[0].get("decisionChannel").unwrap()), "policy");
     // the run's own change goes through the feed with its origin and is left out
     wait_until("the feed of the run's change", || {
@@ -275,7 +275,7 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
         rows(&factory, "moqui.agent.AgentRun", "triggerId", "LOOPWATCH").len() == 2
     });
     for run in rows(&factory, "moqui.agent.AgentRun", "triggerId", "LOOPWATCH") {
-        moqui_llm::run::wait_for(&factory, &to_plain_string(run.get("runId").unwrap()), WAIT).unwrap();
+        moqui_llm::run::wait_for(&factory, &to_plain_string(run.get("agentRunId").unwrap()), WAIT).unwrap();
     }
     wait_until("the async write", || {
         to_plain_string(

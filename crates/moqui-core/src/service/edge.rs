@@ -392,7 +392,7 @@ fn create_pairing_code(parameters: &BTreeMap<String, Value>, facade: &EntityFaca
     let code = crate::edge::link()?.create_pairing_code(minutes)?;
     if !for_node.is_empty() {
         let mut row = facade.make_value("moqui.edge.EdgePairingCode")?;
-        row.set("pairingCodeId", Value::string(&code.pairing_code_id));
+        row.set("edgePairingCodeId", Value::string(&code.pairing_code_id));
         row.set("forNodeId", Value::string(&for_node));
         row.update(facade)?;
     }

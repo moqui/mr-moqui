@@ -313,7 +313,7 @@ fn the_mcp_resources_over_http() {
             (
                 "moqui.agent.AgentRemoteEndpoint",
                 vec![
-                    ("endpointId", "MCP_EP"),
+                    ("remoteEndpointId", "MCP_EP"),
                     ("kindEnumId", "ArekWebhook"),
                     ("url", "https://hooks.example.com/x"),
                 ],

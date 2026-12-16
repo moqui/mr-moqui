@@ -4,16 +4,16 @@
   <entity entity-name="VerifiedAddress" package="moqui.security.public">
     <field name="userId" type="id" is-pk="true"/>
     <field name="emailAddress" type="text-medium" is-pk="true"/>
-    <field name="verifiedAt" type="date-time"/>
+    <field name="verifiedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true">
-    <field name="challengeId" type="id" is-pk="true"/>
+    <field name="registrationChallengeId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="tokenHash" type="text-medium"/>
     <field name="emailAddress" type="text-medium"/>
-    <field name="expiresAt" type="date-time"/>
-    <field name="consumedAt" type="date-time"/>
+    <field name="expireDate" type="date-time"/>
+    <field name="usedDate" type="date-time"/>
     <field name="newAccount" type="text-indicator"/>
     <index name="PUBLIC_REG_HASH" unique="true">
       <index-field name="tokenHash"/>
@@ -24,34 +24,37 @@
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true">
-    <field name="delegationId" type="id" is-pk="true"/>
+    <field name="delegatedSessionId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="visitId" type="id"/>
-    <field name="accountStamp" type="text-medium"/>
+    <field name="credentialHash" type="text-medium"><description>ec.user.singleUseCodeHash of the account's
+      currentPassword and passwordSalt joined by "|" when the delegation was issued (the framework's salted simple hash,
+      hex, by the password hash type, SHA-256 by default; not a plain SHA-256): a credential change ends it (a hash meant
+      to stop matching)</description></field>
     <field name="clientId" type="id"/>
     <field name="siteId" type="id"/>
     <field name="tokenHash" type="text-medium"/>
-    <field name="issuedAt" type="date-time"/>
-    <field name="expiresAt" type="date-time"/>
-    <field name="revokedAt" type="date-time"/>
+    <field name="createdDate" type="date-time"/>
+    <field name="expireDate" type="date-time"/>
+    <field name="revokedDate" type="date-time"/>
     <index name="PUBLIC_DELEGATE_HASH" unique="true">
       <index-field name="tokenHash"/>
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
   <entity entity-name="SsoHandoff" package="moqui.security.public" runtime="true">
-    <field name="handoffId" type="id" is-pk="true"/>
+    <field name="ssoHandoffId" type="id" is-pk="true"/>
     <field name="clientId" type="id"/>
     <field name="siteId" type="id"/>
     <field name="authFlowId" type="id"/>
     <field name="callbackUri" type="text-long"/>
-    <field name="state" type="text-medium"/>
+    <field name="oauthState" type="text-medium"><description>OAuth's state parameter the client gave, answered back to its callback</description></field>
     <field name="verifierHash" type="text-medium"/>
-    <field name="expiresAt" type="date-time"/>
+    <field name="expireDate" type="date-time"/>
     <field name="userId" type="id"/>
     <field name="codeHash" type="text-medium"/>
-    <field name="codeExpiresAt" type="date-time"/>
-    <field name="consumedAt" type="date-time"/>
+    <field name="codeExpireDate" type="date-time"/>
+    <field name="usedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
 </entities>

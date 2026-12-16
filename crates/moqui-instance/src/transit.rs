@@ -197,7 +197,7 @@ pub enum Answer {
 }
 
 fn link_pinned(row: &EntityValue, link_fingerprint: &str) -> bool {
-    let pinned = field(row, "linkKeyFingerprint");
+    let pinned = field(row, "linkKeyHash");
     !pinned.is_empty() && bool::from(pinned.as_bytes().ct_eq(link_fingerprint.as_bytes()))
 }
 
@@ -285,7 +285,7 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     let known = field(&row, "unsealAddresses");
     let new_address =
         !known.is_empty() && !ask.remote.is_empty() && !known.split(',').any(|seen| seen.trim() == ask.remote);
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     // the Monitor event of an unseal, and its new-address alert (§4.8)
     crate::link::note_state(facade, ask.instance_id, "linked", Some("unsealed"), ask.remote);
     let mut report = format!(
@@ -542,7 +542,7 @@ pub fn check_proof(
     }
     row.set("unsealProofKey", Value::string(hex(key.as_bytes())));
     row.set("unsealProofTrust", Value::string(TRUST_PENDING));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     tell(
         link.instance_id,
         "ADMIN",
@@ -571,7 +571,7 @@ pub fn confirm_proof_key(facade: &EntityFacade, instance_id: &str) -> Result<Str
     }
     let key = field(&row, "unsealProofKey");
     row.set("unsealProofTrust", Value::string(TRUST_FIRST_USE));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     tracing::warn!("Instances: an operator confirmed the unsealed proof key {key} of AppInstance {instance_id}");
     Ok(key)
 }
@@ -620,7 +620,7 @@ pub fn rotate_proof(
         }
     }
     row.set("unsealProofKey", Value::string(hex(&new_public)));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     tracing::warn!(
         "Instances: AppInstance {instance_id} rotated its root key: its new unsealed proof key, signed by the old one, \
          is pinned"
@@ -638,7 +638,7 @@ pub fn forget_proof_key(facade: &EntityFacade, instance_id: &str) -> Result<(), 
     let _authz = authz_off();
     row.set("unsealProofKey", Value::Null);
     row.set("unsealProofTrust", Value::Null);
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     tracing::warn!("Instances: the unsealed proof key of AppInstance {instance_id} was forgotten by an operator");
     Ok(())
 }

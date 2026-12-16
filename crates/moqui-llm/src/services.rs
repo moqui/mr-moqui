@@ -1150,7 +1150,7 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
         log.set("auditorUserId", opt(viewer.as_ref()));
         log.set("targetUserId", opt(owner.as_ref()));
         log.set("callId", Value::string(&call_id));
-        log.set("runId", opt(super::text_of(&row, "runId")));
+        log.set("agentRunId", opt(super::text_of(&row, "agentRunId")));
         log.set(
             "reason",
             Value::string(text(parameters, "reason").unwrap_or_else(|| "the content of an LLM call".to_string())),

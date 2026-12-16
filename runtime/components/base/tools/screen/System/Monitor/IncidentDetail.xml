@@ -31,7 +31,7 @@
         <actions><script><![CDATA[
             approveLeaseId = null
             if (!ec.message.hasError()) {
-                const started = ec.entity.find('moqui.monitor.RecoveryAction').condition('decisionId', decisionId).disableAuthz().list()
+                const started = ec.entity.find('moqui.monitor.RecoveryAction').condition('recoveryDecisionId', decisionId).disableAuthz().list()
                 const leaseId = started.map(row => row.vaultLeaseId).find(id => !!id)
                 if (leaseId) {
                     const lease = ec.entity.find('moqui.security.vault.VaultLease').condition('leaseId', leaseId).disableAuthz().one()
@@ -92,7 +92,7 @@
         recoverAllowed = ec.user.hasPermission('MONITOR_RECOVER')
         if (incidentAllowed) {
             // Match get#Incident's permission-gated read without catching real service or authorization errors.
-            incidentFound = ec.entity.find('moqui.monitor.MonitorIncident').condition('incidentId', incidentId).useCache(false).disableAuthz().one() != null
+            incidentFound = ec.entity.find('moqui.monitor.MonitorIncident').condition('monitorIncidentId', incidentId).useCache(false).disableAuthz().one() != null
         }
         if (incidentFound) {
             // Decimals from the entities are not JavaScript numbers.

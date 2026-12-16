@@ -825,7 +825,7 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   `ChatBridgeWebhookRefused.requestJson` for 30 days (the body, the headers but cookie and authorization, the
   signature header), at most 1,000 a bridge, and a batch keeps its items in `ChatBridgeInbound.batchJson` until it is
   done. No service answers them; the database and the entity tools read them. A send that could not reach the provider
-  keeps the HTTP client's error as the delivery's `lastErrorText`, and `get#EventDeliveries` answers it as `error` to
+  keeps the HTTP client's error as the delivery's `lastError`, and `get#EventDeliveries` answers it as `error` to
   any reader of the room (`get#Timeline` gives each message's `delivery`): the text is `HTTP POST <scheme://host/path>
   failed`, and the path of a Twilio or Sinch send holds the account SID or project id. The delivery worker calls an
   adapter's `start` once a round, and `deliver_head` holds a bridge's rows while the bridge is not started this round,

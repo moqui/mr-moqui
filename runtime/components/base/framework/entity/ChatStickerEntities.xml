@@ -47,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A sticker of a pack: a PNG, WebP or GIF picture (animated ones too) at contentLocation, its type read
             from its bytes and its sides (at most 512 px) from its header before it is decoded; thumbLocation is its still PNG of at most 128 px a side, and width and height that thumbnail's
             (its shape). emoji is the one emoji it stands for (search, and its text form "Sticker 👍"); altText what a
-            screen reader reads. digest (SHA-256) keeps the same picture once a pack.</description>
+            screen reader reads. contentHash (the SHA-256 of its bytes, lowercase hex) keeps the same picture once a pack.</description>
         <field name="chatStickerId" type="id" is-pk="true"/>
         <field name="chatStickerPackId" type="id"/>
         <field name="sequenceNum" type="number-integer"/>
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fileSize" type="number-integer"/>
         <field name="width" type="number-integer"/>
         <field name="height" type="number-integer"/>
-        <field name="digest" type="text-medium"/>
+        <field name="contentHash" type="text-medium"/>
         <field name="createdByUserId" type="id"><description>Who added it: a user adds at most chat/stickers@uploads-per-hour</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatStickerPack" short-alias="pack"/>

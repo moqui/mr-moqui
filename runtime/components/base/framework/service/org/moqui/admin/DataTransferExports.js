@@ -345,13 +345,13 @@ function runExport(p) {
     const key = lib.operationKey(p)
     const hash = requestHash(request)
     // the key is one export's: the same user and request answer it again; anything else under it is refused
-    const earlier = key ? find(BATCH, {transferId: key}).forUpdate(true).one() : null
+    const earlier = key ? find(BATCH, {transferBatchId: key}).forUpdate(true).one() : null
     if (
         earlier &&
         (earlier.userId !== ec.user.userId ||
-            earlier.targetId !== target.targetId ||
+            earlier.transferTargetId !== target.targetId ||
             earlier.state !== "exported" ||
-            earlier.inputFingerprint !== hash)
+            earlier.inputHash !== hash)
     )
         return refusal("OPERATION_KEY_CONFLICT", ec.l10n.localize("That operation key was used for another export or import"))
     const asked = ask(request, false)
@@ -366,8 +366,8 @@ function runExport(p) {
         lib.write(
             BATCH,
             {
-                transferId,
-                targetId: target.targetId,
+                transferBatchId: transferId,
+                transferTargetId: target.targetId,
                 scopeKey: request.scopeKey || null,
                 userId: ec.user.userId,
                 state: "exported",
@@ -381,7 +381,7 @@ function runExport(p) {
                     omittedFields: request.omitted.map(field => field.name),
                     contentType: file.contentType
                 }),
-                inputFingerprint: hash,
+                inputHash: hash,
                 rowCount: asked.rowCount,
                 stagedDate: now,
                 completedDate: now
@@ -430,7 +430,7 @@ function exportRunsOf(target, filter) {
     const titles = new Map(scopes.scopeList.map(scope => [scope.scopeKey, scope.title]))
     const names = new Map()
     return Array.from(
-        find(BATCH, {targetId: target.targetId, state: "exported"})
+        find(BATCH, {transferTargetId: target.targetId, state: "exported"})
             .condition("stagedDate", "greater-equals", lib.iso(filter.fromDate))
             .condition("stagedDate", "less", lib.iso(filter.thruDate))
             .orderBy("-stagedDate")
@@ -451,7 +451,7 @@ function exportRunsOf(target, filter) {
             }
             return {
                 kind: "export",
-                runId: row.transferId,
+                runId: row.transferBatchId,
                 fileLabel: lineText(row.filename, 120) || null,
                 scopeKey: text(row.scopeKey) || null,
                 scopeTitle: titles.get(text(row.scopeKey)) || null,

@@ -130,22 +130,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="minLongitude" type="number-float"/><field name="minLatitude" type="number-float"/>
         <field name="maxLongitude" type="number-float"/><field name="maxLatitude" type="number-float"/>
         <field name="attribution" type="text-long"><description>The layer's own attribution, beside its provider's</description></field>
-        <field name="sourceEdition" type="text-short"><description>The source's edition or release (Natural Earth 4.1.0)</description></field>
-        <field name="sourceRevision" type="text-medium"><description>The registered revision's content address (an LFS oid,
-            a SHA-256), the strong validator and the revision in the map-source URL (§5)</description></field>
-        <field name="sourceTag" type="text-medium"><description>The strong tag the registered revision is sent with (the
-            ETag): sha256-(hex) of an LFS object, a content blob or a digest, or of a file on disk as it was read when
-            registered (MapSourceServices.register#ArchiveLayer)</description></field>
-        <field name="sourceSize" type="number-integer"><description>The registered revision's size in bytes</description></field>
-        <field name="sourceVersionName" type="text-medium"><description>On storage that keeps versions (git://,
-            dbresource://), the version registered: resourceLocation#sourceVersionName is what the map-source transition
-            sends, so a later commit or write does not change what a map already drawing reads until the layer is
-            registered again</description></field>
-        <field name="sourceAddressKind" type="text-short"><description>What sourceRevision is: git-lfs, content-blob,
-            digest (a small dbresource:// file kept in its row) or file (a file on disk, its SHA-256)</description></field>
-        <field name="sourceModifiedDate" type="date-time"><description>A file on disk: its modification time when
-            registered; a file changed in place since is refused (409) until the layer is registered again</description></field>
-        <field name="sourceRegisteredDate" type="date-time"/>
         <field name="driveId" type="id"><description>The drive resourceLocation is under, whose access (a member, a
             share of the file or a folder above it) a viewer needs too, checked on every request; empty for a location
             outside every drive, which only an administrator registers</description></field>
@@ -162,7 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
             one; empty for its default</description></field>
         <field name="ogcSingleImage" type="text-indicator"><description>Y: a WMS layer is drawn as one image of the
             view (ImageWMS) rather than as tiles (TileWMS)</description></field>
-        <field name="rasterJson" type="text-long"><description>A Cloud Optimized GeoTIFF layer (MLF_COG): what its header
+        <field name="rasterJson" type="text-very-long"><description>A Cloud Optimized GeoTIFF layer (MLF_COG): what its header
             holds, read when it was registered or its provider tested (MapSourceServices.read#CogHeader): {bands,
             sampleType, compression, width, height, tileWidth, overviews, nodata, epsg, bounds (in its CRS), statistics
             [[band, min, max]]}, and its default band settings {rgb [r, g, b] or band, min, max, colormap}, which a
@@ -172,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
             page a visitor opens with no sign-in (a guest location link, Maps/SharedLocation.xml; plans/archive/Location-Sharing.md
             §3.7) when it has no viewPermission, no registered resource and no proxied provider; else that page draws the
             country outline</description></field>
-        <field name="adapterKey" type="id"><description>A dynamic layer: the registered adapter whose
+        <field name="mapAdapterKey" type="id"><description>A dynamic layer: the registered adapter whose
             find#LayerFeatures answers a viewport, after its own access check</description></field>
         <field name="viewPermission" type="id"><description>A permission a viewer must hold to be offered the
             layer; empty for every user who may open a map</description></field>
@@ -208,6 +192,41 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <entity entity-name="MapLayerSource" package="moqui.maps" use="transactional" cache="never">
+        <description>The revision of a layer's file or archive that is registered (D4, K5: written when a file is
+            registered or changes, MapSourceServices.register#ArchiveLayer and an import's activation, not by an
+            administrator's edit of the layer, so a registration does not change the cached MapLayer row). No row, or a row
+            with no sourceRevision, is a layer with no registered revision. Read with its layer through MapLayerAndSource.</description>
+        <field name="layerId" type="id" is-pk="true"/>
+        <field name="sourceEdition" type="text-short"><description>The source's edition or release (Natural Earth 4.1.0)</description></field>
+        <field name="sourceRevision" type="text-medium"><description>The registered revision's content address (an LFS oid,
+            a SHA-256), the strong validator and the revision in the map-source URL (§5)</description></field>
+        <field name="sourceTag" type="text-medium"><description>The strong tag the registered revision is sent with (the
+            ETag): sha256-(hex) of an LFS object, a content blob or a digest, or of a file on disk as it was read when
+            registered (MapSourceServices.register#ArchiveLayer)</description></field>
+        <field name="sourceSize" type="number-integer"><description>The registered revision's size in bytes</description></field>
+        <field name="sourceVersionName" type="text-medium"><description>On storage that keeps versions (git://,
+            dbresource://), the version registered: resourceLocation#sourceVersionName is what the map-source transition
+            sends, so a later commit or write does not change what a map already drawing reads until the layer is
+            registered again</description></field>
+        <field name="sourceAddressKind" type="text-short"><description>What sourceRevision is: git-lfs, content-blob,
+            digest (a small dbresource:// file kept in its row) or file (a file on disk, its SHA-256)</description></field>
+        <field name="sourceModifiedDate" type="date-time"><description>A file on disk: its modification time when
+            registered; a file changed in place since is refused (409) until the layer is registered again</description></field>
+        <field name="sourceRegisteredDate" type="date-time"/>
+        <!-- no foreign key: a layer is deleted by an older member that does not know this row -->
+        <relationship type="one-nofk" related="moqui.maps.MapLayer" short-alias="layer"/>
+    </entity>
+    <view-entity entity-name="MapLayerAndSource" package="moqui.maps">
+        <description>A layer with its registered revision (MapLayerSource), for the reads that serve or check a registered
+            file; the source fields are empty for a layer with none.</description>
+        <member-entity entity-alias="ML" entity-name="moqui.maps.MapLayer"/>
+        <member-entity entity-alias="MLS" entity-name="moqui.maps.MapLayerSource" join-from-alias="ML" join-optional="true">
+            <key-map field-name="layerId"/></member-entity>
+        <alias-all entity-alias="ML"/>
+        <alias-all entity-alias="MLS"><exclude field="layerId"/></alias-all>
+    </view-entity>
+
     <!-- A projection of the registry (P4c, plans/archive/Maps.md §4.1): a CRS a map may be drawn in, a COG may be in and a user's
         overlay may be converted from. Its definition is PROJ.4 text, which m-map registers with proj4js from the effective
         configuration (never fetched from an outside service) and moqui-lib geo/proj reads on the server for the methods it
@@ -215,7 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
         polar stereographic, with a zero or Helmert datum shift; a grid shift is refused). The seed's definitions are the
         EPSG Geodetic Parameter Dataset's parameters written in PROJ's syntax (framework data/MapsProjectionData.xml). -->
     <entity entity-name="MapProjection" package="moqui.maps" use="configuration" cache="true">
-        <field name="projectionId" type="id" is-pk="true"><description>Its code: EPSG:32633</description></field>
+        <field name="mapProjectionId" type="id" is-pk="true"><description>Its code: EPSG:32633</description></field>
         <field name="label" type="text-medium"/>
         <field name="proj4Definition" type="text-medium"><description>+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs</description></field>
         <field name="axisOrder" type="text-short"><description>The authority's axis order: enu (easting, northing; the
@@ -238,7 +257,7 @@ along with this software (see the LICENSE.md file). If not, see
         maps.profile (OUTLINE when seeded), a user's own the UserPreference of that key; a consumer may select another
         profile the user is permitted. -->
     <entity entity-name="MapProfile" package="moqui.maps" use="configuration" cache="true">
-        <field name="profileId" type="id" is-pk="true"/>
+        <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="profileName" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="basemapLayerId" type="id"/>
@@ -260,11 +279,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="Basemap" related="moqui.maps.MapLayer" short-alias="basemap">
             <key-map field-name="basemapLayerId" related="layerId"/></relationship>
         <relationship type="many" related="moqui.maps.MapProfileLayer" short-alias="layers">
-            <key-map field-name="profileId"/></relationship>
+            <key-map field-name="mapProfileId"/></relationship>
     </entity>
     <!-- The overlay layers a profile offers beside its basemap, in order, and whether each is shown at first. -->
     <entity entity-name="MapProfileLayer" package="moqui.maps" use="configuration" cache="true">
-        <field name="profileId" type="id" is-pk="true"/>
+        <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="layerId" type="id" is-pk="true"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="defaultVisible" type="text-indicator"/>
@@ -276,11 +295,11 @@ along with this software (see the LICENSE.md file). If not, see
         holds the extent or center and zoom, the projection and the layers chosen with their styles; a layer it names that
         is gone or not permitted falls back to the profile's, with an explanation. -->
     <entity entity-name="MapSavedView" package="moqui.maps" use="configuration" cache="never">
-        <field name="savedViewId" type="id" is-pk="true"/>
+        <field name="mapSavedViewId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="ownerUserId" type="id"/>
         <field name="isShared" type="text-indicator"/>
-        <field name="profileId" type="id"/>
+        <field name="mapProfileId" type="id"/>
         <field name="viewJson" type="text-very-long"/>
         <relationship type="one" title="Owner" related="moqui.security.UserAccount">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
@@ -319,11 +338,28 @@ along with this software (see the LICENSE.md file). If not, see
             the method, the ellipsoid and the datum shift with its accuracy; empty for WGS84</description></field>
         <field name="importNotes" type="text-long"><description>What was not read or kept, a line each</description></field>
         <field name="createdDate" type="date-time"/>
-        <!-- a file too large to draw whole, generalized on the server into vector tiles (MapSourceServices
-            build#OverlayTiles, the MapOverlayTiles ServiceJob): a PMTiles archive written beside the file in its drive and
-            drawn through LocalMap's tile transition with the file's own access -->
-        <field name="tilesStatus" type="text-short"><description>pending, running, ready, failed or cancelled; empty for
-            an overlay drawn whole</description></field>
+        <relationship type="one" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.resource.ResourceDrive" short-alias="drive"/>
+        <relationship type="one" title="MapLayerFormat" related="moqui.basic.Enumeration" short-alias="format">
+            <key-map field-name="formatEnumId"/></relationship>
+        <!-- one row a user for a file: the same file added again brings its row up to date -->
+        <index name="MAPS_OVERLAY_FILE" unique="true"><index-field name="ownerUserId"/><index-field name="driveId"/>
+            <index-field name="path"/></index>
+        <index name="MAPS_OVERLAY_DRIVE"><index-field name="driveId"/></index>
+    </entity>
+
+    <!-- A file too large to draw whole, generalized on the server into vector tiles (MapSourceServices
+        build#OverlayTiles, the MapOverlayTiles ServiceJob): a PMTiles archive written beside the file in its drive and
+        drawn through LocalMap's tile transition with the file's own access -->
+    <entity entity-name="MapOverlayTiles" package="moqui.maps" use="transactional" cache="never">
+        <description>An overlay's tiles run and the archive it made (K5, D4: the run's progress and outcome are rewritten
+            while it runs, so they are kept off the overlay's row). No row is an overlay drawn whole that was never
+            simplified; a row with no statusId is one drawn whole again (tilesPath kept, so a new archive replaces the
+            old). statusId is MapOverlayTiles: pending, running, ready, failed or cancelled. Read with its overlay through
+            MapOverlayAndTiles.</description>
+        <field name="overlayId" type="id" is-pk="true"/>
+        <field name="statusId" type="id"/>
         <field name="tilesProgress" type="number-integer"><description>Percent of the zooms made</description></field>
         <field name="tilesCancel" type="text-indicator"><description>Y: the run stops at its next zoom</description></field>
         <field name="tilesNote" type="text-medium"><description>Why the tiles failed, or what they hold</description></field>
@@ -336,16 +372,37 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tilesModifiedDate" type="date-time"><description>An archive in a drive on the server's disk, which
             has no content address: its modification time, checked with its size on each tile</description></field>
         <field name="tilesJobRunId" type="id"><description>The MapOverlayTiles run making the tiles</description></field>
-        <relationship type="one" title="Owner" related="moqui.security.UserAccount">
-            <key-map field-name="ownerUserId" related="userId"/></relationship>
-        <relationship type="one-nofk" related="moqui.resource.ResourceDrive" short-alias="drive"/>
-        <relationship type="one" title="MapLayerFormat" related="moqui.basic.Enumeration" short-alias="format">
-            <key-map field-name="formatEnumId"/></relationship>
-        <!-- one row a user for a file: the same file added again brings its row up to date -->
-        <index name="MAPS_OVERLAY_FILE" unique="true"><index-field name="ownerUserId"/><index-field name="driveId"/>
-            <index-field name="path"/></index>
-        <index name="MAPS_OVERLAY_DRIVE"><index-field name="driveId"/></index>
+        <!-- no foreign key: an overlay is deleted by an older member that does not know this row -->
+        <relationship type="one-nofk" related="moqui.maps.MapOverlay" short-alias="overlay"/>
+        <relationship type="one" title="MapOverlayTiles" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.service.job.ServiceJobRun" short-alias="jobRun">
+            <key-map field-name="tilesJobRunId" related="jobRunId"/></relationship>
+        <seed-data>
+            <moqui.basic.StatusType description="Map Overlay Tiles" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusItem description="Pending" sequenceNum="1" statusId="MotPending" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusItem description="Running" sequenceNum="2" statusId="MotRunning" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusItem description="Ready" sequenceNum="3" statusId="MotReady" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusItem description="Failed" sequenceNum="4" statusId="MotFailed" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusItem description="Cancelled" sequenceNum="5" statusId="MotCancelled" statusTypeId="MapOverlayTiles"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotPending" toStatusId="MotRunning" transitionName="Run"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotPending" toStatusId="MotReady" transitionName="Ready"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotPending" toStatusId="MotFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotPending" toStatusId="MotCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotRunning" toStatusId="MotReady" transitionName="Ready"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotRunning" toStatusId="MotFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MotRunning" toStatusId="MotCancelled" transitionName="Cancel"/>
+        </seed-data>
     </entity>
+    <view-entity entity-name="MapOverlayAndTiles" package="moqui.maps">
+        <description>An overlay with its tiles run (MapOverlayTiles), the run's status as tilesStatusId; the tiles fields are
+            empty for an overlay never simplified.</description>
+        <member-entity entity-alias="MO" entity-name="moqui.maps.MapOverlay"/>
+        <member-entity entity-alias="MOT" entity-name="moqui.maps.MapOverlayTiles" join-from-alias="MO" join-optional="true">
+            <key-map field-name="overlayId"/></member-entity>
+        <alias-all entity-alias="MO"/>
+        <alias-all entity-alias="MOT"><exclude field="overlayId"/><exclude field="statusId"/></alias-all>
+        <alias name="tilesStatusId" entity-alias="MOT" field="statusId"/>
+    </view-entity>
 
     <!-- An offline map package (plans/archive/Maps-Offline.md §2.1; docs/tools/Maps.md "Offline packages"): one region at a zoom
         range, built on the server (the MapPackageBuild ServiceJob, MapPackages.js) from what its owner may see when it is
@@ -363,7 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="north" type="number-float"/>
         <field name="minZoom" type="number-integer"/>
         <field name="maxZoom" type="number-integer"/>
-        <field name="profileId" type="id"><description>The map profile its basemaps and configuration are read
+        <field name="mapProfileId" type="id"><description>The map profile its basemaps and configuration are read
             through, as the owner's map would read it; empty for the owner's own</description></field>
         <field name="basemapLayerIds" type="text-medium"><description>The basemap layers asked for, comma separated
             (registered PMTiles archives); empty for every archive basemap the profile offers the owner</description></field>
@@ -392,10 +449,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="location" type="text-medium"><description>The built zip:
             runtime://tmp/map-packages/{packageId}-{revision}-{buildKey}.zip</description></field>
         <field name="size" type="number-integer"/>
-        <field name="sha256" type="text-medium"><description>The zip's SHA-256 (hex): its strong ETag is
-            sha256-{sha256}</description></field>
+        <field name="contentHash" type="text-medium"><description>The zip's SHA-256, lowercase hex, of its bytes: its
+            strong ETag is sha256-{contentHash}</description></field>
         <field name="builtDate" type="date-time"/>
-        <field name="sourceRevisions" type="text-long"><description>What it was cut from, as JSON: each basemap layer's
+        <field name="sourceRevisionsJson" type="text-very-long"><description>What it was cut from: each basemap layer's
             and tiled overlay's registered revision when the build was asked ({layerId: revision}); a source registered
             again before or while it is cut fails the build</description></field>
         <field name="lastDownloadDate" type="date-time"><description>The last download's first request; with builtDate
@@ -425,7 +482,7 @@ along with this software (see the LICENSE.md file). If not, see
         key, else none; one row a package, revision and device, its lastRequestDate written at most once an hour, so an
         owner sees which device holds which package. -->
     <entity entity-name="MapPackageDownload" package="moqui.maps" use="transactional" cache="never">
-        <field name="downloadId" type="id" is-pk="true"/>
+        <field name="mapPackageDownloadId" type="id" is-pk="true"/>
         <field name="packageId" type="id"/>
         <field name="revision" type="number-integer"/>
         <field name="userId" type="id"/>
@@ -450,7 +507,7 @@ along with this software (see the LICENSE.md file). If not, see
         not inherited, so each adapter service needs a grant of its own, from its component, to the users who open the
         dialog. -->
     <entity entity-name="MapAdapter" package="moqui.maps" use="configuration" cache="true">
-        <field name="adapterKey" type="id" is-pk="true"/>
+        <field name="mapAdapterKey" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="contextServiceName" type="text-medium"><description>Implements get#RecordMapContext; empty for a
             layer adapter</description></field>
@@ -524,11 +581,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="licenseAckUserId" type="id" enable-audit-log="update"/>
         <field name="licenseAckDate" type="date-time"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="removingStamp" type="date-time"><description>Set while remove#GeoData removes this set's rows, a
-            batch at a time, and touched before each batch: an import of its source key and country, or another Remove of
-            the set, is refused meanwhile; taken as abandoned when it has not changed for an hour</description></field>
-        <field name="removingCountryGeoId" type="id"><description>The country of the removal under way; empty for every
-            country</description></field>
         <relationship type="one" title="GeoDataParser" related="moqui.basic.Enumeration" short-alias="parser">
             <key-map field-name="parserEnumId"/></relationship>
         <relationship type="one" title="GeoDataYields" related="moqui.basic.Enumeration" short-alias="yields">
@@ -555,6 +607,21 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Second-level divisions" enumId="GDY_ADMIN2" enumTypeId="GeoDataYields" sequenceNum="7"/>
         </seed-data>
     </entity>
+    <entity entity-name="GeoDataSetState" package="moqui.maps" use="transactional" cache="never">
+        <description>A removal under way of a data set's rows (D4: running state off the cached registry row, so a removal's
+            mark, touched before each batch, does not change GeoDataSet or drop its cache entry). No row, or a row with no
+            removingDate, is a set with no removal under way. Written by crates/moqui-tools geo (remove#GeoData).</description>
+        <field name="dataSetId" type="id" is-pk="true"/>
+        <field name="removingDate" type="date-time"><description>Set while remove#GeoData removes this set's rows, a
+            batch at a time, and touched before each batch: an import of its source key and country, or another Remove of
+            the set, is refused meanwhile; taken as abandoned when it has not changed for an hour</description></field>
+        <field name="removingCountryGeoId" type="id"><description>The country of the removal under way; empty for every
+            country</description></field>
+        <!-- no foreign key: the registry's seed rows are replaced by a load that does not know this row -->
+        <relationship type="one-nofk" related="moqui.maps.GeoDataSet" short-alias="dataSet"/>
+        <relationship type="one-nofk" title="Removing" related="moqui.basic.Geo" short-alias="removingCountry">
+            <key-map field-name="removingCountryGeoId" related="geoId"/></relationship>
+    </entity>
 
     <!-- A run of the Geo data importer (§6.4): one data set, and a country for a set read a country at a time. The edition is
         the source's year or its Last-Modified; the counts are written after each batch, and a cancel request is read
@@ -570,7 +637,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sourceLocation" type="text-medium"><description>An operator's file: its resource location</description></field>
         <field name="sourceEtag" type="text-medium"/>
         <field name="sourceLastModified" type="text-short"/>
-        <field name="checksum" type="text-medium"><description>SHA-256 of the file read, hex (64 characters)</description></field>
+        <field name="contentHash" type="text-medium"><description>SHA-256 of the file read, lowercase hex of its bytes (64
+            characters)</description></field>
         <field name="byteCount" type="number-integer"/>
         <field name="rowsRead" type="number-integer"/>
         <field name="rowsCreated" type="number-integer"/>

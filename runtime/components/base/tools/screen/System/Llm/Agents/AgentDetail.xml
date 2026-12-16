@@ -64,7 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="recordFound" from="agent != null"/>
         <if condition="agent?.remoteEndpointId">
             <entity-find-one entity-name="moqui.agent.AgentRemoteEndpoint" value-field="endpoint">
-                <field-map field-name="endpointId" from="agent.remoteEndpointId"/></entity-find-one>
+                <field-map field-name="remoteEndpointId" from="agent.remoteEndpointId"/></entity-find-one>
         </if>
         <!-- the token is never shown: the form gets the other fields alone -->
         <set field="endpointForm" from="endpoint ? {kindEnumId: endpoint.kindEnumId, url: endpoint.url, description: endpoint.description, disabled: endpoint.disabled, allowWrites: endpoint.allowWrites} : {}"/>

@@ -42,8 +42,8 @@ use moqui_llm::testkit::agents::{evaluate, AgentSpecFile, EvalOptions, Mode, Tas
 use crate::common::{start_with_data, temp_dir};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="eval-fake" protocol="fake" description="Eval fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="eval-fake-model" endpointId="eval-fake" providerModel="fake-1" tier="fast"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="eval-fake" protocol="fake" description="Eval fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="eval-fake-model" llmEndpointId="eval-fake" providerModel="fake-1" tier="fast"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="eval-fake-model" reasoningLevel="low"/>
 </entity-facade-xml>"#;
 
@@ -95,7 +95,7 @@ fn model_rows(factory: &Arc<ExecutionContextFactory>, endpoint: &str, protocol: 
     let facade = factory.entity().unwrap();
     let mut row = facade.make_value("moqui.llm.LlmEndpoint").unwrap();
     for (field, value) in [
-        ("endpointId", endpoint),
+        ("llmEndpointId", endpoint),
         ("protocol", protocol),
         ("baseUrl", url),
         ("isLocal", "Y"),
@@ -106,7 +106,7 @@ fn model_rows(factory: &Arc<ExecutionContextFactory>, endpoint: &str, protocol: 
     let mut row = facade.make_value("moqui.llm.LlmModel").unwrap();
     for (field, value) in [
         ("modelId", model),
-        ("endpointId", endpoint),
+        ("llmEndpointId", endpoint),
         ("providerModel", "mini"),
         ("tier", "fast"),
     ] {
@@ -561,7 +561,7 @@ fn a_plain_user_runs_an_agent(factory: &Arc<ExecutionContextFactory>) {
     let ended = wait_for(factory, &started.run_id, std::time::Duration::from_secs(60)).unwrap();
     assert_eq!(ended, RunState::Completed);
 
-    let calls = rows(factory, "moqui.agent.AgentToolCall", "runId", &started.run_id);
+    let calls = rows(factory, "moqui.agent.AgentToolCall", "agentRunId", &started.run_id);
     let statuses: Vec<(String, String)> = calls
         .iter()
         .map(|row| (text(row, "toolName"), text(row, "statusId")))
@@ -578,12 +578,12 @@ fn a_plain_user_runs_an_agent(factory: &Arc<ExecutionContextFactory>) {
         "the calls are logged"
     );
     assert_eq!(
-        rows(factory, "moqui.agent.AgentRunStep", "runId", &started.run_id).len(),
+        rows(factory, "moqui.agent.AgentRunStep", "agentRunId", &started.run_id).len(),
         3
     );
-    assert!(rows(factory, "moqui.agent.AgentRunEvent", "runId", &started.run_id).len() > 3);
+    assert!(rows(factory, "moqui.agent.AgentRunEvent", "agentRunId", &started.run_id).len() > 3);
     assert_eq!(
-        rows(factory, "moqui.agent.AgentQuestion", "runId", &started.run_id).len(),
+        rows(factory, "moqui.agent.AgentQuestion", "agentRunId", &started.run_id).len(),
         1
     );
     let conversation = &rows(
@@ -627,7 +627,7 @@ fn a_plain_user_runs_an_agent(factory: &Arc<ExecutionContextFactory>) {
         wait_for(factory, &second.run_id, std::time::Duration::from_secs(60)).unwrap(),
         RunState::Completed
     );
-    let read = &rows(factory, "moqui.agent.AgentToolCall", "runId", &second.run_id)[0];
+    let read = &rows(factory, "moqui.agent.AgentToolCall", "agentRunId", &second.run_id)[0];
     assert_eq!(text(read, "statusId"), "AgtcDone", "{}", text(read, "resultSummary"));
     assert!(
         text(read, "resultSummary").contains("Drawer"),

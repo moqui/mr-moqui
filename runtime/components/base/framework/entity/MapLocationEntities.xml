@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
         server moves it forward on a report and in the hourly clean, until its owner stops it or the setting is turned
         off. -->
     <entity entity-name="LocationShare" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id" not-null="true"/>
         <field name="userLoginKeyId" type="text-medium"><description>The device it is sent from: the
             UserLoginKey (its stored hash, ec.user.loginKeyId) of the owner's device whose request started it or last took
@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="LocationSharePrecision" related="moqui.basic.Enumeration" short-alias="precision">
             <key-map field-name="precisionEnumId"/></relationship>
         <relationship type="many" related="moqui.maps.LocationShareAudience" short-alias="audiences">
-            <key-map field-name="shareId"/></relationship>
+            <key-map field-name="locationShareId"/></relationship>
         <index name="LOC_SHARE_OWNER"><index-field name="ownerUserId"/><index-field name="thruDate"/></index>
         <index name="LOC_SHARE_END"><index-field name="endedDate"/><index-field name="thruDate"/></index>
         <index name="LOC_SHARE_PURGE"><index-field name="trailPurgeDate"/></index>
@@ -96,13 +96,13 @@ along with this software (see the LICENSE.md file). If not, see
         audited, when the owner adds the group again), a chat room (LsaChatRoom, chatRoomId) read by its current members
         at each read and push, an XMPP contact of the owner's roster (LsaXmpp, jid, and userId the
         contact's local user, whose XMPP sessions the positions go to; delivered by the XMPP server, never a reader on the
-        web) or a guest link (LsaLink), whose token is shown once and kept only as its digest (tokenDigest,
+        web) or a guest link (LsaLink), whose token is shown once and kept only as its hash (tokenHash,
         as ResourceShare's linkTokenHash) and its selector (tokenSelector), read by the public guest page
         Maps/SharedLocation.xml at most location@link-max-views-per-minute a minute. Every read rechecks the audience: a row
         revoked, or a group the viewer has
         left, reads nothing. The audience added and revoked is in the entity audit log. -->
     <entity entity-name="LocationShareAudience" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
         <field name="audienceTypeEnumId" type="id" not-null="true" enable-audit-log="true"/>
         <field name="userId" type="id" enable-audit-log="true"/>
@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id" enable-audit-log="true"><description>LsaChatRoom: a room of an invite-only type
             (its ChatRoomType value's optionValue invite-only) the owner is a member of; its readers are the room's current
             members, read at each read and each push, so no snapshot is kept and a join adds no audience row</description></field>
-        <field name="tokenDigest" type="text-medium"><description>The link token's digest (ec.user.singleUseCodeHash of
+        <field name="tokenHash" type="text-medium"><description>The link token's hash (ec.user.singleUseCodeHash of
             its selector, a dot and its secret); the token itself is never kept</description></field>
         <field name="tokenSelector" type="id"><description>The link's selector, the first part of its token: the guest
             page's path (/location/selector), which names the link without being its credential, so a wrong secret is
@@ -134,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <index name="LOC_SHARE_AUD_USER"><index-field name="userId"/></index>
         <index name="LOC_SHARE_AUD_GROUP"><index-field name="userGroupId"/></index>
-        <index name="LOC_SHARE_AUD_TOKEN"><index-field name="tokenDigest"/></index>
+        <index name="LOC_SHARE_AUD_TOKEN"><index-field name="tokenHash"/></index>
         <index name="LOC_SHARE_AUD_SELECTOR"><index-field name="tokenSelector"/></index>
         <index name="LOC_SHARE_AUD_ROOM"><index-field name="chatRoomId"/></index>
     </entity>
@@ -147,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         until the owner adds the group again. Read and written only by LocationServices (moqui-entity
         sensitive.rs). -->
     <entity entity-name="LocationShareAudienceMember" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="userGroupMemberId" type="id"><description>The exact membership period the owner included. A snapshot
@@ -174,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         is in metres as the device gives it (at least 1000 for an approximate share), heading in degrees from north,
         speed in metres a second; an approximate share has neither. Never cached, never audited, never in a log. -->
     <entity entity-name="LocationLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
@@ -197,7 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
         approximate one's only the cell it holds. Deleted when the share ends or its owner turns takeXmppLocation off.
         Never cached, never audited, never in a log. -->
     <entity entity-name="LocationXmppLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
@@ -210,7 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
         bounded pages, deleted by the owner's delete#Trail at any time and by clean#LocationShares past the share's
         trailKeepDays after it ends. Never cached, never audited, never in a log. -->
     <entity entity-name="LocationTrailPoint" package="moqui.maps" use="transactional" cache="never">
-        <field name="shareId" type="id" is-pk="true"/>
+        <field name="locationShareId" type="id" is-pk="true"/>
         <field name="observedDate" type="date-time" is-pk="true" ai-opt-out="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
         <field name="longitude" type="number-float" ai-opt-out="true"/>
@@ -221,6 +221,6 @@ along with this software (see the LICENSE.md file). If not, see
             from when the audience first reached them on, by this time, never the device's (plans/archive/Location-Sharing.md
             §3.4)</description></field>
         <relationship type="one" related="moqui.maps.LocationShare"/>
-        <index name="LOC_TRAIL_RECEIVED"><index-field name="shareId"/><index-field name="receivedDate"/></index>
+        <index name="LOC_TRAIL_RECEIVED"><index-field name="locationShareId"/><index-field name="receivedDate"/></index>
     </entity>
 </entities>

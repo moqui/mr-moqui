@@ -34,8 +34,9 @@
 //! **Run limits**: `maxConcurrent` runs at once, `maxRunsPerHour` and `maxRunsPerDay`; a firing over a limit is skipped
 //! (logged) and a document trigger's events wait for the next window. **The breaker**: a run that fails (or a firing
 //! that cannot start one) counts against `failureLimit` (3) in a row, a completed run resets the count; at the limit
-//! the breaker opens (`breakerState` open, the cron job paused), the admins and the run-as user are told in the
-//! inbox, and nothing fires until an admin resets it ([`reset_trigger_breaker`]).
+//! the breaker opens (`AgentTriggerState.breakerStateCode` open, the cron job paused), the admins and the run-as user are told in the
+//! inbox, and nothing fires until an admin resets it ([`reset_trigger_breaker`]). The count, the breaker and the last
+//! run are the trigger's running state, `AgentTriggerState` (D4): a firing writes it, never the cached trigger row.
 //!
 //! **The inbox** (the `AgentInbox` notification topic, which the drawer's tasks pane also shows): a background run's
 //! result or failure goes to its user, and so does an approval it waits for; a trigger with `approvalHold` Y lets a
@@ -56,12 +57,14 @@ use crate::run::{self, quietly, RunState};
 use crate::tools::caps;
 use crate::{flag_of, int_of, text_of};
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
 
 pub(crate) const TRIGGER: &str = "moqui.agent.AgentTrigger";
 pub(crate) const TRIGGER_EVENT: &str = "moqui.agent.AgentTriggerEvent";
+/// A trigger's running state (its failures, breaker and last run), apart from the configuration row.
+pub(crate) const TRIGGER_STATE: &str = "moqui.agent.AgentTriggerState";
 /// The data feed of the document triggers (seed data).
 pub const FEED_ID: &str = "AgentTriggers";
 pub const FIRE_SERVICE: &str = "org.moqui.agent.AgentTriggerServices.fire#AgentTrigger";
@@ -168,20 +171,67 @@ impl Trigger {
             max_concurrent: positive("maxConcurrent").or(Some(MAX_CONCURRENT)),
             approval_hold: flag_of(row, "approvalHold") == Some(true),
             failure_limit: positive("failureLimit").unwrap_or(FAILURE_LIMIT),
-            failure_count: int_of(row, "failureCount").unwrap_or(0),
-            breaker_open: text_of(row, "breakerState").as_deref() == Some("open"),
+            failure_count: 0,
+            breaker_open: false,
             paused: flag_of(row, "paused") == Some(true),
         }
     }
 
+    /// The trigger with its running state (`AgentTriggerState`; none is no failures and a closed breaker).
+    #[must_use]
+    pub fn with_state(mut self, state: Option<&EntityValue>) -> Self {
+        if let Some(state) = state {
+            self.failure_count = int_of(state, "failureCount").unwrap_or(0);
+            self.breaker_open = text_of(state, "breakerStateCode").as_deref() == Some("open");
+        }
+        self
+    }
+
     pub fn load(facade: &EntityFacade, trigger_id: &str) -> Result<Option<Self>, Error> {
-        Ok(facade
+        let Some(row) = facade
             .find(TRIGGER)?
             .eq("triggerId", Value::string(trigger_id))
             .use_cache(false)
             .disable_authz()
             .one()?
-            .map(|row| Self::of(&row)))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            Self::of(&row).with_state(state_of(facade, trigger_id, false)?.as_ref()),
+        ))
+    }
+}
+
+/// The running state row of `trigger_id`, locked with `lock`.
+fn state_of(facade: &EntityFacade, trigger_id: &str, lock: bool) -> Result<Option<EntityValue>, Error> {
+    facade
+        .find(TRIGGER_STATE)?
+        .eq("triggerId", Value::string(trigger_id))
+        .for_update(lock)
+        .use_cache(false)
+        .disable_authz()
+        .one()
+}
+
+/// Write `fields` to the running state of `trigger_id`, making its row at the first write. The caller holds the trigger
+/// row's lock, so two writers never both make it; the trigger row itself is not written.
+fn store_state(facade: &EntityFacade, trigger_id: &str, fields: &[(&str, Value)]) -> Result<(), Error> {
+    match state_of(facade, trigger_id, true)? {
+        Some(mut row) => {
+            for (field, value) in fields {
+                row.set(*field, value.clone());
+            }
+            row.update(facade)
+        }
+        None => {
+            let mut row = facade.make_value(TRIGGER_STATE)?;
+            row.set("triggerId", Value::string(trigger_id));
+            for (field, value) in fields {
+                row.set(*field, value.clone());
+            }
+            row.create(facade)
+        }
     }
 }
 
@@ -231,8 +281,6 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         Some(id) => row.set("triggerId", Value::string(id)),
                         None => row.set_sequenced_id_primary(facade)?,
                     }
-                    row.set("breakerState", Value::string("closed"));
-                    row.set("failureCount", Value::I64(0));
                     row
                 }
             };
@@ -268,7 +316,8 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
             } else {
                 row.update(facade)?;
             }
-            let trigger = Trigger::of(&row);
+            let trigger_id = text_of(&row, "triggerId").unwrap_or_default();
+            let trigger = Trigger::of(&row).with_state(state_of(facade, &trigger_id, false)?.as_ref());
             sync_firing(facade, &trigger)?;
             Ok(trigger.trigger_id)
         })
@@ -364,17 +413,23 @@ fn reset_trigger_breaker(parameters: &Parameters, facade: &EntityFacade) -> Out 
 /// Returns an error when there is no such trigger or it cannot be written.
 pub fn reset_breaker(facade: &EntityFacade, trigger_id: &str) -> Result<(), Error> {
     run::in_tx(facade, || {
-        let mut row = facade
+        // the trigger row is locked (not written) so a firing or a failure does not race the reset
+        let row = facade
             .find(TRIGGER)?
             .eq("triggerId", Value::string(trigger_id))
             .for_update(true)
             .disable_authz()
             .one()?
             .ok_or_else(|| Error::new(format!("there is no agent trigger {trigger_id}")))?;
-        row.set("breakerState", Value::string("closed"));
-        row.set("failureCount", Value::I64(0));
-        row.set("breakerOpenedDate", Value::Null);
-        row.update(facade)?;
+        store_state(
+            facade,
+            trigger_id,
+            &[
+                ("breakerStateCode", Value::string("closed")),
+                ("failureCount", Value::I64(0)),
+                ("breakerOpenedDate", Value::Null),
+            ],
+        )?;
         sync_firing(facade, &Trigger::of(&row))
     })
 }
@@ -467,7 +522,7 @@ fn claim_events(facade: &EntityFacade, trigger_id: &str, limit: i64, token: &str
     let waiting = facade
         .find(TRIGGER_EVENT)?
         .eq("triggerId", Value::string(trigger_id))
-        .condition(Condition::is_null("runId"))
+        .condition(Condition::is_null("agentRunId"))
         .order_by("receivedDate", false)
         .order_by("triggerEventId", false)
         .limit(limit)
@@ -480,9 +535,9 @@ fn claim_events(facade: &EntityFacade, trigger_id: &str, limit: i64, token: &str
             facade
                 .find(TRIGGER_EVENT)?
                 .eq("triggerEventId", Value::string(&event_id))
-                .condition(Condition::is_null("runId"))
+                .condition(Condition::is_null("agentRunId"))
                 .disable_authz()
-                .update_all([("runId".to_string(), Value::string(token))])
+                .update_all([("agentRunId".to_string(), Value::string(token))])
         })?;
         if taken > 0 {
             claimed.push(
@@ -500,9 +555,9 @@ fn settle_claim(facade: &EntityFacade, token: &str, run_id: Option<&str>) -> Res
     run::in_tx(facade, || {
         facade
             .find(TRIGGER_EVENT)?
-            .eq("runId", Value::string(token))
+            .eq("agentRunId", Value::string(token))
             .disable_authz()
-            .update_all([("runId".to_string(), run_id.map_or(Value::Null, Value::string))])
+            .update_all([("agentRunId".to_string(), run_id.map_or(Value::Null, Value::string))])
             .map(|_| ())
     })
 }
@@ -574,7 +629,7 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
             else {
                 return Ok(Step::Skipped(format!("there is no agent trigger {trigger_id}")));
             };
-            let trigger = Trigger::of(&row);
+            let trigger = Trigger::of(&row).with_state(state_of(&facade, trigger_id, false)?.as_ref());
             if trigger.paused {
                 return Ok(Step::Skipped("it is paused".to_string()));
             }
@@ -636,7 +691,7 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
             };
             facade
                 .find(run::RUN)?
-                .eq("runId", Value::string(&started.run_id))
+                .eq("agentRunId", Value::string(&started.run_id))
                 .disable_authz()
                 .update_all([
                     ("triggerId".to_string(), Value::string(&trigger.trigger_id)),
@@ -649,14 +704,15 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
                         }),
                     ),
                 ])?;
-            facade
-                .find(TRIGGER)?
-                .eq("triggerId", Value::string(&trigger.trigger_id))
-                .disable_authz()
-                .update_all([
-                    ("lastRunId".to_string(), Value::string(&started.run_id)),
-                    ("lastRunDate".to_string(), run::stamp(now)),
-                ])?;
+            // the last run is running state: the trigger row (cached configuration) is not written
+            store_state(
+                &facade,
+                &trigger.trigger_id,
+                &[
+                    ("lastRunId", Value::string(&started.run_id)),
+                    ("lastRunDate", run::stamp(now)),
+                ],
+            )?;
             settle_claim(&facade, &token, Some(&started.run_id))?;
             if started.state == RunState::Rejected {
                 return Ok(Step::Failed(
@@ -702,7 +758,7 @@ pub(crate) fn sweep_at_most(factory: &Arc<ExecutionContextFactory>, fires: usize
     let waiting = quietly(|| {
         facade
             .find(TRIGGER_EVENT)?
-            .condition(Condition::is_null("runId"))
+            .condition(Condition::is_null("agentRunId"))
             .order_by("receivedDate", false)
             .limit(1000)
             .disable_authz()
@@ -927,7 +983,8 @@ fn failed(
     why: &str,
 ) -> Result<(), Error> {
     let opened = run::in_tx(facade, || {
-        let Some(mut row) = facade
+        // the trigger row is locked, not written: the count and the breaker are its running state
+        let Some(row) = facade
             .find(TRIGGER)?
             .eq("triggerId", Value::string(&trigger.trigger_id))
             .for_update(true)
@@ -936,18 +993,22 @@ fn failed(
         else {
             return Ok(false);
         };
-        let now_trigger = Trigger::of(&row);
+        let mut now_trigger = Trigger::of(&row).with_state(state_of(facade, &trigger.trigger_id, true)?.as_ref());
         let count = now_trigger.failure_count + 1;
-        row.set("failureCount", Value::I64(count));
-        row.set("lastFailureText", Value::string(crate::tools::format::cut(why, 1000)));
+        let mut fields = vec![
+            ("failureCount", Value::I64(count)),
+            ("lastError", Value::string(crate::tools::format::cut(why, 1000))),
+        ];
         let opens = !now_trigger.breaker_open && count >= now_trigger.failure_limit;
         if opens {
-            row.set("breakerState", Value::string("open"));
-            row.set("breakerOpenedDate", run::stamp(run::now_millis()));
+            fields.push(("breakerStateCode", Value::string("open")));
+            fields.push(("breakerOpenedDate", run::stamp(run::now_millis())));
         }
-        row.update(facade)?;
+        store_state(facade, &trigger.trigger_id, &fields)?;
         if opens {
-            sync_firing(facade, &Trigger::of(&row))?;
+            now_trigger.failure_count = count;
+            now_trigger.breaker_open = true;
+            sync_firing(facade, &now_trigger)?;
         }
         Ok(opens)
     })?;
@@ -1042,10 +1103,11 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
     if !relevant {
         return;
     }
-    let row = match facade
-        .find(run::RUN)
-        .and_then(|find| find.eq("runId", Value::string(&batch.run_id)).disable_authz().one())
-    {
+    let row = match facade.find(run::RUN).and_then(|find| {
+        find.eq("agentRunId", Value::string(&batch.run_id))
+            .disable_authz()
+            .one()
+    }) {
         Ok(Some(row)) => row,
         Ok(None) => return,
         Err(error) => {
@@ -1091,13 +1153,14 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
                         };
                         match state {
                             Some(RunState::Completed) => run::in_tx(&facade, || {
+                                // a completed run ends the failures in a row (no state row: none to end)
                                 facade
-                                    .find(TRIGGER)?
+                                    .find(TRIGGER_STATE)?
                                     .eq("triggerId", Value::string(trigger_id))
                                     .disable_authz()
                                     .update_all([
                                         ("failureCount".to_string(), Value::I64(0)),
-                                        ("lastFailureText".to_string(), Value::Null),
+                                        ("lastError".to_string(), Value::Null),
                                     ])
                                     .map(|_| ())
                             }),

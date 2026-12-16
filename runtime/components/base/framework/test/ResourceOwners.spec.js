@@ -88,7 +88,7 @@ spec({
         drive(P + "SHARED", "RdkShared")
         drive(P + "PERSONAL", "RdkPersonal")
         make("moqui.resource.ResourceDriveMember", {
-            driveMemberId: P + "HEIR_MEMBER",
+            resourceDriveMemberId: P + "HEIR_MEMBER",
             driveId: P + "SHARED",
             userId: heirId,
             permissionEnumId: "RdpEdit",
@@ -154,7 +154,7 @@ feature("a shared drive is its owner's to see and moves only with DRIVE_OWNER_CH
                 })
             ),
             drive: one("moqui.resource.ResourceDrive", {driveId: P + "SHARED"}),
-            heirMember: one("moqui.resource.ResourceDriveMember", {driveMemberId: P + "HEIR_MEMBER"}),
+            heirMember: one("moqui.resource.ResourceDriveMember", {resourceDriveMemberId: P + "HEIR_MEMBER"}),
             contract:
                 implementsContract(F + "find#OwnedDrives", "OwnedResourceLookup") &&
                 implementsContract(F + "transfer#DriveOwner", "OwnedResourceTransfer")

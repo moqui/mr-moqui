@@ -14,10 +14,8 @@
 
 use super::*;
 
-#[test]
-fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held() {
-    let (set, mut owner) = frozen("java-owners", "org-proof", owners::prepare(100));
-    let file = File::new();
+/// The frozen facts of the tests below.
+fn evidence_source() -> MemorySource {
     let data = owners::evidence()
         .into_iter()
         .map(|table| {
@@ -68,7 +66,14 @@ fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held(
             (table, values)
         })
         .collect();
-    let mut source = MemorySource::new(data);
+    MemorySource::new(data)
+}
+
+#[test]
+fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held() {
+    let (set, mut owner) = frozen("java-owners", "org-proof", owners::prepare(100, &NOTHING));
+    let file = File::new();
+    let mut source = evidence_source();
     for first in [true, false] {
         let mut journal = file.open(&set, "out", first);
         owner.preflight(&set.mappings, &mut source, &mut journal, 1).unwrap();
@@ -144,4 +149,36 @@ fn ownership_is_rebuilt_from_frozen_facts_on_resume_and_ambiguous_rows_are_held(
             }
         }
     }
+}
+
+/// A record the target installed, as the holiday calendar Mantle and Java both seed, is taken as the same one, never
+/// written over; one that differs is for review.
+#[test]
+fn an_installed_record_is_the_same_one_or_for_review() {
+    let fields = shared::table("t", "workEffortId", "organizationPartyId");
+    let installed = Held(vec![
+        (
+            "mantle.work.effort.WorkEffort",
+            named(&fields, "workEffortId=production organizationPartyId=A"),
+        ),
+        (
+            "mantle.work.effort.WorkEffort",
+            named(&fields, "workEffortId=child organizationPartyId=B"),
+        ),
+    ]);
+    let (set, mut owner) = frozen("java-owners", "installed", owners::prepare(100, &installed));
+    let file = File::new();
+    let mut source = evidence_source();
+    let mut journal = file.open(&set, "out", true);
+    owner.preflight(&set.mappings, &mut source, &mut journal, 1).unwrap();
+    let m = set.mappings.iter().find(|m| m.name == "work_effort").unwrap();
+    let mut project = |id: &str| {
+        let row: ValueMap = [("work_effort_id".to_string(), Value::string(id))]
+            .into_iter()
+            .collect();
+        owner.project(m, &row, None, &journal).unwrap()
+    };
+    assert!(matches!(project("production"), Outcome::Reconciled(_)));
+    assert!(matches!(project("child"), Outcome::Failed("installed-row-differs")));
+    assert!(matches!(project("project"), Outcome::Write { .. }));
 }

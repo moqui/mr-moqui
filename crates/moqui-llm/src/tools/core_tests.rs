@@ -588,7 +588,7 @@ fn a_result_over_the_cap_is_spilled_and_read_back_in_the_next_turn() {
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&first.run_id))
+        .eq("agentRunId", Value::string(&first.run_id))
         .one()
         .unwrap()
         .unwrap();
@@ -647,7 +647,7 @@ fn a_result_over_the_cap_is_spilled_and_read_back_in_the_next_turn() {
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&second.run_id))
+        .eq("agentRunId", Value::string(&second.run_id))
         .list()
         .unwrap();
     assert!(calls_made
@@ -831,7 +831,7 @@ fn an_answer_link_no_tool_returned_is_an_invented_reference() {
         .facade
         .find("moqui.agent.AgentRun")
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .one()
         .unwrap()
         .unwrap();
@@ -856,20 +856,20 @@ fn an_answer_link_no_tool_returned_is_an_invented_reference() {
         .facade
         .find("moqui.agent.AgentMessage")
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .eq("role", Value::string("assistant"))
         .disable_authz()
         .list()
         .unwrap()
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "messageId").map(Value::string))
+        .filter_map(|row| text_of(row, "agentMessageId").map(Value::string))
         .collect();
     let stored: Vec<String> = bed
         .facade
         .find("moqui.agent.AgentMessagePart")
         .unwrap()
-        .condition(moqui_db::sql::Condition::is_in("messageId", message_ids))
+        .condition(moqui_db::sql::Condition::is_in("agentMessageId", message_ids))
         .disable_authz()
         .list()
         .unwrap()
@@ -915,7 +915,7 @@ impl super::AgentTool for LeaseThief {
             facade
                 .find("moqui.agent.AgentRun")
                 .unwrap()
-                .eq("runId", Value::string(&run_id))
+                .eq("agentRunId", Value::string(&run_id))
                 .update_all([("leaseOwner".to_string(), Value::string("another-node"))])
                 .unwrap()
         });
@@ -955,7 +955,7 @@ fn a_spilled_result_of_a_run_that_lost_its_lease_leaves_no_artifact() {
         .facade
         .find("moqui.agent.AgentToolCall")
         .unwrap()
-        .eq("runId", Value::string(&started.run_id))
+        .eq("agentRunId", Value::string(&started.run_id))
         .one()
         .unwrap()
         .unwrap();

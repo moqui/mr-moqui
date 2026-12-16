@@ -287,7 +287,7 @@ fn a_twilio_reply_goes_out_and_its_status_callbacks_come_back_in_any_order() {
         (row["statusEnumId"].as_str(), row["reasonCode"].as_str()),
         ("CdsFailed", "deliveryFailed")
     );
-    assert!(row["lastErrorText"].contains("30003"), "{row:?}");
+    assert!(row["lastError"].contains("30003"), "{row:?}");
 }
 
 /// A direct send's rich message on an SMS bridge (plans/archive/Comms-Messaging2.md §1): its text form as the body, and RCS only
@@ -1125,7 +1125,7 @@ fn a_twilio_group_text_goes_through_one_conversation() {
         "moqui.chat.ChatBridgeDelivery",
         &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(seq))],
     );
-    let recipients: Json = serde_json::from_str(&row["recipientReceipts"]).unwrap();
+    let recipients: Json = serde_json::from_str(&row["recipientReceiptsJson"]).unwrap();
     assert_eq!(
         (recipients[OTHER].as_str(), recipients[THEIRS].as_str()),
         (Some("delivered"), Some("sent"))

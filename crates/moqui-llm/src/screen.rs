@@ -656,7 +656,7 @@ mod tests {
             &facade,
             "moqui.agent.AgentRun",
             &[
-                ("runId", "SR1"),
+                ("agentRunId", "SR1"),
                 ("conversationId", "SC1"),
                 ("userId", "U1"),
                 ("leaseOwner", "node-a"),

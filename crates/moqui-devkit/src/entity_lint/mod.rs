@@ -43,7 +43,8 @@ struct Baseline {
 pub enum Mode<'a> {
     Lint(Option<&'a Path>),
     WriteBaseline(&'a Path),
-    Snapshot(&'a Path),
+    /// Write a snapshot; with a base snapshot, leave out the entities it holds alike and name it.
+    Snapshot(&'a Path, Option<&'a Path>),
     Compare(&'a Path),
 }
 
@@ -133,14 +134,24 @@ pub fn run(factory: &ExecutionContextFactory, mode: Mode<'_>) -> Result<Report, 
                 }
                 Ok(report)
             }
-            Mode::Snapshot(path) | Mode::Compare(path) => {
-                let current = compatibility::snapshot(model, components, &dialects)?;
-                if matches!(mode, Mode::Snapshot(_)) {
-                    write(path, &current)?;
-                    Ok(Report::default())
-                } else {
-                    Ok(compatibility::compare(&read(path)?, &current))
+            Mode::Snapshot(path, base) => {
+                let mut current = compatibility::snapshot(model, components, &dialects)?;
+                if let Some(base) = base {
+                    let name = base
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|_| base.parent() == path.parent())
+                        .ok_or_else(|| {
+                            Error::new(format!("{}: a base is a file beside the snapshot", base.display()))
+                        })?;
+                    current = current.over(&compatibility::Snapshot::read(base)?, name)?;
                 }
+                current.write(path)?;
+                Ok(Report::default())
+            }
+            Mode::Compare(path) => {
+                let current = compatibility::snapshot(model, components, &dialects)?;
+                Ok(compatibility::compare(&compatibility::Snapshot::read(path)?, &current))
             }
         }
     })

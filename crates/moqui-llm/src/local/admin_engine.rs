@@ -664,7 +664,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("scriptState", Value::string(&script.label)),
             ("scriptColor", Value::string(script.color)),
             ("needsConfirm", Value::Bool(needs_confirm)),
-            ("scriptSha256", opt(script.hash)),
+            ("scriptHash", opt(script.hash)),
             ("scriptSource", opt(script.source)),
             ("scriptTruncated", Value::Bool(script.truncated)),
             ("canTry", Value::Bool(dir.is_some() && !needs_confirm)),
@@ -809,7 +809,7 @@ pub(super) fn add(parameters: &Parameters, facade: &EntityFacade) -> Out {
             }
         }
     };
-    let shown = text(parameters, "scriptSha256").map(|hash| hash.to_ascii_lowercase());
+    let shown = text(parameters, "scriptHash").map(|hash| hash.to_ascii_lowercase());
     let confirmed = match (&hash, &shown) {
         (Some(now), Some(shown)) if now == shown => true,
         (Some(now), Some(shown)) => {
@@ -828,7 +828,7 @@ pub(super) fn add(parameters: &Parameters, facade: &EntityFacade) -> Out {
     row.set("mode", Value::string(mode.name()));
     row.set("scriptLocation", Value::string(&script_location));
     if confirmed {
-        row.set("scriptSha256", opt(hash.clone()));
+        row.set("scriptHash", opt(hash.clone()));
         row.set("confirmedByUserId", opt(current_user()));
         row.set("confirmedDate", moqui_core::user::now_value());
     }
@@ -846,7 +846,7 @@ pub(super) fn add(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(out([
         ("localModelId", Value::string(&id)),
         ("modelId", Value::string(model_id)),
-        ("scriptSha256", opt(hash)),
+        ("scriptHash", opt(hash)),
         ("confirmed", Value::Bool(confirmed)),
         ("weightCount", count(found.weights.len() as u64)),
     ]))
@@ -856,8 +856,8 @@ pub(super) fn confirm(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(here) = Here::of_current() else {
         return Ok(BTreeMap::new());
     };
-    let (Some(id), Some(shown)) = (text(parameters, "localModelId"), text(parameters, "scriptSha256")) else {
-        add_error("localModelId and scriptSha256 are required");
+    let (Some(id), Some(shown)) = (text(parameters, "localModelId"), text(parameters, "scriptHash")) else {
+        add_error("localModelId and scriptHash are required");
         return Ok(BTreeMap::new());
     };
     let shown = shown.to_ascii_lowercase();
@@ -898,7 +898,7 @@ pub(super) fn confirm(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .eq("localModelId", Value::string(&id))
         .disable_authz()
         .update_all([
-            ("scriptSha256".to_string(), Value::string(&now)),
+            ("scriptHash".to_string(), Value::string(&now)),
             ("confirmedByUserId".to_string(), opt(current_user())),
             ("confirmedDate".to_string(), moqui_core::user::now_value()),
         ])?;
@@ -909,7 +909,7 @@ pub(super) fn confirm(parameters: &Parameters, facade: &EntityFacade) -> Out {
     forget(&id);
     Ok(out([
         ("confirmed", Value::Bool(true)),
-        ("scriptSha256", Value::string(now)),
+        ("scriptHash", Value::string(now)),
     ]))
 }
 
@@ -979,7 +979,7 @@ fn still_using(facade: &EntityFacade, id: &str, family: Option<&str>) -> Result<
 fn model_rows_naming(facade: &EntityFacade, endpoint: &str, id: &str) -> Result<Vec<String>, moqui_lib::error::Error> {
     Ok(facade
         .find("moqui.llm.LlmModel")?
-        .eq("endpointId", Value::string(endpoint))
+        .eq("llmEndpointId", Value::string(endpoint))
         .eq("providerModel", Value::string(id))
         .use_cache(false)
         .disable_authz()

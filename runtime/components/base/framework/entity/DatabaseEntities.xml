@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A SQL statement saved from Tools › SQL (§8.1), with the database it runs on. A :name in sqlText is
             bound as a value from parametersJson's defaults or the run's input, never pasted into the text. Shared queries
             (isShared Y) are listed to everyone who may open SQL.</description>
-        <field name="queryId" type="id" is-pk="true"/>
+        <field name="savedQueryId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="db" type="text-medium"/>
         <field name="sqlText" type="text-very-long"/>
@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="GridView" package="moqui.database" use="configuration" cache="never">
         <description>A saved data grid view (§9.6): its source (an entity find, SQL or a file, sourceJson) and its layout
             (columns, widths, order, frozen columns, filters and sort, layoutJson).</description>
-        <field name="viewId" type="id" is-pk="true"/>
+        <field name="gridViewId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="ownerUserId" type="id"/>
         <field name="isShared" type="text-indicator"/>
@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
             terminates, grid saves, loads, ETL runs and stats resets. Written in a transaction of its own, so it survives a
             rollback of what it records, and for failed statements too. For a grid save detailJson has the entity and the
             counts, not the values. Kept 90 days by default (tools@database-audit-days).</description>
-        <field name="auditId" type="id" is-pk="true"/>
+        <field name="databaseAuditId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="visitId" type="id"/>
         <field name="instanceId" type="id-long"/>
@@ -137,8 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="db" type="text-medium"/>
         <field name="textHash" type="text-medium"/>
-        <field name="expireTime" type="date-time"/>
-        <index name="DB_SQL_TOKEN_EXPIRE"><index-field name="expireTime"/></index>
+        <field name="expireDate" type="date-time"/>
+        <index name="DB_SQL_TOKEN_EXPIRE"><index-field name="expireDate"/></index>
     </entity>
 
     <entity entity-name="DatabaseConnection" package="moqui.database" use="configuration" cache="never">
@@ -265,7 +265,7 @@ along with this software (see the LICENSE.md file). If not, see
             rerun#EtlRun reads the same file; it is empty for uploaded content and for entity and SQL sources.
             errorLocation is a CSV of every failed row with its error; the first 1,000 errors are also EtlRunError
             rows. mappingId has no foreign key, so the runs of a deleted mapping stay.</description>
-        <field name="runId" type="id" is-pk="true"/>
+        <field name="etlRunId" type="id" is-pk="true"/>
         <field name="mappingId" type="id"/>
         <field name="userId" type="id"/>
         <field name="instanceId" type="id-long"/>
@@ -289,13 +289,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.etl.EtlMapping"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="many" related="moqui.etl.EtlRunError" short-alias="errors">
-            <key-map field-name="runId"/></relationship>
+            <key-map field-name="etlRunId"/></relationship>
         <index name="ETL_RUN_MAPPING"><index-field name="mappingId"/><index-field name="startTime"/></index>
     </entity>
     <entity entity-name="EtlRunError" package="moqui.etl" use="nontransactional" cache="never">
         <description>An error of a run: its source row number, the target field (empty for the row as a whole: its load
             or its type conversion), the message and the source row as JSON.</description>
-        <field name="runId" type="id" is-pk="true"/>
+        <field name="etlRunId" type="id" is-pk="true"/>
         <field name="errorSeqId" type="id" is-pk="true"/>
         <field name="rowNumber" type="number-integer"/>
         <field name="fieldName" type="text-medium"/>

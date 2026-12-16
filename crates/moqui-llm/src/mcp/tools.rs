@@ -1028,7 +1028,7 @@ impl CallRun {
                     };
                     let mut row = facade.make_value(run::RUN)?;
                     row.set_sequenced_id_primary(facade)?;
-                    let run_id = text_of(&row, "runId").unwrap_or_default();
+                    let run_id = text_of(&row, "agentRunId").unwrap_or_default();
                     for (field, value) in [
                         ("conversationId", Value::string(&conversation_id)),
                         ("agentId", Value::string(&ctx.agent.agent_id)),
@@ -1057,7 +1057,7 @@ impl CallRun {
                     let args = listed.tool_args(arguments);
                     for (field, value) in [
                         ("providerCallId", Value::string(format!("mcp-{tool_call_id}"))),
-                        ("runId", Value::string(&run_id)),
+                        ("agentRunId", Value::string(&run_id)),
                         ("stepSeq", Value::I64(1)),
                         ("toolName", Value::string(&spec.name)),
                         ("classificationEnumId", Value::string(spec.classification.enum_id())),
@@ -1445,7 +1445,7 @@ fn turn_room(ctx: &Ctx<'_>, conversation_id: &str, run_id: &str, retried: bool) 
         let began = ctx
             .facade
             .find(run::RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()?
             .and_then(|row| row.get("submittedDate").and_then(crate::millis_of));
@@ -1684,7 +1684,7 @@ fn replay(facade: &EntityFacade, run_id: &str) -> Json {
     let row = quietly(|| {
         facade
             .find(run::RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()
     })

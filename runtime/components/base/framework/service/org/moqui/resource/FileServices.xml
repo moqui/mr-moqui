@@ -89,7 +89,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (path != null && (String(path).split('/').includes('..') || String(path).includes('#'))) return
             const row = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).one()
             if (row == null) return
-            const repo = row.repositoryId ? ec.entity.find('moqui.resource.GitRepository').condition('repositoryId', row.repositoryId).one() : null
+            // the repository with its state (head, last fetch: GitRepositoryState)
+            const repo = row.repositoryId ? ec.entity.find('moqui.resource.GitRepositoryAndState').condition('repositoryId', row.repositoryId).one() : null
             const rootLocation = String(row.rootLocation || '')
             const repoKind = repo ? (repo.repositoryKind || 'local') : null
             const storage = rootLocation.startsWith('git:') ? 'git-' + (repoKind || 'local') : (rootLocation.startsWith('dbresource:') ? 'folder' : 'other')
@@ -130,14 +131,14 @@ along with this software (see the LICENSE.md file). If not, see
                     for (const share of ec.entity.find('moqui.resource.ResourceShare').condition('driveId', driveId).list()) {
                         if (share.isLink === 'Y' || share.revokedDate != null || share.declinedDate != null) continue
                         if (share.expireDate != null && toMillis(share.expireDate) <= now) continue
-                        const mine = share.sharedWithUserId === userId || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId))
-                                || (partyId && share.sharedWithPartyId === partyId)
+                        const mine = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
+                                || (partyId && share.partyId === partyId)
                         if (!mine) continue
                         const sharePath = clean(share.path)
                         if (!(sharePath === '' || target === sharePath || target.startsWith(sharePath + '/'))) continue
-                        if (share.permissionEnumId === 'RspUpload') { canUpload = true; if (!viaShareId) viaShareId = share.shareId; continue }
+                        if (share.permissionEnumId === 'RspUpload') { canUpload = true; if (!viaShareId) viaShareId = share.resourceShareId; continue }
                         const shareLevel = share.permissionEnumId === 'RspEdit' ? 2 : 1
-                        if (shareLevel > level) { level = shareLevel; viaShareId = share.shareId }
+                        if (shareLevel > level) { level = shareLevel; viaShareId = share.resourceShareId }
                     }
                 }
             }
@@ -569,7 +570,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const row = existing[0]
                 row.permissionEnumId = permissionEnumId
                 row.update()
-                driveMemberId = row.driveMemberId
+                driveMemberId = row.resourceDriveMemberId
                 return
             }
             const row = ec.entity.makeValue('moqui.resource.ResourceDriveMember')
@@ -577,7 +578,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.setFields({driveId: driveId, userId: userId || null, userGroupId: userId ? null : userGroupId,
                 permissionEnumId: permissionEnumId, fromDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
-            driveMemberId = row.driveMemberId
+            driveMemberId = row.resourceDriveMemberId
         ]]></script></actions>
     </service>
 
@@ -598,7 +599,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Drive not found')); return }
             if (access.level < 3) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
             let find = ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', driveId).conditionDate('fromDate', 'thruDate', null)
-            if (driveMemberId) find = find.condition('driveMemberId', driveMemberId)
+            if (driveMemberId) find = find.condition('resourceDriveMemberId', driveMemberId)
             else if (userId) find = find.condition('userId', userId)
             else if (userGroupId) find = find.condition('userGroupId', userGroupId)
             else { ec.message.addError('Name the member to remove'); return }
@@ -630,7 +631,7 @@ along with this software (see the LICENSE.md file). If not, see
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', driveId).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Drive not found')); return }
             for (const row of ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', driveId)
-                    .conditionDate('fromDate', 'thruDate', null).orderBy('driveMemberId').list()) {
+                    .conditionDate('fromDate', 'thruDate', null).orderBy('resourceDriveMemberId').list()) {
                 let name = null
                 if (row.userId) {
                     const account = ec.entity.find('moqui.security.UserAccount').condition('userId', row.userId).one()
@@ -639,7 +640,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const group = ec.entity.find('moqui.security.UserGroup').condition('userGroupId', row.userGroupId).one()
                     name = group ? (group.description || row.userGroupId) : row.userGroupId
                 }
-                memberList.push({driveMemberId: row.driveMemberId, userId: row.userId ?? null, userGroupId: row.userGroupId ?? null,
+                memberList.push({driveMemberId: row.resourceDriveMemberId, userId: row.userId ?? null, userGroupId: row.userGroupId ?? null,
                     name: name, permissionEnumId: row.permissionEnumId ?? null})
             }
         ]]></script></actions>
@@ -921,10 +922,10 @@ along with this software (see the LICENSE.md file). If not, see
             const tagsByPath = {}
             const visibleTags = {}
             for (const tag of ec.entity.find('moqui.resource.ResourceTag').list())
-                if (!tag.ownerUserId || tag.ownerUserId === userId) visibleTags[tag.tagId] = {tagId: tag.tagId, tagName: tag.tagName, color: tag.color ?? null}
+                if (!tag.ownerUserId || tag.ownerUserId === userId) visibleTags[tag.resourceTagId] = {tagId: tag.resourceTagId, tagName: tag.tagName, color: tag.color ?? null}
             for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).list()) {
-                if (!visibleTags[member.tagId]) continue
-                (tagsByPath[member.path] = tagsByPath[member.path] || []).push(visibleTags[member.tagId])
+                if (!visibleTags[member.resourceTagId]) continue
+                (tagsByPath[member.path] = tagsByPath[member.path] || []).push(visibleTags[member.resourceTagId])
             }
             const names = {}
             const userName = (id) => {
@@ -1083,7 +1084,7 @@ along with this software (see the LICENSE.md file). If not, see
             const PERIODS = {day: 86400000, week: 7 * 86400000, month: 31 * 86400000, year: 366 * 86400000}
             if (modifiedPeriod && PERIODS[modifiedPeriod] && modifiedFrom == null) modifiedFrom = now - PERIODS[modifiedPeriod]
             const needle = String(text || '').trim().toLowerCase()
-            const taggedPaths = tagId ? new Set(Array.from(ec.entity.find('moqui.resource.ResourceTagMember').condition('tagId', tagId).list())
+            const taggedPaths = tagId ? new Set(Array.from(ec.entity.find('moqui.resource.ResourceTagMember').condition('resourceTagId', tagId).list())
                     .map((member) => `${member.driveId}\n${member.path}`)) : null
             const typeOf = (name, isDirectory) => {
                 if (isDirectory) return 'folder'
@@ -1688,7 +1689,7 @@ along with this software (see the LICENSE.md file). If not, see
             // trashed there, whose rows remove#DriveMetadata keeps for its restore) is kept, and the moved row, which says
             // the same of the same path, goes in its place: one row a user or tag and path (the unique index)
             for (const [entityName, owner, idField] of [['moqui.resource.ResourceFavorite', 'userId', 'resourceFavoriteId'],
-                    ['moqui.resource.ResourceTagMember', 'tagId', 'resourceTagMemberId']]) {
+                    ['moqui.resource.ResourceTagMember', 'resourceTagId', 'resourceTagMemberId']]) {
                 for (const row of ec.entity.find(entityName).condition('driveId', driveId).list()) {
                     const next = moved(row.path)
                     if (next == null) continue
@@ -2276,7 +2277,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (permissionEnumId !== 'RspView' && access.drive.readOnly) { ec.message.addError(ec.l10n.localize('This drive is read only')); return }
             const row = ec.entity.makeValue('moqui.resource.ResourceShare')
             row.setSequencedIdPrimary()
-            shareId = row.shareId
+            shareId = row.resourceShareId
             const fields = {driveId: driveId, path: path, isDirectory: isDirectory ? 'Y' : 'N', permissionEnumId: permissionEnumId,
                 expireDate: expireDate ?? null, note: note || null, createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp,
                 openedCount: 0}
@@ -2286,8 +2287,9 @@ along with this software (see the LICENSE.md file). If not, see
                     passwordHash: password ? ec.user.hashPassword(String(password)) : null})
                 linkPath = `/s/${linkToken}`
             } else {
-                Object.assign(fields, {isLink: 'N', sharedWithUserId: sharedWithUserId || null, sharedWithUserGroupId: sharedWithUserGroupId || null,
-                    sharedWithPartyId: sharedWithPartyId || null, sharedWithEmail: sharedWithEmail || null})
+                // the parameters are the interface's sharedWith* names; the row has the one share field set (M8)
+                Object.assign(fields, {isLink: 'N', userId: sharedWithUserId || null, userGroupId: sharedWithUserGroupId || null,
+                    partyId: sharedWithPartyId || null, emailAddress: sharedWithEmail || null})
             }
             row.setFields(fields, true, null, null)
             row.create()
@@ -2298,7 +2300,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>End a share or link now (revokedDate). Its creator, or a manager of the drive.</description>
         <in-parameters><parameter name="shareId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const share = ec.entity.find('moqui.resource.ResourceShare').condition('shareId', shareId).one()
+            const share = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', shareId).one()
             if (share == null) { ec.message.addError(ec.l10n.localize('Share not found')); return }
             if (share.createdByUserId !== ec.user.userId) {
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', share.driveId).call()
@@ -2312,12 +2314,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Accept a share made to the current user (or one of their groups, or their party).</description>
         <in-parameters><parameter name="shareId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const share = ec.entity.find('moqui.resource.ResourceShare').condition('shareId', shareId).one()
+            const share = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', shareId).one()
             const userId = ec.user.userId
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.sharedWithUserId === userId
-                    || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId)) || (account && account.partyId && share.sharedWithPartyId === account.partyId))
+            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
+                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
             if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
             share.acceptedDate = ec.user.nowTimestamp
             share.declinedDate = null
@@ -2329,12 +2331,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Decline a share made to the current user: it no longer grants access or shows as incoming.</description>
         <in-parameters><parameter name="shareId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const share = ec.entity.find('moqui.resource.ResourceShare').condition('shareId', shareId).one()
+            const share = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', shareId).one()
             const userId = ec.user.userId
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const account = userId ? ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one() : null
-            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.sharedWithUserId === userId
-                    || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId)) || (account && account.partyId && share.sharedWithPartyId === account.partyId))
+            const mine = share != null && share.isLink !== 'Y' && share.revokedDate == null && (share.userId === userId
+                    || (share.userGroupId && groups.includes(share.userGroupId)) || (account && account.partyId && share.partyId === account.partyId))
             if (!mine) { ec.message.addError(ec.l10n.localize('Share not found')); return }
             share.declinedDate = ec.user.nowTimestamp
             share.update()
@@ -2391,7 +2393,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const ended = share.revokedDate != null || (share.expireDate != null && toMillis(share.expireDate) <= now)
                 if (ended && !includeEnded) continue
                 const sharePath = clean(share.path)
-                const row = {shareId: share.shareId, driveId: share.driveId, path: sharePath, name: sharePath ? sharePath.slice(sharePath.lastIndexOf('/') + 1) : null,
+                const row = {shareId: share.resourceShareId, driveId: share.driveId, path: sharePath, name: sharePath ? sharePath.slice(sharePath.lastIndexOf('/') + 1) : null,
                     isDirectory: share.isDirectory === 'Y', permissionEnumId: share.permissionEnumId ?? null, expireDate: toMillis(share.expireDate),
                     note: share.note ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
                     createdDate: toMillis(share.createdDate), revokedDate: toMillis(share.revokedDate), ended: ended}
@@ -2402,8 +2404,8 @@ along with this software (see the LICENSE.md file). If not, see
                         openedCount: share.openedCount ?? 0, lastOpenedDate: toMillis(share.lastOpenedDate)}))
                     continue
                 }
-                const toMe = share.sharedWithUserId === userId || (share.sharedWithUserGroupId && groups.includes(share.sharedWithUserGroupId))
-                        || (partyId && share.sharedWithPartyId === partyId)
+                const toMe = share.userId === userId || (share.userGroupId && groups.includes(share.userGroupId))
+                        || (partyId && share.partyId === partyId)
                 if (toMe && !ended) {
                     const access = accessOf(share.driveId)
                     incomingList.push(Object.assign({}, row, {driveName: access.drive ? access.drive.driveName : null,
@@ -2411,9 +2413,9 @@ along with this software (see the LICENSE.md file). If not, see
                         pending: share.acceptedDate == null && share.declinedDate == null}))
                 }
                 if (mine || accessOf(share.driveId).level >= 3) {
-                    outgoingList.push(Object.assign(row, {sharedWithUserId: share.sharedWithUserId ?? null, sharedWithName: nameOf(share.sharedWithUserId),
-                        sharedWithUserGroupId: share.sharedWithUserGroupId ?? null, sharedWithPartyId: share.sharedWithPartyId ?? null,
-                        sharedWithEmail: share.sharedWithEmail ?? null, acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate)}))
+                    outgoingList.push(Object.assign(row, {sharedWithUserId: share.userId ?? null, sharedWithName: nameOf(share.userId),
+                        sharedWithUserGroupId: share.userGroupId ?? null, sharedWithPartyId: share.partyId ?? null,
+                        sharedWithEmail: share.emailAddress ?? null, acceptedDate: toMillis(share.acceptedDate), declinedDate: toMillis(share.declinedDate)}))
                 }
             }
         ]]></script></actions>
@@ -2505,21 +2507,21 @@ along with this software (see the LICENSE.md file). If not, see
                     tag.create()
                     byName[name.toLowerCase()] = tag
                 }
-                keepIds.add(tag.tagId)
-                tagList.push({tagId: tag.tagId, tagName: tag.tagName})
+                keepIds.add(tag.resourceTagId)
+                tagList.push({tagId: tag.resourceTagId, tagName: tag.tagName})
             }
-            const visibleIds = new Set(visible.map((tag) => tag.tagId))
+            const visibleIds = new Set(visible.map((tag) => tag.resourceTagId))
             const present = new Set()
             const pathHash = ec.resource.digestText(path)
             for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).condition('pathHash', pathHash).list()) {
-                if (keepIds.has(member.tagId)) present.add(member.tagId)
-                else if (visibleIds.has(member.tagId)) member.delete()
+                if (keepIds.has(member.resourceTagId)) present.add(member.resourceTagId)
+                else if (visibleIds.has(member.resourceTagId)) member.delete()
             }
             for (const tagId of keepIds) {
                 if (present.has(tagId)) continue
                 const member = ec.entity.makeValue('moqui.resource.ResourceTagMember')
                 member.setSequencedIdPrimary()
-                member.setFields({tagId: tagId, driveId: driveId, path: path, pathHash: pathHash}, true, null, null)
+                member.setFields({resourceTagId: tagId, driveId: driveId, path: path, pathHash: pathHash}, true, null, null)
                 member.create()
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()
@@ -2533,7 +2535,7 @@ along with this software (see the LICENSE.md file). If not, see
             tagList = []
             const userId = ec.user.userId
             for (const tag of ec.entity.find('moqui.resource.ResourceTag').orderBy('tagName').list())
-                if (!tag.ownerUserId || tag.ownerUserId === userId) tagList.push({tagId: tag.tagId, tagName: tag.tagName, color: tag.color ?? null, isOwn: tag.ownerUserId === userId})
+                if (!tag.ownerUserId || tag.ownerUserId === userId) tagList.push({tagId: tag.resourceTagId, tagName: tag.tagName, color: tag.color ?? null, isOwn: tag.ownerUserId === userId})
         ]]></script></actions>
     </service>
 
@@ -2634,10 +2636,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!under(share.path)) continue
                 const kind = share.isLink === 'Y' ? 'link' : 'share'
                 activityList.push({action: kind, date: toMillis(share.createdDate), userId: share.createdByUserId ?? null,
-                    note: share.note ?? null, shareId: share.shareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
-                    sharedWithUserId: share.sharedWithUserId ?? null})
+                    note: share.note ?? null, shareId: share.resourceShareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
+                    sharedWithUserId: share.userId ?? null})
                 if (share.revokedDate != null) activityList.push({action: 'revoke', date: toMillis(share.revokedDate), userId: null,
-                    shareId: share.shareId, paths: [clean(share.path)]})
+                    shareId: share.resourceShareId, paths: [clean(share.path)]})
             }
             for (const trash of ec.entity.find('moqui.resource.ResourceTrash').condition('driveId', driveId).list()) {
                 if (!under(trash.path)) continue
@@ -2959,10 +2961,10 @@ along with this software (see the LICENSE.md file). If not, see
                         {bool: {any: [{field: {name: 'path', op: 'eq', value: text}}, {field: {name: 'path', op: 'prefix', value: text + '/'}}]}}]}}}) || 0)
                 }
                 const tagNames = {}
-                for (const tag of ec.entity.find('moqui.resource.ResourceTag').list()) tagNames[tag.tagId] = tag.tagName
+                for (const tag of ec.entity.find('moqui.resource.ResourceTag').list()) tagNames[tag.resourceTagId] = tag.tagName
                 const tagsByPath = {}
                 for (const member of ec.entity.find('moqui.resource.ResourceTagMember').condition('driveId', driveId).list())
-                    (tagsByPath[member.path] = tagsByPath[member.path] || []).push(member.tagId)
+                    (tagsByPath[member.path] = tagsByPath[member.path] || []).push(member.resourceTagId)
                 const typeOf = (name, isDirectory) => {
                     if (isDirectory) return 'folder'
                     const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
@@ -3187,7 +3189,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const attempt = (key, limit) => ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                             .parameters({input: {key, limit, windowMillis: 600000}}).requireNewTransaction(true).disableAuthz().call().result.allowed
                     const requester = ec.resource.script('component://framework/service/org/moqui/public/Account.js').requesterKey()
-                    if (!attempt('share-password:share:' + row.shareId, 10) || !attempt('share-password:ip:' + requester, 30)) {
+                    if (!attempt('share-password:share:' + row.resourceShareId, 10) || !attempt('share-password:ip:' + requester, 30)) {
                         ec.message.addError(ec.l10n.localize('Too many tries of the password; wait a few minutes and try again'))
                         return
                     }
@@ -3198,7 +3200,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             passwordOk = true
-            grant = ec.resource.makeGrant(`${row.linkTokenHash}\n${row.passwordHash || ''}`, `share:${row.shareId}`, 3600)
+            grant = ec.resource.makeGrant(`${row.linkTokenHash}\n${row.passwordHash || ''}`, `share:${row.resourceShareId}`, 3600)
             row.openedCount = Number(row.openedCount || 0) + 1
             row.lastOpenedDate = ec.user.nowTimestamp
             row.update()
@@ -3224,7 +3226,7 @@ along with this software (see the LICENSE.md file). If not, see
             const check = ec.service.sync().name('org.moqui.resource.FileServices.check#PublicShareToken').parameter('token', token).call()
             if (!check.valid) { ec.message.addError(ec.l10n.localize('This link has expired or was not found.')); return }
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
-            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.shareId}`, grant)) {
+            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.resourceShareId}`, grant)) {
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.permissionEnumId === 'RspUpload') { uploadOnly = true; return }
@@ -3292,7 +3294,7 @@ along with this software (see the LICENSE.md file). If not, see
             const check = ec.service.sync().name('org.moqui.resource.FileServices.check#PublicShareToken').parameter('token', token).call()
             if (!check.valid) { ec.message.addError(ec.l10n.localize('This link has expired or was not found.')); return }
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
-            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.shareId}`, grant)) {
+            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.resourceShareId}`, grant)) {
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.permissionEnumId === 'RspUpload') { ec.message.addError(ec.l10n.localize('Not found')); return }
@@ -3361,11 +3363,11 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 const digest = (text) => ec.resource.digestText(text, 'sha256').substring(0, 32)
-                const prefix = `share-${digest(row.shareId + '\n' + target)}-`
+                const prefix = `share-${digest(row.resourceShareId + '\n' + target)}-`
                 const state = digest(marks.join('\n'))
                 location = `runtime://tmp/drive-zip/${prefix}${state}.zip`
                 if (ec.resource.getLastChange(location) == null) {
-                    if (!attempt('share-zip:share:' + row.shareId, conf('folder-zip-builds-per-link', 20))) {
+                    if (!attempt('share-zip:share:' + row.resourceShareId, conf('folder-zip-builds-per-link', 20))) {
                         ec.message.addError(ec.l10n.localize('Too many downloads of this folder; wait a few minutes and try again'))
                         return
                     }
@@ -3424,7 +3426,7 @@ along with this software (see the LICENSE.md file). If not, see
             const check = ec.service.sync().name('org.moqui.resource.FileServices.check#PublicShareToken').parameter('token', token).call()
             if (!check.valid) { ec.message.addError(ec.l10n.localize('This link has expired or was not found.')); return }
             const row = ec.entity.find('moqui.resource.ResourceShare').condition('linkTokenHash', ec.user.singleUseCodeHash(String(token))).disableAuthz().one()
-            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.shareId}`, grant)) {
+            if (row.passwordHash != null && !ec.resource.checkGrant(`${row.linkTokenHash}\n${row.passwordHash}`, `share:${row.resourceShareId}`, grant)) {
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.isDirectory !== 'Y' || !['RspUpload', 'RspEdit'].includes(row.permissionEnumId)) { ec.message.addError(ec.l10n.localize('This link takes no files')); return }
@@ -3454,7 +3456,7 @@ along with this software (see the LICENSE.md file). If not, see
             const attempt = (key, limit) => ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                     .parameters({input: {key, limit, windowMillis: 3600000}}).requireNewTransaction(true).disableAuthz().call().result.allowed
             const requester = ec.resource.script('component://framework/service/org/moqui/public/Account.js').requesterKey()
-            if (!attempt('share-upload:share:' + row.shareId, conf('upload-calls-per-link', 30))
+            if (!attempt('share-upload:share:' + row.resourceShareId, conf('upload-calls-per-link', 30))
                     || !attempt('share-upload:ip:' + requester, conf('upload-calls-per-requester', 60))) {
                 ec.message.addError(ec.l10n.localize('Too many uploads through this link; try again later')); return
             }
@@ -3474,7 +3476,7 @@ along with this software (see the LICENSE.md file). If not, see
             // upload#Resource answers one item for each file, in order
             const taken = (out.uploadedList || []).map((item, index) => ({item, index})).filter(({item}) => item.outcome !== 'failed' && item.outcome !== 'skipped')
             if (taken.length) {
-                const counted = ec.entity.find('moqui.resource.ResourceShare').condition('shareId', row.shareId).disableAuthz().one()
+                const counted = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', row.resourceShareId).disableAuthz().one()
                 counted.set('uploadCount', Number(counted.uploadCount || 0) + taken.length)
                 counted.set('uploadBytes', Number(counted.uploadBytes || 0) + taken.reduce((sum, {index}) => sum + sizeOf(files[index]), 0))
                 counted.update()

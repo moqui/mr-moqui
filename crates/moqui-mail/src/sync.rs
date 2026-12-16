@@ -72,6 +72,26 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::service::util::{field_text, now_millis, param_text, take_errors_string};
 
 pub(super) const ACCOUNT: &str = "moqui.basic.email.EmailAccount";
+/// What an account's sync and quota checks leave, apart from the account (plans/Data-Model-Review.md D4).
+pub(super) const ACCOUNT_SYNC: &str = "moqui.basic.email.EmailAccountSync";
+/// An account with its `EmailAccountSync` fields, for the reads that order or filter by them.
+pub(super) const ACCOUNT_AND_SYNC: &str = "moqui.basic.email.EmailAccountAndSync";
+
+/// Write `fields` on an account's `EmailAccountSync` row, made when missing: the state of its sync or quota, so the
+/// account a person configures is not rewritten (D4).
+pub(super) fn write_account_sync(
+    facade: &EntityFacade,
+    account_id: &str,
+    fields: Vec<(&str, Value)>,
+) -> Result<(), LibError> {
+    let mut row = facade.make_value(ACCOUNT_SYNC)?;
+    row.set("emailAccountId", Value::string(account_id));
+    for (name, value) in fields {
+        row.set(name, value);
+    }
+    row.create_or_update(facade)?;
+    Ok(())
+}
 pub(super) const FOLDER: &str = "moqui.basic.email.EmailFolder";
 pub(super) const SERVER: &str = "moqui.basic.email.EmailServer";
 pub(super) const CHANGE: &str = "moqui.basic.email.EmailRemoteChange";
@@ -235,7 +255,17 @@ pub(super) fn account_info(facade: &EntityFacade, row: &EntityValue) -> Result<A
         },
         window_days: value_number(row.get("syncWindowDays")).filter(|days| *days > 0),
         interval_minutes: value_number(row.get("syncIntervalMinutes")).filter(|minutes| *minutes > 0),
-        last_sync_millis: value_millis(row.get("lastSyncDate")),
+        // a row of EmailAccountAndSync has it; an account's own row is read with its EmailAccountSync
+        last_sync_millis: match row.get("lastSyncDate") {
+            Some(value) => value_millis(Some(value)),
+            None => find_one(
+                facade,
+                ACCOUNT_SYNC,
+                "emailAccountId",
+                &field_text(row, "emailAccountId"),
+            )?
+            .and_then(|sync| value_millis(sync.get("lastSyncDate"))),
+        },
         server,
     })
 }
@@ -1183,12 +1213,14 @@ fn record_outcome(
     report: &mut SyncReport,
     options: &SyncOptions,
 ) {
+    // the status is the account's lifecycle; the date and error its EmailAccountSync's (D4)
     let mut fields: Vec<(&str, Value)> = Vec::new();
+    let mut state: Vec<(&str, Value)> = Vec::new();
     match result {
         Ok(()) => {
             if !options.push_only {
-                fields.push(("lastSyncDate", stamp_millis(now_millis())));
-                fields.push((
+                state.push(("lastSyncDate", stamp_millis(now_millis())));
+                state.push((
                     "lastSyncError",
                     if report.folder_errors.is_empty() {
                         Value::Null
@@ -1219,7 +1251,7 @@ fn record_outcome(
             };
             report.outcome = "authFailed";
             fields.push(("statusId", Value::string("EasAuthFailed")));
-            fields.push(("lastSyncError", Value::string(clip(&shown, 4000))));
+            state.push(("lastSyncError", Value::string(clip(&shown, 4000))));
             report.message = shown;
         }
         // the token store marked the account and logged it
@@ -1227,7 +1259,7 @@ fn record_outcome(
             report.outcome = "authFailed";
             report.message = text.clone();
             fields.push(("statusId", Value::string("EasAuthFailed")));
-            fields.push(("lastSyncError", Value::string(clip(text, 4000))));
+            state.push(("lastSyncError", Value::string(clip(text, 4000))));
         }
         Err(SyncFailure::Connect(text)) => {
             tracing::error!(account = %account.id, "Email account {} sync failed: {text}", account.id);
@@ -1235,7 +1267,7 @@ fn record_outcome(
             report.outcome = "failed";
             if !options.push_only {
                 fields.push(("statusId", Value::string("EasError")));
-                fields.push(("lastSyncError", Value::string(clip(&shown, 4000))));
+                state.push(("lastSyncError", Value::string(clip(&shown, 4000))));
             }
             report.message = shown;
         }
@@ -1246,16 +1278,23 @@ fn record_outcome(
             report.message = text.clone();
         }
     }
-    if fields.is_empty() {
+    if fields.is_empty() && state.is_empty() {
         return;
     }
     let written = force_new(facade, || {
+        if !state.is_empty() {
+            write_account_sync(facade, &account.id, state)?;
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
         let mut row = facade.make_value(ACCOUNT)?;
         row.set("emailAccountId", Value::string(&account.id));
         for (name, value) in fields {
             row.set(name, value);
         }
-        row.update(facade)
+        row.update(facade)?;
+        Ok(())
     });
     if let Err(err) = written {
         tracing::error!("Could not record the sync of email account {}: {err}", account.id);
@@ -3703,8 +3742,9 @@ pub(super) fn sync_due_accounts(
     let background = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .filter(|factory| factory.service_pools().sizes().0 > 0);
     let default_interval = property_number("sync-interval", 5);
+    // with each one's last sync (EmailAccountSync), the longest unsynced first
     let rows = facade
-        .find(ACCOUNT)?
+        .find(ACCOUNT_AND_SYNC)?
         .condition(Condition::is_not_null("emailServerId"))
         .condition(Condition::not_equals("accountKindEnumId", Value::string("EakInternal")))
         .condition(Condition::or(vec![

@@ -154,8 +154,14 @@ fn a_stored_auto_works_only_where_it_is_allowed() {
     assert_eq!(now(), Mode::Manual, "its agent has no such mode");
     set(&bed, CONVERSATION, conversation, "agentId", "assist");
     // a worker's run is no wider than its manager's, nor than its own
-    set(&bed, RUN, ("runId", &run.run_id), "parentRunId", "gone");
-    set(&bed, RUN, ("runId", &run.run_id), "runtimeModeEnumId", "AgrmApproval");
+    set(&bed, RUN, ("agentRunId", &run.run_id), "parentRunId", "gone");
+    set(
+        &bed,
+        RUN,
+        ("agentRunId", &run.run_id),
+        "runtimeModeEnumId",
+        "AgrmApproval",
+    );
     assert_eq!(now(), Mode::Manual);
 
     let off = self::bed("off", r#"enabled="false""#);
@@ -202,7 +208,7 @@ fn approvals(bed: &Bed, run_id: &str) -> Vec<ApprovalView> {
     bed.facade
         .find(APPROVAL)
         .unwrap()
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("createdDate", false)
         .disable_authz()
         .list()
@@ -453,8 +459,8 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
         &bed.facade,
         APPROVAL,
         &[
-            ("approvalId", "PLAN1"),
-            ("runId", &started.run_id),
+            ("agentApprovalId", "PLAN1"),
+            ("agentRunId", &started.run_id),
             ("userId", USER),
             ("targetKind", "plan"),
             ("statusId", "AgaExecuted"),
@@ -754,7 +760,7 @@ fn the_model_that_judges() {
         row(
             &facade,
             RUN,
-            &[("runId", "manager"), ("agentId", "assist"), ("userId", USER)],
+            &[("agentRunId", "manager"), ("agentId", "assist"), ("userId", USER)],
         );
         let mut run = run::load_run(&facade, "manager").unwrap().unwrap();
         run.parent_run_id = parent.map(str::to_string);
@@ -816,7 +822,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
     ] {
         let fields = vec![
             ("questionId", text(id)),
-            ("runId", text(&run.run_id)),
+            ("agentRunId", text(&run.run_id)),
             ("questionText", text("May I delete the old specs?")),
             ("answerJson", text(&answer.to_string())),
             ("answeredDate", at(run::now_millis())),
@@ -824,8 +830,8 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         put(&bed, run::QUESTION, fields);
     }
     let rejected = vec![
-        ("approvalId", text("A1")),
-        ("runId", text(&run.run_id)),
+        ("agentApprovalId", text("A1")),
+        ("agentRunId", text(&run.run_id)),
         ("statusId", text("AgaRejected")),
         ("targetName", text("git push in x")),
         ("feedback", text("Never push on a Friday, see PASTED-NOTE")),
@@ -859,7 +865,7 @@ fn an_answer_and_a_rejection_are_the_users_words() {
     for at_seq in 0..205_i64 {
         let id = format!("M{at_seq}");
         let message = vec![
-            ("messageId", text(&id)),
+            ("agentMessageId", text(&id)),
             ("conversationId", text(&run.conversation_id)),
             ("role", text("user")),
             ("messageSeq", Value::I64(10 + at_seq)),
@@ -909,8 +915,8 @@ fn the_counts_of_denials_hold() {
     let run = say(&bed, None, "Go", Some(Mode::Auto), vec![fake::Reply::text("Yes.")]);
     let add = |id: &str, when: i64, verdict: &str, judged: bool, result: Option<&str>| {
         let mut fields = vec![
-            ("approvalId", Value::string(id)),
-            ("runId", Value::string(&run.run_id)),
+            ("agentApprovalId", Value::string(id)),
+            ("agentRunId", Value::string(&run.run_id)),
             ("verdict", Value::string(verdict)),
             ("createdDate", at(when)),
         ];

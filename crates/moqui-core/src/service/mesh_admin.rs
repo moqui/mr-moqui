@@ -426,7 +426,7 @@ impl Address {
             admin_thru: millis_of(row, "adminThruDate"),
             last_stamp: int_of(row, "lastSenderStamp"),
             failures: int_of(row, "failureCount").unwrap_or(0),
-            next_try: millis_of(row, "nextTryDate"),
+            next_try: millis_of(row, "nextAttemptDate"),
             key,
             last_counter: int_of(row, "lastCounter").unwrap_or(0),
         }
@@ -607,7 +607,7 @@ fn fail(facade: &EntityFacade, address: &Address, why: &str, now: i64) {
     if let Err(error) = update_address(
         facade,
         &address.chat_address_id,
-        vec![("failureCount", Value::I64(failures)), ("nextTryDate", stamp(next))],
+        vec![("failureCount", Value::I64(failures)), ("nextAttemptDate", stamp(next))],
     ) {
         tracing::error!(
             "mesh admin: the failure of address {} was not counted: {error}",
@@ -1374,7 +1374,7 @@ fn unlock(
         update_address(
             facade,
             &address.chat_address_id,
-            vec![("failureCount", Value::I64(0)), ("nextTryDate", Value::Null)],
+            vec![("failureCount", Value::I64(0)), ("nextAttemptDate", Value::Null)],
         )
     })();
     if let Err(error) = opened {
@@ -1653,10 +1653,14 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "MeshAdminConfirm",
     "MeshAdminRun",
     "MeshRadio",
+    // its running state (D4), guarded with it: what the node holding it writes is its own, not a mesh command's
+    "MeshRadioState",
     // sign-in and credentials
     "UserAccount",
     "UserAuthcFactor",
     "UserLoginKey",
+    // a device key's use (D4), guarded with its key
+    "UserLoginKeyUse",
     "UserAppPassword",
     "UserAppCode",
     "UserSshKey",
@@ -1688,12 +1692,16 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ResourceShare",
     "WikiSpaceUser",
     "GitRepository",
+    // its state (D4), guarded with it: what pushes, fetches and collections leave
+    "GitRepositoryState",
     "GitRepositoryMirror",
     "NamedLock",
     "GitCiEnvironment",
     "GitRunnerPool",
     "GitRunner",
     "GitCiSecret",
+    // a secret's last use (D4), guarded with it
+    "GitCiSecretUse",
     "GitDeployment",
     "DataSource",
     "InstanceAction",
@@ -1746,6 +1754,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "GitBranchRule",
     "GitPipelineSchedule",
     "GitWebhook",
+    // a webhook's last delivery (D4), guarded with it
+    "GitWebhookState",
     "ReportDefinitionVersion",
     "EmailRule",
     "EmailRuleCondition",
@@ -2108,7 +2118,7 @@ fn enable_address_admin(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("adminFromDate", stamp(now)),
             ("adminThruDate", thru.map_or(Value::Null, stamp)),
             ("failureCount", Value::I64(0)),
-            ("nextTryDate", Value::Null),
+            ("nextAttemptDate", Value::Null),
         ],
     )?;
     audit(facade, &address, "mesh-session", "admin turned on over IP", 0);

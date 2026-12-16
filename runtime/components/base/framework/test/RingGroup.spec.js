@@ -138,7 +138,7 @@ spec({
         for (const userId of [M1, M2, M3, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "Spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"})
+            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"})
         nodesUp()
     },
     cleanupSpec() {
@@ -387,11 +387,10 @@ feature("a stale step's timer or voicemail control does nothing: only the step t
 feature("round robin starts after the member rung first last time, and keeps that across calls", {
     when() {
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, strategyEnumId: "RgsRoundRobin"})
-        sys(() => {
-            const g = ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one()
-            g.set("lastMemberUserId", null)
-            g.update()
-        })
+        sys(() => ec.entity.find("moqui.call.RingGroupState").condition("ringGroupId", groupId).deleteAll())
+        // the rotation is the group's RingGroupState (D4): a call leaves the group's own row alone
+        const groupStamp = () => String(sys(() => ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one().lastUpdatedStamp))
+        const stampBefore = groupStamp()
         const firstCall = receive()
         const first = offered(firstCall.callSessionId)
         endCall(firstCall.callSessionId)
@@ -404,9 +403,11 @@ feature("round robin starts after the member rung first last time, and keeps tha
         const third = offered(thirdCall.callSessionId)
         endCall(thirdCall.callSessionId)
         status(M3, {inCall: "N"})
-        return {first, second, third, last: sys(() => ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one().lastMemberUserId)}
+        return {first, second, third, stampBefore, stampAfter: groupStamp(),
+            last: sys(() => ec.entity.find("moqui.call.RingGroupState").condition("ringGroupId", groupId).one().lastMemberUserId)}
     },
-    then({first, second, third, last}) {
+    then({first, second, third, last, stampBefore, stampAfter}) {
+        stampAfter == stampBefore
         first.join(",") == M1
         second.join(",") == M2
         third.join(",") == M1

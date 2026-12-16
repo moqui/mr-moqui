@@ -606,7 +606,7 @@ feature("a non-host cannot take the stage from a host; a leg that rebinds, relea
         const host = binding(A), b = binding(B), c = binding(C)
         const act = (who, leg, action, extra = {}) => as(who, "org.moqui.call.StageServices.change#CallStage",
                 {callSessionId, ...leg, action, ...extra})
-        const setStage = value => sys(() => { const row = session(callSessionId); row.set("stageState", value); row.update() })
+        const setStage = value => sys(() => { const row = session(callSessionId); row.set("stageStateJson", value); row.update() })
         const stageOf = () => as(A, "get#Call", {callSessionId}).call.stage
         act(A, host, "ask")
         const fromHost = act(B, b, "take", {previousLegId: host.callLegId})
@@ -701,10 +701,10 @@ feature("the app's screen leg shares for its page leg, ends with its Stop or tha
         seen.participants.find(p => p.userId == A).legs.some(l => l.callLegId == second.callLegId && l.type == "screen" && l.screenOfLegId == aLeg)
         stopped.call.status == "active"
         all.find(l => l.callLegId == second.callLegId).statusId == "ClsLeft"
-        afterStop.stageState == null
+        afterStop.stageStateJson == null
         left.call.status == "ended"
         all.find(l => l.callLegId == third.callLegId).statusId == "ClsLeft"
-        row.stageState == null
+        row.stageStateJson == null
     }
 })
 

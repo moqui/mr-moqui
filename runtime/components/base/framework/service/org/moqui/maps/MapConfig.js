@@ -407,7 +407,7 @@ function resolveLayer(layer, layerId, asBasemap) {
                 ? L("it is not a kind of layer a map draws as its basemap")
                 : L("it is not a kind of layer a map draws over its basemap")
         )
-    if (kind === "features" && !text(layer.adapterKey)) return refusal("SOURCE_MISSING", L("it names no adapter"))
+    if (kind === "features" && !text(layer.mapAdapterKey)) return refusal("SOURCE_MISSING", L("it names no adapter"))
     const provider = text(layer.providerId) ? one(PROVIDER, {providerId: layer.providerId}) : null
     if (text(layer.providerId)) {
         const refused = providerRefusal(provider, layer.providerId)
@@ -435,7 +435,7 @@ function resolveLayer(layer, layerId, asBasemap) {
     }
     if (num(layer.minZoom) !== null) entry.minZoom = num(layer.minZoom)
     if (num(layer.maxZoom) !== null) entry.maxZoom = num(layer.maxZoom)
-    if (kind === "features") entry.adapterKey = text(layer.adapterKey)
+    if (kind === "features") entry.adapterKey = text(layer.mapAdapterKey)
     const origins = [urls.url, urls.styleUrl].flatMap(originsOf)
     return {ok: true, entry, origins}
 }
@@ -465,7 +465,7 @@ function projectionOf(code) {
     const value = text(code).toUpperCase()
     if (!value) return null
     if (BUILT_IN_PROJECTIONS.includes(value)) return {code: value, builtIn: true}
-    const row = one(PROJECTION, {projectionId: value})
+    const row = one(PROJECTION, {mapProjectionId: value})
     if (!row || row.disabled === "Y" || !text(row.proj4Definition)) return null
     const projected = text(row.projectedExtent)
         .split(",")
@@ -546,7 +546,7 @@ function cogRaster(layer) {
     const projection = projectionOf(raster.epsg || layer.crs)
     if (!projection) {
         const crs = text(raster.epsg || layer.crs).toUpperCase() || "?"
-        const row = one(PROJECTION, {projectionId: crs})
+        const row = one(PROJECTION, {mapProjectionId: crs})
         return refusal(
             "PROJECTION_UNREGISTERED",
             !row
@@ -746,7 +746,7 @@ function effectiveConfig(p) {
     let chosen = null
     const passed = []
     for (const candidate of candidates) {
-        const profile = one(PROFILE, {profileId: candidate.profileId})
+        const profile = one(PROFILE, {mapProfileId: candidate.profileId})
         const resolved = resolveProfile(profile, candidate.profileId)
         if (resolved.ok) {
             chosen = Object.assign({profile, resolved}, candidate)
@@ -848,7 +848,7 @@ function effectiveConfig(p) {
     const wanted = asked.length
         ? asked.map(layerId => ({layerId, visible: true, asked: true}))
         : profile
-          ? rows(PROFILE_LAYER, {profileId: profile.profileId})
+          ? rows(PROFILE_LAYER, {mapProfileId: profile.mapProfileId})
                 .sort((a, b) => (num(a.sequenceNum) ?? 999) - (num(b.sequenceNum) ?? 999))
                 .slice(0, MAX_LAYERS)
                 .map(row => ({layerId: row.layerId, visible: row.defaultVisible !== "N", asked: false}))
@@ -1320,10 +1320,10 @@ function liveShares() {
 // ===== get#Preferences and store#Preferences =====
 function profileOptions() {
     return Array.from(find(PROFILE, {}).orderBy("profileName").limit(200).list())
-        .filter(profile => resolveProfile(profile, profile.profileId).ok)
+        .filter(profile => resolveProfile(profile, profile.mapProfileId).ok)
         .map(profile => ({
-            profileId: profile.profileId,
-            profileName: profileName(profile, profile.profileId),
+            profileId: profile.mapProfileId,
+            profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
             externalAccess: profile.externalAccess === "Y",
             allowedOverrides: overridesOf(profile)
@@ -1366,7 +1366,7 @@ function storePreferences(p) {
     if (given(p.profileId)) {
         profileId = text(p.profileId)
         if (profileId) {
-            const resolved = resolveProfile(one(PROFILE, {profileId}), profileId)
+            const resolved = resolveProfile(one(PROFILE, {mapProfileId: profileId}), profileId)
             if (!resolved.ok)
                 return refused(
                     "PROFILE_UNAVAILABLE",
@@ -1543,7 +1543,7 @@ const savedViewRow = savedViewId =>
     text(savedViewId)
         ? ec.entity
               .find(SAVED_VIEW)
-              .condition({savedViewId: text(savedViewId)})
+              .condition({mapSavedViewId: text(savedViewId)})
               .disableAuthz()
               .forUpdate(true)
               .one()
@@ -1560,9 +1560,9 @@ function storeSavedView(p) {
     if (!description) throw new Error(L("Give the saved view a name"))
     if (description.length > 255 || /[\u0000-\u001f]/.test(description))
         throw new Error(L("The name is one line of at most 255 characters"))
-    const profileId = given(p.profileId) ? text(p.profileId) : text(row?.profileId)
+    const profileId = given(p.profileId) ? text(p.profileId) : text(row?.mapProfileId)
     if (profileId) {
-        const resolved = resolveProfile(one(PROFILE, {profileId}), profileId)
+        const resolved = resolveProfile(one(PROFILE, {mapProfileId: profileId}), profileId)
         if (!resolved.ok)
             return refused(
                 "PROFILE_UNAVAILABLE",
@@ -1615,7 +1615,7 @@ function storeSavedView(p) {
     }
     value.set("description", description)
     value.set("isShared", isShared)
-    value.set("profileId", profileId || null)
+    value.set("mapProfileId", profileId || null)
     value.set("viewJson", viewJson)
     const write = ec.artifactExecution.disableAuthz()
     try {
@@ -1624,7 +1624,7 @@ function storeSavedView(p) {
     } finally {
         if (!write) ec.artifactExecution.enableAuthz()
     }
-    return {applied: true, reasonCode: null, reason: null, savedViewId: String(value.savedViewId)}
+    return {applied: true, reasonCode: null, reason: null, savedViewId: String(value.mapSavedViewId)}
 }
 function deleteSavedView(p) {
     if (!ec.user.userId) throw new Error(L("Sign in to delete a map view"))
@@ -1632,7 +1632,7 @@ function deleteSavedView(p) {
     const row = savedViewRow(savedViewId)
     const refusal = savedViewRefusal(row)
     if (refusal) return Object.assign(refusal, {savedViewId})
-    ec.entity.find(SAVED_VIEW).condition({savedViewId}).disableAuthz().deleteAll()
+    ec.entity.find(SAVED_VIEW).condition({mapSavedViewId: savedViewId}).disableAuthz().deleteAll()
     return {applied: true, reasonCode: null, reason: null, savedViewId}
 }
 function findSavedViews(p) {
@@ -1641,7 +1641,7 @@ function findSavedViews(p) {
     // the user's own first, each list with its own cap, so others' shared views never crowd out the user's
     const listOf = (conditions, cap) => {
         let found = ec.entity.find(SAVED_VIEW).condition(conditions).disableAuthz()
-        if (text(p.profileId)) found = found.condition({profileId: text(p.profileId)})
+        if (text(p.profileId)) found = found.condition({mapProfileId: text(p.profileId)})
         return Array.from(found.orderBy("description").limit(cap).list())
     }
     const cf = ec.entity.conditionFactory
@@ -1678,12 +1678,12 @@ function findSavedViews(p) {
             if (view.basemap && !resolveLayer(one(LAYER, {layerId: view.basemap}), view.basemap, true).ok) delete view.basemap
             const left = layers.length - shown.length
             savedViewList.push({
-                savedViewId: row.savedViewId,
+                savedViewId: row.mapSavedViewId,
                 description: text(row.description),
                 isShared: row.isShared === "Y",
                 isOwn: row.ownerUserId === userId,
                 ownerName: ownerName(row.ownerUserId),
-                profileId: row.profileId || null,
+                profileId: row.mapProfileId || null,
                 view,
                 explanation: left
                     ? say(
@@ -1697,7 +1697,7 @@ function findSavedViews(p) {
                     : null
             })
         } catch (error) {
-            ec.logger.error("Saved map view " + row.savedViewId + " does not read: " + (error?.message ?? error))
+            ec.logger.error("Saved map view " + row.mapSavedViewId + " does not read: " + (error?.message ?? error))
         }
     }
     return {savedViewList}
@@ -1722,22 +1722,22 @@ function findConfiguration() {
             formatEnumId: text(layer.formatEnumId) || null,
             providerName: provider ? text(provider.providerName) || provider.providerId : "",
             isBasemap: layer.isBasemap === "Y",
-            adapterKey: text(layer.adapterKey) || null,
+            adapterKey: text(layer.mapAdapterKey) || null,
             enabled: layer.disabled !== "Y",
             drawable: resolved.ok,
             reason: resolved.ok ? "" : resolved.reason
         }
     })
     const profileList = Array.from(find(PROFILE, {}).orderBy("profileName").limit(200).list()).map(profile => {
-        const resolved = resolveProfile(profile, profile.profileId)
+        const resolved = resolveProfile(profile, profile.mapProfileId)
         return {
-            profileId: profile.profileId,
-            profileName: profileName(profile, profile.profileId),
+            profileId: profile.mapProfileId,
+            profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
             basemapName: layerNames.get(text(profile.basemapLayerId)) || text(profile.basemapLayerId),
             externalAccess: profile.externalAccess === "Y",
             enabled: profile.disabled !== "Y",
-            installationDefault: profile.profileId === installed,
+            installationDefault: profile.mapProfileId === installed,
             viewProjection: viewProjectionOf(profile),
             drawable: resolved.ok,
             reason: resolved.ok ? "" : resolved.reason
@@ -1755,9 +1755,9 @@ function findConfiguration() {
             code,
             label: code === WEB_MERCATOR ? L("Web Mercator") : L("WGS 84 (degrees)")
         })).concat(
-            Array.from(find(PROJECTION, {}).orderBy("projectionId").limit(500).list())
-                .filter(row => row.disabled !== "Y" && !BUILT_IN_PROJECTIONS.includes(row.projectionId))
-                .map(row => ({code: row.projectionId, label: text(row.label) || row.projectionId}))
+            Array.from(find(PROJECTION, {}).orderBy("mapProjectionId").limit(500).list())
+                .filter(row => row.disabled !== "Y" && !BUILT_IN_PROJECTIONS.includes(row.mapProjectionId))
+                .map(row => ({code: row.mapProjectionId, label: text(row.label) || row.mapProjectionId}))
         ),
         profileList,
         layerList
@@ -1781,7 +1781,7 @@ function storeProfileSettings(p) {
     if (!canConfigure() || !canChangeConfiguration())
         return refused("PERMISSION_DENIED", L("Changing the maps configuration is not available to you"))
     const profileId = text(p.profileId)
-    const profile = profileId ? ec.entity.find(PROFILE).condition({profileId}).disableAuthz().one() : null
+    const profile = profileId ? ec.entity.find(PROFILE).condition({mapProfileId: profileId}).disableAuthz().one() : null
     if (!profile) return refused("RECORD_UNAVAILABLE", say("The map profile ${profileId} is not registered", {profileId}))
     const installed = installationProfileId()
     const enable = given(p.enabled) && text(p.enabled) !== "" ? yes(p.enabled) : null
@@ -1806,7 +1806,7 @@ function storeProfileSettings(p) {
         const stored = code === WEB_MERCATOR ? null : code
         if (text(profile.viewProjection) !== text(stored)) {
             profile.viewProjection = stored
-            asCaller(() => ec.entity.makeValue(PROFILE).setAll({profileId, viewProjection: stored}).update())
+            asCaller(() => ec.entity.makeValue(PROFILE).setAll({mapProfileId: profileId, viewProjection: stored}).update())
         }
     }
     if (enable !== null && (profile.disabled !== "Y") !== enable) {
@@ -1814,7 +1814,7 @@ function storeProfileSettings(p) {
         asCaller(() =>
             ec.entity
                 .makeValue(PROFILE)
-                .setAll({profileId, disabled: enable ? "N" : "Y"})
+                .setAll({mapProfileId: profileId, disabled: enable ? "N" : "Y"})
                 .update()
         )
     }
@@ -1866,13 +1866,13 @@ const browserOnlyNote = reason =>
 // find#Projections
 function findProjections() {
     if (!canConfigure()) return refused("PERMISSION_DENIED", L("Maps configuration is not available to you"))
-    const projectionList = Array.from(ec.entity.find(PROJECTION).orderBy("projectionId").limit(2000).disableAuthz().list()).map(
+    const projectionList = Array.from(ec.entity.find(PROJECTION).orderBy("mapProjectionId").limit(2000).disableAuthz().list()).map(
         row => {
-            const builtIn = BUILT_IN_PROJECTIONS.includes(row.projectionId)
+            const builtIn = BUILT_IN_PROJECTIONS.includes(row.mapProjectionId)
             const server = builtIn ? {readable: true, reason: "", transform: ""} : serverReads(text(row.proj4Definition))
             return {
-                projectionId: row.projectionId,
-                label: text(row.label) || row.projectionId,
+                projectionId: row.mapProjectionId,
+                label: text(row.label) || row.mapProjectionId,
                 proj4Definition: text(row.proj4Definition),
                 axisOrder: text(row.axisOrder) || null,
                 bounds: extentOf([row.minLongitude, row.minLatitude, row.maxLongitude, row.maxLatitude]),
@@ -1895,12 +1895,12 @@ function storeProjection(p) {
     const code = text(p.projectionId).toUpperCase()
     if (!/^EPSG:[0-9]{1,6}$/.test(code)) return refused("CODE_INVALID", L("A projection's code is EPSG: and its number"))
     if (BUILT_IN_PROJECTIONS.includes(code)) return refused("BUILT_IN", L("EPSG:4326 and EPSG:3857 are every map's own"))
-    const existing = ec.entity.find(PROJECTION).condition({projectionId: code}).disableAuthz().one()
+    const existing = ec.entity.find(PROJECTION).condition({mapProjectionId: code}).disableAuthz().one()
     const disabled = text(p.disabled).toUpperCase()
     if (disabled && !["Y", "N"].includes(disabled)) return refused("VALUE_INVALID", L("Disabled is Y or N"))
     // enable or disable alone
     if (existing && !given(p.proj4Definition) && !given(p.label) && disabled) {
-        asCaller(() => ec.entity.makeValue(PROJECTION).setAll({projectionId: code, disabled}).update())
+        asCaller(() => ec.entity.makeValue(PROJECTION).setAll({mapProjectionId: code, disabled}).update())
         return {applied: true, reason: say(disabled === "Y" ? "${code} is disabled" : "${code} is enabled", {code})}
     }
     const definition = text(p.proj4Definition).replace(/\s+/g, " ")
@@ -1923,7 +1923,7 @@ function storeProjection(p) {
         return refused("VALUE_INVALID", L("The extent is the least and greatest x and y in its units"))
     const server = serverReads(definition)
     const fields = {
-        projectionId: code,
+        mapProjectionId: code,
         label: text(p.label) || text(existing?.label) || code,
         proj4Definition: definition,
         axisOrder,
@@ -2020,7 +2020,7 @@ function storeOgcLayer(p) {
     if (layerId && one(LAYER, {layerId}))
         return refused("LAYER_EXISTS", say("The layer ${layerId} is already registered", {layerId}))
     const profileId = text(p.profileId)
-    const profile = profileId ? one(PROFILE, {profileId}) : null
+    const profile = profileId ? one(PROFILE, {mapProfileId: profileId}) : null
     if (profileId && !profile)
         return refused("RECORD_UNAVAILABLE", say("The map profile ${profileId} is not registered", {profileId}))
     const value = ec.entity.makeValue(LAYER).setAll(Object.assign(fields, {layerName}))
@@ -2029,12 +2029,12 @@ function storeOgcLayer(p) {
         else value.setSequencedIdPrimary()
         value.create()
         layerId = String(value.layerId)
-        if (profile && isBasemap) ec.entity.makeValue(PROFILE).setAll({profileId, basemapLayerId: layerId}).update()
+        if (profile && isBasemap) ec.entity.makeValue(PROFILE).setAll({mapProfileId: profileId, basemapLayerId: layerId}).update()
         else if (profile) {
-            const count = Number(ec.entity.find(PROFILE_LAYER).condition({profileId}).disableAuthz().count())
+            const count = Number(ec.entity.find(PROFILE_LAYER).condition({mapProfileId: profileId}).disableAuthz().count())
             ec.entity
                 .makeValue(PROFILE_LAYER)
-                .setAll({profileId, layerId, sequenceNum: (count + 1) * 10, defaultVisible: "Y"})
+                .setAll({mapProfileId: profileId, layerId, sequenceNum: (count + 1) * 10, defaultVisible: "Y"})
                 .createOrUpdate()
         }
     })

@@ -15,6 +15,8 @@
 //! Whether Java wrote its date and time columns in UTC. They hold no zone, so the reader takes them as UTC, and those
 //! of a server in another zone would all move by its offset with no other sign. The audit log tells: it keeps an
 //! instant of a key in epoch milliseconds, or as the server's own zone prints it, beside the same instant's column.
+//! A source read by a [`super::Converting`] reader is checked the same way, in the zones it names: a wrong zone is told
+//! as a UTC source in another zone is.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +29,7 @@ use moqui_lib::{
 use super::{
     audit::table_of,
     shared::{field, stamp, table, Pages},
+    source::Zones,
     SnapshotSource,
 };
 
@@ -61,14 +64,14 @@ struct Audited<'a> {
     printed: bool,
 }
 
-fn audited<'a>(row: &'a ValueMap, keys: usize) -> Option<Audited<'a>> {
+fn audited<'a>(row: &'a ValueMap, keys: usize, server: &TimeZone) -> Option<Audited<'a>> {
     let first = field(row, "pk_primary_value")?;
     let second = field(row, "pk_secondary_value")?;
     if keys == 2 {
         let at: DateTime = second.parse().ok()?;
         return Some(Audited {
             scope: vec![first],
-            millis: TimeZone::UTC.to_timestamp(at).ok()?.as_millisecond(),
+            millis: server.to_ambiguous_timestamp(at).later().ok()?.as_millisecond(),
             printed: true,
         });
     }
@@ -113,6 +116,7 @@ pub fn check_time_zone(source: &mut dyn SnapshotSource, limit: usize) -> Result<
             tables.insert(name, found);
         }
     }
+    let zones = source.zones();
     let mut looked = BTreeMap::<(bool, i64), u32>::new();
     // each way of writing is of one zone, so it is judged by its own rows
     let mut agreed = [0, 0];
@@ -124,7 +128,7 @@ pub fn check_time_zone(source: &mut dyn SnapshotSource, limit: usize) -> Result<
             let Some(dated) = tables.get(name.as_str()) else {
                 continue;
             };
-            let Some(audited) = audited(row, dated.key.len()) else {
+            let Some(audited) = audited(row, dated.key.len(), &zones.server) else {
                 continue;
             };
             let month = audited.millis.div_euclid(30 * 24 * 60 * MINUTE);
@@ -148,12 +152,12 @@ pub fn check_time_zone(source: &mut dyn SnapshotSource, limit: usize) -> Result<
                 if offset > FARTHEST || !same.all(|(name, part)| field(&near, name) == Some(part)) {
                     break;
                 }
-                offsets.push(offset);
+                offsets.push((offset, agrees(&zones, at, audited.millis, audited.printed)));
             }
-            if offsets.contains(&0) {
+            if offsets.iter().any(|(_, agreed)| *agreed) {
                 agreed[usize::from(audited.printed)] += 1;
                 *seen += 1;
-            } else if let Some(offset) = offsets.iter().find(|offset| *offset % (15 * MINUTE) == 0) {
+            } else if let Some((offset, _)) = offsets.iter().find(|(offset, _)| *offset % (15 * MINUTE) == 0) {
                 *seen += 1;
                 let error = shifted(&name, *offset, audited.printed);
                 // Two starts typed on whole minutes can be hours apart by chance, two recorded ones cannot.
@@ -170,6 +174,15 @@ pub fn check_time_zone(source: &mut dyn SnapshotSource, limit: usize) -> Result<
         }
     }
     Ok(agreed.iter().sum())
+}
+
+/// Whether a column's instant is the audited one. In an autumn's repeated hour one text or wall time is two instants:
+/// the audit printed or kept the one Java had then, and the column was read as the later.
+fn agrees(zones: &Zones, at: Timestamp, millis: i64, printed: bool) -> bool {
+    let zone = if printed { &zones.server } else { &zones.database };
+    let wall = |ms| Timestamp::from_millisecond(ms).map(|at| zone.to_datetime(at));
+    at.as_millisecond() == millis
+        || wall(at.as_millisecond()).is_ok_and(|mine| wall(millis).is_ok_and(|other| other == mine))
 }
 
 fn shifted(table: &str, offset: i64, printed: bool) -> Error {

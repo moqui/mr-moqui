@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-col xs="12" md="6">
                             <field-group title="Identity" box="true">
                                 <field-ref name="description"/>
-                                <field-row><field-ref name="endpointId"/><field-ref name="providerModel"/></field-row>
+                                <field-row><field-ref name="llmEndpointId"/><field-ref name="providerModel"/></field-row>
                                 <field-row><field-ref name="tier"/><field-ref name="disabled"/></field-row>
                             </field-group>
                         </field-col>

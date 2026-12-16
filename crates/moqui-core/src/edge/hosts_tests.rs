@@ -17,7 +17,7 @@ use super::*;
 fn pairing(facade: &EntityFacade, node: &str, status: &str) {
     let mut client = facade.make_value(CLIENT).unwrap();
     client.set("pairedNodeId", Value::string(node));
-    client.set("keyFingerprint", Value::string("ab"));
+    client.set("keyHash", Value::string("ab"));
     client.set("statusId", Value::string(status));
     client.create(facade).unwrap();
 }

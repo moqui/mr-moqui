@@ -71,7 +71,7 @@ fn open_challenge(gate: &Gate, host: &str, digest: &[u8; 32]) {
     let mut row = facade.make_value("moqui.server.AcmeChallenge").unwrap();
     row.set("hostName", Value::string(host));
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    row.set("keyAuthDigest", Value::string(hex));
+    row.set("keyAuthHash", Value::string(hex));
     row.set(
         "expireDate",
         moqui_core::user::stamp_value(moqui_core::user::now_millis() + 600_000),

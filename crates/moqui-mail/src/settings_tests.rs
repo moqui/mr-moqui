@@ -1495,7 +1495,6 @@ fn an_app_action_of_a_rule_runs_the_service_its_enumeration_names() {
             ("emailAccountId", text(&account)),
             ("ruleName", text("Lunch")),
             ("sequenceNum", Value::I64(3)),
-            ("enabled", text("Y")),
         ],
     );
     row(

@@ -330,7 +330,7 @@ fn write_run(facade: &EntityFacade, run_id: &str, fields: Vec<(&str, Value)>) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let written = facade.transactions_for(RUN).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
-            let Some(mut row) = facade.find(RUN)?.eq("runId", Value::string(run_id)).one()? else {
+            let Some(mut row) = facade.find(RUN)?.eq("etlRunId", Value::string(run_id)).one()? else {
                 return Err(LibError::new(format!("no ETL run {run_id}")));
             };
             for (field, value) in fields {
@@ -418,7 +418,7 @@ fn create_run(
         row.set("loadCount", Value::I64(0));
         row.set("errorCount", Value::I64(0));
         row.create(facade)?;
-        Ok(row.get("runId").map(to_plain_string).unwrap_or_default())
+        Ok(row.get("etlRunId").map(to_plain_string).unwrap_or_default())
     })
 }
 
@@ -432,7 +432,7 @@ fn record_errors(facade: &EntityFacade, run_id: &str, outcome: &RunOutcome) -> O
         tx.run(TransactionAttribute::ForceNew, None, || {
             for (index, error) in outcome.errors.iter().enumerate() {
                 let mut row = facade.make_value(RUN_ERROR)?;
-                row.set("runId", Value::string(run_id));
+                row.set("etlRunId", Value::string(run_id));
                 row.set("errorSeqId", Value::string(format!("{:06}", index + 1)));
                 row.set("rowNumber", Value::I64(error.row_number));
                 row.set("fieldName", Value::string(&error.field));
@@ -622,7 +622,7 @@ fn run_waiting(
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
             facade
                 .find(RUN)
-                .and_then(|find| find.eq("runId", Value::string(&run_id)).one())
+                .and_then(|find| find.eq("etlRunId", Value::string(&run_id)).one())
         };
         let mine = matches!(&row, Ok(Some(row))
             if row.get("userId").map(to_plain_string).unwrap_or_default() == current_user()
@@ -1382,10 +1382,17 @@ pub(crate) fn delete_etl_value_map(
 }
 
 fn row_value(row: &moqui_core::entity::EntityValue) -> Value {
+    // a run's key is etlRunId in storage and runId in the answers the screens and clients read
     Value::Map(
         row.fields()
             .iter()
-            .map(|(name, value)| (name.to_string(), value.clone()))
+            .map(|(name, value)| {
+                let name = name.to_string();
+                (
+                    if name == "etlRunId" { "runId".to_string() } else { name },
+                    value.clone(),
+                )
+            })
             .collect(),
     )
 }
@@ -1427,7 +1434,7 @@ pub(crate) fn get_etl_run(
     }
     let run_id = text(parameters, "runId");
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let run = facade.find(RUN)?.eq("runId", Value::string(&run_id)).one()?;
+    let run = facade.find(RUN)?.eq("etlRunId", Value::string(&run_id)).one()?;
     let Some(run) = run.filter(|run| {
         is_database_admin() || run.get("userId").map(to_plain_string).unwrap_or_default() == current_user()
     }) else {
@@ -1436,7 +1443,7 @@ pub(crate) fn get_etl_run(
     };
     let errors = facade
         .find(RUN_ERROR)?
-        .eq("runId", Value::string(&run_id))
+        .eq("etlRunId", Value::string(&run_id))
         .order_by("errorSeqId", false)
         .list()?;
     let mut out = Out::new();
@@ -1471,7 +1478,7 @@ pub(crate) fn get_etl_run(
 /// (no `sourceLocation` for a file mapping).
 fn rerun_refusal(facade: &EntityFacade, run: &moqui_core::entity::EntityValue) -> Option<String> {
     let field = |name: &str| run.get(name).map(to_plain_string).unwrap_or_default();
-    let run_id = field("runId");
+    let run_id = field("etlRunId");
     let status = field("statusId");
     if status == PENDING || status == RUNNING {
         return Some(format!("ETL run {run_id} is still running"));
@@ -1520,7 +1527,7 @@ pub(crate) fn rerun_etl_run(
     let run_id = text(parameters, "runId");
     let run = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-        facade.find(RUN)?.eq("runId", Value::string(&run_id)).one()?
+        facade.find(RUN)?.eq("etlRunId", Value::string(&run_id)).one()?
     };
     let Some(run) = run.filter(|run| {
         is_database_admin() || run.get("userId").map(to_plain_string).unwrap_or_default() == current_user()

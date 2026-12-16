@@ -326,13 +326,13 @@ along with this software (see the LICENSE.md file). If not, see
             })
             check('checks', () => {
                 if (!mayView('moqui.monitor.SyntheticCheck')) return
-                const failing = count(ec.entity.find('moqui.monitor.SyntheticCheck').condition('lastStatus', 'failed').condition('enabled', 'Y'))
+                const failing = count(ec.entity.find('moqui.monitor.SyntheticCheck').condition('lastStatus', 'failed').condition(ec.entity.conditionFactory.makeCondition('disabled', 'not-equals', 'Y', true)))
                 if (failing > 0) item(others, {key: 'checks', severity: 'warning', count: failing, link: '/apps/system/Monitor/Checks',
                     text: failing === 1 ? say('1 check failing') : say('${count} checks failing', {count: counted(failing)})})
             })
             check('scrapeTargets', () => {
                 if (!mayView('moqui.monitor.ScrapeTarget')) return
-                const down = count(ec.entity.find('moqui.monitor.ScrapeTarget').condition('lastStatus', 'failed').condition('enabled', 'Y'))
+                const down = count(ec.entity.find('moqui.monitor.ScrapeTarget').condition('lastStatus', 'failed').condition(ec.entity.conditionFactory.makeCondition('disabled', 'not-equals', 'Y', true)))
                 if (down > 0) item(others, {key: 'scrapeTargets', severity: 'warning', count: down, link: '/apps/system/Monitor/Checks',
                     text: down === 1 ? say('1 scrape target down') : say('${count} scrape targets down', {count: counted(down)})})
             })

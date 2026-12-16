@@ -32,25 +32,26 @@ const EVAL_FIXTURE: &str = r#"
     make('moqui.agent.AgentDefinition', {agentId: 'TUI_EVAL_AGENT', agentName: 'TUI eval agent', surfaces: 'job'})
     make('moqui.agent.AgentScorer', {scorerId: 'TUI_SCORER', scorerName: 'TUI says ships', scorerTypeEnumId: 'AgstService',
         serviceName: S + 'score#Contains', configJson: '{"terms": ["ships"]}', passThreshold: 0.5, createdDate: ec.user.nowTimestamp})
-    make('moqui.agent.AgentDataset', {datasetId: 'TUI_EVAL_DS', datasetName: 'TUI eval cases', description: 'TUI dataset',
+    make('moqui.agent.AgentDataset', {agentDatasetId: 'TUI_EVAL_DS', datasetName: 'TUI eval cases', description: 'TUI dataset',
         agentId: 'TUI_EVAL_AGENT', versionNum: 0, createdDate: ec.user.nowTimestamp})
     call(S + 'add#DatasetItem', {datasetId: 'TUI_EVAL_DS', inputText: 'TUI first case', groundTruth: 'No expected output'})
     call(S + 'add#DatasetItem', {datasetId: 'TUI_EVAL_DS', inputText: 'TUI second case', groundTruth: 'No phrases'})
     for (const scorerId of ['CONTAINS', 'EXACT_MATCH'])
-        make('moqui.agent.AgentScorerAttach', {scorerId, datasetId: 'TUI_EVAL_DS', fromDate: '2000-01-01 00:00:00'})
+        make('moqui.agent.AgentScorerAttach', {scorerId, agentDatasetId: 'TUI_EVAL_DS', fromDate: '2000-01-01 00:00:00'})
     // score#ExactMatch answers 'No expected output' and score#Contains 'No phrases to look for': two fixed outputs
     call(S + 'start#Experiment', {datasetId: 'TUI_EVAL_DS', serviceName: S + 'score#ExactMatch', experimentName: 'TUI baseline'})
     call(S + 'start#Experiment', {datasetId: 'TUI_EVAL_DS', serviceName: S + 'score#Contains', experimentName: 'TUI candidate',
         notes: 'TUI candidate notes'})
-    make('moqui.agent.AgentRun', {runId: 'TUI_EVAL_RUN', agentId: 'TUI_EVAL_AGENT', userId: ec.user.userId, statusId: 'AgrCompleted',
+    make('moqui.agent.AgentRun', {agentRunId: 'TUI_EVAL_RUN', agentId: 'TUI_EVAL_AGENT', userId: ec.user.userId, statusId: 'AgrCompleted',
         submittedDate: ec.user.nowTimestamp, endedDate: ec.user.nowTimestamp, resultJson: JSON.stringify({text: 'The TUI order ships Tuesday.'})})
-    const message = make('moqui.agent.AgentMessage', {conversationId: 'TUI_EVAL_CONV', messageSeq: 1, runId: 'TUI_EVAL_RUN',
+    const message = make('moqui.agent.AgentMessage', {conversationId: 'TUI_EVAL_CONV', messageSeq: 1, agentRunId: 'TUI_EVAL_RUN',
         role: 'user', createdDate: ec.user.nowTimestamp})
-    make('moqui.agent.AgentMessagePart', {messageId: message.messageId, partSeq: 1, partKindEnumId: 'AgpkText',
+    make('moqui.agent.AgentMessagePart', {agentMessageId: message.agentMessageId, partSeq: 1, partKindEnumId: 'AgpkText',
         textValue: 'When does the TUI order ship?'})
     call(S + 'score#Run', {runId: 'TUI_EVAL_RUN', scorerId: 'TUI_SCORER'})
-    make('moqui.agent.AgentScorerAttach', {scorerId: 'TUI_SCORER', agentId: 'TUI_EVAL_AGENT', samplingRate: 1,
-        fromDate: '2000-01-01 00:00:00', lastScoredDate: ec.user.nowTimestamp})
+    const attach = make('moqui.agent.AgentScorerAttach', {scorerId: 'TUI_SCORER', agentId: 'TUI_EVAL_AGENT', samplingRate: 1,
+        fromDate: '2000-01-01 00:00:00'})
+    make('moqui.agent.AgentScorerAttachState', {attachId: attach.attachId, lastScoredDate: ec.user.nowTimestamp})
     if (ec.message.hasError()) throw new Error('Evals fixture: ' + ec.message.getErrorsString())
 "#;
 
@@ -232,11 +233,11 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
       <moqui.security.UserGroup userGroupId="MONITOR_ONLY" description="Monitor app only"/>
       <moqui.security.UserGroupMember userGroupId="MONITOR_ONLY" userId="MONITOR_ONLY" fromDate="0"/>
       <moqui.security.ArtifactAuthz artifactAuthzId="MONITOR_ONLY_APP" artifactGroupId="SYSTEM_APP" userGroupId="MONITOR_ONLY" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
-      <moqui.monitor.MonitorIncident incidentId="TUI_INCIDENT" title="TUI incident" severity="major" statusId="Open" source="user" serviceName="monitor-tui" version="2.0" causeStatus="hypothesis"/>
-      <moqui.monitor.MonitorIncidentCause incidentId="TUI_INCIDENT" causeSeqId="01" causeRank="1" kind="release" refId="monitor-tui:2.0" title="Release 2.0 (tui)" score="0.9" supportingJson='["every instance of 2.0 regressed"]' contradictingJson="[]" statusId="hypothesis"/>
-      <moqui.monitor.MonitorIncidentEvidence incidentId="TUI_INCIDENT" evidenceSeqId="01" evidenceDate="2026-10-30 12:00:00" kind="trace" refId="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" summary="TUI monitored request failed"/>
-      <moqui.monitor.RecoveryDecision decisionId="TUI_DECISION" incidentId="TUI_INCIDENT" policyId="DEFAULT" action="isolate-instance" target="tui-canary" adapterId="IN_PROCESS" scopeKey="recovery:monitor-tui" statusId="AwaitingApproval" blastRadius="1 of 2 instances" decidedBy="system" decidedDate="2026-10-30 12:01:00"/>
-      <moqui.monitor.RecoveryAction actionId="TUI_ACTION" decisionId="TUI_DECISION" incidentId="TUI_INCIDENT" action="escalate" adapterId="IN_PROCESS" scopeKey="recovery:monitor-tui" statusId="Succeeded" createdDate="2026-10-30 12:00:30" resultingState="escalated"/>
+      <moqui.monitor.MonitorIncident monitorIncidentId="TUI_INCIDENT" title="TUI incident" severity="major" statusId="Open" source="user" serviceName="monitor-tui" version="2.0" causeStatus="hypothesis"/>
+      <moqui.monitor.MonitorIncidentCause monitorIncidentId="TUI_INCIDENT" causeSeqId="01" causeRank="1" kind="release" refId="monitor-tui:2.0" title="Release 2.0 (tui)" score="0.9" supportingJson='["every instance of 2.0 regressed"]' contradictingJson="[]" statusId="hypothesis"/>
+      <moqui.monitor.MonitorIncidentEvidence monitorIncidentId="TUI_INCIDENT" evidenceSeqId="01" evidenceDate="2026-10-30 12:00:00" kind="trace" refId="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" summary="TUI monitored request failed"/>
+      <moqui.monitor.RecoveryDecision recoveryDecisionId="TUI_DECISION" monitorIncidentId="TUI_INCIDENT" recoveryPolicyId="DEFAULT" action="isolate-instance" target="tui-canary" recoveryAdapterId="IN_PROCESS" scopeKey="recovery:monitor-tui" statusId="AwaitingApproval" blastRadius="1 of 2 instances" decidedBy="system" decidedDate="2026-10-30 12:01:00"/>
+      <moqui.monitor.RecoveryAction recoveryActionId="TUI_ACTION" recoveryDecisionId="TUI_DECISION" monitorIncidentId="TUI_INCIDENT" action="escalate" recoveryAdapterId="IN_PROCESS" scopeKey="recovery:monitor-tui" statusId="Succeeded" createdDate="2026-10-30 12:00:30" resultingState="escalated"/>
       <moqui.entity.document.DataDocument dataDocumentId="TuiBusinessDoc" documentName="TUI business document" primaryEntityName="moqui.basic.Enumeration" indexName="tui_business"/>
       <moqui.entity.document.DataDocumentField dataDocumentId="TuiBusinessDoc" fieldSeqId="01" fieldPath="enumId"/>
       <moqui.entity.document.DataDocumentField dataDocumentId="TuiBusinessDoc" fieldSeqId="02" fieldPath="enumTypeId"/>
@@ -245,9 +246,9 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
       <moqui.screen.ScreenScheduled screenScheduledId="TUI_SCHEDULE" screenPath="/apps/dashboards/Reports" userId="EX_JOHN_DOE" cronExpression="0 0 6 ? * MON" renderMode="csv" emailSubject="TUI weekly schedule" paused="Y" noResultsAbort="Y"/>
       <moqui.report.ReportSchedule screenScheduledId="TUI_SCHEDULE" reportDefinitionId="tui-dashboard" reportOwnerUserId="EX_JOHN_DOE" deliveryMode="personal" versionNumber="1"/>
       <moqui.screen.ScreenScheduledLock screenScheduledId="TUI_SCHEDULE"/>
-      <moqui.report.ReportOccurrence occurrenceId="TUI_OCCURRENCE" screenScheduledId="TUI_SCHEDULE" occurrenceKey="TUI_OCCURRENCE" occurrenceKind="manual" occurrenceDate="2026-10-30 12:00:00" ownerUserId="EX_JOHN_DOE" scheduleRevision="1" definitionId="tui-dashboard" definitionVersion="1" renderMode="csv" deliveryMode="personal" statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1" versionNumber="1"/>
-      <moqui.report.ReportRecipientDelivery deliveryId="TUI_DELIVERY" occurrenceId="TUI_OCCURRENCE" userId="EX_JOHN_DOE" channel="email" statusId="RptDlvSent" attemptCount="1" attemptDate="2026-10-30 12:00:01"/>
-      <moqui.monitor.MonitorRegression regressionId="TUI_REGRESSION" serviceName="monitor-tui" metric="error_rate" baselineVersion="1.0" candidateVersion="2.0" baselineValue="0" candidateValue="0.4" magnitude="9" confidence="0.999" severity="critical" dataQuality="good" locality="unknown" statusId="Open" incidentId="TUI_INCIDENT"/>
+      <moqui.report.ReportOccurrence reportOccurrenceId="TUI_OCCURRENCE" screenScheduledId="TUI_SCHEDULE" occurrenceKey="TUI_OCCURRENCE" occurrenceKind="manual" occurrenceDate="2026-10-30 12:00:00" ownerUserId="EX_JOHN_DOE" scheduleRevision="1" definitionId="tui-dashboard" definitionVersion="1" renderMode="csv" deliveryMode="personal" statusId="RptOccComplete" recipientCount="1" sentCount="1" skippedCount="0" failedCount="0" uncertainCount="0" renderCount="1" versionNumber="1"/>
+      <moqui.report.ReportRecipientDelivery reportRecipientDeliveryId="TUI_DELIVERY" reportOccurrenceId="TUI_OCCURRENCE" userId="EX_JOHN_DOE" channel="email" statusId="RptDlvSent" attemptCount="1" lastAttemptDate="2026-10-30 12:00:01"/>
+      <moqui.monitor.MonitorRegression monitorRegressionId="TUI_REGRESSION" serviceName="monitor-tui" metric="error_rate" baselineVersion="1.0" candidateVersion="2.0" baselineValue="0" candidateValue="0.4" magnitude="9" confidence="0.999" severity="critical" dataQuality="good" locality="unknown" statusId="Open" monitorIncidentId="TUI_INCIDENT"/>
     </entity-facade-xml>"#,
     );
     let factory = gate.server.factory();
@@ -1170,7 +1171,7 @@ fn evals_screens_work_in_the_terminal() {
             .unwrap()
             .find("moqui.agent.AgentExperiment")
             .unwrap()
-            .eq("datasetId", Value::string("TUI_EVAL_DS"))
+            .eq("agentDatasetId", Value::string("TUI_EVAL_DS"))
             .list()
             .unwrap()
             .values()

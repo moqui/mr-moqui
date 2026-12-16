@@ -133,7 +133,7 @@ others: a group that has two of ours is ours, and a group MMS never goes to one 
   (the carrier bills a group MMS once a recipient); one refused (a STOP from one member, for one) refuses the whole
   send before the provider and takes the counts back.
 - **Receipts.** Telnyx sends one receipt a recipient, each naming the group's message (`group_message_id`, the
-  delivery's remote id) and its recipient. Each recipient's is kept (`ChatBridgeDelivery.recipientReceipts`), and the
+  delivery's remote id) and its recipient. Each recipient's is kept (`ChatBridgeDelivery.recipientReceiptsJson`), and the
   message's Info lists them by number. The delivery's receipt is theirs together (the least of those not failed); one
   failed recipient does not fail the delivery while another got it, and the delivery fails only when every recipient
   failed.

@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
 
     <actions>
-        <entity-find-one entity-name="moqui.agent.AgentApproval" value-field="approvalRow"/>
+        <entity-find-one entity-name="moqui.agent.AgentApproval" value-field="approvalRow"><field-map field-name="agentApprovalId" from="approvalId"/></entity-find-one>
         <!-- the arguments, snapshot, preview, result and feedback are content: they come only through the service -->
         <script>if (approvalRow) { for (const name of ['argumentsJson', 'argumentsHash', 'snapshotJson', 'recordRefsJson', 'previewJson', 'resultJson', 'feedback', 'verdictRule', 'verdictReason']) approvalRow[name] = null }</script>
         <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{approvalId:approvalId}" out-map="audit"/>
@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-box><box-header title="Approval ${approvalId ?? ''}"/><box-toolbar>
-            <link url="runDetail" text="Run" condition="approvalRow?.runId" parameter-map="{runId:approvalRow?.runId}"/>
+            <link url="runDetail" text="Run" condition="approvalRow?.agentRunId" parameter-map="{runId:approvalRow?.agentRunId}"/>
             <link url="approvalList" text="All Approvals"/>
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="targetName"><default-field title="Target"><display/></default-field></field>
                 <field name="userId"><default-field title="User"><display-entity entity-name="moqui.security.UserAccount" text="${username ?? userId}"/></default-field></field>
                 <field name="agentId"><default-field title="Agent"><display/></default-field></field>
-                <field name="runId"><default-field title="Run"><display/></default-field></field>
+                <field name="agentRunId"><default-field title="Run"><display/></default-field></field>
                 <field name="toolCallId"><default-field title="Tool Call"><display/></default-field></field>
                 <field name="decisionUserId"><default-field title="Decided By"><display/></default-field></field>
                 <field name="decisionChannel"><default-field title="Channel"><display/></default-field></field>

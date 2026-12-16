@@ -38,8 +38,8 @@ use super::fetch::{self, Conditional, Fetch};
 use super::load::{self, Country, Counts, DataSet, Loader, Rejections, POINT_ASSOC, POSTAL_CODE};
 use super::remove;
 use super::{
-    in_progress, CANCELLED, COMPLETED, DATA_SET, DOWNLOADING, ERROR_ROOT, FAILED, IMPORT, LOADING, MAX_ERRORS_OUT,
-    MIN_ROW_SHARE, PENDING, STALE_AFTER, UNCHANGED, VALIDATING,
+    in_progress, CANCELLED, COMPLETED, DATA_SET, DATA_SET_STATE, DOWNLOADING, ERROR_ROOT, FAILED, IMPORT, LOADING,
+    MAX_ERRORS_OUT, MIN_ROW_SHARE, PENDING, STALE_AFTER, UNCHANGED, VALIDATING,
 };
 use crate::group_db::{add_caught, add_error, flag, text, Out};
 
@@ -321,16 +321,16 @@ fn is_stale(run: &EntityValue) -> bool {
 }
 
 /// A removal under way of `set`'s source key for `country` (or of either for every country), by the mark remove#GeoData
-/// keeps on its data set's row (`removingStamp`, touched before each batch): the refusal naming it. A mark that has not
-/// changed for [`STALE_AFTER`] is abandoned (a server stopped under the removal) and not counted.
+/// keeps on its data set's state row (`removingDate`, touched before each batch): the refusal naming it. A mark that has
+/// not changed for [`STALE_AFTER`] is abandoned (a server stopped under the removal) and not counted.
 fn removal_refusal(facade: &EntityFacade, set: &DataSet, country: Option<&str>) -> Option<String> {
-    let rows = match load::rows_in(facade, DATA_SET, "dataSetId", &set.owned_set_ids, &[]) {
+    let rows = match load::rows_in(facade, DATA_SET_STATE, "dataSetId", &set.owned_set_ids, &[]) {
         Ok(rows) => rows,
         Err(err) => return Some(err.to_string()),
     };
     let stale_before = stale_before();
     for row in &rows {
-        if !matches!(row.get("removingStamp"), Some(Value::Timestamp(stamp)) if *stamp >= stale_before) {
+        if !matches!(row.get("removingDate"), Some(Value::Timestamp(stamp)) if *stamp >= stale_before) {
             continue;
         }
         let removing = text_of(row, "removingCountryGeoId");
@@ -376,20 +376,35 @@ fn mark_removal(
                     return Ok(Some(refusal));
                 }
             }
-            let Some(mut row) = load::uncached(facade, DATA_SET)?
+            if load::uncached(facade, DATA_SET)?
                 .eq("dataSetId", Value::string(&set.data_set_id))
                 .one()?
-            else {
+                .is_none()
+            {
                 return Ok(None);
-            };
-            if mark {
-                row.set("removingStamp", now());
-                row.set("removingCountryGeoId", country.map_or(Value::Null, Value::string));
-            } else {
-                row.set("removingStamp", Value::Null);
-                row.set("removingCountryGeoId", Value::Null);
             }
-            row.update(facade)?;
+            // on the set's state row (D4), made when it has none: the registry's cached row is not written
+            let mut state = facade.make_value(DATA_SET_STATE)?;
+            state.set("dataSetId", Value::string(&set.data_set_id));
+            state.create_if_missing(facade)?;
+            let fields = if mark {
+                vec![
+                    ("removingDate".to_string(), now()),
+                    (
+                        "removingCountryGeoId".to_string(),
+                        country.map_or(Value::Null, Value::string),
+                    ),
+                ]
+            } else {
+                vec![
+                    ("removingDate".to_string(), Value::Null),
+                    ("removingCountryGeoId".to_string(), Value::Null),
+                ]
+            };
+            facade
+                .find(DATA_SET_STATE)?
+                .eq("dataSetId", Value::string(&set.data_set_id))
+                .update_all(fields)?;
             Ok(None)
         })
 }
@@ -996,7 +1011,7 @@ fn run(facade: &EntityFacade, plan: &Plan, path: &std::path::Path) -> Ended {
         vec![
             ("statusId", Value::string(VALIDATING)),
             ("byteCount", Value::I64(fetched.bytes as i64)),
-            ("checksum", Value::string(&fetched.checksum)),
+            ("contentHash", Value::string(&fetched.checksum)),
             ("sourceEtag", fetched.etag.clone().map_or(Value::Null, Value::String)),
             (
                 "sourceLastModified",

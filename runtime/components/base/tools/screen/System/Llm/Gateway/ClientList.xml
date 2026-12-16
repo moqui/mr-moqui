@@ -37,9 +37,9 @@ along with this software (see the LICENSE.md file). If not, see
         </container-dialog>
         <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.llm.LlmApiClient" list="clientList">
-                <search-form-inputs default-order-by="clientId"/></entity-find>
-            <field name="clientId"><header-field title="Client" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
-                <default-field><link url="clientDetail" text="${clientId}" link-type="anchor"/></default-field></field>
+                <search-form-inputs default-order-by="llmApiClientId"/></entity-find>
+            <field name="llmApiClientId"><header-field title="Client" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
+                <default-field><link url="clientDetail" text="${llmApiClientId}" link-type="anchor" parameter-map="{clientId: llmApiClientId}"/></default-field></field>
             <field name="description"><default-field><display/></default-field></field>
             <field name="userId"><header-field title="User"><text-find size="8" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>

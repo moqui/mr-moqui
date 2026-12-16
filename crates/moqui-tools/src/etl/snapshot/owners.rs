@@ -16,7 +16,8 @@
 //! every start, so a resume cannot mistake a previously imported role for source evidence.
 use super::{
     db,
-    shared::{primary, project_columns, table, Pages},
+    overlap::Installed,
+    shared::{camel, primary, project_columns, same_value, table, Pages},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
@@ -25,9 +26,10 @@ use moqui_lib::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
-struct Owners(i64);
+/// The cutoff in microseconds, and the target, whose installed rows (a holiday calendar both seed) are taken as theirs.
+struct Owners<'a>(i64, &'a dyn Installed);
 
-pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
+pub(super) fn prepare(as_of_us: i64, installed: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
     let mappings = [
         ("mantle.work.effort.WorkEffort", table("work_effort", "work_effort_id",
             "universal_id source_reference_id parent_work_effort_id root_work_effort_id work_effort_type_enum_id purpose_enum_id visibility_enum_id resolution_enum_id work_type_enum_id owner_party_id product_store_id status_id status_flow_id priority send_notification_email percent_complete revision_number work_effort_name description location facility_id info_url shipment_method_enum_id estimated_start_date estimated_completion_date actual_start_date actual_completion_date recur_start_cron recur_limit recur_end_date all_day_start all_day_end estimated_work_time estimated_setup_time remaining_work_time actual_work_time actual_setup_time total_time_allowed estimated_work_duration actual_work_duration actual_break_duration time_uom_id actual_cost actual_client_cost total_client_cost_allowed cost_uom_id last_updated_stamp")),
@@ -43,20 +45,14 @@ pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
             "date_revised description last_updated_stamp")),
         ("mantle.other.budget.BudgetRevisionImpact", table("budget_revision_impact", "budget_id budget_item_seq_id revision_seq_id",
             "revised_amount add_delete_flag revision_reason last_updated_stamp")),
-        ("mantle.other.budget.BudgetScenarioApplication", table("budget_scenario_application", "budget_scenario_applic_id budget_scenario_id",
-            "budget_id budget_item_seq_id amount_change percentage_change last_updated_stamp")),
         ("mantle.other.tax.TaxStatement", table("tax_statement", "tax_statement_id",
             "time_period_id party_id party_relationship_id tax_authority_id form_id form_response_id last_updated_stamp")),
         ("mantle.order.return.ReturnHeader", table("return_header", "return_id",
             "status_id customer_party_id vendor_party_id payment_method_id use_single_refund_payment fin_account_id entry_date postal_contact_mech_id telecom_contact_mech_id facility_id shipment_method_enum_id carrier_party_id currency_uom_id supplier_rma_id visit_id system_message_remote_id display_id external_id origin_id last_updated_stamp")),
-        ("mantle.order.return.ReturnContactMech", table("return_contact_mech", "return_id contact_mech_purpose_id contact_mech_id",
-            "last_updated_stamp")),
         ("mantle.order.return.ReturnItem", table("return_item", "return_id return_item_seq_id",
             "parent_item_seq_id return_reason_enum_id return_response_enum_id response_immediate item_type_enum_id product_id replacement_product_id description order_id order_item_seq_id status_id inventory_status_id return_quantity received_quantity return_price response_amount external_id response_date replacement_order_id fin_account_trans_id refund_payment_id last_updated_stamp")),
         ("mantle.order.return.ReturnItemBilling", table("return_item_billing", "return_id return_item_seq_id invoice_id invoice_item_seq_id",
             "asset_receipt_id quantity amount last_updated_stamp")),
-        ("mantle.order.return.ReturnSystemMessage", table("return_system_message", "return_id system_message_id",
-            "external_id origin_id display_id last_updated_stamp")),
         ("mantle.request.Request", table("request", "request_id",
             "request_type_enum_id request_category_id status_id request_name description priority request_date response_required_date request_resolution_enum_id root_work_effort_id facility_id product_store_id sales_channel_enum_id email_contact_mech_id maximum_amount_uom_id currency_uom_id filed_by_party_id visit_id last_updated_stamp")),
         ("mantle.request.requirement.Requirement", table("requirement", "requirement_id",
@@ -76,7 +72,7 @@ pub(super) fn prepare(as_of_us: i64) -> (Vec<Mapping>, impl Mapper) {
         ("mantle.product.subscription.Subscription", table("subscription", "subscription_id",
             "subscription_type_enum_id subscription_resource_id subscriber_party_id deliver_to_contact_mech_id order_id order_item_seq_id product_id external_subscription_id resource_instance_id description from_date thru_date purchase_from_date purchase_thru_date available_time available_time_uom_id use_time use_time_uom_id use_count_limit last_updated_stamp")),
     ].into_iter().map(|(entity, table)| primary(entity, table)).collect();
-    (mappings, Owners(as_of_us))
+    (mappings, Owners(as_of_us, installed))
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -154,7 +150,7 @@ pub(super) fn index(
     tx.commit().map_err(db)
 }
 
-impl Mapper for Owners {
+impl Mapper for Owners<'_> {
     fn preflight(
         &mut self,
         _: &[Mapping],
@@ -309,11 +305,43 @@ impl Mapper for Owners {
             return Ok(Outcome::Failed("owner_unknown"));
         }
         row.insert("organizationPartyId".into(), owner.map_or(Value::Null, Value::string));
-        Ok(Outcome::Write {
-            key: m.table.key(source)?,
-            row,
-        })
+        let key = m.table.key(source)?;
+        // a record the target installed (Mantle and Java seed the same holidays) is the same one, or for review
+        match installed_same(self.1, m, &key, &row)? {
+            Some(true) => Ok(Outcome::Reconciled(key)),
+            Some(false) => Ok(Outcome::Failed("installed-row-differs")),
+            None => Ok(Outcome::Write { key, row }),
+        }
     }
+}
+
+/// The target's row of the source key, when it has one: the same as `row` in each of its fields (blank as none, a number
+/// by value), stamps aside, or not.
+fn installed_same(
+    installed: &dyn Installed,
+    m: &Mapping,
+    key: &[Value],
+    row: &ValueMap,
+) -> Result<Option<bool>, Error> {
+    let keys: Vec<String> = m.table.key.iter().map(|part| camel(part)).collect();
+    let fields: Vec<String> = row
+        .keys()
+        .filter(|name| !matches!(name.as_str(), "lastUpdatedStamp" | "createdStamp"))
+        .cloned()
+        .collect();
+    let blank = |v: &Value| v.is_null() || v.as_str().is_some_and(str::is_empty);
+    let mut found = None;
+    installed.rows(&m.entity, &fields, Some((&keys[0], &key[0])), &mut |saved| {
+        if keys.iter().zip(key).all(|(name, part)| same_value(&saved[name], part)) {
+            let same = |name: &String| {
+                let (a, b) = (&saved[name], &row[name]);
+                (blank(a) && blank(b)) || same_value(a, b)
+            };
+            found = Some(fields.iter().all(same));
+        }
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 // No source party ID can contain a NUL. Never store this marker in an entity or diagnostic.

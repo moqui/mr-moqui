@@ -19,6 +19,7 @@ const CALL_HANDLING = 'component://framework/service/org/moqui/call/CallHandling
 const IVR = 'component://framework/service/org/moqui/call/Ivr.js'
 const SESSION = 'moqui.call.CallSession'
 const QUEUE = 'moqui.call.CallQueue'
+const QUEUE_STATE = 'moqui.call.CallQueueState'
 const AGENT = 'moqui.call.CallQueueAgent'
 const ENTRY = 'moqui.call.CallQueueEntry'
 const NUMBER = 'moqui.call.PhoneNumber'
@@ -123,7 +124,7 @@ function choose(queue, atMs, offered, skip) {
     case 'CqsAllAtOnce': return free.map((a) => a.userId)
     case 'CqsRoundRobin': {
       const order = agents.map((a) => a.userId)
-      const last = order.indexOf(queue.lastAgentUserId)
+      const last = order.indexOf(one(QUEUE_STATE, { callQueueId: queue.callQueueId })?.lastAgentUserId)
       const rotated = last < 0 ? order : order.slice(last + 1).concat(order.slice(0, last + 1))
       const next = rotated.find((id) => free.some((a) => a.userId === id))
       return next ? [next] : []
@@ -161,10 +162,18 @@ function offerEntry(queue, entry, atMs, offered) {
     }
   }
   if (queue.strategyEnumId === 'CqsRoundRobin') {
-    const row = one(QUEUE, { callQueueId: queue.callQueueId })
-    row.set('lastAgentUserId', userIds[0])
-    row.update()
-    queue.lastAgentUserId = userIds[0]
+    // the queue's running state (CallQueueState, D4): its own row, so an offer does not rewrite the queue; the queue's
+    // row is locked, not written, so two offers of it take turns
+    find(QUEUE).condition('callQueueId', queue.callQueueId).forUpdate(true).one()
+    const state = find(QUEUE_STATE).condition('callQueueId', queue.callQueueId).forUpdate(true).one()
+    if (state) {
+      state.set('lastAgentUserId', userIds[0])
+      state.update()
+    } else {
+      const made = ec.entity.makeValue(QUEUE_STATE)
+      made.setFields({ callQueueId: queue.callQueueId, lastAgentUserId: userIds[0] }, true, null, null)
+      made.create()
+    }
   }
   return true
 }
@@ -486,6 +495,7 @@ function deleteQueue(p) {
   if (used) return refuse('inUse', 'A number, a menu or another queue sends calls to this queue: change that first')
   if (waiting(queue.callQueueId).length) return refuse('inUse', 'Calls are waiting in this queue')
   find(AGENT).condition('callQueueId', queue.callQueueId).deleteAll()
+  find(QUEUE_STATE).condition('callQueueId', queue.callQueueId).deleteAll()
   ivr('deleteLocation', { location: queue.holdMusicLocation })
   ivr('deleteLocation', { location: queue.positionPromptLocation })
   queue.delete()

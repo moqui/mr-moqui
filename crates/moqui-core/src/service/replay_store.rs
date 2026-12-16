@@ -80,13 +80,13 @@ pub(crate) fn take(key: &str, hold_ms: i64) -> Result<Taken, Error> {
             .eq("replayHash", Value::string(&hash))
             .one()?;
         match existing {
-            Some(row) if millis(&row, "expireStamp") > at => Ok(if text(&row, "worked") == "Y" {
+            Some(row) if millis(&row, "expireDate") > at => Ok(if text(&row, "worked") == "Y" {
                 Taken::Done
             } else {
                 Taken::Working
             }),
             Some(mut row) => {
-                row.set("expireStamp", Value::I64(at.saturating_add(hold_ms)));
+                row.set("expireDate", crate::user::stamp_value(at.saturating_add(hold_ms)));
                 row.set("worked", Value::string("N"));
                 row.update(&facade)?;
                 Ok(Taken::New)
@@ -94,7 +94,7 @@ pub(crate) fn take(key: &str, hold_ms: i64) -> Result<Taken, Error> {
             None => {
                 let mut row = facade.make_value(ENTITY)?;
                 row.set("replayHash", Value::string(&hash));
-                row.set("expireStamp", Value::I64(at.saturating_add(hold_ms)));
+                row.set("expireDate", crate::user::stamp_value(at.saturating_add(hold_ms)));
                 row.set("worked", Value::string("N"));
                 row.create(&facade)?;
                 Ok(Taken::New)
@@ -164,7 +164,10 @@ fn purge_now_and_then(facade: &EntityFacade, at: i64) {
         tx.run(TransactionAttribute::ForceNew, None, || {
             facade
                 .find(ENTITY)?
-                .condition(crate::entity::Condition::less("expireStamp", Value::I64(at)))
+                .condition(crate::entity::Condition::less(
+                    "expireDate",
+                    crate::user::stamp_value(at),
+                ))
                 .delete_all()
         })
     });
@@ -174,12 +177,7 @@ fn purge_now_and_then(facade: &EntityFacade, at: i64) {
 }
 
 fn millis(row: &crate::entity::EntityValue, name: &str) -> i64 {
-    match row.get(name) {
-        Some(Value::I64(number)) => *number,
-        Some(Value::I32(number)) => i64::from(*number),
-        Some(other) => moqui_lib::object::to_plain_string(other).parse().unwrap_or(0),
-        None => 0,
-    }
+    row.get(name).and_then(crate::user::value_millis).unwrap_or(0)
 }
 
 fn text(row: &crate::entity::EntityValue, name: &str) -> String {

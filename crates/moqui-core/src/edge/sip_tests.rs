@@ -196,7 +196,7 @@ fn paired(facade: &EntityFacade, node: &str, status: &str, setup: &str) {
     let mut row = facade.make_value(EDGE_CLIENT).unwrap();
     for (field, value) in [
         ("pairedNodeId", node),
-        ("keyFingerprint", "ab"),
+        ("keyHash", "ab"),
         ("statusId", status),
         ("setupJson", setup),
     ] {

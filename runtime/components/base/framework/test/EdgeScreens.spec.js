@@ -104,7 +104,7 @@ const clientRow = (node) => sys(() => ec.entity.find(CLIENT).condition("pairedNo
 const hostRow = (name) => sys(() => ec.entity.find(HOST).condition("hostName", name).one())
 function client(pairedNodeId, statusId, setup) {
     const row = ec.entity.makeValue(CLIENT)
-    row.setFields({pairedNodeId, keyFingerprint: "ab".repeat(32), statusId, binaryVersion: "0.1.0-spec", linkVersion: 1}, true, null, null)
+    row.setFields({pairedNodeId, keyHash: "ab".repeat(32), statusId, binaryVersion: "0.1.0-spec", linkVersion: 1}, true, null, null)
     if (setup) row.setupJson = JSON.stringify(setup)
     row.create()
 }

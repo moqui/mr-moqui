@@ -50,6 +50,8 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
         "java-events",
         &["user_password_history", "entity_sync_history", "system_message_error"],
     ),
+    ("java-logins", &["user_login_history"]),
+    ("java-agents", &["llm_skill", "llm_lesson"]),
     ("java-aliases", &["screen_path_alias"]),
     ("java-party-facts", &["party_badge_scan", "party_dimension"]),
     ("java-party-points", &["party_geo_point"]),
@@ -62,11 +64,11 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
             "product_other_identification",
         ],
     ),
+    ("java-product-dimensions", &["product_dimension"]),
     ("java-classifications", &["party_classification_appl"]),
+    // the contact consent set reads the same rows into PartyConsent and moves none: their audit history keeps
+    // java-party-contacts' keys, and its journal's mapping of the table is no route (audit_tests' READS)
     ("java-party-contacts", &["party_contact_mech"]),
-    // the contact consent set reads the same rows into PartyConsent; their audit history keeps java-party-contacts' keys
-    // (the first entry of a table is the one the audit translates by)
-    ("java-contact-consent", &["party_contact_mech"]),
     (
         "java-facility-links",
         &["facility_group_member", "facility_contact_mech", "facility_party"],
@@ -96,6 +98,9 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
         "java-merchandising",
         &["product_assoc", "product_store_category", "product_store_product"],
     ),
+    // the BOM set reads the same rows into draft BOMs; their audit history stays with java-merchandising's ProductAssoc
+    // rows (the first entry of a table is the one the audit translates by)
+    ("java-boms", &["product_assoc"]),
     ("java-store-policies", &["product_store_setting", "product_store_email"]),
     ("java-work-links", &["work_effort_assoc"]),
     (
@@ -207,6 +212,10 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The tables a set reads into rows of its own while another set moves them, by set: its journal's mapping of the table
+/// is no route of the table's history.
+pub(super) const READS: &[(&str, &str)] = &[("java-contact-consent", "party_contact_mech")];
+
 /// In place of a verification code, which is never copied. The change and who made it are.
 const WITHHELD: &str = "_VALUE_NOT_IMPORTED_";
 /// Java cut an audited value, or its ciphertext, to this many characters.
@@ -226,6 +235,8 @@ struct Audit<'a> {
     journals: Vec<PathBuf>,
     /// By table, of the sets this target has whole.
     routes: BTreeMap<String, Vec<Route>>,
+    /// The zone of Java's server, in which it printed the first two parts of a key ([`printed`]): the source's.
+    server: TimeZone,
 }
 
 pub(super) fn prepare<'a>(
@@ -240,6 +251,7 @@ pub(super) fn prepare<'a>(
             crypt,
             journals: journals(key_maps)?,
             routes: BTreeMap::new(),
+            server: TimeZone::UTC,
         },
     ))
 }
@@ -292,13 +304,12 @@ fn is_route(table: &str, mapping: &str) -> bool {
 }
 
 /// The first two parts of a key were written as Java prints the value (`toString`): an instant as
-/// `2024-01-02 03:04:05.6`.
-fn printed(value: &Value) -> String {
+/// `2024-01-02 03:04:05.6`, in the zone of Java's server.
+pub(super) fn printed(value: &Value, server: &TimeZone) -> String {
     let Value::Timestamp(at) = value else {
         return rested(value);
     };
-    // the import takes only a source whose server ran in UTC
-    let at = TimeZone::UTC.to_datetime(*at);
+    let at = server.to_datetime(*at);
     let fraction = format!("{:09}", at.subsec_nanosecond());
     let fraction = fraction.trim_end_matches('0');
     let fraction = if fraction.is_empty() { "0" } else { fraction };
@@ -326,13 +337,19 @@ fn rest(names: &[String], key: &[Value]) -> Option<String> {
     Some(parts.collect::<Vec<_>>().join(","))
 }
 
-/// A part of a key back from its text, as a value of the field's type. `None` when it is not one.
-fn parsed(text: &str, kind: &str) -> Option<Value> {
+/// A part of a key back from its text, as a value of the field's type. `None` when it is not one. A printed instant is
+/// in the server's zone; one of the hour an autumn change repeats is taken as the later, as the reader takes a column.
+pub(super) fn parsed(text: &str, kind: &str, server: &TimeZone) -> Option<Value> {
     let whole = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'-');
     Some(match kind {
         "String" => Value::string(text),
         "Timestamp" if whole(text) => Value::Timestamp(Timestamp::from_millisecond(text.parse().ok()?).ok()?),
-        "Timestamp" => Value::Timestamp(TimeZone::UTC.to_timestamp(text.parse::<DateTime>().ok()?).ok()?),
+        "Timestamp" => Value::Timestamp(
+            server
+                .to_ambiguous_timestamp(text.parse::<DateTime>().ok()?)
+                .later()
+                .ok()?,
+        ),
         "Date" => Value::Date(text.parse().ok()?),
         "Time" => Value::Time(text.parse().ok()?),
         "Long" | "Integer" => Value::I64(text.replace([',', '.', ' ', '\u{a0}', '\u{202f}'], "").parse().ok()?),
@@ -389,7 +406,14 @@ impl Audit<'_> {
         }
         let (_, _, planned): (String, String, Vec<Planned>) =
             serde_json::from_str(&plan).map_err(|_| Error::new(format!("The key map {name} has no mapping list")))?;
-        let moved = |table: &str| MOVED.iter().any(|(_, tables)| tables.contains(&table));
+        // a set that only reads a table another set moves is no route of its history ([`READS`])
+        let of_set = |name: &str| {
+            revision
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        };
+        let reads = |table: &str| READS.iter().any(|(name, read)| *read == table && of_set(name));
+        let moved = |table: &str| MOVED.iter().any(|(_, tables)| tables.contains(&table)) && !reads(table);
         if !planned.iter().any(|(_, _, table, ..)| moved(table)) {
             return Ok(());
         }
@@ -428,7 +452,10 @@ impl Audit<'_> {
                 let state: String = row.get(1).map_err(unreadable)?;
                 let target_key: Option<String> = row.get(2).map_err(unreadable)?;
                 let parts = decode(&source_key)?;
-                let (first, second) = (printed(&parts[0]), parts.get(1).map(printed));
+                let (first, second) = (
+                    printed(&parts[0], &self.server),
+                    parts.get(1).map(|part| printed(part, &self.server)),
+                );
                 let rest = rest(&names, &parts);
                 add.execute(params![
                     table, first, second, rest, mapping, source_key, target_key, state
@@ -555,7 +582,7 @@ impl Audit<'_> {
         }
         let values = texts.iter().zip(&fields).map(|(text, (_, kind))| {
             let kind = kind.rsplit('.').next().unwrap_or_default();
-            parsed(text, kind).filter(|value| value.as_str() != Some(""))
+            parsed(text, kind, &self.server).filter(|value| value.as_str() != Some(""))
         });
         let Some(values) = values.collect::<Option<Vec<_>>>() else {
             return Ok("gone");
@@ -627,6 +654,7 @@ impl Mapper for Audit<'_> {
     ) -> Result<(), Error> {
         // the marks below keep old history off a new record, and this keeps its other traces off too
         sequences::check(self.facade, source, limit)?;
+        self.server = source.zones().server;
         self.routes.clear();
         let journal: &Journal = journal;
         journal

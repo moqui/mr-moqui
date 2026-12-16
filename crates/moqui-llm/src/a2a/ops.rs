@@ -132,7 +132,7 @@ pub fn load_task(facade: &EntityFacade, run_id: &str) -> Result<Option<TaskRow>,
     run::quietly(|| {
         Ok(facade
             .find(RUN)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()?
             .map(|row| TaskRow::of(&row)))
@@ -187,7 +187,7 @@ impl Pauses {
         if !approval_ids.is_empty() {
             for row in facade
                 .find(APPROVAL)?
-                .condition(Condition::is_in("approvalId", approval_ids))
+                .condition(Condition::is_in("agentApprovalId", approval_ids))
                 .disable_authz()
                 .list()?
                 .values()
@@ -206,7 +206,7 @@ impl Pauses {
             {
                 let question_id = text_of(row, "questionId").unwrap_or_default();
                 // a remote's link: kept on the call's waiting row (13.12)
-                if let (Some(run_id), Some(call_id)) = (text_of(row, "runId"), text_of(row, "toolCallId")) {
+                if let (Some(run_id), Some(call_id)) = (text_of(row, "agentRunId"), text_of(row, "toolCallId")) {
                     if let Some(link) = crate::remote::waiting_of(facade, &run_id, &call_id)?
                         .and_then(|waiting| crate::tools::delegate::waiting_state(&waiting).get("link").cloned())
                         .and_then(|link| link.as_str().map(str::to_string))
@@ -365,9 +365,9 @@ pub fn tasks(
         let mut status_at: HashMap<String, i64> = HashMap::new();
         for row in facade
             .find(RUN_EVENT)?
-            .condition(Condition::is_in("runId", ids.clone()))
+            .condition(Condition::is_in("agentRunId", ids.clone()))
             .eq("eventType", Value::string("run.state"))
-            .select_field("runId")
+            .select_field("agentRunId")
             .select_field("eventSeq")
             .select_field("eventDate")
             .order_by("eventSeq", false)
@@ -375,7 +375,7 @@ pub fn tasks(
             .list()?
             .values()
         {
-            if let (Some(run_id), Some(at)) = (text_of(row, "runId"), row.get("eventDate").and_then(millis_of)) {
+            if let (Some(run_id), Some(at)) = (text_of(row, "agentRunId"), row.get("eventDate").and_then(millis_of)) {
                 status_at.insert(run_id, at);
             }
         }
@@ -389,7 +389,7 @@ pub fn tasks(
             for task in rows {
                 let mut newest = facade
                     .find(MESSAGE)?
-                    .eq("runId", Value::string(task.id()))
+                    .eq("agentRunId", Value::string(task.id()))
                     .condition(Condition::is_in(
                         "role",
                         vec![Value::string("user"), Value::string("assistant")],
@@ -405,14 +405,14 @@ pub fn tasks(
             }
             let message_ids: Vec<Value> = message_rows
                 .iter()
-                .filter_map(|row| text_of(row, "messageId").map(Value::string))
+                .filter_map(|row| text_of(row, "agentMessageId").map(Value::string))
                 .collect();
             let part_rows = if message_ids.is_empty() {
                 Vec::new()
             } else {
                 facade
                     .find(PART)?
-                    .condition(Condition::is_in("messageId", message_ids))
+                    .condition(Condition::is_in("agentMessageId", message_ids))
                     .order_by("partSeq", false)
                     .disable_authz()
                     .list()?
@@ -422,17 +422,17 @@ pub fn tasks(
             let mut parts_of: HashMap<String, Vec<&EntityValue>> = HashMap::new();
             for part in &part_rows {
                 parts_of
-                    .entry(text_of(part, "messageId").unwrap_or_default())
+                    .entry(text_of(part, "agentMessageId").unwrap_or_default())
                     .or_default()
                     .push(part);
             }
             for row in &message_rows {
-                let message_id = text_of(row, "messageId").unwrap_or_default();
+                let message_id = text_of(row, "agentMessageId").unwrap_or_default();
                 let parts = wire_parts(row, parts_of.get(&message_id).map(Vec::as_slice).unwrap_or_default());
                 if parts.is_empty() {
                     continue;
                 }
-                let run_id = text_of(row, "runId").unwrap_or_default();
+                let run_id = text_of(row, "agentRunId").unwrap_or_default();
                 let agent = text_of(row, "role").as_deref() == Some("assistant");
                 let wire_id = if agent {
                     message_id
@@ -924,13 +924,13 @@ pub(crate) fn list(ctx: &Ctx<'_>, params: &Json) -> Result<Json, Failure> {
                 Condition::less("submittedDate", run::stamp(cursor.submitted)),
                 Condition::and(vec![
                     Condition::equals("submittedDate", run::stamp(cursor.submitted)),
-                    Condition::less("runId", Value::string(&cursor.run_id)),
+                    Condition::less("agentRunId", Value::string(&cursor.run_id)),
                 ]),
             ]));
         }
         let rows = page
             .order_by("submittedDate", true)
-            .order_by("runId", true)
+            .order_by("agentRunId", true)
             .limit(i64::try_from(size + 1).unwrap_or(101))
             .list()?;
         Ok((rows.values().iter().map(TaskRow::of).collect(), total))

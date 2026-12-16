@@ -28,7 +28,7 @@ use moqui_lib::object::Value;
 use moqui_tools::etl::snapshot::{
     self,
     source::{Reader, SnapshotSource},
-    EntityTarget, Inputs, Journal, Mapper, Set,
+    Converting, EntityTarget, Inputs, Journal, Mapper, Set,
 };
 use options::Options;
 use zeroize::Zeroize;
@@ -55,7 +55,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         },
     )?;
     // No server startup, init_tools, scheduler, queue consumer, search or outgoing transport.
-    let (mut source, crypt) = options::source(&options.source, &options.snapshot)?;
+    let (mut source, crypt, zones, password_hash_type) = options::source(&options.source, &options.snapshot)?;
     if !options.create {
         options::private_file(&options.journal)?;
     }
@@ -86,14 +86,23 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
         let operator = authenticate(&options.operator, &password)?;
         let connection = Reader::open(&source);
         source.password.zeroize();
-        let mut reader = connection?;
+        // a source in another zone than UTC is read as instants in its own; one in UTC is read as it is
+        let named = |zone: &jiff::tz::TimeZone| zone.iana_name().unwrap_or("UTC").to_string();
+        let (database, server) = (named(&zones.database), named(&zones.server));
+        let mut reader = Converting::new(connection?, zones);
+        // Java's password hash type, where the settings name one other than its default
+        if let Some(kind) = &password_hash_type {
+            reader = reader.with_password_hash_type(kind);
+        }
         match snapshot::check_time_zone(&mut reader, options.page_size)? {
             0 => println!("time zone: the source has no audited date to compare with its column"),
-            agreed => println!("time zone: {agreed} audited dates of keys agree with their columns in UTC"),
+            agreed => println!(
+                "time zone: {agreed} audited dates of keys agree with their columns in {database} (server {server})"
+            ),
         }
         let index = options.content_index.as_deref().map(options::read_index).transpose()?;
         let copies = options.content_index.as_deref().and_then(Path::parent);
-        let (set, mapper) = options.set.prepare(Inputs {
+        let (mut set, mapper) = options.set.prepare(Inputs {
             snapshot: &options.snapshot,
             target: &facade,
             source: &mut reader,
@@ -103,6 +112,8 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
             content_index: copies.zip(index.as_deref()),
             key_maps: options.key_maps.as_deref(),
         })?;
+        // the zones are part of what a row becomes: a journal of other zones is refused on resume
+        set.revision = options::zoned(&set.revision, &database, &server);
         run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;
         options.set.verify.map_or(Ok(()), |verify| verify(&facade))
     })();
@@ -189,7 +200,7 @@ fn authenticate(username: &str, password: &str) -> Result<String, Error> {
 fn run_set(
     options: &Options,
     facade: &EntityFacade,
-    source: &mut Reader,
+    source: &mut Converting<Reader>,
     target: &str,
     operator: &str,
     set: Set,
@@ -225,6 +236,11 @@ fn run_set(
     )?;
     for remark in mapper.remarks() {
         println!("{remark}");
+    }
+    // the hour an autumn change repeats is two instants: each such value was read as the later, as Java read it
+    let own = |table: &str| set.mappings.iter().any(|m| m.table.name == table);
+    for (table, column, rows) in source.repeated().into_iter().filter(|(table, ..)| own(table)) {
+        println!("time zone: {table}.{column} has {rows} rows in a repeated hour, read as its later instant");
     }
     let mut unresolved = false;
     for mapping in &set.mappings {

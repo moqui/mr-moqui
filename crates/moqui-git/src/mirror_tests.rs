@@ -298,6 +298,15 @@ fn a_busy_mirror_is_refused_and_a_failing_one_backs_off() {
     };
     let wait = next(&row) - before;
     assert!((55_000..=70_000).contains(&wait), "{wait}");
+    // the attempt is stamped under the retried row's one field set (M7)
+    let attempted = match moqui_lib::object::basic_convert(row.get("lastAttemptDate").unwrap(), "Timestamp").value {
+        Value::Timestamp(at) => at.as_millisecond(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        attempted >= before - 1_000 && attempted <= moqui_core::user::now_millis(),
+        "{attempted}"
+    );
     // not due yet: the queue passes it over
     let (out, _) = internal(&fixture, WRITER, &git("run#GitRepositoryMirrors"), &[]);
     assert!(list(&out, "failedIds").is_empty(), "{out:?}");
@@ -727,7 +736,7 @@ fn a_new_destination_needs_the_credential_again() {
     let ssh_id = get(&out, "mirrorId").to_string();
     let (_, errors) = store(&[("mirrorId", s(&ssh_id)), ("hostKeyFingerprint", s("SHA256:other"))]);
     assert!(errors.contains("goes only where it was given for"), "{errors}");
-    assert_eq!(field(&mirror(&fixture, &ssh_id), "hostKeyFingerprint"), "SHA256:first");
+    assert_eq!(field(&mirror(&fixture, &ssh_id), "hostKeyHash"), "SHA256:first");
 }
 
 /// A user with the update right but not the delete right on a repository keeps no push mirror of it and fetches no
@@ -848,10 +857,10 @@ fn mirrors_and_fetches_are_the_administrators() {
     assert!(error.contains("no longer administers repository src"), "{error}");
     assert_eq!(
         (
-            field(&row, "enabled"),
+            field(&row, "disabled"),
             field(&row, "lastResult"),
             field(&row, "attemptCount")
         ),
-        ("N".to_string(), "paused".to_string(), "0".to_string())
+        ("Y".to_string(), "paused".to_string(), "0".to_string())
     );
 }

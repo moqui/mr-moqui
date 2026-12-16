@@ -211,7 +211,7 @@ impl Work {
         git_ok(&self.dir, &self.home, &["commit", "-q", "-m", "change"]);
         git_ok(&self.dir, &self.home, &["push", "-q", "origin", branch]);
         for update in settled(fixture) {
-            assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "ecaError"));
+            assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "lastError"));
         }
         git_ok(&self.dir, &self.home, &["rev-parse", "HEAD"]).trim().to_string()
     }
@@ -398,7 +398,7 @@ fn start_and_run(fixture: &Fixture, base: &str, run_id: &str, name: &str) -> (St
         "job {name}: {}",
         text(&job, "statusMessage")
     );
-    let job_run_id = text(&job, "jobRunId");
+    let job_run_id = text(&job, "gitJobRunId");
     let (_, job_token) = container_of(fixture, &job_run_id);
     let (code, _) = run_job(fixture, base, &job_run_id, &job_token);
     (job_run_id, code)
@@ -478,7 +478,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     // started: one container on the fake host, in the trusted pool, with the pool's limits and the job token
     assert_eq!(start(&fixture), engine::Started { started: 1, refused: 0 });
     let job = job_named(&fixture, &run_id, "test");
-    let job_run_id = text(&job, "jobRunId");
+    let job_run_id = text(&job, "gitJobRunId");
     assert_eq!(
         (
             text(&job, "statusId"),
@@ -532,7 +532,12 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     assert!(!log.contains("s3cr3t"), "{log}");
     // the chunks became one blob
     assert!(!text(&job, "logBlobId").is_empty());
-    assert!(rows(&fixture, "moqui.resource.GitRunLogChunk", &[("jobRunId", &job_run_id)]).is_empty());
+    assert!(rows(
+        &fixture,
+        "moqui.resource.GitRunLogChunk",
+        &[("gitJobRunId", &job_run_id)]
+    )
+    .is_empty());
     let read = ok(
         &fixture,
         READER,
@@ -698,7 +703,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
         &fixture,
         WRITER,
         &format!("{SERVICES}.get#RunArtifact"),
-        &[("artifactId", s(&text(&caches[0], "artifactId")))],
+        &[("artifactId", s(&text(&caches[0], "gitRunArtifactId")))],
     );
     assert!(errors.contains("no such artifact"), "{errors}");
 
@@ -818,7 +823,12 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     );
     // the reports and artifacts of a failed job are still uploaded
     assert_eq!(
-        rows(&fixture, "moqui.resource.GitRunArtifact", &[("jobRunId", &job_run_id)]).len(),
+        rows(
+            &fixture,
+            "moqui.resource.GitRunArtifact",
+            &[("gitJobRunId", &job_run_id)]
+        )
+        .len(),
         2
     );
     let after = job_named(&fixture, &run_id, "after");
@@ -848,7 +858,7 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     );
     let next_id = to_plain_string(&retried["jobRunId"]);
     assert_ne!(next_id, job_run_id);
-    assert_eq!(text(&job_named(&fixture, &run_id, "test"), "jobRunId"), next_id);
+    assert_eq!(text(&job_named(&fixture, &run_id, "test"), "gitJobRunId"), next_id);
     assert_eq!(text(&job_named(&fixture, &run_id, "after"), "statusId"), "waiting");
     assert_eq!(text(&only_run(&fixture, "app", &commit), "statusId"), "queued");
     let (_, errors) = call(
@@ -883,7 +893,7 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     let third = work.push(&fixture, &[("fail.txt", "still broken")], "main");
     let run_id = text(&only_run(&fixture, "app", &third), "pipelineRunId");
     start(&fixture);
-    let running = text(&job_named(&fixture, &run_id, "test"), "jobRunId");
+    let running = text(&job_named(&fixture, &run_id, "test"), "gitJobRunId");
     let (_, job_token) = container_of(&fixture, &running);
     ok(
         &fixture,
@@ -1183,7 +1193,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
     // only the pool that takes untrusted runs
     assert_eq!(start(&fixture).started, 1);
     let job = job_named(&fixture, &run_id, "test");
-    let job_run_id = text(&job, "jobRunId");
+    let job_run_id = text(&job, "gitJobRunId");
     assert_eq!(text(&job, "runnerPoolId"), "P_OUTSIDE");
     let (_, job_token) = container_of(&fixture, &job_run_id);
 
@@ -1533,7 +1543,7 @@ fn a_merge_request_runs_its_pipelines_by_the_rule_and_a_merge_runs_the_push_pipe
         &[("mergeRequestId", s(&merge_request_id))],
     );
     for update in settled(&fixture) {
-        assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "ecaError"));
+        assert_ne!(text(&update, "ecaStatus"), "failed", "{}", text(&update, "lastError"));
     }
     let merged = super::tests::head_of(&fixture, "app", "refs/heads/main").unwrap();
     let all = rows(&fixture, "moqui.resource.GitPipelineRun", &[("repositoryId", "app")]);
@@ -1657,7 +1667,7 @@ fn a_hidden_merge_requests_run_is_hidden_and_only_its_job_token_fetches_its_head
     );
     let (got, errors) = internal(&fixture, WRITER, &get, &hidden_too);
     assert!(errors.trim().is_empty() && got.contains_key("run"), "{errors}");
-    let job_run_id = text(&job_named(&fixture, &run_id, "test"), "jobRunId");
+    let job_run_id = text(&job_named(&fixture, &run_id, "test"), "gitJobRunId");
     let (_, errors) = call(
         &fixture,
         WRITER,
@@ -1812,7 +1822,7 @@ fn a_job_token_reads_its_commit_of_its_repository_and_nothing_else() {
             &text(&only_run(&fixture, "app", &first), "pipelineRunId"),
             "test",
         ),
-        "jobRunId",
+        "gitJobRunId",
     );
     let second_job = text(
         &job_named(
@@ -1820,7 +1830,7 @@ fn a_job_token_reads_its_commit_of_its_repository_and_nothing_else() {
             &text(&only_run(&fixture, "app", &second), "pipelineRunId"),
             "test",
         ),
-        "jobRunId",
+        "gitJobRunId",
     );
     let (_, first_token) = container_of(&fixture, &first_job);
     let (_, second_token) = container_of(&fixture, &second_job);
@@ -2016,7 +2026,7 @@ fn a_job_token_reads_its_commit_of_its_repository_and_nothing_else() {
             &text(&only_run(&fixture, "app", &side), "pipelineRunId"),
             "test",
         ),
-        "jobRunId",
+        "gitJobRunId",
     );
     let (_, side_token) = container_of(&fixture, &side_job);
     git_ok(&work.dir, &work.home, &["push", "-q", "origin", ":side"]);
@@ -2035,7 +2045,7 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
     let (work, commit) = pushed(&fixture, &base, "app", &[]);
     let run_id = text(&only_run(&fixture, "app", &commit), "pipelineRunId");
     assert_eq!(start(&fixture).started, 1);
-    let job_run_id = text(&job_named(&fixture, &run_id, "test"), "jobRunId");
+    let job_run_id = text(&job_named(&fixture, &run_id, "test"), "gitJobRunId");
     // kept when the job ends, so a late call is told it is gone (410)
     let token_hash = text(&job_named(&fixture, &run_id, "test"), "tokenHash");
     assert!(!token_hash.is_empty());
@@ -2118,7 +2128,7 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
     let fourth = work.push(&fixture, &[("marker.txt", "four")], "main");
     let fourth_run = text(&only_run(&fixture, "app", &fourth), "pipelineRunId");
     start(&fixture);
-    let kept = text(&job_named(&fixture, &fourth_run, "test"), "jobRunId");
+    let kept = text(&job_named(&fixture, &fourth_run, "test"), "gitJobRunId");
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -2253,7 +2263,7 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
     );
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
     assert_eq!(text(&job, "image"), "moqui-build:4.2.0");
-    let spec: serde_json::Value = serde_json::from_str(&text(&job, "jobSpec")).unwrap();
+    let spec: serde_json::Value = serde_json::from_str(&text(&job, "jobSpecJson")).unwrap();
     assert_eq!(spec["env"]["MOQUI_CI_COMPONENT"], "mr-thing");
     assert!(spec["steps"][0]["run"]
         .as_str()
@@ -2432,20 +2442,28 @@ fn retention_removes_what_expired_and_secrets_are_scoped_and_never_read_back() {
     let day = 24 * 60 * 60 * 1000;
     assert_eq!(expire(now), artifact::Expired::default());
     // the artifact asked for three days; a kept one stays
-    let all = rows(&fixture, "moqui.resource.GitRunArtifact", &[("jobRunId", &job_run_id)]);
+    let all = rows(
+        &fixture,
+        "moqui.resource.GitRunArtifact",
+        &[("gitJobRunId", &job_run_id)],
+    );
     let report = all.iter().find(|row| text(row, "artifactKind") == "report").unwrap();
     set(
         &fixture,
         "moqui.resource.GitRunArtifact",
-        "artifactId",
-        &text(report, "artifactId"),
+        "gitRunArtifactId",
+        &text(report, "gitRunArtifactId"),
         &[("keep", s("Y"))],
     );
     assert_eq!(expire(now + 4 * day).artifacts, 1);
-    let left: Vec<String> = rows(&fixture, "moqui.resource.GitRunArtifact", &[("jobRunId", &job_run_id)])
-        .iter()
-        .map(|row| text(row, "artifactKind"))
-        .collect();
+    let left: Vec<String> = rows(
+        &fixture,
+        "moqui.resource.GitRunArtifact",
+        &[("gitJobRunId", &job_run_id)],
+    )
+    .iter()
+    .map(|row| text(row, "artifactKind"))
+    .collect();
     assert_eq!(left.len(), 2);
     assert!(
         left.contains(&"report".to_string()) && left.contains(&"cache".to_string()),
@@ -2713,7 +2731,11 @@ fn retention_removes_what_expired_and_secrets_are_scoped_and_never_read_back() {
         .iter()
         .all(|(_, value)| value != "staging-value"));
     let staging_secret = text(
-        &rows(&fixture, crate::ci::CI_SECRET, &[("environmentId", &environment_id)])[0],
+        &rows(
+            &fixture,
+            crate::ci::CI_SECRET,
+            &[("gitCiEnvironmentId", &environment_id)],
+        )[0],
         "secretId",
     );
     ok(
@@ -3020,7 +3042,7 @@ fn a_registered_runner_registers_asks_for_a_job_and_runs_it() {
         (
             text(&job, "statusId"),
             text(&job, "runnerPoolId"),
-            text(&job, "jobRunId")
+            text(&job, "gitJobRunId")
         ),
         ("running".into(), "P_MAC".into(), job_run_id.clone())
     );
@@ -3075,7 +3097,7 @@ fn a_job_in_an_environment_that_requires_approval_holds_its_run_for_another_main
             &fixture.entity,
             "moqui.resource.GitCiEnvironment",
             &[
-                ("environmentId", "E-PROD"),
+                ("gitCiEnvironmentId", "E-PROD"),
                 ("repositoryId", "deployed"),
                 ("name", "prod"),
                 ("approvalRequired", "Y"),
@@ -3153,7 +3175,10 @@ fn a_start_pass_is_outside_its_callers_transaction_and_a_rolled_back_claim_keeps
     let base = http_server(fixture.context.factory());
     let (_work, commit) = pushed(&fixture, &base, "app", &[]);
     let run = only_run(&fixture, "app", &commit);
-    let job_run_id = text(&job_named(&fixture, &text(&run, "pipelineRunId"), "test"), "jobRunId");
+    let job_run_id = text(
+        &job_named(&fixture, &text(&run, "pipelineRunId"), "test"),
+        "gitJobRunId",
+    );
     {
         let _entered = fixture.context.enter();
         let transactions = fixture.entity.transactions_for("moqui.resource.GitJobRun").unwrap();
@@ -3163,7 +3188,7 @@ fn a_start_pass_is_outside_its_callers_transaction_and_a_rolled_back_claim_keeps
         transactions.rollback().unwrap();
     }
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
-    assert_eq!(text(&job, "jobRunId"), job_run_id);
+    assert_eq!(text(&job, "gitJobRunId"), job_run_id);
     assert_eq!(
         text(&job, "statusId"),
         "running",
@@ -3182,14 +3207,14 @@ fn a_start_pass_is_outside_its_callers_transaction_and_a_rolled_back_claim_keeps
             &engine::Outcome::error("for the test".to_string()),
         )
         .unwrap();
-        let mut job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "jobRunId", &job_run_id)
+        let mut job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "gitJobRunId", &job_run_id)
             .unwrap()
             .unwrap();
         job.set("statusId", s("running"));
         job.update(&fixture.entity).unwrap();
         let hash = text(&job, "tokenHash");
         crate::ci::engine::unclaim_for_test(&fixture.entity, &job_run_id, &hash);
-        let job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "jobRunId", &job_run_id)
+        let job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "gitJobRunId", &job_run_id)
             .unwrap()
             .unwrap();
         assert_eq!(text(&job, "statusId"), "queued");
@@ -3301,8 +3326,8 @@ fn a_hidden_runs_artifact_is_its_users_and_the_authority_opens_only_artifacts_un
             &fixture.entity,
             "moqui.resource.GitRunArtifact",
             &[
-                ("artifactId", "A-H"),
-                ("jobRunId", "J-H"),
+                ("gitRunArtifactId", "A-H"),
+                ("gitJobRunId", "J-H"),
                 ("pipelineRunId", "R-H"),
                 ("repositoryId", "app"),
                 ("artifactKind", "report"),
@@ -3460,7 +3485,7 @@ fn a_job_cancelled_between_its_claim_and_its_start_gets_no_container() {
             &fixture.entity,
             "moqui.resource.GitJobRun",
             &[
-                ("jobRunId", "J-C"),
+                ("gitJobRunId", "J-C"),
                 ("pipelineRunId", "R-C"),
                 ("jobName", "build"),
                 ("statusId", "queued"),
@@ -3526,8 +3551,8 @@ fn a_run_artifact_is_kept_by_its_service_and_read_at_its_location() {
             &fixture.entity,
             "moqui.resource.GitRunArtifact",
             &[
-                ("artifactId", "A-1"),
-                ("jobRunId", "J-A"),
+                ("gitRunArtifactId", "A-1"),
+                ("gitJobRunId", "J-A"),
                 ("pipelineRunId", "R-A"),
                 ("repositoryId", "app"),
                 ("artifactKind", "report"),
@@ -3558,7 +3583,11 @@ fn a_run_artifact_is_kept_by_its_service_and_read_at_its_location() {
         }
         other => panic!("{other:?}"),
     }
-    let stored = rows(&fixture, "moqui.resource.GitRunArtifact", &[("artifactId", "A-1")]);
+    let stored = rows(
+        &fixture,
+        "moqui.resource.GitRunArtifact",
+        &[("gitRunArtifactId", "A-1")],
+    );
     assert_eq!(text(&stored[0], "keep"), "Y");
 
     let resources = fixture.context.factory().resource();

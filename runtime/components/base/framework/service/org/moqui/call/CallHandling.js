@@ -31,6 +31,7 @@ const NUMBER = 'moqui.call.PhoneNumber'
 const SCHEDULE = 'moqui.call.CommsSchedule'
 const SCHEDULE_RULE = 'moqui.call.CommsScheduleRule'
 const GROUP = 'moqui.call.RingGroup'
+const GROUP_STATE = 'moqui.call.RingGroupState'
 const MEMBER = 'moqui.call.RingGroupMember'
 const LIST = 'moqui.call.CallerList'
 const ENTRY = 'moqui.call.CallerListEntry'
@@ -474,7 +475,7 @@ function planGroup(ringGroupId, ctx) {
   if (strategy === 'RgsRoundRobin') {
     // start after the member rung first last time, in the order of all members
     const ids = all.map((m) => m.userId)
-    const last = ids.indexOf(group.lastMemberUserId)
+    const last = ids.indexOf(one(GROUP_STATE, { ringGroupId: group.ringGroupId })?.lastMemberUserId)
     const rotated = last < 0 ? ids : ids.slice(last + 1).concat(ids.slice(0, last + 1))
     order = rotated.filter((id) => free.includes(id))
   }
@@ -563,10 +564,19 @@ function runRing(route, step, displayName) {
   // only numbers, each refused at its dial (a limit reached): nothing rings, so the plan goes on now, not after the timer
   if (!users.length && !dialed) return null
   if (step.roundRobin && step.ringGroupId && users.length) {
-    const group = find(GROUP).condition('ringGroupId', step.ringGroupId).forUpdate(true).one()
-    if (group) {
-      group.setFields({ lastMemberUserId: users[0], lastRungDate: ec.user.nowTimestamp }, true, null, null)
-      group.update()
+    // the group's running state (RingGroupState, D4): its own row, so a call does not rewrite the group; the group's
+    // row is locked, not written, so two calls of it take turns
+    if (find(GROUP).condition('ringGroupId', step.ringGroupId).forUpdate(true).one()) {
+      const fields = { lastMemberUserId: users[0], lastRungDate: ec.user.nowTimestamp }
+      const state = find(GROUP_STATE).condition('ringGroupId', step.ringGroupId).forUpdate(true).one()
+      if (state) {
+        state.setFields(fields, true, null, null)
+        state.update()
+      } else {
+        const made = ec.entity.makeValue(GROUP_STATE)
+        made.setFields(Object.assign({ ringGroupId: step.ringGroupId }, fields), true, null, null)
+        made.create()
+      }
     }
   }
   return { mode: 'ring', ringSeconds: step.seconds }
@@ -1032,7 +1042,7 @@ function groupView(group) {
     fallbackName: fallback === 'RgfGroup' ? one(GROUP, { ringGroupId: group.fallbackId })?.name || group.fallbackId : group.fallbackId || null,
     commsScheduleId: group.commsScheduleId || null,
     scheduleName: group.commsScheduleId ? one(SCHEDULE, { commsScheduleId: group.commsScheduleId })?.name || null : null,
-    lastMemberUserId: group.lastMemberUserId || null,
+    lastMemberUserId: one(GROUP_STATE, { ringGroupId: group.ringGroupId })?.lastMemberUserId || null,
     memberList: membersOf(group.ringGroupId).map((m) => ({ userId: m.userId, userName: userName(m.userId), sequenceNum: Number(m.sequenceNum) || 0 })),
     numberList: rows(NUMBER, { routeTypeEnumId: 'PnrRingGroup', routeId: group.ringGroupId }).map((n) => n.phoneNumber),
   }
@@ -1096,6 +1106,7 @@ function deleteGroup(p) {
     return refuse('inUse', 'Numbers, other groups or rules send calls to this group; change them first')
   }
   find(MEMBER).condition('ringGroupId', group.ringGroupId).deleteAll()
+  find(GROUP_STATE).condition('ringGroupId', group.ringGroupId).deleteAll()
   // its box stays with its messages, unrouted; the admin can see it was the group's
   group.delete()
   return {}

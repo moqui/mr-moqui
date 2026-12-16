@@ -189,7 +189,7 @@ feature("UDP or plain RTP needs a profile that allows it, never a silent downgra
 feature("a JMP trunk takes UDP and plain RTP by its profile and is never emergency-capable", {
     when() {
         const jmp = {name: "JMP", host: "jmp.example.test", port: 5008, transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain",
-            providerProfileEnumId: "VppJmp", registerFlag: "Y", username: "15550100009", password: "three word secret"}
+            providerProfileEnumId: "VppJmp", isRegister: "Y", username: "15550100009", password: "three word secret"}
         const emergency = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "Y"}, jmp))
         const plain = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "N"}, jmp))
         const later = plain.voiceTrunkId ? admin("store#VoiceTrunk", {voiceTrunkId: plain.voiceTrunkId, emergencyCapable: "Y"}) : {}

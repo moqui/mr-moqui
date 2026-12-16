@@ -75,7 +75,7 @@ function bind(featureId, modelId, providerModel, endpointId) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", featureId).deleteAll()
         if (!ec.entity.find("moqui.llm.LlmModel").condition("modelId", modelId).one()) {
-            make("moqui.llm.LlmModel", {modelId, endpointId: endpointId || "local", providerModel, tier: "fast"})
+            make("moqui.llm.LlmModel", {modelId, llmEndpointId: endpointId || "local", providerModel, tier: "fast"})
         }
         make("moqui.llm.LlmFeatureBinding", {featureId, modelId, reasoningLevel: "none"})
     })
@@ -84,7 +84,7 @@ function unbind() {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition("modelId", "in", [STT, TTS, AWAY]).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", "in", [STT, TTS, AWAY]).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", ENDPOINT).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", ENDPOINT).deleteAll()
     })
 }
 
@@ -629,8 +629,8 @@ feature("a summary by a model that is not local is refused until the host was to
     requires: ["llm"],
     when() {
         sys(() => {
-            make("moqui.llm.LlmEndpoint", {endpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "N"})
-            make("moqui.llm.LlmModel", {modelId: AWAY, endpointId: ENDPOINT, providerModel: "summary-test", tier: "fast"})
+            make("moqui.llm.LlmEndpoint", {llmEndpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "N"})
+            make("moqui.llm.LlmModel", {modelId: AWAY, llmEndpointId: ENDPOINT, providerModel: "summary-test", tier: "fast"})
         })
         bind("summarize", AWAY, "summary-test", ENDPOINT)
         const options = transcripts(A, "get#TranscriptOptions", {callRecordingId: REC})

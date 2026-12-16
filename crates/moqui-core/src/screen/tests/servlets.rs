@@ -709,8 +709,8 @@ fn a_session_that_takes_a_picture_reads_as_the_agent_may_and_ends() {
     in_context(&|| {
         let history = world.facade.find("moqui.security.UserLoginHistory").unwrap();
         let rows = history.eq("userId", text("pic.user")).disable_authz().list().unwrap();
-        let made_for = rows.iter().next().and_then(|row| row.get("madeFor").cloned());
-        assert_eq!(made_for, Some(text("A screenshot for Assist")));
+        let made_for = rows.iter().next().and_then(|row| row.get("madeForEnumId").cloned());
+        assert_eq!(made_for, Some(text("LmfScreenshot")));
     });
     // in a transaction that starts the Visit too, as the sign-in's own request is, the row waits for the commit
     in_context(&|| {

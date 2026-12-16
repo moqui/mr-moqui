@@ -135,7 +135,7 @@ impl Room {
             .one()
             .unwrap()
             .expect("a run");
-        let run_id = text_of(&started, "runId").unwrap();
+        let run_id = text_of(&started, "agentRunId").unwrap();
         let ended = run::wait_for(&self.bed.factory, &run_id, WAIT).unwrap();
         assert_eq!(ended, run::RunState::Completed);
         assert!(observe::settle(&self.bed.factory, WAIT));

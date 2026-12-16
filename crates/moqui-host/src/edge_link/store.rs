@@ -83,12 +83,12 @@ pub(crate) fn active_keys(factory: &ExecutionContextFactory) -> Result<Vec<Strin
         Ok(facade
             .find(CLIENT)?
             .eq("statusId", Value::string(ACTIVE))
-            .select_field("keyFingerprint")
+            .select_field("keyHash")
             .disable_authz()
             .list()?
             .values()
             .iter()
-            .map(|row| text(row.get("keyFingerprint")))
+            .map(|row| text(row.get("keyHash")))
             .filter(|key| !key.is_empty())
             .collect())
     })
@@ -104,7 +104,7 @@ pub(crate) fn link_up(
     transaction(&facade, CLIENT, || {
         let rows = facade
             .find(CLIENT)?
-            .eq("keyFingerprint", Value::string(fingerprint))
+            .eq("keyHash", Value::string(fingerprint))
             .eq("statusId", Value::string(ACTIVE))
             .for_update(true)
             .list()?;
@@ -204,7 +204,7 @@ pub(crate) fn pair_client(
             .eq("pairedNodeId", Value::string(node))
             .for_update(true)
             .one()?;
-        let old_key = existing.as_ref().map(|row| text(row.get("keyFingerprint")));
+        let old_key = existing.as_ref().map(|row| text(row.get("keyHash")));
         let status = existing.as_ref().map(|row| text(row.get("statusId")));
         let key_changed = old_key.as_deref().is_some_and(|old| old != fingerprint);
         if let Some(why) = re_pair_refusal(node, status.as_deref(), key_changed, &for_node) {
@@ -212,15 +212,15 @@ pub(crate) fn pair_client(
         }
         let mut used = facade.make_value(PAIRING_CODE)?;
         used.set(
-            "pairingCodeId",
-            row.get("pairingCodeId").cloned().unwrap_or(Value::Null),
+            "edgePairingCodeId",
+            row.get("edgePairingCodeId").cloned().unwrap_or(Value::Null),
         );
         used.set("usedDate", moqui_core::user::now_value());
         used.set("pairedNodeId", Value::string(node));
         used.update(&facade)?;
         let mut client = facade.make_value(CLIENT)?;
         client.set("pairedNodeId", Value::string(node));
-        client.set("keyFingerprint", Value::string(fingerprint));
+        client.set("keyHash", Value::string(fingerprint));
         client.set("statusId", Value::string(ACTIVE));
         client.set("pairedDate", moqui_core::user::now_value());
         client.set("revokedDate", Value::Null);
@@ -500,7 +500,7 @@ pub(crate) fn create_code(factory: &ExecutionContextFactory, valid_minutes: u32)
         row.set("createdByUserId", user.map_or(Value::Null, Value::string));
         row.set("expireDate", moqui_core::user::stamp_value(expire));
         row.create(&facade)?;
-        Ok(text(row.get("pairingCodeId")))
+        Ok(text(row.get("edgePairingCodeId")))
     })?;
     Ok(PairingCode {
         pairing_code_id: id,

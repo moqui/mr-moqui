@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="UseList" list="useList" skip-form="true">
                 <field name="usedDate"><default-field title="Used"><display/></default-field></field>
                 <field name="sectionName"><default-field title="Section" tooltip="Empty: the head and contents; *: the whole body"><display/></default-field></field>
-                <field name="runId"><default-field title="Run"><link url="runDetail" text="${runId}" link-type="anchor" condition="runId"/></default-field></field>
+                <field name="agentRunId"><default-field title="Run"><link url="runDetail" text="${agentRunId}" link-type="anchor" condition="agentRunId" parameter-map="{runId: agentRunId}"/></default-field></field>
                 <field name="conversationId"><default-field title="Conversation"><display/></default-field></field>
                 <field name="outcome"><default-field><display/></default-field></field>
             </form-list>

@@ -23,7 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         acknowledgement covers (comma separated SPDX IDs); a run that finds another is held for review (OviReview) until
         it is acknowledged too. -->
     <entity entity-name="OvertureTheme" package="moqui.maps" use="configuration" cache="true">
-        <field name="themeId" type="id" is-pk="true"/>
+        <field name="overtureThemeId" type="id" is-pk="true"/>
         <field name="themeName" type="text-medium"/>
         <field name="overtureTheme" type="text-short"><description>The catalog's theme (places, buildings)</description></field>
         <field name="overtureType" type="text-short"><description>The collection of the theme (place, building)</description></field>
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="north" type="number-float"/>
         <field name="releaseVersion" type="text-short"><description>The release the next import reads; empty for the
             catalog's latest when it starts, recorded on the run</description></field>
-        <field name="profileId" type="id"><description>The map profile its Buildings layer is added to when one is
+        <field name="mapProfileId" type="id"><description>The map profile its Buildings layer is added to when one is
             activated</description></field>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
@@ -61,22 +61,22 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A theme of a region: its active run and the one before it (kept for rollback), and its layer (Buildings) -->
     <entity entity-name="OvertureRegionTheme" package="moqui.maps" use="configuration" cache="never">
         <field name="regionId" type="id" is-pk="true"/>
-        <field name="themeId" type="id" is-pk="true"/>
+        <field name="overtureThemeId" type="id" is-pk="true"/>
         <field name="activeImportId" type="id" enable-audit-log="true"/>
         <field name="previousImportId" type="id"/>
         <field name="layerId" type="id"/>
         <relationship type="one" related="moqui.maps.OvertureRegion" short-alias="region"/>
         <relationship type="one" related="moqui.maps.OvertureTheme" short-alias="theme"/>
         <relationship type="one-nofk" title="Active" related="moqui.maps.OvertureImport" short-alias="active">
-            <key-map field-name="activeImportId" related="importId"/></relationship>
+            <key-map field-name="activeImportId" related="overtureImportId"/></relationship>
     </entity>
 
     <!-- A run: one theme of one region from one release. Staged rows (OverturePlace) and an archive (Buildings) are its own
         until it is activated; a failed, cancelled or removed run's are deleted, and the active run stays as it was. -->
     <entity entity-name="OvertureImport" package="moqui.maps" use="transactional" cache="never">
-        <field name="importId" type="id" is-pk="true"/>
+        <field name="overtureImportId" type="id" is-pk="true"/>
         <field name="regionId" type="id"/>
-        <field name="themeId" type="id"/>
+        <field name="overtureThemeId" type="id"/>
         <field name="statusId" type="id" enable-audit-log="true"/>
         <field name="releaseVersion" type="text-short"/>
         <field name="schemaVersion" type="text-short"/>
@@ -94,7 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rejectionsJson" type="text-very-long"><description>The first rows rejected, each with why</description></field>
         <field name="countryCodes" type="text-short"><description>Addresses: the countries of its rows (ISO alpha-2, comma
             separated), which the local geocoder reads a text as when no country is given</description></field>
-        <field name="changesJson" type="text-long"><description>Addresses: what it changed against the run active when it was
+        <field name="changesJson" type="text-very-long"><description>Addresses: what it changed against the run active when it was
             read, by address (country, street, number, unit and postal code; never by GERS ID, which Overture does not keep
             stable for addresses): {comparedWith, added, removed, moved, unchanged}</description></field>
         <field name="archiveLocation" type="text-medium"><description>Buildings: its PMTiles archive</description></field>
@@ -120,7 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="OvertureImport" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one-nofk" related="moqui.service.job.ServiceJobRun" short-alias="jobRun"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
-        <index name="MAPS_OVT_IMPORT_RG"><index-field name="regionId"/><index-field name="themeId"/></index>
+        <index name="MAPS_OVT_IMPORT_RG"><index-field name="regionId"/><index-field name="overtureThemeId"/></index>
         <seed-data>
             <moqui.basic.StatusType description="Overture Import" statusTypeId="OvertureImport"/>
             <moqui.basic.StatusItem description="Pending" sequenceNum="1" statusId="OviPending" statusTypeId="OvertureImport"/>
@@ -137,12 +137,12 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <!-- A place of a run. placeId is internal (the run and the row's place in it); gersId with the run's release is the
+    <!-- A place of a run. overturePlaceId is internal (the run and the row's place in it); gersId with the run's release is the
         external reference, which a later release may change (GERS stability varies). Search reads the places of active
         runs only. -->
     <entity entity-name="OverturePlace" package="moqui.maps" rebuilt="true" use="transactional" cache="never">
-        <field name="placeId" type="id-long" is-pk="true"/>
-        <field name="importId" type="id"/>
+        <field name="overturePlaceId" type="id-long" is-pk="true"/>
+        <field name="overtureImportId" type="id"/>
         <field name="gersId" type="text-short"/>
         <field name="featureVersion" type="number-integer"/>
         <field name="placeName" type="text-medium"/>
@@ -162,20 +162,20 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sourceDatasets" type="text-medium"/>
         <field name="sourceLicenses" type="text-medium"/>
         <relationship type="one" related="moqui.maps.OvertureImport" short-alias="import"/>
-        <index name="MAPS_OVT_PLACE_IMPORT"><index-field name="importId"/><index-field name="nameSearch"/></index>
+        <index name="MAPS_OVT_PLACE_IMPORT"><index-field name="overtureImportId"/><index-field name="nameSearch"/></index>
         <index name="MAPS_OVT_PLACE_GERS"><index-field name="gersId"/></index>
     </entity>
 
     <!-- An address point of an Addresses run (O2): the local geocoder's index (MPK_GEOCODER_OVERTURE; moqui-maps
-        address.rs and address_service.rs). addressId is internal (the run and the row's place in it); gersId with the
+        address.rs and address_service.rs). overtureAddressId is internal (the run and the row's place in it); gersId with the
         run's release is an external reference only: Overture's address IDs are not stable. The *Norm fields are the
         matching's keys (case, diacritics and the street words of the country's languages folded); the others are as the
         source wrote them. positionKind is what the point stands for when its source says (an entrance, a building or
         parcel centre, a road position): Overture's schema 2.0 says none, so it is empty and a match says the kind is not
         stated. Nothing links to a row across runs, and no record, Geo or point is written from one. -->
     <entity entity-name="OvertureAddress" package="moqui.maps" rebuilt="true" use="transactional" cache="never">
-        <field name="addressId" type="id-long" is-pk="true"/>
-        <field name="importId" type="id"/>
+        <field name="overtureAddressId" type="id-long" is-pk="true"/>
+        <field name="overtureImportId" type="id"/>
         <field name="gersId" type="text-short"/>
         <field name="featureVersion" type="number-integer"/>
         <field name="countryCode" type="text-short"><description>ISO 3166-1 alpha-2</description></field>
@@ -197,6 +197,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sourceDatasets" type="text-medium"/>
         <field name="sourceLicenses" type="text-medium"/>
         <relationship type="one" related="moqui.maps.OvertureImport" short-alias="import"/>
-        <index name="MAPS_OVT_ADDR_STREET"><index-field name="importId"/><index-field name="streetNorm"/><index-field name="numberNorm"/></index>
+        <index name="MAPS_OVT_ADDR_STREET"><index-field name="overtureImportId"/><index-field name="streetNorm"/><index-field name="numberNorm"/></index>
     </entity>
 </entities>

@@ -382,9 +382,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="EntitySync" related="moqui.basic.StatusItem"/>
         <index name="ENTITY_SYNC_HIST_SYNC"><index-field name="entitySyncId"/><index-field name="startDate"/></index>
     </entity>
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group A): nothing writes or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="EntitySyncRemove" package="moqui.entity.sync" use="nontransactional" cache="never">
         <field name="entitySyncRemoveId" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="primaryKeyRemoved" type="text-long"/>
     </entity>
+    -->
 </entities>

@@ -247,7 +247,7 @@ pub fn with_short_name(
             kinds.iter().map(|kind| Value::string(*kind)).collect(),
         ))
         .eq("shortName", Value::string(short))
-        .order_by("artifactId", false)
+        .order_by("devArtifactId", false)
         .limit(i64::try_from(limit).unwrap_or(i64::MAX))
         .list()?
         .values()
@@ -270,8 +270,8 @@ pub fn has_id_prefix(factory: &Arc<ExecutionContextFactory>, prefix: &str) -> Re
     Ok(!facade
         .find(ARTIFACT)?
         .disable_authz()
-        .select_field("artifactId")
-        .condition(Condition::like("artifactId", Value::string(format!("{prefix}%"))))
+        .select_field("devArtifactId")
+        .condition(Condition::like("devArtifactId", Value::string(format!("{prefix}%"))))
         .limit(1)
         .list()?
         .values()

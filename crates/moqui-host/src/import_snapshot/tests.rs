@@ -89,11 +89,13 @@ fn closed_registry_and_explicit_journal_creation() {
 fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
     let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"/tmp/sock","port":5434,
         "time_zone":"UTC","server_time_zone":"Etc/UTC","database":"snap","user":"reader","password":"private","crypt":{"pass":"secret","salt":"12345678","iterations":10,"algorithm":"PBE"}}"#;
-    let (conf, crypt) = decode(text, "frozen").unwrap();
+    let (conf, crypt, zones, hash_type) = decode(text, "frozen").unwrap();
+    assert!(hash_type.is_none());
     assert_eq!(conf.port, "5434");
     assert_eq!(crypt.unwrap().iterations, 10);
-    // each zone is asked for, and one that is not UTC is named
-    for (name, other) in [("time_zone", "US/Pacific"), ("server_time_zone", "Europe/London")] {
+    assert!(zones.database == jiff::tz::TimeZone::UTC && zones.server == jiff::tz::TimeZone::UTC);
+    // each zone is asked for; one that is not UTC is the converting reader's, and one the zone database lacks is named
+    for (name, other) in [("time_zone", "America/Chicago"), ("server_time_zone", "Europe/London")] {
         let given = if name == "time_zone" {
             "\"time_zone\":\"UTC\","
         } else {
@@ -101,9 +103,16 @@ fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
         };
         let refused = |text: String| decode(&text, "frozen").map(drop).unwrap_err().message().to_string();
         assert!(refused(text.replace(given, "")).contains(name));
-        let said = refused(text.replace(given, &format!("\"{name}\":\"{other}\",")));
+        let (_, _, zones, _) = decode(&text.replace(given, &format!("\"{name}\":\"{other}\",")), "frozen").unwrap();
+        let zone = if name == "time_zone" {
+            zones.database
+        } else {
+            zones.server
+        };
+        assert_eq!(zone.iana_name(), Some(other));
+        let said = refused(text.replace(given, &format!("\"{name}\":\"Mars/Olympus\",")));
         assert!(
-            said.contains(name) && said.contains(other) && !said.contains("private"),
+            said.contains(name) && said.contains("Mars/Olympus") && !said.contains("private"),
             "{said}"
         );
     }
@@ -141,4 +150,32 @@ fn a_running_or_unprepared_cluster_and_a_racing_importer_are_refused() {
     File::create(data.join("postmaster.pid")).unwrap();
     assert!(super::super::offline(&root).is_err());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_journal_of_a_source_in_another_zone_belongs_to_its_zones() {
+    // a UTC source keeps the revision its journals were made with
+    assert_eq!(super::zoned("java-ledger-1", "UTC", "UTC"), "java-ledger-1");
+    let chicago = super::zoned("java-ledger-1", "America/Chicago", "America/Chicago");
+    assert_eq!(chicago, "java-ledger-1-zones-America/Chicago-America/Chicago");
+    assert_ne!(chicago, super::zoned("java-ledger-1", "America/Chicago", "UTC"));
+}
+
+#[test]
+fn a_password_hash_type_mr_verifies_is_taken_and_another_is_refused_by_name() {
+    let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"h","database":"snap","user":"reader",
+        "time_zone":"UTC","server_time_zone":"UTC","password_hash_type":"KIND"}"#;
+    for kind in ["SHA-256", "sha", "argon2"] {
+        let (.., hash_type) = decode(&text.replace("KIND", kind), "frozen").unwrap();
+        assert_eq!(hash_type.as_deref(), Some(kind));
+    }
+    let (.., none) = decode(&text.replace("KIND", " "), "frozen").unwrap();
+    assert!(none.is_none());
+    let said = decode(&text.replace("KIND", "SHA-512"), "frozen")
+        .map(drop)
+        .unwrap_err();
+    assert!(
+        said.message().contains("SHA-512") && said.message().contains("password_hash_type"),
+        "{said}"
+    );
 }

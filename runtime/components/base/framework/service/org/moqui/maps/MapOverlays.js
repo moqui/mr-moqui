@@ -18,7 +18,7 @@
 // canGeneralize; added again with generalize it is kept and simplified on the server (buildTiles, the MapOverlayTiles
 // ServiceJob, as the user: MapSourceServices.generalize#Overlay in Rust cuts it into vector tiles for each zoom), and the
 // archive is written beside the file in its drive as "name.tiles.pmtiles" through upload#Resource (the drive's write
-// check, quota and versions). The row records it (tilesStatus, tilesPath, tilesRevision...), and the map draws it from
+// check, quota and versions). Its MapOverlayTiles row records it (statusId, tilesPath, tilesRevision...), and the map draws it from
 // LocalMap's tile transition (MapSources.js archiveTile), which checks the reader's access to the overlay's file on every
 // request, as the overlay transition does. Adding the file again simplifies it again; cancelTiles stops a run.
 //
@@ -28,6 +28,12 @@
 // locks the user's places row first, so two saves at once are one after the other; the file is read only up to
 // maps@overlay-max-bytes.
 const OVERLAY = "moqui.maps.MapOverlay"
+// an overlay's tiles run and its archive (K5, D4: rewritten while the run goes, so off the overlay's row), and the overlay
+// with it, its status as tilesStatusId
+const TILES = "moqui.maps.MapOverlayTiles"
+const OVERLAY_TILES = "moqui.maps.MapOverlayAndTiles"
+// the run's status by the code the screens and the job say it in
+const TILES_STATUS = {pending: "MotPending", running: "MotRunning", ready: "MotReady", failed: "MotFailed", cancelled: "MotCancelled"}
 const DRIVE = "moqui.resource.ResourceDrive"
 const OVERLAY_FOLDER = "Maps/overlays"
 const PLACES_PATH = "Maps/places.geojson"
@@ -86,6 +92,27 @@ const find = (entity, conditions) =>
         .condition(conditions || {})
         .disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
+// a tiles status's code (pending, running, ready, failed, cancelled), from a MapOverlayTiles statusId or an overlay read
+// with its tiles (tilesStatusId); "" for none
+function tilesCode(row) {
+    const statusId = text(row?.tilesStatusId ?? row?.statusId)
+    return Object.keys(TILES_STATUS).find(code => TILES_STATUS[code] === statusId) || ""
+}
+// an overlay's MapOverlayTiles row, locked when asked; null for an overlay never simplified
+const tilesOf = (overlayId, forUpdate) => (overlayId ? find(TILES, {overlayId: String(overlayId)}).forUpdate(!!forUpdate).one() : null)
+// an overlay's tiles fields (tilesStatus as its code) to its MapOverlayTiles row, made when it has none
+function writeTiles(overlayId, fields) {
+    const values = {overlayId: String(overlayId)}
+    for (const [name, value] of Object.entries(fields))
+        if (name === "tilesStatus") values.statusId = value ? TILES_STATUS[value] : null
+        else values[name] = value
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        ec.entity.makeValue(TILES).setAll(values).createOrUpdate()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
 // A file's format by its extension, as moqui-lib geo/overlay's of_file_name reads it (.esri.json before .json; a shapefile
 // is a .zip of it)
 const FORMATS = [
@@ -316,9 +343,10 @@ function storeOverlay(p) {
         fileName = fileNameOf(path)
     }
     const existing = find(OVERLAY, {ownerUserId: userId, driveId, path}).forUpdate(true).one()
+    const existingTiles = existing ? tilesOf(existing.overlayId, true) : null
     // one run of the simplifying at a time for a file of the user's: two would write the same archive (a run that ended
     // without saying so is ended here first)
-    if (existing && TILES_BUSY.includes(text(existing.tilesStatus)) && !endStale(existing))
+    if (existingTiles && TILES_BUSY.includes(tilesCode(existingTiles)) && !endStale(existingTiles))
         return refused("TILES_RUNNING", L("This file is being simplified: wait for it to end, or stop it under Layers"))
     if (!existing) {
         const count = Number(find(OVERLAY, {ownerUserId: userId}).count())
@@ -336,20 +364,21 @@ function storeOverlay(p) {
     recordReading(row, reading)
     // drawn whole, or simplified again: an earlier archive is not drawn until the new one is ready (its path is kept, so
     // the new archive replaces it)
-    row.setAll({
-        tilesStatus: tiling ? "pending" : null,
-        tilesProgress: tiling ? 0 : null,
-        tilesCancel: "N",
-        tilesNote: null,
-        tilesRevision: null,
-        tilesVersionName: null,
-        tilesTag: null,
-        tilesSize: null,
-        tilesMaxZoom: null,
-        tilesModifiedDate: null,
-        tilesJobRunId: null
-    })
     writeRow(row, !existing)
+    if (tiling || existingTiles)
+        writeTiles(row.overlayId, {
+            tilesStatus: tiling ? "pending" : null,
+            tilesProgress: tiling ? 0 : null,
+            tilesCancel: "N",
+            tilesNote: null,
+            tilesRevision: null,
+            tilesVersionName: null,
+            tilesTag: null,
+            tilesSize: null,
+            tilesMaxZoom: null,
+            tilesModifiedDate: null,
+            tilesJobRunId: null
+        })
     // handed to a worker when this transaction commits; it runs as the user. The job's rows are no group's to read: it is
     // started as the framework, for the caller checked above
     const started = () => {
@@ -362,12 +391,10 @@ function storeOverlay(p) {
     }
     const jobRunId = tiling ? started() : null
     if (jobRunId) {
-        row.set("tilesJobRunId", String(jobRunId))
-        writeRow(row, false)
+        writeTiles(row.overlayId, {tilesJobRunId: String(jobRunId)})
     } else if (tiling) {
         ec.message.clearErrors()
-        row.setAll({tilesStatus: "failed", tilesNote: L("The simplifying job did not start")})
-        writeRow(row, false)
+        writeTiles(row.overlayId, {tilesStatus: "failed", tilesNote: L("The simplifying job did not start")})
     }
     return {
         applied: true,
@@ -384,19 +411,27 @@ function storeOverlay(p) {
 // ===== build#OverlayTiles: the MapOverlayTiles job's run, as the user who asked =====
 function buildTiles(p) {
     const overlayId = text(p.overlayId)
-    const row = overlayId ? one(OVERLAY, {overlayId}) : null
+    const row = overlayId ? one(OVERLAY_TILES, {overlayId}) : null
     if (!row || !text(ec.user.userId) || row.ownerUserId !== ec.user.userId)
         return {tilesStatus: null, reason: L("The overlay is not available")}
     const label = text(row.label)
-    if (!TILES_BUSY.includes(text(row.tilesStatus))) return {label, tilesStatus: text(row.tilesStatus) || null}
+    if (!TILES_BUSY.includes(tilesCode(row))) return {label, tilesStatus: tilesCode(row) || null}
     // The outcome on the row as it is now (generalize#Overlay wrote its progress, a cancel may have been asked), in a
     // transaction of its own, so a failure later in the job does not leave the row running
     const end = (tilesStatus, note, fields) => {
         ec.transaction.runRequireNew(60, "Error writing a map overlay's tiles", () => {
             const current = find(OVERLAY, {overlayId}).forUpdate(true).one()
             if (!current) return
-            current.setAll(Object.assign({tilesStatus, tilesNote: note || null, tilesCancel: "N"}, fields || {}))
-            writeRow(current, false)
+            // the overlay's own fields (its feature count) to its row, the run's to its tiles row
+            const run = Object.assign({}, fields || {})
+            if (run.featureCount !== undefined) {
+                if (Number(current.featureCount) !== Number(run.featureCount)) {
+                    current.set("featureCount", run.featureCount)
+                    writeRow(current, false)
+                }
+                delete run.featureCount
+            }
+            writeTiles(overlayId, Object.assign({tilesStatus, tilesNote: note || null, tilesCancel: "N"}, run))
         })
         if (tilesStatus !== "ready") ec.logger.warn("Map overlay " + overlayId + " not simplified: " + (note || tilesStatus))
         return {label, tilesStatus, reason: note || null}
@@ -416,9 +451,9 @@ function buildTiles(p) {
     if (!made || !made.valid)
         return end(made?.cancelled ? "cancelled" : "failed", text(made?.reason) || errors[0] || L("The file could not be simplified"))
     // the overlay removed, or its run ended or cancelled meanwhile: nothing is written
-    const now = find(OVERLAY, {overlayId}).one()
-    if (!now || now.ownerUserId !== ec.user.userId || !TILES_BUSY.includes(text(now.tilesStatus)))
-        return {label, tilesStatus: now ? text(now.tilesStatus) || null : null, reason: L("The overlay changed while it was simplified")}
+    const now = find(OVERLAY_TILES, {overlayId}).one()
+    if (!now || now.ownerUserId !== ec.user.userId || !TILES_BUSY.includes(tilesCode(now)))
+        return {label, tilesStatus: now ? tilesCode(now) || null : null, reason: L("The overlay changed while it was simplified")}
     if (now.tilesCancel === "Y") return end("cancelled", L("Cancelled"))
     // beside the file: name.tiles.pmtiles, replacing only this overlay's own earlier archive; any other file of that name
     // (another reader's archive of a shared file, a file of the owner's) is kept, and this one gets "name (2)"
@@ -496,16 +531,15 @@ function tilesRunEnded(row) {
     const since = millisOf(run.startTime) ?? millisOf(run.lastUpdatedStamp)
     return since !== null && Date.now() - since > TILES_STALE_MS
 }
-// A busy row whose run has ended is ended here: failed, or cancelled when a cancel was asked
-function endStale(row) {
-    if (!TILES_BUSY.includes(text(row.tilesStatus)) || !tilesRunEnded(row)) return false
-    const cancelled = row.tilesCancel === "Y"
-    row.setAll({
+// A busy tiles row (MapOverlayTiles) whose run has ended is ended here: failed, or cancelled when a cancel was asked
+function endStale(tiles) {
+    if (!TILES_BUSY.includes(tilesCode(tiles)) || !tilesRunEnded(tiles)) return false
+    const cancelled = tiles.tilesCancel === "Y"
+    writeTiles(tiles.overlayId, {
         tilesStatus: cancelled ? "cancelled" : "failed",
         tilesNote: cancelled ? L("Cancelled") : L("The simplifying stopped without finishing"),
         tilesCancel: "N"
     })
-    writeRow(row, false)
     return true
 }
 
@@ -514,11 +548,12 @@ function cancelTiles(p) {
     if (!text(ec.user.userId)) throw new Error(L("Sign in to cancel"))
     const overlayId = text(p.overlayId)
     const row = overlayId ? find(OVERLAY, {overlayId}).forUpdate(true).one() : null
-    if (!row || row.ownerUserId !== ec.user.userId || !TILES_BUSY.includes(text(row.tilesStatus)))
+    const tiles = row ? tilesOf(overlayId, true) : null
+    if (!row || !tiles || row.ownerUserId !== ec.user.userId || !TILES_BUSY.includes(tilesCode(tiles)))
         return refused("RECORD_UNAVAILABLE", L("The overlay is not being simplified"))
-    row.set("tilesCancel", "Y")
-    // a run that has ended without saying so is ended now; a live one stops at its next zoom or tiles
-    if (!endStale(row)) writeRow(row, false)
+    // asked: a run that has ended without saying so is ended now, cancelled; a live one stops at its next zoom or tiles
+    tiles.set("tilesCancel", "Y")
+    if (!endStale(tiles)) writeTiles(overlayId, {tilesCancel: "Y"})
     return {applied: true, reasonCode: null, reason: null}
 }
 
@@ -531,12 +566,12 @@ function tilesStatus(p) {
         .slice(0, MAX_OVERLAYS)
     if (!ids.length) return {statusList: []}
     const rows = Array.from(
-        ec.entity.find(OVERLAY).condition("overlayId", "in", ids).condition("ownerUserId", ec.user.userId).disableAuthz().list()
+        ec.entity.find(OVERLAY_TILES).condition("overlayId", "in", ids).condition("ownerUserId", ec.user.userId).disableAuthz().list()
     )
     return {
         statusList: rows.map(row => ({
             overlayId: String(row.overlayId),
-            tilesStatus: text(row.tilesStatus) || null,
+            tilesStatus: tilesCode(row) || null,
             tilesProgress: row.tilesProgress == null ? null : Number(row.tilesProgress)
         }))
     }
@@ -549,6 +584,7 @@ function deleteOverlay(p) {
     const row = overlayId ? one(OVERLAY, {overlayId}) : null
     if (!row || row.ownerUserId !== ec.user.userId)
         return refused("RECORD_UNAVAILABLE", L("The overlay is not available"), {overlayId})
+    find(TILES, {overlayId}).deleteAll()
     find(OVERLAY, {overlayId}).deleteAll()
     return {applied: true, reasonCode: null, reason: null, overlayId}
 }
@@ -603,7 +639,7 @@ function editable(overlayId, forUpdate) {
     if (!text(ec.user.userId)) throw new Error(L("Sign in to edit an overlay"))
     const row = overlayId ? find(OVERLAY, {overlayId}).forUpdate(!!forUpdate).one() : null
     if (!row || row.ownerUserId !== ec.user.userId) return refused("RECORD_UNAVAILABLE", L("The overlay is not available"))
-    if (text(row.tilesStatus))
+    if (tilesCode(tilesOf(overlayId)))
         return refused("NOT_EDITABLE", L("This overlay is simplified on the server for drawing: edit its file, then add it again"))
     const location = locationOf(row)
     const change = location ? quietly(() => ec.resource.getLastChange(location)) : null
@@ -754,9 +790,9 @@ function candidateDrives() {
     const groups = Array.from(ec.user.getUserGroupIdSet() || []).map(String)
     const account = one("moqui.security.UserAccount", {userId})
     const cf = ec.entity.conditionFactory
-    const sharedWith = [cf.makeCondition("sharedWithUserId", "equals", userId)]
-    if (groups.length) sharedWith.push(cf.makeCondition("sharedWithUserGroupId", "in", groups))
-    if (text(account?.partyId)) sharedWith.push(cf.makeCondition("sharedWithPartyId", "equals", account.partyId))
+    const sharedWith = [cf.makeCondition("userId", "equals", userId)]
+    if (groups.length) sharedWith.push(cf.makeCondition("userGroupId", "in", groups))
+    if (text(account?.partyId)) sharedWith.push(cf.makeCondition("partyId", "equals", account.partyId))
     const drives = new Set()
     for (const share of ec.entity
         .find("moqui.resource.ResourceShare")
@@ -801,12 +837,12 @@ function overlayEntry(row, isOwn) {
         notes: text(row.importNotes) ? text(row.importNotes).split("\n") : [],
         url: OVERLAY_PATH + "?overlayId=" + encodeURIComponent(row.overlayId),
         // simplified into vector tiles on the server: drawn from LocalMap's tile transition once ready
-        tilesStatus: text(row.tilesStatus) || null,
+        tilesStatus: tilesCode(row) || null,
         tilesProgress: row.tilesProgress == null ? null : Number(row.tilesProgress),
         tilesNote: text(row.tilesNote) || null,
-        tilesMaxZoom: text(row.tilesStatus) === "ready" ? Number(row.tilesMaxZoom) || 0 : null,
+        tilesMaxZoom: tilesCode(row) === "ready" ? Number(row.tilesMaxZoom) || 0 : null,
         tileUrl:
-            text(row.tilesStatus) === "ready" && text(row.tilesRevision)
+            tilesCode(row) === "ready" && text(row.tilesRevision)
                 ? sources().tileUrl("overlay:" + row.overlayId, text(row.tilesRevision))
                 : null
     }
@@ -821,12 +857,12 @@ function findOverlays(p, memo) {
     const known = memo || new Map()
     const placesOnly = yes(p.placesOnly)
     const ownConditions = placesOnly ? {ownerUserId: userId, isPlaces: "Y"} : {ownerUserId: userId}
-    const own = Array.from(find(OVERLAY, ownConditions).orderBy("label").limit(MAX_OVERLAYS).list())
+    const own = Array.from(find(OVERLAY_TILES, ownConditions).orderBy("label").limit(MAX_OVERLAYS).list())
     const overlayList = own.map(row => overlayEntry(row, true))
     const seen = new Set(own.map(row => row.driveId + "/" + cleanPath(row.path)))
     const drives = candidateDrives()
     if (drives.length) {
-        let othersFind = ec.entity.find(OVERLAY).condition("driveId", "in", drives).condition("ownerUserId", "not-equals", userId)
+        let othersFind = ec.entity.find(OVERLAY_TILES).condition("driveId", "in", drives).condition("ownerUserId", "not-equals", userId)
         if (placesOnly) othersFind = othersFind.condition("isPlaces", "equals", "Y")
         const others = Array.from(othersFind.orderBy("label").disableAuthz().limit(300).list())
         let shared = 0

@@ -118,7 +118,7 @@ pub(crate) fn current_jobs(entity: &EntityFacade, pipeline_run_id: &str) -> Resu
     Ok(entity
         .find(JOB_RUN)?
         .eq("pipelineRunId", Value::string(pipeline_run_id))
-        .order_by("jobRunId", false)
+        .order_by("gitJobRunId", false)
         .list()?
         .iter()
         .filter(|job| !is_yes(job, "superseded"))
@@ -142,7 +142,7 @@ pub(crate) enum PoolChoice {
 pub(crate) fn pool_for(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Result<PoolChoice, Error> {
     let trusted = is_yes(run, "trusted");
     let kind = if trusted { "trusted" } else { "untrusted" };
-    let fits = |pool: &EntityValue| is_yes(pool, "enabled") && is_yes(pool, "trusted") == trusted;
+    let fits = |pool: &EntityValue| super::pool_enabled(pool) && is_yes(pool, "trusted") == trusted;
     if let Some(id) = field(job, "runnerPoolId") {
         return Ok(match super::one(entity, RUNNER_POOL, "runnerPoolId", &id)? {
             Some(pool) if fits(&pool) => PoolChoice::Pool(Box::new(pool)),
@@ -260,7 +260,7 @@ pub(crate) fn claim_job(
     pool: &EntityValue,
     runner_id: Option<&str>,
 ) -> Result<Option<String>, Error> {
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     let (plain, hashed) = token::new_token(token::JOB_PREFIX)?;
     let now = now_millis();
     let minutes = time_limit(job, pool);
@@ -280,7 +280,15 @@ pub(crate) fn claim_job(
     ];
     // a statement of its own, committed before the pool's lease is let go, so the next member to count the pool's
     // running jobs counts this one (docs/interfaces/Pipelines.md, "The engine")
-    if !super::update_when(entity, JOB_RUN, "jobRunId", &job_run_id, "queued", &fields, Commit::Own)? {
+    if !super::update_when(
+        entity,
+        JOB_RUN,
+        "gitJobRunId",
+        &job_run_id,
+        "queued",
+        &fields,
+        Commit::Own,
+    )? {
         return Ok(None);
     }
     super::audit_status(entity, JOB_RUN, &job_run_id, "queued", &fields);
@@ -329,7 +337,7 @@ fn claimed_after(
             ],
         )?;
     }
-    if let Some(job) = super::one(entity, JOB_RUN, "jobRunId", &job_run_id)? {
+    if let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id)? {
         status::write_job(entity, run, &job, "Running");
     }
     // a caller's transaction that rolls back gives the job back to the queue, when it is still this claim's
@@ -359,7 +367,7 @@ fn unclaim(entity: &EntityFacade, job_run_id: &str, token_hash: &str) {
         ("startedDate", Value::Null),
     ];
     let condition = moqui_core::entity::Condition::and(vec![
-        moqui_core::entity::Condition::equals("jobRunId", Value::string(job_run_id)),
+        moqui_core::entity::Condition::equals("gitJobRunId", Value::string(job_run_id)),
         moqui_core::entity::Condition::equals("statusId", Value::string("running")),
         moqui_core::entity::Condition::equals("tokenHash", Value::string(token_hash)),
     ]);
@@ -391,9 +399,9 @@ fn pairs(value: &serde_json::Value) -> Vec<(String, String)> {
 /// the labels that tie it to the job run. The job's own variables and its secrets are not here: the runner asks for
 /// them with the token.
 pub fn run_spec(job: &EntityValue, pool: &EntityValue, server_url: &str, job_token: &str) -> RunSpec {
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     let spec: serde_json::Value =
-        serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     let command = Some(super::setting("runner-command"))
         .filter(|command| !command.is_empty())
         .unwrap_or_else(|| "moqui ci-run".to_string());
@@ -465,9 +473,9 @@ pub fn start_queued(entity: &EntityFacade) -> Result<Started, Error> {
 pub(crate) fn start_claimed(entity: &EntityFacade, claimed: Vec<Claimed>, mut done: Started) -> Started {
     let _rows = crate::rows_guard();
     for start in claimed {
-        let job_run_id = field(&start.job, "jobRunId").unwrap_or_default();
+        let job_run_id = field(&start.job, "gitJobRunId").unwrap_or_default();
         // a cancel between the claim and here ended the job: no container is started for it
-        match super::one(entity, JOB_RUN, "jobRunId", &job_run_id) {
+        match super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id) {
             Ok(Some(job)) if field(&job, "statusId").as_deref() == Some("running") => {}
             Ok(_) => continue,
             // not read: started as claimed (its cancel, if any, removes the container it finds)
@@ -482,7 +490,7 @@ pub(crate) fn start_claimed(entity: &EntityFacade, claimed: Vec<Claimed>, mut do
             Ok(instance_ref) => set_fields(
                 entity,
                 JOB_RUN,
-                "jobRunId",
+                "gitJobRunId",
                 &job_run_id,
                 Some("running"),
                 vec![("instanceRef", Value::string(&instance_ref))],
@@ -552,7 +560,7 @@ pub(crate) struct Claimed {
 /// The images a job runs: its own and its service containers'.
 fn images_of(job: &EntityValue) -> Vec<String> {
     let spec: serde_json::Value =
-        serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     let services = spec["services"].as_array().into_iter().flatten();
     std::iter::once(field(job, "image").unwrap_or_default())
         .chain(services.filter_map(|service| service["image"].as_str().map(str::to_string)))
@@ -569,13 +577,13 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
         .find(JOB_RUN)?
         .eq("statusId", Value::string("queued"))
         .order_by("queuedDate", false)
-        .order_by("jobRunId", false)
+        .order_by("gitJobRunId", false)
         .limit(500)
         .list()?;
     // the pools found full in this pass
     let mut full: BTreeSet<String> = BTreeSet::new();
     for job in queued.iter() {
-        let job_run_id = field(job, "jobRunId").unwrap_or_default();
+        let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // one job that fails to start does not stop the others
         let outcome = (|| -> Result<(), Error> {
             let Some(run) = field(job, "pipelineRunId")
@@ -692,7 +700,7 @@ fn duration_text(millis: i64) -> String {
 /// Let go of what a job run that is over held: its container is removed and its registered runner freed. A failure
 /// is logged (the cleanup pass removes a container that stays).
 pub(crate) fn release(entity: &EntityFacade, job: &EntityValue) {
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     if let (Some(host), Some(instance)) = (field(job, "instanceHostId"), field(job, "instanceRef")) {
         if let Err(err) = driver::remove(entity, &host, &instance, &job_run_id) {
             tracing::warn!(job = %job_run_id, "the container of an ended job run was not removed (the cleanup will): {err}");
@@ -718,7 +726,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
     // a cancel never loses to a claim, and the job is ended whatever it moved to, unless that is an end
     let mut tries = 0;
     let (job, now, started, used_millis, minutes) = loop {
-        let Some(job) = super::one(entity, JOB_RUN, "jobRunId", job_run_id)? else {
+        let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)? else {
             return Ok(false);
         };
         let Some(was) = field(&job, "statusId").filter(|status| !ENDED.contains(&status.as_str())) else {
@@ -735,7 +743,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
         let claimed = set_fields(
             entity,
             JOB_RUN,
-            "jobRunId",
+            "gitJobRunId",
             job_run_id,
             Some(&was),
             vec![
@@ -761,7 +769,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
     // the steps it did not get to, and the one it was in
     for step in entity
         .find(JOB_STEP)?
-        .eq("jobRunId", Value::string(job_run_id))
+        .eq("gitJobRunId", Value::string(job_run_id))
         .list()?
         .iter()
     {
@@ -795,7 +803,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
     if started.is_some() {
         let written = (|| -> Result<(), Error> {
             let mut usage = EntityValue::make(entity, RUNNER_USAGE)?;
-            usage.set("jobRunId", Value::string(job_run_id));
+            usage.set("gitJobRunId", Value::string(job_run_id));
             usage.set("pipelineRunId", opt(field(&job, "pipelineRunId")));
             usage.set("repositoryId", opt(field(&job, "repositoryId")));
             usage.set("ownerId", opt(run.as_ref().and_then(|run| field(run, "ownerId"))));
@@ -817,7 +825,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
             tracing::error!(job = %job_run_id, "the usage of a job run was not recorded: {err}");
         }
     }
-    if let (Some(run), Some(job)) = (&run, super::one(entity, JOB_RUN, "jobRunId", job_run_id)?) {
+    if let (Some(run), Some(job)) = (&run, super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)?) {
         let description = match (outcome.status, &outcome.message) {
             ("success", _) => format!("Succeeded in {}", duration_text(used_millis)),
             (_, Some(message)) => message.clone(),
@@ -853,7 +861,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
             .iter()
             .filter(|job| field(job, "statusId").as_deref() == Some("waiting"))
         {
-            let job_run_id = field(job, "jobRunId").unwrap_or_default();
+            let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
             let needs: Vec<String> = field(job, "needs")
                 .unwrap_or_default()
                 .split_whitespace()
@@ -874,7 +882,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
                 if set_fields(
                     entity,
                     JOB_RUN,
-                    "jobRunId",
+                    "gitJobRunId",
                     &job_run_id,
                     Some("waiting"),
                     vec![
@@ -884,7 +892,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
                     ],
                 )? {
                     changed = true;
-                    if let Some(job) = super::one(entity, JOB_RUN, "jobRunId", &job_run_id)? {
+                    if let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id)? {
                         status::write_job(entity, &run, &job, &message);
                     }
                 }
@@ -894,7 +902,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
                 && set_fields(
                     entity,
                     JOB_RUN,
-                    "jobRunId",
+                    "gitJobRunId",
                     &job_run_id,
                     Some("waiting"),
                     vec![
@@ -965,7 +973,7 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
     let lost_millis = i64::try_from(super::number_setting("lost-seconds", 180)).unwrap_or(180) * 1000;
     let running = entity.find(JOB_RUN)?.eq("statusId", Value::string("running")).list()?;
     for job in running.iter() {
-        let job_run_id = field(job, "jobRunId").unwrap_or_default();
+        let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // one job that cannot be checked does not stop the others
         let outcome = (|| -> Result<(), Error> {
             if millis(job, "tokenExpireDate").is_none_or(|expires| expires <= now) {
@@ -1021,7 +1029,7 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
         ))
         .list()?;
     for job in stale.iter() {
-        let Some(job_run_id) = field(job, "jobRunId") else {
+        let Some(job_run_id) = field(job, "gitJobRunId") else {
             continue;
         };
         match finish_job(
@@ -1049,7 +1057,7 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
         .eq("statusId", Value::string("running"))
         .list()?
         .iter()
-        .filter_map(|job| Some((field(job, "instanceHostId")?, field(job, "jobRunId")?)))
+        .filter_map(|job| Some((field(job, "instanceHostId")?, field(job, "gitJobRunId")?)))
         .collect();
     for host in hosts {
         let of_host: Vec<String> = keep
@@ -1113,7 +1121,7 @@ pub fn cancel_run(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Er
         }
     }
     for job in current_jobs(entity, pipeline_run_id)? {
-        if let Some(job_run_id) = field(&job, "jobRunId").filter(|_| !is_ended(&job)) {
+        if let Some(job_run_id) = field(&job, "gitJobRunId").filter(|_| !is_ended(&job)) {
             finish_job(entity, &job_run_id, &cancelled)?;
         }
     }
@@ -1153,11 +1161,11 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
         if field(&job, "needs").is_some() || field(&job, "statusId").as_deref() != Some("waiting") {
             continue;
         }
-        let job_run_id = field(&job, "jobRunId").unwrap_or_default();
+        let job_run_id = field(&job, "gitJobRunId").unwrap_or_default();
         if set_fields(
             entity,
             JOB_RUN,
-            "jobRunId",
+            "gitJobRunId",
             &job_run_id,
             Some("waiting"),
             vec![
@@ -1165,7 +1173,7 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
                 ("queuedDate", moqui_core::user::now_value()),
             ],
         )? {
-            if let Some(job) = super::one(entity, JOB_RUN, "jobRunId", &job_run_id)? {
+            if let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id)? {
                 status::write_job(entity, &run, &job, "Queued");
             }
         }
@@ -1182,7 +1190,7 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
 /// When there is no such job run, it has not ended, or a newer attempt replaced it.
 pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Error> {
     let _rows = crate::rows_guard();
-    let job = super::one(entity, JOB_RUN, "jobRunId", job_run_id)?
+    let job = super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)?
         .ok_or_else(|| Error::new(format!("no job run {job_run_id}")))?;
     if !is_ended(&job) {
         return Err(Error::new(format!("job run {job_run_id} has not ended")));
@@ -1208,7 +1216,7 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
         JOB_RUN,
         &[("superseded", Value::string("Y"))],
         &moqui_core::entity::Condition::and(vec![
-            moqui_core::entity::Condition::equals("jobRunId", Value::string(job_run_id)),
+            moqui_core::entity::Condition::equals("gitJobRunId", Value::string(job_run_id)),
             moqui_core::entity::Condition::or(vec![
                 moqui_core::entity::Condition::is_null("superseded"),
                 moqui_core::entity::Condition::equals("superseded", Value::string("N")),
@@ -1231,12 +1239,12 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
         "poolName",
         "runnerPoolId",
         "image",
-        "jobSpec",
+        "jobSpecJson",
     ] {
         next.set(name, super::field_value(&job, name));
     }
     let spec: serde_json::Value =
-        serde_json::from_str(&field(&job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+        serde_json::from_str(&field(&job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
     next.set(
         "timeoutMinutes",
         spec["timeoutMinutes"]
@@ -1249,16 +1257,16 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
     next.set("nextChunkSeq", int(1));
     next.set("logBytes", int(0));
     next.create(entity)?;
-    let next_id = field(&next, "jobRunId").unwrap_or_default();
+    let next_id = field(&next, "gitJobRunId").unwrap_or_default();
     for step in entity
         .find(JOB_STEP)?
-        .eq("jobRunId", Value::string(job_run_id))
+        .eq("gitJobRunId", Value::string(job_run_id))
         .order_by("stepSeq", false)
         .list()?
         .iter()
     {
         let mut copy = EntityValue::make(entity, JOB_STEP)?;
-        copy.set("jobRunId", Value::string(&next_id));
+        copy.set("gitJobRunId", Value::string(&next_id));
         for name in ["stepSeq", "stepName", "command"] {
             copy.set(name, super::field_value(step, name));
         }
@@ -1281,11 +1289,11 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
             {
                 continue;
             }
-            let other_id = field(&other, "jobRunId").unwrap_or_default();
+            let other_id = field(&other, "gitJobRunId").unwrap_or_default();
             set_fields(
                 entity,
                 JOB_RUN,
-                "jobRunId",
+                "gitJobRunId",
                 &other_id,
                 Some("skipped"),
                 vec![

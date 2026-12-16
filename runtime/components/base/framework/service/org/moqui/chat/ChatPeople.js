@@ -58,7 +58,8 @@ const CALLER_ENTRY = 'moqui.call.CallerListEntry'
 const ROOM = 'moqui.chat.ChatRoom'
 const CHAT_ADDRESS = 'moqui.chat.ChatAddress'
 const FOLLOW = 'moqui.chat.MeshFollow'
-const RADIO = 'moqui.chat.MeshRadio'
+// a radio with what its node last read of it (MeshRadioState): connected or not
+const RADIO_AND_STATE = 'moqui.chat.MeshRadioAndState'
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
 const SMS = 'component://framework/service/org/moqui/call/Sms.js'
 
@@ -502,7 +503,7 @@ function meshWayOf(person, mesh) {
  * (a disabled bridge's worker stops and may leave the last status). Each {chatBridgeId, networkEnumId}.
  */
 function connectedRadios() {
-  const radios = Array.from(find(RADIO).condition('statusId', 'MrsConnected').selectField('chatBridgeId,networkEnumId').list())
+  const radios = Array.from(find(RADIO_AND_STATE).condition('statusId', 'MrsConnected').selectField('chatBridgeId,networkEnumId').list())
   if (!radios.length) return []
   const disabled = new Set(Array.from(find(BRIDGE).condition('chatBridgeId', 'in', radios.map((row) => row.chatBridgeId)).condition('statusId', 'CbsDisabled')
     .selectField('chatBridgeId').list()).map((row) => row.chatBridgeId))

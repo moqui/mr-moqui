@@ -32,8 +32,8 @@ fn a_picture_in_files_is_read_with_the_callers_rights() {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="EXTRACT_OTHER" username="extract.other" userFullName="Other" currentPassword="x" disabled="N"/>
-    <moqui.llm.LlmEndpoint endpointId="{ENDPOINT}" protocol="fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="{ENDPOINT}" endpointId="{ENDPOINT}" providerModel="claude-fake" contextWindow="200000"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="{ENDPOINT}" protocol="fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="{ENDPOINT}" llmEndpointId="{ENDPOINT}" providerModel="claude-fake" contextWindow="200000"/>
     <moqui.llm.LlmFeatureBinding featureId="extract" modelId="{ENDPOINT}" reasoningLevel="none"/>
 </entity-facade-xml>"#
     );

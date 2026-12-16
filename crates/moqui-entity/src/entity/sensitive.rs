@@ -59,6 +59,8 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
 const IDENTITY_ADMIN_ENTITY_KEYS: &[&str] = &[
     "userloginkey",
+    // a device key's use (D4), protected as its key is
+    "userloginkeyuse",
     "usergroupmember",
     "usergrouppermission",
     "userpermission",
@@ -187,6 +189,11 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "appinstancedependency",
     "appinstancevolume",
     "appinstancehostconfig",
+    // what the monitor, the manager link and the sealed start keep of an instance (K5): pinned keys, a pairing token's
+    // hash, the approver set
+    "appinstanceobserved",
+    "appinstancepairing",
+    "appinstanceseal",
     "instanceaction",
     // the allowPrivateNetwork flag of a scrape target or synthetic check is set in Monitor/Checks, with its permission
     "scrapetarget",
@@ -206,6 +213,8 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "samlflow",
     // a SIP trunk's stored password goes to its host: store#VoiceTrunk clears it when the endpoint changes
     "voicetrunk",
+    // and its state (D4): the status the engines report decides emergency readiness, and only Voice.js writes it
+    "voicetrunkstate",
     // ACME: a challenge row is answered on the TLS listener and a certificate row written to runtime/cert, so only an
     // order (setup#AcmeName and the renewal job) writes them
     "acmename",
@@ -790,6 +799,7 @@ mod tests {
             "moqui.security.sso.OidcFlow",
             "moqui.security.sso.SamlFlow",
             "moqui.call.VoiceTrunk",
+            "moqui.call.VoiceTrunkState",
             "moqui.basic.email.EmailOAuthProvider",
             "moqui.basic.print.NetworkPrinter",
             "moqui.server.AcmeName",
@@ -850,6 +860,11 @@ mod tests {
         for name in [
             "moqui.server.instance.InstanceEnvironment",
             "moqui.server.instance.AppInstanceSecret",
+            // an instance's extensions (K5) take the instance's own protection: written only by its services
+            "moqui.server.instance.AppInstance",
+            "moqui.server.instance.AppInstanceObserved",
+            "moqui.server.instance.AppInstancePairing",
+            "moqui.server.instance.AppInstanceSeal",
         ] {
             assert!(
                 !is_restricted_generic_entity(name) && is_generic_write_refused(name),

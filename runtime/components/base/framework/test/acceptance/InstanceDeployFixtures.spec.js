@@ -89,7 +89,7 @@ spec({
             put("moqui.server.instance.InstanceEnvironment", { environmentId: "deploytest", environmentName: "InstanceDeploy acceptance",
                 environmentTypeEnumId: "IetDemo", vaultId: "deploytest-vault", approverUserGroupId: GROUP, requiredPipeline: "release",
                 singlePersonDeploy: "Y", machineAccess: "N", unsealPolicyEnumId: "IupAutomatic", unsealMethod: "transit" })
-            put("moqui.resource.GitCiEnvironment", { environmentId: "ci-deploytest", repositoryId: "mr-home", name: "deploytest",
+            put("moqui.resource.GitCiEnvironment", { gitCiEnvironmentId: "ci-deploytest", repositoryId: "mr-home", name: "deploytest",
                 instanceEnvironmentId: "deploytest", cloneUrl: MR_HOME_URL, requiredPipeline: "release" })
             put("moqui.resource.GitPipelineRun", { pipelineRunId: "deploytest-release", repositoryId: "mr-home", pipelineName: "release",
                 event: "push", refName: "refs/heads/master", commitId: MR_HOME_COMMIT, trusted: "Y", protectedRef: "Y", statusId: "success",

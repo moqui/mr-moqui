@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="driverEnumId" type="id"/>
         <field name="displayName" type="text-medium"/>
         <field name="accentColor" type="text-medium"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y turns it off; empty is on (was enabled, inverted)</description></field>
         <field name="hostInstanceId" type="id"/>
         <field name="binaryPath" type="text-medium"/>
         <field name="homePath" type="text-medium"/>
@@ -192,7 +192,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="label" type="text-long"/>
         <field name="url" type="text-medium"/>
         <field name="managementKeyRef" type="text-medium"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y turns it off; empty is on (was enabled, inverted)</description></field>
     </entity>
     <entity entity-name="AgentHarnessSession" package="moqui.agent.code" use="transactional" cache="never">
         <field name="harnessSessionId" type="id" is-pk="true"/>
@@ -434,7 +434,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusText" type="text-long"/>
         <field name="lastTestDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y turns it off; empty is on (was enabled, inverted)</description></field>
     </entity>
     <entity entity-name="AgentDeviceSession" package="moqui.agent.code" use="transactional" cache="never">
         <field name="deviceSessionId" type="id" is-pk="true"/>
@@ -521,7 +521,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="credentialRef" type="text-medium"/>
         <field name="cliPath" type="text-medium"/>
         <field name="authStatusEnumId" type="id"/>
-        <field name="enabled" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"><description>Y turns it off; empty is on (was enabled, inverted)</description></field>
         <field name="lastCheckDate" type="date-time"/>
     </entity>
     <entity entity-name="AgentEnvironmentLink" package="moqui.agent.code" use="transactional" cache="never">

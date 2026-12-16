@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="modelDetail"><default-response url="../ModelDetail"/></transition>
     <transition name="endpointDetail"><default-response url="../EndpointDetail"/></transition>
     <transition name="createEndpoint"><service-call name="store#moqui.llm.LlmEndpoint"/>
-        <default-response url="../EndpointDetail" parameter-map="{endpointId:endpointId}"/></transition>
+        <default-response url="../EndpointDetail" parameter-map="{endpointId:llmEndpointId}"/></transition>
     <transition name="createModel"><service-call name="store#moqui.llm.LlmModel"/>
         <default-response url="../ModelDetail" parameter-map="{modelId:modelId}"/></transition>
     <transition name="storeBinding"><service-call name="store#moqui.llm.LlmFeatureBinding"/>
@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Endpoints"/><box-toolbar>
             <container-dialog id="CreateEndpointDialog" button-text="Add Endpoint">
                 <form-single name="CreateEndpoint" transition="createEndpoint">
-                    <field name="endpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
+                    <field name="llmEndpointId"><default-field title="ID"><text-line size="20"/></default-field></field>
                     <field name="protocol"><default-field><drop-down>
                         <option key="chat-completions"/><option key="responses"/><option key="anthropic-messages"/><option key="fake"/><option key="local"/>
                     </drop-down></default-field></field>
@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="CreateModelDialog" button-text="Add Model">
                 <form-single name="CreateModel" transition="createModel">
                     <field name="modelId"><default-field title="ID"><text-line size="20"/></default-field></field>
-                    <field name="endpointId"><default-field title="Endpoint"><drop-down>
+                    <field name="llmEndpointId"><default-field title="Endpoint"><drop-down>
                         <list-options list="endpointList" key="${endpointId}" text="${endpointId}"/></drop-down></default-field></field>
                     <field name="providerModel"><default-field title="Provider Model" tooltip="The provider's name of the model">
                         <text-line size="40"/></default-field></field>

@@ -383,7 +383,10 @@ pub(crate) fn protocol_client(
         .filter(|row| crate::flag_of(row, "disabled") != Some(true))
         .collect();
     if enabled.is_empty() {
-        let ids: Vec<String> = mine.iter().filter_map(|row| crate::text_of(row, "clientId")).collect();
+        let ids: Vec<String> = mine
+            .iter()
+            .filter_map(|row| crate::text_of(row, "llmApiClientId"))
+            .collect();
         return Err(format!("client {} is disabled", ids.join(", ")));
     }
     let mut agents = Vec::new();

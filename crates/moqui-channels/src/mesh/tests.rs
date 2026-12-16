@@ -36,7 +36,7 @@ use moqui_mesh::{MeshEvent, MeshNetwork, NodeKey};
 use super::fit::{body_of, fit, size_text, stub, DIRECT_MAX, MORE_NOTE};
 use super::inbound::{REFUSED, STRANGER_HELP};
 use super::line::{parse, Line};
-use super::radio::{RadioRow, Session};
+use super::radio::{RadioRow, Session, RADIO_STATE};
 use super::{MeshAdapter, RETRY};
 
 const BRIDGE: &str = "MB1";
@@ -51,10 +51,10 @@ mod airtime;
 mod care;
 /// A room's bridges marking a mesh channel (CM16), on this bed.
 mod labels;
-/// The server's addresses unasked and its clock (CM15), on this bed.
-mod whereabouts;
 /// A radio running Meshtastic through a fake helper (CM11b), on a bed of its own.
 mod meshtastic;
+/// The server's addresses unasked and its clock (CM15), on this bed.
+mod whereabouts;
 
 fn text(value: &str) -> Value {
     Value::string(value)
@@ -213,7 +213,6 @@ fn bed_with(conf: &str) -> Bed {
                 ("tcpHost", text("127.0.0.1")),
                 ("tcpPort", Value::I64(i64::from(hq.port()))),
                 ("strangersEnabled", text("N")),
-                ("statusId", text("MrsNotConnected")),
             ],
         );
         login("alice");
@@ -261,7 +260,7 @@ impl Bed {
         let session = Session::open(self.adapter.inner(), radio, bridge, options()).unwrap();
         *self.session.borrow_mut() = Some(session);
         let until = Instant::now() + WAIT;
-        while self.field("moqui.chat.MeshRadio", "meshRadioId", RADIO_ID, "statusId") != "MrsConnected" {
+        while self.field(RADIO_STATE, "meshRadioId", RADIO_ID, "statusId") != "MrsConnected" {
             assert!(Instant::now() < until, "the radio's session connected");
             self.step();
         }
@@ -369,7 +368,7 @@ impl Bed {
         (
             get("statusEnumId"),
             get("attemptCount").parse().unwrap_or(0),
-            get("lastErrorText"),
+            get("lastError"),
         )
     }
 
@@ -439,19 +438,17 @@ impl Bed {
         self.adapter.capabilities(&info).sender_verified
     }
 
+    /// Set fields of the radio, its running state to its state row as the session writes it.
     fn set_radio(&self, fields: &[(&str, Value)]) {
         let _authz = self.ctx.disable_authz();
-        self.facade
-            .find("moqui.chat.MeshRadio")
-            .unwrap()
-            .eq("meshRadioId", text(RADIO_ID))
-            .update_all(
-                fields
-                    .iter()
-                    .map(|(name, value)| ((*name).to_string(), value.clone()))
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap();
+        crate::mesh::radio::update_radio(
+            &self.facade,
+            RADIO_ID,
+            fields
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), value.clone()))
+                .collect::<Vec<_>>(),
+        );
     }
 
     /// Grants alice a permission (ChatBridgeAdmin, CHAT_COMMAND) through a group of her own.
@@ -495,6 +492,34 @@ impl Drop for Bed {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// D4: a connect that reports the radio's identity unchanged writes only the state row; the radio's own row (replicated
+/// and guarded) keeps its stamp until what the radio says of itself changes.
+#[test]
+fn a_reconnect_with_the_same_identity_leaves_the_radio_row_alone() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let stamp = || bed.field("moqui.chat.MeshRadio", "meshRadioId", RADIO_ID, "lastUpdatedStamp");
+    let before = stamp();
+    let key = bed.field("moqui.chat.MeshRadio", "meshRadioId", RADIO_ID, "publicKey");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    bed.set_radio(&[
+        ("publicKey", text(&key)),
+        ("radioName", text("HQ")),
+        ("statusId", text("MrsConnected")),
+    ]);
+    assert_eq!(stamp(), before, "an unchanged identity is not written");
+    assert_eq!(
+        bed.field("moqui.chat.MeshRadioState", "meshRadioId", RADIO_ID, "statusId"),
+        "MrsConnected"
+    );
+    bed.set_radio(&[("publicKey", text(&key)), ("radioName", text("HQ renamed"))]);
+    assert_ne!(stamp(), before, "a changed name is written");
+    assert_eq!(
+        bed.field("moqui.chat.MeshRadio", "meshRadioId", RADIO_ID, "radioName"),
+        "HQ renamed"
+    );
 }
 
 #[test]

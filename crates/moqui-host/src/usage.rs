@@ -149,8 +149,10 @@ Supply the operator password on stdin through a private pipe. Start no other wri
 Grant direct create and view access to the mapped entities. See docs/tools/Database.md.
 
 The private source JSON file (mode 0600) names snapshot, db_type, host, port, database, user,
-password, time_zone and server_time_zone (Java's, which must both be UTC) and optional
-ssl_mode and ssl_root_cert. Use the frozen dump's identity as ID.
+password, time_zone and server_time_zone (Java's IANA zones: its columns are read as
+instants in the first, its audit keys in the second) and optional ssl_mode,
+ssl_root_cert and password_hash_type (Java's password@encrypt-hash-type when it is not
+SHA-256: SHA-1 or argon2; MR verifies no other). Use the frozen dump's identity as ID.
 Create the journal outside both databases with --create once. Omit --create to resume or
 reuse that map on a new target. Pages hold 1 to 4096 rows (default 512). The interruption
 option stops a restart exercise after a target write, before its checkpoint.
@@ -296,14 +298,16 @@ Forms:
       Compatibility report for server-static qvt. Writes the report to the file or to stdout.
       Does not fail the process.
 
-  moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE | --compare FILE]
+  moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE [--base FILE] | --compare FILE]
       Check merged definitions for the loaded component set without opening a database.
       With no option every proven violation exits 1. Review suggestions never fail the command.
       --write-baseline records known violations. Review and commit each set's file, remove resolved
       entries and use --baseline to fail on new violations, including uses of deprecated names.
-      --snapshot records table definitions for postgres, mysql8 and mysql. Use --compare with the
-      previous release's snapshot to fail on storage incompatibilities. Check live catalogs and
-      older writers separately. Both write modes require a new path.
+      --snapshot records the logical model once and, for postgres, mysql8 and mysql, the SQL type of
+      each dictionary type and the options that make tables there; --base names a snapshot beside it
+      whose entities it leaves out where they are the same (an application set over the framework's).
+      Use --compare with the previous release's snapshot to fail on storage incompatibilities. Check
+      live catalogs and older writers separately. Both write modes require a new path.
 
   moqui lint --groovy <dir> ...
       Report Groovy idioms and run-time hazards left under those directories. At least one directory.

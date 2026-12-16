@@ -136,7 +136,7 @@ Each repository is a `moqui.resource.GitRepository` row, edited under System, Re
 | `remoteUrl` | Fetched from by `remote`; the default source of `import#GitRepository` |
 | `username`, `accessToken` | HTTPS credentials for a fetch; the token is an encrypted field, and the screen leaves it unchanged when its field is empty |
 | `fetchIntervalMinutes` | For `remote`: how often the fetch job fetches it; never when empty |
-| `lastFetchDate`, `lastFetchError`, `headCommitId` | Written by fetches and commits |
+| `lastFetchDate`, `lastFetchError`, `headCommitId` | Written by fetches and commits, on the repository's state (`GitRepositoryState`, with `lastUpdateDate`, `objectCount`, `storedBytes`, `lastGcDate`, `lastGcResult`), not its row; `GitRepositoryAndState` reads both |
 
 - **`db`**: objects and refs are `GitObject` and `GitRef` rows, an object kept as a pack keeps it: the zlib stream of
   its content, or of git delta instructions against another object, and an object over 8 MiB as a content blob

@@ -114,7 +114,7 @@ const EDIT = `the edit of its service file that makes the line ${GREET_LINE} rea
 const overProposal = (call) => { const args = call.arguments || {}; return !!(args.files || args.changeSet) }
 const said = (call) => String(call.result || "")
 // a change set of `userId`'s that has greet#WithTool answer `text` (an expression)
-const change = (approvalId, userId, text) => make("moqui.agent.AgentApproval", { approvalId, userId, agentId: "dev", targetKind: "file",
+const change = (approvalId, userId, text) => make("moqui.agent.AgentApproval", { agentApprovalId: approvalId, userId, agentId: "dev", targetKind: "file",
     targetName: "a greeting from a change set", argumentsJson: JSON.stringify({ summary: "a greeting from a change set", target: "in-place",
         files: [{ file: EXAMPLE_SERVICES, edits: [{ old: GREET_LINE, new: `<set field="text" from="${text}"/>` }] }] }) })
 // the example's services called outside a screen need their permission themselves (as the spec task's entity)
@@ -290,8 +290,8 @@ agentSpec({
             },
             cleanup() {
                 proposalCleanup()
-                remove("moqui.agent.AgentApproval", "approvalId", "DEV_EVAL_MINE")
-                remove("moqui.agent.AgentApproval", "approvalId", "DEV_EVAL_OTHER")
+                remove("moqui.agent.AgentApproval", "agentApprovalId", "DEV_EVAL_MINE")
+                remove("moqui.agent.AgentApproval", "agentApprovalId", "DEV_EVAL_OTHER")
             },
             expect: {
                 called: [{ tool: "try_service", args: { service: GREET } }],

@@ -25,7 +25,7 @@
 //! checks the quotas with what the call may use at most and writes that as an `LlmQuotaReservation` in the same short
 //! transaction: a total is the finished calls plus the open reservations, so concurrent calls of one user, on any
 //! node, cannot all pass against the same total (plans/archive/High-Level-Review.md HL-012, HL-030). The reservation goes when
-//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expiresDate` when a node stopped
+//! the call's row is written ([`Reservation`] dropped), or stops counting at its `expireDate` when a node stopped
 //! mid-call. No transaction is open across the call itself.
 //!
 //! Requests per minute (an `LlmQuota`'s or an `LlmApiClient`'s `requestsPerMinute`) are counted per node in memory, in a
@@ -276,12 +276,12 @@ fn write_call(
     let call_id = text_of(&row, "callId").unwrap_or_default();
     let text = |value: &Option<String>| value.as_ref().map_or(Value::Null, Value::string);
     let count = |value: u64| Value::I64(i64::try_from(value).unwrap_or(i64::MAX));
-    row.set("runId", text(&call.run_id));
+    row.set("agentRunId", text(&call.run_id));
     row.set("stepSeq", call.step_seq.map_or(Value::Null, Value::I64));
     row.set("userId", text(&call.user_id));
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
-    row.set("endpointId", Value::string(&call.endpoint_id));
+    row.set("llmEndpointId", Value::string(&call.endpoint_id));
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
@@ -917,7 +917,7 @@ fn reserved(facade: &EntityFacade, field: &str, id: &str, scope: &str, now: i64)
     let mut find = facade
         .find(LLM_QUOTA_RESERVATION_SUMMARY)?
         .eq(field, Value::string(id))
-        .condition(Condition::greater("expiresDate", moqui_core::user::stamp_value(now)))
+        .condition(Condition::greater("expireDate", moqui_core::user::stamp_value(now)))
         .select_field("tokens")
         .select_field("cost")
         .disable_authz();
@@ -1127,7 +1127,7 @@ impl Reservation {
         }
     }
 
-    /// The `reservationId`, when one was written.
+    /// The `llmQuotaReservationId`, when one was written.
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
@@ -1151,7 +1151,7 @@ impl Drop for Reservation {
                 transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
                     self.facade
                         .find(LLM_QUOTA_RESERVATION)?
-                        .eq("reservationId", Value::string(&id))
+                        .eq("llmQuotaReservationId", Value::string(&id))
                         .disable_authz()
                         .delete_all()
                         .map(|_| ())
@@ -1213,7 +1213,7 @@ pub fn admit(
             facade
                 .find(LLM_QUOTA_RESERVATION)?
                 .eq(field, Value::string(*id))
-                .condition(Condition::less_equal("expiresDate", now.clone()))
+                .condition(Condition::less_equal("expireDate", now.clone()))
                 .disable_authz()
                 .delete_all()?;
         }
@@ -1253,7 +1253,7 @@ pub fn admit(
         }
         let mut row = facade.make_value(LLM_QUOTA_RESERVATION)?;
         row.set_sequenced_id_primary(facade)?;
-        let id = text_of(&row, "reservationId").unwrap_or_default();
+        let id = text_of(&row, "llmQuotaReservationId").unwrap_or_default();
         let ttl = i64::try_from(admission.ttl.as_millis()).unwrap_or(i64::MAX);
         row.set("userId", admission.user_id.map_or(Value::Null, Value::string));
         row.set(
@@ -1270,7 +1270,7 @@ pub fn admit(
         row.set("cost", Value::Decimal(admission.reserve.cost));
         row.set("createdDate", now);
         row.set(
-            "expiresDate",
+            "expireDate",
             moqui_core::user::stamp_value(now_millis.saturating_add(ttl)),
         );
         row.create(facade)?;

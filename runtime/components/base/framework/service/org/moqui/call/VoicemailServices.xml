@@ -301,7 +301,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="Voicemail" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): the message a caller left, spooled at tempPath (runtime/tmp/voicemail), as
             a Voicemail in the box's inbox with its audio at dbresource://moqui/call/voicemail/(box)/(voicemail).ogg. Audio that
-            does not store leaves the message without it (status audioFailed, lastErrorText). Then the owner is told (a
+            does not store leaves the message without it (status audioFailed, lastError). Then the owner is told (a
             chatUser push and Web Push "New voicemail from ..."), the transcription is queued when voicemail@transcribe is on,
             and the email notice when the box has notifyEmail.</description>
         <in-parameters>

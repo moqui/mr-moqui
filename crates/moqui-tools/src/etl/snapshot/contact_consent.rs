@@ -138,7 +138,7 @@ impl Mapper for ContactConsent {
         if self.first.get(&(party.to_string(), mech.to_string())) != Some(&key) {
             return Ok(Outcome::Excluded("same-address-consent"));
         }
-        let id = java_id("PCON", &[TABLE, party, mech]);
+        let id = java_id("CS", &[TABLE, party, mech]);
         let changed = match &source["last_updated_stamp"] {
             Value::Null => source["from_date"].clone(),
             stamp => stamp.clone(),

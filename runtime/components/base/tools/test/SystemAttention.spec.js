@@ -181,7 +181,7 @@ feature("a resource at warning is listed with its number, resources first, then 
                         getStartupReport: () => ({listeners: reported, integrations: [{name: "PDF", state: "off", detail: "no Chromium found"}]}),
                         workerPool: {activeCount: 3, maximumPoolSize: 22, queue: {size: () => 0, remainingCapacity: () => 100}}
                     },
-                    entity: {find: finder},
+                    entity: {find: finder, conditionFactory: {makeCondition: () => ({})}},
                     artifactExecution: {isPermitted: () => true},
                     user: {hasPermission: () => true, nowTimestamp: new Date()},
                     service: {sync: () => ({name: (name) => ({parameters: () => ({call: () => answer(name)}), call: () => answer(name)})})},

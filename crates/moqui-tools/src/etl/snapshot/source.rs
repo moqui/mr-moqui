@@ -17,11 +17,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::tz::TimeZone;
 use moqui_core::driver::{conf_driver, ConfDb, DbConnection, DbDriver, DbRow};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 
 pub const MAX_PAGE_SIZE: usize = 4096;
+
+/// The password hash type of Moqui Java's default conf (`MoquiDefaultConf.xml`, `password/@encrypt-hash-type`).
+pub const JAVA_PASSWORD_HASH: &str = "SHA-256";
 
 /// Names are the snapshot database's actual identifiers, including their case.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -75,6 +79,24 @@ impl Table {
     }
 }
 
+/// The zones of a frozen source: its database's, in which Java wrote the columns that keep no zone, and its server's, in
+/// which it printed the instants of the audit log's keys. Both are UTC unless a [`super::Converting`] reader says
+/// otherwise.
+#[derive(Clone, Debug)]
+pub struct Zones {
+    pub database: TimeZone,
+    pub server: TimeZone,
+}
+
+impl Default for Zones {
+    fn default() -> Self {
+        Self {
+            database: TimeZone::UTC,
+            server: TimeZone::UTC,
+        }
+    }
+}
+
 pub trait SnapshotSource {
     /// Resolve a projection (empty means all columns) and prove that the proposed order is a complete
     /// unique key. This preflight must succeed before a mapping starts or resumes.
@@ -82,6 +104,27 @@ pub trait SnapshotSource {
     fn page(&mut self, table: &Table, after: Option<&[Value]>, limit: usize) -> Result<Vec<ValueMap>, Error>;
     fn lookup(&mut self, table: &Table, key: &[Value]) -> Result<Option<ValueMap>, Error>;
     fn count(&mut self, table: &Table) -> Result<i64, Error>;
+
+    /// The zones the rows are read in.
+    fn zones(&self) -> Zones {
+        Zones::default()
+    }
+
+    /// The hash type Java's conf gave a password it stored with none (`password/@encrypt-hash-type`): Moqui Java's
+    /// default, SHA-256, unless the source settings name another ([`super::Converting::with_password_hash_type`]).
+    fn password_hash_type(&self) -> String {
+        JAVA_PASSWORD_HASH.into()
+    }
+
+    /// The columns of a table's projection that keep no zone, whose wall time the reader gives as UTC. A fixture's are
+    /// all of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source's catalog cannot be read.
+    fn zoneless(&mut self, table: &Table) -> Result<BTreeSet<String>, Error> {
+        Ok(table.columns.iter().cloned().collect())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -320,6 +363,26 @@ impl SnapshotSource for Reader {
         // The unique index may use case-insensitive equality or ignore trailing spaces. A differently
         // spelled id is never the requested source key, even if the database returned it as equal.
         Ok(rows.pop().filter(|row| exact_text(table, row, key)))
+    }
+
+    fn zoneless(&mut self, table: &Table) -> Result<BTreeSet<String>, Error> {
+        self.require(table)?;
+        // Java's date-time is TIMESTAMP in PostgreSQL and DATETIME in MySQL; a column with a zone reads as an instant
+        let sql = match self.backend {
+            Backend::Postgres => "SELECT column_name::text AS col FROM information_schema.columns
+                WHERE table_schema = ? AND table_name = ? AND data_type = 'timestamp without time zone'",
+            Backend::Mysql => "SELECT COLUMN_NAME AS col FROM information_schema.COLUMNS
+                WHERE CAST(TABLE_SCHEMA AS BINARY) = CAST(? AS BINARY) AND CAST(TABLE_NAME AS BINARY) = CAST(? AS BINARY)
+                AND DATA_TYPE = 'datetime'",
+        };
+        let args = [Value::string(&table.schema), Value::string(&table.name)];
+        Ok(self
+            .connection
+            .query(sql, &args)?
+            .iter()
+            .filter_map(|r| r.get("col").and_then(Value::as_str).map(String::from))
+            .filter(|col| table.columns.contains(col))
+            .collect())
     }
 
     fn count(&mut self, table: &Table) -> Result<i64, Error> {

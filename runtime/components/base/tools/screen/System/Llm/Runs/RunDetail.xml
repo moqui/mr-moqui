@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/><error-response url="."/></transition>
 
     <actions>
-        <entity-find-one entity-name="moqui.agent.AgentRun" value-field="agentRun"/>
+        <entity-find-one entity-name="moqui.agent.AgentRun" value-field="agentRun"><field-map field-name="agentRunId" from="runId"/></entity-find-one>
         <!-- the answer and the error text are content: they come only through the service -->
         <script>if (agentRun) { agentRun.resultJson = null; agentRun.statusReason = null; agentRun.errorText = null }</script>
         <set field="terminal" from="!agentRun || ['AgrCompleted', 'AgrFailed', 'AgrCanceled', 'AgrRejected'].includes(agentRun.statusId)"/>

@@ -23,6 +23,9 @@ fn entity_lint_rejects_incomplete_or_mixed_modes_before_boot() {
         vec!["--snapshot", "--compare"],
         vec!["--write-baseline", "findings.json", "--compare", "release.json"],
         vec!["--other", "file"],
+        vec!["--snapshot", "apps.json", "--base"],
+        vec!["--compare", "apps.json", "--base", "framework.json"],
+        vec!["--snapshot", "apps.json", "--base", "--compare"],
     ] {
         let args = args.into_iter().map(String::from).collect::<Vec<_>>();
         let err = super::dispatch_entity_lint(&args).expect_err("invalid mode");

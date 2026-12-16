@@ -80,8 +80,9 @@ fn data(approver: &PersonalKey, holders: &[PersonalKey]) -> String {
     <moqui.server.instance.InstanceEnvironment environmentId="MS_ENV" approverUserGroupId="MS_APPROVERS"
             recoveryUserGroupId="MS_HOLDERS" transportEnumId="ItrLink" unsealPolicyEnumId="IupAutomatic"
             unsealMethod="transit"/>
-    <moqui.server.instance.AppInstance appInstanceId="MS_APP" instanceKindId="mr-moqui" environmentId="MS_ENV" instanceUuid="ms-container"
-            pairingTokenHash="{}" pairingTokenExpires="2099-01-01 00:00:00"/>
+    <moqui.server.instance.AppInstance appInstanceId="MS_APP" instanceKindId="mr-moqui" environmentId="MS_ENV" instanceUuid="ms-container"/>
+    <moqui.server.instance.AppInstancePairing appInstanceId="MS_APP" pairingTokenHash="{}"
+            pairingTokenExpireDate="2099-01-01 00:00:00"/>
 "#,
         hex(approver.public().encrypt.as_bytes()),
         hex(approver.public().verify.as_bytes()),
@@ -105,7 +106,7 @@ fn data(approver: &PersonalKey, holders: &[PersonalKey]) -> String {
     <moqui.security.vault.VaultPersonalKey personalKeyId="{key_id}" userId="{user}" statusId="VpkActive"
             encryptPublic="{}" verifyPublic="{}"/>
     <moqui.security.vault.VaultKeyCheck keyCheckId="MS_CHECK{n}" checkerUserId="MS_APPROVER" checkerKeyId="MS_PK_APPROVER"
-            checkedKeyId="{key_id}" checkedUserId="{user}" checkedEncrypt="{}" checkedVerify="{}" checkedAt="{}"
+            checkedKeyId="{key_id}" checkedUserId="{user}" checkedEncrypt="{}" checkedVerify="{}" checkedMillis="{}"
             signature="{}"/>
 "#,
             hex(key.public().encrypt.as_bytes()),
@@ -315,22 +316,29 @@ fn managed_sealed_start() {
         "the held shares are kept until confirmed"
     );
     // each holder opens their own share against the instance's pinned link key, and confirms it
-    let instance = &rows(&gate, "moqui.server.instance.AppInstance", "appInstanceId", "MS_APP")[0];
+    let instance = &rows(
+        &gate,
+        "moqui.server.instance.AppInstanceDetail",
+        "appInstanceId",
+        "MS_APP",
+    )[0];
     let link = moqui_vault::managed::pinned_link_key(
         &moqui_vault::text::unhex(&instance["linkSignPublic"]).unwrap(),
-        &instance["linkKeyFingerprint"],
+        &instance["linkKeyHash"],
     )
     .unwrap();
     let mut shares = Vec::new();
     // what each holder files with their share: the link key fingerprint they checked the delivery against
-    let filed_fingerprint = instance["linkKeyFingerprint"].clone();
+    let filed_fingerprint = instance["linkKeyHash"].clone();
     for (n, holder) in holders.iter().enumerate() {
         let user = format!("MS_HOLDER{}", n + 1);
         let sent = rows(&gate, "moqui.security.vault.VaultDelivery", "recipientUserId", &user);
-        assert_eq!(sent.len(), 1, "one share to each holder");
+        // a holder is sent a share only with the approver's check of their key (VaultKeyCheck.checkedMillis): a
+        // check that did not read would leave every holder out
+        assert_eq!(sent.len(), 1, "one share to each holder whose key the approver checked");
         let row = &sent[0];
         let delivery = moqui_vault::delivery::Delivery {
-            delivery_id: row["deliveryId"].clone(),
+            delivery_id: row["vaultDeliveryId"].clone(),
             recipient_user_id: row["recipientUserId"].clone(),
             recipient_key_id: row["recipientKeyId"].clone(),
             purpose: row["purpose"].clone(),

@@ -188,11 +188,11 @@
       <script><![CDATA[
             const bucket=entityName==='moqui.server.BucketCounter'
             if(!bucket && !entityName.startsWith('moqui.security.public.'))throw new Error('Not a public account table: '+entityName)
-            let find=ec.entity.find(entityName).condition(bucket?'expireDate':'expiresAt','less',ec.user.nowTimestamp)
+            let find=ec.entity.find(entityName).condition('expireDate','less',ec.user.nowTimestamp)
             // An unverified registration keeps its open challenge: it marks the account as unclaimed, so asking again resends.
             if(entityName==='moqui.security.public.RegistrationChallenge'){
                 const cf=ec.entity.conditionFactory
-                find=find.condition(cf.makeCondition([cf.makeCondition('newAccount','not-equals','Y',true),cf.makeCondition('consumedAt','not-equals',null)],'or'))
+                find=find.condition(cf.makeCondition([cf.makeCondition('newAccount','not-equals','Y',true),cf.makeCondition('usedDate','not-equals',null)],'or'))
             }
             find.deleteAll()
         ]]></script>

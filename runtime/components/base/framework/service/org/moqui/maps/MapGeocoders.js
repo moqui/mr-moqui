@@ -207,7 +207,7 @@ const activeAddressRuns = () =>
     Array.from(
         ec.entity
             .find("moqui.maps.OvertureRegionTheme")
-            .condition({themeId: "ADDRESSES"})
+            .condition({overtureThemeId: "ADDRESSES"})
             .condition("activeImportId", "is-not-null", null)
             .disableAuthz()
             .limit(100)
@@ -406,10 +406,10 @@ function overtureTest() {
         ]
     const row = ec.entity
         .find(OVERTURE_ADDRESS)
-        .condition("importId", "in", active)
+        .condition("overtureImportId", "in", active)
         .condition("houseNumber", "is-not-null", null)
         .condition("streetName", "is-not-null", null)
-        .orderBy("addressId")
+        .orderBy("overtureAddressId")
         .limit(1)
         .disableAuthz()
         .one()

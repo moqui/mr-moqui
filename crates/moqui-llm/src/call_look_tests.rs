@@ -77,7 +77,7 @@ fn stage(bed: &Bed, call_id: &str, kind: &str, user: &str, look: &str) {
         &bed.facade,
         "moqui.call.CallSession",
         session,
-        "stageState",
+        "stageStateJson",
         &state.to_string(),
     );
 }
@@ -187,7 +187,7 @@ fn a_shared_screen_is_looked_at_once_at_a_directors_request() {
         .disable_authz()
         .list()
         .unwrap();
-    let picture = format!("F{}", text(artifacts.values().first().unwrap(), "artifactId"));
+    let picture = format!("F{}", text(artifacts.values().first().unwrap(), "agentArtifactId"));
     let of = |user: &str| store::of_conversation(&bed.facade, user, &paused.conversation_id, &picture).unwrap();
     assert!(of("ann").is_some() && of("bob").is_none() && of("carl").is_none());
 }
@@ -265,7 +265,7 @@ fn a_share_that_may_not_be_looked_at_says_why() {
         row(
             facade,
             LOOK,
-            &[("callAssistLookId", &id), ("callSessionId", "CL2"), ("runId", "other")],
+            &[("callAssistLookId", &id), ("callSessionId", "CL2"), ("agentRunId", "other")],
         );
     }
     let now = moqui_core::user::stamp_value(run::now_millis());
@@ -383,9 +383,9 @@ fn a_picture_that_comes_after_a_no_is_not_kept() {
         (captions, this, "assistLookOn", "N", "Y"),
         (captions, this, "assistOn", "N", "Y"),
         (captions, this, "captionsOn", "N", "Y"),
-        (session, this, "stageState", "{}", &ours),
-        (session, this, "stageState", &next, &ours),
-        (session, this, "stageState", &carls, &ours),
+        (session, this, "stageStateJson", "{}", &ours),
+        (session, this, "stageStateJson", &next, &ours),
+        (session, this, "stageStateJson", &carls, &ours),
         (session, this, "encryptionMode", "sframe", "dtls-srtp"),
         (PARTICIPANT, bob, "assistLookOff", "Y", "N"),
         (PARTICIPANT, ann, "roleEnumId", "CprMember", "CprHost"),

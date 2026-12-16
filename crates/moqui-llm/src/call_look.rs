@@ -159,7 +159,7 @@ fn someone() -> String {
 
 /// The stage of a call, as the call engine keeps it (CallStage.js).
 fn stage_of(session: &EntityValue) -> Json {
-    text_of(session, "stageState")
+    text_of(session, "stageStateJson")
         .and_then(|stage| serde_json::from_str(&stage).ok())
         .unwrap_or(Json::Null)
 }
@@ -323,11 +323,11 @@ pub(crate) fn too_many(facade: &EntityFacade, call: &str, run_id: &str) -> Resul
     };
     let asked = 1 + facade
         .find(run::INPUT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("inputKindEnumId", Value::string("AgikMessage"))
         .disable_authz()
         .count()?;
-    let taken = looks("runId", run_id)?.condition(Condition::is_not_null("takenDate"));
+    let taken = looks("agentRunId", run_id)?.condition(Condition::is_not_null("takenDate"));
     if taken.count()? >= asked {
         return Ok(Some(
             "This request has had its picture, the one before. Work with that; for a newer one the person asks again.",
@@ -517,7 +517,7 @@ fn answer_assist_look(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
 /// with one. A request that was heard is answered aloud, and says so itself.
 fn say_to_phones(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run: &run::RunRow, share: &Share) {
     let leg = quietly(|| -> Result<Option<String>, Error> {
-        let heard = one(facade, run::RUN, "runId", &run.run_id)?
+        let heard = one(facade, run::RUN, "agentRunId", &run.run_id)?
             .is_some_and(|row| text(&row, "clientRequestId").starts_with("call:"));
         let phones = facade
             .find(LEG)?
@@ -555,7 +555,7 @@ pub(crate) fn names_of_run(facade: &EntityFacade, run_id: &str) -> Vec<Json> {
     let names = quietly(|| -> Result<Vec<Json>, Error> {
         let looks = facade
             .find(LOOK)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .condition(Condition::is_not_null("takenDate"))
             .order_by("askedDate", false)
             .disable_authz()

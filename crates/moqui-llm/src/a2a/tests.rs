@@ -430,7 +430,7 @@ fn a_push_config_is_found_only_through_its_own_task_and_user() {
         row(
             "moqui.agent.AgentRun",
             &[
-                ("runId", run_id),
+                ("agentRunId", run_id),
                 ("userId", user_id),
                 ("surfaceEnumId", "AgsfA2a"),
                 ("statusId", "AgrWorking"),
@@ -440,7 +440,7 @@ fn a_push_config_is_found_only_through_its_own_task_and_user() {
             "moqui.agent.AgentPushConfig",
             &[
                 ("pushConfigId", &format!("push-{run_id}")),
-                ("runId", run_id),
+                ("agentRunId", run_id),
                 ("userId", user_id),
                 ("url", "https://hooks.example.com/a"),
             ],
@@ -515,7 +515,7 @@ fn agent_bed() -> (moqui_core::context::ExecutionContext, moqui_core::entity::En
         row(
             "moqui.agent.AgentRun",
             &[
-                ("runId", &format!("task-{agent}")),
+                ("agentRunId", &format!("task-{agent}")),
                 ("conversationId", &format!("conv-{agent}")),
                 ("userId", "ann"),
                 ("agentId", agent),
@@ -677,7 +677,7 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
         let mut client = facade
             .find("moqui.llm.LlmApiClient")
             .unwrap()
-            .eq("clientId", moqui_lib::object::Value::string("A2A_CLIENT"))
+            .eq("llmApiClientId", moqui_lib::object::Value::string("A2A_CLIENT"))
             .disable_authz()
             .one()
             .unwrap()
@@ -695,7 +695,7 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
     row(
         "moqui.llm.LlmApiClient",
         &[
-            ("clientId", "A2A_CLIENT"),
+            ("llmApiClientId", "A2A_CLIENT"),
             ("userId", "ann"),
             ("loginKey", &hash),
             ("scopes", "gateway"),

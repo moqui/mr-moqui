@@ -364,8 +364,8 @@ impl ApprovalView {
     pub fn of(row: &EntityValue) -> Self {
         let json_of = |field: &str| text_of(row, field).and_then(|text| serde_json::from_str::<Json>(&text).ok());
         Self {
-            approval_id: text_of(row, "approvalId").unwrap_or_default(),
-            run_id: text_of(row, "runId").unwrap_or_default(),
+            approval_id: text_of(row, "agentApprovalId").unwrap_or_default(),
+            run_id: text_of(row, "agentRunId").unwrap_or_default(),
             tool_call_id: text_of(row, "toolCallId").unwrap_or_default(),
             user_id: text_of(row, "userId").unwrap_or_default(),
             agent_id: text_of(row, "agentId").unwrap_or_default(),
@@ -640,7 +640,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
         judged = Some(verdict);
     }
-    let by_auto = judged.as_ref().is_some_and(|verdict| verdict.decision == Judged::Approve);
+    let by_auto = judged
+        .as_ref()
+        .is_some_and(|verdict| verdict.decision == Judged::Approve);
     ctx.approvals.by_auto = by_auto;
     let policy = by_mode || by_auto || (by_policy && !request.always_asks);
     // a change set's snapshot is what its card shows: the artifacts, the files and their counts
@@ -706,8 +708,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             in_tx(&facade, || {
                 run::held(&facade, &run.run_id, &holder, Hold::Lease)?;
                 let mut row = facade.make_value(APPROVAL)?;
-                row.set("approvalId", Value::string(&approval_id));
-                row.set("runId", Value::string(&run.run_id));
+                row.set("agentApprovalId", Value::string(&approval_id));
+                row.set("agentRunId", Value::string(&run.run_id));
                 row.set("toolCallId", Value::string(&tool_call_id));
                 row.set("userId", Value::string(&ctx.user.user_id));
                 row.set("agentId", Value::string(&ctx.agent.agent_id));
@@ -747,7 +749,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                     .eq("toolCallId", Value::string(&tool_call_id))
                     .for_update(true)
                     .disable_authz()
-                    .update_all([("approvalId".to_string(), Value::string(&approval_id))])?;
+                    .update_all([("agentApprovalId".to_string(), Value::string(&approval_id))])?;
                 Ok(ApprovalView::of(&row))
             })
         })
@@ -838,8 +840,8 @@ fn deny(
                 run::held(facade, &run.run_id, &holder, Hold::Lease)?;
                 let mut row = facade.make_value(APPROVAL)?;
                 for (field, value) in [
-                    ("approvalId", approval_id.as_str()),
-                    ("runId", &run.run_id),
+                    ("agentApprovalId", approval_id.as_str()),
+                    ("agentRunId", &run.run_id),
                     ("toolCallId", &tool_call_id),
                     ("userId", &ctx.user.user_id),
                     ("agentId", &ctx.agent.agent_id),
@@ -866,7 +868,7 @@ fn deny(
                     .eq("toolCallId", Value::string(&tool_call_id))
                     .for_update(true)
                     .disable_authz()
-                    .update_all([("approvalId".to_string(), Value::string(&approval_id))])?;
+                    .update_all([("agentApprovalId".to_string(), Value::string(&approval_id))])?;
                 let stop = auto::denied::after_denial(
                     facade,
                     &run.conversation_id,
@@ -940,7 +942,7 @@ pub(crate) fn denial_name(approval_id: &str) -> &str {
 pub fn load(facade: &EntityFacade, approval_id: &str) -> Result<Option<ApprovalView>, Error> {
     Ok(facade
         .find(APPROVAL)?
-        .eq("approvalId", Value::string(approval_id))
+        .eq("agentApprovalId", Value::string(approval_id))
         .disable_authz()
         .one()?
         .map(|row| ApprovalView::of(&row)))
@@ -980,7 +982,7 @@ fn executed_with(ctx: &TurnContext<'_>, target_name: &str, but: &[Channel]) -> b
     quietly(|| -> Result<bool, Error> {
         Ok(facade
             .find(APPROVAL)?
-            .eq("runId", Value::string(&run.run_id))
+            .eq("agentRunId", Value::string(&run.run_id))
             .eq("targetName", Value::string(target_name))
             .eq("statusId", Value::string(ApprovalStatus::Executed.status_id()))
             .disable_authz()
@@ -1009,10 +1011,10 @@ pub fn executed_args_in_run(ctx: &TurnContext<'_>, target_name: &str) -> Vec<Jso
     quietly(|| -> Result<Vec<Json>, Error> {
         Ok(facade
             .find(APPROVAL)?
-            .eq("runId", Value::string(&run.run_id))
+            .eq("agentRunId", Value::string(&run.run_id))
             .eq("targetName", Value::string(target_name))
             .eq("statusId", Value::string(ApprovalStatus::Executed.status_id()))
-            .order_by("approvalId", false)
+            .order_by("agentApprovalId", false)
             .disable_authz()
             .list()?
             .values()
@@ -1038,7 +1040,7 @@ pub fn for_call(ctx: &TurnContext<'_>) -> Result<Option<ApprovalView>, Error> {
     quietly(|| {
         Ok(facade
             .find(APPROVAL)?
-            .eq("runId", Value::string(&run.run_id))
+            .eq("agentRunId", Value::string(&run.run_id))
             .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
             .order_by("createdDate", true)
             .limit(1)
@@ -1148,7 +1150,7 @@ fn move_status(
 ) -> Result<Option<ApprovalView>, Error> {
     let Some(mut row) = facade
         .find(APPROVAL)?
-        .eq("approvalId", Value::string(approval_id))
+        .eq("agentApprovalId", Value::string(approval_id))
         .for_update(true)
         .disable_authz()
         .one()?
@@ -1312,7 +1314,12 @@ fn learn_from_success(ctx: &TurnContext<'_>, approval_id: &str) {
 }
 
 /// Whether `user_id` keeps lessons now: their memory gate (their preference, or the conversation's own) is open.
-pub(crate) fn lesson_gate_open(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: &str, conversation_id: &str) -> bool {
+pub(crate) fn lesson_gate_open(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    user_id: &str,
+    conversation_id: &str,
+) -> bool {
     let default = crate::facade(factory).conf().assist.memory_default;
     match crate::memory::gate(facade, user_id, Some(conversation_id), default) {
         Ok(gate) => gate.effective(),
@@ -2027,7 +2034,7 @@ pub(crate) fn expire_for_run(facade: &EntityFacade, sink: &mut EventSink, run_id
 pub(crate) fn of_call(facade: &EntityFacade, run_id: &str, tool_call_id: &str) -> Result<Option<ApprovalView>, Error> {
     Ok(facade
         .find(APPROVAL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("toolCallId", Value::string(tool_call_id))
         .order_by("createdDate", true)
         .limit(1)
@@ -2076,7 +2083,7 @@ fn close_open(
 ) -> Result<(), Error> {
     let mut find = facade
         .find(APPROVAL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .condition(Condition::is_in(
             "statusId",
             statuses

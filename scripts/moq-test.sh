@@ -1351,6 +1351,8 @@ check "accept-all runs the Rust acceptance tests" 0 'cargo test-slow$' -- dry "$
 check "accept-all runs the opt-in host tests" 0 'cargo test -p moqui-host --test gate3 --test client_browser --test tui_screens$' -- \
     dry "$M" accept-all
 check "accept-all runs gate3_browser" 0 'cargo test -p moqui-host --test gate3_browser$' -- dry "$M" accept-all
+check "accept-all runs the import evidence" 0 'cargo test -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::$' -- \
+    dry "$M" accept-all
 check "accept-all writes a dated junit directory" 0 '--junit .*/junit/[0-9]{8}-[0-9]{6}$' -- dry "$M" accept-all --junit junit
 check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all app-x
 # the release tasks (scripts/moq/release.sh): crates/moqui-release does the work, release-test runs the suites with their
@@ -1390,6 +1392,30 @@ check "release-version needs a version" 1 'needs the version' -- dry "$M" releas
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
 check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
+# entity compatibility (plans/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
+check "compat-check passes with no snapshot yet" 0 'no snapshot yet' -- dry "$M" compat-check
+check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
+check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
+check "release-test checks entity compatibility" 0 'moq compat-check --nobuild$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test leaves out the old writers without a prior binary" 0 'skipped old writers \(no --prior-binary' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test runs the old writers with the prior binary" 0 'moq old-writers --prior /bin/sh --prior-ref v1.2.3 --nobuild$' -- \
+    dry "$M" release-test --version 9.9.9 --prior-binary /bin/sh --prior-ref v1.2.3 \
+    --skip lints,regression,acceptance,clients,android,build,source
+check "old-writers runs the exercise with the prior release" 0 'compatibility.py --old /bin/sh --new .*/moqui --old-ref v1.2.3$' -- \
+    dry "$M" old-writers --prior /bin/sh --prior-ref v1.2.3
+check "old-writers without a prior binary does nothing" 0 'no --prior binary' -- dry "$M" old-writers
+mkdir -p "$R/compatibility/0.0.9" && printf '{"format":2}\n' >"$R/compatibility/0.0.9/framework.json"
+check "release-test fails the old writers without a prior binary once a release is frozen" 0 'old_writers_missing 0.0.9$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+rm -rf "$R/compatibility"
+check "accept-all gives the import evidence the binary it tests" 0 'env MOQUI_TEST_BINARY=.*/target/release/moqui cargo test -p moqui-host --test it' -- \
+    dry "$M" accept-all
+# the import rehearsal (plans/data-model-review/import/Rehearsal.py): settings never on the command line
+check "import-rehearsal runs the rehearsal with the binary" 0 'Rehearsal.py --binary .*/target/release/moqui --empty-schema .*/moqui-java$' -- \
+    dry "$M" import-rehearsal --empty-schema moqui-java
+check "import-rehearsal refuses a password argument" 1 'private --settings file' -- dry "$M" import-rehearsal --password x
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full

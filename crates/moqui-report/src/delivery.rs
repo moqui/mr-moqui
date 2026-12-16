@@ -1081,7 +1081,10 @@ fn skip_unsent(facade: &EntityFacade, id: &str) -> Result<(), Error> {
     {
         facade
             .find(DELIVERY)?
-            .eq("occurrenceId", Value::string(field(occurrence, "occurrenceId")))
+            .eq(
+                "reportOccurrenceId",
+                Value::string(field(occurrence, "reportOccurrenceId")),
+            )
             .eq("statusId", Value::string(PENDING))
             .update_all([
                 ("statusId".into(), Value::string(SKIPPED)),
@@ -1216,7 +1219,7 @@ pub(crate) fn open_occurrence(
             .list()?
             .iter()
         {
-            settle(facade, field(stale, "occurrenceId"), None)?;
+            settle(facade, field(stale, "reportOccurrenceId"), None)?;
         }
         let key = match instant {
             Some(instant) => format!("{id}:{instant}"),
@@ -1230,7 +1233,7 @@ pub(crate) fn open_occurrence(
         {
             row.set("statusId", Value::string(RUNNING));
             row.update(facade)?;
-            return Ok(field(&row, "occurrenceId").to_owned());
+            return Ok(field(&row, "reportOccurrenceId").to_owned());
         }
         let mut row = facade.make_value(OCCURRENCE)?;
         row.set_sequenced_id_primary(facade)?;
@@ -1252,7 +1255,7 @@ pub(crate) fn open_occurrence(
         row.set("statusId", Value::string(RUNNING));
         row.set("versionNumber", Value::I64(1));
         row.create(facade)?;
-        Ok(field(&row, "occurrenceId").to_owned())
+        Ok(field(&row, "reportOccurrenceId").to_owned())
     })
 }
 
@@ -1265,7 +1268,7 @@ pub(crate) fn reopen_occurrence(
     write(ec, facade, || {
         facade
             .find(OCCURRENCE)?
-            .eq("occurrenceId", Value::string(occurrence_id))
+            .eq("reportOccurrenceId", Value::string(occurrence_id))
             .update_all([("statusId".into(), Value::string(RUNNING))])
             .map(|_| ())
     })
@@ -1281,7 +1284,7 @@ fn settle(
     let deliveries = || {
         facade
             .find(DELIVERY)
-            .map(|find| find.eq("occurrenceId", Value::string(occurrence_id)))
+            .map(|find| find.eq("reportOccurrenceId", Value::string(occurrence_id)))
     };
     deliveries()?.eq("statusId", Value::string(SENDING)).update_all([
         ("statusId".into(), Value::string(UNCERTAIN)),
@@ -1320,7 +1323,7 @@ fn settle(
     };
     let Some(mut row) = facade
         .find(OCCURRENCE)?
-        .eq("occurrenceId", Value::string(occurrence_id))
+        .eq("reportOccurrenceId", Value::string(occurrence_id))
         .one()?
     else {
         return Ok(());
@@ -1349,7 +1352,7 @@ pub(crate) fn close_occurrence(
         if renders > 0 {
             if let Some(mut row) = facade
                 .find(OCCURRENCE)?
-                .eq("occurrenceId", Value::string(occurrence_id))
+                .eq("reportOccurrenceId", Value::string(occurrence_id))
                 .one()?
             {
                 row.set(
@@ -1391,7 +1394,7 @@ fn standing(s: &Sending<'_>, user_id: &str) -> Result<String, Error> {
     Ok(s.facade
         .find(DELIVERY)?
         .use_cache(false)
-        .eq("occurrenceId", Value::string(s.occurrence_id))
+        .eq("reportOccurrenceId", Value::string(s.occurrence_id))
         .eq("userId", Value::string(user_id))
         .eq("channel", Value::string("email"))
         .one()?
@@ -1413,7 +1416,7 @@ fn record(
         let existing = s
             .facade
             .find(DELIVERY)?
-            .eq("occurrenceId", Value::string(s.occurrence_id))
+            .eq("reportOccurrenceId", Value::string(s.occurrence_id))
             .eq("userId", Value::string(&recipient.user_id))
             .eq("channel", Value::string("email"))
             .one()?;
@@ -1423,7 +1426,7 @@ fn record(
             None => {
                 let mut row = s.facade.make_value(DELIVERY)?;
                 row.set_sequenced_id_primary(s.facade)?;
-                row.set("occurrenceId", Value::string(s.occurrence_id));
+                row.set("reportOccurrenceId", Value::string(s.occurrence_id));
                 row.set("userId", Value::string(&recipient.user_id));
                 row.set("channel", Value::string("email"));
                 row
@@ -1447,7 +1450,7 @@ fn record(
                 "attemptCount",
                 Value::I64(number(row.get("attemptCount")).unwrap_or(0) + 1),
             );
-            row.set("attemptDate", Value::I64(moqui_core::user::now_millis()));
+            row.set("lastAttemptDate", Value::I64(moqui_core::user::now_millis()));
         }
         if let Some(message_id) = message_id {
             row.set("messageId", Value::string(message_id));
@@ -1641,7 +1644,7 @@ pub(crate) fn send_each(s: &Sending<'_>, attempted: &mut bool, renders: &mut i64
 
 fn occurrence_json(row: &EntityValue, titled: bool, ec: &ExecutionContext) -> Json {
     let mut json = json!({
-        "occurrenceId": field(row, "occurrenceId"), "screenScheduledId": field(row, "screenScheduledId"),
+        "occurrenceId": field(row, "reportOccurrenceId"), "screenScheduledId": field(row, "screenScheduledId"),
         "occurrenceKind": field(row, "occurrenceKind"), "occurrenceDate": millis(row, "occurrenceDate"),
         "completedDate": millis(row, "completedDate"), "ownerUserId": field(row, "ownerUserId"),
         "scheduleRevision": number(row.get("scheduleRevision")), "definitionId": field(row, "definitionId"),
@@ -1663,9 +1666,9 @@ fn occurrence_json(row: &EntityValue, titled: bool, ec: &ExecutionContext) -> Js
 }
 fn delivery_json(row: &EntityValue) -> Json {
     json!({
-        "deliveryId": field(row, "deliveryId"), "occurrenceId": field(row, "occurrenceId"), "userId": field(row, "userId"),
+        "deliveryId": field(row, "reportRecipientDeliveryId"), "occurrenceId": field(row, "reportOccurrenceId"), "userId": field(row, "userId"),
         "statusId": field(row, "statusId"), "reasonCode": field(row, "reasonCode"),
-        "reason": reason_text(field(row, "reasonCode")), "attemptDate": millis(row, "attemptDate"),
+        "reason": reason_text(field(row, "reasonCode")), "attemptDate": millis(row, "lastAttemptDate"),
         "attemptCount": number(row.get("attemptCount")).unwrap_or(0), "retryable": field(row, "statusId") == FAILED,
         "uncertain": field(row, "statusId") == UNCERTAIN,
     })
@@ -1694,8 +1697,8 @@ fn find_occurrences(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
         let total = mine()?.count()?;
         let mut occurrences = Vec::new();
         for delivery in mine()?
-            .order_by("attemptDate", true)
-            .order_by("deliveryId", true)
+            .order_by("lastAttemptDate", true)
+            .order_by("reportRecipientDeliveryId", true)
             .offset(index * size)
             .limit(size)
             .list()?
@@ -1703,14 +1706,17 @@ fn find_occurrences(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
         {
             let Some(occurrence) = facade
                 .find(OCCURRENCE)?
-                .eq("occurrenceId", Value::string(field(delivery, "occurrenceId")))
+                .eq(
+                    "reportOccurrenceId",
+                    Value::string(field(delivery, "reportOccurrenceId")),
+                )
                 .one()?
             else {
                 continue;
             };
             // what a recipient learns of the run: when, what of, and their own delivery; no counters of the others
             occurrences.push(json!({
-                "occurrenceId": field(&occurrence, "occurrenceId"), "occurrenceDate": millis(&occurrence, "occurrenceDate"),
+                "occurrenceId": field(&occurrence, "reportOccurrenceId"), "occurrenceDate": millis(&occurrence, "occurrenceDate"),
                 "definitionId": field(&occurrence, "definitionId"), "ownerUserId": field(&occurrence, "ownerUserId"),
                 "title": definitions::read(ec, field(&occurrence, "definitionId")).ok().map_or(Json::Null, |d| d["title"].clone()),
                 "ownDelivery": delivery_json(delivery),
@@ -1735,7 +1741,7 @@ fn find_occurrences(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
     let total = scoped()?.count()?;
     let occurrences: Vec<Json> = scoped()?
         .order_by("occurrenceDate", true)
-        .order_by("occurrenceId", true)
+        .order_by("reportOccurrenceId", true)
         .offset(index * size)
         .limit(size)
         .list()?
@@ -1758,7 +1764,7 @@ fn occurrence_for(
     let Some(row) = facade
         .find(OCCURRENCE)?
         .use_cache(false)
-        .eq("occurrenceId", Value::string(occurrence_id))
+        .eq("reportOccurrenceId", Value::string(occurrence_id))
         .one()?
     else {
         return Ok(None);
@@ -1784,8 +1790,8 @@ fn get_occurrence(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
     let deliveries = facade
         .find(DELIVERY)?
         .use_cache(false)
-        .eq("occurrenceId", Value::string(field(&row, "occurrenceId")))
-        .order_by("deliveryId", false)
+        .eq("reportOccurrenceId", Value::string(field(&row, "reportOccurrenceId")))
+        .order_by("reportRecipientDeliveryId", false)
         .list()?;
     let own = deliveries
         .iter()
@@ -1795,7 +1801,7 @@ fn get_occurrence(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) ->
         // a recipient who administers nothing sees their own delivery, and of the run only what their message told them
         let own = own.ok_or_else(missing)?;
         return Ok(out(json!({
-            "occurrence": {"occurrenceId": field(&row, "occurrenceId"), "occurrenceDate": millis(&row, "occurrenceDate"),
+            "occurrence": {"occurrenceId": field(&row, "reportOccurrenceId"), "occurrenceDate": millis(&row, "occurrenceDate"),
                 "definitionId": field(&row, "definitionId"), "renderMode": field(&row, "renderMode"),
                 "title": definitions::read(ec, field(&row, "definitionId")).ok().map_or(Json::Null, |d| d["title"].clone())},
             "deliveries": [], "ownDelivery": own, "administers": false,
@@ -1835,14 +1841,17 @@ fn get_recipient_report(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramete
         let delivery = facade
             .find(DELIVERY)?
             .use_cache(false)
-            .eq("deliveryId", Value::string(text(p, "deliveryId")))
+            .eq("reportRecipientDeliveryId", Value::string(text(p, "deliveryId")))
             .one()?
             .filter(|delivery| field(delivery, "userId") == user && field(delivery, "statusId") == SENT)
             .ok_or_else(missing)?;
         let occurrence = facade
             .find(OCCURRENCE)?
             .use_cache(false)
-            .eq("occurrenceId", Value::string(field(&delivery, "occurrenceId")))
+            .eq(
+                "reportOccurrenceId",
+                Value::string(field(&delivery, "reportOccurrenceId")),
+            )
             .one()?
             .ok_or_else(missing)?;
         (delivery, occurrence)
@@ -1905,8 +1914,8 @@ fn retry_recipients(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
             let delivery = facade
                 .find(DELIVERY)?
                 .use_cache(false)
-                .eq("deliveryId", Value::string(delivery_id))
-                .eq("occurrenceId", Value::string(occurrence_id))
+                .eq("reportRecipientDeliveryId", Value::string(delivery_id))
+                .eq("reportOccurrenceId", Value::string(occurrence_id))
                 .one()?;
             // a batch names each refusal and goes on with the rest
             let refusal = |code: &str, reason: &str| json!({"deliveryId": delivery_id, "retried": false, "reasonCode": code, "reason": reason});
@@ -1938,7 +1947,7 @@ fn retry_recipients(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
         for delivery in facade
             .find(DELIVERY)?
             .use_cache(false)
-            .eq("occurrenceId", Value::string(occurrence_id))
+            .eq("reportOccurrenceId", Value::string(occurrence_id))
             .list()?
             .iter()
             .filter(|delivery| retry.users.contains(field(delivery, "userId")))
@@ -1970,11 +1979,11 @@ fn reconcile_recipient(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameter
         facade
             .find(DELIVERY)?
             .use_cache(false)
-            .eq("deliveryId", Value::string(text(p, "deliveryId")))
+            .eq("reportRecipientDeliveryId", Value::string(text(p, "deliveryId")))
             .one()?
             .ok_or_else(missing)?
     };
-    let occurrence_id = field(&delivery, "occurrenceId").to_owned();
+    let occurrence_id = field(&delivery, "reportOccurrenceId").to_owned();
     occurrence_for(ec, &facade, &occurrence_id, &user)?
         .filter(|(_, owner, _)| *owner)
         .ok_or_else(missing)?;

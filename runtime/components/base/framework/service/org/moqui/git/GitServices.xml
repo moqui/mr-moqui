@@ -73,8 +73,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="mirrorList" type="List"><description>Maps: mirrorId, repositoryId, url, username,
-                hostKeyFingerprint, refPattern, deleteRefs, enabled, hasCredential, lastPushDate, lastResult, lastError,
-                nextAttemptDate, attemptCount, createdByUserId, credentialUserId, createdDate</description></parameter>
+                hostKeyFingerprint (the row's hostKeyHash), refPattern, deleteRefs, enabled (the row's disabled, inverted),
+                hasCredential, lastPushDate, lastAttemptDate, lastResult, lastError, nextAttemptDate, attemptCount,
+                createdByUserId, credentialUserId, createdDate</description></parameter>
         </out-parameters>
     </service>
     <service verb="push" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::push_mirror_now">
@@ -1155,10 +1156,17 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 webhookList = []
                 if (!access.canDelete) { ec.message.addError(ec.resource.expand('You may not see the webhooks of ${repositoryId}', '', {repositoryId})); return }
-                for (const hook of Array.from(ec.entity.find('moqui.resource.GitWebhook').condition('repositoryId', repositoryId).orderBy('webhookId').disableAuthz().list())) {
+                const hooks = Array.from(ec.entity.find('moqui.resource.GitWebhook').condition('repositoryId', repositoryId).orderBy('webhookId').disableAuthz().list())
+                // the last attempt is the webhook's state row (GitWebhookState), not the webhook's
+                const states = {}
+                if (hooks.length) for (const state of ec.entity.find('moqui.resource.GitWebhookState')
+                        .condition('webhookId', 'in', hooks.map((hook) => hook.webhookId)).disableAuthz().list()) states[state.webhookId] = state
+                for (const hook of hooks) {
+                    const state = states[hook.webhookId]
+                    // active is the interface's name: the row keeps disabled (empty is active)
                     webhookList.push({webhookId: hook.webhookId, repositoryId: hook.repositoryId, url: hook.url, events: hook.events,
-                        active: hook.active, description: hook.description, hasSecret: !!hook.secret, createdDate: hook.createdDate,
-                        lastDeliveryDate: hook.lastDeliveryDate, lastDeliveryStatus: hook.lastDeliveryStatus})
+                        active: hook.disabled === 'Y' ? 'N' : 'Y', description: hook.description, hasSecret: !!hook.secret, createdDate: hook.createdDate,
+                        lastDeliveryDate: state?.lastDeliveryDate ?? null, lastDeliveryStatus: state?.lastDeliveryStatus ?? null})
                 }
             ]]></script>
         </actions>
@@ -1192,7 +1200,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const unknown = list.filter((item) => !known.includes(item))
                 if (unknown.length) { ec.message.addError('Not webhook events: ' + unknown.join(', ')); return }
                 const fields = {repositoryId, url: target, events: list.join(',') || null,
-                    active: (active === false || active === 'N' || active === 'false') ? 'N' : 'Y', description: description || null}
+                    disabled: (active === false || active === 'N' || active === 'false') ? 'Y' : null, description: description || null}
                 if (secret) fields.secret = secret
                 let hook = webhookId ? ec.entity.find('moqui.resource.GitWebhook').condition('webhookId', webhookId).disableAuthz().one() : null
                 if (hook && hook.repositoryId !== repositoryId) { ec.message.addError('Webhook ' + webhookId + ' is not of repository ' + repositoryId); return }
@@ -1229,6 +1237,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!access.canDelete) { ec.message.addError(ec.resource.expand('You may not change the webhooks of ${repositoryId}', '', {repositoryId: hook.repositoryId})); return }
                 ec.entity.find('moqui.service.message.SystemMessage').condition({systemMessageTypeId: 'GitWebhook', receiverId: webhookId, statusId: 'SmsgProduced'})
                         .disableAuthz().updateAll({statusId: 'SmsgCancelled'})
+                ec.entity.find('moqui.resource.GitWebhookState').condition('webhookId', webhookId).disableAuthz().deleteAll()
                 hook.delete()
             ]]></script>
         </actions>

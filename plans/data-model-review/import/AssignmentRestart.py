@@ -22,6 +22,10 @@ from measure import execute, report
 
 os.umask(0o077)
 binary = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import binary as build  # noqa: E402
+
+build.check(binary, ROOT)
 snapshot = json.loads((JAVA / "source.json").read_text())["snapshot"]
 assert hashlib.sha256((JAVA / "source.dump").read_bytes()).hexdigest() == snapshot
 work = Path(tempfile.mkdtemp(prefix="assignments-", dir=WORK))
@@ -45,13 +49,10 @@ owner_packages = {
     "budget_party": "mantle.other.budget",
     "budget_revision": "mantle.other.budget",
     "budget_revision_impact": "mantle.other.budget",
-    "budget_scenario_application": "mantle.other.budget",
     "tax_statement": "mantle.other.tax",
     "return_header": "mantle.order.return",
-    "return_contact_mech": "mantle.order.return",
     "return_item": "mantle.order.return",
     "return_item_billing": "mantle.order.return",
-    "return_system_message": "mantle.order.return",
     "request": "mantle.request",
     "requirement": "mantle.request.requirement",
     "work_effort": "mantle.work.effort",
@@ -66,17 +67,25 @@ owner_packages = {
 if owners:
     sets = {"java-owners": list(owner_packages)}
 orders = sys.argv[2:] == ["--orders"]
+ledger = sys.argv[2:] == ["--ledger"]
 payments = sys.argv[2:] == ["--payments"]
 invoices = payments or sys.argv[2:] == ["--invoices"]
 if invoices:
     sets = {"java-invoices": ["invoice", "invoice_organization", "invoice_item", "invoice_party"]}
+shipment_tables = ["shipment", "shipment_item", "shipment_route_segment", "shipment_package", "shipment_package_content",
+                   "shipment_package_route_seg", "shipment_package_label"]
 if orders:
-    sets = {"java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
+    # the shipments come first: the order set's shipment lines name their items
+    sets = {"java-shipments": shipment_tables, "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
                             "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
                             "shipment_item_source", "order_content"]}
 if payments or orders:
     sets["java-payments"] = ["payment", "payment_application", "payment_organization", "payment_leg", "acctg_trans",
                              "acctg_trans_entry", "payment_method_trans"]
+if orders:
+    sets["java-payments"].append("payment_gateway_response")
+if ledger:
+    sets = {"java-ledger": ["acctg_trans", "acctg_trans_entry", "payment_method_trans"]}
 content = sys.argv[2:] == ["--content"]
 if content:
     stored = ["db_resource", "db_resource_file", "db_resource_file_history"]
@@ -87,7 +96,9 @@ if prices:
 audit = sys.argv[2:] == ["--audit"]
 if audit:
     # Run last in each target, over the key maps of the sets before it.
+    # the shipments before the orders, whose shipment lines name their items
     sets = {"java-sequences": ["sequence_value_item"], "java-party-contacts": ["party_contact_mech"], "java-asset-links": sets["java-asset-links"],
+            "java-shipments": shipment_tables,
             "java-orders": ["order_header", "order_part", "order_item", "order_part_contact_mech", "order_part_party",
                             "order_part_term", "order_item_party", "order_item_work_effort", "order_item_billing",
                             "shipment_item_source", "order_content"],
@@ -97,7 +108,7 @@ if notes:
     sets = {"java-notes": ["communication_event", "communication_event_party", "request_comm_event",
                            "work_effort_comm_event", "order_communication_event", "communication_event_record",
                            "communication_event_purpose"]}
-assert audit or prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
+assert ledger or audit or prices or notes or content or orders or invoices or owners or store or people or business or marketing or len(sys.argv) == 2
 marketing_packages = {
     "marketing_campaign": "mantle.marketing.campaign",
     "marketing_campaign_party": "mantle.marketing.campaign",
@@ -141,14 +152,16 @@ def artifact(name):
     if audit and not name.startswith("asset_"):
         package = {"party_contact_mech": "mantle.party.contact", "entity_audit_log": "moqui.entity",
                    "sequence_value_item": "moqui.entity",
-                   "shipment_item_source": "mantle.shipment"}.get(name, "mantle.order")
+                   "shipment_item_source": "mantle.shipment"}.get(name, "mantle.shipment" if name.startswith("shipment")
+                                                                  else "mantle.order")
     if invoices:
         package = "mantle.account.invoice"
     if orders:
-        package = "mantle.shipment" if name == "shipment_item_source" else "mantle.order"
-    if (payments or orders) and name in sets["java-payments"]:
+        package = "mantle.shipment" if name.startswith("shipment") else "mantle.order"
+    if (payments or orders or ledger) and name in sets.get("java-payments", sets.get("java-ledger", [])):
         package = "mantle.ledger.transaction" if name.startswith("acctg_") else (
-            "mantle.account.method" if name == "payment_method_trans" else "mantle.account.payment")
+            "mantle.account.method" if name in ("payment_method_trans", "payment_gateway_response")
+            else "mantle.account.payment")
     if owners:
         package = owner_packages[name]
     if store:
@@ -172,7 +185,7 @@ reversal_auth = """<moqui.security.ArtifactGroup artifactGroupId="ProofPosting" 
     <moqui.security.ArtifactGroupMember artifactGroupId="ProofPosting" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"
         inheritAuthz="N" artifactName="mantle.ledger.transaction.AcctgTrans"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="SnapshotLink" userGroupId="ImportMapping" artifactGroupId="ProofPosting"
-        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes else ""
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_UPDATE"/>""" if payments or orders or notes or ledger else ""
 if notes:
     reversal_auth = reversal_auth.replace("mantle.ledger.transaction.AcctgTrans", "mantle.party.communication.CommunicationEvent").replace("Link imported reversals", "Link imported messages")
 if audit:
@@ -263,8 +276,20 @@ order_parents = """<entity-facade-xml type="install">
 <mantle.party.PartyRole partyId="PROOF_A" roleTypeId="OrgInternal"/>
 <mantle.party.PartyRole partyId="PROOF_B" roleTypeId="OrgInternal"/>
 <mantle.product.Product productId="PROOF_STOCK" productName="Shipped product"/>
-<mantle.shipment.Shipment shipmentId="PROOF_SHIP" fromPartyId="PROOF_B" toPartyId="PROOF_CUSTOMER"/>
-<mantle.shipment.ShipmentItem shipmentId="PROOF_SHIP" productId="PROOF_STOCK" quantity="2"/>
+</entity-facade-xml>"""
+# java-shipments brings the shipments, before java-orders; their facilities are the target's
+shipment_parents = order_parents.replace("</entity-facade-xml>", """
+<mantle.facility.Facility facilityId="PROOF_WH1" ownerPartyId="PROOF_B"/>
+<mantle.facility.Facility facilityId="PROOF_WH2" ownerPartyId="PROOF_B"/>
+</entity-facade-xml>""")
+ledger_parents = """<entity-facade-xml type="install">
+<mantle.party.Party partyId="PROOF_B" partyTypeEnumId="PtyOrganization"/>
+<mantle.party.PartyRole partyId="PROOF_B" roleTypeId="OrgInternal"/>
+<mantle.ledger.account.GlAccount glAccountId="PROOF_CASH" glAccountClassEnumId="CASH_EQUIVALENT" accountName="Checking"/>
+<mantle.ledger.account.GlAccount glAccountId="PROOF_COGS" glAccountClassEnumId="COST_OF_SALES" accountName="Cost of sales"/>
+<mantle.ledger.account.GlAccount glAccountId="PROOF_FEES" glAccountClassEnumId="GEN_ADMIN_EXPENSE" accountName="Bank fees"/>
+<mantle.ledger.account.GlAccount glAccountId="PROOF_STOCK" glAccountClassEnumId="INVENTORY_ASSET" accountName="Inventory"/>
+<mantle.account.method.PaymentMethod paymentMethodId="PROOF_BANK" ownerPartyId="PROOF_B" paymentMethodTypeEnumId="PmtBankAccount"/>
 </entity-facade-xml>"""
 content_parents = owner_parents.replace("</entity-facade-xml>", """
 <mantle.request.Request requestId="PROOF_CASE" organizationPartyId="PROOF_ORG"/>
@@ -294,11 +319,15 @@ audit_parents = order_parents.replace("</entity-facade-xml>", """
 <moqui.entity.SequenceValueItem seqName="PROOF_BEHIND" seqNum="100050"/>
 </entity-facade-xml>""")
 fixture, parent_xml = (
-    ("audit", audit_parents) if audit else
+    ("audit", audit_parents.replace("</entity-facade-xml>", """
+<mantle.facility.Facility facilityId="PROOF_WH1" ownerPartyId="PROOF_B"/>
+<mantle.facility.Facility facilityId="PROOF_WH2" ownerPartyId="PROOF_B"/>
+</entity-facade-xml>""")) if audit else
     ("prices", price_parents) if prices else
     ("notes", notes_parents) if notes else
     ("content", content_parents) if content else
-    ("orders", order_parents) if orders else
+    ("orders", shipment_parents) if orders else
+    ("ledger", ledger_parents) if ledger else
     ("invoices", owner_parents) if invoices else
     ("owners", owner_parents) if owners else
     ("store-policies", store_parents) if store else
@@ -383,15 +412,24 @@ if owners:
 if invoices:
     src = ["invoice", "invoice_item", "invoice_party", "party_role", "acctg_trans", "entity_audit_log"]
 if audit:
-    src = tables + ["party_role", "uom", "product_store", "shipment", "shipment_route_segment", "facility", "asset",
-                    "asset_issuance", "asset_receipt", "invoice", "payment"]
+    src = [t for t in tables if t != "shipment_package_label"] + [
+        "party_role", "uom", "product_store", "shipment_contact_mech", "shipment_party", "facility", "asset",
+        "asset_issuance", "asset_receipt", "invoice", "payment"]
 if payments:
     src.append("order_header")
 if orders:
     src = sets["java-orders"] + ["party_role", "uom", "product_store", "shipment", "shipment_route_segment", "facility",
-                                 "asset", "asset_issuance", "asset_receipt", "invoice", "invoice_item", "acctg_trans"]
+                                 "asset", "asset_issuance", "asset_receipt", "invoice", "invoice_item", "acctg_trans",
+                                 "shipment_item", "shipment_contact_mech", "shipment_party", "shipment_package",
+                                 "shipment_package_content", "shipment_package_route_seg"]
 if payments or orders:
-    src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry"])
+    src.extend(["payment", "payment_application", "payment_method", "payment_method_file", "payment_method_trans", "acctg_trans_entry",
+                "payment_gateway_response"])
+if ledger:
+    # the postings, the payment evidence the statement lines are read with, and what a posting may name
+    src = ["acctg_trans", "acctg_trans_entry", "payment_method_trans", "party_role", "payment_method", "payment_method_file",
+           "payment", "invoice", "asset", "asset_issuance", "asset_receipt", "physical_inventory", "shipment", "work_effort",
+           "financial_account_trans", "party", "gl_journal", "gl_account", "product"]
 if content:
     src = stored + [
            "party", "party_role", "facility", "product_store", "work_effort", "work_effort_party", "request_party", "asset",
@@ -414,8 +452,10 @@ keys = {fields[0]: fields[3] for line in (here / "inventory.tsv").read_text().sp
         if len(fields := line.split("\t")) > 3}
 sql = ddl + [f"ALTER TABLE {t} ADD PRIMARY KEY ({keys[t]})" for t in src]
 if audit:
-    sql.append((here / "orders-v1.sql").read_text().strip())
+    sql.extend((here / f"{name}-v1.sql").read_text().strip() for name in ["orders", "shipments"])
 sql.append((here / f"{fixture}-v1.sql").read_text().strip())
+if orders:
+    sql.extend((here / f"{name}-v1.sql").read_text().strip() for name in ["shipments", "captures"])
 if payments:
     sql.append((here / "payments-v1.sql").read_text().strip())
 snapshot = hashlib.sha256("\n".join(sql).encode()).hexdigest()
@@ -544,6 +584,9 @@ def load(name):
             if expected == "verified":
                 assert use["purpose"] == "invoice-pdf"
         return values + [files, logo]
+    if ledger:
+        check_ledger(dict(zip(tables, values, strict=True)))
+        return values
     if orders:
         saved = dict(zip(tables, values, strict=True))
         for rows in values:
@@ -559,7 +602,8 @@ def load(name):
             ("PROOF_BILL", "PROOF_ORG", "payable", "InvoiceReceived"),
             ("PROOF_SHARED", "PROOF_OTHER", "payable", "InvoiceApproved"),
             ("PROOF_SHARED", "PROOF_ORG", "receivable", "InvoiceSent")]
-        assert all(b["approved_date"] is None and b["approved_by_user_id"] is None for b in books)
+        # no approver is supplied: a book keeps none (its approval is in mantle.approval, M5)
+        assert all(b.get("approved_date") is None and b.get("approved_by_user_id") is None for b in books)
         assert all(row["invoice_to_party_id"] == ("PROOF_ORG" if row["invoice_id"] == "PROOF_BILL" else "PROOF_OTHER")
                    for row in items + parties)
         if payments:
@@ -664,7 +708,16 @@ def check_orders(data):
     assert sibling["display_id"] is None and sibling["external_id"] is None
     assert len(data["shipment_item_source"]) == 2
     assert len(data["order_item"]) == 4 and len(data["order_part"]) == 3
-    assert len(data["payment"]) == len(data["payment_organization"]) == len(data["payment_leg"]) == 2
+    # PROOF_CARD moves once for each of its two captures (captures-v1.sql)
+    assert len(data["payment"]) == len(data["payment_organization"]) == 3 and len(data["payment_leg"]) == 4
+    captures = sorted((r for r in data["payment_leg"] if r["payment_gateway_response_id"]), key=lambda r: r["amount"])
+    assert [(r["payment_id"], r["payment_gateway_response_id"], r["amount"], r["organization_party_id"], r["leg_role"])
+            for r in captures] == [("PROOF_CARD", "PROOF_CAPTURE_B", 36, "PROOF_B", "incoming"),
+                                   ("PROOF_CARD", "PROOF_CAPTURE_A", 54, "PROOF_B", "incoming")]
+    assert len(data["payment_gateway_response"]) == 4
+    assert all(r["scope_to_party_id"] == "PROOF_B" and r["scope_from_party_id"] == "PROOF_CUSTOMER"
+               for r in data["payment_gateway_response"])
+    check_shipments(data)
     for order, org, seq, unit, discount, pay, amount in [
         (sibling, "PROOF_A", "01", 60, -6, "PROOF_PART", 10),
         (lead, "PROOF_B", "02", 40, -4, "PROOF_SHARED", 30),
@@ -690,7 +743,7 @@ def check_orders(data):
         else:
             assert payment["order_part_seq_id"] == seq and payment["is_group_payment"] is None
         book, = [r for r in data["payment_organization"] if r["payment_id"] == pay]
-        leg, = [r for r in data["payment_leg"] if r["payment_id"] == pay]
+        leg, = [r for r in data["payment_leg"] if r["payment_id"] == pay and not r["payment_gateway_response_id"]]
         assert (book["organization_party_id"], book["direction"]) == (org, "receivable")
         assert (leg["organization_party_id"], leg["leg_role"], leg["amount"]) == (org, "incoming", amount)
     document, = data["order_content"]
@@ -698,7 +751,44 @@ def check_orders(data):
         "PROOF_A", sibling["order_id"], "0001")
     assert all(not data[t] for t in tables if t not in {
         "order_header", "order_part", "order_item", "order_content", "shipment_item_source",
-        "payment", "payment_leg", "payment_organization"})
+        "payment", "payment_leg", "payment_organization", "payment_gateway_response", *shipment_tables})
+
+
+def check_shipments(data):
+    assert sorted(r["shipment_id"] for r in data["shipment"]) == ["PROOF_MOVE", "PROOF_SHIP"]
+    assert [(r["shipment_id"], r["product_id"], r["quantity"]) for r in data["shipment_item"]] == [
+        ("PROOF_SHIP", "PROOF_STOCK", 2)]
+    assert len(data["shipment_route_segment"]) == len(data["shipment_package"]) == 2
+    assert len(data["shipment_package_content"]) == 1
+    # the shipment of two sellers' lines has no organization; the transfer between PROOF_B's facilities is PROOF_B's
+    segments = {r["shipment_id"]: r for r in data["shipment_package_route_seg"]}
+    assert (segments["PROOF_SHIP"]["organization_party_id"], segments["PROOF_MOVE"]["organization_party_id"]) == (
+        None, "PROOF_B")
+    assert segments["PROOF_SHIP"]["return_tracking_code"] == "RT-TYPED"
+    labels = sorted(data["shipment_package_label"], key=lambda r: r["shipment_id"])
+    assert [(r["shipment_id"], r["is_return_label"], r["status_id"], r["tracking_code"], r["gateway_label_id"],
+             r["gateway_refund_id"], r["label_amount"], r["label_amount_uom_id"], r["carrier_party_id"],
+             r["organization_party_id"]) for r in labels] == [
+        ("PROOF_MOVE", "Y", "SplIssued", "1Z002", "LBL-2", None, 4.25, "USD", "_NA_", "PROOF_B"),
+        ("PROOF_SHIP", "N", "SplRefunded", "1Z001", "LBL-1", "RF-1", 7.5, "USD", "_NA_", None)]
+    assert all(r["shipment_package_label_id"].startswith("JAVA_SL_") and r["issued_date"] for r in labels)
+
+
+def check_ledger(data):
+    posts = {r["acctg_trans_id"]: r for r in data["acctg_trans"]}
+    assert sorted(posts) == ["PROOF_DRAFT", "PROOF_FEE", "PROOF_ISSUED", "PROOF_UNISSUED"]
+    assert all(p["organization_party_id"] == "PROOF_B" for p in posts.values())
+    assert posts["PROOF_DRAFT"]["is_posted"] == "N" and posts["PROOF_ISSUED"]["transaction_date"].startswith("2024-01-15")
+    assert posts["PROOF_ISSUED"]["reversed_by_acctg_trans_id"] == "PROOF_UNISSUED"
+    assert posts["PROOF_UNISSUED"]["reverse_of_acctg_trans_id"] == "PROOF_ISSUED"
+    assert len(data["acctg_trans_entry"]) == 7
+    for post in ("PROOF_FEE", "PROOF_ISSUED", "PROOF_UNISSUED"):
+        entries = [e for e in data["acctg_trans_entry"] if e["acctg_trans_id"] == post]
+        assert sum(e["amount"] for e in entries if e["debit_credit_flag"] == "D") == sum(
+            e["amount"] for e in entries if e["debit_credit_flag"] == "C"), post
+    line, = data["payment_method_trans"]
+    assert (line["organization_party_id"], line["acctg_trans_id"], line["payment_leg_id"]) == (
+        "PROOF_B", "PROOF_FEE", None)
 
 
 def check_audit(data):
@@ -741,20 +831,51 @@ def check_order_maps(db, kind, data):
             ("order_item_seller_2", (oid, "0003")): (sibling, "0003"),
         }
         exclusions["order_header_seller_2", ("PROOF_SINGLE",)] = "no_sibling"
+        # neither order recurs: no OrderRecurrence for either, nor for a seller's order (K5)
+        for mapping in ["order_recurrence", "order_recurrence_seller_2"]:
+            for order in [oid, "PROOF_SINGLE"]:
+                exclusions[mapping, (order,)] = "not_recurring"
         for seq, seller, source in [("01", sibling, "PROOF_SRC_A"), ("02", oid, "PROOF_SRC_B")]:
             expected["order_part", (oid, seq)] = (seller, seq)
             expected["order_item", (oid, "00" + seq)] = (seller, "00" + seq)
             expected["shipment_item_source", (source,)] = (source,)
             exclusions["order_item_seller_2", (oid, "00" + seq)] = "no_allocation"
+    elif kind == "java-shipments":
+        def label(key, role):
+            encoded = json.dumps([{"Text": part} for part in key], separators=(",", ":"))
+            return ("JAVA_SL_" + hashlib.sha256((encoded + role).encode()).hexdigest()[:32],)
+        for ship in ["PROOF_MOVE", "PROOF_SHIP"]:
+            expected["shipment", (ship,)] = (ship,)
+            for table in ["shipment_route_segment", "shipment_package"]:
+                expected[table, (ship, "01")] = (ship, "01")
+            expected["shipment_package_route_seg", (ship, "01", "01")] = (ship, "01", "01")
+        expected["shipment_item", ("PROOF_SHIP", "PROOF_STOCK")] = ("PROOF_SHIP", "PROOF_STOCK")
+        expected["shipment_package_content", ("PROOF_SHIP", "01", "PROOF_STOCK")] = ("PROOF_SHIP", "01", "PROOF_STOCK")
+        expected["shipment_label_out", ("PROOF_SHIP", "01", "01")] = label(("PROOF_SHIP", "01", "01"), "outgoing")
+        expected["shipment_label_return", ("PROOF_MOVE", "01", "01")] = label(("PROOF_MOVE", "01", "01"), "return")
+        exclusions["shipment_label_return", ("PROOF_SHIP", "01", "01")] = "tracking_by_hand"
+        exclusions["shipment_label_out", ("PROOF_MOVE", "01", "01")] = "no_label"
     else:
         for row in data["payment_leg"]:
             payment = row["payment_id"]
             expected["payment", (payment,)] = (payment,)
             expected["payment_in", (payment,)] = (payment, row["organization_party_id"], "receivable")
-            expected["leg_in", (payment,)] = (row["payment_leg_id"],)
+            if row["payment_gateway_response_id"]:
+                # a capture of the shared PROOF_CARD: the payment's own leg moves per capture
+                expected["capture_leg_in", (row["payment_gateway_response_id"],)] = (row["payment_leg_id"],)
+                exclusions["capture_leg_out", (row["payment_gateway_response_id"],)] = "no_movement"
+                exclusions["leg_in", (payment,)] = "moves_per_capture"
+            else:
+                expected["leg_in", (payment,)] = (row["payment_leg_id"],)
             exclusions["payment_seller_2", (payment,)] = "no_seller_application"
             for name in ["payment_out", "leg_out"]:
                 exclusions[name, (payment,)] = "no_movement"
+        for row in data["payment_gateway_response"]:
+            response = row["payment_gateway_response_id"]
+            expected["payment_gateway_response", (response,)] = (response,)
+            if response in ("PROOF_AUTH", "PROOF_DECLINED"):
+                for name in ["capture_leg_out", "capture_leg_in"]:
+                    exclusions[name, (response,)] = "not_a_capture"
 
     def key(encoded):
         return tuple(v["Text"] for v in json.loads(encoded))

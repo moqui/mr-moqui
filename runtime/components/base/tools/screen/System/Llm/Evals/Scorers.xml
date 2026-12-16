@@ -40,6 +40,7 @@
             const unrun = a => { const s = scorers[a.scorerId]; return !a.attachedByUserId && s?.scorerTypeEnumId === 'AgstService' && !own.includes(s.serviceName) }
             liveList = Array.from(ec.entity.find('moqui.agent.AgentScorerAttach').disableAuthz().list()).filter(a => a.agentId && live(a))
                 .map(a => Object.assign(a.getMap(), {scorerName: names[a.scorerId] || a.scorerId, rate: Math.round(num(a.samplingRate) * 100) + '%',
+                    lastScoredDate: ec.entity.find('moqui.agent.AgentScorerAttachState').condition('attachId', a.attachId).disableAuthz().one()?.lastScoredDate,
                     note: unrun(a) ? ec.l10n.localize('No attacher: not run. Attach it again.') : ''}))
             agentOptions = Array.from(ec.entity.find('moqui.agent.AgentDefinition').disableAuthz().list()).map(a => ({value: a.agentId, label: a.agentName || a.agentId}))
         ]]></script>

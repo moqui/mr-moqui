@@ -200,7 +200,9 @@ impl GitProvider {
             let provider = GitProvider { inner };
             let body = &message.body;
             let clear_all = body.get("clearAll").and_then(serde_json::Value::as_bool) == Some(true);
-            if !clear_all && body.get("entityName").and_then(serde_json::Value::as_str) != Some(GIT_REPOSITORY) {
+            // a push, fetch or collection writes the repository's state (GitRepositoryState), a person its row
+            let named = body.get("entityName").and_then(serde_json::Value::as_str);
+            if !clear_all && named != Some(GIT_REPOSITORY) && named != Some(super::GIT_REPOSITORY_STATE) {
                 return;
             }
             let keys: Vec<&serde_json::Value> = match body.get("primaryKeys").and_then(serde_json::Value::as_array) {

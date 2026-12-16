@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             key: it needs its own. An endpoint URL is admin configuration and may be local (LM Studio, llama.cpp, Ollama);
             allowPrivateNetwork is for the private addresses that are not loopback. isLocal marks an endpoint whose data
             stays on the site, for agents limited to local endpoints.</description>
-        <field name="endpointId" type="id" is-pk="true"/>
+        <field name="llmEndpointId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="protocol" type="text-short"><description>chat-completions, responses, anthropic-messages, fake or local</description></field>
         <field name="baseUrl" type="text-medium"/>
@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authScheme" type="text-short"><description>The prefix of the key in the auth header, as Bearer; empty
             is the protocol's own</description></field>
         <field name="apiKey" type="text-medium" encrypt="true"/>
-        <field name="headersJson" type="text-long"><description>More request headers, a JSON object of name to value</description></field>
+        <field name="headersJson" type="text-very-long"><description>More request headers, a JSON object of name to value</description></field>
         <field name="connectTimeout" type="number-integer"><description>Seconds; empty is 10</description></field>
         <field name="idleTimeout" type="number-integer"><description>Seconds without a byte of the response before the
             call fails as retryable; empty is 120</description></field>
@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="disabled" type="text-indicator"/>
         <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="many" related="moqui.llm.LlmModel" short-alias="models">
-            <key-map field-name="endpointId"/></relationship>
+            <key-map field-name="llmEndpointId"/></relationship>
     </entity>
 
     <entity entity-name="LlmModel" package="moqui.llm" use="configuration" cache="true">
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             apiConfigJson is a patch applied to every request first. The behavior fields are for small models
             (plan 7.9); empty is the default the conf gives, then the framework's. charsPerToken is calibrated from usage.</description>
         <field name="modelId" type="id" is-pk="true"/>
-        <field name="endpointId" type="id"/>
+        <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="description" type="text-medium"/>
         <field name="tier" type="text-short"><description>fast, balanced or thorough</description></field>
@@ -72,8 +72,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="priceCacheWrite" type="currency-precise"/>
         <field name="priceOutput" type="currency-precise"/>
         <field name="currencyUomId" type="id"/>
-        <field name="reasoningJson" type="text-long"/>
-        <field name="apiConfigJson" type="text-long"/>
+        <field name="reasoningJson" type="text-very-long"/>
+        <field name="apiConfigJson" type="text-very-long"/>
         <field name="toolMode" type="text-short"><description>native or json</description></field>
         <field name="parallelToolCalls" type="text-indicator"/>
         <field name="promptVariant" type="text-short"><description>standard or small</description></field>
@@ -163,10 +163,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mode" type="text-short"><description>embed, classify, stt, tts, vad or chat</description></field>
         <field name="scriptLocation" type="text-long"><description>component://... or the path of a .js file in the
             model's directory</description></field>
-        <field name="scriptSha256" type="id-long"><description>The SHA-256 the script was confirmed with</description></field>
+        <field name="scriptHash" type="id-long"><description>The SHA-256 the script was confirmed with</description></field>
         <field name="confirmedByUserId" type="id"/>
         <field name="confirmedDate" type="date-time"/>
-        <field name="settingsJson" type="text-long"/>
+        <field name="settingsJson" type="text-very-long"/>
         <field name="contextLength" type="number-integer"/>
         <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
             login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAgents and allowedAliases are
             comma lists, empty for all the user may use. The quota fields override the user's daily quota for this
             client.</description>
-        <field name="clientId" type="id" is-pk="true"/>
+        <field name="llmApiClientId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="appPasswordId" type="id"/>
@@ -249,12 +249,12 @@ along with this software (see the LICENSE.md file). If not, see
             call. requestJson and responseJson are kept only with content-log on, redacted, and cleared after its
             retention-days (clean#LlmCallContent).</description>
         <field name="callId" type="id" is-pk="true"/>
-        <field name="runId" type="id"/>
+        <field name="agentRunId" type="id"/>
         <field name="stepSeq" type="number-integer"/>
         <field name="userId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="modelId" type="id"/>
-        <field name="endpointId" type="id"/>
+        <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="protocol" type="text-short"/>
         <field name="source" type="text-short"/>
@@ -284,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <index name="LLM_CALL_USER_DATE"><index-field name="userId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_DATE"><index-field name="startDate"/></index>
-        <index name="LLM_CALL_RUN"><index-field name="runId"/><index-field name="stepSeq"/></index>
+        <index name="LLM_CALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
         <index name="LLM_CALL_MODEL"><index-field name="modelId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_CLIENT_DATE"><index-field name="clientId"/><index-field name="startDate"/></index>
     </entity>
@@ -292,18 +292,18 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="LlmQuotaReservation" package="moqui.llm" runtime="true" use="transactional" cache="never">
         <description>What a model call admitted against the quotas may use at most (its prompt and its output limit, and
             their cost), counted with the finished calls until the call's LlmCall row is written, then deleted. One left
-            past expiresDate (a node that stopped mid-call) no longer counts and is deleted at a later admission.
+            past expireDate (a node that stopped mid-call) no longer counts and is deleted at a later admission.
             source is the quota scope it was admitted for (agent, gateway, api).</description>
-        <field name="reservationId" type="id" is-pk="true"/>
+        <field name="llmQuotaReservationId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="clientId" type="id"/>
         <field name="source" type="text-short"/>
         <field name="tokens" type="number-integer"/>
         <field name="cost" type="currency-precise"/>
         <field name="createdDate" type="date-time"/>
-        <field name="expiresDate" type="date-time"/>
-        <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expiresDate"/></index>
-        <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expiresDate"/></index>
+        <field name="expireDate" type="date-time"/>
+        <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expireDate"/></index>
+        <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expireDate"/></index>
     </entity>
     <!-- An admission locks a moqui.server.NamedLock row of scope LlmQuota (user:userId, client:clientId), so admissions
         of one user or client on any node check and reserve one at a time (crates/moqui-llm/src/usage.rs). -->
@@ -386,12 +386,12 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
     <view-entity entity-name="LlmQuotaReservationSummary" package="moqui.llm">
         <description>LlmQuotaReservation summed for the quota checks: a find that selects only tokens and cost reads one
-            row of the reservations its conditions match (on userId, clientId, source, expiresDate).</description>
+            row of the reservations its conditions match (on userId, clientId, source, expireDate).</description>
         <member-entity entity-alias="LQR" entity-name="moqui.llm.LlmQuotaReservation"/>
         <alias entity-alias="LQR" name="userId"/>
         <alias entity-alias="LQR" name="clientId"/>
         <alias entity-alias="LQR" name="source"/>
-        <alias entity-alias="LQR" name="expiresDate"/>
+        <alias entity-alias="LQR" name="expireDate"/>
         <alias entity-alias="LQR" name="tokens" function="sum"/>
         <alias entity-alias="LQR" name="cost" function="sum"/>
     </view-entity>

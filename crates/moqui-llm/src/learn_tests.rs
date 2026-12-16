@@ -417,7 +417,7 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
         let mut call = bed.facade.make_value("moqui.agent.AgentToolCall").unwrap();
         call.set_sequenced_id_primary(&bed.facade).unwrap();
         for (field, value) in [
-            ("runId", Value::string(&done.run_id)),
+            ("agentRunId", Value::string(&done.run_id)),
             ("toolName", Value::string("screen")),
             ("argumentsJson", Value::string(arguments.to_string())),
             ("statusId", Value::string("AgtcDone")),

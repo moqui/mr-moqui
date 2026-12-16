@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="DevAideAudit" package="moqui.dev" use="transactional" cache="never">
         <description>A write of the dev-aide: a save, create, move, delete, or a git command that writes, with who, where,
             the file's hashes before and after, and a JSON detail.</description>
-        <field name="auditId" type="id" is-pk="true"/>
+        <field name="devAideAuditId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="auditDate" type="date-time"/>
         <field name="actionEnumId" type="id"><description>DAA_SAVE, DAA_CREATE, DAA_MOVE, DAA_DELETE, DAA_GIT, DAA_DDL, DAA_LOAD, DAA_TRY</description></field>
@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hashAfter" type="text-medium"/>
         <field name="detail" type="text-very-long"/>
         <field name="agentRunId" type="id"><description>When an agent proposed the write</description></field>
-        <field name="approvalId" type="id"/>
+        <field name="agentApprovalId" type="id"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one" title="DevAideAction" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setupJson" type="text-very-long"><description>What Connect set: the myaddons.xml repository (and
             whether it set the default one), the task source and app, the .env lines, the git credential, and how the token
             came (an app sign-in, whose key Remove ends on the server, or a pasted one)</description></field>
-        <field name="envPriorJson" type="text-long" encrypt="true"><description>The .env lines of the model endpoint as
+        <field name="envPriorJson" type="text-very-long" encrypt="true"><description>The .env lines of the model endpoint as
             the file had them before Connect wrote the gateway's: Remove puts them back where the lines are still
             Connect's</description></field>
         <field name="gatewayKey" type="text-medium" encrypt="true"><description>The key for the server's LLM gateway
