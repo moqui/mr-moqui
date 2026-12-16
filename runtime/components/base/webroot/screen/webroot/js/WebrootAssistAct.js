@@ -69,13 +69,23 @@
     // how long an act is shown before it is done, and how long the page has to draw what came of it
     page.pace = { shown: 500, drawn: 350 };
     const WAIT = 3000;
-    // a dialog, a menu or a section that is still opening or closing, by the classes Vue has on it until then: not all of it can be read yet
-    const moving = () => !!root.document.querySelector("[class*='-enter-active'], [class*='-leave-active']");
-    // once nothing of the load is asked any more and nothing moves, or after WAIT
+    // what is still opening or closing, so that not all of it can be read yet: by the classes Vue has on it until then, and a menu
+    // that Quasar keeps hidden until it has its place
+    const moving = () => !!root.document.querySelector("[class*='-enter-active'], [class*='-leave-active'], [id^='q-portal'] > [style*='visibility: hidden']");
+    // the next frame drawn (both of the above wait for one), or a moment later where the tab draws none
+    const frame = () => new Promise((resolve) => {
+        const late = setTimeout(resolve, 200);
+        if (root.requestAnimationFrame) root.requestAnimationFrame(() => { clearTimeout(late); resolve(); });
+    });
+    // once nothing of the load is asked any more and nothing moves, at two looks with a frame between them, or after WAIT
     const settled = (load) => {
         const began = Date.now();
-        const look = () => ((load.pending === 0 && !moving()) || Date.now() - began > WAIT ? load : later(40).then(look));
-        return later(page.pace.drawn).then(look);
+        let still = 0;
+        const look = () => {
+            still = load.pending === 0 && !moving() ? still + 1 : 0;
+            return still > 1 || Date.now() - began > WAIT ? load : later(40).then(frame).then(look);
+        };
+        return later(page.pace.drawn).then(frame).then(look);
     };
     const over = (load) => { load.live = load.open = false; };
 

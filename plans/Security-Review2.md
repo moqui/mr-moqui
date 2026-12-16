@@ -7,6 +7,10 @@
 > [Easy wins](proposals/Easy-Wins-Review.md)). Nothing was run and no code was changed to write it. The owner decided its
 > open points on 2026-12-15, ten and then five more that the first ten left ([Decisions](#decisions)), and the plan below
 > agrees with all fifteen. Nothing is left for the owner to decide before it starts.
+>
+> Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
+> that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
+> [section 3](Big-Reviews1.md#3-step-2-access) says which rows to close, lower or add.
 
 This is the plan for the last security review before 0.1.0. It keeps round 1's terms so the two documents read as one
 record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity scale and status values, the same report
@@ -378,7 +382,9 @@ The Easy wins review proposes exposing more to agents and links: `store#PartyCon
 warehouse services with no caller (EW:C1-1 to C1-7, C1-10, C1-12), bearer links valid for 60 days with no list or
 revoke screen (EW:C2-6, C2-11), and the raw entity editor behind Commons search (EW:C2-1). Each adds surface. They
 wait until round 2 is done and are not built before it (decision 8). Easy wins that give a caller nothing new to
-reach can go ahead.
+reach can go ahead. Read again on 2026-12-16, that moves some items, and the owner agreed:
+[Big-Reviews1, section 7](Big-Reviews1.md#7-step-6-joins) has the list that holds. EW:C2-1 takes the raw editor away and
+EW:C2-6 is the missing revoke screen, so both go ahead.
 
 ## Round 1's remainders
 

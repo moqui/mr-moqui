@@ -19,6 +19,14 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   [Build-Test](../docs/Build-Test.md#changing-the-model-after-010), the import and compatibility scripts in
   [scripts/data-model](../scripts/data-model/README.md).
 
+**Three reviews of December 14 and 15**
+- [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
+  [redundancy](proposals/Redundancy-Review.md), [gotcha](proposals/Gotcha-Review.md) and
+  [easy wins](proposals/Easy-Wins-Review.md) reviews, read again in the code of 2026-12-16 and put in six steps: faults,
+  access, one answer to one question, what the framework settles before 0.1.0, consolidations, and built capabilities no
+  app uses. The evidence is in [big-reviews1/](big-reviews1/). Decided 2026-12-16, all for 0.1.0 and before
+  [Security-Review2](Security-Review2.md).
+
 **UI review plans**
 
 Full screen inventories, user workflows, verification maps and running records for the framework apps, without
