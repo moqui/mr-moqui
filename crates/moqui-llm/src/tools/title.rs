@@ -276,10 +276,7 @@ fn value_end(rest: &str) -> usize {
                 .map_or(rest.len(), |at| quote.len() + at + quote.len());
         }
     }
-    let bare = |text: &str| {
-        text.find(|ch: char| ch == ' ' || matches!(ch, '&' | ';' | '"' | '\''))
-            .unwrap_or(text.len())
-    };
+    let bare = |text: &str| text.find([' ', '&', ';', '"', '\'']).unwrap_or(text.len());
     let end = bare(rest);
     let scheme = ["basic", "bearer", "token", "apikey", "digest"]
         .iter()
