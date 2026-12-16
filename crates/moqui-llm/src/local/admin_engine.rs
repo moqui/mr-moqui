@@ -914,6 +914,13 @@ pub(super) fn confirm(parameters: &Parameters, facade: &EntityFacade) -> Out {
     ]))
 }
 
+/// Whether files of model `id` are being downloaded, its own or its vision tower.
+fn downloading(engine: &BuiltIn, id: &str) -> bool {
+    [id.to_string(), engine::vision_key(id)]
+        .iter()
+        .any(|key| matches!(engine.fetch_state(key), Some(FetchState::Running(_))))
+}
+
 /// A catalog model's vision tower on its row: `visionText` (its size and how it stands; empty for a model with none) and
 /// `canDownloadVision`, offered once the model itself is here.
 fn vision_fields(here: &Here, entry: &CatalogEntry) -> [(&'static str, Value); 3] {
@@ -926,7 +933,13 @@ fn vision_fields(here: &Here, entry: &CatalogEntry) -> [(&'static str, Value); 3
     let fetch = engine.and_then(|engine| engine.fetch_state(&engine::vision_key(&entry.id)));
     let (text, offered) = match tower.as_ref().map(|tower| (here.store.status(tower), fetch)) {
         None => (String::new(), false),
-        Some((Status::Present, _)) => ("Sees images".to_string(), false),
+        // as a call finds it: its setting, the helper and how it loaded, where the engine runs
+        Some((Status::Present, _)) => {
+            let model = crate::conf::ModelConf::new(&entry.id, "", &entry.id);
+            let why = engine.and_then(|engine| crate::local::LocalEngine::blind(&**engine, &model));
+            let text = why.map_or("Sees images".to_string(), |why| format!("Sees no images now: {why}"));
+            (text, false)
+        }
         Some((_, Some(FetchState::Running(progress)))) => {
             let percent = progress.map_or(0, |p| p.done.saturating_mul(100).checked_div(p.total).unwrap_or(0));
             (format!("Its vision file is downloading ({percent}% of {size})"), false)
@@ -1103,7 +1116,7 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     if here.catalog.get(&id).is_some() {
         if let Ok(engine) = &here.engine {
-            if matches!(engine.fetch_state(&id), Some(FetchState::Running(_))) {
+            if downloading(engine, &id) {
                 add_error(format!(
                     "{id} is being downloaded: remove it once its download has ended"
                 ));
@@ -1286,7 +1299,7 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
         return Ok(BTreeMap::new());
     }
     if let Ok(engine) = &here.engine {
-        if matches!(engine.fetch_state(&id), Some(FetchState::Running(_))) {
+        if downloading(engine, &id) {
             add_error(format!(
                 "{id} is being downloaded: change where its files are once its download has ended"
             ));

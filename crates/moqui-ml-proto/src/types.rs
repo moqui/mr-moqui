@@ -409,17 +409,19 @@ pub struct ModelSpec {
     pub lib_roots: Vec<PathBuf>,
 }
 
+/// Whether a model's `file` is its vision tower, by its name (`ml/qwen4.js` takes it by the same).
+pub fn is_tower(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.starts_with("mmproj") && name.ends_with(".gguf")
+}
+
 impl ModelSpec {
     /// Whether the model it opens sees images: its vision tower is among its files and its `vision` setting does not
     /// leave it out (`ml/qwen4.js`).
     pub fn sees(&self) -> bool {
-        let tower = |file: &String| {
-            let name = file.rsplit('/').next().unwrap_or(file);
-            name.starts_with("mmproj") && name.ends_with(".gguf")
-        };
         self.mode == Mode::Chat
             && self.settings.get("vision").and_then(Value::as_bool) != Some(false)
-            && self.files.iter().any(tower)
+            && self.files.iter().any(|file| is_tower(file))
     }
 
     /// A catalog model in `store`, run by `script` (its `script` location resolved), its weights held `on`

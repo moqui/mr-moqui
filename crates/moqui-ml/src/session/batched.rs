@@ -267,7 +267,8 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
     let callable = function(&mut cx, &session.script, "start").map_err(contract)?;
-    let mut args = arguments(&mut cx, &w.request, &w.options, session.model.clone()).map_err(contract)?;
+    let mut args =
+        arguments(&mut cx, &w.request, &w.options, session.model.clone(), Some(w.timeout)).map_err(contract)?;
     let tokens = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
     let late = Rc::new(Cell::new(false));

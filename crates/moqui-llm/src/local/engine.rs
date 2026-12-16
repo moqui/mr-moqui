@@ -1084,14 +1084,22 @@ impl BuiltIn {
         let mut fingerprint = row.as_ref().map(LocalModelRow::fingerprint).unwrap_or_default();
         if entry.vision.is_some() && self.store.has_vision(entry) {
             // its tower came, or went, since
-            fingerprint.push_str("\nvision");
+            fingerprint.push_str(TOWER_HERE);
         }
-        let mut specs = lock(&self.specs);
-        if let Some((made_with, spec)) = specs.get(&entry.id) {
-            if *made_with == fingerprint {
-                return Ok(spec.clone());
+        let made = lock(&self.specs).get(&entry.id).cloned();
+        if let Some((made_with, spec)) = made {
+            // its tower came while calls run on the loaded model: they and those that join them go on without it, and
+            // the first call that finds the model free loads it again with it
+            let only_the_tower = made_with != fingerprint
+                && made_with.trim_end_matches(TOWER_HERE) == fingerprint.trim_end_matches(TOWER_HERE);
+            let in_use = || {
+                self.engine.unload(&entry.id) == 0 && self.engine.loaded().iter().any(|loaded| loaded.id == entry.id)
+            };
+            if made_with == fingerprint || (only_the_tower && in_use()) {
+                return Ok(spec);
             }
         }
+        let mut specs = lock(&self.specs);
         let spec = self
             .catalog_spec(entry, row.as_ref())
             .map_err(|why| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id)))?;
@@ -1842,7 +1850,12 @@ impl LocalEngine for BuiltIn {
 struct ChatInfo {
     tool_format: Option<String>,
     context: Option<u64>,
+    /// Whether its vision tower loaded, where the script says.
+    vision: Option<bool>,
 }
+
+/// What a spec's fingerprint ends in where the model's vision tower is in the store.
+const TOWER_HERE: &str = "\nvision";
 
 /// The name a download of model `id`'s vision tower goes by ([`BuiltIn::fetch_state`]).
 pub fn vision_key(id: &str) -> String {
@@ -1867,7 +1880,7 @@ impl BuiltIn {
     /// nothing is downloaded.
     fn blind_to_images(&self, model: &ModelConf) -> Option<String> {
         const OFF: &str = "its vision setting is off";
-        match self.named(&model.name) {
+        let spec = match self.named(&model.name) {
             None => return Some(self.unknown(model).message().to_string()),
             Some(Named::Catalog(entry, row)) => {
                 if entry.vision.is_none() {
@@ -1884,6 +1897,7 @@ impl BuiltIn {
                 if settings.get("vision").and_then(Json::as_bool) == Some(false) {
                     return Some(OFF.to_string());
                 }
+                lock(&self.specs).get(&entry.id).map(|(_, spec)| spec.clone())
             }
             Some(Named::Hand(row)) => match self.cached_hand_spec(model, &row, Mode::Chat) {
                 Err(error) => return Some(error.message().to_string()),
@@ -1891,10 +1905,37 @@ impl BuiltIn {
                     return Some(OFF.to_string())
                 }
                 Ok(spec) if !spec.sees() => return Some("it has no vision file (mmproj-*.gguf)".to_string()),
-                Ok(_) => {}
+                Ok(spec) => Some(spec),
             },
+        };
+        if let Some(why) = self.engine.hello().as_ref().and_then(takes_no_images) {
+            return Some(why);
         }
-        self.engine.hello().as_ref().and_then(takes_no_images)
+        self.loaded_blind(&spec?)
+    }
+
+    /// Why the model as it is loaded with `spec` sees no images, though its tower is here and on: the tower came since, or
+    /// did not load. `None` where it sees, or is not loaded (or is free to load again with the tower).
+    fn loaded_blind(&self, spec: &ModelSpec) -> Option<String> {
+        let key = format_key(spec);
+        let failed = lock(&self.infos)
+            .get(&key)
+            .is_some_and(|info| info.vision == Some(false));
+        if spec.sees() && !failed {
+            return None;
+        }
+        let loaded = self.engine.loaded().into_iter().find(|loaded| loaded.id == spec.id);
+        if !spec.sees() {
+            return loaded
+                .filter(|loaded| loaded.busy > 0)
+                .map(|_| "its vision file came while the model is in use: it is used once no call runs".to_string());
+        }
+        if loaded.is_none() {
+            // asked again of what loads next
+            lock(&self.infos).remove(&key);
+            return None;
+        }
+        Some("its vision tower did not load (the log says why): it reads text only until it loads again".to_string())
     }
 
     /// The script's `info(model)` (its tool format and context), asked once of a session of the model (on the request's
@@ -1934,6 +1975,7 @@ impl BuiltIn {
         let info = ChatInfo {
             tool_format: info.get("tool_format").and_then(Json::as_str).map(str::to_string),
             context: info.get("context").and_then(Json::as_u64).filter(|tokens| *tokens > 0),
+            vision: info.get("vision").map(|place| !place.is_null()),
         };
         lock(&self.info_failed).remove(&key);
         lock(&self.infos).insert(key, info.clone());

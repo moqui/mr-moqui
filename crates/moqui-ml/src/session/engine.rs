@@ -237,15 +237,17 @@ impl ModelSpec {
         moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
-    /// Sessions are reused only for the same model, script, settings, device and dtype.
+    /// Sessions are reused only for the same model, script, settings, device, dtype and files (a vision tower that came
+    /// since).
     fn key(&self) -> String {
         format!(
-            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.id,
             self.script.display(),
             self.settings,
             self.device,
-            self.dtype
+            self.dtype,
+            self.files
         )
     }
 }

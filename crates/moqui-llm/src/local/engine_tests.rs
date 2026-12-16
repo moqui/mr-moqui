@@ -1576,10 +1576,12 @@ fn a_variant_too_large_says_its_plans_refusal_or_its_need() {
 /// Says how many images it was given and their bytes, and refuses one that begins with `!`.
 const EYES: &str = r"
 ;({
-  load(weights) { return {}; },
-  info(model) { return {context: 2048, template: 'plain', tool_format: null}; },
+  load(weights, conf) { return {vision: weights.files['mmproj.gguf'] && !conf.broken ? 'here' : null}; },
+  info(model) { return {context: 2048, template: 'plain', tool_format: null, vision: model.vision}; },
   generate(model, messages, opts, onToken) {
     const images = opts.images || [];
+    if (images.length && !model.vision) throw new Error('image refused: the model was loaded with no vision tower');
+    if (opts.slow) while (onToken('.') !== false);
     if (images.some(i => i[0] === 33)) throw new Error('image refused: image 1: no picture');
     const text = images.map(i => Array.from(i).join(' ')).join(', ');
     return {text, finish: 'stop', usage: {input: 1, cached: 0, output: 1}};
@@ -1607,14 +1609,12 @@ fn a_model_sees_images_once_its_vision_file_is_here() {
         HashMap::from([("https://models.example/mmproj.gguf".to_string(), CONFIG.to_vec())]),
         std::sync::atomic::AtomicUsize::new(0),
     );
-    let off = Arc::new(AtomicBool::new(false));
-    let row_off = Arc::clone(&off);
+    let set: Arc<Mutex<Option<serde_json::Value>>> = Arc::default();
+    let row_set = Arc::clone(&set);
     let engine = scratch.engine("auto", Arc::new(fetch)).with_rows(Arc::new(move |name| {
         (name == "eyes").then(|| LocalModelRow {
             id: "eyes".to_string(),
-            settings: row_off
-                .load(Ordering::SeqCst)
-                .then(|| serde_json::json!({"vision": false})),
+            settings: lock(&row_set).clone(),
             ..LocalModelRow::default()
         })
     }));
@@ -1632,18 +1632,52 @@ fn a_model_sees_images_once_its_vision_file_is_here() {
     assert_eq!(ask(Vec::new()).unwrap().text, "");
     let why = engine.blind(&eyes).expect("blind");
     assert!(why.contains("moqui models fetch eyes --vision"), "{why}");
-    engine.start_vision_download("eyes").unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    while engine.blind(&eyes).is_some() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(engine.blind(&eyes), None);
+    // it comes while a call runs on the loaded model: said so, and used once that call is over
+    let (running, stop) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let request = ChatRequest {
+                messages: serde_json::json!([{"role": "user", "content": "x"}]),
+                options: serde_json::json!({"slow": true}),
+                ..ChatRequest::default()
+            };
+            let on_text = &mut |_: &str| {
+                running.store(true, Ordering::SeqCst);
+                !stop.load(Ordering::SeqCst)
+            };
+            engine.chat(&eyes, &request, on_text, &within()).unwrap();
+        });
+        let until = |what: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(what());
+        };
+        until(&|| running.load(Ordering::SeqCst));
+        engine.start_vision_download("eyes").unwrap();
+        until(&|| {
+            engine
+                .blind(&eyes)
+                .is_some_and(|why| why.contains("while the model is in use"))
+        });
+        stop.store(true, Ordering::SeqCst);
+        until(&|| engine.blind(&eyes).is_none());
+    });
+    // loaded without it by the text call above, it is loaded again with it
     assert_eq!(ask(vec![vec![1, 2], vec![255]]).unwrap().text, "1 2, 255");
     match ask(vec![b"!".to_vec()]) {
         Err(LocalError::Invalid(why)) => assert!(why.contains("image 1: no picture"), "{why}"),
         other => panic!("{other:?}"),
     }
-    off.store(true, Ordering::SeqCst);
+    // a tower that its load leaves out: the model sees nothing as it is loaded
+    *lock(&set) = Some(serde_json::json!({"broken": true}));
+    engine.forget("eyes");
+    // what each chat asks first
+    assert_eq!(engine.context(&eyes, &within()), Some(2048));
+    let why = engine.blind(&eyes).expect("blind");
+    assert!(why.contains("did not load"), "{why}");
+    *lock(&set) = Some(serde_json::json!({"vision": false}));
     assert!(engine.blind(&eyes).unwrap().contains("setting is off"));
     engine.shutdown();
 
