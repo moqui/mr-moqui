@@ -180,6 +180,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element ref="transition"/>
                 <xs:element ref="transition-include"/>
+                <xs:group ref="agent-elements"/>
             </xs:choice>
             <xs:element ref="subscreens" minOccurs="0"/>
             <xs:element ref="shell-providers" minOccurs="0"/>
@@ -215,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element ref="transition"/>
                 <xs:element ref="transition-include"/>
+                <xs:group ref="agent-elements"/>
             </xs:choice>
             <xs:element ref="subscreens" minOccurs="0"/>
             <xs:element ref="shell-providers" minOccurs="0"><xs:annotation><xs:documentation>
@@ -320,6 +322,139 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:group minOccurs="0" maxOccurs="unbounded" ref="AllOperations"/>
         <xs:attributeGroup ref="client-context"/>
     </xs:complexType>
+
+    <!-- ================ Tools for agents ================ -->
+    <xs:group name="agent-elements"><xs:choice>
+        <xs:element ref="agent-skill"/>
+        <xs:element ref="agent-tool"/>
+        <xs:element ref="agent-tool-include"/>
+    </xs:choice></xs:group>
+    <xs:element name="agent-skill"><xs:annotation><xs:documentation>
+        What an agent is told on this screen, with its tools: a few plain sentences on how to work here. A screen has one, and
+        a screen-extend's replaces it. With the tools it is held to 4,000 characters (moqui check).
+    </xs:documentation></xs:annotation><xs:complexType><xs:simpleContent><xs:extension base="xs:string">
+        <xs:attribute name="skill" type="xs:string"><xs:annotation><xs:documentation>The name of a skill file with the rest,
+            which the agent loads when it needs it.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:extension></xs:simpleContent></xs:complexType></xs:element>
+    <xs:element name="agent-tool"><xs:annotation><xs:documentation>
+        A tool for agents on this screen's data, run on the server as the user and never by a request. It runs after the
+        always-actions of the screen's path, authorized as a transition of its name (AT_XML_SCREEN_TRANS, the screen's location,
+        a slash and the tool's name), in one transaction. It has actions, whose script returns the answer, or a service-call,
+        whose results are the answer. In a screen-extend it is added, or replaces the tool of its name.
+
+        A parameter that the screen's path has too takes the page's value, and one its always-actions set takes theirs: the
+        agent is not asked for either. A screen has at most 8 tools (moqui check).
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:sequence>
+            <xs:element name="description" type="xs:string" minOccurs="0"><xs:annotation><xs:documentation>What it does, for
+                the agent: one or two sentences.</xs:documentation></xs:annotation></xs:element>
+            <xs:element name="in-parameters" type="agent-tool-parameters" minOccurs="0"><xs:annotation><xs:documentation>
+                As a service's in-parameters (mr-service-definition.xsd): converted, checked, and given to the agent as a
+                JSON schema. With a service-call they are the service's when left out.</xs:documentation></xs:annotation></xs:element>
+            <xs:element name="preview" minOccurs="0"><xs:annotation><xs:documentation>
+                Says what the call would change, for the user who is asked to approve it: its script returns a text, or a value
+                the card shows. It runs as the tool does, in the read fence, so it changes nothing.
+            </xs:documentation></xs:annotation><xs:complexType>
+                <xs:group minOccurs="0" maxOccurs="unbounded" ref="AllOperations"/>
+            </xs:complexType></xs:element>
+            <xs:choice>
+                <xs:element ref="service-call"><xs:annotation><xs:documentation>The service to call with the
+                    tool's parameters, or with its own in-map or field-maps. No async, multi, out-map or ignore-error.</xs:documentation></xs:annotation></xs:element>
+                <xs:element ref="actions"/>
+            </xs:choice>
+        </xs:sequence>
+        <xs:attribute name="name" use="required"><xs:annotation><xs:documentation>Letters, digits and _, the screen's subject
+            first: board_draw.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
+                <xs:pattern value="[A-Za-z][A-Za-z0-9_]{0,63}"/>
+            </xs:restriction></xs:simpleType></xs:attribute>
+        <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>What the user sees of it: Draw on the
+            board.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="authz-action"><xs:annotation><xs:documentation>The action it is authorized for: its service's when
+            it has a service-call, else update. A tool for view runs at once in the read fence, where a write is refused; any
+            other asks the user first.</xs:documentation></xs:annotation>
+            <xs:simpleType><xs:restriction base="xs:token">
+                <xs:enumeration value="view"/>
+                <xs:enumeration value="create"/>
+                <xs:enumeration value="update"/>
+                <xs:enumeration value="delete"/>
+                <xs:enumeration value="all"/>
+            </xs:restriction></xs:simpleType></xs:attribute>
+        <xs:attribute name="document" type="name-parameter"><xs:annotation><xs:documentation>The parameter with the id of the one
+            open, unsaved or versioned document the tool changes, under its id field's own name (wikiPageId, definitionId,
+            roomId). The user is asked once for that document in a conversation, so the tool is held to it as it runs: a live
+            change or a save of another document, any other write, a message and a call to another server are refused. Not for
+            a tool that saves other records, deletes one, or sends.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:complexType></xs:element>
+    <xs:element name="agent-tool-include"><xs:annotation><xs:documentation>
+        A tool of another screen, as if it were defined here: authorized under this screen's location, after the always-actions
+        of this screen's path.
+    </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="name" type="xs:string" use="required"/>
+        <xs:attribute name="location" type="xs:string" use="required"><xs:annotation><xs:documentation>The component://
+            location of the screen that has it.</xs:documentation></xs:annotation></xs:attribute>
+    </xs:complexType></xs:element>
+    <!-- parameter is a screen's in this schema (mr-xml-form.xsd), so a service's is declared here for agent-tool -->
+    <xs:complexType name="agent-tool-parameters"><xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="auto-parameters" type="agent-tool-auto-parameters"/>
+        <xs:element name="parameter" type="agent-tool-parameter"/>
+    </xs:choice></xs:complexType>
+    <xs:complexType name="agent-tool-auto-parameters">
+        <xs:sequence><xs:element name="exclude" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+            <xs:attribute name="field-name" type="name-field" use="required"/></xs:complexType></xs:element></xs:sequence>
+        <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="include" default="all"><xs:simpleType><xs:restriction base="xs:token">
+            <xs:enumeration value="pk"/><xs:enumeration value="nonpk"/><xs:enumeration value="all"/>
+        </xs:restriction></xs:simpleType></xs:attribute>
+        <xs:attributeGroup ref="agent-tool-parameter-attributes"/>
+    </xs:complexType>
+    <xs:complexType name="agent-tool-parameter">
+        <xs:sequence>
+            <xs:element name="description" type="xs:string" minOccurs="0"/>
+            <xs:choice minOccurs="0" maxOccurs="unbounded">
+                <xs:element name="auto-parameters" type="agent-tool-auto-parameters"/>
+                <xs:element name="parameter" type="agent-tool-parameter"><xs:annotation><xs:documentation>The item of a List,
+                    an entry of a Map.</xs:documentation></xs:annotation></xs:element>
+            </xs:choice>
+            <xs:choice minOccurs="0" maxOccurs="unbounded">
+                <xs:element name="matches"><xs:complexType>
+                    <xs:attribute name="regexp" type="xs:string" use="required"/>
+                    <xs:attribute name="message" type="xs:string" use="required"/></xs:complexType></xs:element>
+                <xs:element name="number-range"><xs:complexType>
+                    <xs:attribute name="min" type="xs:decimal"/>
+                    <xs:attribute name="min-include-equals" type="boolean" default="true"/>
+                    <xs:attribute name="max" type="xs:decimal"/>
+                    <xs:attribute name="max-include-equals" type="boolean" default="false"/>
+                    <xs:attribute name="message" type="xs:string"/></xs:complexType></xs:element>
+                <xs:element name="number-integer"/>
+                <xs:element name="number-decimal"/>
+                <xs:element name="text-length"><xs:complexType>
+                    <xs:attribute name="min" type="xs:nonNegativeInteger"/>
+                    <xs:attribute name="max" type="xs:nonNegativeInteger"/></xs:complexType></xs:element>
+                <xs:element name="text-email"/>
+                <xs:element name="text-url"/>
+                <xs:element name="time-range"><xs:complexType>
+                    <xs:attribute name="after" type="xs:string"/>
+                    <xs:attribute name="before" type="xs:string"/>
+                    <xs:attribute name="format" type="xs:string"/></xs:complexType></xs:element>
+            </xs:choice>
+        </xs:sequence>
+        <xs:attribute name="name" type="name-parameter" use="required"/>
+        <xs:attribute name="type" type="xs:string" default="String"/>
+        <xs:attribute name="format" type="xs:string"/>
+        <xs:attribute name="default" type="xs:string"/>
+        <xs:attribute name="default-value" type="xs:string"/>
+        <xs:attribute name="entity-name" type="name-full"/>
+        <xs:attribute name="field-name" type="name-field"/>
+        <xs:attributeGroup ref="agent-tool-parameter-attributes"/>
+    </xs:complexType>
+    <xs:attributeGroup name="agent-tool-parameter-attributes">
+        <xs:attribute name="required" default="false"><xs:simpleType><xs:restriction base="xs:token">
+            <xs:enumeration value="true"/><xs:enumeration value="false"/><xs:enumeration value="disabled"/>
+        </xs:restriction></xs:simpleType></xs:attribute>
+        <xs:attribute name="allow-html" default="none"><xs:simpleType><xs:restriction base="xs:token">
+            <xs:enumeration value="any"/><xs:enumeration value="safe"/><xs:enumeration value="app"/><xs:enumeration value="none"/>
+        </xs:restriction></xs:simpleType></xs:attribute>
+    </xs:attributeGroup>
 
     <!-- ================ Transition ================ -->
     <xs:element name="transition"><xs:complexType>

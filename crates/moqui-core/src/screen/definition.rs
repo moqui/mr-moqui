@@ -123,6 +123,12 @@ impl Actions {
         let _preview = crate::script::preview::enter()?;
         self.prepared.run(&self.xml, None)
     }
+
+    /// [`Self::run`], and what a script of them returned; null when none did. Never a proposed screen's.
+    pub(super) fn run_value(&self) -> Result<moqui_lib::object::Value, Error> {
+        let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
+        self.prepared.run_value(&self.xml)
+    }
 }
 
 /// A boolean test. An `expression` alone is a JavaScript expression. Any other XML condition
@@ -1157,6 +1163,11 @@ pub struct ScreenDef {
     pub shell_providers: Option<super::shell::ShellProviders>,
     /// The declared `ext-action` and `ext-panel` items (`ext.rs`), after `screen-extend`.
     pub ext_items: super::ext::ExtItems,
+    /// `agent-skill` and the `agent-tool`s, its own and the included ones (`agent_tools.rs`), after `screen-extend`.
+    pub agent_skill: Option<super::agent_tools::AgentSkill>,
+    pub agent_tools: Vec<super::agent_tools::AgentTool>,
+    /// The tools left out of `agent_tools`, each with why.
+    pub agent_tool_errors: Vec<String>,
     /// Component-qualified library IDs by client render mode, in declaration order.
     client_libraries: BTreeMap<String, Vec<String>>,
     /// The merged screen XML, after `screen-extend`.
@@ -1622,6 +1633,10 @@ impl ScreenDef {
         }
         let pinned = pinned_names(always_element.as_ref(), &parameters_of(node));
 
+        let agent = super::agent_tools::of(node, location, &mut sources, |from| {
+            facade.screen_def_at(factory, from, depth + 1)
+        });
+
         let mut server_static = list_attr("server-static");
         let server_static_auto = server_static.is_empty() && is_placeholder(node);
         if server_static_auto {
@@ -1682,6 +1697,9 @@ impl ScreenDef {
             has_tab_menu,
             shell_providers: super::shell::ShellProviders::of(node, location),
             ext_items: super::ext::of(node, location),
+            agent_skill: agent.skill,
+            agent_tools: agent.tools,
+            agent_tool_errors: agent.errors,
             client_libraries: client_libraries(node, location)?,
             source: XmlFragment::of(node),
             proposed: proposed_build(location, &sources, menu_sources),
@@ -1922,6 +1940,7 @@ fn merge_extend(screen: &MNode, extend: &MNode, location: &str, extended: &mut E
         let keys: &[&str] = &["name"];
         screen.merge_children_by_keys(extend, child, keys, None);
     }
+    super::agent_tools::merge_extend(screen, extend);
     if let Some(over) = extend.first_named("subscreens") {
         match screen.first_named("subscreens") {
             Some(base) => base.merge_node_with_child_key(&over, "subscreens-item", &["name"], None),

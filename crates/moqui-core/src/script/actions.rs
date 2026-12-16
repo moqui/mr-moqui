@@ -115,6 +115,27 @@ impl PreparedActions {
     }
 }
 
+impl PreparedActions {
+    /// [`Self::run`], and what a `return` of the text's scripts gave: null when none did. Not for a text a trace or a
+    /// preview of proposed text may run.
+    pub fn run_value(&self, actions: &str) -> Result<moqui_lib::object::Value, Error> {
+        if actions.as_bytes().contains(&0) {
+            return Err(Error::new("script source contains a null byte"));
+        }
+        let script = match self.0.get() {
+            Some(prepared) => prepared.script.clone(),
+            None => {
+                let prepared = generated(actions)?;
+                self.0.get_or_init(|| prepared).script.clone()
+            }
+        };
+        let _profile = crate::telemetry::profile::span("phase", "actions");
+        let _unchecked = super::runtime::WidgetWrap::set(false);
+        super::runtime::eval_script_text_value(&script)
+            .map_err(|err| with_source_line(err, script.text(), script.file_name()))
+    }
+}
+
 fn file_name_of(source: Option<&moqui_lib::error::SourceLocation>) -> Option<String> {
     source.and_then(|source| {
         source

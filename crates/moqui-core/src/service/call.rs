@@ -1496,6 +1496,41 @@ impl ToolService {
         cleaned
     }
 
+    /// The names of its in-parameters, with `auto-parameters` expanded. None for an implicit entity-auto service.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the `auto-parameters` cannot be expanded.
+    pub(crate) fn parameter_names(&self, facade: Option<&EntityFacade>) -> Result<Vec<String>, Error> {
+        Ok(validate::declared_in(&self.def, facade)?
+            .iter()
+            .filter(|param| !param.name.is_empty() && param.required != super::define::Required::Disabled)
+            .map(|param| param.name.clone())
+            .collect())
+    }
+
+    /// The same service without the in-parameters `names`, for the schema and the check of a call that does not give
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::parameter_names`].
+    pub(crate) fn without(
+        &self,
+        names: &std::collections::BTreeSet<String>,
+        facade: Option<&EntityFacade>,
+    ) -> Result<Self, Error> {
+        let declared = validate::declared_in(&self.def, facade)?;
+        let mut def = (*self.def).clone();
+        def.in_params = declared
+            .iter()
+            .filter(|param| !names.contains(&param.name))
+            .cloned()
+            .collect();
+        def.expanded_in = validate::ExpandedParams::default();
+        Ok(Self { def: Arc::new(def) })
+    }
+
     /// The JSON schema of the in-parameters.
     ///
     /// # Errors

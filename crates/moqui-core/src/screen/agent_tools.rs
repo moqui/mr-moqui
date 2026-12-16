@@ -1,0 +1,936 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The tools a screen defines for agents (docs/dev/JS-Screen-Scripts.md "Tools for agents"): `agent-tool`,
+//! `agent-tool-include` and `agent-skill`, children of a `screen` and of a `screen-extend`.
+//!
+//! No request reaches a tool: it is no transition, so no path names it, and only [`run`] and [`preview`] run one, for a
+//! call the agent runtime made. They come from the files of loaded components alone. A proposed screen, a screen under a
+//! preview's overlay, and one with `ai-opt-out` on its path offer none.
+//!
+//! A tool runs as the current user, as a transition of its screen does: the screens of the path with their
+//! always-actions, then the authorization of `<screen location>/<tool>` as an `AT_XML_SCREEN_TRANS`, then its actions or
+//! its service, in one transaction. One that only reads (`authz-action="view"`) and every preview run in the read fence,
+//! and one with a `document` in the fence of that document ([`fence::enter_document`]); the always-actions of those three
+//! run in the read fence.
+//!
+//! What the screen sets is the screen's: a tool's parameter that is also a `parameter` of the path's screens takes the
+//! page's value, and one the path's always-actions set takes theirs. Neither is in the schema a model is given
+//! ([`screen_tools`]). A screen parameter the page has no value for may be given by the call, and is then the page's
+//! before the always-actions run, so a guard there sees it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use moqui_lib::node::MNode;
+use moqui_lib::object::{is_empty, to_plain_string, Value};
+
+use super::definition::{Actions, Authentication, ScreenDef, Source};
+use super::gate::{OriginGuard, RenderOrigin};
+use super::render::{self, ActiveGuard, Frames, RenderState};
+use super::url::ScreenUrlInfo;
+use super::ScreenFacade;
+use crate::context::{Authz, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit};
+use crate::entity::fence::{self, Document};
+use crate::script::{self, IsolatedContext};
+use crate::service::call::{CallOptions, ToolService};
+use crate::service::define::ServiceDef;
+
+/// The elements of a tool, its own or another screen's.
+const TOOL: &str = "agent-tool";
+const INCLUDE: &str = "agent-tool-include";
+const SKILL: &str = "agent-skill";
+
+/// The most tools a screen has, and the most characters its block takes: the skill text, and for each tool its name,
+/// title, description and schema ([`ScreenTools::size`]). `moqui check` refuses a screen past either.
+pub const MAX_TOOLS: usize = 8;
+pub const MAX_CHARACTERS: usize = 4_000;
+
+/// `agent-skill`: what an agent is told on the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentSkill {
+    pub text: String,
+    /// The name of a skill file with the rest, loaded when it is needed.
+    pub skill: Option<String>,
+}
+
+impl AgentSkill {
+    /// The skill an `agent-skill` element gives; None for one with neither a text nor a skill file.
+    pub fn read(node: &MNode) -> Option<Self> {
+        let text = dedent(&node.text().unwrap_or_default());
+        let skill = node
+            .attribute("skill")
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty());
+        (!text.is_empty() || skill.is_some()).then_some(Self { text, skill })
+    }
+}
+
+/// The characters `skill` and `tools` take of a prompt ([`MAX_CHARACTERS`]), with every parameter of each tool.
+///
+/// # Errors
+///
+/// As [`AgentTool::parameter_names`].
+pub fn screen_size(skill: Option<&AgentSkill>, tools: &[AgentTool]) -> Result<usize, Error> {
+    let mut size = skill.map_or(0, |skill| skill.text.chars().count());
+    for tool in tools {
+        size += tool.size()?;
+    }
+    Ok(size)
+}
+
+/// An `agent-tool` of a screen.
+#[derive(Clone, Debug)]
+pub struct AgentTool {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    /// The parameter with the id of the one document it changes.
+    pub document: Option<String>,
+    /// The single service of one with a `service-call`.
+    pub service: Option<String>,
+    authz_action: Option<String>,
+    /// Its own `in-parameters`; None takes the service's.
+    parameters: Option<Arc<ServiceDef>>,
+    /// Its script; None calls the service with the tool's parameters.
+    actions: Option<Actions>,
+    preview: Option<Actions>,
+}
+
+impl AgentTool {
+    /// The action it is authorized for: its `authz-action`, else its service's, else update.
+    pub fn authz_action(&self) -> String {
+        match (&self.authz_action, &self.service) {
+            (Some(action), _) => action.clone(),
+            (None, Some(service)) => crate::service::call::service_authz_action(service),
+            (None, None) => "update".to_string(),
+        }
+    }
+
+    /// It only reads, and runs in the read fence.
+    pub fn read_only(&self) -> bool {
+        self.authz_action() == "view"
+    }
+
+    pub fn has_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// The tool `node` defines, for the screen at `location`, or what is wrong with it: [`Self::read`], its scripts parsed.
+    fn of(node: &MNode, location: &str) -> Result<Self, String> {
+        let tool = Self::read(node, location)?;
+        for (actions, part) in [(tool.actions.as_ref(), ""), (tool.preview.as_ref(), " preview")] {
+            if let Some(actions) = actions {
+                script::check_actions(&actions.xml)
+                    .map_err(|err| format!("agent-tool {}{part}: {}", tool.name, err.message()))?;
+            }
+        }
+        Ok(tool)
+    }
+
+    /// The tool `node` defines without a look into its scripts, which `moqui check` reads on its own (text being
+    /// written, a model's proposal). `location` names it in errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong with it.
+    pub fn read(node: &MNode, location: &str) -> Result<Self, String> {
+        let text = |name: &str| node.attribute(name).map(|text| text.trim().to_string());
+        let set = |name: &str| text(name).filter(|text| !text.is_empty());
+        let name = set("name").ok_or("an agent-tool has no name")?;
+        let fail = |what: &str| format!("agent-tool {name}: {what}");
+        let plain = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && name.len() <= 64;
+        if !plain {
+            return Err(fail(
+                "a name has letters, digits and _, starts with a letter and has at most 64 characters",
+            ));
+        }
+        let call = node.first_named("service-call");
+        let own_actions = node.first_named("actions");
+        let (actions, service) = match (&own_actions, &call) {
+            (Some(_), Some(_)) => return Err(fail("it has both actions and a service-call")),
+            (None, None) => return Err(fail("it has neither actions nor a service-call")),
+            (Some(actions), None) => (Some(actions_of(actions.children())), None),
+            (None, Some(call)) => {
+                let service = call
+                    .attribute("name")
+                    .filter(|text| !text.is_empty() && !text.contains("${"))
+                    .ok_or_else(|| fail("its service-call has no plain name"))?;
+                if ["async", "multi", "out-map", "ignore-error"]
+                    .iter()
+                    .any(|name| call.attribute(name).is_some_and(|text| !text.is_empty()))
+                {
+                    return Err(fail(
+                        "its service-call is a plain one: no async, multi, out-map or ignore-error",
+                    ));
+                }
+                // with an in-map or field-maps of its own it is a script whose answer is the service's results; an error
+                // the service leaves ends it before that
+                let maps = call
+                    .attribute("in-map")
+                    .is_some_and(|text| !matches!(text.as_str(), "" | "true" | "context"))
+                    || !call.children().is_empty();
+                let mapped = maps.then(|| {
+                    let call = call.deep_copy();
+                    call.set_attribute("out-map", ANSWER);
+                    let answer = MNode::new("script");
+                    answer.set_text(Some(format!("return {ANSWER};")));
+                    actions_of(vec![call, answer])
+                });
+                (mapped, Some(service))
+            }
+        };
+        let authz_action = set("authz-action");
+        if let Some(action) = &authz_action {
+            if !matches!(action.as_str(), "view" | "create" | "update" | "delete" | "all") {
+                return Err(fail(&format!("{action} is no authz-action")));
+            }
+        }
+        let preview = node
+            .first_named("preview")
+            .map(|preview| actions_of(preview.children()));
+        let parameters = node
+            .first_named("in-parameters")
+            .map(|list| crate::service::define::tool_definition(&format!("{location}/{name}"), &list))
+            .transpose()
+            .map_err(|message| fail(&message))?
+            .map(Arc::new);
+        // a tool with actions and no in-parameters takes none
+        let parameters = match (parameters, &service) {
+            (None, None) => Some(Arc::new(
+                crate::service::define::tool_definition(&format!("{location}/{name}"), &MNode::new("in-parameters"))
+                    .map_err(|message| fail(&message))?,
+            )),
+            (parameters, _) => parameters,
+        };
+        Ok(Self {
+            title: set("title").unwrap_or_else(|| name.replace('_', " ")),
+            description: node
+                .first_named("description")
+                .and_then(|child| child.text())
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default(),
+            document: set("document"),
+            authz_action,
+            service,
+            parameters,
+            actions,
+            preview,
+            name,
+        })
+    }
+
+    /// The names of its parameters: its own, or its service's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when its service is not there, or an `auto-parameters` names no entity.
+    pub fn parameter_names(&self) -> Result<Vec<String>, Error> {
+        let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+        self.definition()?.parameter_names(facade.as_ref())
+    }
+
+    /// The characters its line and its parameters take of a prompt.
+    fn size(&self) -> Result<usize, Error> {
+        let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+        let schema = self.definition()?.input_schema(facade.as_ref())?;
+        Ok(size_of(&self.name, &self.title, &self.description, &schema))
+    }
+
+    /// The tool's parameters as a service takes them: its own, or its service's.
+    fn definition(&self) -> Result<ToolService, Error> {
+        match (&self.parameters, &self.service) {
+            (Some(def), _) => Ok(ToolService { def: Arc::clone(def) }),
+            (None, Some(service)) => ToolService::of(service),
+            (None, None) => Err(Error::new(format!(
+                "the tool {} has no parameters and no service",
+                self.name
+            ))),
+        }
+    }
+}
+
+/// `children` as one `<actions>` script.
+fn actions_of(children: Vec<MNode>) -> Actions {
+    let wrapper = MNode::new("actions");
+    for child in children {
+        wrapper.append_node(child.deep_copy());
+    }
+    Actions::of(wrapper.write_string())
+}
+
+fn size_of(name: &str, title: &str, description: &str, schema: &Value) -> usize {
+    [name, title, description]
+        .iter()
+        .map(|text| text.chars().count())
+        .sum::<usize>()
+        + moqui_lib::json::to_json(schema).to_string().chars().count()
+}
+
+/// The context name the results of a service tool with an in-map are left under, for its script to return.
+const ANSWER: &str = "agentToolAnswer";
+
+/// What a screen definition has for agents.
+#[derive(Debug, Default)]
+pub(super) struct Parts {
+    pub skill: Option<AgentSkill>,
+    pub tools: Vec<AgentTool>,
+    /// The tools left out, each with why: logged when the screen loads, and `moqui check`'s to report.
+    pub errors: Vec<String>,
+}
+
+/// Read the `agent-*` children of a merged screen. A tool that does not read, and an include with no such tool, is left
+/// out, not the screen. `other` loads the screen of an include.
+pub(super) fn of(
+    screen: &MNode,
+    location: &str,
+    sources: &mut Vec<Source>,
+    other: impl Fn(&str) -> Result<Arc<ScreenDef>, Error>,
+) -> Parts {
+    let mut parts = Parts {
+        skill: screen.first_named(SKILL).and_then(|node| AgentSkill::read(&node)),
+        ..Parts::default()
+    };
+    for node in screen.child_iter() {
+        let found = match &*node.name_rc() {
+            TOOL => AgentTool::of(&node, location),
+            INCLUDE => {
+                let name = node.attribute("name").unwrap_or_default();
+                let from = node.attribute("location").unwrap_or_default();
+                if !from.starts_with(COMPONENT) {
+                    Err(format!(
+                        "agent-tool-include {name}: {from:?} is not a component:// location"
+                    ))
+                } else {
+                    match other(&from) {
+                        Ok(other) => {
+                            sources.extend(other.sources.iter().cloned());
+                            other
+                                .agent_tools
+                                .iter()
+                                .find(|tool| tool.name == name)
+                                .cloned()
+                                .ok_or_else(|| format!("agent-tool-include {name}: {from} has no such tool"))
+                        }
+                        Err(err) => Err(format!("agent-tool-include {name}: {from}: {}", err.message())),
+                    }
+                }
+            }
+            _ => continue,
+        };
+        let found = found.and_then(|tool| {
+            if parts.tools.iter().any(|known| known.name == tool.name) {
+                Err(format!("agent-tool {}: the screen has another of that name", tool.name))
+            } else {
+                Ok(tool)
+            }
+        });
+        match found {
+            Ok(tool) => parts.tools.push(tool),
+            Err(message) => {
+                tracing::error!("{location}: {message}; it is left out");
+                parts.errors.push(message);
+            }
+        }
+    }
+    parts
+}
+
+/// Merge the `agent-*` children of a `screen-extend`: its skill replaces the screen's, and a tool or an include replaces
+/// the one of its name, whichever of the two that is; others are added.
+pub(super) fn merge_extend(screen: &MNode, extend: &MNode) {
+    for child in extend.child_iter() {
+        let kind = child.name();
+        let skill = kind == SKILL;
+        if !skill && kind != TOOL && kind != INCLUDE {
+            continue;
+        }
+        let name = child.attribute("name").unwrap_or_default();
+        let index = screen
+            .children()
+            .into_iter()
+            .find(|had| match had.name().as_str() {
+                SKILL => skill,
+                TOOL | INCLUDE => !skill && had.attribute("name").unwrap_or_default() == name,
+                _ => false,
+            })
+            .and_then(|had| screen.index_of(&had));
+        match index {
+            Some(index) => {
+                let _ = screen.replace_child(index, child.deep_copy());
+            }
+            None => screen.append_node(child.deep_copy()),
+        }
+    }
+}
+
+/// `text` without the indent its lines share, and without blank lines around it.
+fn dedent(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|line| line.get(indent..).unwrap_or("").trim_end())
+        .collect();
+    lines.join("\n").trim().to_string()
+}
+
+/// Where the screens whose tools are offered are.
+const COMPONENT: &str = "component://";
+
+/// What a screen offers an agent.
+#[derive(Clone, Debug)]
+pub struct ScreenTools {
+    /// The location of the screen, the first part of each tool's artifact name.
+    pub location: String,
+    pub title: String,
+    pub skill: Option<AgentSkill>,
+    pub tools: Vec<ScreenTool>,
+}
+
+/// A tool as it is offered on a page.
+#[derive(Clone, Debug)]
+pub struct ScreenTool {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    /// The name it is authorized by, as an `AT_XML_SCREEN_TRANS`: `<screen location>/<tool>`.
+    pub artifact: String,
+    /// view, create, update, delete or all.
+    pub authz_action: String,
+    /// It reads (`view`): it runs at once, in the read fence. Any other needs the user's approval.
+    pub read_only: bool,
+    /// The parameter with the id of the one document it changes, which it is held to when it runs.
+    pub document: Option<String>,
+    /// It can say what a call would change ([`preview`]).
+    pub has_preview: bool,
+    /// The single service of one with a `service-call`.
+    pub service: Option<String>,
+    /// The JSON schema of what a call gives: without the parameters the page has a value for or the screen sets.
+    pub input_schema: Value,
+}
+
+impl ScreenTools {
+    /// The characters its block takes of a prompt, which [`MAX_CHARACTERS`] bounds.
+    pub fn size(&self) -> usize {
+        self.skill.as_ref().map_or(0, |skill| skill.text.chars().count())
+            + self
+                .tools
+                .iter()
+                .map(|tool| size_of(&tool.name, &tool.title, &tool.description, &tool.input_schema))
+                .sum::<usize>()
+    }
+}
+
+/// A call of a tool of the screen at `path` under `root`.
+#[derive(Clone, Debug)]
+pub struct ToolCall<'a> {
+    pub root: &'a str,
+    pub path: &'a str,
+    pub tool: &'a str,
+    /// The page's parameters, of the page the tool was offered on.
+    pub page: &'a BTreeMap<String, Value>,
+    /// What the model gave.
+    pub arguments: &'a BTreeMap<String, Value>,
+    /// Who calls: an agent's origin keeps the `ai-opt-out` parts of what the tool renders out of its answer.
+    pub origin: RenderOrigin,
+}
+
+/// A call as [`check`] found it.
+#[derive(Clone, Debug)]
+pub struct CheckedCall {
+    pub tool: ScreenTool,
+    /// What was given, converted as the parameters say, without what is not a parameter.
+    pub arguments: BTreeMap<String, Value>,
+    /// The document it changes: its parameter and the id there.
+    pub document: Option<Document>,
+}
+
+/// What a tool or its preview answered.
+#[derive(Clone, Debug)]
+pub struct ToolAnswer {
+    /// What its script returned, or its service's results.
+    pub value: Value,
+    /// The messages it left for the user.
+    pub messages: Vec<String>,
+}
+
+/// What the screen at `path` under `root` offers agents on a page with the parameters `page` (none: as from elsewhere),
+/// of what the current user may run. Empty for a screen that offers nothing.
+///
+/// # Errors
+///
+/// Returns `ErrorKind::NotFound` when the path is no screen, and the refusal of one the user may not reach.
+pub fn screen_tools(
+    factory: &Arc<ExecutionContextFactory>,
+    root: &str,
+    path: &str,
+    page: &BTreeMap<String, Value>,
+) -> Result<ScreenTools, Error> {
+    let info = target(factory, root, path)?;
+    let screen = &info.target_screen;
+    let mut offered = ScreenTools {
+        location: screen.location.clone(),
+        title: crate::l10n::without_suffix(&screen.default_menu_title).to_string(),
+        skill: None,
+        tools: Vec::new(),
+    };
+    if !path_offers(&info) {
+        return Ok(offered);
+    }
+    offered.skill.clone_from(&screen.agent_skill);
+    let page = page_parameters(&info, page);
+    for tool in &screen.agent_tools {
+        if !permitted(&info, tool) {
+            continue;
+        }
+        // one whose service is gone is left out, the others stay
+        match Shape::of(&info, tool, &page) {
+            Ok(shape) => offered.tools.push(shape.offered),
+            Err(err) => tracing::error!(
+                "{}: agent-tool {} is not offered: {}",
+                screen.location,
+                tool.name,
+                err.message()
+            ),
+        }
+    }
+    Ok(offered)
+}
+
+/// Check a call before it is proposed or run: the tool is offered to the user on that page, and the arguments are what
+/// it takes. Nothing runs.
+///
+/// # Errors
+///
+/// Returns `ErrorKind::NotFound` for a tool the page does not offer, `ErrorKind::Unauthorized` for one the user may not
+/// run, and `ErrorKind::Validation` for the arguments.
+pub fn check(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<CheckedCall, Error> {
+    let info = target(factory, call.root, call.path)?;
+    Checked::of(&info, call).map(|checked| checked.call)
+}
+
+/// Run a call as the current user. Its errors roll it back and are the error.
+///
+/// # Errors
+///
+/// As [`check`]; and what the always-actions, the authorization, the tool or its fence refused.
+pub fn run(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<ToolAnswer, Error> {
+    let info = target(factory, call.root, call.path)?;
+    let checked = Checked::of(&info, call)?;
+    perform(factory, &info, call, &checked, checked.tool.actions.as_ref(), false)
+}
+
+/// What a call would change, as the tool's `preview` says, in the read fence; None for a tool without one.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn preview(factory: &Arc<ExecutionContextFactory>, call: &ToolCall<'_>) -> Result<Option<ToolAnswer>, Error> {
+    let info = target(factory, call.root, call.path)?;
+    let checked = Checked::of(&info, call)?;
+    let Some(actions) = &checked.tool.preview else {
+        return Ok(None);
+    };
+    perform(factory, &info, call, &checked, Some(actions), true).map(Some)
+}
+
+/// The screen at `path`, which the user may reach as a request would.
+fn target(factory: &Arc<ExecutionContextFactory>, root: &str, path: &str) -> Result<Arc<ScreenUrlInfo>, Error> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0)?;
+    if info.target_transition_name.is_some() || info.file_resource.is_some() {
+        return Err(Error::of_kind(ErrorKind::NotFound, format!("{path} is not a screen")));
+    }
+    render::check_web_settings(&info)?;
+    crate::user::device::check_route(&info)?;
+    render::check_authentication(&info)?;
+    render::path_items_available(&info, info.path_defs.len())?;
+    Ok(info)
+}
+
+/// Whether the tools of `def` are offered at all: a component's screen, as its files are.
+pub(super) fn offers(def: &ScreenDef) -> bool {
+    !super::overlay::active() && !def.proposed && !def.ai_opt_out && def.location.starts_with(COMPONENT)
+}
+
+/// [`offers`] of the path's screen, and no screen above it kept from agents.
+fn path_offers(info: &ScreenUrlInfo) -> bool {
+    offers(&info.target_screen) && !info.path_defs.iter().any(|def| def.ai_opt_out)
+}
+
+/// Whether the current user may run `tool`, asked of a stack of its own: its frame, and its service's under it, as they
+/// are when it runs.
+fn permitted(info: &ScreenUrlInfo, tool: &AgentTool) -> bool {
+    let target = &info.target_screen;
+    let mut frames = Frames::check();
+    info.path_defs
+        .iter()
+        .try_for_each(|def| frames.push_screen(def, false))
+        .and_then(|()| {
+            frames.push(
+                "AT_XML_SCREEN_TRANS",
+                &format!("{}/{}", target.location, tool.name),
+                &tool.authz_action(),
+                Authz::required_if(target.authentication == Authentication::Required),
+                Tarpit::Skip,
+            )
+        })
+        .and_then(|()| match tool.service.as_deref() {
+            Some(service) => super::urls::service_check(target, service),
+            None => Ok(()),
+        })
+        .is_ok()
+}
+
+/// The page's parameters, with those of the path's own tail under them.
+fn page_parameters(info: &ScreenUrlInfo, given: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    let mut page: BTreeMap<String, Value> = info
+        .inline_parameters
+        .iter()
+        .map(|(name, value)| (name.clone(), Value::string(value)))
+        .collect();
+    page.extend(given.iter().map(|(name, value)| (name.clone(), value.clone())));
+    page.remove("context");
+    page
+}
+
+/// A tool's parameters on a page.
+struct Shape {
+    offered: ScreenTool,
+    /// Every parameter it declares, the screen's among them, and their names.
+    declared: ToolService,
+    declared_names: BTreeSet<String>,
+    /// The same without the screen's: what a call may give.
+    given: ToolService,
+    given_names: BTreeSet<String>,
+    /// The names that are the screen's: set by its path's screens, or with a value on the page.
+    screen_names: BTreeSet<String>,
+}
+
+impl Shape {
+    fn of(info: &ScreenUrlInfo, tool: &AgentTool, page: &BTreeMap<String, Value>) -> Result<Self, Error> {
+        let facade = ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+        let mut screen_names: BTreeSet<String> = info
+            .path_defs
+            .iter()
+            .flat_map(|def| def.pinned_names.iter().cloned())
+            .collect();
+        screen_names.extend(
+            info.parameter_items
+                .keys()
+                .filter(|name| page.get(*name).is_some_and(|value| !is_empty(value)))
+                .cloned(),
+        );
+        let declared = tool.definition()?;
+        let given = declared.without(&screen_names, facade.as_ref())?;
+        let mut input_schema = declared.input_schema(facade.as_ref())?;
+        let mut declared_names = BTreeSet::new();
+        let mut given_names = BTreeSet::new();
+        if let Value::Map(schema) = &mut input_schema {
+            // by the schema, since an entity-auto service declares no parameters: they are its entity's fields
+            if let Some(Value::Map(properties)) = schema.get_mut("properties") {
+                declared_names.extend(properties.keys().cloned());
+                properties.retain(|name, _| !screen_names.contains(name));
+                given_names.extend(properties.keys().cloned());
+            }
+            if let Some(Value::List(required)) = schema.get_mut("required") {
+                required.retain(|name| given_names.contains(&to_plain_string(name)));
+            }
+        }
+        let location = &info.target_screen.location;
+        Ok(Self {
+            offered: ScreenTool {
+                name: tool.name.clone(),
+                title: tool.title.clone(),
+                description: tool.description.clone(),
+                artifact: format!("{location}/{}", tool.name),
+                authz_action: tool.authz_action(),
+                read_only: tool.read_only(),
+                document: tool.document.clone(),
+                has_preview: tool.has_preview(),
+                service: tool.service.clone(),
+                input_schema,
+            },
+            declared,
+            declared_names,
+            given,
+            given_names,
+            screen_names,
+        })
+    }
+}
+
+/// A call ready to run.
+struct Checked {
+    tool: AgentTool,
+    call: CheckedCall,
+    shape: Shape,
+    /// The page's parameters, with the screen parameters the call gave.
+    page: BTreeMap<String, Value>,
+}
+
+impl Checked {
+    fn of(info: &ScreenUrlInfo, call: &ToolCall<'_>) -> Result<Self, Error> {
+        let screen = &info.target_screen;
+        let tool = screen
+            .agent_tools
+            .iter()
+            .find(|tool| tool.name == call.tool && path_offers(info))
+            .ok_or_else(|| {
+                Error::of_kind(
+                    ErrorKind::NotFound,
+                    format!("the screen {} has no tool {}", call.path, call.tool),
+                )
+            })?;
+        if !permitted(info, tool) {
+            return Err(Error::of_kind(
+                ErrorKind::Unauthorized,
+                format!("you may not use the tool {} of {}", tool.name, call.path),
+            ));
+        }
+        let mut page = page_parameters(info, call.page);
+        let shape = Shape::of(info, tool, &page)?;
+        for (name, value) in call.arguments {
+            let shown = page.get(name).filter(|_| info.parameter_items.contains_key(name));
+            if let Some(shown) = shown.filter(|shown| !is_empty(shown) && !is_empty(value)) {
+                if to_plain_string(shown) != to_plain_string(value) {
+                    return Err(Error::of_kind(
+                        ErrorKind::Validation,
+                        format!(
+                            "{name} is the page's, {}: open the page of {} to work there",
+                            to_plain_string(shown),
+                            to_plain_string(value)
+                        ),
+                    ));
+                }
+            }
+        }
+        let given: BTreeMap<String, Value> = call
+            .arguments
+            .iter()
+            .filter(|(name, _)| shape.given_names.contains(*name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let arguments = shape.given.clean(&given)?;
+        for name in info.parameter_items.keys() {
+            if let Some(value) = arguments.get(name).filter(|value| !is_empty(value)) {
+                page.insert(name.clone(), value.clone());
+            }
+        }
+        let document = match &tool.document {
+            Some(field) if !tool.read_only() => {
+                let id = arguments
+                    .get(field)
+                    .or_else(|| page.get(field))
+                    .map(to_plain_string)
+                    .unwrap_or_default();
+                if id.is_empty() {
+                    return Err(Error::of_kind(
+                        ErrorKind::Validation,
+                        format!("the tool {} needs {field}, the document it changes", tool.name),
+                    ));
+                }
+                Some(Document::new(field, id))
+            }
+            _ => None,
+        };
+        Ok(Self {
+            tool: tool.clone(),
+            call: CheckedCall {
+                tool: shape.offered.clone(),
+                arguments,
+                document,
+            },
+            shape,
+            page,
+        })
+    }
+}
+
+/// The errors of the message facade set aside while a tool runs, and put back after it.
+struct OwnErrors;
+
+impl OwnErrors {
+    fn begin() -> Self {
+        ExecutionContext::with_current(|ec| ec.message().push_errors());
+        Self
+    }
+
+    /// The errors the tool left, as one.
+    fn left(&self) -> Option<Error> {
+        ExecutionContext::with_current(|ec| {
+            let message = ec.message();
+            let texts = message.errors_text();
+            (!texts.is_empty()).then(|| {
+                let kind = message
+                    .kind_since(crate::context::ErrorMark::default())
+                    .unwrap_or(ErrorKind::Validation);
+                Error::of_kind(kind, texts.join("\n"))
+            })
+        })
+        .flatten()
+    }
+}
+
+impl Drop for OwnErrors {
+    fn drop(&mut self) {
+        ExecutionContext::with_current(|ec| {
+            ec.message().clear_errors();
+            ec.message().pop_errors();
+        });
+    }
+}
+
+fn perform(
+    factory: &Arc<ExecutionContextFactory>,
+    info: &Arc<ScreenUrlInfo>,
+    call: &ToolCall<'_>,
+    checked: &Checked,
+    actions: Option<&Actions>,
+    preview: bool,
+) -> Result<ToolAnswer, Error> {
+    let Checked {
+        tool,
+        call: checked,
+        shape,
+        page,
+    } = checked;
+    let label = format!(
+        "the {} {} of {}",
+        if preview { "preview of" } else { "tool" },
+        tool.name,
+        call.path
+    );
+    let _origin = OriginGuard::install(call.origin.clone(), true);
+    let errors = OwnErrors::begin();
+    let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
+    let _context = IsolatedContext::push();
+    for (name, value) in page {
+        script::set_context_name(name, value.clone())?;
+    }
+    let _web = crate::web::install_with(page.clone(), String::new());
+    let facade = ScreenFacade::of(factory);
+    let mode = render::DEFAULT_MODE.to_string();
+    let (content_type, encoding) = render::output_type(&facade, info, &mode);
+    let state = Rc::new(RenderState::new(
+        factory,
+        &facade,
+        Arc::clone(info),
+        mode,
+        content_type,
+        encoding,
+    ));
+    let _active = ActiveGuard::install(Rc::clone(&state));
+    let only_reads = preview || tool.read_only();
+    let value = render::in_transaction(true, info.transaction_timeout, || {
+        // a screen's always-actions write nothing for a tool that may not
+        let around = (only_reads || checked.document.is_some()).then(|| fence::enter(label.clone()));
+        let mut frames = Frames::default();
+        render::enter_path(info, &state, &mut frames, false)?;
+        let screen = &info.target_screen;
+        frames.push(
+            "AT_XML_SCREEN_TRANS",
+            &checked.tool.artifact,
+            &checked.tool.authz_action,
+            Authz::required_if(screen.authentication == Authentication::Required),
+            if preview { Tarpit::Skip } else { Tarpit::Count },
+        )?;
+        frames.hit_detail(Some("agent-tool"), true);
+        // an error of the path's always-actions (a record-scope guard) refuses the tool
+        if render::screen_has_error() {
+            return Ok(Value::Null);
+        }
+        for parameter in &screen.parameters {
+            if let Some(value) = render::parameter_value(parameter)? {
+                script::set_context_name(&parameter.name, value)?;
+            }
+        }
+        let parameters = tool_parameters(shape, checked)?;
+        if let Some(document) = &checked.document {
+            let now = parameters
+                .get(&document.field)
+                .cloned()
+                .or_else(|| script::context_value(&document.field))
+                .map(|value| to_plain_string(&value))
+                .unwrap_or_default();
+            if now != document.id {
+                return Err(Error::new(format!(
+                    "the screen gives {} {now}, and the call is for {}",
+                    document.field, document.id
+                )));
+            }
+        }
+        // one not given is empty, whatever the page has under its name: what was checked is what runs
+        for name in &shape.declared_names {
+            script::set_context_name(name, parameters.get(name).cloned().unwrap_or(Value::Null))?;
+        }
+        drop(around);
+        let body = if only_reads {
+            Some(fence::enter(label.clone()))
+        } else {
+            checked
+                .document
+                .clone()
+                .map(|document| fence::enter_document(label.clone(), document))
+        };
+        let value = match (actions, &tool.service) {
+            (Some(actions), _) => actions.run_value()?,
+            (None, Some(service)) => {
+                let results = crate::service::call::sync_with(service, &parameters, &CallOptions::default())?;
+                Value::Map(results.into_iter().collect())
+            }
+            (None, None) => Value::Null,
+        };
+        // what the fence refused is the answer, though the script caught it
+        if let Some(violation) = body.as_ref().and_then(|body| body.violations().into_iter().next()) {
+            return Err(Error::new(format!(
+                "{} {} is not for {label}",
+                fence::FENCE_ERROR,
+                violation.describe()
+            )));
+        }
+        Ok(value)
+    })?;
+    if let Some(error) = errors.left() {
+        return Err(error);
+    }
+    let messages = ExecutionContext::with_current(|ec| {
+        ec.message()
+            .messages()
+            .get(messages_before..)
+            .map(<[String]>::to_vec)
+            .unwrap_or_default()
+    })
+    .unwrap_or_default();
+    Ok(ToolAnswer { value, messages })
+}
+
+/// The tool's parameters as it runs: what was given, with the screen's own values where the names are the screen's.
+fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<String, Value>, Error> {
+    let mut parameters = checked.arguments.clone();
+    for name in shape.declared_names.intersection(&shape.screen_names) {
+        if let Some(value) = script::context_value(name) {
+            parameters.insert(name.clone(), value);
+        }
+    }
+    shape.declared.clean(&parameters)
+}
