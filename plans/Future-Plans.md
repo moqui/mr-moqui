@@ -526,6 +526,27 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
+## Assist: images in Files and Knowledge
+
+Left out of [Assist-Upgrades](Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
+the [data model review](Data-Model-Review.md) is changing. Assist describes a picture, for search and as its alternative
+text. What was found, read at a339aea8a:
+
+- **When**: on request (a button and a service); for new pictures by a setting, off by default, in a job with a daily limit
+  that runs as the uploader (`upload#Resource`, `capture#File`, `upload#WikiPageAttachment`).
+- **Where it is kept**: no field fits, since `DbResource` has none and a git drive's file has no row. So an entity by path,
+  as `ResourceFavorite` and `ResourceTagMember` are: `moqui.resource.ResourceDescription` with the location and its hash, the
+  description, whether AI made it (no longer once a person edits it) and the version it describes. Not by the bytes' hash:
+  one user's words would show on another's equal file.
+- **It follows its file**: `move#DriveMetadata` and `remove#DriveMetadata` for drives; `move#WikiPage`,
+  `copy#WikiPageFiles`, `delete#WikiPageAttachment` and the trash for pages.
+- **Used in**: the `MoquiDriveFile` search document (`extractedText` is null for an image, so no new field); the alt text of
+  `render#WikiPage` where a picture has none; the lists of files and attachments.
+- **To decide**: what `ai-opt-out` is for a file. Today it is of screens, forms and fields; the proposal is a flag on the
+  drive and on the wiki space. Left out in any case: records drives, mirrors, the trash, vaults and encrypted places.
+- **The button** is mr-boss's (`screen/Commons/Files.qvue`, `Knowledge.qvue`). The model call is a completion with images and
+  a schema, as `ec.llm.extract` makes; a model that does not see is refused with the reason.
+
 ## Assist presenter
 
 From [Assist-Presenter](archive/Assist-Presenter.md), archived 2026-12-02 with AP0 run and AP1 to AP3 built and

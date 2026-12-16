@@ -566,7 +566,8 @@ The user's, 2026-12-15:
 - **D5** Writes from the user's own page stay manual (G).
 - **D6** Live model checks run on Claude Sonnet; local vision is tested on llama.cpp with Qwen4 first, then on our engine.
 - **D7** A frame of a shared screen in a call comes from the sharer's own page, not from a decoder in the media node.
-- **D8** All of H's other uses of vision are built.
+- **D8** H's other uses of vision are built, but for descriptions of images in Files and Knowledge (item 5), which wait in
+  [Future-Plans](Future-Plans.md#assist-images-in-files-and-knowledge) (2026-12-16).
 - **D9** A plan's approval waits 4 hours by default (a setting of its own), enough for a meeting. The plan outlives it:
   Dev Assist keeps every plan it presents as a file in the plan folder where there is one, so it shows in the git diff,
   and the next message's agent knows of a plan that was not decided. This replaces "a short plan needs no file" in C4.
