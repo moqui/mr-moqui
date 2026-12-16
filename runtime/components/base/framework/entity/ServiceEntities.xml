@@ -130,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
     </view-entity>
     <entity entity-name="ServiceJobRun" package="moqui.service.job" use="transactional" cache="never">
         <field name="jobRunId" type="id" is-pk="true"/>
+        <field name="durableStatusId" type="id"><description>ServiceJobDurableRun status. Empty on ordinary job runs.</description></field>
         <field name="jobName" type="text-short"/>
         <field name="userId" type="id"><description>The user that initiated the job run</description></field>
         <field name="traceId" type="text-short"/>
@@ -146,7 +147,21 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endTime" type="date-time"/>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.basic.StatusItem"><key-map field-name="durableStatusId" related="statusId"/></relationship>
         <index name="SVC_JOBRUN_NAME" unique="false"><index-field name="jobName"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="ServiceJobDurableRun" description="Durable Service Run"/>
+            <moqui.basic.StatusItem statusId="SjdrQueued" statusTypeId="ServiceJobDurableRun" sequenceNum="1" description="Queued"/>
+            <moqui.basic.StatusItem statusId="SjdrRunning" statusTypeId="ServiceJobDurableRun" sequenceNum="2" description="Running"/>
+            <moqui.basic.StatusItem statusId="SjdrWaiting" statusTypeId="ServiceJobDurableRun" sequenceNum="3" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="SjdrStuck" statusTypeId="ServiceJobDurableRun" sequenceNum="4" description="Stuck"/>
+            <moqui.basic.StatusItem statusId="SjdrDone" statusTypeId="ServiceJobDurableRun" sequenceNum="5" description="Done"/>
+            <moqui.basic.StatusItem statusId="SjdrFailed" statusTypeId="ServiceJobDurableRun" sequenceNum="6" description="Failed"/>
+            <moqui.basic.StatusItem statusId="SjdrCanceled" statusTypeId="ServiceJobDurableRun" sequenceNum="7" description="Canceled"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="SjdrQueued" toStatusId="SjdrDone" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="SjdrQueued" toStatusId="SjdrCanceled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="SjdrQueued" toStatusId="SjdrFailed" transitionName="Fail"/>
+        </seed-data>
     </entity>
     <entity entity-name="ServiceJobRunLock" package="moqui.service.job" use="transactional" cache="never">
         <description>Runtime data for a scheduled ServiceJob (with a cronExpression), managed automatically by the service job runner.</description>

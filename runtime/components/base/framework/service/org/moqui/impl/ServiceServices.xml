@@ -16,9 +16,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="clean" noun="ServiceJobRun" authenticate="false" transaction="ignore">
         <description>
-            Delete job runs older than daysToKeep, a chunk of rows at a time, each chunk committed on its own, so a large
-            backlog is worked down over runs instead of rolling back whole. No chunk begins after maxSeconds
-            (plans/archive/High-Level-Review.md HL-033).
+            Keep unfinished runs. Delete completed runs only after daysToKeep days from their end time.
+            Commit each chunk separately so a large backlog can drain over several runs.
+            No chunk begins after maxSeconds (plans/archive/High-Level-Review.md HL-033).
         </description>
         <in-parameters>
             <parameter name="daysToKeep" type="Integer" default="90"/>
@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             <script>
                 const basisTimestamp = new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - daysToKeep * 86400000).toISOString()
                 recordsRemoved = ec.entity.find("moqui.service.job.ServiceJobRun")
-                        .condition(ec.entity.conditionFactory.makeCondition("startTime", "&lt;", basisTimestamp))
+                        .condition(ec.entity.conditionFactory.makeCondition("endTime", "&lt;", basisTimestamp))
                         .disableAuthz().purge(maxSeconds)
             </script>
             <log level="info" message="Removed ${recordsRemoved} ServiceJobRun records."/>

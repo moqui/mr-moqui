@@ -1,15 +1,89 @@
-# Durable Moqui services and workflow contract
+# The workflow service as the shared Moqui scheduler
 
-This is a proposal for opt-in durable calls through the framework service facade.
+Use one workflow service to schedule durable work across the framework and its components.
 Follow the [model review](archive/Data-Model-Review.md) and [rolling upgrade rules](../docs/Build-Test.md#changing-the-model-after-010).
 The first release adds no tables. A later replay milestone has one conditional candidate.
+
+## One scheduler for durable work
+
+The workflow service is the framework scheduler. It owns admission, ordering, capacity, due times, waits, retries, cancellation and recovery.
+Use the existing service job runner and one Moqui database. Keep ordinary synchronous calls and transient futures available.
+A domain executor checks authority and performs an action. It cannot independently schedule a second attempt.
+
+| Producer | What enters the workflow service | What the executor owns |
+|---|---|---|
+| ServiceJob and application services | Scheduled occurrence, queued call or explicit request. Use the same ordering, capacity and retry rules. | Authorized service execution and the business record. |
+| Assist | A turn, a delegated task, a follow-up after a run, or a wake from an approval or input. | AgentRun, model and tool policy, execution lease, events and decisions. |
+| Agent Code | A client command, automation occurrence or webhook. Preserve the original command and target identifiers. | Protocol translation, subscriptions and projections. Route native execution through Assist. |
+| Build and integration workers | A bounded launch, a completion input or an explicit reconciliation request. | Process supervision, logs, artifacts and remote acknowledgements. |
+
+### How to converge the existing paths
+
+1. Extend [the framework scheduler pass](../crates/moqui-core/src/service/jobs.rs) in place. It already discovers jobs and replays the service outbox.
+   Normalize due items from each source into a registered action, stable key, owner, due date, priority and capacity requirement.
+   Treat an immediate commit notification as a wake. Apply the same eligibility check after a restart.
+2. Claim a request once. Use OperationReceipt for explicit requests and a stable schedule identity plus occurrence time for cron.
+   Keep each existing authoritative run ID. Avoid a second ServiceJobRun when an executor already stores the run and its lease.
+   Resolve status and cancel through the workflow service using the registered source and run ID. Recheck access on every call.
+3. Give due work a fair share across sources and users. Reserve capacity before launch. Leave work due when the queue fills.
+   Store policy decisions in the owning transaction. Use database time and compare the current generation on each settlement.
+4. Move [automation due selection](../crates/moqui-code/src/automation/schedule.rs) behind this pass. Keep existing occurrence keys and trigger authorization.
+   Disable the previous launch path in the same cutover. Treat webhook redelivery and a lost client reply as retries of the original request.
+5. Register [agent recovery](../crates/moqui-llm/src/run/lease.rs) with this pass. Let the scheduler decide eligibility and call the native claim once.
+   Preserve the AgentRun lease generation. Disable the independent sweep only when takeover works through the shared scheduler.
+   Keep the current claim path authoritative until then. Never bind an agent run to a second active lease.
+6. Commit a wait and release capacity. An input, timer or child completion makes the run eligible once.
+   A queued message waits for the target run to end. Steering delivers input to that exact active run. Neither can silently become the other.
+7. Compare candidate IDs and decisions without launching work from the new path. Switch one source at a time.
+   Roll back by stopping new claims, draining active claims and resuming from the same durable records. Never replay a completed effect.
+
+**Release test.** Submit a scheduled service, a delegated task and a client automation together. Fill the worker pool and restart the scheduler.
+Recover each original ID. Verify one launch per eligible request, no lost wake, bounded waiting and no duplicate effect.
+Cancel one queued item and one running item. Confirm that each surface reports the same terminal outcome.
+
+## Current implementation
+
+Only the short database path below is implemented here. The commit hook can dispatch immediately.
+The job runner recovers missed delivery through ServiceOutbox. Shared capacity admission and the other source migrations remain open.
+
+Use [WorkflowServices.xml](../runtime/components/base/framework/service/org/moqui/workflow/WorkflowServices.xml) for one short database action.
+The [Example spec](../runtime/components/dev/example/test/Workflow.spec.js) registers a job and calls the services.
+Run it with `./moq test example --spec Workflow`. Run the retention check with `./moq test framework --spec ServiceJobRetention`.
+
+1. Define a local handler such as [example.WorkflowServices.execute#Example](../runtime/components/dev/example/service/example/WorkflowServices.xml).
+2. Register a ServiceJob with a WF_ name and that serviceName. Leave cronExpression and queuedCall empty.
+3. Check the business operation and user rights in the application service. Use the default entity group.
+4. Call the start service in the transaction that stores the business request. Return the run ID after commit.
+
+```js
+const prefix = "org.moqui.workflow.WorkflowServices."
+const {jobRunId, repeated} = ec.service.sync().name(prefix + "start#Workflow")
+    .parameters({jobName: "WF_SpecExample", requestId, input: {recordId: "EX_100"}})
+    .throwOnError(true).call()
+```
+
+The service returns jobRunId, acceptedDate and repeated. The request ID identifies one intent for one user. Reuse it after a lost reply. Change it for a new intent.
+The only input is a recordId of up to 40 characters. Store any version or scope on the referenced record.
+The transaction writes OperationReceipt, ServiceJobRun and the ServiceOutbox entry for the commit rule.
+The rule skips repeat submissions. Delivery locks the run and calls the registered handler with jobRunId and recordId.
+Check record access and version again in the handler. Return resultId on success or reasonCode for rejection before any write.
+Throw on partial failure. Use the caller's transaction for every write. Never send network requests from this handler.
+
+The original user calls get#Workflow with jobRunId for statusId, startTime, endTime and result.
+Call cancel#Workflow with jobRunId and requestId to cancel queued work. A terminal result wins over a late cancellation.
+Only the framework calls deliver#Workflow. The run moves from SjdrQueued to SjdrDone, SjdrCanceled or SjdrFailed.
+A thrown error rolls back delivery. After retry exhaustion, inspect ServiceOutbox for the error. The run still shows SjdrQueued.
+Cleanup counts retention from endTime. A retained receipt prevents restarting a purged run with its old key.
+The current implementation does not expire these receipts. Plan storage limits before production use.
+
+The following sections describe the target. Listing, durable waits, retry commands, leases and remote effects remain future work.
 
 ## Target behavior
 
 A caller submits a named Moqui operation and receives a stable run ID after commit.
 The caller can read progress, wait, deliver input, cancel or retrieve the result after a restart.
 A worker takes eligible work, renews its lease and commits the next durable state.
-Ordinary synchronous calls and transient futures keep their existing behavior. Applications opt in by service.
+Ordinary synchronous calls and transient futures keep their existing behavior. Register each durable action with the scheduler.
 Use existing service XML, authorization, entity transactions, job workers and administrative screens.
 Keep workflow definitions in version-controlled code. Do not let a request name an arbitrary service, script, identity or callback URL.
 
@@ -47,12 +121,12 @@ Test submission replay separately from worker recovery and pipeline completion.
 
 Use framework ServiceEntities.xml. Keep jobRunId, jobName, userId, traceId, parameters, results, messages, hasError, errors, startTime and endTime.
 Keep instanceId for existing execution provenance. It does not distinguish restarted processes on the same node.
-All proposed fields start nullable. Older rows with null statusId retain ordinary scheduler behavior.
+All proposed fields start nullable. Older rows with null durableStatusId retain ordinary scheduler behavior.
 Require a concrete writer and reader in the same change. Map draft fields before considering any physical rename.
 
 | Stage | Proposed field | Moqui type | Why existing data is insufficient |
 |---|---|---|---|
-| A | statusId | id | Distinguish queued, running, waiting, failed, cancelled, completed and unresolved. Existing hasError and endTime cannot. |
+| A | durableStatusId | id | Distinguish queued, running, waiting, failed, cancelled, completed and unresolved. Existing hasError and endTime cannot. |
 | A | nextAttemptDate | date-time | Find due retries or timer wakes for this run. A job-level cron expression is insufficient. |
 | A | attemptCount | number-integer | Bound retries of a single operation. Schedule runCount counts different executions. |
 | A | lastAttemptDate | date-time | Preserve original startTime while recording retry time. |
@@ -68,13 +142,13 @@ Require a concrete writer and reader in the same change. Map draft fields before
 
 Stage A proposes eight nullable fields. Register a dedicated job without a cron expression for explicit submissions.
 Keep durable schedule evaluation under one owner during upgrades. Old schedulers must never dispatch the same occurrence.
- Use errors for the last redacted failure if its legacy contract permits that use.
+Use errors for the last redacted failure if its legacy contract permits that use.
 Verify the existing parameters serializer round-trips inputs before using it for recovery. Never replay truncated display text.
 For an oversized input, store an authorized resource reference within the existing payload contract or reject the request before acceptance.
 Do not silently truncate. Do not persist raw credentials. Reuse results for the final response.
-If a pre-release implementation has already stored durableStatusId or generation, map those values explicitly. Avoid creating two status sources.
+Keep the existing durableStatusId field and status values from Agent Code. Expose durableStatusId as statusId in the service API.
 
-Add a status relationship. Start with non-unique indexes on (statusId, nextAttemptDate, jobRunId) and (statusId, leaseExpireDate, jobRunId).
+Add a status relationship. Start with non-unique indexes on (durableStatusId, nextAttemptDate, jobRunId) and (durableStatusId, leaseExpireDate, jobRunId).
 Measure query plans with production-sized data. Add a parent index only with child queries. Follow Moqui’s rolling-upgrade rules.
 Disable errorHistoryOnly deletion for durable work. Keep unresolved rows regardless of age. Retain terminal rows through the replay horizon.
 For durable jobs, keep request admission time in OperationReceipt.createdDate. Use startTime for actual execution.
@@ -120,7 +194,7 @@ If concurrent branch contention or large histories fail measurements, revisit th
 
 ## Public service contract, version 1
 
-Proposed service file: runtime/components/base/framework/service/org/moqui/impl/WorkflowServices.xml.
+Extend runtime/components/base/framework/service/org/moqui/workflow/WorkflowServices.xml.
 Use one service contract for Rust, XML Actions, JavaScript, CLI and optional HTTP or MCP adapters.
 Use named, authorized services for worker execution. Keep claim, heartbeat and settlement internal.
 Publish the payload types and stable error codes with fixture requests and responses. Validate inputs against the registered service schema.
