@@ -755,6 +755,7 @@ macro_rules! tools_js {
     ec.resource.digestBytes = bytes => host.digestBytes(bytes);
     ec.resource.protectContent = (bytes, use) => host.protectContent(bytes, use);
     ec.resource.readProtectedContent = (id, use) => host.readProtectedContent(String(id), use);
+    ec.resource.readObservedContent = (id, use) => host.readObservedContent(String(id), use);
     ec.resource.releaseProtectedContent = (id, use) => host.releaseProtectedContent(String(id), use);
     // HMAC-SHA256 of a message with a secret key, lower-case hex (or "base64url"): a keyed digest that is the same each time
     ec.resource.hmac = (key, message, encoding) => host.textHmac(String(key ?? ""), String(message ?? ""), String(encoding || "hex"));
