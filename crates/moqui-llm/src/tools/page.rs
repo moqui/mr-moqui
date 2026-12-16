@@ -59,8 +59,8 @@ impl Default for PageTool {
             "Read and point at the page the user has open in their browser, as they see it (screen works a page of its \
              own). action: read (the page as text, each element with a ref; what is in the window now is marked with a *; \
              ref: only that part), point (ref, label: show the user an element, with a few words by it), go (path: take \
-             the user's page to a screen; answers with its text). It presses and fills nothing: use screen for that. Parts \
-             kept from agents are named as left out.",
+             the user's page to a screen; answers with its text; refused while they have unsaved input there, until they agree \
+             to lose it). It presses and fills nothing: use screen for that. Parts kept from agents are named as left out.",
             object(&[
                 Property::required("action", "string", "read, point or go"),
                 Property::optional(
@@ -70,6 +70,11 @@ impl Default for PageTool {
                 ),
                 Property::optional("label", "string", "For point: a few words shown by the pointer"),
                 Property::optional("path", "string", "For go: a screen path (/apps/...), with ?query"),
+                Property::optional(
+                    "discard",
+                    "boolean",
+                    "For go: true only when the user agreed to lose what they typed and have not saved",
+                ),
                 Property::optional("max_chars", "integer", "For read and go: cut the page text, 12000 default"),
             ]),
             Classification::Read,
@@ -96,6 +101,7 @@ pub(crate) enum PageAct {
     },
     Go {
         path: String,
+        discard: bool,
         max_chars: usize,
     },
 }
@@ -133,6 +139,7 @@ impl PageAct {
             }),
             Some("go") => Ok(Self::Go {
                 path: text("path").ok_or("go needs a path")?,
+                discard: args.get("discard").and_then(Json::as_bool).unwrap_or(false),
                 max_chars,
             }),
             _ => Err("action is read, point or go".to_string()),
@@ -144,7 +151,11 @@ impl PageAct {
         match self {
             Self::Read { reference, max_chars } => json!({"action": "read", "ref": reference, "maxChars": max_chars}),
             Self::Point { reference, label } => json!({"action": "point", "ref": reference, "label": label}),
-            Self::Go { path, max_chars } => json!({"action": "go", "path": path, "maxChars": max_chars}),
+            Self::Go {
+                path,
+                discard,
+                max_chars,
+            } => json!({"action": "go", "path": path, "discard": discard, "maxChars": max_chars}),
         }
     }
 }
@@ -254,12 +265,17 @@ impl AgentTool for PageTool {
         }
         let found = &ended.found;
         if let Some(problem) = found["problem"].as_str() {
-            return ToolOutcome::Failed(problem_text(problem));
+            return ToolOutcome::Failed(problem_text(problem, &found["forms"]));
         }
         if let Some(refused) = withheld_screen(found) {
+            let what = if refused.is_empty() {
+                "a part whose screen is not known, and they turned things off for agents".to_string()
+            } else {
+                format!("{refused}, which they turned off for agents")
+            };
             return ToolOutcome::Failed(format!(
-                "The user's page shows {refused}, which they turned off for agents, so it was not read. Do not work around \
-                 it; tell the user, who can turn it back on in Assist settings."
+                "The user's page shows {what}, so it was not read. Do not work around it; tell the user, who can turn it back \
+                 on in Assist settings."
             ));
         }
         let field = |key: &str| found[key].as_str().unwrap_or_default();
@@ -284,7 +300,7 @@ const USE_SCREEN: &str =
     "Use the screen tool, which works a page of its own, and tell the user in words where to look.";
 
 /// What the tab could not do ([`crate::assist::page`] lets only these codes in), for the model.
-fn problem_text(problem: &str) -> String {
+fn problem_text(problem: &str, forms: &Json) -> String {
     match problem {
         "changed" => "The user went to another page meanwhile, so this was not done. Read the page again.".to_string(),
         "elsewhere" => format!("The user went on in another tab meanwhile, so this was not done. {USE_SCREEN}"),
@@ -301,6 +317,25 @@ fn problem_text(problem: &str) -> String {
         "closed" => "That part of the page is kept from agents.".to_string(),
         "off" => {
             format!("The user turned Follow on this page off, so Assist does not move or mark their page. {USE_SCREEN}")
+        }
+        "loading" => "The user's page is still loading, so it was not read. Try again.".to_string(),
+        "unsaved" => {
+            let names: Vec<&str> = forms
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .collect();
+            format!(
+                "The user has unsaved input on their page, so it stays where it is: {}. Ask them first; go again with \
+                 discard: true only when they agree to lose it, or use the screen tool.",
+                untrusted("page", &names.join("; "))
+            )
+        }
+        "busy" => {
+            "The user is typing or scrolling on their page, so it was not moved. Tell them in words where to look, or \
+                   point again later."
+                .to_string()
         }
         "path" => "The user's page refused that path.".to_string(),
         _ => format!("The user's page could not do that. {USE_SCREEN}"),

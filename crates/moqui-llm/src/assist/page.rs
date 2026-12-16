@@ -30,7 +30,12 @@ use crate::tools::page::{Asked, MAX_CHARS};
 use crate::tools::{caps, PauseKind};
 
 /// What a tab says it could not do ([`crate::tools::page`] has the words the model reads).
-const PROBLEMS: [&str; 6] = ["gone", "hidden", "closed", "off", "path", "failed"];
+const PROBLEMS: [&str; 9] = [
+    "gone", "hidden", "closed", "off", "path", "loading", "unsaved", "busy", "failed",
+];
+/// The forms with unsaved changes that are named, and the longest name.
+const MAX_FORMS: usize = 10;
+const MAX_FORM_NAME: usize = 120;
 /// The outline may end with a line of its own past its cut.
 const PAST_CUT: usize = 500;
 const MAX_TITLE: usize = 300;
@@ -45,7 +50,7 @@ pub(crate) fn turn_caps(params: &Params, surface: Surface) -> Vec<String> {
 }
 
 /// `POST page`: `{runId, requestId, clientId, contextVersion, answer: {ok, path, title, text, elements, parts} | {ok: false,
-/// problem}, state}`, `state` the page a `go` came to. 409 when the request is over or answered, 403 from another tab.
+/// problem}, state}`, `state` the page a `go` came to; `forms` names those with unsaved changes. 409 when the request is over or answered, 403 from another tab.
 pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
     let run_id = params.required("runId")?;
     let request_id = params.required("requestId")?;
@@ -72,7 +77,7 @@ pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
             .json("answer")
             .filter(Json::is_object)
             .ok_or_else(|| DrawerError::invalid("answer is required"))?;
-        found_of(&answer)?
+        found_of(&answer, &crate::facade(&caller.factory).conf().content_log.redact_keys)?
     };
     // the page a go came to is where the conversation's own screen goes on from, as after the user's navigation
     if found.get("problem").is_none() {
@@ -88,31 +93,47 @@ pub(super) fn page(caller: &Caller, params: &Params) -> Answer {
     }
 }
 
-/// What the tool reads of an `answer`: its fields checked and capped, or the code of what went wrong.
-fn found_of(answer: &Json) -> Result<Json, DrawerError> {
+/// What the tool reads of an `answer`: its fields checked, capped and with the secrets they name taken out, or the code of
+/// what went wrong.
+fn found_of(answer: &Json, redact_keys: &[String]) -> Result<Json, DrawerError> {
     let text = |key: &str| answer.get(key).and_then(Json::as_str).unwrap_or_default();
     if answer.get("ok").and_then(Json::as_bool) != Some(true) {
         let problem = PROBLEMS
             .iter()
             .find(|code| **code == text("problem"))
             .unwrap_or(&"failed");
-        return Ok(json!({"problem": problem}));
+        let forms: Vec<String> = answer
+            .get("forms")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Json::as_str)
+            .map(|name| plain(&crate::prompt::one_line(name, MAX_FORM_NAME), MAX_FORM_NAME))
+            .filter(|name| !name.is_empty())
+            .take(MAX_FORMS)
+            .collect();
+        return Ok(json!({"problem": problem, "forms": forms}));
     }
     let path =
         session_path(text("path")).ok_or_else(|| DrawerError::invalid("the answer's path is not a screen path"))?;
-    let parts: Vec<String> = answer
+    // a part whose screen does not read as one is kept as unknown, never left out: the tool refuses it
+    let mut parts: Vec<String> = answer
         .get("parts")
         .and_then(Json::as_array)
         .into_iter()
         .flatten()
-        .filter_map(Json::as_str)
-        .filter_map(session_path)
-        .take(MAX_PARTS)
+        .take(MAX_PARTS + 1)
+        .map(|part| part.as_str().and_then(session_path).unwrap_or_default())
         .collect();
+    if parts.len() > MAX_PARTS {
+        parts.truncate(MAX_PARTS);
+        parts.push(String::new());
+    }
+    let clean = |text: String| crate::tools::title::without_secrets(&text, redact_keys);
     Ok(json!({
         "path": path,
-        "title": crate::prompt::one_line(text("title"), MAX_TITLE),
-        "text": plain(text("text"), MAX_CHARS + PAST_CUT),
+        "title": clean(crate::prompt::one_line(text("title"), MAX_TITLE)),
+        "text": clean(plain(text("text"), MAX_CHARS + PAST_CUT)),
         "elements": answer.get("elements").and_then(Json::as_u64).map_or(Json::Null, |count| json!(count)),
         "parts": parts,
     }))

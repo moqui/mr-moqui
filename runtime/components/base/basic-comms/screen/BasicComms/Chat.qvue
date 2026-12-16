@@ -2213,7 +2213,7 @@ const chatMessage = {
 // ---- the room view: header, timeline, composer and the side pane (thread, members, pinned, search, record); the Chat screen
 // and the tray's Chat tab (compact) both show it ----
 const roomTemplate = `
-<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" :data-ai-sealed="sealed ? '' : null" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
+<div class="column no-wrap relative-position" :class="useBubbles ? 'm-chat-phone' : ''" :data-ai-opt-out="sealed ? 'section' : null" style="height:100%;min-height:0" @dragover.prevent="onDragOver" @dragleave.self="dragOver = false" @drop.prevent="onDrop">
     <div class="row items-center no-wrap q-px-sm q-py-xs" style="min-height:52px">
         <q-btn v-if="canGoBack" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" class="q-mr-xs m-chat-back" @click="$emit('back')"><q-tooltip>{{t('Back to chats')}}</q-tooltip></q-btn>
         <template v-if="room">
@@ -2895,7 +2895,7 @@ const roomTemplate = `
     </m-dialog>
 
     <!-- a view-once photo or video, open (phase 16): no download, forward or save; the Android app blocks screenshots meanwhile -->
-    <q-dialog :model-value="onceView.open" data-ai-sealed maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
+    <q-dialog :model-value="onceView.open" data-ai-opt-out="section" maximized transition-show="fade" transition-hide="fade" @hide="closeViewOnce" @update:model-value="(open) => { if (!open) closeViewOnce(); }">
         <div class="column no-wrap bg-black text-white m-chat-view-once-viewer" style="width:100%;height:100%;user-select:none" tabindex="0" @contextmenu.prevent @keydown.esc="closeViewOnce">
             <div class="row items-center no-wrap q-pa-sm">
                 <q-btn flat round dense icon="sym_o_close" :aria-label="t('Close')" @click="closeViewOnce"></q-btn>
@@ -2963,7 +2963,7 @@ const roomTemplate = `
 
     <!-- the viewer: a picture or a video full screen, a swipe (or the arrows, or Left and Right) to the next of its list (the
          Media tab's, or the message's) -->
-    <q-dialog v-model="viewer.open" :data-ai-sealed="sealed ? '' : null" maximized transition-show="fade" transition-hide="fade" @hide="viewerClosed">
+    <q-dialog v-model="viewer.open" maximized transition-show="fade" transition-hide="fade" @hide="viewerClosed">
         <div v-if="viewerFile" class="column no-wrap bg-black text-white m-chat-viewer" style="width:100%;height:100%" tabindex="0"
                 :data-file="viewerFile.chatAttachmentId" @keydown.left.prevent="viewerStep(-1)" @keydown.right.prevent="viewerStep(1)"
                 @touchstart.passive="viewerTouch($event, true)" @touchend="viewerTouch($event, false)">

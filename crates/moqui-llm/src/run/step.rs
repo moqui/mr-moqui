@@ -3292,7 +3292,8 @@ impl Turn {
     fn pause(&mut self, pause: tools::Pause) -> Result<ToolsEnd, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if let Some((event_type, payload)) = &pause.event {
+        // a question to the user's page goes out after the state it pauses the run in ([`transition`])
+        if let Some((event_type, payload)) = pause.event.as_ref().filter(|_| pause.kind != tools::PauseKind::Page) {
             self.sink.emit(event_type, payload.clone());
         }
         let to = crate::approval::pause_state(pause.kind, self.run.surface);

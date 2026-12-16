@@ -9,8 +9,9 @@
  *   - refs: an element keeps its number while it stays in the page; an element drawn again has another, and the old one
  *     answers "gone". The numbers go on after a reload, so an old ref never names another element.
  *   - never read, only named as left out: Assist and terminals (data-assist-self), what is opted out of AI
- *     (data-ai-opt-out), encrypted rooms and vaults (data-ai-sealed, the vault screens), secret fields, and frames. What the
- *     page does not show is not read either.
+ *     (data-ai-opt-out: confidential text, encrypted rooms, vaults, a secret shown once), the vault screens, secret fields, and
+ *     frames. What the page does not show is not read either. The rule is that what cannot be told is left out: a dialog or a
+ *     menu whose owner is not found, a part of the page whose screen is not known, a page that still loads.
  *   - point: a pointer that moves to an element, a ring around it and a few words, gone with the user's own click, key
  *     or scroll, or after a while.
  *   - answer: what the server asked of this tab (page.request, crates/moqui-llm/src/tools/page.rs), by POST /assist/page.
@@ -37,8 +38,9 @@
     // Assist's and the terminals' own menus and dialogs, which Quasar puts at the end of the body
     const OWN = '.m-assist-popup, #m-palette, #m-keys-help, ' + SELF;
     const OWN_PARTS = '[id^="m-assist"], [data-assist-action], [data-assist-mode], [class*="m-term-"], #m-palette, #m-keys-help, ' + SELF;
-    // the screens of vaults and recovery keys: their content is decrypted in the page and is no one else's
-    const SEALED_PATH = /\/(Vault[A-Za-z]*|RecoveryKeys)(\/|$)/;
+    // the most children of one element that are looked at, beside those in the window: the rest of a long table is counted
+    const MAX_CHILDREN = 300;
+    const FIRST_CHILDREN = 150;
     // what is drawn as a card: a part of its own, with the card's title for its name
     const CARD = ".q-card, .m-board-card, .m-record-card";
     const SKIPPED_TAGS = ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "LINK", "META", "HEAD", "SOURCE", "TRACK", "WBR", "PARAM", "DATALIST"];
@@ -60,7 +62,7 @@
     const INPUT_ROLES = { checkbox: "checkbox", radio: "radio", number: "spinbutton", range: "slider", button: "button", submit: "button", reset: "button", image: "button",
         search: "searchbox" };
     const SECRET_AUTOCOMPLETE = ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc", "cc-exp", "webauthn"];
-    const SECRET_PARTS = ["passwd", "passcode", "cardnumber", "securitycode"];
+    const SECRET_PARTS = ["passwd", "passcode", "cardnumber", "securitycode", "pairingcode", "recoverycode", "singleusecode", "onetimecode"];
     const SECRET_WORDS = /^(otp|totp|cvv\d?|cvc\d?|pin)$/;
 
     // ---- refs ----
@@ -101,11 +103,14 @@
         const line = oneLine(text);
         return (line.length > max ? line.slice(0, max).trimEnd() + "…" : line).replace(/"/g, '\\"');
     };
+    // the elements of parts whose screen is not known, as the last outline found them (screensIn)
+    let unknown = new WeakSet();
+    const UNKNOWN = "a part whose screen is not known";
     // Why an element and all in it is never read, in words for its place; "" for one that may be.
     page.closed = (el) => {
+        if (unknown.has(el)) return UNKNOWN;
         const self = el.getAttribute("data-assist-self");
         if (self !== null) return self === "terminal" ? "a terminal" : "Assist";
-        if (el.hasAttribute("data-ai-sealed")) return "encrypted content";
         const off = el.getAttribute("data-ai-opt-out");
         if (off !== null || el.hasAttribute("data-ai-field")) {
             const field = el.getAttribute("data-ai-field");
@@ -114,9 +119,12 @@
         if (FRAMES.indexOf(el.tagName) >= 0) return "a frame" + (oneLine(el.getAttribute("title")) ? " \"" + clip(el.getAttribute("title"), 80) + '"' : "");
         return "";
     };
+    // what an element is in, also out of a shadow root
+    const outer = (el) => el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+    const holds = (area, el) => { for (let at = el; at; at = outer(at)) if (at === area) return true; return false; };
     // the same of an element by what it is in
     const closedIn = (el) => {
-        for (let at = el; at; at = at.parentElement || (at.getRootNode && at.getRootNode().host) || null) {
+        for (let at = el; at; at = outer(at)) {
             const why = page.closed(at);
             if (why) return why;
         }
@@ -154,7 +162,7 @@
     // whether the element and all it is in are drawn
     page.shown = (el) => {
         if (!el || !el.isConnected) return false;
-        for (let at = el; at && at.nodeType === 1; at = at.parentElement || (at.getRootNode && at.getRootNode().host) || null) {
+        for (let at = el; at && at.nodeType === 1; at = outer(at)) {
             const how = drawn(at, root.getComputedStyle(at));
             if (!how || (at === el && how !== 2)) return false;
         }
@@ -345,6 +353,22 @@
     const tree = (el, options) => {
         const opts = options || {};
         let count = 0;
+        // what a long list is looked at: its first children and those in the window, the rest counted where they are missing
+        const kidsOf = (node, how, ctx) => {
+            const all = how === 2 ? childrenOf(node) : Array.from(node.children);
+            if (all.length <= MAX_CHILDREN) return all;
+            const out = [];
+            let seen = 0, missing = 0;
+            const said = () => { if (missing) out.push({ missing }); missing = 0; };
+            all.forEach((child) => {
+                if (child.nodeType !== 1) { if (seen < FIRST_CHILDREN) out.push(child); return; }
+                if (++seen > FIRST_CHILDREN && !inside(child.getBoundingClientRect(), ctx.area)) { missing++; return; }
+                said();
+                out.push(child);
+            });
+            said();
+            return out;
+        };
         const addText = (out, text, ctx, node) => {
             if (ctx.quiet || !text.trim()) { if (out.length && out[out.length - 1].open && /\s/.test(text)) out[out.length - 1].text += " "; return; }
             const before = out[out.length - 1];
@@ -355,7 +379,12 @@
         const end = (out) => { if (out.length) out[out.length - 1].open = false; };
         const walk = (node, ctx, out) => {
             if (node.nodeType === 3) { addText(out, node.data, ctx, node.parentElement || node.parentNode.host); return; }
-            if (node.nodeType !== 1 || SKIPPED_TAGS.indexOf(node.tagName) >= 0 || ++count > MAX_ELEMENTS) return;
+            if (node.missing) { end(out); out.push({ note: node.missing + " more here, not looked at: a search or a filter shows them", seen: false, kids: [] }); return; }
+            if (node.nodeType !== 1 || SKIPPED_TAGS.indexOf(node.tagName) >= 0) return;
+            if (++count > MAX_ELEMENTS) {
+                if (count === MAX_ELEMENTS + 1) { end(out); out.push({ note: "not read from here on: the page is too large; read a part of it by its ref", seen: false, kids: [] }); }
+                return;
+            }
             const style = root.getComputedStyle(node);
             const how = drawn(node, style);
             if (!how) return;
@@ -371,7 +400,7 @@
             const inner = Object.assign({}, ctx, { area: clips && style.display !== "contents" ? meet(area, rect) : area });
             const into = (next, list) => {
                 if (apart) end(list);
-                (how === 2 ? childrenOf(node) : Array.from(node.children)).forEach((child) => walk(child, next, list));
+                kidsOf(node, how, next).forEach((child) => walk(child, next, list));
                 if (apart) end(list);
             };
             if (node.tagName === "CANVAS" || node.tagName.toLowerCase() === "svg") { end(out); picture(node, seen, ctx, out); return; }
@@ -456,7 +485,7 @@
         node.kids = tidy(node.kids);
         if (node.name && CONTROLS.indexOf(node.role) >= 0) node.kids = node.kids.filter((kid) => kid.name !== node.name || kid.kids.length);
         if (node.text !== undefined) { node.text = oneLine(node.text); return !!node.text; }
-        if (node.left || node.name || node.kids.length || node.value) return true;
+        if (node.left || node.note || node.name || node.kids.length || node.value) return true;
         return CONTROLS.indexOf(node.role) >= 0 || node.role === "img" || node.role === "figure";
     });
 
@@ -464,6 +493,7 @@
 
     const lineOf = (node, long) => {
         if (node.left) return "(left out: " + node.left + ")";
+        if (node.note) return "(" + node.note + ")";
         if (node.text !== undefined) return 'text "' + clip(node.text, long ? MAX_LONG : MAX_NAME) + '"';
         const name = clip(node.name, long && !node.long ? MAX_LONG : node.long ? MAX_ROW : MAX_NAME);
         const value = clip(node.value, long ? MAX_LONG : MAX_NAME);
@@ -521,23 +551,139 @@
     // ---- the page ----
 
     const docOf = () => root.document;
-    // What is open over the page, the last opened first: dialogs and menus, never Assist's or a terminal's own.
-    page.popups = () => Array.from(docOf().querySelectorAll(".q-dialog, .q-menu, dialog[open]"))
-        .filter((el) => !el.parentElement.closest(".q-dialog, .q-menu") && !el.matches(OWN) && !el.querySelector(OWN_PARTS) && !closedIn(el) &&
-            drawn(el, root.getComputedStyle(el)) && el.getBoundingClientRect().height > 0).reverse();
-    // what Assist may reach of the page: the open dialogs and menus, then the areas the root names
-    page.areas = () => {
-        const reach = (assist.vm && assist.vm.assistReach) || [];
-        return page.popups().concat(reach.map((id) => docOf().getElementById(id)).filter((el) => el));
-    };
-    const sealedPath = () => SEALED_PATH.test(String((assist.vm && assist.vm.currentPath) || (root.location && root.location.pathname) || ""));
 
-    // The outline: {ok, text, elements}, or {ok: false, problem}. options: ref (only that part), maxChars, areas (the elements to
-    // read, the page's by default).
+    // What Vue knows of the page that its elements do not say: where in the page each dialog and menu was made (Quasar puts them
+    // at the end of the body), and the screen each container shows. {portals: [{els, at, owner}], containers: [{url, els, made}]}
+    const elementsOf = (vnode) => {
+        if (!vnode || typeof vnode !== "object") return [];
+        if (Array.isArray(vnode)) return vnode.flatMap(elementsOf);
+        if (vnode.component) return elementsOf(vnode.component.subTree);
+        if (vnode.suspense) return elementsOf(vnode.suspense.activeBranch);
+        if (vnode.el && vnode.el.nodeType === 1) return [vnode.el];
+        return Array.isArray(vnode.children) && !(vnode.props && vnode.props.to) ? vnode.children.flatMap(elementsOf) : [];
+    };
+    const TELEPORT = 64;
+    const made = () => {
+        const out = { portals: [], containers: [] };
+        const visit = (vnode, owner) => {
+            if (!vnode || typeof vnode !== "object") return;
+            if (Array.isArray(vnode)) { vnode.forEach((one) => visit(one, owner)); return; }
+            if (vnode.component) {
+                const instance = vnode.component;
+                const name = instance.type && instance.type.name;
+                if (name === "mDynamicContainer" || name === "mDynamicDialog") out.containers.push({ made: instance, url: instance.proxy.shownUrl, els: elementsOf(instance.subTree) });
+                visit(instance.subTree, instance);
+                return;
+            }
+            if (vnode.suspense) { visit(vnode.suspense.activeBranch, owner); return; }
+            if (vnode.shapeFlag & TELEPORT && vnode.el) out.portals.push({ els: elementsOf(vnode.children), at: vnode.el, owner });
+            if (Array.isArray(vnode.children)) vnode.children.forEach((one) => visit(one, owner));
+        };
+        const top = assist.vm && assist.vm.$;
+        if (top) visit(top.subTree, top);
+        return out;
+    };
+    // a screen's path as the server has it, "" for what is none
+    const screenPath = (url) => {
+        const appRoot = (assist.vm && assist.vm.appRootPath) || "";
+        let path = String(url || "").split(/[?#]/)[0];
+        if (path.indexOf(root.location.origin + "/") === 0) path = path.slice(root.location.origin.length);
+        if (appRoot && path.indexOf(appRoot + "/") === 0) path = path.slice(appRoot.length);
+        return /^\/q?apps(\/|$)/.test(path) ? path : "";
+    };
+    // the screens of vaults and recovery keys (vault@screen-names): what they decrypt in the page is no one else's
+    const vaultPath = (path) => !!(moqui.isVaultPath && moqui.isVaultPath(path)) || /\/(Vaults?|VaultKey|VaultContacts|RecoveryKeys)(\/|$)/.test(String(path || ""));
+    const pagePath = () => String((assist.vm && assist.vm.currentPath) || root.location.pathname || "");
+
+    const POPUPS = ".q-dialog, .q-menu";
+    // the areas the root names, those in a dialog (quick create) first
+    const reached = () => ((assist.vm && assist.vm.assistReach) || []).map((id) => docOf().getElementById(id)).filter((el) => el)
+        .sort((one, other) => (other.closest(POPUPS) ? 1 : 0) - (one.closest(POPUPS) ? 1 : 0));
+    // Why an open dialog or menu is not read, and the screens it is of. Its owner is where it was made: that place must be one
+    // that may be read, and so must all the screens above it.
+    const ofPopup = (el, known, reach, depth) => {
+        const portal = known.portals.find((one) => one.els.some((top) => top === el || el.contains(top) || top.contains(el)));
+        const place = portal && portal.at.isConnected ? portal.at.parentElement || (portal.at.parentNode && portal.at.parentNode.host) : null;
+        if (!place || depth > 8) return { left: "a dialog or a menu that is not known to be the page's", screens: [] };
+        const why = closedIn(place);
+        if (why) return { left: why, screens: [] };
+        // what a secret field offers is as secret as its value
+        const field = place.closest(".q-field");
+        const control = field ? field.querySelector("input, textarea, select") : null;
+        if (control && page.secret(control, page.nameOf(control, "combobox"))) return { left: "the choices of a secret field", screens: [] };
+        const screens = [];
+        for (let at = portal.owner; at; at = at.parent) {
+            const container = known.containers.find((one) => one.made === at);
+            if (container) screens.push(screenPath(container.url));
+        }
+        if (screens.some((path) => !path)) return { left: UNKNOWN, screens: [] };
+        if (screens.some(vaultPath)) return { left: "encrypted content", screens: [] };
+        if (reach.some((area) => holds(area, place))) return { left: "", screens };
+        const over = place.closest(POPUPS);
+        const above = over ? ofPopup(over, known, reach, depth + 1) : { left: "a menu or a dialog of the page's frame", screens: [] };
+        return above.left ? above : { left: "", screens: screens.concat(above.screens) };
+    };
+    // What is open over the page, the last opened first: dialogs and menus, never Assist's or a terminal's own. One that holds an
+    // area the root names (quick create) is read as that.
+    const popups = (known, reach) => Array.from(docOf().querySelectorAll(POPUPS))
+        .filter((el) => !el.parentElement.closest(POPUPS) && !el.matches(OWN) && !el.querySelector(OWN_PARTS) && !reach.some((area) => el.contains(area)) &&
+            drawn(el, root.getComputedStyle(el)) && el.getBoundingClientRect().height > 0).reverse()
+        .map((el) => Object.assign({ el, popup: true }, ofPopup(el, known, reach, 0)));
+    const visible = (el) => el.getClientRects().length > 0;
+    // What Assist may reach of the page: [{el, popup, left, screens}], left why one is not read. The screens loaded in parts of an
+    // area come from the containers in it that show; one whose screen is not known is left out (page.closed), and a whole area
+    // but the page's own canvas needs one that is.
+    page.areas = () => {
+        const known = made();
+        unknown = new WeakSet();
+        const reach = reached();
+        known.containers.forEach((one) => {
+            one.path = screenPath(one.url);
+            if (!one.path || vaultPath(one.path)) one.els.forEach((el) => unknown.add(el));
+        });
+        const sealed = vaultPath(pagePath());
+        const list = popups(known, reach).map((area) => (sealed ? Object.assign(area, { left: "encrypted content" }) : area))
+            .concat(reach.map((el) => ({ el, popup: !!el.closest(POPUPS), left: closedIn(el), screens: [] })));
+        list.forEach((area) => {
+            if (area.left) return;
+            const inIt = known.containers.filter((one) => one.els.some((el) => holds(area.el, el) && visible(el)));
+            area.screens = Array.from(new Set(area.screens.concat(inIt.map((one) => one.path).filter((path) => path))));
+            if (area.popup && area.el.closest(POPUPS) === area.el) return;
+            if (area.el.id === "m-canvas") { if (sealed) area.left = "encrypted content"; } else if (!area.screens.length) area.left = UNKNOWN;
+            area.containers = inIt;
+        });
+        return list;
+    };
+    // The path of the screen the page shows, "" while it is not that of the address yet: its menu not answered, or a level of it
+    // still loading. The old screen stays in place until then.
+    page.screen = () => {
+        const vm = assist.vm;
+        if (!vm || vm.loading || vm.currentLoadRequest || vm.menuAnswered !== vm.menuLoadGeneration) return "";
+        const names = vm.currentPathList || [], levels = vm.activeSubscreens || [];
+        return levels.length >= names.length && names.every((name, index) => levels[index].pathName === name) ? pagePath() : "";
+    };
+    // that path once it has stood for a moment, or "" after ms
+    page.ready = (ms) => {
+        const started = Date.now();
+        return new Promise((resolve) => {
+            let before = "";
+            const look = () => {
+                const now = page.screen();
+                if (now && now === before) { resolve(now); return; }
+                before = now;
+                if (Date.now() - started > ms) resolve(""); else setTimeout(look, 60);
+            };
+            look();
+        });
+    };
+
+    // The outline: {ok, text, elements, screens}, or {ok: false, problem}. options: ref (only that part), maxChars. screens are
+    // the paths of the screens loaded in what was read, beside the page's own.
     page.outline = (options) => {
         const opts = options || {};
         const budget = Math.max(200, Number(opts.maxChars) || MAX_CHARS);
-        const areas = opts.areas || page.areas();
+        const areas = page.areas();
+        let screens = [];
         prune();
         begin();
         let nodes = [];
@@ -545,17 +691,18 @@
         if (opts.ref) {
             const el = page.elementOf(opts.ref);
             if (!el) return { ok: false, problem: "gone" };
-            if (!areas.some((area) => area.contains(el)) || closedIn(el) || (sealedPath() && !page.popups().some((area) => area.contains(el)))) return { ok: false, problem: "closed" };
+            const area = areas.find((one) => !one.left && holds(one.el, el));
+            if (!area || closedIn(el)) return { ok: false, problem: "closed" };
             if (!page.shown(el)) return { ok: false, problem: "hidden" };
             long = true;
+            screens = area.screens;
             nodes = tree(el, { whole: true, long: true, area: areaOf(el) });
         } else {
-            const popups = page.popups();
             areas.forEach((area) => {
-                const popup = popups.indexOf(area) >= 0;
-                if (closedIn(area)) { nodes.push({ left: closedIn(area), seen: true, kids: [] }); return; }
-                if (!popup && sealedPath()) { nodes.push({ left: "encrypted content", seen: true, kids: [] }); return; }
-                nodes = nodes.concat(popup && area.classList.contains("q-menu") ? menu(area) : tree(area, { area: popup ? windowArea() : pageArea() }));
+                if (area.left) { if (!nodes.some((node) => node.left === area.left)) nodes.push({ left: area.left, seen: true, kids: [] }); return; }
+                screens = screens.concat(area.screens);
+                const start = area.popup ? windowArea() : pageArea();
+                nodes = nodes.concat(area.el.classList.contains("q-menu") ? menu(area.el) : tree(area.el, { area: start }));
             });
         }
         nodes.forEach((node) => measure(node, 0, long));
@@ -563,7 +710,7 @@
         write(nodes, budget, 0, out, "");
         keepLast();
         const text = out.join("\n");
-        return { ok: true, text: text || "(nothing is shown here)", elements: (text.match(/^\s*(\* )?\[e\d+\] /gm) || []).length };
+        return { ok: true, text: text || "(nothing is shown here)", elements: (text.match(/^\s*(\* )?\[e\d+\] /gm) || []).length, screens: Array.from(new Set(screens)) };
     };
     // a menu of Quasar's has no role: what it holds is put under one
     const menu = (el) => {
@@ -571,25 +718,37 @@
         return el.getAttribute("role") ? tree(el, { whole: true }) : [{ el, role: "menu", name: page.nameOf(el, "menu"), value: "", states: [], seen: true, kids }];
     };
 
-    // The screens loaded in parts of the page (a dialog or a panel with a screen of its own), as paths: the server checks them
-    // when the user turned something off for agents.
-    page.parts = () => {
-        const containers = (assist.vm && assist.vm.activeContainers) || {};
-        const out = [];
-        Object.keys(containers).forEach((id) => {
-            const one = containers[id];
-            const url = one ? one.loadedUrl || one.curUrl : "";
-            const path = typeof url === "string" ? url.split(/[?#]/)[0] : "";
-            if (/^\/(q?apps)(\/|$)/.test(path) && out.indexOf(path) < 0) out.push(path);
-        });
-        return out.slice(0, 50);
+    // ---- what the user has not saved ----
+
+    // the values Assist put in fields, by form: they are not the user's to lose
+    const fills = new WeakMap();
+    page.filled = (form, name) => {
+        if (!fills.has(form)) fills.set(form, {});
+        fills.get(form)[name] = assist.valueText(form.fields[name]);
     };
+    // The forms of the page that hold what the user typed and did not save, in words: the form's name and the fields', without
+    // those that are secret or kept from AI. A find's fields are no loss.
+    page.unsaved = () => assist.gatherForms().filter((form) => form.kind !== "link" && !form.el.closest(SELF) && form.el.closest("#m-canvas, " + POPUPS)).map((form) => {
+        const now = form.values || {}, before = form.original || {}, put = fills.get(form.vm) || {};
+        const text = (value) => { const out = assist.valueText(value); return out === null ? JSON.stringify(value) : out; };
+        const changed = Object.keys(now).filter((name) => !/^(moqui|_)/.test(name) && text(now[name]) !== text(before[name]) && text(now[name]) !== put[name]);
+        if (!changed.length) return "";
+        const named = changed.filter((name) => !assist.isSecret(name, assist.secretFields()) && !assist.isAiOff(form, name));
+        return form.name + (named.length ? ": " + named.slice(0, 5).join(", ") : "");
+    }).filter((words) => words);
 
     // ---- pointing ----
 
     // how long what was pointed at stays marked, and the most marks at once (each a row or a part an answer refers to)
     const SHOWN_FOR = 8000;
     const MAX_MARKS = 5;
+    // When the user last worked on the page itself, not in Assist beside it: their typing and scrolling come before a pointer
+    let workedAt = 0;
+    const MIND_FOR = 1500;
+    if (root.document && root.document.addEventListener) ["pointerdown", "keydown", "wheel", "touchmove"].forEach((kind) => root.document.addEventListener(kind, (event) => {
+        const target = event.target && event.target.closest ? event.target : null;
+        if (!target || !target.closest(SELF)) workedAt = Date.now();
+    }, { capture: true, passive: true }));
     // the marks on the page: one layer over it, which takes no clicks, and the words for a screen reader
     const marks = { layer: null, live: null, pointer: null, at: null, list: [], timer: null, frame: null, off: null };
     const reduced = () => !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -669,18 +828,26 @@
         });
     };
     const within = (el, rect) => { const area = areaOf(el); return rect.top >= area.top + 4 && rect.bottom <= area.bottom - 4 && inside(rect, area); };
-    // the element scrolled to the middle of the window when it is not in it, once it has come to rest
+    // The element scrolled to the middle of the window when it is not in it, true once it has come to rest. False when the user
+    // works on the page: it is not moved while they type, and stops where it is at their key, click or scroll.
     const broughtIn = (el) => new Promise((resolve) => {
         const rect = el.getBoundingClientRect();
-        if (within(el, rect)) { resolve(); return; }
-        el.scrollIntoView({ block: rect.height > root.innerHeight * 0.8 ? "start" : "center", inline: "nearest", behavior: reduced() ? "auto" : "smooth" });
+        if (within(el, rect)) { resolve(true); return; }
         const started = Date.now();
-        let before = null, still = 0;
+        if (started - workedAt < MIND_FOR) { resolve(false); return; }
+        const before = workedAt;
+        el.scrollIntoView({ block: rect.height > root.innerHeight * 0.8 ? "start" : "center", inline: "nearest", behavior: reduced() ? "auto" : "smooth" });
+        let last = null, still = 0;
         const look = () => {
+            if (workedAt !== before) {
+                for (let at = outer(el); at; at = outer(at)) if (at.scrollHeight > at.clientHeight) at.scrollTo({ top: at.scrollTop, left: at.scrollLeft, behavior: "instant" });
+                resolve(false);
+                return;
+            }
             const top = el.getBoundingClientRect().top;
-            still = top === before ? still + 1 : 0;
-            before = top;
-            if (still >= 3 || Date.now() - started > 1500) resolve(); else setTimeout(look, 40);
+            still = top === last ? still + 1 : 0;
+            last = top;
+            if (still >= 3 || Date.now() - started > 1500) resolve(true); else setTimeout(look, 40);
         };
         look();
     });
@@ -688,7 +855,7 @@
     page.point = (ref, label) => {
         const el = page.elementOf(ref);
         if (!el) return Promise.resolve({ ok: false, problem: "gone" });
-        if (closedIn(el) || !page.areas().some((area) => area.contains(el))) return Promise.resolve({ ok: false, problem: "closed" });
+        if (!page.areas().some((area) => !area.left && holds(area.el, el)) || closedIn(el)) return Promise.resolve({ ok: false, problem: "closed" });
         if (!page.shown(el) || assist.canvasShown()) return Promise.resolve({ ok: false, problem: "hidden" });
         // on a phone the drawer is over the page: it folds to its bar, as when the agent opens a screen
         if (assist.isPhone() && assist.state.open && !assist.floatOf()) assist.fold();
@@ -697,7 +864,8 @@
         // as the outline has it, without what is in it
         const node = Object.assign(tree(el, { whole: true }).find((one) => one.el === el) || { el, role: roleOf(el) || "element", name: "", value: "", states: [] }, { kids: [] });
         const line = lineOf(node, false);
-        return broughtIn(el).then(() => {
+        return broughtIn(el).then((there) => {
+            if (!there) return { ok: false, problem: "busy" };
             begun();
             const first = !marks.pointer;
             if (first) {
@@ -724,8 +892,8 @@
             setTimeout(() => { live.textContent = T("{name} points at {what}").replace("{name}", agent).replace("{what}", clip(node.name || node.role, 120)) + (words ? ": " + words : ""); }, 60);
             clearTimeout(marks.timer);
             marks.timer = setTimeout(page.clear, SHOWN_FOR);
-            return new Promise((resolve) => setTimeout(resolve, reduced() ? 0 : 450));
-        }).then(() => ({ ok: true, text: "shown to the user: " + line, elements: 1 }));
+            return new Promise((resolve) => setTimeout(() => resolve({ ok: true, text: "shown to the user: " + line, elements: 1 }), reduced() ? 0 : 450));
+        });
     };
 
     // ---- answering the agent ----
@@ -735,23 +903,30 @@
         const p = (event && event.payload) || {};
         return !!(ctx && ctx.clientId && p.clientId === ctx.clientId && Number(event.seq) > (Number(state.floor[runId]) || 0));
     };
-    const about = (found) => Object.assign({ path: (assist.vm && assist.vm.screenContext && assist.vm.screenContext.path) || root.location.pathname,
-        title: (assist.vm && assist.vm.ScreenTitle) || docOf().title }, found);
+    const about = (found) => Object.assign({ path: screenPath(pagePath()), title: (assist.vm && assist.vm.ScreenTitle) || docOf().title }, found, { parts: found.screens || [], screens: undefined });
+    // how long a screen may take to load, within the server's 10 seconds
+    const READ_WAIT = 6000, GO_WAIT = 8000;
     const read = (p) => {
         if (assist.canvasShown()) return { ok: true, text: "(the canvas that Assist shows is over the page, so the user does not see it)", elements: 0 };
-        return Object.assign(page.outline({ ref: p.ref, maxChars: p.maxChars }), { parts: page.parts() });
+        return page.outline({ ref: p.ref, maxChars: p.maxChars });
     };
-    // what a request comes to: {ok: true, text, elements, …} or {ok: false, problem}
+    // what a request comes to: {ok: true, text, elements, screens} or {ok: false, problem, forms}. Nothing is read while the
+    // screen shown is not the address's: an old one would pass for the new.
     page.act = (p) => {
-        if (p.action === "read") return Promise.resolve(read(p));
+        const loaded = (ms, then) => page.ready(ms).then((path) => (path ? then() : { ok: false, problem: "loading" }));
+        if (p.action === "read") return loaded(READ_WAIT, () => read(p));
         // the user's page is moved and marked only while it follows
         if (!assist.state.followOn) return Promise.resolve({ ok: false, problem: "off" });
-        if (p.action === "point") return page.point(p.ref, p.label);
+        if (p.action === "point") return loaded(READ_WAIT, () => page.point(p.ref, p.label));
         if (p.action !== "go") return Promise.resolve({ ok: false, problem: "failed" });
         const checked = assist.safePath(p.path, null, { linkBase: (assist.vm && assist.vm.linkBasePath) || "/qapps" });
         if (!checked.ok) return Promise.resolve({ ok: false, problem: "path" });
-        assist.applyFollow({ type: "ui.navigate", payload: { path: p.path } });
-        return assist.settled().then(() => new Promise((resolve) => setTimeout(resolve, 150))).then(() => read({ maxChars: p.maxChars }));
+        // a vault screen loads the page anew, and would not be read
+        if (vaultPath(checked.url)) return Promise.resolve({ ok: false, problem: "closed" });
+        const forms = p.discard ? [] : page.unsaved();
+        if (forms.length) return Promise.resolve({ ok: false, problem: "unsaved", forms });
+        assist.applyFollow({ type: "ui.navigate", payload: { path: p.path }, agreed: true });
+        return loaded(GO_WAIT, () => read({ maxChars: p.maxChars }));
     };
     // Answer a request the run still waits on; one that is over (no answer came in time, the user wrote) does nothing to the page.
     page.answer = (runId, event) => {

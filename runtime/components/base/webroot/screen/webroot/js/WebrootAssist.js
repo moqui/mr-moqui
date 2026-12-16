@@ -77,7 +77,7 @@
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
             working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
-            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", noConversations: "No conversations",
+            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
@@ -461,7 +461,7 @@
         emptyState() {
             return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
-                follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
+                follow: { clientId: null, contextVersion: 0, following: false }, followHeld: false, contextVersion: 0, hasEarlier: false, status: "",
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
                 mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
@@ -1052,6 +1052,8 @@
             applies(state, runId, event, ctx) {
                 const p = event && event.payload;
                 if (!p || !ctx || !ctx.followOn || !ctx.clientId) return false;
+                // the page stayed where the user has unsaved input (applyFollow): what the agent does elsewhere is not for it
+                if (state.followHeld && event.type !== "ui.navigate") return false;
                 if (p.clientId !== ctx.clientId) return false;
                 if (Number(p.contextVersion) !== Number(state.contextVersion)) return false;
                 const seq = event.seq === null || event.seq === undefined ? null : Number(event.seq);
@@ -2167,6 +2169,7 @@
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
             const convo = S().convo;
             S().error = "";
+            convo.followHeld = false;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
                 contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
                 webContext });
@@ -2662,6 +2665,7 @@
             if (assist.agentNavAt && Date.now() - assist.agentNavAt < 1500 && assist.lastInputAt < assist.agentNavAt) return;
             const convo = S().convo;
             if (!convo.conversationId) return;
+            convo.followHeld = false;
             assist.nextContextVersion(convo);
             assist.followQueue = [];
             const path = String(url || "").split("?")[0];
@@ -2708,7 +2712,8 @@
             const next = assist.followQueue.shift();
             if (!next) return;
             assist.followBusy = true;
-            assist.settled().then(() => {
+            // the page tool waits for the page itself (js/WebrootAssistPage.js)
+            (next.event.type === "page.request" ? Promise.resolve() : assist.settled()).then(() => {
                 if (next.event.type === "page.request") return assist.page.answer(next.runId, next.event);
                 // the user may have moved meanwhile: the event must still be this page's
                 if (!assist.follow.applies(S().convo, next.runId, next.event, assist.ctx())) return null;
@@ -2727,6 +2732,10 @@
             if (event.type === "ui.navigate") {
                 const checked = assist.safePath(p.path, p.parameters, { linkBase: vm.linkBasePath || "/qapps" });
                 if (!checked.ok) { console.warn("Assist navigation refused: " + checked.error, p.path); return null; }
+                // what the user typed and did not save is never thrown away: the page stays, and a chip leads there
+                const held = !event.agreed && !!assist.page && assist.page.unsaved().length > 0;
+                S().convo.followHeld = held;
+                if (held) { assist.addChip(S().convo, event); S().announce = labels.heldUnsaved; return null; }
                 assist.agentNav = true;
                 assist.agentNavAt = Date.now();
                 try { vm.setUrl(checked.url); } finally { assist.agentNav = false; }
@@ -2746,6 +2755,7 @@
                 const target = found.form;
                 if (event.type === "ui.fill" && found.field) {
                     target.vm.fields[found.field] = p.value === null || p.value === undefined ? "" : String(p.value);
+                    if (assist.page) assist.page.filled(target.vm, found.field);
                     S().announce = labels.filled + ": " + (p.label || p.field);
                 }
                 assist.markField(target.el, found.field, event.type);

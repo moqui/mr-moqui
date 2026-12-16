@@ -1,7 +1,8 @@
 // The page as Assist reads and points at it (webroot js/WebrootAssistPage.js, docs/ai/Assist.md "The user's page"), on one
-// render of the gallery's List screen: the outline of what the screen has, the names of fields, what is never read, the
-// budget, the refs after the list is drawn again, the pointer, and which requests of the server this tab answers.
-// Run: moqui test-client example --serve --spec AssistPage
+// render of the gallery's List screen: the outline of what the screen has, the names of fields, what is never read (also in
+// the menus and dialogs made there, on a vault's path and in a tray), the budget, a page too large to read, the refs after the
+// list is drawn again, the pointer, which requests of the server this tab answers, and a go to another screen.
+// Run: moqui test-client tools --serve --spec AssistPage
 let page
 
 // what the test adds to the screen: fields named in each way, and all that is out of reach, each with SEEN-NOT in its text
@@ -18,7 +19,7 @@ lines</textarea>
     <input aria-label="Card security code" value="SEEN-NOT"><input autocomplete="one-time-code" aria-label="Code" value="SEEN-NOT"><input type="hidden" value="SEEN-NOT">
     <div data-ai-opt-out="field" data-ai-field="salary"><input aria-label="Salary" value="SEEN-NOT"></div>
     <div data-ai-opt-out="section" style="display:contents"><button id="ap-off">SEEN-NOT</button></div>
-    <div data-ai-sealed>SEEN-NOT</div><div data-assist-self="terminal">SEEN-NOT</div><iframe title="A print view" srcdoc="SEEN-NOT"></iframe>
+    <div data-assist-self="terminal">SEEN-NOT</div><iframe title="A print view" srcdoc="SEEN-NOT"></iframe>
     <div style="display:none">SEEN-NOT</div><div style="visibility:hidden">SEEN-NOT</div><div style="opacity:0">SEEN-NOT</div>
     <div style="position:absolute;left:-9999px">SEEN-NOT</div><div class="m-visually-hidden">SEEN-NOT</div><div aria-hidden="true">SEEN-NOT</div>
     <button id="ap-gone">Short lived</button>`
@@ -72,7 +73,7 @@ feature("the outline has what the screen shows, by role and name, and nothing th
         // out of reach: named, never read
         !text.includes("SEEN-NOT")
         ["\"Sign-in\", a secret", "\"Integration\", a secret", "\"Card security code\", a secret", "\"Code\", a secret", "field salary, kept from AI",
-            "a part of the page, kept from AI", "encrypted content", "a terminal", "a frame \"A print view\""].filter((left) => !text.includes("(left out: ") || !text.includes(left)) == []
+            "a part of the page, kept from AI", "a terminal", "a frame \"A print view\""].filter((left) => !text.includes("(left out: ") || !text.includes(left)) == []
         // a whole read within its budget says what it left, and a part is read by its ref
         const short = page.evaluate(() => read({ maxChars: 1500 }).text)
         short.length <= 1600
@@ -183,5 +184,185 @@ feature("a request is answered while the run waits on it and for the page it was
         answers.stayed
         // this tab's, and not one of before it was loaded
         answers.mine == [true, false, false]
+    },
+})
+
+// Menus and dialogs are put at the end of the body, away from the place they were made in, which says whether they may be read.
+feature("a menu, a select's choices or a dialog is read only when the place it was made in is", {
+    expect() {
+        const opened = page.evaluate(() => {
+            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            const view = Array.from(document.querySelectorAll("#m-canvas button")).find((one) => /View: list/.test(one.textContent))
+            const select = document.querySelector("#m-canvas .q-select")
+            const until = (test, left = 100) => wait(40).then(() => { if (test()) return null; if (!left) throw new Error("never: " + test); return until(test, left - 1) })
+            const menus = () => Array.from(document.querySelectorAll(".q-menu")).filter((one) => getComputedStyle(one).opacity === "1").length
+            const list = (one) => read().text.split("\n").filter((line) => one.test(line)).length
+            const out = {}
+            // a menu whose button is out of the window closes
+            scrollTo(0, 0)
+            view.click()
+            return until(menus).then(() => {
+                out.menu = list(/link "Calendar"/)
+                const path = moqui.assist.vm.currentPathList
+                // the same page under a vault's path: nothing of it, its menus too
+                moqui.assist.vm.currentPathList = ["commons", "Vault"]
+                out.vault = read().text
+                moqui.assist.vm.currentPathList = path
+                // the place it was made in kept from AI
+                view.parentElement.setAttribute("data-ai-opt-out", "section")
+                out.closed = list(/link "Calendar"/)
+                view.parentElement.removeAttribute("data-ai-opt-out")
+                // one that no component of the page made
+                const stray = document.createElement("div")
+                stray.innerHTML = '<div class="q-menu" style="position:fixed;top:0;left:0">SEEN-NOT</div>'
+                document.body.appendChild(stray)
+                out.stray = read().text
+                stray.remove()
+                view.click()
+                // and the focus is back on the button, which would close the next one
+                return until(() => !document.querySelector(".q-menu")).then(() => wait(250))
+            }).then(() => {
+                // a click on the one that has the focus already may only close it
+                document.activeElement.blur()
+                const press = (left) => { select.querySelector(".q-field__control").click(); return wait(400).then(() => (document.querySelector(".q-menu") || !left ? null : press(left - 1))) }
+                return press(3)
+            }).then(() => until(() => menus() && document.querySelectorAll(".q-menu .q-item").length > 5)).then(() => {
+                out.choices = document.querySelectorAll(".q-menu .q-item").length
+                out.chosen = list(/\] option "/)
+                select.parentElement.setAttribute("data-ai-opt-out", "field")
+                out.kept = list(/\] option "/)
+                select.parentElement.removeAttribute("data-ai-opt-out")
+                return out
+            })
+        })
+        opened.menu == 1
+        opened.vault == "* (left out: encrypted content)"
+        opened.closed == 0
+        !opened.stray.includes("SEEN-NOT")
+        opened.stray.includes("(left out: a dialog or a menu that is not known to be the page's)")
+        opened.choices > 5
+        opened.chosen > 5
+        opened.kept == 0
+    },
+})
+
+feature("the screen of a tray is told to the server also after a navigation, and only while it shows", {
+    expect() {
+        const tray = page.evaluate(() => {
+            const vm = moqui.assist.vm
+            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            const told = () => moqui.assist.page.ready(8000).then(() => read().screens)
+            const key = vm.trayTabs[0].key
+            vm.openTray(key)
+            const loaded = () => wait(100).then(() => (read().screens.length ? null : loaded()))
+            return loaded().then(told).then((first) => {
+                vm.setUrl("/qapps/gallery/Landing")
+                return told().then((after) => {
+                    // a part whose screen is not known is left out
+                    const held = window.held = []
+                    const visit = (node) => { if (!node) return; if (Array.isArray(node)) return node.forEach(visit); if (node.component) { const one = node.component; if (one.type.name === "mDynamicContainer" && one.proxy.id === "m-tray-" + key) held.push(one.proxy); visit(one.subTree) } else visit(Array.isArray(node.children) ? node.children : null) }
+                    visit(vm.$.subTree)
+                    const url = held[0].shownUrl
+                    held[0].shownUrl = ""
+                    const text = read().text
+                    held[0].shownUrl = url
+                    vm.closeTray()
+                    return wait(50).then(() => ({ path: vm.trayTabs[0].loadUrl.split("?")[0], first, after, text, closed: read().screens }))
+                })
+            })
+        })
+        tray.first.map((path) => path.replace("/qapps", "/apps")) == [tray.path.replace("/qapps", "/apps")]
+        tray.after == tray.first
+        tray.text.includes("(left out: a part whose screen is not known)")
+        tray.closed == []
+    },
+})
+
+feature("a large page says what was not looked at and where, and what follows a long table is read", {
+    expect() {
+        const large = page.evaluate(() => {
+            const box = document.createElement("div")
+            let html = "<table><tbody>"
+            for (let i = 0; i < 2000; i++) html += "<tr><td>row" + i + "</td><td><a href='/qapps/x'>open" + i + "</a></td></tr>"
+            box.innerHTML = html + "</tbody></table><p>After the table</p>"
+            document.getElementById("m-canvas").appendChild(box)
+            const text = read().text
+            box.remove()
+            return { rows: (text.match(/\] row "row\d+/g) || []).length, note: (/\((\d+) more here, not looked at/.exec(text) || [])[1], after: /text "After the table"/.test(text) }
+        })
+        large.rows >= 150
+        large.rows + Number(large.note) == 2000
+        large.after
+    },
+})
+
+feature("a go waits for the screen of its path, and leaves a page with unsaved input where it is", {
+    expect() {
+        const went = page.evaluate(() => {
+            const assist = moqui.assist, vm = assist.vm, real = moqui.request
+            const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            const go = (more) => assist.page.act(Object.assign({ action: "go", path: "/apps/gallery/Detail", maxChars: 60000 }, more))
+            const out = {}
+            vm.setUrl("/qapps/gallery/Settings")
+            let before = null, name = "", form = null
+            return assist.page.ready(8000).then(() => {
+                form = assist.gatherForms().find((one) => one.kind === "form" && Object.keys(one.values).some((field) => !/^(moqui|_)/.test(field)))
+                name = Object.keys(form.values).find((field) => !/^(moqui|_)/.test(field))
+                before = form.vm.fields[name]
+                form.vm.fields[name] = "typed"
+                return go().then((found) => {
+                    out.held = [found.ok, found.problem, (found.forms || []).some((one) => one.includes(name)), vm.currentPath]
+                    // the screen tool's navigation stays too, as a chip that leads there
+                    assist.applyFollow({ type: "ui.navigate", payload: { path: "/apps/gallery/Detail", title: "Detail" } })
+                    out.chip = [vm.currentPath, assist.state.convo.chips.length, assist.state.convo.followHeld]
+                    // what Assist filled is not the user's to lose
+                    assist.page.filled(form.vm, name)
+                    out.filled = assist.page.unsaved().length
+                    form.vm.fields[name] = before
+                })
+            }).then(() => {
+                // a menu that is slow to answer leaves the old screen in place meanwhile
+                moqui.request = function (url) { const args = arguments; return /menuData/.test(String(url)) ? wait(350).then(() => real.apply(moqui, args)) : real.apply(moqui, args) }
+                const reading = go()
+                return wait(200).then(() => { out.meanwhile = assist.page.screen(); return reading })
+            }).then((found) => {
+                moqui.request = real
+                assist.state.convo.chips = []
+                Object.assign(out, { ok: found.ok, old: /Archetype 3\.9 Settings/.test(found.text), detail: /Archetype 3\.3 Detail/.test(found.text) })
+                return out
+            })
+        })
+        went.held == [false, "unsaved", true, "/apps/gallery/Settings"]
+        went.chip == ["/apps/gallery/Settings", 1, true]
+        went.filled == 0
+        went.meanwhile == ""
+        went.ok
+        !went.old
+        went.detail
+    },
+})
+
+feature("a pointer does not move the page while the user works on it", {
+    expect() {
+        const busy = page.evaluate(() => {
+            const page = moqui.assist.page
+            const box = document.createElement("div")
+            box.innerHTML = "<div style='height:4000px'></div><button>Far away</button>"
+            document.getElementById("m-canvas").appendChild(box)
+            const ref = refOf("Far away"), from = scrollY
+            const scrolling = page.point(ref, "Here")
+            document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true }))
+            return scrolling.then((stopped) => {
+                const out = { scrolling: stopped.problem, marks: document.querySelectorAll(".m-assist-point-ring").length }
+                scrollTo(0, from)
+                document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))
+                return page.point(ref, "Here").then((typing) => {
+                    Object.assign(out, { typing: typing.problem, stayed: scrollY === from })
+                    box.remove()
+                    return out
+                })
+            })
+        })
+        busy == { scrolling: "busy", marks: 0, typing: "busy", stayed: true }
     },
 })

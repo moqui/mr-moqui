@@ -122,6 +122,12 @@ statements, review text. It goes on a form field (`form-single` and `form-list`)
   it does not dictate while a screen opted out is on the page. [The outline of the page](#the-users-page) names their
   place and reads nothing of them.
 
+**Secrets shown once** (an access token, an app password, single-use codes, a pairing code, the key of an authenticator)
+are opted out too, as whoever reads one can sign in with it. The framework's: the codes of a user account and its
+authenticator, the key of an LLM gateway client, the pairing codes of Edge Clients and Instances (and their fields on the
+other side), an XMPP app password, a phone's SIP password, a radio's link code and the recovery key of the chat backup.
+`ShownOnceSecrets` checks their marks.
+
 Not covered: text a screen shows other than through its fields and sections (a label outside an opted-out section, a
 menu or title), a service tool's result (`AgentToolExposure`; expose no service whose result holds such text), the
 search index (a DataDocument that indexes the text is found by `search`), a `section-include` of an opted-out section
@@ -717,8 +723,9 @@ from another tab nothing changes (the owner is checked and claimed under one loc
 The tab's answer to a `page.request` ([The user's page](#the-users-page)): `runId`, `requestId`, `clientId`,
 `contextVersion` (its page's version now), `answer`, and after a `go` the `state` of the page it came to, which syncs as
 `context`'s does. `answer` is `{"ok": true, "path", "title", "text", "elements", "parts"}` (`parts` are the screens loaded
-in dialogs and panels of the page) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path` and
-`failed`. Answers `{"runId", "taken": true}`. 409 when the request is over or was answered; 403 from a tab that was not
+in dialogs and panels of the page) or `{"ok": false, "problem"}`, one of `gone`, `hidden`, `closed`, `off`, `path`,
+`loading`, `unsaved` (with `forms`, the names of the forms and fields), `busy` and `failed`. The text goes through the
+redaction of secrets before it is kept. Answers `{"runId", "taken": true}`. 409 when the request is over or was answered; 403 from a tab that was not
 asked. An answer at another version, or from a tab that follows no more, ends the request and is not read.
 
 ### `POST submitted`
@@ -1086,7 +1093,7 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `ui.fill` | stored | `scope (page|dialog|find), form, domId, occurrence, row, dialog?, field, part, value, label, tuiId, handoffId?, clientId, contextVersion` |
 | `ui.dialog` | stored | `id, title, open, clientId, contextVersion` |
 | `ui.focus`, `ui.highlight` | stored | `tuiId, kind, label` and for a field `scope, form, domId, occurrence, row, field`; `clientId, contextVersion` |
-| `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
+| `page.request` | stored | `requestId, toolCallId, action (read|point|go), ref?, label?, path?, discard?, maxChars?, clientId, contextVersion`: for the tab of `clientId` alone, which answers with `POST page` |
 | `canvas.open` | stored | the canvas as `conversation` gives it (a `write_ui` that checked) |
 | `canvas.delta` | live | `messageId, index, patch, offset, text`: the program of a `write_ui` call as it streams, the new text past `offset` |
 | `memory.saved` | stored | the memory `remember` kept (`memoryId, text, temporary, thruDate, …`): the drawer shows "Remembered: … [Forget]" |
@@ -1161,6 +1168,9 @@ began, so:
 2. Sending a turn makes the tab the owner. "Follow here" posts `follow`.
 3. When the user navigates in the owner tab (the URL listener, not a navigation the agent caused) or opens a page
    with a conversation in the drawer, the tab raises its `contextVersion` and posts `context` with the page state.
+   An agent's navigation never throws away what the user typed and has not saved: the page stays, a chip in the drawer
+   leads to where the agent went, and the events for that other page are not applied. The next message or navigation of the
+   user's ends that. What Assist filled does not count.
 4. The tab applies a `ui.*` event only when `payload.clientId` is its own, follow is on, `payload.contextVersion`
    equals its own, the event is past its applied sequence and no load is running; it never applies `ui.*` events on a
    replay after a reload. Another tab shows "Following in another tab".
@@ -1180,17 +1190,20 @@ prompt tokens, only on the drawer, and only for a client that answers (`pageView
 | --- | --- |
 | `read` (`ref`, `max_chars`) | The page as text, or the part at `ref` |
 | `point` (`ref`, `label`) | Shows the user an element, with a few words by it |
-| `go` (`path`, `max_chars`) | Takes the user's page to a screen and answers with its text |
+| `go` (`path`, `max_chars`, `discard`) | Takes the user's page to a screen and answers with its text. It stays where it is while a form there has input the user has not saved, until they agree to lose it (`discard`) |
 
 It presses and fills nothing. A write goes through `screen`, where it waits for approval, or is the user's own.
 
 **The question and its answer.** The call pauses the run (`PauseKind::Page`, `run/waits.rs`), so no worker waits and any
-node takes the answer. The request goes out as `page.request` once the pause is stored. The follow owner's tab answers with
+node takes the answer. The request goes out as `page.request` once the pause is stored, after its `run.state`. The follow owner's tab answers with
 `POST page`, once, for the version of the page that was asked about. These end it without an answer, and the model reads
 which: 10 seconds with none (the tab is closed, out of sight, loaded again or of an older client), another page, another
 tab that follows, a message of the user's. Stop ends the run. With no tab that follows nothing is asked. In each case where the
 page cannot be reached the model is told to use `screen`. A request that comes to the tab late (it was out of sight) does
 nothing: the tab looks first whether the run still waits on it.
+
+Nothing is read while the screen of the address is not the one shown. After a navigation the old screen stays until the menu
+and each level of the new one have loaded; the tab waits for that, and answers `loading` when it takes too long.
 
 **The outline** (`js/WebrootAssistPage.js`, `moqui.assist.page`) has one indented line for each element that matters, in
 the format of the presenter's `browser`:
@@ -1215,22 +1228,34 @@ title: List
   the placeholder. A row or a small card is one line with its text, and under it what can be pressed. A chart gives
   its data.
 - **The budget** is 12,000 characters, or less when the model's result cap is less (`max_chars`, 60,000 at most). Over it
-  the large parts are cut evenly, what is in the window first, each with how to read the rest.
+  the large parts are cut evenly, what is in the window first, each with how to read the rest. Of a list of more than 300
+  the first 150 and those in the window are looked at and the others counted. What follows is still read. A page of over
+  20,000 elements says where the reading stopped.
 - **A ref** stays with its element while that is in the page. When the page draws it again the old ref answers `gone`.
   Numbers go on after a reload, so an old ref never names another element.
 
 **Never read**, and only named as left out: Assist itself and terminals (`data-assist-self`), what is
-[opted out of AI](#ai-opt-out), encrypted chat rooms, view-once messages and vaults (`data-ai-sealed`, or a screen whose
-path has `/Vault…` or `/RecoveryKeys`), frames, and secret fields: passwords, codes and cards by their type, their
-`autocomplete` or their masked text, and fields with a secret name or label (`bootstrap.secretFields`). What the page
-does not show is not read and not named. A screen with decrypted or secret content of its own marks it with
-`data-ai-sealed`.
+[opted out of AI](#ai-opt-out) (encrypted chat rooms, view-once messages, vaults and secrets shown once among it), the vault
+screens (`vault@screen-names`), frames, and secret fields: passwords, codes and cards by their type, their `autocomplete` or
+their masked text, and fields with a secret name or label (`bootstrap.secretFields`). What the page does not show is not
+read and not named. **What cannot be told to be safe is left out too**:
+
+- A dialog, a menu or the choices of a select stand at the end of the document, away from the place they were made in. That
+  place is looked up among the page's Vue components, and it must be one that may be read. One made by the page's frame
+  (the header), by code outside the page (`$q.dialog`), or in a vault's screen is not read.
+- A tray, a float or a panel whose screen is not known is not read.
+
+A secret that a screen shows as text (a new token, a pairing code) has no field to know it by, so its screen marks it
+([AI opt-out](#ai-opt-out)). The server's redaction is a net under that, for what is named (`token: …`) or has the shape of a
+known token.
 
 **What the user turned off for agents** holds here too. Their page shows what they may see, so the server checks the
-page's screen and the screens loaded in parts of it as it checks the agent's own, and reads none of it when one is refused.
+page's screen and the screens loaded in the parts that were read as it checks the agent's own, and reads none of it when one
+is refused or not known.
 
 **Pointing.** The element scrolls into view, and a pointer moves to it. It gets a ring with the agent's name and its
-words. A row, a card or a chart is marked as a whole, and up to five marks stay together. They go after 8 seconds, and at once
+words. While the user types or scrolls on the page it is not moved (`busy`), and their key or scroll stops a scroll that has
+begun. A row, a card or a chart is marked as a whole, and up to five marks stay together. They go after 8 seconds, and at once
 with the user's own click, key or scroll on the page, or another screen. They take no clicks and no focus; a live region
 says them to a screen reader. With reduced motion nothing moves. On a phone the drawer folds to its bar first. `point`
 and `go` need Follow on this page (`off` otherwise); `read` does not.

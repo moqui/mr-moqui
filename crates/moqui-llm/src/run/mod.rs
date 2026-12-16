@@ -1850,6 +1850,15 @@ pub(crate) fn transition(
             payload["errorCode"] = json!(code);
         }
         sink.emit("run.state", payload.clone());
+        // the page answers only for a run it knows to wait, so what it is asked comes after that
+        if let Some((event_type, asked)) = change
+            .pause
+            .as_ref()
+            .filter(|pause| pause.kind == PauseKind::Page)
+            .and_then(|pause| pause.event.as_ref())
+        {
+            sink.emit(event_type, asked.clone());
+        }
         if to.is_terminal() {
             sink.emit(
                 "run.done",
