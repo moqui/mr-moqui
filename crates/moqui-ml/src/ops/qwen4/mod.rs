@@ -16,7 +16,7 @@
 //! (`ngram`, `engram`), the hyper-connections that replace the residual and its norms (`hyper`), the per-layer n-gram
 //! embedding (`ple`), the Gated DeltaNet linear attention (`delta_net`), the gated full attention (`attention`) and the
 //! experts (`moe`); the whole text model on the CPU from a GGUF (`model`), and its multi-token prediction block with
-//! greedy drafting (`mtp`).
+//! greedy drafting (`mtp`); and the images a prompt holds (`vision`).
 //!
 //! Each follows llama.cpp's `src/models/qwen4exp.cpp`, since a GGUF's tensors are laid out for it, and is checked
 //! against transformers' `modeling_qwen4_moe.py` where the two are written differently. They take and give the
@@ -36,6 +36,7 @@ pub mod ple;
 pub mod preview;
 pub mod qsa;
 pub mod row_cache;
+pub mod vision;
 
 pub use attention::{Attention, AttentionState};
 pub use context::{Context, Parked};
@@ -50,6 +51,7 @@ pub use placement::{ContextsLimit, KvCache, ModelSizes, PlacementConfig, Plan};
 pub use ple::{Ple, PleState};
 pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};
+pub use vision::{check_spans, EncodedImage, ImageSpan};
 
 use crate::error::{Error, OpContext, Result};
 use crate::tensor::Tensor;
