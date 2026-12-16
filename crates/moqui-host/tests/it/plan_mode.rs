@@ -61,6 +61,10 @@ fn table() -> Vec<(&'static str, Does)> {
         ),
         ("browser", Does::Elsewhere("a presenter's own, in a call")),
         (
+            "page",
+            Does::Elsewhere("it reads, points and goes in the user's own page: moqui-llm run/page_tests.rs"),
+        ),
+        (
             "check",
             Does::Reads(json!({"file": "component://my-site/component.xml"})),
         ),
