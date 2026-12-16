@@ -670,7 +670,8 @@ field, a Screen Outline for a list and detail) writes the design's link with its
 Development work takes more turns and context than app use: the agent's row sets 200 turns, an hour a run and a
 window of 128k tokens (`maxSteps`, `maxRunSeconds`, `minContextWindow`), and a model with a smaller window is flagged
 in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-the-window)). A large change may need
-far more than 128k.
+far more than 128k. An agent administrator finds the models under Settings › Dev Assist's models: the bindings of the
+features, and Dev Assist's page with the model it would run on now.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,

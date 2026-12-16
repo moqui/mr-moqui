@@ -41,9 +41,9 @@ use serde_json::{json, Value as Json};
 
 use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
-    engine, held, in_cache_tx, in_tx, lease, load_run, narrow, now_millis, pool, quietly, stamp, transition, AgentDef,
-    Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
-    RUN, TOOL_CALL,
+    engine, held, in_cache_tx, in_tx, lease, load_run, model, narrow, now_millis, pool, quietly, stamp, transition,
+    AgentDef, Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART,
+    QUESTION, RUN, TOOL_CALL,
 };
 use crate::images::tokens::{self as image_tokens, ImageRule};
 use crate::images::{send, steady};
@@ -51,7 +51,7 @@ use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
     self, CallOptions, Finish, Message, ModelRequest, ProviderEvent, Recorder, ReplayBag, Role, Signal,
 };
-use crate::registry::{Target, Want};
+use crate::registry::Target;
 use crate::tokens::Window;
 use crate::tools::{self, caps, AgentTool, Classification, Offered, ToolInput, ToolOutcome, ToolPolicy};
 use crate::usage::CallSource;
@@ -278,63 +278,17 @@ fn append_in_tx(
     Ok(message_id)
 }
 
-/// The feature whose binding gives the agent's model.
-fn feature_of(agent: &AgentDef) -> &str {
-    agent.feature_id.as_deref().unwrap_or("assist")
-}
-
-/// Whether the agent's calls keep to endpoints marked local, by its own setting or its feature's: for a model of a tier
-/// the user picked too, which is no longer the feature's.
-pub(crate) fn keeps_local(registry: &crate::registry::Registry, agent: &AgentDef) -> bool {
-    registry.local_only(Some(feature_of(agent)), agent.local_only)
-}
-
-/// The model of a step ([`target_of_agent`]) at the tier its client chose.
+/// The model of a step ([`model::of_run`]).
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
     agent: &AgentDef,
     run: &RunRow,
-) -> Result<Target, Error> {
+) -> Result<(Target, bool), Error> {
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    target_of_agent(&llm.registry(facade), agent, run.tier)
-}
-
-/// The model of an agent: its feature binding (or its tier); when the client `chose` a tier the agent leaves open
-/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
-/// binding's.
-pub(crate) fn target_of_agent(
-    registry: &crate::registry::Registry,
-    agent: &AgentDef,
-    chose: Option<crate::conf::Tier>,
-) -> Result<Target, Error> {
-    let local_only = keeps_local(registry, agent);
-    let bound = registry.resolve(&Want {
-        feature: Some(feature_of(agent)),
-        tier: agent.tier,
-        reasoning: agent.reasoning,
-        local_only,
-        ..Want::default()
-    });
-    let Some(tier) = chose.filter(|_| agent.tier.is_none()) else {
-        return bound;
-    };
-    if bound.as_ref().is_ok_and(|target| target.model.tier == tier) {
-        return bound;
-    }
-    match registry.tier_model(tier, local_only) {
-        Some(model_id) => registry.resolve(&Want {
-            model: Some(model_id),
-            reasoning: agent
-                .reasoning
-                .or_else(|| bound.as_ref().ok().map(|target| target.reasoning)),
-            local_only,
-            ..Want::default()
-        }),
-        None => bound,
-    }
+    model::of_run(&llm.registry(facade), facade, agent, run)
 }
 
 /// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
@@ -1023,6 +977,8 @@ struct Turn {
     screen: Option<ScreenHandle>,
     /// The step's model, for the calls besides the turn's own (the schema repair).
     target: Option<Target>,
+    /// Its calls keep to endpoints marked local, by its agent's rule or its manager's.
+    local_only: bool,
     /// The tool calls a run on this model may make: its `max-tool-calls`, else 12 for the small variant and 30.
     model_tool_calls: u32,
     /// What the side calls spent and the run's totals do not have yet.
@@ -1107,8 +1063,8 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         quietly(|| transition(&facade, &mut sink, run_id, RunState::Working, &Change::default()))?;
     }
     let llm = crate::facade(factory);
-    let target = match resolve_target(&llm, &facade, &agent, &run) {
-        Ok(target) => target,
+    let (target, local_only) = match resolve_target(&llm, &facade, &agent, &run) {
+        Ok(found) => found,
         Err(error) => return fail(&facade, &mut sink, run_id, "no_model", &error.to_string()),
     };
     let variant = target.model.behavior.prompt_variant;
@@ -1188,6 +1144,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         },
         per_tool,
         target: Some(target.clone()),
+        local_only,
         model_tool_calls,
         side: std::sync::Mutex::new(SideSpend::default()),
     };
@@ -1827,6 +1784,10 @@ impl Turn {
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
         let remembered = down_endpoints(&self.factory).recall(&run_id, target);
         let target = remembered.as_ref().unwrap_or(target);
+        // a fallback the model was resolved to, said once
+        if target.fell_back_from.is_some() && target.fell_back_from != self.run.fell_back_from {
+            self.note_fallback(target);
+        }
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -1990,7 +1951,7 @@ impl Turn {
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
         // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
         let registry = llm.registry(&facade);
-        let fallback = unreachable_fallback(&registry, target, &reply, keeps_local(&registry, &self.agent));
+        let fallback = unreachable_fallback(&registry, target, &reply, self.local_only);
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -2161,7 +2122,7 @@ impl Turn {
         let cache_ratio = cache_ratio(reply.usage.cached_input, reply.usage.input);
         self.sink.emit(
             "usage",
-            json!({"stepSeq": step_seq, "input": reply.usage.input, "cachedInput": reply.usage.cached_input,
+            json!({"stepSeq": step_seq, "modelId": target.model.id, "input": reply.usage.input, "cachedInput": reply.usage.cached_input,
                 "cacheRatio": cache_ratio, "output": reply.usage.output, "reasoning": reply.usage.reasoning,
                 "cost": reply.cost.map(|cost| cost.to_string())}),
         );
@@ -2258,7 +2219,7 @@ impl Turn {
         }
     }
 
-    /// A call of this step went to `fallback` because its model could not be reached: the run says so
+    /// This step goes to `fallback` because its model cannot take a call or could not be reached: the run says so
     /// (`AgentRun.fellBackFromModelId`, the event `model.fallback`). A row that cannot be written is logged.
     fn note_fallback(&mut self, fallback: &Target) {
         let from = fallback.fell_back_from.clone().unwrap_or_default();
@@ -2436,6 +2397,9 @@ impl Turn {
                 step.set("callId", Value::string(call_id));
             }
             step.set("modelId", Value::string(&target.model.id));
+            if let Some(from) = &target.fell_back_from {
+                step.set("fellBackFromModelId", Value::string(from));
+            }
             step.set("finishReason", Value::string(reply.finish.as_str()));
             for (field, value) in [
                 ("inputTokens", reply.usage.input),

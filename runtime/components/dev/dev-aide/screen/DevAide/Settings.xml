@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     flags, which are developed here (the app or framework this instance works on, changed in place) and publish
     branches (question 15), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
     directories, git init of a plain root, network git on a shared dev server (an admin's), the task apps added here
-    (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), and the group servers
+    (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), for an agent
+    administrator the links to the agents' models, and the group servers
     (21.2): Connect signs in at the server as an installed app
     (its page comes back to serverSignedIn here), through the identity provider the user picks of those the server
     offers or its own login, or takes a pasted token, then sets what the user confirms. The services
@@ -103,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="siteComponents" from="(info.siteComponents || []).join(', ')"/>
         <set field="upstreamEdits" from="info.upstreamEdits ? 'true' : 'false'"/>
         <set field="admin" from="ec.user.isInGroup('ADMIN')" type="Boolean"/>
+        <set field="agentAdmin" from="ec.user.hasPermission('AgentAdmin')" type="Boolean"/>
         <service-call name="org.moqui.devaide.WorkspaceServices.get#EditorSettings" out-map="editor"/>
         <set field="editorSettings" from="Object.assign({}, editor.settings || {}, {wrap: editor.settings &amp;&amp; editor.settings.wrap ? 'true' : 'false',
             whitespace: editor.settings &amp;&amp; editor.settings.whitespace ? 'true' : 'false',
@@ -191,6 +193,14 @@ along with this software (see the LICENSE.md file). If not, see
                         <radio no-current-selected-key="${plan.gitCredential.mode}"><option key="helper" text="Git's own helpers (D5)"/><option key="stored" text="My token from this connection"/></radio></default-field></field>
                     <field name="submitButton"><default-field title="Set"><submit/></default-field></field>
                 </form-single>
+            </box-body></container-box>
+        </widgets></section>
+
+        <section name="AgentModelsSection" condition="agentAdmin"><widgets>
+            <container-box id="DevAideAgentModelsBox"><box-header title="Dev Assist's models"/><box-body>
+                <label type="p" text="Each agent's model is the one bound to its feature. A worker agent whose feature is bound to none has the model of the agent that calls it."/>
+                <link url="/qapps/system/Llm/Models/ModelList" url-type="plain" text="Models and bindings" icon="sym_o_tune"/>
+                <link url="/qapps/system/Llm/Agents/AgentDetail?agentId=dev" url-type="plain" text="Dev Assist" icon="sym_o_smart_toy"/>
             </box-body></container-box>
         </widgets></section>
 

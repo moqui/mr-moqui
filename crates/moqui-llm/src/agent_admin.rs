@@ -32,6 +32,8 @@ use moqui_core::rust_service;
 
 use crate::conf::{ReasoningLevel, Tier};
 use crate::prompt::Surface;
+use crate::run::model;
+use crate::run::AgentDef;
 use crate::text_of;
 
 const AGENT: &str = "moqui.agent.AgentDefinition";
@@ -75,11 +77,60 @@ pub(crate) const FIELDS: &[&str] = &[
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, store_agent_definition)?;
+    rust_service!(map, get_agent_models)?;
     Ok(())
 }
 
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, Error>;
+
+/// `get#AgentModels`: the model an agent would run on now, for each way it is run (on its own, and as a worker of each
+/// agent that names it), with no tier picked.
+fn get_agent_models(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    let agent_id = parameters.get("agentId").map(to_plain_string).unwrap_or_default();
+    let Some(agent) = AgentDef::load(facade, &agent_id)? else {
+        add_error(format!("there is no agent {agent_id}"));
+        return Ok(BTreeMap::new());
+    };
+    let Some(llm) = ExecutionContext::with_current(|ec| crate::facade(ec.factory())) else {
+        return Ok(BTreeMap::new());
+    };
+    let ways = model::ways(&llm.registry(facade), facade, &agent)?;
+    let rows = ways.iter().map(|way| {
+        let found = way.target.as_ref().ok();
+        let window = found.and_then(|target| target.model.context_window);
+        let note = match (&way.target, window.zip(agent.min_context_window)) {
+            (Err(error), _) => Some(error.to_string()),
+            (_, Some((has, needs))) if u64::from(has) < needs => Some(format!(
+                "its window of {has} tokens is under the {needs} the agent needs"
+            )),
+            _ => None,
+        };
+        let text = |value: Option<&str>| value.map_or(Value::Null, Value::string);
+        let fields = [
+            ("managerId", text(way.manager.as_deref())),
+            ("modelId", text(found.map(|target| target.model.id.as_str()))),
+            ("providerModel", text(found.map(|target| target.model.name.as_str()))),
+            ("reasoningLevel", text(found.map(|target| target.reasoning.as_str()))),
+            (
+                "fellBackFromModelId",
+                text(found.and_then(|target| target.fell_back_from.as_deref())),
+            ),
+            ("note", text(note.as_deref())),
+        ];
+        Value::Map(
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+        )
+    });
+    Ok(BTreeMap::from([("modelList".to_string(), Value::List(rows.collect()))]))
+}
 
 /// What makes an agent read content other people wrote (plans/archive/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
 /// it is a chat member, a remote A2A agent or MCP server lets it call it, or a document trigger starts it. Such an agent

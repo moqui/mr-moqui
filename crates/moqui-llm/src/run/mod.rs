@@ -32,9 +32,11 @@ pub mod external;
 pub mod hub;
 pub mod lease;
 pub(crate) mod mode_note;
+pub(crate) mod model;
 pub mod narrow;
 pub mod observe;
 pub mod pool;
+pub mod spend;
 pub mod state;
 pub mod step;
 pub mod stream;
@@ -379,6 +381,8 @@ pub struct RunRow {
     pub active_seconds: i64,
     /// The tier the client chose; the agent's own tier wins.
     pub tier: Option<Tier>,
+    /// The model a call of this run would have gone to, where another answered in its place.
+    pub fell_back_from: Option<String>,
     /// The Constitution the run uses, resolved when it started ([`crate::constitution::snapshot`]).
     pub constitution: Option<crate::constitution::snapshot::RunConstitution>,
     /// The `AgentTrigger` that started the run, whose service user is checked by the trigger.
@@ -437,6 +441,7 @@ impl RunRow {
             },
             active_seconds: int_of(row, "activeSeconds").unwrap_or(0),
             tier: text_of(row, "tier").and_then(|tier| Tier::parse(&tier)),
+            fell_back_from: text_of(row, "fellBackFromModelId"),
             constitution: crate::constitution::snapshot::RunConstitution::of_run(row),
             trigger_id: text_of(row, "triggerId"),
             parent_run_id: text_of(row, "parentRunId"),
@@ -686,18 +691,19 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
         // row made it (AS27), with an error naming it once
-        let vue_sfc_refused = agent.allows_dialect("vue-sfc") && agent.row.as_ref().is_some_and(|row| {
-            let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
-            if !sources.is_empty() && first_refusal(&agent.agent_id) {
-                tracing::error!(
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
                     agent = agent.agent_id.as_str(),
                     "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
                     agent.agent_id,
                     sources.join("; ")
                 );
-            }
-            !sources.is_empty()
-        });
+                }
+                !sources.is_empty()
+            });
         let caps =
             caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));

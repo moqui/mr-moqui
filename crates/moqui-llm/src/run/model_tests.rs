@@ -1,0 +1,394 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_lib::object::Value;
+use rust_decimal::Decimal;
+use serde_json::json;
+
+use super::super::{events, grant_agent_use, spend, start_run, wait_for, RunState, StartRequest, RUN};
+use super::*;
+use crate::conf::{LlmConf, ReasoningLevel};
+use crate::provider::fake::{self, Step};
+use crate::text_of;
+
+const USER: &str = "model.tester";
+const WAIT: Duration = Duration::from_secs(15);
+
+/// A registry with two models on an endpoint elsewhere and, when `near`, two on a local one, and `binds`.
+fn registry(near: bool, binds: &str) -> Registry {
+    let near = if near {
+        r#"<endpoint id="near" protocol="fake" local="true"/>
+            <model id="near-mid" endpoint="near" name="m" tier="balanced"/>
+            <model id="near-fast" endpoint="near" name="f" tier="fast"/>"#
+    } else {
+        ""
+    };
+    let conf = format!(
+        r#"<moqui-conf><llm-facade><endpoint id="far" protocol="fake"/>
+            <model id="far-mid" endpoint="far" name="m" tier="balanced"/>
+            <model id="far-fast" endpoint="far" name="f" tier="fast"/>
+            <model id="far-off" endpoint="far" name="o" tier="balanced" disabled="true"/>{near}{binds}
+        </llm-facade></moqui-conf>"#
+    );
+    Registry::from_conf(&LlmConf::from_conf_text(&conf).unwrap())
+}
+
+fn agent(id: &str, feature: Option<&str>) -> AgentDef {
+    AgentDef {
+        agent_id: id.to_string(),
+        feature_id: feature.map(str::to_string),
+        ..AgentDef::default()
+    }
+}
+
+/// The model, its reasoning level and what it fell back from.
+fn said(target: Result<Target, Error>) -> (String, ReasoningLevel, Option<String>) {
+    let target = target.unwrap();
+    (target.model.id, target.reasoning, target.fell_back_from)
+}
+
+#[test]
+fn a_worker_has_the_model_bound_to_its_feature_else_its_managers() {
+    let bound = r#"<bind feature="assist" model="far-mid" reasoning="medium"/>
+        <bind feature="explore" model="near-mid" reasoning="high"/>"#;
+    let registry = registry(true, bound);
+    let manager = agent("dev", Some("assist"));
+    let of = |worker: &AgentDef, chose| said(of_worker(&registry, worker, &manager, chose));
+    let mid = |level| ("far-mid".to_string(), level, None);
+    let fast = |level| ("far-fast".to_string(), level, None);
+    let near = ("near-mid".to_string(), ReasoningLevel::High, None);
+
+    // bound: its own, whatever tier the user picked for the manager; a worker that names no feature has its own name's
+    assert_eq!(of(&agent("w", Some("explore")), None), near);
+    assert_eq!(of(&agent("w", Some("explore")), Some(Tier::Fast)), near);
+    assert_eq!(of(&agent("explore", None), None), near);
+    // not bound: the manager's, with the tier the user picked, at the worker's own reasoning level when it has one
+    let mut review = agent("review", None);
+    assert_eq!(of(&review, None), mid(ReasoningLevel::Medium));
+    assert_eq!(of(&review, Some(Tier::Fast)), fast(ReasoningLevel::Medium));
+    review.reasoning = Some(ReasoningLevel::Low);
+    assert_eq!(of(&review, None), mid(ReasoningLevel::Low));
+    // its own tier comes before the manager's model, and after a binding
+    review.tier = Some(Tier::Fast);
+    assert_eq!(of(&review, None), fast(ReasoningLevel::Low));
+    review.feature_id = Some("explore".to_string());
+    assert_eq!(of(&review, None).0, "near-mid");
+}
+
+#[test]
+fn local_only_goes_down_to_a_worker() {
+    let held = |near: bool, binds: &str, worker: &AgentDef, manager_local: bool| {
+        let registry = registry(near, binds);
+        let mut manager = agent("dev", Some("assist"));
+        manager.local_only = manager_local;
+        let target = of_worker(&registry, worker, &manager, None);
+        // where its calls go when the endpoint is down is held the same way
+        let local_only = keeps_local_under(&registry, worker, Some(&manager));
+        if let Ok(target) = &target {
+            assert!(!local_only || target.endpoint.local, "{}", target.model.id);
+            let next = registry.unreachable_fallback(target, local_only);
+            assert!(!local_only || next.is_none_or(|next| next.endpoint.local));
+        }
+        target
+    };
+    let explore = agent("explore", None);
+    let near = r#"<bind feature="assist" model="near-mid"/><bind feature="explore" model="far-mid" fallback="FALL"/>"#;
+    let to = |fallback: &str| near.replace("FALL", fallback);
+
+    // a binding elsewhere under a local manager: its local fallback, else the manager's model, and either says so
+    let from = Some("far-mid".to_string());
+    let (model, _, fell) = said(held(true, &to("near-fast"), &explore, true));
+    assert_eq!((model.as_str(), fell), ("near-fast", from.clone()));
+    let (model, _, fell) = said(held(true, &to("far-fast"), &explore, true));
+    assert_eq!((model.as_str(), fell), ("near-mid", from.clone()));
+    // the manager's feature keeps to local ones as its agent may
+    let by_feature = to("far-fast").replace(r#"model="near-mid""#, r#"model="near-mid" local-only="true""#);
+    assert_eq!(said(held(true, &by_feature, &explore, false)).0, "near-mid");
+    assert_eq!(said(held(true, &to("far-fast"), &explore, false)).0, "far-mid");
+
+    // no local model: refused, naming why, and so is a local worker of a manager elsewhere
+    let far = r#"<bind feature="assist" model="far-mid"/><bind feature="explore" model="far-mid"/>"#;
+    let error = held(false, far, &explore, true).unwrap_err().to_string();
+    assert!(
+        error.contains("agent explore keeps to local models, as its manager does"),
+        "{error}"
+    );
+    assert!(error.contains("endpoint far of model far-mid is not local"), "{error}");
+    let mut own = agent("review", None);
+    own.local_only = true;
+    let error = held(true, far, &own, false).unwrap_err().to_string();
+    assert!(
+        error.contains("agent review keeps to local models, as it does"),
+        "{error}"
+    );
+
+    // a binding that cannot take a call for another reason is an error, not the manager's model
+    let off = r#"<bind feature="assist" model="near-mid"/><bind feature="explore" model="far-off"/>"#;
+    for local in [true, false] {
+        let error = held(true, off, &explore, local).unwrap_err().to_string();
+        assert!(error.contains("model far-off is disabled"), "{error}");
+    }
+}
+
+struct Bed {
+    ctx: ExecutionContext,
+    factory: Arc<ExecutionContextFactory>,
+    facade: EntityFacade,
+}
+
+fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+    let mut value = facade.make_value(entity).unwrap();
+    for (field, text) in fields {
+        value.set(*field, Value::string(*text));
+    }
+    value.create(facade).unwrap();
+}
+
+/// `assist` with the workers `explore` and `review`; each model is on an endpoint of its own, `<name>-a` and so on.
+/// `binds` are the conf's, with NAME for `name`.
+fn bed(name: &str, binds: &str) -> Bed {
+    let conf = format!(
+        r#"<moqui-conf><llm-facade>
+            <endpoint id="NAME-a" protocol="fake"/><endpoint id="NAME-b" protocol="fake"/><endpoint id="NAME-c" protocol="fake"/>
+            <model id="NAME-a" endpoint="NAME-a" name="a" context-window="32768" price-input="2" price-output="8"/>
+            <model id="NAME-b" endpoint="NAME-b" name="b" context-window="32768"/>
+            <model id="NAME-c" endpoint="NAME-c" name="c" context-window="32768" price-input="1" price-output="1"/>
+            <model id="NAME-off" endpoint="NAME-a" name="off" disabled="true"/>{binds}
+        </llm-facade></moqui-conf>"#
+    )
+    .replace("NAME", name);
+    let ctx = ExecutionContextFactory::test_context_in(
+        &conf,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
+    for endpoint in ["a", "b", "c"] {
+        fake::clear(&format!("{name}-{endpoint}"));
+    }
+    row(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", USER), ("username", USER), ("userFullName", "Model Tester")],
+    );
+    grant_agent_use(&facade, USER);
+    for (id, feature, workers) in [
+        ("assist", "assist", "explore, review"),
+        ("explore", "explore", ""),
+        ("review", "", ""),
+    ] {
+        row(
+            &facade,
+            "moqui.agent.AgentDefinition",
+            &[
+                ("agentId", id),
+                ("agentName", id),
+                ("featureId", feature),
+                ("allowedWorkers", workers),
+                ("surfaces", "drawer"),
+            ],
+        );
+    }
+    Bed {
+        factory: Arc::clone(ctx.factory()),
+        ctx,
+        facade,
+    }
+}
+
+fn calls_worker(worker: &str) -> fake::Reply {
+    let arguments = json!({"name": format!("agent__{worker}"), "parameters": {"message": "Look"}}).to_string();
+    fake::Reply::steps(vec![
+        Step::Tool {
+            id: format!("call-{worker}"),
+            name: "run_tool".to_string(),
+            arguments,
+            pieces: 1,
+        },
+        Step::Finish("tool_calls".to_string()),
+    ])
+}
+
+/// Run assist to its end, the waits for its workers included.
+fn run(bed: &Bed) -> String {
+    let request = StartRequest {
+        user_id: USER.to_string(),
+        text: "Do it".to_string(),
+        ..StartRequest::default()
+    };
+    let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+    let deadline = std::time::Instant::now() + WAIT;
+    while !load_run(&bed.facade, &run_id).unwrap().unwrap().state.is_terminal() {
+        assert!(std::time::Instant::now() < deadline, "the run did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    run_id
+}
+
+fn rows(bed: &Bed, entity: &str, field: &str, id: &str) -> Vec<EntityValue> {
+    bed.facade
+        .find(entity)
+        .unwrap()
+        .eq(field, Value::string(id))
+        .disable_authz()
+        .list()
+        .unwrap()
+        .values()
+        .to_vec()
+}
+
+/// Each step of a run: its model and what that answered in place of.
+fn steps(bed: &Bed, run_id: &str) -> Vec<(String, Option<String>)> {
+    let mut steps = rows(bed, "moqui.agent.AgentRunStep", "agentRunId", run_id);
+    steps.sort_by_key(|step| crate::int_of(step, "stepSeq"));
+    steps
+        .iter()
+        .map(|step| (text_of(step, "modelId").unwrap(), text_of(step, "fellBackFromModelId")))
+        .collect()
+}
+
+fn worker_run(bed: &Bed, manager: &str, worker: &str) -> String {
+    rows(bed, RUN, "parentRunId", manager)
+        .iter()
+        .find(|run| text_of(run, "agentId").as_deref() == Some(worker))
+        .and_then(|run| text_of(run, "agentRunId"))
+        .unwrap()
+}
+
+/// How often a run said it fell back, and from and to what.
+fn fallbacks(bed: &Bed, run_id: &str) -> Vec<(String, String)> {
+    events::stored_after(&bed.facade, run_id, 0, 10_000)
+        .unwrap()
+        .iter()
+        .filter(|event| event.event_type == "model.fallback")
+        .map(|event| {
+            let name = |key: &str| event.payload[key].as_str().unwrap().to_string();
+            (name("from"), name("to"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_runs_workers_call_their_own_models_and_its_spend_is_told_by_model() {
+    let bed = bed(
+        "models",
+        r#"<bind feature="assist" model="NAME-a"/><bind feature="explore" model="NAME-b"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    // review is not bound, so it answers on the manager's model
+    fake::script(
+        "models-a",
+        vec![
+            calls_worker("explore"),
+            calls_worker("review"),
+            fake::Reply::text("Reviewed"),
+            fake::Reply::text("Done"),
+        ],
+    );
+    fake::script("models-b", vec![fake::Reply::text("Found")]);
+    let run_id = run(&bed);
+    let a = ("models-a".to_string(), None);
+    assert_eq!(steps(&bed, &run_id), vec![a.clone(); 3]);
+    assert_eq!(
+        steps(&bed, &worker_run(&bed, &run_id, "explore")),
+        [("models-b".to_string(), None)]
+    );
+    assert_eq!(steps(&bed, &worker_run(&bed, &run_id, "review")), [a]);
+
+    let spent = spend::by_model(&bed.facade, &run_id).unwrap();
+    let calls: BTreeMap<&str, u64> = spent
+        .iter()
+        .map(|(model, spend)| (model.as_str(), spend.calls))
+        .collect();
+    assert_eq!(calls, BTreeMap::from([("models-a", 4), ("models-b", 1)]));
+    assert_eq!(
+        spent["models-b"].cost,
+        Decimal::ZERO,
+        "a model with no price costs nothing"
+    );
+    let mut all = spend::Spend::default();
+    spent.values().for_each(|spend| all.add(spend));
+    let totals = load_run(&bed.facade, &run_id).unwrap().unwrap();
+    assert!(all.cost > Decimal::ZERO);
+    assert_eq!(
+        (all.input + all.output, all.cost),
+        (totals.input_tokens + totals.output_tokens, totals.cost),
+        "the spend by model is the manager's totals"
+    );
+}
+
+#[test]
+fn a_fallback_is_on_each_step_it_answered_and_said_once() {
+    let bed = bed(
+        "fell",
+        r#"<bind feature="assist" model="NAME-off" fallback="NAME-a"/>
+            <bind feature="explore" model="NAME-b" fallback="NAME-c"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    // the manager's model is disabled; the worker's endpoint gives nothing, so its fallback answers
+    fake::script("fell-a", vec![calls_worker("explore"), fake::Reply::text("Done")]);
+    fake::script("fell-b", vec![fake::Reply::steps(vec![Step::Cut]); 10]);
+    fake::script("fell-c", vec![fake::Reply::text("Found")]);
+    let run_id = run(&bed);
+    let pair = |from: &str, to: &str| (from.to_string(), to.to_string());
+    let step = |model: &str, from: &str| (model.to_string(), Some(from.to_string()));
+    assert_eq!(steps(&bed, &run_id), vec![step("fell-a", "fell-off"); 2]);
+    assert_eq!(fallbacks(&bed, &run_id), [pair("fell-off", "fell-a")]);
+    let worker = worker_run(&bed, &run_id, "explore");
+    assert_eq!(steps(&bed, &worker), [step("fell-c", "fell-b")]);
+    assert_eq!(fallbacks(&bed, &worker), [pair("fell-b", "fell-c")]);
+    assert_eq!(
+        load_run(&bed.facade, &worker)
+            .unwrap()
+            .unwrap()
+            .fell_back_from
+            .as_deref(),
+        Some("fell-b")
+    );
+}
+
+#[test]
+fn the_ways_an_agent_is_run_and_the_features_of_workers() {
+    let bed = bed("ways", r#"<bind feature="assist" model="NAME-a"/>"#);
+    let _entered = bed.ctx.enter();
+    let registry = crate::facade(&bed.factory).registry(&bed.facade);
+    let ways = |id: &str| {
+        let agent = AgentDef::load(&bed.facade, id).unwrap().unwrap();
+        super::ways(&registry, &bed.facade, &agent)
+            .unwrap()
+            .into_iter()
+            .map(|way| (way.manager, way.target.unwrap().model.id))
+            .collect::<Vec<_>>()
+    };
+    let under = (Some("assist".to_string()), "ways-a".to_string());
+    assert_eq!(ways("assist"), [(None, "ways-a".to_string())]);
+    // not bound, so no model on its own
+    assert_eq!(ways("explore"), [under.clone()]);
+    assert_eq!(ways("review"), [(None, "ways-a".to_string()), under]);
+    let features = worker_features(&bed.facade).unwrap();
+    let named: Vec<(&str, usize)> = features
+        .iter()
+        .map(|(feature, of)| (feature.as_str(), of.managers.len()))
+        .collect();
+    assert_eq!(named, [("explore", 1), ("review", 1)]);
+}

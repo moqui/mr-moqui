@@ -1217,6 +1217,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::set_model_capability",
         "moqui_llm::services::start_agent_run",
         "moqui_llm::services::store_tool_exposure",
+        "moqui_llm::agent_admin::get_agent_models",
         "moqui_llm::agent_admin::store_agent_definition",
         "moqui_llm::services::submit_agent_input",
         "moqui_llm::services::test_endpoint",
@@ -1864,9 +1865,9 @@ fn a_local_only_feature_never_leaves_the_local_endpoints() {
 
     // an agent's tier picked in the drawer is no feature's model, so the agent's feature says it
     let mut agent = crate::run::AgentDef::default();
-    assert!(crate::run::step::keeps_local(&registry, &agent), "assist by default");
+    assert!(crate::run::model::keeps_local(&registry, &agent), "assist by default");
     agent.feature_id = Some("classify".to_string());
-    assert!(!crate::run::step::keeps_local(&registry, &agent));
+    assert!(!crate::run::model::keeps_local(&registry, &agent));
 
     // a row turns it on and off over the conf
     for (feature, local_only) in [("classify", "Y"), ("title", "N")] {

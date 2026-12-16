@@ -34,7 +34,7 @@ use crate::provider::classify::ErrorClass;
 use crate::provider::{self, CallOptions, Finish, ModelRequest, Recorder, Reply};
 use crate::registry::{Registry, Target, Verdict as Can, Want};
 use crate::run::context::TurnContext;
-use crate::run::step::{keeps_local, target_of_agent};
+use crate::run::model::{keeps_local_under, of_agent_held, Manager};
 use crate::run::{held, in_tx, load_run, quietly, AgentDef, Hold, RunRow};
 use crate::usage::CallSource;
 use crate::{decimal_of, int_of};
@@ -285,20 +285,11 @@ pub(crate) fn target(
     run: &RunRow,
     agent: &AgentDef,
 ) -> Result<(Target, ReasoningLevel), String> {
-    let gone = || "the run that called this one is gone".to_string();
-    let manager = match &run.parent_run_id {
-        Some(parent) => {
-            let manager = quietly(|| load_run(facade, parent)).ok().flatten().ok_or_else(gone)?;
-            let its = quietly(|| AgentDef::load(facade, &manager.agent_id))
-                .ok()
-                .flatten()
-                .ok_or_else(gone)?;
-            Some((manager, its))
-        }
-        None => None,
-    };
-    let (top, its_agent) = manager.as_ref().map_or((run, agent), |(run, agent)| (run, agent));
-    let local = keeps_local(registry, agent) || keeps_local(registry, its_agent);
+    let manager = quietly(|| Manager::of(facade, run)).map_err(|error| error.to_string())?;
+    let (top, its_agent) = manager
+        .as_ref()
+        .map_or((run, agent), |manager| (&manager.run, &manager.agent));
+    let local = keeps_local_under(registry, agent, manager.as_ref().map(|manager| &manager.agent));
     resolve(registry, its_agent, top.tier, local)
 }
 
@@ -322,7 +313,7 @@ pub(crate) fn resolve(
         })
     } else {
         // an unbound feature with no tier is an error to the registry, so the fallback is here
-        target_of_agent(registry, agent, tier)
+        of_agent_held(registry, agent, tier, local)
     };
     let mut target = found.map_err(|error| {
         tracing::warn!("Auto-approve has no model to judge with: {error}");

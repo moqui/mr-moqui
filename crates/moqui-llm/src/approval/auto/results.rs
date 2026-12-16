@@ -319,7 +319,7 @@ pub(crate) fn of_agent(
     agent: &AgentDef,
     tier: Option<crate::conf::Tier>,
 ) -> Json {
-    match super::judge::resolve(registry, agent, tier, crate::run::step::keeps_local(registry, agent)) {
+    match super::judge::resolve(registry, agent, tier, crate::run::model::keeps_local(registry, agent)) {
         Ok((target, level)) => told(results, &target, level),
         Err(_) => json!({
             "modelId": "",
