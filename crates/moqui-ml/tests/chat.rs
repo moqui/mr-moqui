@@ -785,7 +785,7 @@ function context(tokens, pending, queue) {
         park() {
             const kept = c.snapshot()
             return {
-                length: kept.length, common: kept.common, pending: kept.pending, bytes: MIB, cache_bytes: 0,
+                tokens: kept.tokens, length: kept.length, common: kept.common, pending: kept.pending, bytes: MIB, cache_bytes: 0,
                 shares_caches: () => true, resume: () => kept.snapshot()
             }
         }
@@ -811,14 +811,30 @@ return ec.ml.require("qwen4.js")
 /// `cache_whole` caller's are never used, and the ones kept are held to a count and to `parked_mb`.
 #[test]
 fn a_conversation_starts_from_the_opening_another_of_its_scope_ran() {
-    let dir = scratch("opening");
+    openings("opening", FAKE_QWEN4);
+}
+
+/// The same, and so all that text needs, on a helper of protocol 4, whose `ec.ml.Qwen4` has nothing of images; one is
+/// refused with the reason.
+#[test]
+fn the_script_runs_text_on_a_helper_from_before_images() {
+    let mut old = FAKE_QWEN4.to_string();
+    for new in ["common:", "common(", "check()", "image_token:", "is_image:"] {
+        assert!(old.contains(new), "{new}");
+        old = old.replace(new, &format!("not_yet_{new}"));
+    }
+    openings("older", &old);
+}
+
+fn openings(name: &str, fake: &str) {
+    let dir = scratch(name);
     let gguf = chat_model(&dir, false);
     let files = ["tiny-00001-of-00002.gguf", "tiny-00002-of-00002.gguf"];
     for file in files {
         std::fs::copy(&gguf, dir.join(file)).unwrap();
     }
     let script = dir.join("fake_qwen4.js");
-    std::fs::write(&script, FAKE_QWEN4).unwrap();
+    std::fs::write(&script, fake).unwrap();
     let engine = engine(common::tiny_device());
     let open = |settings: Value| {
         let mut spec = spec("tiny-qwen4", Mode::Chat, script.clone(), &dir, &files, settings);

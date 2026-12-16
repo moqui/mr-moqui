@@ -2424,6 +2424,8 @@ interface MoquiMlQwen4 {
      * `vision`, its file) when a prompt that has it is run or queued. Throws `image refused: ...` for one it does not read.
      */
     encode(bytes: Uint8Array): MoquiMlQwen4Image;
+    /** About the seconds an image of `tokens` takes to encode where the tower runs on the CPU; null on a GPU. */
+    vision_seconds(tokens: number): number | null;
     /** Whether `value` is a `Qwen4Image`: an object that only looks like one is not. */
     is_image(value: unknown): boolean;
     /** A value of the body's GGUF metadata. */
@@ -2450,6 +2452,8 @@ interface MoquiMlQwen4Image {
     readonly cols: number;
     /** The image tokens it takes in a prompt: `rows * cols`. */
     readonly tokens: number;
+    /** A turn of about `ms` at encoding it (all of it with none given): whether it is encoded. */
+    run(ms?: number): boolean;
 }
 
 /** Where a prompt's images are: each one's first token, its place in the prompt's ids. */
@@ -2488,6 +2492,8 @@ interface MoquiMlQwen4Context {
      * prompt goes on from the context when that is all of them.
      */
     common(ids: ArrayLike<number>, images?: MoquiMlQwen4ImageSpans): number;
+    /** Lets go of its states and its hold on the caches; it takes no token after. */
+    dispose(): void;
     /** Drops the queued tokens (a call stopped in its prompt). */
     drop_queued(): void;
     /** Decides the next tokens: one, or the kept drafts and the token after them. */

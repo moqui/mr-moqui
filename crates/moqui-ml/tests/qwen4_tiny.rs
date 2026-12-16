@@ -242,10 +242,13 @@ return Object.assign({}, M, {
         if (opts.beside) {
             const first = M.start(model, messages, opts, () => true)
             const second = M.start(model, opts.beside, Object.assign({}, opts, {cache: "beside"}), () => true)
+            // the script's own hold on the contexts, which the collector would let go at some later time
+            const contexts = [first.ctx, second.ctx]
             second.images = [{start: second.marks[0].end, image: {tokens: 4, rows: 2, cols: 2}}]
             let got = []
             while (!got[0]) got = M.step(model, [first, second]).map((r, i) => r || got[i])
-            return say({first: got[0].text, second: got[1], running: model.slots.filter(s => s.running).length})
+            return say({first: got[0].text, second: got[1], running: model.slots.filter(s => s.running).length,
+                held: contexts.filter(ctx => ctx.max_len > 0).length})
         }
         if (opts.wrote) {
             const job = M.start(model, messages, {cache: "w", max_tokens: 64}, () => true)
@@ -265,6 +268,7 @@ return Object.assign({}, M, {
         for (;;) {
             const [result] = M.step(model, [job])
             steps++
+            if (result && result.error) throw new Error(result.error)
             if (result) return result
         }
     }
@@ -517,6 +521,8 @@ fn a_call_that_fails_in_its_prompt_fails_alone() {
     let got: Value = serde_json::from_str(&got).unwrap();
     assert_eq!((&got["first"], &got["running"]), (&json!(alone), &json!(0)));
     assert!(got["second"]["error"].as_str().unwrap().contains("Qwen4Image"), "{got}");
+    // a call that is over holds no context, whose memory on a GPU the script's collector does not see
+    assert_eq!(got["held"], 0, "{got}");
     assert_eq!(ask(&session, &messages, json!({})).0, alone);
 }
 
@@ -557,4 +563,228 @@ fn an_assistants_parts_hold_no_media_token() {
     };
     let text = "the <|image_pad|> token";
     assert_eq!(said(json!([{"type": "text", "text": text}])), said(json!(text)));
+}
+
+/// The catalog's own script with its model shared, as the engine runs it for several callers.
+fn shared_spec(dir: &Path, contexts: usize) -> ModelSpec {
+    let ml_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/ml");
+    ModelSpec {
+        id: "tiny-qwen4".to_string(),
+        mode: Mode::Chat,
+        script: ml_dir.join("qwen4.js"),
+        script_sha256: None,
+        settings: json!({"max_tokens": 4096, "contexts": contexts, "batches": true, "prefill_chunk": 64, "temperature": 0,
+            "presence_penalty": 0, "engram_cache_mb": 0}),
+        dir: dir.to_path_buf(),
+        files: [tiny::FILES[0], tiny::FILES[1], tiny::TOWER].map(String::from).to_vec(),
+        file_sha256: Vec::new(),
+        file_loads: Vec::new(),
+        need: Need {
+            weights_bytes: 1 << 20,
+            working_bytes: 256 << 20,
+            exact: true,
+        },
+        dtype: None,
+        device: None,
+        lib_roots: vec![ml_dir],
+    }
+}
+
+fn shared_engine() -> Engine {
+    Engine::new(
+        EngineConfig {
+            max_concurrent: 1,
+            device: common::tiny_device(),
+            heap_floor_mb: 64,
+            ..EngineConfig::default()
+        },
+        EngineHooks::default(),
+    )
+}
+
+fn seeing(images: Vec<Vec<u8>>, options: Value) -> Request {
+    let content: Vec<Value> = (0..images.len()).map(moqui_ml_proto::image::part).collect();
+    Request::Generate {
+        messages: json!([{"role": "user", "content": content}]),
+        options,
+        images,
+    }
+}
+
+fn text_of(session: &Session) -> Result<Response, moqui_ml::session::SessionError> {
+    session.call(Request::Generate {
+        messages: json!([{"role": "user", "content": "hello"}]),
+        options: json!({"max_tokens": 4}),
+        images: Vec::new(),
+    })
+}
+
+/// While a caller's images are read and encoded the others' tokens go on, and a stop reaches it between them.
+#[test]
+fn many_images_hold_no_one_up_and_stop_when_asked() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let dir = scratch("turns");
+    let engine = shared_engine();
+    let spec = shared_spec(&dir, 2);
+    let a = engine.open(&spec, "a", json!({})).unwrap();
+    let b = engine.open(&spec, "b", json!({})).unwrap();
+    let (tokens, over) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let long = Request::Generate {
+                messages: json!([{"role": "user", "content": "hello"}]),
+                options: json!({"max_tokens": 3000, "mtp_drafts": 0}),
+                images: Vec::new(),
+            };
+            for event in a.send(long) {
+                tokens.fetch_add(usize::from(matches!(event, Event::Chunk(_))), SeqCst);
+                if over.load(SeqCst) == 1 {
+                    a.ask_stop();
+                }
+            }
+        });
+        while tokens.load(SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        // each a turn of reading and one at least of encoding: the other has a token at each
+        let images: Vec<Vec<u8>> = (1..=8).map(|seed| tiny::png(seed, 3, 4)).collect();
+        let before = tokens.load(SeqCst);
+        let got = b.call(seeing(images, json!({"max_tokens": 1})));
+        let between = tokens.load(SeqCst) - before;
+        assert!(got.is_ok(), "{got:?}");
+        // 16 turns at the least; its events are read on a thread of their own, so a few may not be counted yet
+        assert!(between >= 6, "{between} tokens of the other's while 8 images were seen");
+        // stopped at its first images: it ends with most of them not looked at
+        let images: Vec<Vec<u8>> = (10..90).map(|seed| tiny::png(seed, 20, 30)).collect();
+        let pending = b.send(seeing(images, json!({"max_tokens": 1})));
+        b.ask_stop();
+        match pending.wait() {
+            Ok(Response::Generated { result, .. }) => {
+                assert_eq!(
+                    (&result["finish"], &result["usage"]["input"]),
+                    (&json!("stop"), &json!(0))
+                );
+            }
+            // stopped before it started
+            other => assert!(format!("{other:?}").contains("stopped"), "{other:?}"),
+        }
+        over.store(1, SeqCst);
+    });
+}
+
+/// More images than a tower on the CPU has time for are refused as the call starts to see them, not when its time is over.
+#[test]
+fn images_past_a_calls_time_are_refused_at_once() {
+    let dir = scratch("time");
+    let engine = shared_engine();
+    let session = engine.open(&shared_spec(&dir, 1), "a", json!({})).unwrap();
+    // by the pace of a real tower, some 30 s for these four
+    let images: Vec<Vec<u8>> = (1..=4).map(|seed| tiny::png(seed, 30, 30)).collect();
+    let pending = session.send_within(
+        seeing(images, json!({"max_tokens": 1})),
+        std::time::Duration::from_secs(9),
+    );
+    let error = pending.wait().unwrap_err().to_string();
+    let why = moqui_ml_proto::image::refusal(&error).unwrap_or_else(|| panic!("{error}"));
+    assert!(
+        why.contains("4 images take about") && why.contains("fewer or smaller"),
+        "{why}"
+    );
+    text_of(&session).unwrap();
+}
+
+/// A tower that is not the catalog's, or cannot be read, is left out: text loads, and an image is refused.
+#[test]
+fn a_damaged_tower_leaves_the_model_to_text() {
+    let dir = scratch("damaged");
+    for damage in [Some("00".repeat(32)), None] {
+        let mut spec = shared_spec(&dir, 1);
+        match damage {
+            Some(sha256) => spec.file_sha256 = vec![(tiny::TOWER.to_string(), sha256)],
+            None => std::fs::write(dir.join(tiny::TOWER), b"GGUF and no more").unwrap(),
+        }
+        let engine = shared_engine();
+        let session = engine.open(&spec, "a", json!({})).expect("text loads");
+        text_of(&session).unwrap();
+        let Response::Info(info) = session.call(Request::Info).unwrap() else {
+            panic!("info")
+        };
+        assert!(
+            info["vision"].is_null() && !info["plan"].as_str().unwrap().contains("vision"),
+            "{info}"
+        );
+        let refused = session.call(seeing(vec![tiny::png(1, 2, 2)], json!({}))).unwrap_err();
+        assert!(refused.to_string().contains("no vision tower"), "{refused}");
+    }
+}
+
+/// A tower that comes while the model is loaded: the next session of the model with it is not the loaded one.
+#[test]
+fn a_tower_that_comes_later_is_used() {
+    let dir = scratch("later");
+    let engine = shared_engine();
+    let mut blind = shared_spec(&dir, 1);
+    blind.files.pop();
+    text_of(&engine.open(&blind, "a", json!({})).unwrap()).unwrap();
+    let session = engine.open(&shared_spec(&dir, 1), "a", json!({})).unwrap();
+    session
+        .call(seeing(vec![tiny::png(1, 2, 2)], json!({"max_tokens": 1})))
+        .unwrap();
+}
+
+/// Calls of one conversation's key at once, or of the namespace of callers who name none: each ends well, a place is
+/// always free again after, and a conversation of the namespace goes on from its own words alone.
+#[test]
+fn calls_of_one_key_at_once_take_no_place_of_each_other() {
+    let dir = scratch("overlap");
+    let engine = shared_engine();
+    let spec = shared_spec(&dir, 2);
+    let sessions = [(); 2].map(|()| engine.open(&spec, "a", json!({})).unwrap());
+    let ask = |session: &Session, messages: &Value, whole: bool| {
+        let request = Request::Generate {
+            messages: messages.clone(),
+            options: json!({"max_tokens": 6, "cache": "one", "cache_whole": whole}),
+            images: Vec::new(),
+        };
+        match session.call(request) {
+            Ok(Response::Generated { result, .. }) => result,
+            other => panic!("{other:?}"),
+        }
+    };
+    let user = |text: &str| json!([{"role": "user", "content": text}]);
+    for whole in [false, true] {
+        for round in 0..6 {
+            std::thread::scope(|scope| {
+                for (i, session) in sessions.iter().enumerate() {
+                    scope.spawn(move || {
+                        ask(
+                            session,
+                            &user(&format!("question {i} of round {round} {}", "x".repeat(40 * i))),
+                            whole,
+                        )
+                    });
+                }
+            });
+        }
+        // both places are free for two calls at once, whatever the rounds left
+        std::thread::scope(|scope| {
+            for session in &sessions {
+                scope.spawn(move || ask(session, &user("and after"), whole));
+            }
+        });
+    }
+    // two conversations of callers who name none, turn about: each turn goes on from its own
+    let mut talks = [user("the first talk"), user("another one")];
+    for turn in 0..3 {
+        for talk in &mut talks {
+            let said = ask(&sessions[0], talk, true);
+            assert!(
+                turn == 0 || said["usage"]["cached"].as_u64().unwrap() > 0,
+                "turn {turn}: {said}"
+            );
+            let talk = talk.as_array_mut().unwrap();
+            talk.push(json!({"role": "assistant", "content": said["text"]}));
+            talk.push(json!({"role": "user", "content": "go on"}));
+        }
+    }
 }

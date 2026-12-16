@@ -243,6 +243,23 @@ impl Context {
         Ok(())
     }
 
+    /// Lets go of all it holds, its caches' tensors and its states; it takes no token after.
+    pub fn release(&mut self) {
+        self.drop_queued();
+        self.state.mixers.clear();
+        self.state.ple.clear();
+        self.state.checkpoint = None;
+        self.mtp = None;
+        self.logits = None;
+        self.last_h = None;
+        self.pend_h.clear();
+        self.pend_t.clear();
+        self.pending = None;
+        self.tokens = Vec::new();
+        self.generated = Vec::new();
+        self.max_len = 0;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

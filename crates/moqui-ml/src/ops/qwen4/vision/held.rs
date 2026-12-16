@@ -18,15 +18,16 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
 use super::prepare::{prepare, ImageLimits, Prepared};
-use super::tower::{Tower, TowerOptions};
+use super::tower::{Encoding, Tower, TowerOptions};
 use super::{Body, EncodedImage};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::qwen4::placement::{image_work, VisionPlace};
-use crate::tensor::{DType, Device};
+use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.vision";
 
@@ -35,6 +36,29 @@ const REMEMBERED: usize = 512;
 
 /// An image's identity and grid, by the SHA-256 of its bytes.
 type Named = ([u8; 32], ([u8; 32], (usize, usize)));
+
+/// An image's encoding, as far as it is ([`Vision::turn`]).
+pub struct Work {
+    state: State,
+    tokens: usize,
+    spent: Duration,
+}
+
+enum State {
+    /// Named, its pixels here where naming it decoded them.
+    Named(Option<Prepared>),
+    Running(Encoding),
+}
+
+impl Work {
+    pub fn new(prepared: Option<Prepared>) -> Work {
+        Work {
+            state: State::Named(prepared),
+            tokens: 0,
+            spent: Duration::ZERO,
+        }
+    }
+}
 
 /// The tower of a model, at its place.
 pub struct Vision {
@@ -45,6 +69,8 @@ pub struct Vision {
     tower: OnceLock<Tower>,
     loading: Mutex<()>,
     named: Mutex<VecDeque<Named>>,
+    /// How much longer an image takes on this CPU than on the one [`cpu_seconds`] is of.
+    pace: Mutex<f64>,
 }
 
 /// An image named: its identity and grid, and its pixels where they were just prepared.
@@ -64,6 +90,7 @@ impl Vision {
             tower: OnceLock::new(),
             loading: Mutex::new(()),
             named: Mutex::default(),
+            pace: Mutex::new(1.0),
         };
         if matches!(vision.place, VisionPlace::Kept(_)) {
             vision.tower()?;
@@ -127,38 +154,76 @@ impl Vision {
         })
     }
 
-    /// The image `bytes` encoded, from its pixels where [`Self::name`] gave them. Its embeddings are in the host's
-    /// memory, whatever the tower's place: a prompt's piece takes its part of them to the GPU, within the decoder's
-    /// working area. `make_room` frees that many bytes of a GPU ([`super::super::Qwen4::make_room`]), for a tower that
-    /// is copied there.
-    pub fn encode(
+    /// A turn of `work`, the encoding of the image `bytes`: the image once it is done, `None` while there is more to do. A
+    /// turn lasts `turn` and the part of the tower that passes it; an image a tower is copied to a GPU for is done in
+    /// one, as it has the decoder's working area there. The embeddings are in the host's memory, whatever the tower's
+    /// place: a prompt's piece takes its part of them to the GPU, within that area. `make_room` frees that many bytes of a
+    /// GPU ([`super::super::Qwen4::make_room`]), for a tower that is copied there.
+    pub fn turn(
         &self,
         bytes: &[u8],
-        prepared: Option<Prepared>,
+        work: &mut Work,
+        turn: Option<Duration>,
         make_room: &mut dyn FnMut(&Device, u64) -> Result<()>,
-    ) -> Result<EncodedImage> {
-        let prepared = match prepared {
-            Some(prepared) => prepared,
-            None => prepare(bytes, &self.limits)?,
-        };
+    ) -> Result<Option<EncodedImage>> {
+        let started = Instant::now();
         let tower = self.tower()?;
-        let encoded = match &self.place {
-            VisionPlace::Kept(_) | VisionPlace::Cpu => tower.encode(&prepared)?,
-            VisionPlace::Copied { device, .. } => {
-                let device = open(device)?;
+        let copied = match &self.place {
+            VisionPlace::Copied { device, .. } => Some(open(device)?),
+            _ => None,
+        };
+        let watch: &mut dyn FnMut(&str, &Tensor) -> Result<()> = &mut |_, _| Ok(());
+        let begun = matches!(work.state, State::Running(_));
+        if !begun {
+            let prepared = match std::mem::replace(&mut work.state, State::Named(None)) {
+                State::Named(Some(prepared)) => prepared,
+                _ => prepare(bytes, &self.limits)?,
+            };
+            if let Some(device) = &copied {
                 make_room(
-                    &device,
+                    device,
                     tower.bytes() + image_work(prepared.tokens(), device.is_vulkan()),
                 )?;
-                tower.copied_to(&device)?.encode(&prepared)?
+                let encoded = tower.copied_to(device)?.encode(&prepared)?;
+                return on_host(encoded).map(Some);
             }
+            work.tokens = prepared.tokens();
+            work.state = State::Running(tower.begin(&prepared, watch)?);
+        }
+        let State::Running(encoding) = &mut work.state else {
+            return Err(Error::op(OP, &[], "an encoding that did not begin"));
         };
-        let embeds = encoded
-            .embeds
-            .to_device(&Device::Cpu)
-            .op(OP, &[("embeds", &encoded.embeds)])?;
-        EncodedImage::new(encoded.hash, encoded.grid, embeds)
+        let encoded = tower.go_on(encoding, turn.map(|turn| started + turn), watch)?;
+        work.spent += started.elapsed();
+        let Some(encoded) = encoded else { return Ok(None) };
+        if self.place == VisionPlace::Cpu {
+            let pace = work.spent.as_secs_f64() / cpu_seconds(work.tokens);
+            *self.pace.lock().unwrap_or_else(PoisonError::into_inner) = pace;
+        }
+        on_host(encoded).map(Some)
     }
+
+    /// About how long an image of `tokens` takes where the tower runs on the CPU, by the last one it encoded here; `None`
+    /// on a GPU, where it is a second or two.
+    pub fn seconds(&self, tokens: usize) -> Option<f64> {
+        let pace = *self.pace.lock().unwrap_or_else(PoisonError::into_inner);
+        (self.place == VisionPlace::Cpu).then(|| cpu_seconds(tokens) * pace)
+    }
+}
+
+/// The seconds an image of `tokens` took on the reference box's CPU (plans/Qwen4-Local.md §8: 2 for 300 tokens, 7 for
+/// 1,000, 26 for 2,040).
+fn cpu_seconds(tokens: usize) -> f64 {
+    let n = tokens as f64;
+    5.3e-3 * n + 3.6e-6 * n * n
+}
+
+fn on_host(image: EncodedImage) -> Result<EncodedImage> {
+    let embeds = image
+        .embeds
+        .to_device(&Device::Cpu)
+        .op(OP, &[("embeds", &image.embeds)])?;
+    EncodedImage::new(image.hash, image.grid, embeds)
 }
 
 fn open(device: &str) -> Result<Device> {

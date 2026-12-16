@@ -322,7 +322,10 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   state cannot be cut back to a shorter length, so a script goes back only to a snapshot.
 - Images: a `Qwen4Image` has its `hash` (its identity), `rows`, `cols` and `tokens`. With the option `vision`, the vision
   tower's GGUF (`mmproj-*.gguf`), the model's `encode(bytes)` gives one of an image's file (a `Uint8Array`: PNG, JPEG, GIF
-  or WebP), named and sized at once and encoded when a prompt that has it is run or queued; `vision` says where the plan
+  or WebP), named and sized at once and encoded when a prompt that has it is run or queued, or before that a turn at a
+  time: the image's `run(ms)` goes on for about that long (a part of the tower runs whole) and says whether it is done, so a
+  script steps its other calls in between. `vision_seconds(tokens)` is about how long one takes where the tower is on the
+  CPU, null on a GPU; `vision` says where the plan
   put the tower, null without one (a tower that does not load is logged and left out). `image(embeds, {rows, cols,
   hash})` gives one of embeddings made elsewhere, a row for each token. Messages are a caller's JSON, so ask
   `is_image(value)`, never an object's shape. A prompt has `image_token` once for each of
@@ -343,6 +346,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   and sharing them as a snapshot does. A script keeps conversations past its contexts on the device this way (a
   conversation past QSA's 2048 positions resumes to the token, its sampling's seed and all).
 
+**Dispose of each context you are done with** (`dispose()`): it holds about 66 MB of states on the GPUs, which the
+collector does not see, so contexts left to it fill a GPU within some twenty calls. Its snapshots are contexts of their own.
 The model and its contexts declare no bytes to the collector: the engine admits such a model by its catalog
 settings' `places_itself` (its working memory on the host, and its `parked_mb` for parked conversations; the GPUs its
 plan's to check). A `Qwen4Parked` declares its host bytes.

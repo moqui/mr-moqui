@@ -34,7 +34,9 @@
 //!
 //! An image is a `Qwen4Image`: its identity (`hash`, `rows`, `cols`, `tokens`) and the decoder's rows for its tokens. With
 //! the option `vision`, the `mmproj` file, `model.encode(bytes)` gives one, named and sized at once and encoded only when
-//! a prompt that has it is run or queued (`model.vision` says where its tower is; null without one); or
+//! a prompt that has it is run or queued, or by then a turn at a time (`image.run(ms)`, true once it is), so that other
+//! calls' steps come between (`model.vision` says where its tower is, null without one, and `model.vision_seconds(tokens)`
+//! about how long an image takes where that is the CPU); or
 //! `model.image(embeds, {rows, cols, hash})`, of rows made elsewhere. A prompt with images has the image token
 //! (`model.image_token`) as many times as each has tokens, and `prefill(ids, images)` and `queue(ids, images)` take
 //! where they are, `[{start, image}]`; `check(ids, images)` refuses what they would of a whole prompt, before its first
@@ -43,6 +45,9 @@
 //! `images` are those it holds, `[{start, rows, cols, hash}]`, and `inside_image` is true of a context whose prompt was
 //! dropped inside one, from which nothing goes on.
 //!
+//! A context's `dispose()` lets go of what it holds. A script calls it on each it is done with: its states are 66 MB of a
+//! GPU, which the collector does not see.
+//!
 //! The model and its contexts declare no bytes to the collector: the weights are admission's, and a context's caches
 //! are on the GPU, sized once for the context length. A parked context declares its host bytes.
 
@@ -50,6 +55,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use candle_core::quantized::gguf_file::{Content, Value as GgufValue};
 
@@ -62,7 +68,7 @@ use super::convert::{
 use super::generate::sample_options;
 use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, LogLevel, Ml, Res};
-use crate::ops::qwen4::vision::{EncodedImage, ImageSpan, Prepared, Vision};
+use crate::ops::qwen4::vision::{EncodedImage, ImageSpan, Vision, Work};
 use crate::ops::qwen4::{Context, HeldImage, KvCache, Parked, PlacementConfig, Qwen4, VisionPlace, VisionSizes};
 
 const MIB: u64 = 1024 * 1024;
@@ -103,10 +109,10 @@ struct Image {
 
 enum Rows {
     Encoded(Arc<EncodedImage>),
-    /// Encoded by the model's tower at its first use; its pixels too where naming it decoded them.
+    /// Encoded by the model's tower, at its first use or a turn at a time before it.
     Bytes {
         bytes: Vec<u8>,
-        prepared: Option<Prepared>,
+        work: Work,
         vision: Rc<Vision>,
         model: Rc<RefCell<Qwen4>>,
     },
@@ -121,22 +127,26 @@ impl Image {
         }
     }
 
-    /// Its embeddings, made now where they are not yet. One the tower makes is not kept: a call queues it once, and it
-    /// takes 17 MB for a screenshot.
+    /// Its embeddings, made now where they are not yet.
     fn encoded(&self, ml: &Ml) -> Res<Arc<EncodedImage>> {
+        self.run(ml, None)?
+            .ok_or_else(|| Fail::Error("Qwen4Image: an encoding that did not end".to_string()))
+    }
+
+    /// A turn of `turn` at making its embeddings, all of it with none given: they, once they are made.
+    fn run(&self, ml: &Ml, turn: Option<Duration>) -> Res<Option<Arc<EncodedImage>>> {
         let mut rows = self.rows.borrow_mut();
-        let (bytes, prepared, vision, model) = match &mut *rows {
-            Rows::Encoded(image) => return Ok(Arc::clone(image)),
+        let (bytes, work, vision, model) = match &mut *rows {
+            Rows::Encoded(image) => return Ok(Some(Arc::clone(image))),
             Rows::Bytes {
                 bytes,
-                prepared,
+                work,
                 vision,
                 model,
-            } => (bytes, prepared, vision, model),
+            } => (bytes, work, vision, model),
         };
-        let started = std::time::Instant::now();
         let mut moved = 0;
-        let image = vision.encode(bytes, prepared.take(), &mut |device, need| {
+        let image = vision.turn(bytes, work, turn, &mut |device, need| {
             moved = model.borrow_mut().make_room(device, need)?;
             Ok(())
         })?;
@@ -150,15 +160,10 @@ impl Image {
                 ),
             );
         }
-        let (rows, cols) = image.grid;
-        (ml.env.logger)(
-            LogLevel::Debug,
-            &format!(
-                "Qwen4: an image of {cols} by {rows} tokens encoded in {:?}",
-                started.elapsed()
-            ),
-        );
-        Ok(Arc::new(image))
+        let Some(image) = image else { return Ok(None) };
+        let image = Arc::new(image);
+        *rows = Rows::Encoded(Arc::clone(&image));
+        Ok(Some(image))
     }
 }
 
@@ -379,6 +384,10 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             (Some(file), Some(place)) => Vision::load(&file, place).map_err(without).ok(),
             _ => None,
         };
+        let mut plan = plan;
+        if vision.is_none() {
+            plan.vision = None;
+        }
         let plan = plan.describe();
         (ml.env.logger)(LogLevel::Info, &format!("Qwen4 on {}: {plan}", config.device));
         Ok(Value::Object(s.new_host_object_sized(
@@ -545,7 +554,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             grid: named.grid,
             rows: RefCell::new(Rows::Bytes {
                 bytes,
-                prepared: named.prepared,
+                work: Work::new(named.prepared),
                 vision: Rc::clone(vision),
                 model: Rc::clone(&m.model),
             }),
@@ -558,7 +567,21 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             None => Ok(Value::Null),
         }
     })?;
+    func(context, ml, &model_proto, "vision_seconds", 1, |s, _| {
+        let m = this_model(s, "vision_seconds")?;
+        let tokens = arg_usize(s, 0, "Qwen4.vision_seconds tokens")?;
+        let seconds = m.vision.as_ref().and_then(|vision| vision.seconds(tokens));
+        Ok(seconds.map_or(Value::Null, Value::from))
+    })?;
     let image_proto = ml.protos.qwen4_image.clone();
+    func(context, ml, &image_proto, "run", 1, |s, ml| {
+        let image = this_image(s, "run")?;
+        let ms = match s.arg(0) {
+            v if is_nullish(&v) => None,
+            _ => Some(Duration::from_millis(arg_usize(s, 0, "Qwen4Image.run ms")? as u64)),
+        };
+        Ok(Value::Bool(image.run(ml, ms)?.is_some()))
+    })?;
     getter(context, ml, &image_proto, "hash", |s, _| {
         super::string(&hex(&this_image(s, "hash")?.hash))
     })?;
@@ -637,6 +660,10 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         Ok(Value::Bool(
             this_sequence(s, "inside_image")?.context.borrow().inside_image(),
         ))
+    })?;
+    func(context, ml, &sequence_proto, "dispose", 0, |s, _| {
+        this_sequence(s, "dispose")?.context.borrow_mut().release();
+        Ok(Value::Undefined)
     })?;
     func(context, ml, &sequence_proto, "drop_queued", 0, |s, _| {
         this_sequence(s, "drop_queued")?.context.borrow_mut().drop_queued();

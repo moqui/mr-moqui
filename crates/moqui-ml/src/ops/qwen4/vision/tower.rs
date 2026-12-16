@@ -34,6 +34,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use candle_core::quantized::gguf_file::{Content, Value};
 use rayon::prelude::*;
@@ -134,6 +135,16 @@ impl TowerOptions {
             dtype: None,
         }
     }
+}
+
+/// An image part way through a tower ([`Tower::begin`]).
+pub struct Encoding {
+    x: Tensor,
+    angles: (Tensor, Tensor),
+    /// The blocks run.
+    ran: usize,
+    grid: (usize, usize),
+    hash: [u8; 32],
 }
 
 /// Called after each part of the tower with its name and output; an error from it ends the encoding (a caller that gave
@@ -323,6 +334,16 @@ impl Tower {
     /// [`Self::encode`], each part's output shown to `watch`: `pixels` (a row for each patch), `patch`, `positioned`,
     /// `block.<n>`, `post_norm` and `output`.
     pub fn encode_watched(&self, image: &Prepared, watch: Watch) -> Result<EncodedImage> {
+        let mut encoding = self.begin(image, watch)?;
+        loop {
+            if let Some(image) = self.go_on(&mut encoding, None, watch)? {
+                return Ok(image);
+            }
+        }
+    }
+
+    /// An image's encoding begun: what comes before the blocks, for [`Self::go_on`].
+    pub fn begin(&self, image: &Prepared, watch: Watch) -> Result<Encoding> {
         let (rows, cols) = image.grid();
         if rows * cols == 0 || rows * cols > MOST_TOKENS {
             let message = format!("{rows} by {cols} tokens; an image has 1 to {MOST_TOKENS}");
@@ -335,15 +356,35 @@ impl Tower {
         watch("patch", &x)?;
         let places = places(rows, cols);
         let positions = self.positions_at(&places, rows * MERGE, cols * MERGE)?;
-        let mut x = (&x + &positions).op(OP, &[("patches", &x), ("positions", &positions)])?;
+        let x = (&x + &positions).op(OP, &[("patches", &x), ("positions", &positions)])?;
         drop(positions);
         watch("positioned", &x)?;
-        let angles = self.angles(&places)?;
-        for (i, block) in self.blocks.iter().enumerate() {
-            x = self.block(block, x, &angles)?;
+        Ok(Encoding {
+            x,
+            angles: self.angles(&places)?,
+            ran: 0,
+            grid: (rows, cols),
+            hash: self.hash(image),
+        })
+    }
+
+    /// Runs blocks of `encoding` until `until` has passed (one at the least), or all of them: the image, once it is done,
+    /// `None` before. The device has run them then, so the time is that of the work.
+    pub fn go_on(&self, encoding: &mut Encoding, until: Option<Instant>, watch: Watch) -> Result<Option<EncodedImage>> {
+        let (rows, cols) = encoding.grid;
+        while let Some(block) = self.blocks.get(encoding.ran) {
+            encoding.x = self.block(block, encoding.x.clone(), &encoding.angles)?;
             free_dropped(&self.device)?;
-            watch(&format!("block.{i}"), &x)?;
+            watch(&format!("block.{}", encoding.ran), &encoding.x)?;
+            encoding.ran += 1;
+            if let Some(until) = until {
+                self.device.synchronize().op(OP, &[])?;
+                if Instant::now() >= until {
+                    return Ok(None);
+                }
+            }
         }
+        let x = encoding.x.clone();
         let x = self.post_norm.forward(&x, self.eps)?;
         watch("post_norm", &x)?;
         let joined = x.reshape((rows * cols, ())).op(OP, &[("patches", &x)])?;
@@ -360,7 +401,7 @@ impl Tower {
             return Err(Error::op(OP, &[("output", &x)], message));
         }
         watch("output", &x)?;
-        EncodedImage::new(self.hash(image), (rows, cols), x)
+        EncodedImage::new(encoding.hash, (rows, cols), x).map(Some)
     }
 
     /// The bytes of the tower's weights.
