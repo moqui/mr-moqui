@@ -206,6 +206,18 @@
             <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
+        <!-- The same with the window Dev Assist asks for, for its evals with workers. The built-in model itself has 65536
+            tokens and one context until its LlmLocalModel row sets more: the context length on the Built-in page
+            (contextLength), the contexts, one for each agent at work at once, on its Set up page (contexts in
+            settingsJson). -->
+        <model id="qwen4-iq3-128k" endpoint="local" name="qwen4-35b-a3b-gsq-rco-iq3_s" tier="balanced"
+                context-window="131072" max-output="16000">
+            <reasoning level="none">{"reasoning_effort":"off"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- The same at 3 to 4 bits, between the two: the catalog's qwen4-35b-a3b-ud-q3_k_xl. -->
         <model id="qwen4-q3" endpoint="local" name="qwen4-35b-a3b-ud-q3_k_xl" tier="balanced" context-window="65536"
                 max-output="8000">

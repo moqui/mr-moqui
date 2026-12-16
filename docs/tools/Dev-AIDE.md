@@ -670,7 +670,8 @@ field, a Screen Outline for a list and detail) writes the design's link with its
 Development work takes more turns and context than app use: the agent's row sets 200 turns, an hour a run and a
 window of 128k tokens (`maxSteps`, `maxRunSeconds`, `minContextWindow`), and a model with a smaller window is flagged
 in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-the-window)). A large change may need
-far more than 128k.
+far more than 128k. An agent administrator finds the models under Settings › Dev Assist's models: the bindings of the
+features, and Dev Assist's page with the model it would run on now.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
@@ -934,11 +935,11 @@ These need a build with `devtools`. Each reads the files into a memory index on 
 takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
 keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
-- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references and
-  expressions, each problem as `path:line:col: severity: message [rule, skill#section]`; `--json` prints one object a
-  line; `--extensions` checks every site extension against what it extends. It exits 1 on an error, so it runs as a
-  git or agent hook. `moqui check --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`)
-  whether the commit's author has signed.
+- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
+  expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;
+  `--json` prints one object a line; `--extensions` checks every site extension against what it extends, and the budget
+  of an extended screen's agent tools. It exits 1 on an error, so it runs as a git or agent hook. `moqui check
+  --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`) whether the commit's author has signed.
 - **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
   of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
   git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded

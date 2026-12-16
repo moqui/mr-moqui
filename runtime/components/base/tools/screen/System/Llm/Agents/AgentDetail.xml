@@ -57,11 +57,15 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <transition name="promptPreview"><default-response url="../../PromptPreview" parameter-map="{agentId: agentId}"/></transition>
+    <transition name="models"><default-response url="../../Models/ModelList"/></transition>
     <transition name="toolPolicies"><default-response url="../../Tools/Policies" parameter-map="{agentId: agentId}"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentDefinition" value-field="agent"/>
         <set field="recordFound" from="agent != null"/>
+        <if condition="recordFound"><service-call name="org.moqui.agent.AgentAdminServices.get#AgentModels"
+                in-map="{agentId: agentId}" out-map="models"/></if>
+        <set field="modelNowList" from="models?.modelList ?? []"/>
         <if condition="agent?.remoteEndpointId">
             <entity-find-one entity-name="moqui.agent.AgentRemoteEndpoint" value-field="endpoint">
                 <field-map field-name="remoteEndpointId" from="agent.remoteEndpointId"/></entity-find-one>
@@ -106,6 +110,16 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar><box-body>
                 <label text="Shipped with the framework or a component: you can change it here, and loading the seed data again puts its shipped values back." type="p" style="text-grey-8" condition="agent.isSystem == 'Y'"/>
                 <label text="Disabled: it starts no runs." type="p" style="text-warning" condition="agent.disabled == 'Y'"/>
+                <section name="ModelNowSection" condition="modelNowList.length"><widgets>
+                    <form-list name="ModelNowList" list="modelNowList" skip-form="true">
+                        <field name="managerId"><default-field title="Runs"><display text="${managerId ? 'as a worker of ' + managerId : 'on its own'}"/></default-field></field>
+                        <field name="modelId"><default-field title="Model now"><link url="models" text="${modelId ?? 'none'}" link-type="anchor"/></default-field></field>
+                        <field name="providerModel"><default-field title="Provider Model"><display/></default-field></field>
+                        <field name="reasoningLevel"><default-field title="Reasoning"><display/></default-field></field>
+                        <field name="fellBackFromModelId"><default-field title="In place of" tooltip="The model bound to it, which cannot take a call now"><display/></default-field></field>
+                        <field name="note"><default-field title="Note"><display/></default-field></field>
+                    </form-list>
+                </widgets></section>
                 <form-single name="EditAgent" map="agent" transition="storeAgent">
                     <field name="agentId"><default-field><hidden/></default-field></field>
                     <field name="lastUpdatedStamp"><default-field><hidden/></default-field></field>
@@ -117,8 +131,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="planInstructionsLocation"><default-field title="Plan instructions location" tooltip="A component's Markdown file that says what its plans give, such as component://dev-aide/prompt/dev-plan.md; sent when Plan begins"><text-line size="60"/></default-field></field>
                     <field name="surfaces"><default-field title="Surfaces" tooltip="Comma separated: drawer, chat, a2a, mcp, job, tui; empty is drawer and tui"><text-line size="40"/></default-field></field>
                     <field name="startPath"><default-field title="Start path" tooltip="The screen a headless session starts on, such as /apps"><text-line size="40"/></default-field></field>
-                    <field name="featureId"><default-field title="Feature" tooltip="The model binding it uses (System › LLM › Models), such as assist; empty uses the tier"><text-line size="20"/></default-field></field>
-                    <field name="tier"><default-field title="Tier" tooltip="The model tier when no feature binding fixes the model">
+                    <field name="featureId"><default-field title="Feature" tooltip="The model binding it uses (System › LLM › Models), such as assist, which an empty one uses. As a worker an empty one uses the feature of its own name, and one bound to no model its manager's model"><text-line size="20"/></default-field></field>
+                    <field name="tier"><default-field title="Tier" tooltip="The tier of its model when its feature is bound to none; with one set the user picks no tier">
                         <drop-down allow-empty="true"><option key="fast"/><option key="balanced"/><option key="thorough"/></drop-down></default-field></field>
                     <field name="reasoningLevel"><default-field title="Reasoning">
                         <drop-down allow-empty="true"><option key="none"/><option key="low"/><option key="medium"/><option key="high"/><option key="max"/></drop-down></default-field></field>

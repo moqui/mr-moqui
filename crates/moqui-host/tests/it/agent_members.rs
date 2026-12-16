@@ -39,6 +39,13 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="members-model" reasoningLevel="none"/>
     <moqui.agent.AgentDefinition agentId="loopwatch" agentName="Loop Watcher" featureId="assist" surfaces="job"
             runAsUserId="EX_JOHN_DOE"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="members-far" protocol="fake" description="Not on site"/>
+    <moqui.llm.LlmModel modelId="members-far-model" llmEndpointId="members-far" providerModel="fake-1" tier="fast" contextWindow="32768"/>
+    <moqui.llm.LlmFeatureBinding featureId="members-far" modelId="members-far-model" reasoningLevel="none"/>
+    <moqui.agent.AgentDefinition agentId="loopfar" agentName="Far Watcher" featureId="members-far" surfaces="job"
+            runAsUserId="EX_JOHN_DOE"/>
+    <moqui.agent.AgentDefinition agentId="loopheld" agentName="Held Writer" featureId="assist" surfaces="job" localOnly="Y"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="LOOPHELD_1" agentId="loopheld" sequenceNum="1" toolPattern="touch_later" approvalModeEnumId="AgamPolicy"/>
     <moqui.agent.AgentToolExposure toolName="touch_enum" serviceName="update#moqui.basic.Enumeration" title="Change an enumeration"
             lockVersion="1"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="LOOPWATCH_1" agentId="loopwatch" sequenceNum="1" toolPattern="touch_enum" approvalModeEnumId="AgamPolicy"/>
@@ -305,8 +312,80 @@ fn a_trigger_leaves_out_its_own_agents_writes_through_the_data_feed() {
         2,
         "no third run"
     );
+    a_held_runs_change_fires_a_trigger_on_its_own_model(&factory);
     the_inbox_screen_shows_only_the_viewers_own(&gate, &factory);
     a_run_limit_holds_under_concurrent_firings(&factory);
+}
+
+/// A run of an agent that keeps to local models changes a record: its origin goes with the change, through the async
+/// service, the feed and the firing, and the trigger on it runs on its own agent's model, elsewhere, as for any change.
+fn a_held_runs_change_fires_a_trigger_on_its_own_model(factory: &Arc<ExecutionContextFactory>) {
+    let store = |fields: &[(&str, Value)]| {
+        in_context(factory, || {
+            moqui_core::user::internal_login_user("john.doe").unwrap();
+            let parameters = fields
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), value.clone()))
+                .collect();
+            moqui_core::service::sync("org.moqui.agent.AgentTriggerServices.store#AgentTrigger", &parameters).unwrap();
+        });
+    };
+    store(&[
+        ("triggerId", Value::string("LOOPWATCH")),
+        ("paused", Value::string("Y")),
+    ]);
+    store(&[
+        ("triggerId", Value::string("FARWATCH")),
+        ("agentId", Value::string("loopfar")),
+        ("triggerTypeEnumId", Value::string("AgttDocument")),
+        ("dataDocumentId", Value::string("AgtLoopEnum")),
+        ("instructions", Value::string("Look at each changed enumeration.")),
+        ("batchSeconds", Value::I64(0)),
+    ]);
+    fake::clear("members-far");
+    fake::script("members-far", vec![fake::Reply::text("Looked.")]);
+    fake::clear("members-fake");
+    fake::script(
+        "members-fake",
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "touch3".to_string(),
+                    name: "run_tool".to_string(),
+                    arguments: json!({"name": "touch_later", "parameters": {"enumId": "AGT_LOOP_1", "description": "touched by the held agent"}})
+                        .to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("Changed it."),
+        ],
+    );
+    let request = moqui_llm::run::StartRequest {
+        user_id: "EX_JOHN_DOE".to_string(),
+        agent_id: "loopheld".to_string(),
+        surface: moqui_llm::prompt::Surface::Job,
+        text: "Change it".to_string(),
+        ..moqui_llm::run::StartRequest::default()
+    };
+    let held = in_context(factory, || moqui_llm::run::start_run(factory, &request).unwrap());
+    let ended = moqui_llm::run::wait_for(factory, &held.run_id, WAIT).unwrap();
+    assert_eq!(ended, RunState::Completed);
+    wait_until("the trigger's run", || {
+        !rows(factory, "moqui.agent.AgentRun", "triggerId", "FARWATCH").is_empty()
+    });
+    let run = rows(factory, "moqui.agent.AgentRun", "triggerId", "FARWATCH").remove(0);
+    let run_id = to_plain_string(run.get("agentRunId").unwrap());
+    assert_eq!(
+        moqui_llm::run::wait_for(factory, &run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    let events = rows(factory, "moqui.agent.AgentTriggerEvent", "triggerId", "FARWATCH");
+    let event = to_plain_string(events[0].get("eventJson").unwrap());
+    assert!(event.contains("touched by the held agent"), "{event}");
+    assert!(event.contains("loopheld"), "the change came from the held run: {event}");
+    assert_eq!(fake::requests("members-far").len(), 1);
+    assert!(moqui_llm::run::observe::settle(factory, WAIT));
 }
 
 /// Four firings at once of a trigger allowed one run an hour: the locked trigger row lets exactly one through.

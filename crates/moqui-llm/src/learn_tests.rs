@@ -451,6 +451,19 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
         learn::draft_from_run(&bed.factory, &bed.facade, BOB, &done.run_id).is_err(),
         "only the run's user"
     );
+    // a run that keeps to local models: its words are sent to no other, and its steps stand as they ran
+    let asked = fake::requests(&bed.endpoint).len();
+    let local_only = |flag: &str| {
+        let mut agent = bed.facade.make_value("moqui.agent.AgentDefinition").unwrap();
+        agent.set("agentId", Value::string("assist"));
+        agent.set("localOnly", Value::string(flag));
+        agent.create_or_update(&bed.facade).unwrap();
+    };
+    local_only("Y");
+    let plain = learn::draft_from_run(&bed.factory, &bed.facade, ANN, &done.run_id).unwrap();
+    assert!(!plain.markdown.contains("name: restock-shelf\n"), "{}", plain.markdown);
+    assert_eq!(fake::requests(&bed.endpoint).len(), asked);
+    local_only("N");
     let (skill_id, name, _) = learn::save_personal(&bed.facade, ANN, &draft.markdown, None, true).unwrap();
     assert_eq!(name, "restock-shelf");
     // a learned skill does not take a site skill's name

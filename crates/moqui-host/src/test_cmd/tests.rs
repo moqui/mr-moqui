@@ -114,6 +114,12 @@ fn agent_args_parse() {
     assert!(parsed.agents && parsed.write_baseline);
     assert_eq!(parsed.llm_profile.as_deref(), Some("local-qwen"));
     assert_eq!((parsed.runs, parsed.seed, parsed.min_pass), (3, Some(7), Some(0.5)));
+    let mix =
+        parse_test_args(&["--agents", "--llm-profile", "a=m,b=n", "--mix-name", "two"].map(String::from)).unwrap();
+    assert_eq!(
+        (mix.llm_profile.as_deref(), mix.mix_name.as_deref()),
+        (Some("a=m,b=n"), Some("two"))
+    );
     let replay = parse_test_args(&["--agents".to_string(), "--replay".to_string(), "dir".to_string()]).unwrap();
     assert_eq!(replay.replay, Some(PathBuf::from("dir")));
     assert_eq!(replay.runs, 1);

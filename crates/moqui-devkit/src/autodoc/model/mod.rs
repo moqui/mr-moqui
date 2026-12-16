@@ -380,7 +380,8 @@ fn kind_label(kind: &str) -> &'static str {
     match kind {
         "entity" | "view-entity" | "field" | "relationship" => "Entities",
         "service" | "parameter" => "Services",
-        "screen" | "transition" | "form" | "form-field" | "subscreen" | "widget-template" | "location" => "Screens",
+        "screen" | "transition" | "form" | "form-field" | "subscreen" | "widget-template" | "agent-tool"
+        | "location" => "Screens",
         "screen-extend" | "anchor" | "ext" => "Screen extensions",
         "extend-entity" => "Entity extensions",
         "seca" | "eeca" | "emeca" | "giteca" => "ECA rules",

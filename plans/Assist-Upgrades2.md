@@ -641,9 +641,11 @@ A to D, F and G before H.
 
 | Batch | State |
 | --- | --- |
-| Fence and J1 | building |
-| Small fixes and A | building |
-| F4 | building |
+| Fence and J1 | merged 2026-12-16 |
+| Small fixes and A | last review |
+| F4 | merged 2026-12-16 |
+| J3 | building |
+| J2 | building |
 
 ## Settled before building
 

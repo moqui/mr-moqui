@@ -127,8 +127,10 @@ pub struct TestArgs {
     pub kind: Option<String>,
     /// `--tuning`: only the cases the policy may be tuned on, none of those held out.
     pub tuning: bool,
-    /// `--llm-profile model`: the model the agents run on.
+    /// `--llm-profile model` or `feature=model,...`: the models the agents run on.
     pub llm_profile: Option<String>,
+    /// `--mix-name name`: the name of a profile of several models.
+    pub mix_name: Option<String>,
     /// `--replay dir`: the recorded model replies to play instead of a model.
     pub replay: Option<PathBuf>,
     /// `--runs N`: runs of each agent task.
@@ -177,6 +179,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         kind: None,
         tuning: false,
         llm_profile: None,
+        mix_name: None,
         replay: None,
         runs: 1,
         seed: None,
@@ -233,6 +236,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
             "--tuning" => parsed.tuning = true,
             "--skills" => parsed.skills = true,
             "--llm-profile" => parsed.llm_profile = Some(value("--llm-profile")?),
+            "--mix-name" => parsed.mix_name = Some(value("--mix-name")?),
             "--replay" => parsed.replay = Some(PathBuf::from(value("--replay")?)),
             "--reasoning" => {
                 let level = value("--reasoning")?;
@@ -778,6 +782,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         return Err(agents_unavailable());
     }
     let agent_only = args.llm_profile.is_some()
+        || args.mix_name.is_some()
         || args.reasoning.is_some()
         || args.replay.is_some()
         || args.seed.is_some()
@@ -816,7 +821,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         return Err(agents_unavailable());
     } else if agent_only {
         return Err(Error::new(
-            "--llm-profile, --reasoning, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
+            "--llm-profile, --mix-name, --reasoning, --replay, --runs, --seed, --min-pass and --write-baseline go with --agents\nRun 'moqui help test' for details.",
         ));
     }
     if args.serve.is_some() && !cfg!(feature = "embedded-postgres") {

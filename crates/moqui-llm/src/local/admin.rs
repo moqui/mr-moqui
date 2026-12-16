@@ -950,6 +950,8 @@ mod engine_side;
 #[cfg(feature = "ml")]
 #[path = "admin_setup.rs"]
 mod setup;
+#[cfg(feature = "ml")]
+pub use setup::cannot_run;
 
 /// `get#BuiltInModels`: the page (AgentAdmin): `hardware`, `installedList`, `catalogList` (each with its fit mark and a
 /// catalog model's download progress), `scriptList` (the components' model scripts), `featureList`, the engine's

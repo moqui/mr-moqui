@@ -541,7 +541,7 @@ impl LlmEmbedder {
     /// An embedder calling the model `with` names. `dimensions` is what the caller stores (the search facade's
     /// `dimensions`); `None` is what the model answers.
     pub fn new(llm: Arc<LlmFacade>, facade: EntityFacade, with: EmbedWith, dimensions: Option<usize>) -> Self {
-        let name = match Self::target_of(&llm, &facade, &with) {
+        let name = match llm.registry(&facade).resolve(&Self::want(&with)) {
             Ok(target) => name_of(&target),
             Err(error) => {
                 tracing::error!("the LLM embedder ({with:?}) has no model yet: {error}");
@@ -569,8 +569,9 @@ impl LlmEmbedder {
         llm.enabled().then(|| Self::new(llm, facade, with, dimensions))
     }
 
-    fn target_of(llm: &LlmFacade, facade: &EntityFacade, with: &EmbedWith) -> Result<Target, Error> {
-        let want = match with {
+    /// What the embedder asks the registry for.
+    fn want(with: &EmbedWith) -> Want<'_> {
+        match with {
             EmbedWith::Feature(feature) => Want {
                 feature: Some(feature),
                 ..Want::default()
@@ -579,11 +580,16 @@ impl LlmEmbedder {
                 model: Some(model),
                 ..Want::default()
             },
-        };
-        llm.resolve(facade, &want)
+        }
     }
 
-    fn embed_within(&self, texts: &[String], timeout: Duration) -> Result<Vec<Vec<f32>>, Error> {
+    /// The vectors of `texts`, by the model `target` goes to.
+    fn embed_by(
+        &self,
+        target: Result<Target, Error>,
+        texts: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<Vec<f32>>, Error> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
@@ -594,7 +600,7 @@ impl LlmEmbedder {
                 until.saturating_duration_since(Instant::now()).as_secs()
             )));
         }
-        let target = Self::target_of(&self.llm, &self.facade, &self.with)?;
+        let target = target?;
         let resolved = name_of(&target);
         if resolved != self.name {
             return Err(Error::new(format!(
@@ -649,12 +655,21 @@ impl Embedder for LlmEmbedder {
         self.dimensions.load(Ordering::Relaxed)
     }
 
+    /// Held to the rule of the run it is for ([`LlmFacade::resolve`]).
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        self.embed_within(texts, self.timeout)
+        let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
+        self.embed_by(target, texts, self.timeout)
     }
 
+    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        let target = self.llm.registry(&self.facade).resolve(&Self::want(&self.with));
+        self.embed_by(target, texts, self.timeout)
+    }
+
+    /// Held as [`Self::embed`] is.
     fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        self.embed_within(texts, QUICK_TIMEOUT.min(self.timeout))
+        let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
+        self.embed_by(target, texts, QUICK_TIMEOUT.min(self.timeout))
     }
 
     fn retries_each(&self, _error: &Error) -> bool {
@@ -671,7 +686,8 @@ pub fn bound_embedder(factory: &ExecutionContextFactory) -> Option<Arc<LlmEmbedd
         return None;
     }
     let facade = factory.entity()?;
-    let target = llm.registry(&facade).resolve_feature("embed").ok()?;
+    // for a run that keeps to local models, none when the binding is elsewhere
+    let target = llm.resolve_feature(&facade, "embed").ok()?;
     let slot = factory.extension(|_| BoundEmbedder::default());
     let mut held = lock(&slot.0);
     let name = name_of(&target);

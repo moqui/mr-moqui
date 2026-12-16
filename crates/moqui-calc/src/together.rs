@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{Error, ExecutionContextFactory};
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::workbook::ironcalc::base::expressions::types::Area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
@@ -162,8 +162,18 @@ pub struct Edited {
 /// # Errors
 ///
 /// An error when nothing was written: the log refused, the room could not follow it ([`REOPEN`]: the caller drops it),
-/// or there was nothing to undo or redo. A refusal part way is [`Edited::refused`], with the edits before it written.
-pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json]) -> Result<Edited, Error> {
+/// or there was nothing to undo or redo. A refusal part way is [`Edited::refused`], with the edits before it written, or
+/// with `all_or_none` nothing of them kept.
+pub fn edit(
+    facade: &EntityFacade,
+    room: &mut Room,
+    user_id: &str,
+    ops: &[Json],
+    all_or_none: bool,
+) -> Result<Edited, Error> {
+    // before the room is changed: the log's rows are written after
+    room.check_live()?;
+    let _own = fence::own_save(&room.live_names());
     let definition_id = room
         .definition_id
         .clone()
@@ -171,6 +181,7 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
     let kind = single_kind(ops).map(str::to_string);
     // set once the room is changed by this edit: a log that then fails leaves it ahead of the log, so it is opened anew
     let mut touched = false;
+    let mut kept = false;
     let written = log::locked(facade, &definition_id, user_id, |log| {
         let rows = log.rows_after(room.seq)?;
         follow_paused(room, &rows, &log.head)?;
@@ -190,6 +201,7 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
                 touched = true;
                 let skipped = room.undo_row(target)?;
                 let seq = log.append(log::UNDO, &[], Some(target))?;
+                kept = true;
                 log.mark_undone(target, seq)?;
                 room.record_skipped(seq, skipped);
                 room.seq = seq;
@@ -214,6 +226,7 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
                 touched = true;
                 let (applied, inverse, refused) = room.apply_ops(&original);
                 let seq = log.append(log::REDO, &applied, Some(undo.seq))?;
+                kept = true;
                 log.mark_undone(undo.seq, seq)?;
                 room.record(seq, inverse);
                 room.seq = seq;
@@ -227,7 +240,7 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
                 touched = true;
                 // named over this room's rows, now it has followed the log; the log keeps the table
                 let ops = room.with_table_references(ops);
-                let (applied, inverse, refused) = room.apply_ops(&ops);
+                let (applied, inverse, refused) = room.apply_edit(&ops, all_or_none);
                 if applied.is_empty() {
                     return Ok(Edited {
                         seq: room.seq,
@@ -236,6 +249,7 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
                     });
                 }
                 let seq = log.append(log::EDIT, &applied, None)?;
+                kept = true;
                 room.record(seq, inverse);
                 room.seq = seq;
                 Ok(Edited {
@@ -255,6 +269,9 @@ pub fn edit(facade: &EntityFacade, room: &mut Room, user_id: &str, ops: &[Json])
         }
         Err(err) => return Err(err),
     };
+    if kept {
+        fence::note_live_change();
+    }
     if edited.seq > 0 {
         log::announce(facade, &definition_id, edited.seq, user_id, edited.kind);
     }

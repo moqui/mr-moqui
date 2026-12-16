@@ -48,7 +48,7 @@ use crate::user;
 use crate::web::{self, WebRequest};
 
 const DEFAULT_ENCODING: &str = "UTF-8";
-const DEFAULT_MODE: &str = "html";
+pub(super) const DEFAULT_MODE: &str = "html";
 /// The conf webapp a screen request belongs to.
 const WEBAPP: &str = "webroot";
 
@@ -544,10 +544,10 @@ thread_local! {
     static ACTIVE: RefCell<Vec<Rc<RenderState>>> = const { RefCell::new(Vec::new()) };
 }
 
-struct ActiveGuard;
+pub(super) struct ActiveGuard;
 
 impl ActiveGuard {
-    fn install(state: Rc<RenderState>) -> Self {
+    pub(super) fn install(state: Rc<RenderState>) -> Self {
         ACTIVE.with(|stack| stack.borrow_mut().push(state));
         Self
     }
@@ -1668,7 +1668,7 @@ fn requested_mode(job: &Job<'_>, info: Option<&ScreenUrlInfo>) -> Option<String>
 
 /// Content type and encoding. A `web-settings` mime type on a screen in the render path wins over
 /// the mode's `screen-text-output`, as in Java.
-fn output_type(facade: &ScreenFacade, info: &ScreenUrlInfo, mode: &str) -> (String, String) {
+pub(super) fn output_type(facade: &ScreenFacade, info: &ScreenUrlInfo, mode: &str) -> (String, String) {
     let mut content_type = None;
     let mut encoding = None;
     for def in info.render_defs() {
@@ -1687,7 +1687,7 @@ fn output_type(facade: &ScreenFacade, info: &ScreenUrlInfo, mode: &str) -> (Stri
 
 /// A screen of the path that says `allow-web-request="false"` refuses a web request, also when it does not render (a
 /// `lastStandalone` fragment below it), as the user check reads the whole path (SEC-RTE-09).
-fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
+pub(super) fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
     for def in &info.path_defs {
         if !def.web.allow_web_request {
             return Err(Error::of_kind(
@@ -1777,7 +1777,7 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
 /// A path with a screen that requires authentication needs a user. Anonymous access screens and
 /// `require-authentication="false"` screens do not. As in Java, an anonymous login (a service such
 /// as `send#EmailTemplate` that is `anonymous-view` rendering an email body) counts.
-fn check_authentication(info: &ScreenUrlInfo) -> Result<(), Error> {
+pub(super) fn check_authentication(info: &ScreenUrlInfo) -> Result<(), Error> {
     // The compatibility report looks at screens, not at who may see them.
     if super::statics::report_active() || user::current_username()?.is_some() || user::is_anonymous()? {
         return Ok(());
@@ -2244,6 +2244,28 @@ fn implicit_response(url: &str) -> ResponseDef {
     }
 }
 
+/// Put the screens of the path on the stack, each with its always-actions run, for what runs under the last one: a
+/// transition, or an agent's tool. They inherit and are not decided, but for the last with `screen_decides`.
+pub(super) fn enter_path(
+    info: &ScreenUrlInfo,
+    state: &RenderState,
+    frames: &mut Frames,
+    screen_decides: bool,
+) -> Result<(), Error> {
+    let last = info.path_defs.len().saturating_sub(1);
+    for (index, def) in info.path_defs.iter().enumerate() {
+        let decided = screen_decides && index == last && def.authentication == Authentication::Required;
+        frames.push_screen(def, decided)?;
+        frames.apply_anonymous(def)?;
+        state.screen_path_index.set(index);
+        if let Some(actions) = &def.always_actions {
+            let _required = require_if_proposed(def);
+            actions.run()?;
+        }
+    }
+    Ok(())
+}
+
 fn run_transition_steps(
     job: &Job<'_>,
     info: &ScreenUrlInfo,
@@ -2258,18 +2280,8 @@ fn run_transition_steps(
     // and its own frame below is only recorded and counted (BOSS ADM-UI-001). A screen granted without inheritance
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
-    let last = info.path_defs.len().saturating_sub(1);
     let mut frames = Frames::default();
-    for (index, def) in info.path_defs.iter().enumerate() {
-        let decided = screen_decides && index == last && def.authentication == Authentication::Required;
-        frames.push_screen(def, decided)?;
-        frames.apply_anonymous(def)?;
-        state.screen_path_index.set(index);
-        if let Some(actions) = &def.always_actions {
-            let _required = require_if_proposed(def);
-            actions.run()?;
-        }
-    }
+    enter_path(info, state, &mut frames, screen_decides)?;
     let screen = Arc::clone(&info.target_screen);
     // a proposed screen's transition runs with authorization required (SEC-AI-102)
     let _required = require_if_proposed(&screen);
@@ -3052,7 +3064,11 @@ fn screen_attribute() -> crate::transaction::TransactionAttribute {
 /// Run `body`, in a transaction when `begin` is set, as [`screen_attribute`] says. The
 /// transaction joins one already in place. Errors the actions left in the message facade roll it back without failing
 /// the call.
-fn in_transaction<T>(begin: bool, timeout: Option<i64>, body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+pub(super) fn in_transaction<T>(
+    begin: bool,
+    timeout: Option<i64>,
+    body: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     let facade = if begin {
         ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()
     } else {

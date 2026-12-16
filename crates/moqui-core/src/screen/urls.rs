@@ -398,7 +398,7 @@ pub(crate) fn path_decision(info: Arc<ScreenUrlInfo>) -> PathDecision {
 /// checks it: with the service's authorization action, inheriting from the last screen, and with no allow record needed when that screen or the
 /// service is anonymous for the action. The frame is popped before the transition's own is pushed, as Java does not
 /// stack the transition.
-fn service_check(target: &ScreenDef, service: &str) -> Result<(), crate::context::Error> {
+pub(super) fn service_check(target: &ScreenDef, service: &str) -> Result<(), crate::context::Error> {
     use super::definition::Authentication;
     use crate::service::define::Authenticate;
     let action = crate::service::call::service_authz_action(service);

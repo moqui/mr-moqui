@@ -220,6 +220,35 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
             ])
         })
         .collect();
+    let workers = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        super::run::model::worker_features(facade)?
+    };
+    let names = |ids: &std::collections::BTreeSet<String>| {
+        let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+        Value::string(names.join(", "))
+    };
+    let workers_of = |feature: &str| workers.get(feature).map_or(Value::Null, |of| names(&of.workers));
+    // the features of worker agents that nothing binds are listed too: such a worker has its tier's model or its
+    // manager's
+    let unbound = workers
+        .iter()
+        .filter(|(feature, _)| !registry.bindings.contains_key(*feature))
+        .map(|(feature, of)| {
+            let tiers: Vec<&str> = of.tiers.iter().map(|tier| tier.as_str()).collect();
+            let model = if tiers.is_empty() {
+                "the manager's model".to_string()
+            } else {
+                format!("the first model of the agent's tier ({})", tiers.join(", "))
+            };
+            map([
+                ("featureId", Value::string(feature)),
+                ("source", Value::string("unbound")),
+                ("workers", names(&of.workers)),
+                ("managers", names(&of.managers)),
+                ("unboundModel", Value::string(model)),
+            ])
+        });
     let binding_list = registry
         .bindings
         .values()
@@ -235,6 +264,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                     Value::string(if binding.conf.local_only { "Y" } else { "N" }),
                 ),
                 ("source", Value::string(binding.source.as_str())),
+                ("workers", workers_of(&binding.conf.feature)),
                 (
                     "resolvedModelId",
                     resolved
@@ -249,6 +279,7 @@ fn get_effective_config(_parameters: &Parameters, facade: &EntityFacade) -> Out 
                 ),
             ])
         })
+        .chain(unbound)
         .collect();
     let conf = llm.conf();
     let problems = conf
@@ -1206,19 +1237,18 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .unwrap_or_default();
     let registry = llm.registry(facade);
     let model_id = text(parameters, "modelId");
-    let feature = super::text_of(&agent, "featureId").unwrap_or_else(|| "assist".to_string());
-    let tier = super::text_of(&agent, "tier").and_then(|tier| super::conf::Tier::parse(&tier));
+    // the model it would run on now, for an agent that is only a worker its first manager's way
     let resolved = match &model_id {
-        Some(model_id) => registry.resolve_model(model_id, ReasoningLevel::None),
-        None => registry.resolve(&registry::Want {
-            feature: Some(&feature),
-            tier,
-            ..registry::Want::default()
-        }),
+        Some(model_id) => Some(registry.resolve_model(model_id, ReasoningLevel::None)),
+        None => super::run::model::ways(&registry, facade, &super::run::AgentDef::of(&agent))?
+            .into_iter()
+            .next()
+            .map(|way| way.target),
     };
     let target = match resolved {
-        Ok(target) => Some(target),
-        Err(error) => {
+        None => None,
+        Some(Ok(target)) => Some(target),
+        Some(Err(error)) => {
             message(
                 format!("No model resolves, so the defaults are used: {error}"),
                 "warning",

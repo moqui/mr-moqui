@@ -516,6 +516,7 @@ fn decode_attribute(text: &str) -> Cow<'_, str> {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&#x27;", "'")
+            .replace("&#123;", "{")
             .replace("&amp;", "&"),
     )
 }

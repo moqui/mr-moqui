@@ -201,7 +201,9 @@ pub struct FormRows {
     pub(crate) stream: Option<forms::RowStream>,
 }
 
-/// `WebUtilities.encodeHtml`.
+/// `WebUtilities.encodeHtml` and `sri.encodeHtml`: `& < > " '` and `{` as references. A qvt page is a Vue template the
+/// client compiles, so there `{{ }}` in stored text would be an expression; `&#123;` reads as `{` in HTML text and in an
+/// attribute alike, and in the other modes as `&lt;` does.
 pub fn encode_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -211,6 +213,7 @@ pub fn encode_html(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
+            '{' => out.push_str("&#123;"),
             other => out.push(other),
         }
     }
@@ -371,5 +374,12 @@ mod tests {
             encode_html("<a href=\"x\">T&C's</a>"),
             "&lt;a href=&quot;x&quot;&gt;T&amp;C&#39;s&lt;/a&gt;"
         );
+    }
+
+    /// A qvt page is a Vue template the client compiles, so stored text with `{{ }}` would be an expression there: an
+    /// opening brace is a character reference, which reads as `{` in HTML text and in an attribute alike.
+    #[test]
+    fn an_opening_brace_is_a_character_reference() {
+        assert_eq!(encode_html("{{ 7*191 }} {x}"), "&#123;&#123; 7*191 }} &#123;x}");
     }
 }

@@ -41,9 +41,9 @@ use serde_json::{json, Value as Json};
 
 use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
-    engine, held, in_cache_tx, in_tx, lease, load_run, narrow, now_millis, pool, quietly, stamp, transition, AgentDef,
-    Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART, QUESTION,
-    RUN, TOOL_CALL,
+    engine, held, in_cache_tx, in_tx, lease, load_run, model, narrow, now_millis, pool, quietly, stamp, transition,
+    AgentDef, Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART,
+    QUESTION, RUN, TOOL_CALL,
 };
 use crate::images::tokens::{self as image_tokens, ImageRule};
 use crate::images::{send, steady};
@@ -51,7 +51,7 @@ use crate::prompt::{self, Catalog, PrefixSpec, PromptTexts, PromptVars};
 use crate::provider::{
     self, CallOptions, Finish, Message, ModelRequest, ProviderEvent, Recorder, ReplayBag, Role, Signal,
 };
-use crate::registry::{Target, Want};
+use crate::registry::Target;
 use crate::tokens::Window;
 use crate::tools::{self, caps, AgentTool, Classification, Offered, ToolInput, ToolOutcome, ToolPolicy};
 use crate::usage::CallSource;
@@ -278,63 +278,17 @@ fn append_in_tx(
     Ok(message_id)
 }
 
-/// The feature whose binding gives the agent's model.
-fn feature_of(agent: &AgentDef) -> &str {
-    agent.feature_id.as_deref().unwrap_or("assist")
-}
-
-/// Whether the agent's calls keep to endpoints marked local, by its own setting or its feature's: for a model of a tier
-/// the user picked too, which is no longer the feature's.
-pub(crate) fn keeps_local(registry: &crate::registry::Registry, agent: &AgentDef) -> bool {
-    registry.local_only(Some(feature_of(agent)), agent.local_only)
-}
-
-/// The model of a step ([`target_of_agent`]) at the tier its client chose.
+/// The model of a step ([`model::of_run`]).
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
     agent: &AgentDef,
     run: &RunRow,
-) -> Result<Target, Error> {
+) -> Result<(Target, bool), Error> {
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    target_of_agent(&llm.registry(facade), agent, run.tier)
-}
-
-/// The model of an agent: its feature binding (or its tier); when the client `chose` a tier the agent leaves open
-/// and the bound model is of another, the first usable model of the chosen tier, at the agent's reasoning level or the
-/// binding's.
-pub(crate) fn target_of_agent(
-    registry: &crate::registry::Registry,
-    agent: &AgentDef,
-    chose: Option<crate::conf::Tier>,
-) -> Result<Target, Error> {
-    let local_only = keeps_local(registry, agent);
-    let bound = registry.resolve(&Want {
-        feature: Some(feature_of(agent)),
-        tier: agent.tier,
-        reasoning: agent.reasoning,
-        local_only,
-        ..Want::default()
-    });
-    let Some(tier) = chose.filter(|_| agent.tier.is_none()) else {
-        return bound;
-    };
-    if bound.as_ref().is_ok_and(|target| target.model.tier == tier) {
-        return bound;
-    }
-    match registry.tier_model(tier, local_only) {
-        Some(model_id) => registry.resolve(&Want {
-            model: Some(model_id),
-            reasoning: agent
-                .reasoning
-                .or_else(|| bound.as_ref().ok().map(|target| target.reasoning)),
-            local_only,
-            ..Want::default()
-        }),
-        None => bound,
-    }
+    model::of_run(&llm.registry(facade), facade, agent, run)
 }
 
 /// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
@@ -390,8 +344,9 @@ impl DownEndpoints {
     }
 
     /// Where `run_id` goes for `target`: the fallback of its endpoint when the run found that down, and on along the
-    /// fallbacks found down; None when `target`'s endpoint is not one of them.
-    pub(crate) fn recall(&self, run_id: &str, target: &Target) -> Option<Target> {
+    /// fallbacks found down; None when `target`'s endpoint is not one of them, or the fallback is not local and the
+    /// run's calls are to be now (`local_only`). It stands in for what `target` is now, not for what it was then.
+    pub(crate) fn recall(&self, run_id: &str, target: &Target, local_only: bool) -> Option<Target> {
         let runs = moqui_lib::sync::lock(&self.runs);
         let RunDown { at, found } = runs.get(run_id)?;
         if at.elapsed() >= DOWN_KEEP {
@@ -411,7 +366,13 @@ impl DownEndpoints {
                 _ => break,
             }
         }
-        Some(current.clone())
+        if local_only && !current.endpoint.local {
+            return None;
+        }
+        let mut found = current.clone();
+        let first = target.fell_back_from.as_ref().unwrap_or(&target.model.id);
+        found.fell_back_from = Some(first.clone()).filter(|first| *first != found.model.id);
+        Some(found)
     }
 }
 
@@ -1023,6 +984,8 @@ struct Turn {
     screen: Option<ScreenHandle>,
     /// The step's model, for the calls besides the turn's own (the schema repair).
     target: Option<Target>,
+    /// Its calls keep to endpoints marked local, by its agent's rule or its manager's.
+    local_only: bool,
     /// The tool calls a run on this model may make: its `max-tool-calls`, else 12 for the small variant and 30.
     model_tool_calls: u32,
     /// What the side calls spent and the run's totals do not have yet.
@@ -1107,8 +1070,8 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         quietly(|| transition(&facade, &mut sink, run_id, RunState::Working, &Change::default()))?;
     }
     let llm = crate::facade(factory);
-    let target = match resolve_target(&llm, &facade, &agent, &run) {
-        Ok(target) => target,
+    let (target, local_only) = match resolve_target(&llm, &facade, &agent, &run) {
+        Ok(found) => found,
         Err(error) => return fail(&facade, &mut sink, run_id, "no_model", &error.to_string()),
     };
     let variant = target.model.behavior.prompt_variant;
@@ -1188,6 +1151,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         },
         per_tool,
         target: Some(target.clone()),
+        local_only,
         model_tool_calls,
         side: std::sync::Mutex::new(SideSpend::default()),
     };
@@ -1825,7 +1789,7 @@ impl Turn {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
-        let remembered = down_endpoints(&self.factory).recall(&run_id, target);
+        let remembered = down_endpoints(&self.factory).recall(&run_id, target, self.local_only);
         let target = remembered.as_ref().unwrap_or(target);
         let (mut request, mut history, frozen) = self.build_request(target)?;
         if target.model.behavior.intent_hint && self.intent_hint(target, &mut history) {
@@ -1990,7 +1954,7 @@ impl Turn {
         // the bound endpoint could not be reached and nothing came back: once more on the binding's fallback or a local
         // endpoint (plans/archive/Chat-Mesh.md §4.5), with no compaction of its own
         let registry = llm.registry(&facade);
-        let fallback = unreachable_fallback(&registry, target, &reply, keeps_local(&registry, &self.agent));
+        let fallback = unreachable_fallback(&registry, target, &reply, self.local_only);
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -2026,9 +1990,7 @@ impl Turn {
             down_endpoints(&self.factory).remember(&run_id, &target.endpoint.id, fallback);
         }
         let target = fallback.as_ref().unwrap_or(target);
-        if let Some(fallback) = &fallback {
-            self.note_fallback(fallback);
-        }
+        self.note_fallback(target);
         if let Some(outcome) = overflowed.take() {
             compactions.push(outcome);
             request = request_from(&frozen, &history, target, &self.run.conversation_id);
@@ -2161,7 +2123,7 @@ impl Turn {
         let cache_ratio = cache_ratio(reply.usage.cached_input, reply.usage.input);
         self.sink.emit(
             "usage",
-            json!({"stepSeq": step_seq, "input": reply.usage.input, "cachedInput": reply.usage.cached_input,
+            json!({"stepSeq": step_seq, "modelId": target.model.id, "input": reply.usage.input, "cachedInput": reply.usage.cached_input,
                 "cacheRatio": cache_ratio, "output": reply.usage.output, "reasoning": reply.usage.reasoning,
                 "cost": reply.cost.map(|cost| cost.to_string())}),
         );
@@ -2258,14 +2220,36 @@ impl Turn {
         }
     }
 
-    /// A call of this step went to `fallback` because its model could not be reached: the run says so
-    /// (`AgentRun.fellBackFromModelId`, the event `model.fallback`). A row that cannot be written is logged.
-    fn note_fallback(&mut self, fallback: &Target) {
-        let from = fallback.fell_back_from.clone().unwrap_or_default();
-        self.sink.emit(
-            "model.fallback",
-            json!({"stepSeq": self.run_ref.step_seq, "from": from, "to": fallback.model.id}),
-        );
+    /// Say it when the model that answers in another's place changes: the event `model.fallback` as one begins, as
+    /// another takes over, and with `ended` as the run's own model answers again; and the run's
+    /// `fellBackFromModelId`, the last one stood in for. `target` is where this step's call went; the step before
+    /// says what was told already, so a restart repeats nothing. A row that cannot be read or written is logged.
+    fn note_fallback(&mut self, target: &Target) {
+        let before = self
+            .run
+            .fell_back_from
+            .is_some()
+            .then(|| self.last_fallback())
+            .flatten();
+        let now = target
+            .fell_back_from
+            .clone()
+            .map(|from| (from, target.model.id.clone()));
+        if now == before {
+            return;
+        }
+        let step_seq = self.run_ref.step_seq;
+        let Some((from, to)) = now else {
+            if let Some((from, _)) = before {
+                self.sink.emit(
+                    "model.fallback",
+                    json!({"stepSeq": step_seq, "from": from, "to": target.model.id, "ended": true}),
+                );
+            }
+            return;
+        };
+        self.sink
+            .emit("model.fallback", json!({"stepSeq": step_seq, "from": from, "to": to}));
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         let holder = self.sink.holder().clone();
@@ -2279,6 +2263,28 @@ impl Turn {
         if let Err(error) = noted {
             tracing::error!("agent run {run_id}: its fallback from model {from} was not recorded: {error}");
         }
+    }
+
+    /// The fallback of the step before this one: the model stood in for, and the one that answered.
+    fn last_fallback(&self) -> Option<(String, String)> {
+        let read = quietly(|| {
+            self.facade
+                .find("moqui.agent.AgentRunStep")?
+                .eq("agentRunId", Value::string(&self.run.run_id))
+                .eq("stepSeq", Value::I64(self.run_ref.step_seq - 1))
+                .disable_authz()
+                .one()
+        });
+        let row = read
+            .inspect_err(|error| {
+                tracing::error!(
+                    "the last step of agent run {} could not be read: {error}",
+                    self.run.run_id
+                );
+            })
+            .ok()
+            .flatten()?;
+        Some((text_of(&row, "fellBackFromModelId")?, text_of(&row, "modelId")?))
     }
 
     /// Count what the side calls spent in the run's budget and its totals (`AgentRun` tokens and cost), under the lease.
@@ -2436,6 +2442,9 @@ impl Turn {
                 step.set("callId", Value::string(call_id));
             }
             step.set("modelId", Value::string(&target.model.id));
+            if let Some(from) = &target.fell_back_from {
+                step.set("fellBackFromModelId", Value::string(from));
+            }
             step.set("finishReason", Value::string(reply.finish.as_str()));
             for (field, value) in [
                 ("inputTokens", reply.usage.input),

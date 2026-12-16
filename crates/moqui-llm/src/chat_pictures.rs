@@ -256,7 +256,7 @@ fn sees(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, agent_id:
         return true;
     };
     let registry = crate::facade(factory).registry(facade);
-    run::step::target_of_agent(&registry, &agent, None).map_or(true, |target| target.sees_images())
+    run::model::of_agent(&registry, &agent, None).map_or(true, |target| target.sees_images())
 }
 
 /// Store the picture in `file` for the run; its part's data, or why not, for the model.

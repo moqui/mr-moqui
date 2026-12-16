@@ -137,12 +137,11 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let agent_list: Vec<Json> = agents
         .iter()
         .map(|(agent, row)| {
-            let usable = registry.usable_tiers(crate::run::step::keeps_local(&registry, agent));
+            let usable = registry.usable_tiers(crate::run::model::keeps_local(&registry, agent));
             let tiers: Vec<&str> = usable.iter().map(|tier| tier.as_str()).collect();
             // whether the agent's model is sent images, so the composer says so before one is sent to a model that is not
-            let sees = |tier| {
-                crate::run::step::target_of_agent(&registry, agent, tier).map_or(true, |target| target.sees_images())
-            };
+            let sees =
+                |tier| crate::run::model::of_agent(&registry, agent, tier).map_or(true, |target| target.sees_images());
             let sees_by_tier: serde_json::Map<String, Json> = usable
                 .iter()
                 .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))

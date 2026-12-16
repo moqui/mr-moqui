@@ -123,6 +123,12 @@ impl Actions {
         let _preview = crate::script::preview::enter()?;
         self.prepared.run(&self.xml, None)
     }
+
+    /// [`Self::run`], and what a script of them returned; null when none did. Never a proposed screen's.
+    pub(super) fn run_value(&self) -> Result<moqui_lib::object::Value, Error> {
+        let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
+        self.prepared.run_value(&self.xml)
+    }
 }
 
 /// A boolean test. An `expression` alone is a JavaScript expression. Any other XML condition
@@ -1157,6 +1163,11 @@ pub struct ScreenDef {
     pub shell_providers: Option<super::shell::ShellProviders>,
     /// The declared `ext-action` and `ext-panel` items (`ext.rs`), after `screen-extend`.
     pub ext_items: super::ext::ExtItems,
+    /// `agent-skill` and the `agent-tool`s, its own and the included ones (`agent_tools.rs`), after `screen-extend`.
+    pub agent_skill: Option<super::agent_tools::AgentSkill>,
+    pub agent_tools: Vec<super::agent_tools::AgentTool>,
+    /// The tools left out of `agent_tools`, each with why.
+    pub agent_tool_errors: Vec<String>,
     /// Component-qualified library IDs by client render mode, in declaration order.
     client_libraries: BTreeMap<String, Vec<String>>,
     /// The merged screen XML, after `screen-extend`.
@@ -1622,6 +1633,10 @@ impl ScreenDef {
         }
         let pinned = pinned_names(always_element.as_ref(), &parameters_of(node));
 
+        let agent = super::agent_tools::of(node, location, &mut sources, |from, sources| {
+            merged_screen(factory, from, sources)
+        });
+
         let mut server_static = list_attr("server-static");
         let server_static_auto = server_static.is_empty() && is_placeholder(node);
         if server_static_auto {
@@ -1682,6 +1697,9 @@ impl ScreenDef {
             has_tab_menu,
             shell_providers: super::shell::ShellProviders::of(node, location),
             ext_items: super::ext::of(node, location),
+            agent_skill: agent.skill,
+            agent_tools: agent.tools,
+            agent_tool_errors: agent.errors,
             client_libraries: client_libraries(node, location)?,
             source: XmlFragment::of(node),
             proposed: proposed_build(location, &sources, menu_sources),
@@ -1822,6 +1840,45 @@ struct Extended {
     forms: Vec<MNode>,
 }
 
+/// The screen file at `location` with its `screen-extend`s merged, for what another screen takes of it without its
+/// definition (an `agent-tool-include`). Its files are added to `sources`, also when it does not read, so that a screen
+/// that takes from it is read again once it changes.
+pub(super) fn merged_screen(
+    factory: &ExecutionContextFactory,
+    location: &str,
+    sources: &mut Vec<Source>,
+) -> Result<MNode, Error> {
+    if remote_location(location) {
+        return Err(Error::new("a screen is not read from another server"));
+    }
+    let resource = factory.resource().get(location)?;
+    if !resource.exists() {
+        // the deepest directory of its path is a source, so the file added there later is seen
+        let path = location
+            .strip_prefix("component://")
+            .and_then(|rest| rest.split_once('/'))
+            .and_then(|(name, rest)| {
+                let components = factory.components();
+                let component = components.iter().find(|component| component.name == name)?;
+                Some(component.location.join(rest))
+            });
+        if let Some(dir) = path
+            .as_deref()
+            .and_then(|path| path.ancestors().skip(1).find(|dir| dir.is_dir()))
+        {
+            sources.push(Source::of(factory, &dir.to_string_lossy()));
+        }
+        return Err(Error::new("no such screen"));
+    }
+    sources.push(Source::of(factory, location));
+    let node = MNode::parse_text(location, &resource.read_text()?).map_err(Error::from)?;
+    if !node.has_name("screen") {
+        return Err(Error::new(format!("its root is {} and not screen", node.name())));
+    }
+    apply_screen_extends(factory, &node, location, sources)?;
+    Ok(node)
+}
+
 fn apply_screen_extends(
     factory: &ExecutionContextFactory,
     screen: &MNode,
@@ -1922,6 +1979,7 @@ fn merge_extend(screen: &MNode, extend: &MNode, location: &str, extended: &mut E
         let keys: &[&str] = &["name"];
         screen.merge_children_by_keys(extend, child, keys, None);
     }
+    super::agent_tools::merge_extend(screen, extend);
     if let Some(over) = extend.first_named("subscreens") {
         match screen.first_named("subscreens") {
             Some(base) => base.merge_node_with_child_key(&over, "subscreens-item", &["name"], None),

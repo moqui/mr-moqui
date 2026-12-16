@@ -40,10 +40,23 @@ pub trait Embedder: Send + Sync {
     /// The model's name, stored with each vector so vectors of another model are not compared.
     fn model(&self) -> &str;
     fn dimensions(&self) -> usize;
+    /// The vectors of texts of the caller's: the words of a search, texts to rank. For an agent's run that keeps to
+    /// local models they go to no other.
+    ///
     /// # Errors
     ///
     /// Returns an error when the model cannot run.
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error>;
+
+    /// [`Self::embed`] for the site's own index alone ([`super::SearchFacade::embed_pending`]): it goes where the site
+    /// keeps its index, whoever saved the record, with no caller's rule asked. Never for a text of the caller's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model cannot run.
+    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.embed(texts)
+    }
 
     /// [`Self::embed`] for texts a person waits on (a query): with a short limit where the model is remote.
     ///

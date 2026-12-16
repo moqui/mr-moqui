@@ -553,7 +553,7 @@ fn join(parts: &[&str]) -> String {
 pub fn owner_id(id: &str) -> Option<String> {
     let (kind, rest) = id.split_once(':')?;
     match kind {
-        "transition" | "form" | "form-field" | "subscreen" | "ext" | "anchor" | "widget-template" => {
+        "transition" | "form" | "form-field" | "subscreen" | "ext" | "anchor" | "widget-template" | "agent-tool" => {
             let location = rest.split_once('#').map_or(rest, |(location, _)| location);
             Some(format!("screen:{location}"))
         }

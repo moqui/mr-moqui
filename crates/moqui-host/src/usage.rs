@@ -606,7 +606,14 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
   --agents                        Run the tasks of test/agent/*.agent.js instead of the specs.
                                   --spec picks agent spec files, --feature tasks by name.
   --llm-profile model             The model (an llm-facade or LlmModel id) the agent runs on. The
-                                  run is skipped, not failed, when its endpoint does not answer.
+                                  run is skipped, not failed, when its endpoint does not answer or
+                                  has no key.
+  --llm-profile f=model[:level],f2=model2
+                                  A model for each feature named (an agent's and its workers'), at
+                                  a reasoning level when one is given, all put back after. Needs
+                                  --mix-name.
+  --mix-name name                 The name of those models together: mix-<name> in reports and the
+                                  baseline.
   --replay dir                    Play the recorded model replies of <dir>/<spec>/<task>-<n>.jsonl
                                   and run the tools live, with no model.
   --runs N                        Runs of each task (pass@1 and pass^N). The default is 1.
