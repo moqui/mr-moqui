@@ -46,7 +46,7 @@ use super::apps::{self, ShellEntry};
 use super::catalog::{self, Catalog, Entry};
 use super::format::{cut, ToolError};
 use super::schema::{object, Property};
-use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
+use super::{caps, registered, AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use crate::conf::PromptVariant;
 use crate::run::context::TurnContext;
 use crate::skills::SkillIndex;
@@ -198,6 +198,19 @@ impl AgentTool for Discover {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let (text, under) = text_and_under(args);
+        let what = super::title::text(args, "what").unwrap_or(if text.is_empty() && under.is_empty() {
+            "summary"
+        } else {
+            "screens"
+        });
+        Some(match super::title::text(args, "text") {
+            Some(text) => format!("{what} \"{text}\""),
+            None => what.to_string(),
+        })
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let (text, under) = text_and_under(&args);
         let limit = args
@@ -257,10 +270,11 @@ impl AgentTool for Discover {
                     Ok(catalog) => catalog,
                     Err(error) => return error.outcome(),
                 };
+                let dev = DevTools::of(ctx, &factory, &facade);
                 match what {
-                    What::Services => services_text(&catalog, &judge, &text, limit),
+                    What::Services => services_text(&catalog, &judge, dev.as_ref(), &text, limit),
                     What::Rest => rest_text(&catalog, &judge, &text, &under, limit),
-                    _ => summary_text(&summary_parts(ctx, &judge, &catalog)),
+                    _ => summary_text(&summary_parts(ctx, &judge, &catalog, dev)),
                 }
             }
         };
@@ -729,6 +743,19 @@ const VERBS: [(&str, &str); 13] = [
     ("cancel", "delete"),
 ];
 
+/// Words a person uses for a read, with the verbs services are named with (`get#File`, `find#Files`, `list#Directory`):
+/// each matches besides the word itself.
+const READS: [(&str, &[&str]); 8] = [
+    ("read", &["get"]),
+    ("show", &["get"]),
+    ("view", &["get"]),
+    ("open", &["get"]),
+    ("fetch", &["get"]),
+    ("load", &["get"]),
+    ("list", &["find"]),
+    ("search", &["find"]),
+];
+
 /// `text` with the verb transitions and services are named by in place of a person's word for it.
 fn with_verbs(text: &str) -> String {
     text.split_whitespace()
@@ -750,6 +777,19 @@ fn query_of(text: &str) -> Vec<Vec<String>> {
         .filter(|word| word.chars().count() >= 3 && !STOP_WORDS.contains(&word.as_str()))
         .map(|word| super::search::word_forms(&word))
         .collect()
+}
+
+/// [`query_of`] with the verbs of [`READS`] among the forms of a person's word for a read.
+fn query_with_reads(text: &str) -> Vec<Vec<String>> {
+    let mut query = query_of(text);
+    for forms in &mut query {
+        let verbs = READS
+            .iter()
+            .find(|(said, _)| forms.iter().any(|form| form == said))
+            .map_or(&[][..], |(_, verbs)| *verbs);
+        forms.extend(verbs.iter().map(|verb| (*verb).to_string()));
+    }
+    query
 }
 
 /// A score as `find_tools` scores: 4 for a word of the name, 3 of the title, 1 of the description, 10 more for the
@@ -780,8 +820,14 @@ fn score(query: &[Vec<String>], whole: &str, name: &str, title: &str, descriptio
 /// The catalog entries that match `text`, best first; no words is every entry. What
 /// `find_tools` ranks, before it leaves out what the agent or the user may not run.
 pub fn matching_entries<'a>(catalog: &'a Catalog, text: &str) -> Vec<&'a Entry> {
-    let query = query_of(text);
-    let whole = text.trim().to_lowercase();
+    ranked_entries(catalog, &query_of(text), &text.trim().to_lowercase())
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect()
+}
+
+/// [`matching_entries`] of a query, each with its score.
+fn ranked_entries<'a>(catalog: &'a Catalog, query: &[Vec<String>], whole: &str) -> Vec<(i64, &'a Entry)> {
     let mut scored: Vec<(i64, &Entry)> = Vec::new();
     for entry in &catalog.entries {
         if query.is_empty() {
@@ -789,13 +835,115 @@ pub fn matching_entries<'a>(catalog: &'a Catalog, text: &str) -> Vec<&'a Entry> 
             continue;
         }
         let name = format!("{} {}", entry.name, entry.service_name().unwrap_or_default());
-        let found = score(&query, &whole, &name, &entry.title, &entry.description);
+        let found = score(query, whole, &name, &entry.title, &entry.description);
         if found > 0 {
             scored.push((found, entry));
         }
     }
     scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.name.cmp(&right.1.name)));
-    scored.into_iter().map(|(_, entry)| entry).collect()
+    scored
+}
+
+/// The development tools this run has not, and the agents that have them: for a user who may use them, so an agent
+/// without them says which agent to switch to instead of looking for another way to a file.
+pub(crate) struct DevTools {
+    /// The names of the agents, as the agent picker shows them.
+    pub agents: Vec<String>,
+    /// Each tool's name and description.
+    pub tools: Vec<(String, String)>,
+}
+
+impl DevTools {
+    /// `None` when the run has the tools, the user may not use them, or no other agent on this surface has them.
+    fn of(
+        ctx: &TurnContext<'_>,
+        factory: &ExecutionContextFactory,
+        facade: &moqui_core::entity::EntityFacade,
+    ) -> Option<Self> {
+        if ctx.caps.has(caps::DEV) || !moqui_core::devtools::dev_aide_user(factory, &ctx.user.user_id) {
+            return None;
+        }
+        let tools: Vec<(String, String)> = registered()
+            .iter()
+            .map(|tool| tool.spec())
+            .filter(|spec| spec.needs.iter().any(|need| need == caps::DEV))
+            .map(|spec| (spec.name.clone(), spec.description.clone()))
+            .collect();
+        let agents = crate::assist::surface_agents(facade, ctx.surface)
+            .ok()?
+            .into_iter()
+            .map(|(agent, _)| agent)
+            .filter(|agent| agent.agent_id != ctx.agent.agent_id)
+            .filter(|agent| {
+                crate::run::quietly(|| ToolPolicy::load(facade, &agent.agent_id))
+                    .is_ok_and(|policy| tools.iter().any(|(name, _)| policy.pins(name)))
+            })
+            .map(|agent| {
+                if agent.name.is_empty() {
+                    agent.agent_id
+                } else {
+                    agent.name
+                }
+            })
+            .collect::<Vec<_>>();
+        (!agents.is_empty()).then_some(Self { agents, tools })
+    }
+
+    /// The tools that match at least half of the query's words, best first.
+    fn matching(&self, query: &[Vec<String>]) -> Vec<(i64, Found)> {
+        let mut out: Vec<(i64, Found)> = self
+            .tools
+            .iter()
+            .filter_map(|(name, description)| {
+                let words: BTreeSet<String> = name_words(&format!("{name} {description}")).into_iter().collect();
+                let held = query
+                    .iter()
+                    .filter(|forms| forms.iter().any(|form| words.contains(form)))
+                    .count();
+                (held > 0 && held * 2 >= query.len()).then(|| {
+                    let found = Found {
+                        status: Status::Agent,
+                        head: name.clone(),
+                        title: description.clone(),
+                        why: format!("{} has it: the user switches to that agent", self.agents.join(" or ")),
+                    };
+                    (score(query, "", name, "", description), found)
+                })
+            })
+            .collect();
+        out.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        out
+    }
+}
+
+/// The places of a list kept for results the agent may not use that match better than every one it may.
+const BETTER_PLACES: usize = 3;
+
+/// The best `limit` of `found` (each with its score, in rank order): those the agent may use first, but with up to
+/// [`BETTER_PLACES`] places for others that score higher than all of them. A service named by the words asked for is
+/// then told of, though many usable ones match one word each.
+fn best_of(found: Vec<(i64, Found)>, limit: usize) -> Vec<Found> {
+    let usable = |found: &Found| found.status <= Status::Approval;
+    let best_usable = found
+        .iter()
+        .filter(|(_, found)| usable(found))
+        .map(|(score, _)| *score)
+        .max()
+        .unwrap_or(0);
+    let mut better: Vec<usize> = (0..found.len())
+        .filter(|at| !usable(&found[*at].1) && found[*at].0 > best_usable)
+        .collect();
+    better.sort_by_key(|at| std::cmp::Reverse(found[*at].0));
+    better.truncate(BETTER_PLACES.min(limit.saturating_sub(1)));
+    let mut others: Vec<usize> = (0..found.len()).filter(|at| !better.contains(at)).collect();
+    others.sort_by_key(|at| found[*at].1.status);
+    others.truncate(limit - better.len().min(limit));
+    found
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| better.contains(at) || others.contains(at))
+        .map(|(_, (_, found))| found)
+        .collect()
 }
 
 /// A catalog entry's status for this run and why: the user turned it off; the agent may not run it; the user may not
@@ -884,29 +1032,37 @@ fn entry_status_for(entry: &Entry, judge: &Judge<'_>) -> (Status, String) {
 }
 
 /// `discover what=services`: the catalog's matches with their status (the best 3×limit judged), then the defined
-/// services no exposure offers that match the words.
-pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, limit: usize) -> String {
+/// services no exposure offers that match the words, and the development tools another agent has (`dev`).
+pub(crate) fn services_text(
+    catalog: &Catalog,
+    judge: &Judge<'_>,
+    dev: Option<&DevTools>,
+    text: &str,
+    limit: usize,
+) -> String {
     // a person's word for a change matches the verb services are named by (edit is update); find_tools and its
     // count of what more matched keep the words as given
     let text = &with_verbs(text);
-    let matched = matching_entries(catalog, text);
+    let query = query_with_reads(text);
+    let whole = text.trim().to_lowercase();
+    let matched = ranked_entries(catalog, &query, &whole);
     let mut total = matched.len();
-    let mut found: Vec<Found> = matched
+    let mut scored: Vec<(i64, Found)> = matched
         .into_iter()
         .take(limit * 3)
-        .map(|entry| {
+        .map(|(score, entry)| {
             let (status, why) = entry_status_for(entry, judge);
-            Found {
+            let found = Found {
                 status,
                 head: entry.name.clone(),
                 title: entry_title(entry),
                 why,
-            }
+            };
+            (score, found)
         })
         .collect();
-    let query = query_of(text);
+    let mut elsewhere = Vec::new();
     if !query.is_empty() {
-        let whole = text.trim().to_lowercase();
         let offered: BTreeSet<&str> = catalog.entries.iter().filter_map(Entry::service_name).collect();
         let mut others: Vec<(i64, String)> = moqui_core::service::info::known_service_names()
             .into_iter()
@@ -918,13 +1074,22 @@ pub(crate) fn services_text(catalog: &Catalog, judge: &Judge<'_>, text: &str, li
             .collect();
         others.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
         total += others.len();
-        found.extend(others.into_iter().take(limit).map(|(_, name)| Found {
-            status: Status::NotOffered,
-            head: name,
-            title: String::new(),
-            why: String::new(),
+        scored.extend(others.into_iter().take(limit).map(|(score, name)| {
+            let found = Found {
+                status: Status::NotOffered,
+                head: name,
+                title: String::new(),
+                why: String::new(),
+            };
+            (score, found)
         }));
+        // the tool that does it, in another agent, is the answer rather than one more match: it keeps its place
+        elsewhere = dev.map(|dev| dev.matching(&query)).unwrap_or_default();
+        total += elsewhere.len();
+        elsewhere.truncate(BETTER_PLACES.min(limit.saturating_sub(1)));
     }
+    let mut found = best_of(scored, limit - elsewhere.len());
+    found.extend(elsewhere.into_iter().map(|(_, found)| found));
     if found.is_empty() {
         return format!("No service matches \"{text}\". Try other words, or discover screens.");
     }
@@ -1280,11 +1445,13 @@ pub struct SummaryParts {
     pub bundles: Vec<String>,
     /// Whether an authorization is among what is turned off: what another of the user's grants opens stays usable.
     pub authz_off: bool,
+    /// The agents that have the development tools, when this one has not and the user may use them.
+    pub dev_agents: Vec<String>,
 }
 
 /// The parts of the run's summary: the shell's apps, the offered tools without those turned off, the catalog's usable
 /// entries, the narrowing by name and the bundles of the user's permissions.
-fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) -> SummaryParts {
+fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog, dev: Option<DevTools>) -> SummaryParts {
     let held = withhold::withheld();
     let apps = apps::shell_entries(ctx)
         .screens
@@ -1349,6 +1516,7 @@ fn summary_parts(ctx: &TurnContext<'_>, judge: &Judge<'_>, catalog: &Catalog) ->
         off,
         groups: groups_of(&permissions),
         bundles: bundles_of(&permissions),
+        dev_agents: dev.map(|dev| dev.agents).unwrap_or_default(),
         authz_off: held.as_ref().is_some_and(|held| !held.artifact_groups.is_empty()),
     }
 }
@@ -1465,6 +1633,12 @@ pub fn summary_text(parts: &SummaryParts) -> String {
         lines.push(format!(
             "Capability bundles held (a part of what the groups grant): {}.",
             capped_list(&parts.bundles, 160)
+        ));
+    }
+    if !parts.dev_agents.is_empty() {
+        lines.push(format!(
+            "Workspace files and code: {} has the tools that read and change them; the user switches to that agent.",
+            parts.dev_agents.join(" or ")
         ));
     }
     lines.push("Find more: discover what=screens|actions|services|rest with text.".to_string());

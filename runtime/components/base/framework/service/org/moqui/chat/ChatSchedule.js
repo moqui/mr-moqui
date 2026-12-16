@@ -166,7 +166,7 @@ function recordsJsonOf(list) {
 
 /** A row done: sent or cancelled keeps no text. */
 function done(row, fields) {
-  row.setFields(Object.assign({ body: null, bodyText: null, recordsJson: null, leaseDeviceId: null, leaseExpiresDate: null, reviewNeeded: null }, fields),
+  row.setFields(Object.assign({ body: null, bodyText: null, recordsJson: null, leaseDeviceId: null, leaseExpireDate: null, reviewNeeded: null }, fields),
     true, null, null)
   row.update()
   told(row.senderUserId, row.chatRoomId, 'scheduled')
@@ -249,7 +249,7 @@ function listed(row, devices) {
     deviceGone: held && waiting && !device, deviceAway: held && waiting && deviceAway(device), reviewNeeded: row.reviewNeeded === 'Y',
     sentLate: row.sentLate === 'Y', sentAfterCancel: row.sentAfterCancel === 'Y', sentDate: millis(row.sentDate),
     sentEventSeq: row.sentEventSeq != null ? Number(row.sentEventSeq) : null, attemptCount: Number(row.attemptCount || 0),
-    reasonCode: row.reasonCode ?? null, failText: row.failText ?? null }
+    reasonCode: row.reasonCode ?? null, lastError: row.lastError ?? null }
 }
 
 /** update#ScheduledMessage: a new body (with its record cards) or time, while it waits. A held one: its time only, from its device. */
@@ -298,7 +298,7 @@ function cancel(p) {
   const row = mine(SCHEDULED, 'chatScheduledMessageId', p.chatScheduledMessageId, 'senderUserId')
   if (!row) return refuse('notFound', 'Scheduled message not found')
   if (row.statusEnumId !== 'CsmScheduled' && row.statusEnumId !== 'CsmFailed') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
-  if (row.leaseDeviceId && millis(row.leaseExpiresDate) > now()) return refuse('sending', 'This message is being sent now')
+  if (row.leaseDeviceId && millis(row.leaseExpireDate) > now()) return refuse('sending', 'This message is being sent now')
   done(row, { statusEnumId: 'CsmCancelled' })
   removeFiles(row)
   return {}
@@ -326,13 +326,13 @@ function sendNow(p) {
   const result = deliverOne(row.chatScheduledMessageId, true)
   if (result.skipped) return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   if (result.waiting) return refuse('locked', 'Your account is locked for a while: the message waits and goes after')
-  if (result.failed || result.reasonCode) return refuse(result.reasonCode || 'failed', result.failText || REASONS[result.reasonCode] || REASONS.failed)
+  if (result.failed || result.reasonCode) return refuse(result.reasonCode || 'failed', result.lastError || REASONS[result.reasonCode] || REASONS.failed)
   return { eventSeq: result.eventSeq ?? null }
 }
 
 /**
  * deliver#ScheduledMessage (its own transaction): the send of a message the server holds, as its sender. Out: eventSeq;
- * waiting (a sign-in lock: nothing done, nothing counted); or reasonCode and failText with an error (the send rolled back;
+ * waiting (a sign-in lock: nothing done, nothing counted); or reasonCode and lastError with an error (the send rolled back;
  * the caller fails the row).
  */
 function deliver(p) {
@@ -343,7 +343,7 @@ function deliver(p) {
   if (!p.atOnce && millis(row.sendDate) > now() + 1000) return { skipped: true }
   const refused = (code, text) => {
     ec.message.addError(text || ec.l10n.localize(REASONS[code] || REASONS.failed))
-    return { reasonCode: code, failText: text || null }
+    return { reasonCode: code, lastError: text || null }
   }
   const access = asSender(row.senderUserId, 'get#RoomAccess', { chatRoomId: row.chatRoomId }, row.screenPathJson)
   if (access.state === 'locked') return { waiting: true }
@@ -364,8 +364,8 @@ function deliver(p) {
   row.screenPathJson)
   if (sent.state === 'locked') return { waiting: true }
   if (sent.errors || sent.result.eventSeq == null) return refused(sent.result.reasonCode || 'sendRefused', sent.errors || null)
-  done(row, { statusEnumId: 'CsmSent', sentEventSeq: sent.result.eventSeq, sentDate: ec.user.nowTimestamp, attemptCount: Number(row.attemptCount || 0) + 1,
-    reasonCode: null, failText: null })
+  done(row, { statusEnumId: 'CsmSent', sentEventSeq: sent.result.eventSeq, sentDate: ec.user.nowTimestamp, attemptCount: Number(row.attemptCount || 0) + 1, lastAttemptDate: ec.user.nowTimestamp,
+    reasonCode: null, lastError: null })
   return { eventSeq: sent.result.eventSeq }
 }
 
@@ -387,9 +387,9 @@ function notifyFailed(row) {
 }
 
 /** Fail a row: CsmFailed with the reason, no lease, the sender told and notified. */
-function failRow(row, reasonCode, failText) {
-  row.setFields({ statusEnumId: 'CsmFailed', reasonCode: reasonCode || 'failed', failText: failText ? String(failText).slice(0, 255) : null,
-    leaseDeviceId: null, leaseExpiresDate: null, reviewNeeded: null }, true, null, null)
+function failRow(row, reasonCode, lastError) {
+  row.setFields({ statusEnumId: 'CsmFailed', reasonCode: reasonCode || 'failed', lastError: lastError ? String(lastError).slice(0, 255) : null,
+    leaseDeviceId: null, leaseExpireDate: null, reviewNeeded: null }, true, null, null)
   row.update()
   told(row.senderUserId, row.chatRoomId, 'scheduled')
   notifyFailed(row)
@@ -404,12 +404,13 @@ function fail(p) {
   if (!row || (row.statusEnumId !== 'CsmScheduled' && row.statusEnumId !== 'CsmFailed')) return { failed: false }
   const attempts = Number(row.attemptCount || 0) + 1
   if (blank(p.reasonCode) && attempts < MAX_ATTEMPTS) {
-    row.setFields({ attemptCount: attempts, failText: p.failText ? String(p.failText).slice(0, 255) : null }, true, null, null)
+    row.setFields({ attemptCount: attempts, lastAttemptDate: ec.user.nowTimestamp, lastError: p.lastError ? String(p.lastError).slice(0, 255) : null }, true, null, null)
     row.update()
     return { failed: false }
   }
   row.set('attemptCount', attempts)
-  failRow(row, p.reasonCode || 'failed', p.failText)
+  row.set('lastAttemptDate', ec.user.nowTimestamp)
+  failRow(row, p.reasonCode || 'failed', p.lastError)
   return { failed: true }
 }
 
@@ -431,16 +432,16 @@ function deliverOne(id, sendAtOnce) {
   if (result.waiting && !thrown) return { waiting: true }
   if (!result.reasonCode && !thrown) return { sent: true, eventSeq: result.eventSeq }
   if (thrown) ec.logger.error(`Could not send scheduled chat message ${id}: ${thrown}`)
-  return Object.assign(failInOwn(id, result.reasonCode || null, result.failText || thrown || null), { reasonCode: result.reasonCode || null,
-    failText: result.failText || null })
+  return Object.assign(failInOwn(id, result.reasonCode || null, result.lastError || thrown || null), { reasonCode: result.reasonCode || null,
+    lastError: result.lastError || null })
 }
 
 /** fail#ScheduledMessage in a transaction of its own; one that fails is logged. */
-function failInOwn(id, reasonCode, failText) {
+function failInOwn(id, reasonCode, lastError) {
   let failed = false
   ec.message.pushErrors()
   try {
-    failed = !!(ec.service.sync().name(SERVICES + 'fail#ScheduledMessage').parameters({ chatScheduledMessageId: id, reasonCode, failText })
+    failed = !!(ec.service.sync().name(SERVICES + 'fail#ScheduledMessage').parameters({ chatScheduledMessageId: id, reasonCode, lastError })
       .requireNewTransaction(true).disableAuthz().call() || {}).failed
   } catch (err) {
     ec.logger.error(`Could not record the failed send of scheduled chat message ${id}: ${message(err)}`)
@@ -507,7 +508,7 @@ function sentFor(row) {
 /** A held row whose message went: sent (late, or after a cancel, as it was). */
 function markSent(row, eventSeq) {
   const at = now()
-  done(row, { statusEnumId: 'CsmSent', sentEventSeq: Number(eventSeq), sentDate: new Date(at), reasonCode: null, failText: null,
+  done(row, { statusEnumId: 'CsmSent', sentEventSeq: Number(eventSeq), sentDate: new Date(at), reasonCode: null, lastError: null,
     sentLate: at - millis(row.sendDate) > LATE_MS ? 'Y' : null, sentAfterCancel: row.statusEnumId === 'CsmCancelled' ? 'Y' : null })
 }
 
@@ -536,7 +537,7 @@ function claimHeld(p) {
   if (!p.atOnce && millis(row.sendDate) > at + 1000) return { claimed: false }
   // waiting for the sender's decision: only their Review and send takes it
   if (row.reviewNeeded === 'Y' && !p.atOnce) return { claimed: false, reasonCode: 'reviewNeeded' }
-  if (row.leaseDeviceId && millis(row.leaseExpiresDate) > at) return { claimed: false }
+  if (row.leaseDeviceId && millis(row.leaseExpireDate) > at) return { claimed: false }
   const access = ec.service.sync().name(CHAT + 'get#RoomAccess').parameters({ chatRoomId: row.chatRoomId }).call() || {}
   if (ec.message.hasError()) return {}
   const member = one(MEMBER, { chatRoomId: row.chatRoomId, userId: row.senderUserId })
@@ -545,7 +546,7 @@ function claimHeld(p) {
     failRow(row, reason, null)
     return { claimed: false, reasonCode: reason }
   }
-  row.setFields({ leaseDeviceId: row.heldByDeviceId, leaseExpiresDate: new Date(at + LEASE_MS), reviewNeeded: null }, true, null, null)
+  row.setFields({ leaseDeviceId: row.heldByDeviceId, leaseExpireDate: new Date(at + LEASE_MS), lastAttemptDate: new Date(at), reviewNeeded: null }, true, null, null)
   row.update()
   return { claimed: true, clientRef: 'sched:' + row.chatScheduledMessageId }
 }
@@ -559,7 +560,7 @@ function claimHeld(p) {
 function sendHeld(p) {
   const row = heldRow(p.chatScheduledMessageId)
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId !== 'CsmScheduled' || row.leaseDeviceId !== String(p.deviceId || '') || !(millis(row.leaseExpiresDate) > now())) {
+  if (row.statusEnumId !== 'CsmScheduled' || row.leaseDeviceId !== String(p.deviceId || '') || !(millis(row.leaseExpireDate) > now())) {
     return refuse('notClaimed', 'This message is no longer waiting to be sent from this device')
   }
   const out = ec.service.sync().name(CHAT + 'send#Message').parameters({ chatRoomId: row.chatRoomId, encrypted: p.encrypted || null,
@@ -604,19 +605,20 @@ function reportHeld(p) {
   if (row.statusEnumId !== 'CsmScheduled') return { failed: false }
   if (String(p.deviceId || '') !== row.heldByDeviceId) return refuse('notHolder', 'Only the device that keeps this message sends it')
   if (p.review === true || p.review === 'true') {
-    row.setFields({ reviewNeeded: 'Y', leaseDeviceId: null, leaseExpiresDate: null }, true, null, null)
+    row.setFields({ reviewNeeded: 'Y', leaseDeviceId: null, leaseExpireDate: null }, true, null, null)
     row.update()
     told(row.senderUserId, row.chatRoomId, 'scheduled')
     return { failed: false, reviewNeeded: true }
   }
   const attempts = Number(row.attemptCount || 0) + 1
-  const text = p.failText ? String(p.failText).slice(0, 255) : null
+  const text = p.lastError ? String(p.lastError).slice(0, 255) : null
   if (attempts < MAX_ATTEMPTS) {
-    row.setFields({ attemptCount: attempts, failText: text, leaseDeviceId: null, leaseExpiresDate: null }, true, null, null)
+    row.setFields({ attemptCount: attempts, lastAttemptDate: ec.user.nowTimestamp, lastError: text, leaseDeviceId: null, leaseExpireDate: null }, true, null, null)
     row.update()
     return { failed: false }
   }
   row.set('attemptCount', attempts)
+  row.set('lastAttemptDate', ec.user.nowTimestamp)
   failRow(row, blank(p.reasonCode) ? 'sendRefused' : String(p.reasonCode).slice(0, 60), text)
   return { failed: true }
 }

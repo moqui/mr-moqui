@@ -14,6 +14,7 @@
 
 //! Entity facade. Field encryption stays in [`crypto`] and is not called from this spine.
 
+pub mod audit_identity;
 pub mod cache;
 pub mod crypto;
 pub mod datasource;
@@ -71,7 +72,8 @@ pub use fk::fk_scope;
 pub use fk::{missing_related, MissingRelated};
 pub use meta::{DdlConf, EntityDbMeta, ForcedCheck, TableCheck};
 pub use meta_compare::{
-    CatalogForeignKey, CatalogIndex, ColumnTypeDiff, ForeignKeyDiff, IndexDiff, IndexKind, SchemaDiff, TableDiff,
+    CatalogForeignKey, CatalogIndex, ColumnTypeDiff, ForeignKeyDiff, IndexChange, IndexDiff, IndexKind, SchemaDiff,
+    TableDiff,
 };
 pub use moqui_db::model::entity_definition_paths;
 /// The condition tree `EntityFind::condition` takes, so callers need not depend on `moqui-db`.

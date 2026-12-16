@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
             const services = String(ec.web.parameters.kind || '') === 'service'
             let names = []
             if (term.length >= 2) {
-                const all = services ? ec.service.getKnownServiceNames() : ec.entity.getAllEntityNames()
+                // a deprecated entity is left out of the search, as the data tools' entity selectors leave it out
+                const all = services ? ec.service.getKnownServiceNames() : ec.entity.getAllEntityNames(null, true)
                 // 0 the own name is the term, 1 it (or a service's noun) begins with it, 2 it holds it, 3 the package does
                 const rank = name => {
                     const lower = name.toLowerCase()

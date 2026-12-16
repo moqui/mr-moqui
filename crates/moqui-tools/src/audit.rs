@@ -83,7 +83,7 @@ pub fn new_id(facade: &EntityFacade) -> Result<String, moqui_lib::error::Error> 
     let _lift = moqui_core::entity::fence::lift();
     let mut row = facade.make_value(DATABASE_AUDIT)?;
     row.set_sequenced_id_primary(facade)?;
-    Ok(row.get("auditId").map(to_plain_string).unwrap_or_default())
+    Ok(row.get("databaseAuditId").map(to_plain_string).unwrap_or_default())
 }
 
 /// Write `entry` as the current user. See [`record_as`].
@@ -115,7 +115,11 @@ pub fn mark_rolled_back(facade: &EntityFacade, ids: &[String], actor: &Actor) {
     let result = facade.transactions_for(DATABASE_AUDIT).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
             for id in ids {
-                let Some(mut row) = facade.find(DATABASE_AUDIT)?.eq("auditId", Value::string(id)).one()? else {
+                let Some(mut row) = facade
+                    .find(DATABASE_AUDIT)?
+                    .eq("databaseAuditId", Value::string(id))
+                    .one()?
+                else {
                     continue;
                 };
                 if row.get("userId").map(to_plain_string) != actor.user_id {
@@ -152,7 +156,10 @@ fn write(facade: &EntityFacade, entry: &AuditEntry, actor: &Actor, mode: Mode) -
     let tx = facade.transactions_for(DATABASE_AUDIT)?;
     tx.run(TransactionAttribute::ForceNew, None, || {
         let existing = match &entry.audit_id {
-            Some(id) => facade.find(DATABASE_AUDIT)?.eq("auditId", Value::string(id)).one()?,
+            Some(id) => facade
+                .find(DATABASE_AUDIT)?
+                .eq("databaseAuditId", Value::string(id))
+                .one()?,
             None => None,
         };
         let own_mark = existing.as_ref().is_some_and(|row| {
@@ -164,12 +171,12 @@ fn write(facade: &EntityFacade, entry: &AuditEntry, actor: &Actor, mode: Mode) -
         }
         let mut row = facade.make_value(DATABASE_AUDIT)?;
         match (&entry.audit_id, &existing) {
-            (Some(id), None) => row.set("auditId", Value::string(id)),
+            (Some(id), None) => row.set("databaseAuditId", Value::string(id)),
             (Some(_), Some(_)) if own_mark => row.set(
-                "auditId",
+                "databaseAuditId",
                 existing
                     .as_ref()
-                    .and_then(|row| row.get("auditId").cloned())
+                    .and_then(|row| row.get("databaseAuditId").cloned())
                     .unwrap_or(Value::Null),
             ),
             _ => row.set_sequenced_id_primary(facade)?,

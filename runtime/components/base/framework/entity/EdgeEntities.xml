@@ -19,14 +19,14 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.edge.EdgeServices; the link is crates/moqui-host/src/edge_link/. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
-    <entity entity-name="EdgePairingCode" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgePairingCode" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>A one-use pairing code an edge node's operator made (System › Edge Clients), good until expireDate
             (an hour by default). Only its hash is kept (codeHash, as other single-use codes). Pairing sets usedDate and
             the pairedNodeId it paired; a used or expired code pairs nothing. forNodeId, when set, is the one local node
             the code pairs: a node that was revoked or unpaired itself (whatever key it brings, its own too), or was paired
             before with another key, pairs again only with a code made for it, so a code made for one node never gives
             another what was kept for its id.</description>
-        <field name="pairingCodeId" type="id" is-pk="true"/>
+        <field name="edgePairingCodeId" type="id" is-pk="true"/>
         <field name="forNodeId" type="id"/>
         <field name="codeHash" type="text-medium" not-null="true"/>
         <field name="createdDate" type="date-time"/>
@@ -37,8 +37,29 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EDGE_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
     </entity>
 
+    <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">
+        <description>A one-use code that pairs a client with a user (Agent Code's device, link and approval pairing,
+            plans/agent-code/14-Security.md): the shape of EdgePairingCode above, kept here with it since it is the
+            framework's security entity, not the optional component's (plans/archive/Data-Model-Review.md M11). Only its hash is
+            kept; a used or expired code pairs nothing. No code writes it yet.</description>
+        <field name="clientPairingCodeId" type="id" is-pk="true"/>
+        <field name="codeHash" type="text-medium"/>
+        <field name="kindEnumId" type="id"><description>CpcDevice, CpcLink, CpcApproval</description></field>
+        <field name="userId" type="id"/>
+        <field name="scopeText" type="text-long"/>
+        <field name="accessEnumId" type="id"/>
+        <field name="label" type="text-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="usedDate" type="date-time"/>
+        <field name="usedByLoginKey" type="text-medium"/>
+        <field name="attempts" type="number-integer"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="CLIENT_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
+    </entity>
+
     <entity entity-name="EdgeClient" package="moqui.edge" use="transactional" cache="never">
-        <description>A local node paired with this edge node, by its instance id. keyFingerprint is the SHA-256 of the
+        <description>A local node paired with this edge node, by its instance id. keyHash is the SHA-256 of the
             public key of the client certificate it paired with (hex): a link is taken only from that key, while statusId
             is EdgeClientActive. linkGeneration goes up by one with each new up connection; a connection of an older
             generation is closed and can no longer answer or acknowledge. The versions and features are the ones its last
@@ -46,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
             with the key and names its own instance id, the one linkGeneration numbers all their connections, and no
             member is a row.</description>
         <field name="pairedNodeId" type="id" is-pk="true"/>
-        <field name="keyFingerprint" type="text-medium" not-null="true"/>
+        <field name="keyHash" type="text-medium" not-null="true"/>
         <field name="statusId" type="id"/>
         <field name="pairedDate" type="date-time"/>
         <field name="revokedDate" type="date-time"/>
@@ -57,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="linkVersion" type="number-integer"/>
         <field name="features" type="text-medium"/>
         <field name="nodeName" type="text-medium"/>
-        <field name="setupJson" type="text-long"><description>What the node's last Configure (the Edge Node wizard's
+        <field name="setupJson" type="text-very-long"><description>What the node's last Configure (the Edge Node wizard's
             Apply, plans/archive/Edge-Node.md §5.7) set besides its host names: a JSON object of mailDomains, chatBridgeIds and
             passSites (the sites whose PASS authority this node is, which an mr-pass call for the site goes to), and
             xmppDomain and sipDomain, checked as input from any client. A site, XMPP or SIP domain another pairing
@@ -95,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             copies of the data.</description></field>
         <field name="takeoverToId" type="id"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
-        <index name="EDGE_CLIENT_KEY"><index-field name="keyFingerprint"/></index>
+        <index name="EDGE_CLIENT_KEY"><index-field name="keyHash"/></index>
     </entity>
 
     <entity entity-name="EdgeHost" package="moqui.edge" use="configuration" cache="never">
@@ -142,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
             contentLocation names a large body. statusEnumId: EqsPending, EqsDelivered (the receiver applied it, or had
             already), EqsFailed (the receiver refused it maxAttempts times, or it waited past the retention period or
             the size cap; kept for inspection the retention period from failedDate). A delivery holds the row
-            (leaseOwner until leaseExpiresDate) while it waits for the answer.</description>
+            (leaseOwner until leaseExpireDate) while it waits for the answer.</description>
         <field name="queueItemId" type="id" is-pk="true"/>
         <field name="pairedNodeId" type="id" not-null="true"/>
         <field name="directionEnumId" type="id" not-null="true"/>
@@ -160,8 +181,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="nextAttemptDate" type="date-time"/>
         <field name="lastAttemptDate" type="date-time"/>
         <field name="leaseOwner" type="text-medium"/>
-        <field name="leaseExpiresDate" type="date-time"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="lastError" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="deliveredDate" type="date-time"/>
         <field name="failedDate" type="date-time"/>
@@ -282,7 +303,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="EdgeReplicaValue" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeReplicaValue" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On an edge node, the copy of one record of a local node's replicated set (the edge replicate conf):
             its entity, its primary key and the set's fields of it, as JSON, so the edge node's schema holds none of the
             business entities. pkHash is the SHA-256 (hex) of the canonical key JSON, by which a value is found;
@@ -293,14 +314,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setName" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="pkHash" type="id-long" is-pk="true"/>
-        <field name="pkJson" type="text-long" encrypt="true"/>
+        <field name="pkJson" type="text-very-long" encrypt="true"/>
         <field name="fieldsJson" type="text-very-long" encrypt="true"/>
         <field name="replicaEpoch" type="text-short"/>
         <field name="updatedDate" type="date-time"/>
         <relationship type="one" related="moqui.edge.EdgeClient"/>
     </entity>
 
-    <entity entity-name="EdgeReplicaCursor" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeReplicaCursor" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On an edge node, how far a local node's replicated set has been applied: the local node's epoch
             (each full resync starts one) and the sequence of the last batch applied, written in the transaction that
             applied it. A batch that does not follow the cursor (this database was lost, or the local node restarted)
@@ -334,7 +355,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="claimKind" type="id"/>
         <field name="itemKey" type="text-medium" encrypt="true"/>
         <field name="ownerText" type="text-medium"/>
-        <field name="pkJson" type="text-long" encrypt="true"/>
+        <field name="pkJson" type="text-very-long" encrypt="true"/>
         <field name="fieldsJson" type="text-very-long" encrypt="true"/>
         <field name="replicaEpoch" type="text-short"/>
         <field name="firstDate" type="date-time"/>
@@ -379,22 +400,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="EDGE_PORT_NODE"><index-field name="pairedNodeId"/></index>
     </entity>
 
-    <entity entity-name="EdgeSenderLock" package="moqui.edge" use="transactional" cache="never">
-        <description>On a local node whose cluster members each link to the edge node (plans/archive/Edge-Node2.md §4.4, "Work
-            from the pool to the edge node"), the member that sends replication and keeps the link's own rows
-            (CallMediaNode, SipNode) and the phone numbers' fallbacks: lockName replicate. On a node that takes links
-            (plans/archive/Edge-Node2.md §4.6), the member of an edge cluster whose SIP engine registers the trunks: lockName
-            sipTrunks. On any cluster, the member that holds a GroupMe bridge's push connection: lockName
-            groupme:(chatBridgeId) (crates/moqui-channels/src/groupme/push.rs). A member claims it and renews the lease (the database's time) while it holds it; a lease that
-            lapsed is taken over by another member, which then sends each replicated set whole, or registers the trunks.
-            A member that stops lets it go. No Java counterpart.</description>
-        <field name="lockName" type="id" is-pk="true"/>
-        <field name="instanceId" type="text-short"/>
-        <field name="leaseExpireDate" type="date-time"/>
-        <field name="claimedDate" type="date-time"/>
-    </entity>
 
-    <entity entity-name="EdgeMemberLinks" package="moqui.edge" use="transactional" cache="never">
+    <entity entity-name="EdgeMemberLinks" package="moqui.edge" runtime="true" use="transactional" cache="never">
         <description>On a node that takes links, in an edge cluster (plans/archive/Edge-Node2.md §4.6): the local members each
             edge member holds links of, by pairing (linksJson, an object of pairing to member ids), one row per edge
             member. It is written as a link is admitted (in the transaction that locks the pairing's row), and every

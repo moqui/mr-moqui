@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The agent specs of `moqui test --agents`, on moqui_devkit::testkit.
+//! The agent specs of `moqui test --agents`, on moqui_devkit::testkit, and the evaluation of the model that judges in
+//! Auto-approve.
 
 pub mod agents;
+pub mod auto_approve;

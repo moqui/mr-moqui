@@ -381,7 +381,7 @@ fn work(
                     &row.mesh_radio_id,
                     vec![
                         ("statusId".to_string(), Value::string("MrsNotConnected")),
-                        ("lastErrorText".to_string(), Value::string(&error)),
+                        ("lastError".to_string(), Value::string(&error)),
                         ("lastErrorDate".to_string(), moqui_core::user::stamp_value(now)),
                     ],
                 );

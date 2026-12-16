@@ -4,7 +4,7 @@
         <in-parameters><parameter name="rootId" required="true"/><parameter name="path" required="true"/></in-parameters>
         <out-parameters><parameter name="result" type="Map"/></out-parameters>
     </service>
-    <service verb="manage" noun="Library" type="rust" location="dev_aide::libraries::manage_library" allow-remote="false" transaction="ignore">
+    <service verb="manage" noun="Library" type="rust" location="dev_aide::libraries::manage_library" allow-remote="false" transaction="ignore" outside-effect="process">
         <in-parameters>
             <parameter name="rootId" required="true"/><parameter name="path" required="true"/><parameter name="operation" required="true"/>
             <parameter name="query"/><parameter name="package"/><parameter name="libraryId"/><parameter name="entry"/>

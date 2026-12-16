@@ -24,7 +24,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use super::{Context, OP};
+use super::{Context, HeldImage, ImageSpan, OP};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::qwen4::attention::AttentionState;
 use crate::ops::qwen4::model::{Mixer, MixerState, Qwen4};
@@ -250,9 +250,9 @@ impl HostCaches {
 impl Context {
     /// This context parked in host memory. With `sharing`, a context of the same caches parked with it (the whole of
     /// a conversation, this its snapshot where the messages end), its copy of the caches is taken where it holds this
-    /// context's positions and tokens, rather than a copy of its own.
+    /// context's places, tokens and images, rather than a copy of its own.
     pub fn park(&self, model: &Qwen4, sharing: Option<&Parked>) -> Result<Parked> {
-        let shared = sharing.filter(|p| p.caches.hold(self) && p.context.tokens.starts_with(&self.tokens));
+        let shared = sharing.filter(|p| p.caches.hold(self) && p.context.begins_with(self));
         let caches = match shared {
             Some(p) => Arc::clone(&p.caches),
             None => Arc::new(HostCaches::of(model, self)?),
@@ -298,6 +298,21 @@ impl Parked {
     /// The tokens the parked context had run.
     pub fn tokens(&self) -> &[u32] {
         self.context.tokens()
+    }
+
+    /// The images among them ([`Context::images`]).
+    pub fn images(&self) -> &[HeldImage] {
+        self.context.images()
+    }
+
+    /// [`Context::common`] of the parked context.
+    pub fn common(&self, tokens: &[u32], images: &[ImageSpan]) -> usize {
+        self.context.common(tokens, images)
+    }
+
+    /// [`Context::common_held`] of the parked context.
+    pub fn common_held(&self, tokens: &[u32], images: &[HeldImage]) -> usize {
+        self.context.common_held(tokens, images)
     }
 
     /// The token it had decided after them.

@@ -766,7 +766,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="rotate" noun="Key" type="rust" location="moqui_core::service::keys::rotate_key"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="process">
         <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/archive/Sealed-Secrets.md
             §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
             moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before

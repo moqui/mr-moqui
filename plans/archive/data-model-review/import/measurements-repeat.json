@@ -1,0 +1,185 @@
+{
+  "postgres": "18.6",
+  "inserted_per_table": 10000,
+  "writes": {
+    "user_group_member": {
+      "rows_total": 10001,
+      "index_bytes": 1769472,
+      "index_growth_bytes": 1703936,
+      "insert_ms": 94.422,
+      "wal_bytes": 4607485
+    },
+    "product_price": {
+      "rows_total": 10000,
+      "index_bytes": 1212416,
+      "index_growth_bytes": 1122304,
+      "insert_ms": 157.467,
+      "wal_bytes": 8496525
+    },
+    "invoice": {
+      "rows_total": 10000,
+      "index_bytes": 2097152,
+      "index_growth_bytes": 1925120,
+      "insert_ms": 206.596,
+      "wal_bytes": 14947636
+    },
+    "people_approval": {
+      "rows_total": 10000,
+      "index_bytes": 745472,
+      "index_growth_bytes": 704512,
+      "insert_ms": 59.818,
+      "wal_bytes": 4485798
+    },
+    "notification_message": {
+      "rows_total": 10000,
+      "index_bytes": 466944,
+      "index_growth_bytes": 450560,
+      "insert_ms": 22.524,
+      "wal_bytes": 2784471
+    },
+    "notification_message_user": {
+      "rows_total": 10000,
+      "index_bytes": 1105920,
+      "index_growth_bytes": 1073152,
+      "insert_ms": 59.663,
+      "wal_bytes": 3799638
+    },
+    "message_delivery": {
+      "rows_total": 10000,
+      "index_bytes": 1933312,
+      "index_growth_bytes": 1851392,
+      "insert_ms": 94.276,
+      "wal_bytes": 8084149
+    }
+  },
+  "reads": {
+    "authorization": {
+      "calls": 1,
+      "rows": [
+        2000
+      ],
+      "result_sha256": "f129adff21706c25513856281e9debdbf47ecf03182048de095b98dfe39f2270",
+      "cold": {
+        "samples": 20,
+        "median_ms": 0.7075,
+        "p95_ms": 0.77
+      },
+      "warm": {
+        "samples": 40,
+        "median_ms": 0.1215,
+        "p95_ms": 0.148
+      },
+      "plans": [
+        [
+          "Bitmap Heap Scan user_group_member",
+          "Bitmap Index Scan ugm_user_period"
+        ]
+      ]
+    },
+    "quote_pricing": {
+      "calls": 1,
+      "rows": [
+        100
+      ],
+      "result_sha256": "dfdaa4f8d02a4496f40e0f98c97d005e90aa8cca6d50c7138c8576fadbcc0ea1",
+      "cold": {
+        "samples": 20,
+        "median_ms": 0.783,
+        "p95_ms": 0.827
+      },
+      "warm": {
+        "samples": 40,
+        "median_ms": 0.0665,
+        "p95_ms": 0.077
+      },
+      "plans": [
+        [
+          "Bitmap Heap Scan product_price",
+          "Bitmap Index Scan idxproductpriceproduct"
+        ]
+      ]
+    },
+    "organization_list": {
+      "calls": 1,
+      "rows": [
+        50
+      ],
+      "result_sha256": "1a9365e3757ef119c748bf5433976c35bd744da96de62687cf051b2bf7c72fac",
+      "cold": {
+        "samples": 20,
+        "median_ms": 1.092,
+        "p95_ms": 1.321
+      },
+      "warm": {
+        "samples": 40,
+        "median_ms": 0.1605,
+        "p95_ms": 0.185
+      },
+      "plans": [
+        [
+          "Limit",
+          "Sort",
+          "Bitmap Heap Scan invoice",
+          "Bitmap Index Scan idxinvoicefromparty"
+        ]
+      ]
+    },
+    "approval_inbox": {
+      "calls": 2,
+      "rows": [
+        200,
+        50
+      ],
+      "result_sha256": "80d6f775031ac40a1c8076070ba0ce4fd531cf377aa1c20e4c53c97a40d7faa2",
+      "cold": {
+        "samples": 20,
+        "median_ms": 2.453,
+        "p95_ms": 2.736
+      },
+      "warm": {
+        "samples": 40,
+        "median_ms": 0.971,
+        "p95_ms": 1.209
+      },
+      "plans": [
+        [
+          "Limit",
+          "Sort",
+          "Hash Join",
+          "Seq Scan notification_message",
+          "Hash",
+          "Bitmap Heap Scan notification_message_user",
+          "Bitmap Index Scan notmsgusr_uid_vd"
+        ],
+        [
+          "Index Scan people_approval idxpeopleapprovalpastatusitem"
+        ]
+      ]
+    },
+    "delivery_recovery": {
+      "calls": 1,
+      "rows": [
+        50
+      ],
+      "result_sha256": "4a9cecfb2578aebf382f4126eb5e935a87a19715053c43112e2a865d01a99683",
+      "cold": {
+        "samples": 20,
+        "median_ms": 0.7605,
+        "p95_ms": 0.845
+      },
+      "warm": {
+        "samples": 40,
+        "median_ms": 0.15,
+        "p95_ms": 0.272
+      },
+      "plans": [
+        [
+          "Limit",
+          "Sort",
+          "Bitmap Heap Scan message_delivery",
+          "Bitmap Index Scan message_delivery_due"
+        ]
+      ]
+    }
+  }
+}

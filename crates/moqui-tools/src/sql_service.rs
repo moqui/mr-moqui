@@ -504,7 +504,7 @@ fn find_sql_history(parameters: &BTreeMap<String, Value>, facade: &EntityFacade)
         .map(|row| {
             let mut entry = IndexMap::default();
             for field in [
-                "auditId",
+                "databaseAuditId",
                 "db",
                 "statementText",
                 "isChange",
@@ -514,7 +514,9 @@ fn find_sql_history(parameters: &BTreeMap<String, Value>, facade: &EntityFacade)
                 "errorText",
                 "startTime",
             ] {
-                entry.insert(field.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
+                // the answer keeps the screen's name for the row's key
+                let key = if field == "databaseAuditId" { "auditId" } else { field };
+                entry.insert(key.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
             }
             Value::Map(entry)
         })
@@ -527,7 +529,7 @@ fn find_sql_history(parameters: &BTreeMap<String, Value>, facade: &EntityFacade)
 fn saved_query_value(row: &moqui_core::entity::EntityValue) -> Value {
     let mut entry = IndexMap::default();
     for field in [
-        "queryId",
+        "savedQueryId",
         "description",
         "db",
         "sqlText",
@@ -535,7 +537,9 @@ fn saved_query_value(row: &moqui_core::entity::EntityValue) -> Value {
         "isShared",
         "parametersJson",
     ] {
-        entry.insert(field.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
+        // the answer keeps the screen's name for the row's key
+        let key = if field == "savedQueryId" { "queryId" } else { field };
+        entry.insert(key.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
     }
     Value::Map(entry)
 }
@@ -570,7 +574,10 @@ fn owned_query(
     query_id: &str,
     user: &str,
 ) -> Result<Option<moqui_core::entity::EntityValue>, LibError> {
-    let row = facade.find(SAVED_QUERY)?.eq("queryId", Value::string(query_id)).one()?;
+    let row = facade
+        .find(SAVED_QUERY)?
+        .eq("savedQueryId", Value::string(query_id))
+        .one()?;
     match row {
         Some(row) if row.get("ownerUserId").map(to_plain_string).as_deref() == Some(user) => Ok(Some(row)),
         Some(_) => {
@@ -639,7 +646,7 @@ fn store_saved_query(parameters: &BTreeMap<String, Value>, facade: &EntityFacade
     let mut out = BTreeMap::new();
     out.insert(
         "queryId".to_string(),
-        row.get("queryId").cloned().unwrap_or(Value::Null),
+        row.get("savedQueryId").cloned().unwrap_or(Value::Null),
     );
     Ok(out)
 }

@@ -55,7 +55,11 @@ fn a_push_to_this_hosts_own_push_service_only_with_allow_loopback() {
         ("http://[::1]:18680/upAbc", "http://[::1]:18680/upAbc"),
         ("http://[::1]/upAbc", "http://[::1]/upAbc"),
     ] {
-        assert_eq!(loopback_url(endpoint, "true", false).as_deref(), Some(url), "{endpoint}");
+        assert_eq!(
+            loopback_url(endpoint, "true", false).as_deref(),
+            Some(url),
+            "{endpoint}"
+        );
         assert_eq!(loopback_url(endpoint, "false", false), None, "{endpoint}");
         assert_eq!(loopback_url(endpoint, "", false), None, "{endpoint}");
         // never on a production instance, whatever the setting says

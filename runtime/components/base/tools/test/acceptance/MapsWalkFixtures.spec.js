@@ -61,7 +61,7 @@ spec({
         member("MAPS_WALK_WRITERS", "MAPS_WALK_USER")
         ensure(
             "moqui.maps.MapAdapter",
-            {adapterKey: "MAPS_WALK_ADAPTER"},
+            {mapAdapterKey: "MAPS_WALK_ADAPTER"},
             {
                 description: "Walk places",
                 sequenceNum: 1,
@@ -94,21 +94,21 @@ spec({
         ensure(
             "moqui.maps.MapLayer",
             {layerId: "MAPS_WALK_RECORDS"},
-            {layerName: "Walk records", formatEnumId: "MLF_ADAPTER", adapterKey: "MAPS_WALK_ADAPTER"}
+            {layerName: "Walk records", formatEnumId: "MLF_ADAPTER", mapAdapterKey: "MAPS_WALK_ADAPTER"}
         )
         ensure(
             "moqui.maps.MapProfileLayer",
-            {profileId: "OUTLINE", layerId: "MAPS_WALK_RECORDS"},
+            {mapProfileId: "OUTLINE", layerId: "MAPS_WALK_RECORDS"},
             {sequenceNum: 1, defaultVisible: "Y"}
         )
         ensure(
             "moqui.maps.MapSavedView",
-            {savedViewId: "MAPS_WALK_HARBOR"},
+            {mapSavedViewId: "MAPS_WALK_HARBOR"},
             {
                 description: "Walk harbor",
                 ownerUserId: "MAPS_WALK_USER",
                 isShared: "N",
-                profileId: "OUTLINE",
+                mapProfileId: "OUTLINE",
                 viewJson: JSON.stringify({center: [-87.6, 41.89], zoom: 11, layers: []})
             }
         )
@@ -162,7 +162,7 @@ spec({
 
 feature("the Maps walks' users, adapter, record layer and saved view are there", {
     expect() {
-        one("moqui.maps.MapAdapter", {adapterKey: "MAPS_WALK_ADAPTER"}) != null
-        one("moqui.maps.MapSavedView", {savedViewId: "MAPS_WALK_HARBOR"}) != null
+        one("moqui.maps.MapAdapter", {mapAdapterKey: "MAPS_WALK_ADAPTER"}) != null
+        one("moqui.maps.MapSavedView", {mapSavedViewId: "MAPS_WALK_HARBOR"}) != null
     }
 })

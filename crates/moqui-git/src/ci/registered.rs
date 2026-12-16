@@ -352,7 +352,7 @@ pub fn claim_for(
     let Some(pool) = super::one(entity, RUNNER_POOL, "runnerPoolId", &pool_id)? else {
         return Ok(None);
     };
-    if !super::is_yes(&pool, "enabled") || field(&pool, "poolKind").as_deref() != Some("registered") {
+    if !super::pool_enabled(&pool) || field(&pool, "poolKind").as_deref() != Some("registered") {
         return Ok(None);
     }
     let pool_owner = field(&pool, "ownerId");
@@ -382,7 +382,7 @@ pub fn claim_for(
         .find(JOB_RUN)?
         .eq("statusId", Value::string("queued"))
         .order_by("queuedDate", false)
-        .order_by("jobRunId", false)
+        .order_by("gitJobRunId", false)
         .limit(200)
         .list()?;
     // nothing queued: no lease taken (a runner asks every few seconds)
@@ -434,7 +434,7 @@ pub fn claim_for(
                 }
             }
         }
-        let job_run_id = field(job, "jobRunId").unwrap_or_default();
+        let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // the runner first, by one conditional update: of two claims of one runner at once (two members, two
         // requests) only one gets a job
         if !reserve_runner(entity, &runner_id, &job_run_id)? {
@@ -507,7 +507,7 @@ fn free_stale_job(entity: &EntityFacade, runner_id: &str) -> Result<(), Error> {
     let Some(current) = field(&runner, "currentJobRunId") else {
         return Ok(());
     };
-    let running_here = super::one(entity, JOB_RUN, "jobRunId", &current)?.is_some_and(|job| {
+    let running_here = super::one(entity, JOB_RUN, "gitJobRunId", &current)?.is_some_and(|job| {
         field(&job, "statusId").as_deref() == Some("running") && field(&job, "runnerId").as_deref() == Some(runner_id)
     });
     if !running_here {

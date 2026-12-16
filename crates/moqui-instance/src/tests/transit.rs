@@ -56,7 +56,7 @@ fn instance_paired(
         facade,
         INSTANCE,
         json!({ "appInstanceId": id, "instanceKindId": "mr-moqui", "environmentId": environment,
-                "linkKeyFingerprint": fingerprint, "linkState": "linked", "sealState": "sealed",
+                "linkKeyHash": fingerprint, "linkState": "linked", "sealState": "sealed",
                 "unsealAddresses": "10.0.0.1", "linkPairedDate": moqui_core::user::now_millis() - paired_ago }),
     );
     id
@@ -349,7 +349,7 @@ fn unsealed_is_taken_only_from_the_managers_unseal_or_a_proof_by_a_pinned_and_co
 }
 
 /// A recovery holder: a member of `group` with a personal key.
-fn holder(facade: &moqui_core::entity::EntityFacade, group: &str) -> (String, String, PersonalKey) {
+fn holder(facade: &moqui_core::entity::EntityFacade, group: &str, from: i64) -> (String, String, PersonalKey) {
     let user = new_id("holder");
     let key_id = new_id("pk");
     let key = PersonalKey::generate(&mut OsRng);
@@ -361,7 +361,7 @@ fn holder(facade: &moqui_core::entity::EntityFacade, group: &str) -> (String, St
     create(
         facade,
         "moqui.security.UserGroupMember",
-        json!({ "userGroupId": group, "userId": user, "fromDate": 0 }),
+        json!({ "userGroupId": group, "userId": user, "fromDate": from }),
     );
     create(
         facade,
@@ -380,14 +380,44 @@ fn each_share_goes_to_one_current_holder_and_the_relay_holds_ciphertext_only_for
     let _guard = ctx.enter();
     let group = new_id("HOLD");
     create(&facade, "moqui.security.UserGroup", json!({ "userGroupId": group }));
-    let alice = holder(&facade, &group);
-    let bob = holder(&facade, &group);
+    let alice = holder(&facade, &group, 0);
+    let bob = holder(&facade, &group, 0);
     let link = SigningKey::random(&mut OsRng);
     let fingerprint = managed::link_fingerprint(link.verifying_key().as_bytes());
     let env = environment(&facade, "IupAutomatic", "transit", &group);
     let id = instance(&facade, &env, &fingerprint);
+    // A future member with a valid personal key can neither approve nor receive a share yet.
+    holder(&facade, &group, 4_102_444_800_000);
+    let approvers = sys(|| crate::link::approver_set(&facade, &env, 1)).unwrap();
+    assert_eq!(approvers.approvers.len(), 2);
+    // bob (an approver) checked alice's key: the check is read with its signed time (VaultKeyCheck.checkedMillis)
+    let check = moqui_vault::fingerprint::KeyCheck::of_personal(
+        &bob.0,
+        &bob.1,
+        &bob.2,
+        &alice.0,
+        &alice.1,
+        &alice.2.public(),
+        1_700_000_000_000,
+    );
+    create(
+        &facade,
+        "moqui.security.vault.VaultKeyCheck",
+        json!({ "keyCheckId": new_id("check"), "checkerUserId": bob.0, "checkerKeyId": bob.1,
+                "checkedKeyId": alice.1, "checkedUserId": alice.0,
+                "checkedEncrypt": moqui_vault::text::hex(&check.checked_encrypt),
+                "checkedVerify": moqui_vault::text::hex(&check.checked_verify),
+                "checkedMillis": check.checked_at, "signature": moqui_vault::text::hex(&check.signature) }),
+    );
     let listed = sys(|| shares::holders(&facade, &id)).unwrap();
     assert_eq!(listed.len(), 2);
+    let alice_checks = &listed.iter().find(|holder| holder.user_id == alice.0).unwrap().checks;
+    assert_eq!(
+        alice_checks.len(),
+        1,
+        "the approver's check of the holder's key is kept"
+    );
+    assert_eq!(alice_checks[0].checked_at, 1_700_000_000_000);
 
     let send = |to: &(String, String, PersonalKey), n: u32, signer: &SigningKey| SentShare {
         index: n,

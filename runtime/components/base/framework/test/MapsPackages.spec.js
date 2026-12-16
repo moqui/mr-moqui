@@ -121,7 +121,7 @@ function packageOf(packageId, fields) {
                 packageId,
                 ownerUserId: OWNER,
                 name: "Spec " + packageId,
-                profileId: PROFILE,
+                mapProfileId: PROFILE,
                 basemapLayerIds: VISIBLE,
                 includePlaces: "N",
                 includeOverlays: "N",
@@ -206,7 +206,7 @@ spec({
             const out = as(null, () => invoke(S + "register#ArchiveLayer", {layerId, resourceLocation}))
             if (!out.applied) throw new Error("MapsPackages setup: " + layerId + " not registered: " + (out.reason || out.error))
         }
-        make("moqui.maps.MapProfile", {profileId: PROFILE, profileName: "Spec packages", basemapLayerId: VISIBLE, externalAccess: "N",
+        make("moqui.maps.MapProfile", {mapProfileId: PROFILE, profileName: "Spec packages", basemapLayerId: VISIBLE, externalAccess: "N",
             allowedOverrides: "basemap", centerLongitude: 40, centerLatitude: 30, zoom: 3, disabled: "N"})
         ec.message.clearErrors()
     },
@@ -227,11 +227,12 @@ spec({
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
         del("moqui.maps.MapPackage", "ownerUserId", [OWNER, OTHER, DISABLED, LOCKED, LOCKED_LONG])
         // the overlay feature's rows, should it stop part way
-        del("moqui.resource.ResourceShare", "shareId", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"])
+        del("moqui.resource.ResourceShare", "resourceShareId", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"])
         del("moqui.maps.MapOverlay", "ownerUserId", [OWNER, OTHER])
         del("moqui.resource.ResourceDrive", "driveId", ["MAPS_PKG_OWN_DRIVE", "MAPS_PKG_OTHER_DRIVE"])
         del("moqui.service.job.ServiceJobRun", "jobRunId", [FAKE_RUN, QUEUED_RUN, STALLED_RUN])
-        del("moqui.maps.MapProfile", "profileId", [PROFILE])
+        del("moqui.maps.MapProfile", "mapProfileId", [PROFILE])
+        del("moqui.maps.MapLayerSource", "layerId", [VISIBLE, HIDDEN])
         del("moqui.maps.MapLayer", "layerId", [VISIBLE, HIDDEN])
         for (const location of [VISIBLE_LOCATION, HIDDEN_LOCATION, UNZIPPED])
             try {
@@ -264,7 +265,7 @@ feature("a package is cut from what its owner may see, its manifest lists every 
         while (Date.now() < deadline && ["MapPkgPending", "MapPkgBuilding"].includes(String(packageRow(out.created.packageId)?.statusId)))
             sleep(50)
         const row = packageRow(out.created.packageId) || {}
-        out.row = {statusId: row.statusId, statusNote: row.statusNote, revision: row.revision, sha256: row.sha256, size: row.size,
+        out.row = {statusId: row.statusId, statusNote: row.statusNote, revision: row.revision, contentHash: row.contentHash, size: row.size,
             location: row.location}
         out.listed = (as(OWNER, () => invoke(S + "find#Packages").packageList) || []).find(entry => entry.packageId == out.created.packageId) || {}
         out.ownerList = packageList(OWNER)
@@ -316,16 +317,16 @@ feature("a package is cut from what its owner may see, its manifest lists every 
         // the layer the owner may not see is left out, as one that is not there
         out.estimate.estimate.omitted.some(entry => entry.id == HIDDEN && entry.kind == "basemap")
         out.created.applied == true
-        out.row.statusId == "MapPkgReady" && out.row.revision == 1 && out.row.sha256.length == 64
+        out.row.statusId == "MapPkgReady" && out.row.revision == 1 && out.row.contentHash.length == 64
         out.row.location.startsWith(ROOT + "/" + out.created.packageId + "-1-") && out.row.location.endsWith(".zip")
-        out.zipSha == out.row.sha256
+        out.zipSha == out.row.contentHash
         out.listed.downloadUrl == "/apps/maps/Offline/package?packageId=" + out.created.packageId + "&revision=1"
-        out.listed.tag == "sha256-" + out.row.sha256
+        out.listed.tag == "sha256-" + out.row.contentHash
         // the apps read the same list as JSON; another user's lists none of it
         out.ownerList.status == 200 && out.ownerList.list.some(entry => entry.packageId == out.created.packageId && entry.tag == out.listed.tag)
         out.otherList.status == 200 && !out.otherList.list.some(entry => entry.packageId == out.created.packageId)
         // its owner reads a range with the strong tag; another user is told nothing of it; another revision is 409
-        out.owner.status == 206 && out.owner.etag == '"sha256-' + out.row.sha256 + '"'
+        out.owner.status == 206 && out.owner.etag == '"sha256-' + out.row.contentHash + '"'
         out.owner.contentRange == "bytes 0-99/" + out.row.size
         out.owner.cacheControl.includes("private")
         out.whole.status == 200
@@ -376,10 +377,10 @@ feature("one build at a time: a user's second refused, another user's waits its 
     when() {
         const out = {}
         ec.artifactExecution.disableAuthz()
-        const revision = String(ec.entity.find("moqui.maps.MapLayer").condition("layerId", VISIBLE).one().sourceRevision)
+        const revision = String(ec.entity.find("moqui.maps.MapLayerSource").condition("layerId", VISIBLE).one().sourceRevision)
         // a build under way (its job run not ended): a cancel is asked, and the run reads it at its start
         make("moqui.service.job.ServiceJobRun", {jobRunId: FAKE_RUN, jobName: "MapPackageBuild", startTime: ec.user.nowTimestamp})
-        packageOf("MAPS_PKG_CANCEL", {statusId: "MapPkgBuilding", jobRunId: FAKE_RUN, sourceRevisions: JSON.stringify({[VISIBLE]: revision})})
+        packageOf("MAPS_PKG_CANCEL", {statusId: "MapPkgBuilding", jobRunId: FAKE_RUN, sourceRevisionsJson: JSON.stringify({[VISIBLE]: revision})})
         const asked = Object.assign({name: "Spec waiting", profileId: PROFILE, basemapLayerIds: [VISIBLE], includePostal: "N"}, REGION)
         // the owner has one build under way: a second is refused; another user's waits, the installation's one build busy.
         // It asks the layer only that user may see, so its run, started by the owner's build's end, must be theirs
@@ -419,7 +420,7 @@ feature("one build at a time: a user's second refused, another user's waits its 
         out.toldStarter = told(OWNER)
         // asked for when the archive had another revision: it was registered again since; a run with a key the package
         // does not hold writes nothing. Its jobRunId is the live fake run, so no scheduler starts it beside these calls
-        packageOf("MAPS_PKG_REPLACED", {jobRunId: FAKE_RUN, sourceRevisions: JSON.stringify({[VISIBLE]: "an-earlier-revision"})})
+        packageOf("MAPS_PKG_REPLACED", {jobRunId: FAKE_RUN, sourceRevisionsJson: JSON.stringify({[VISIBLE]: "an-earlier-revision"})})
         out.strayRun = asSignedIn(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "ANOTHERKEY"}))
         out.strayStatus = packageRow("MAPS_PKG_REPLACED").statusId
         out.replacedRun = asSignedIn(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "SPECKEY"}))
@@ -466,9 +467,9 @@ feature("the hourly clean removes the file of a package not downloaded for maps@
         const expired = ROOT + "/MAPS_PKG_OLD-1.zip"
         const orphan = ROOT + "/MAPS_PKG_GONE-3.zip"
         for (const location of [kept, expired, orphan]) lib.put(location, lib.ascii("PK spec"))
-        packageOf("MAPS_PKG_KEPT", {statusId: "MapPkgReady", revision: 1, location: kept, size: 7, sha256: "0".repeat(64),
+        packageOf("MAPS_PKG_KEPT", {statusId: "MapPkgReady", revision: 1, location: kept, size: 7, contentHash: "0".repeat(64),
             builtDate: new Date(Date.now() - 40 * day), lastDownloadDate: new Date(Date.now() - 2 * day)})
-        packageOf("MAPS_PKG_OLD", {statusId: "MapPkgReady", revision: 1, location: expired, size: 7, sha256: "0".repeat(64),
+        packageOf("MAPS_PKG_OLD", {statusId: "MapPkgReady", revision: 1, location: expired, size: 7, contentHash: "0".repeat(64),
             builtDate: new Date(Date.now() - 31 * day)})
         const cleaned = invoke(S + "clean#MapPackages")
         const exists = location => ec.resource.getLocationReference(location).getExists()
@@ -514,7 +515,7 @@ feature("a package holds the owner's places and the overlays they read now, neve
             ["MAPS_PKG_SHARE_OVERLAY", "shared.geojson"],
             ["MAPS_PKG_SHARE_PLACES", "Maps/places.geojson"]
         ])
-            make("moqui.resource.ResourceShare", {shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, sharedWithUserId: OWNER,
+            make("moqui.resource.ResourceShare", {resourceShareId: shareId, driveId: "MAPS_PKG_OTHER_DRIVE", path, userId: OWNER,
                 permissionEnumId: "RspView", createdByUserId: OTHER, createdDate: ec.user.nowTimestamp})
         const members = (packageId, revision) => {
             const deadline = Date.now() + 10000
@@ -532,14 +533,14 @@ feature("a package holds the owner's places and the overlays they read now, neve
         const first = members(created.packageId, 1)
         // the share revoked: the next build leaves the overlay out
         ec.artifactExecution.disableAuthz()
-        const share = ec.entity.find("moqui.resource.ResourceShare").condition("shareId", "MAPS_PKG_SHARE_OVERLAY").one()
+        const share = ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", "MAPS_PKG_SHARE_OVERLAY").one()
         share.set("revokedDate", ec.user.nowTimestamp)
         share.update()
         const updated = as(OWNER, () => invoke(S + "update#Package", {packageId: created.packageId}))
         const second = members(created.packageId, 2)
         as(OWNER, () => invoke(S + "delete#Package", {packageId: created.packageId}))
         ec.artifactExecution.disableAuthz()
-        ec.entity.find("moqui.resource.ResourceShare").condition("shareId", "in", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"]).deleteAll()
+        ec.entity.find("moqui.resource.ResourceShare").condition("resourceShareId", "in", ["MAPS_PKG_SHARE_OVERLAY", "MAPS_PKG_SHARE_PLACES"]).deleteAll()
         ec.entity.find("moqui.maps.MapOverlay").condition("overlayId", "in", overlays.map(row => row[0])).deleteAll()
         for (const [, , , root, path] of overlays) removeTree(root + "/" + path)
         ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", "in", ["MAPS_PKG_OWN_DRIVE", "MAPS_PKG_OTHER_DRIVE"]).deleteAll()

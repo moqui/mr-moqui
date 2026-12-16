@@ -183,7 +183,7 @@ feature("render#WikiPage chooses the renderer by the page's type and the space, 
     then(r) {
         r.md.error == "" && r.md.renderedAs == "markdown" && r.md.pageHtml.includes("<h1>Pushed</h1>")
         !r.md.pageHtml.includes("<script") && !r.md.pageHtml.includes("onclick") && !r.md.pageHtml.includes("javascript")
-        r.planted.renderedAs == "text" && r.planted.pageHtml.includes("${1 + 1} &lt;b&gt;")
+        r.planted.renderedAs == "text" && r.planted.pageHtml.includes("$&#123;1 + 1} &lt;b&gt;")
         r.ftl.renderedAs == "text" && r.ftl.pageHtml.includes("&lt;script&gt;")
         r.txt.renderedAs == "text" && r.txt.pageHtml.includes("&lt;script&gt;") && r.txt.pageText.includes("<script>")
         r.any.pageHtml.includes("<script>alert(1)</script>")
@@ -270,17 +270,19 @@ feature("deleting a board page takes its co-editing, meeting boards and recurrin
             make("moqui.call.CallBoard", {callSessionId:"SPWT_CALL", wikiPageId, openedByUserId:writerId})
             make("moqui.call.CallLink", {callLinkId:"SPWT_LINK", name:"Weekly", ownerUserId:writerId, wikiPageId})
             make("moqui.resource.CollabDocument", {documentKey:"WikiPage:" + wikiPageId})
+            make("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId, userId:writerId})
         } finally { if (!wasDisabled) ec.artifactExecution.enableAuthz() }
         const deleted = invokeAs("spec.wt.user", "delete#WikiPage", {wikiPageId, deleteAttachments:true})
         const count = (entity, keys) => ec.entity.find(entity).condition(keys).disableAuthz().count()
         return {page, deleted, boards:count("moqui.call.CallBoard", {wikiPageId}),
             documents:count("moqui.resource.CollabDocument", {documentKey:"WikiPage:" + wikiPageId}),
+            editors:count("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId}),
             link:ec.entity.find("moqui.call.CallLink").condition({callLinkId:"SPWT_LINK"}).disableAuthz().one(),
             pages:count("moqui.resource.wiki.WikiPage", {wikiPageId})}
     },
     then(r) {
         r.page.error === "" && r.deleted.error === ""
-        r.boards === 0 && r.documents === 0 && r.pages === 0
+        r.boards === 0 && r.documents === 0 && r.editors === 0 && r.pages === 0
         r.link != null && r.link.wikiPageId == null
     }
 })

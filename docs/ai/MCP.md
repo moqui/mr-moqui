@@ -193,7 +193,7 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the
   HEMP trace from an exact id, HEMP reference or file toward requirements or implementation, as `moqui refs --hemp`
   prints it, each file by its location), `source` (a file's lines or an
-  artifact's element, its outline and git status) and `check` (the checks of a file or of proposed text, each problem
+  artifact's element, its outline and git status, a folder's entries, and `grep` in a file or folder) and `check` (the checks of a file or of proposed text, each problem
   with its rule and skill section; [Dev-AIDE](../tools/Dev-AIDE.md#the-command-line));
 - each exposed service the MCP agent's policy and role group and the caller's own permissions let run, by its tool name
   made safe for MCP (characters outside `[A-Za-z0-9_.-]` become `_`); its schema is the exposure's override or the
@@ -492,8 +492,12 @@ The code is `crates/moqui-llm/src/mcp/client.rs` (the client), `crates/moqui-llm
   each with only its type, description (markers elided, cut at 200), enum and default values (cleaned, cut at 80, 20
   values at most), a plain format, numeric bounds and nested `items` or `properties`; `describe_tools` shows the
   parameter lines of a remote tool wrapped as untrusted. Labels and approval summaries use the admin's names (the
-  allowed tool name, the row's server name), never the title the server chose. Images, audio and resources are named, never fetched; a result past
-  `max-result-bytes` is refused.
+  allowed tool name, the row's server name), never the title the server chose. A result's images (`image` items,
+  and embedded resources that are images) go with it to a model that sees, at most 10, and are shown in the step: they
+  are decoded within the server's limits and made again before they are kept, and one that is no image the server reads
+  is named with the reason. Their base64 may be 8 MB in all, over the `max-result-bytes` of the rest. An error's images,
+  audio and other resources are named, never fetched; a result past `max-result-bytes` is refused. A picture's text is as
+  untrusted as the rest. This server's own MCP endpoint names the images of a tool's result and does not send them.
 - **Protocol**: `server/discover` at 2026-07-28 (stateless, `_meta` with the version, the client's capabilities, URL
   elicitations, and its info; the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers), else the legacy
   protocol: `initialize` at 2025-11-25, `notifications/initialized`, the `Mcp-Session-Id` on later requests (made again

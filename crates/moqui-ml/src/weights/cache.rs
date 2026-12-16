@@ -62,6 +62,8 @@ struct Key {
     /// A quantizing load holds its linear weights only quantized, so it is not shared with a dense one.
     quantize: Option<&'static str>,
     only: Option<String>,
+    /// A mapped load is not shared with a copied one (engines of one process may differ: `ml@map-weights`).
+    map_weights: bool,
 }
 
 type Slot = Arc<Mutex<Weak<Loaded>>>;
@@ -184,6 +186,7 @@ fn key(files: &[PathBuf], options: &LoadOptions) -> Result<Key> {
         device: device_key(&options.device),
         quantize: options.quantize.map(super::Quantize::as_str),
         only: options.only.clone(),
+        map_weights: options.map_weights,
     })
 }
 
@@ -211,6 +214,20 @@ fn identity(path: &Path) -> Result<FileId> {
         modified_ns,
         hash,
     })
+}
+
+/// The SHA-256 of the whole file at `path`, read once for each path, size and modified time.
+pub(crate) fn file_sha256(path: &Path) -> Result<[u8; 32]> {
+    let hex = sha256_memo(&identity(path)?)?;
+    let byte = |i: usize| {
+        hex.get(2 * i..2 * i + 2)
+            .and_then(|two| u8::from_str_radix(two, 16).ok())
+    };
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = byte(i).ok_or_else(|| Error::format(path, "its SHA-256 is not 64 hex digits"))?;
+    }
+    Ok(out)
 }
 
 /// The SHA-256 of a whole file, computed once for each path, size and modified time.

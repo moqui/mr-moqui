@@ -223,3 +223,44 @@ fn a_cleared_thread_is_not_fenced_and_a_late_guard_drop_is_harmless() {
     drop(again);
     assert!(!active());
 }
+
+#[test]
+fn a_named_lock_row_lock_is_allowed_by_its_scope_not_by_the_entity() {
+    // the read fence lets a provider call's quota lock through (LlmQuota) and no other scope; a preview refuses it, as
+    // it refuses the agent's own records, and takes any other
+    assert!(check_lock("LlmQuota").is_ok());
+    let read = enter("tool data");
+    assert!(check_lock("LlmQuota").is_ok());
+    let refused = check_lock("CallLimit").unwrap_err();
+    assert!(
+        refused.message().contains("lock CallLimit of moqui.server.NamedLock"),
+        "{refused}"
+    );
+    assert!(
+        check_write("moqui.server.NamedLock", "create").is_err(),
+        "the entity itself is not allowed"
+    );
+    drop(read);
+    let sim = enter_sim("the preview of approval A1");
+    assert!(check_lock("LlmQuota").is_err());
+    assert!(check_lock("CallLimit").is_ok());
+    drop(sim);
+    assert!(!active());
+}
+
+/// What a request marked as an act of Assist's in the user's page calls may lift the fence for an agent's records: not this one.
+#[test]
+fn a_firm_fence_is_not_lifted() {
+    let fence = enter_firm("an act");
+    let _read = enter("a render in it");
+    let _lifted = lift();
+    let _permit = enter_remote("a tool", "https://mcp.example");
+    assert!(active());
+    assert_eq!(firm_label().as_deref(), Some("an act"));
+    assert!(check_write("moqui.agent.AgentMemory", "create").is_err());
+    assert!(check_write("moqui.agent.AgentRun", "create").is_err(), "no run starts");
+    assert!(check_write("moqui.server.Visit", "create").is_ok());
+    assert!(check_remote("https://mcp.example", "a tool").is_err());
+    assert!(check_effect(Effect::Notify, "a topic").is_err());
+    assert_eq!(fence.violations().len(), 4, "kept on the fence itself");
+}

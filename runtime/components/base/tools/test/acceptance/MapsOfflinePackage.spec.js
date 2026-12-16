@@ -188,7 +188,7 @@ spec({
         )
         ensure(
             "moqui.maps.MapProfile",
-            {profileId: PROFILE},
+            {mapProfileId: PROFILE},
             {
                 profileName: "Offline walk",
                 basemapLayerId: LAYER,
@@ -248,16 +248,16 @@ spec({
             const importId = "MAPS_OFFLINE_WALK_" + themeId
             ensure(
                 "moqui.maps.OvertureImport",
-                {importId},
-                {regionId: "MAPS_OFFLINE_WALK", themeId, statusId: "OviActive", releaseVersion: "2026-11-18.0", licensesJson}
+                {overtureImportId: importId},
+                {regionId: "MAPS_OFFLINE_WALK", overtureThemeId: themeId, statusId: "OviActive", releaseVersion: "2026-11-18.0", licensesJson}
             )
-            ensure("moqui.maps.OvertureRegionTheme", {regionId: "MAPS_OFFLINE_WALK", themeId}, {activeImportId: importId})
+            ensure("moqui.maps.OvertureRegionTheme", {regionId: "MAPS_OFFLINE_WALK", overtureThemeId: themeId}, {activeImportId: importId})
         }
         ensure(
             "moqui.maps.OverturePlace",
-            {placeId: "MAPS_OFFLINE_WALK_P1"},
+            {overturePlaceId: "MAPS_OFFLINE_WALK_P1"},
             {
-                importId: "MAPS_OFFLINE_WALK_PLACES",
+                overtureImportId: "MAPS_OFFLINE_WALK_PLACES",
                 gersId: "walk-place-1",
                 placeName: "Walk Harbor Bakery",
                 nameSearch: "walk harbor bakery",
@@ -280,9 +280,9 @@ spec({
         ])
             ensure(
                 "moqui.maps.OvertureAddress",
-                {addressId: "MAPS_OFFLINE_WALK_A" + index},
+                {overtureAddressId: "MAPS_OFFLINE_WALK_A" + index},
                 {
-                    importId: "MAPS_OFFLINE_WALK_ADDRESSES",
+                    overtureImportId: "MAPS_OFFLINE_WALK_ADDRESSES",
                     gersId: "walk-address-" + index,
                     countryCode: "US",
                     streetName: "Harbor Street",
@@ -386,13 +386,13 @@ spec({
         del("moqui.security.UserGroupMember", {userId: USER})
         // the rows ensure made, last first; then any of this spec's own ids an earlier run left (never the postal code's)
         for (const [entityName, key] of created.slice().reverse()) del(entityName, key)
-        del("moqui.maps.OverturePlace", {importId: "MAPS_OFFLINE_WALK_PLACES"})
-        del("moqui.maps.OvertureAddress", {importId: "MAPS_OFFLINE_WALK_ADDRESSES"})
+        del("moqui.maps.OverturePlace", {overtureImportId: "MAPS_OFFLINE_WALK_PLACES"})
+        del("moqui.maps.OvertureAddress", {overtureImportId: "MAPS_OFFLINE_WALK_ADDRESSES"})
         del("moqui.maps.OvertureRegionTheme", {regionId: "MAPS_OFFLINE_WALK"})
         del("moqui.maps.OvertureImport", {regionId: "MAPS_OFFLINE_WALK"})
         del("moqui.maps.OvertureRegion", {regionId: "MAPS_OFFLINE_WALK"})
         del("moqui.security.UserPreference", {userId: USER})
-        del("moqui.maps.MapProfile", {profileId: PROFILE})
+        del("moqui.maps.MapProfile", {mapProfileId: PROFILE})
         del("moqui.maps.MapLayer", {layerId: LAYER})
         del("moqui.security.UserAccount", {userId: USER})
         ec.message.clearErrors()

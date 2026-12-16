@@ -43,13 +43,17 @@ use super::format::{self, ToolError};
 use super::schema::{object, Property};
 use super::spill;
 use super::suggest;
-use super::{AgentTool, Classification, ToolOutcome, ToolSpec};
+use super::{AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
 
 /// Rows when neither the call nor the model says.
 pub const DEFAULT_LIMIT: usize = 25;
 pub const MAX_LIMIT: usize = 100;
+/// The most lines of an artifact a call reads; the result cap bounds them too, so with no `limit` a page is what fits.
+const MAX_LINES: usize = 400;
+/// What [`crate::prompt::untrusted`] puts around an attachment's lines.
+const WRAPPER: usize = 60;
 /// Columns shown when `fields` names none.
 const MAX_COLUMNS: usize = 8;
 
@@ -66,8 +70,8 @@ impl Default for Data {
             Property::optional("order", "string", "Sort field, -field descending"),
             Property::optional("limit", "integer", "Rows, 25 default, 100 max"),
             Property::optional("offset", "integer", "Rows to skip"),
-            Property::optional("artifact", "string", "An earlier large result"),
-            Property::optional("grep", "string", "Artifact lines with this text"),
+            Property::optional("artifact", "string", "A large result, or a file F12"),
+            Property::optional("grep", "string", "Its lines with this text"),
         ]);
         schema["properties"]["fields"]["items"] = serde_json::json!({"type": "string"});
         Self(ToolSpec::new(
@@ -82,6 +86,35 @@ impl Default for Data {
 impl AgentTool for Data {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    /// The rows read: a screen's list, a table with the fields it is picked by (their values are the rows'), or an
+    /// earlier result.
+    fn title(&self, args: &Json) -> Option<String> {
+        let text = |key| super::title::text(args, key);
+        let source = match (text("artifact"), text("path"), text("entity")) {
+            (Some(artifact), ..) => match text("grep") {
+                Some(grep) => format!("grep \"{grep}\" in {artifact}"),
+                None => artifact.to_string(),
+            },
+            (_, Some(path), _) => [Some(path), text("list")]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+            (_, _, Some(entity)) => entity.to_string(),
+            _ => return None,
+        };
+        let by: Vec<String> = args
+            .get("where")
+            .and_then(Json::as_object)
+            .map(|fields| fields.keys().cloned().collect())
+            .unwrap_or_default();
+        Some(if by.is_empty() {
+            source
+        } else {
+            format!("{source} by {}", super::title::names(&by, 3))
+        })
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
@@ -125,7 +158,20 @@ impl AgentTool for Data {
             offset,
         };
         let outcome = if let Some(artifact) = text("artifact") {
-            read_artifact(ctx, &artifact, offset, limit, text("grep").as_deref())
+            let grep = text("grep");
+            let page = spill::Page {
+                offset,
+                limit: number("limit")
+                    .filter(|limit| *limit > 0)
+                    .map_or(MAX_LINES, |limit| limit.min(MAX_LINES)),
+                grep: grep.as_deref(),
+                budget: ctx.spill.result_cap,
+            };
+            match read_attached(ctx, &artifact, &page) {
+                Ok(Some(result)) => return ToolOutcome::Done(result),
+                Ok(None) => read_artifact(ctx, &artifact, &page),
+                Err(error) => Err(error),
+            }
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {
@@ -138,10 +184,19 @@ impl AgentTool for Data {
             .skill("data-reads"))
         };
         match outcome {
-            Ok(text) => ToolOutcome::text(text),
+            Ok(text) => {
+                let brief = brief_of(&text);
+                ToolOutcome::text(text).with_brief(brief)
+            }
             Err(error) => error.outcome(),
         }
     }
+}
+
+/// `25 of 100 rows`, from the `(showing 25 of 100)` of a table's title line.
+fn brief_of(text: &str) -> Option<String> {
+    let (_, counts) = text.lines().next()?.rsplit_once("(showing ")?;
+    Some(format!("{} rows", counts.split([',', ')']).next()?))
 }
 
 /// For a read that found no rows: when a `where` value is plain text (no `%`, comparison, list or range), that it was
@@ -171,13 +226,31 @@ struct Read<'a> {
 
 // ---- artifacts ----
 
-fn read_artifact(
+/// An image or a PDF of the conversation (`F12`, some pages `F12:3-5`): shown, or read by its pages. `None` for what is
+/// read as text.
+fn read_attached(
     ctx: &TurnContext<'_>,
     artifact: &str,
-    offset: usize,
-    limit: usize,
-    grep: Option<&str>,
-) -> Result<String, ToolError> {
+    page: &spill::Page<'_>,
+) -> Result<Option<ToolResult>, ToolError> {
+    let Some(run) = ctx.run.filter(|_| artifact.trim().starts_with(['F', 'f'])) else {
+        return Ok(None);
+    };
+    let factory = apps::factory()
+        .map_err(|_| ToolError::new("unavailable", "The database is not available now. Tell the user."))?;
+    let (resources, user_id) = (factory.resource(), &ctx.user.user_id);
+    crate::assist::pictures::read_attached(
+        resources,
+        &facade()?,
+        user_id,
+        &run.conversation_id,
+        artifact,
+        page,
+        ctx.cancel,
+    )
+}
+
+fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) -> Result<String, ToolError> {
     let missing = || {
         ToolError::new(
             "no_artifact",
@@ -198,18 +271,23 @@ fn read_artifact(
                 .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
                 .ok_or_else(missing)?;
         // the file's text is the user's file, or someone else's they attached: data, never instructions
-        let lines = spill::read_lines(&text, artifact.trim(), offset, limit, grep);
+        let page = spill::Page {
+            budget: match page.budget {
+                0 => 0,
+                budget => budget.saturating_sub(WRAPPER).max(1),
+            },
+            ..*page
+        };
+        let lines = spill::read_lines(&spill::pieces(&text), artifact.trim(), &page);
         return Ok(crate::prompt::untrusted("attachment", &lines));
     }
     let text = crate::run::quietly(|| spill::read(resources, &facade, &run.conversation_id, artifact))
         .map_err(|error| ToolError::new("read_failed", format!("The artifact could not be read: {error}")))?
         .ok_or_else(missing)?;
     Ok(spill::read_lines(
-        &text,
+        &spill::lines_of(&text),
         &spill::artifact_id(spill::tool_call_of(artifact)),
-        offset,
-        limit,
-        grep,
+        page,
     ))
 }
 

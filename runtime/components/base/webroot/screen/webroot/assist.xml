@@ -86,6 +86,15 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'archive').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- The answer of the tab that follows the conversation to what the page tool asked of it (llm/assist/page.rs). -->
+    <transition name="page" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'page').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="mode" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'mode').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="summarize" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'summarize').disableAuthz().call()</script></actions>
         <default-response type="none"/>
@@ -128,6 +137,11 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="decide" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'decide').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- one call Auto-approve denied, let through once -->
+    <transition name="allowOnce" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'allowOnce').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="preview" method="post" begin-transaction="false">

@@ -129,6 +129,9 @@ struct State {
     /// When a message that changes what is loaded (an open, a close, an unload) was last sent: a status from before it
     /// is not fresh.
     changed_at: Option<Instant>,
+    /// The closes that found the queue to this run full, as their bytes: sent once it reads again ([`Wire::pay`]). One
+    /// unsaid would leave its session taken for as long as the helper runs.
+    owed: Vec<Vec<u8>>,
 }
 
 /// The link of one supervised helper (its runs, one after another).
@@ -294,10 +297,18 @@ impl Wire {
             if matches!(message.body, Body::Open { .. } | Body::Close | Body::Unload { .. }) {
                 state.changed_at = Some(Instant::now());
             }
-            self.link.send_bytes(bytes).map_err(|error| match error {
-                SendError::Full => "the ML helper is not reading its input".to_string(),
-                SendError::Closed => format!("the ML helper is not running{}", tail(&self.link.log_tail())),
-            })
+            let close = matches!(message.body, Body::Close).then(|| bytes.clone());
+            match (self.link.send_bytes(bytes), close) {
+                (Ok(()), _) => Ok(()),
+                (Err(SendError::Full), Some(close)) => {
+                    state.owed.push(close);
+                    Ok(())
+                }
+                (Err(SendError::Full), None) => Err("the ML helper is not reading its input".to_string()),
+                (Err(SendError::Closed), _) => {
+                    Err(format!("the ML helper is not running{}", tail(&self.link.log_tail())))
+                }
+            }
         });
         if sent.is_err() {
             if let Some(spill) = spill {
@@ -305,6 +316,17 @@ impl Wire {
             }
         }
         sent
+    }
+
+    /// Sends the closes that are owed, as far as the queue takes them: with each message of the helper, whose answers to
+    /// the heartbeat come as long as it runs.
+    fn pay(&self, state: &mut State) {
+        while let Some(close) = state.owed.pop() {
+            if self.link.send_bytes(close.clone()).is_err() {
+                state.owed.push(close);
+                return;
+            }
+        }
     }
 
     /// Sends a call to the ready helper (with `generation`, only to that run), its answers on the channel given back
@@ -401,6 +423,7 @@ impl Wire {
             return;
         }
         let mut state = lock(&self.state);
+        self.pay(&mut state);
         if let Body::Status(status) = &message.body {
             state.status = Some((Instant::now(), status.clone()));
             if message.call.is_none() && !state.ready {
@@ -639,6 +662,7 @@ impl Layer for Wire {
         self.generation.fetch_add(1, Ordering::SeqCst);
         state.ready = false;
         state.hello_frame = None;
+        state.owed.clear();
         let pending: Vec<Sender<Reply>> = state.pending.drain().map(|(_, reply)| reply).collect();
         drop(state);
         for reply in pending {

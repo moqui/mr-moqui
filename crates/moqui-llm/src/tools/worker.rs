@@ -135,6 +135,10 @@ impl AgentTool for WorkerTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        super::title::text(args, "message").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let message = args
             .get("message")

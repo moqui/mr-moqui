@@ -66,6 +66,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
         (0, 4, 0)
     );
     assert_eq!(defaults.idle_unload_minutes, 30);
+    assert!(defaults.map_weights && defaults.engine_config().map_weights);
     assert_eq!(defaults.device, DeviceKind::Auto);
     assert_eq!(
         defaults.engine_config().engine,
@@ -94,6 +95,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
             "isolation" => "elsewhere",
             "helper" => "/opt/moqui/moqui-ml-helper-cuda",
             "helper-idle-exit-minutes" => "0",
+            "map-weights" => "false",
             _ => "",
         }
         .to_string()
@@ -110,6 +112,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!(set.helper_idle_exit(), None, "0: the helper never exits idle");
     let config = set.engine_config();
     assert_eq!((config.max_memory_mb, config.download), (8192, DownloadPolicy::Auto));
+    assert!(!config.map_weights, "ml@map-weights false reaches the engine");
     assert_eq!(set.store().location(), Path::new("/data/models"));
 }
 

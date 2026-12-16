@@ -65,10 +65,11 @@ function routeGroups() {
     for (const row of rows(ROUTE_GROUP).sort((a, b) => (a.sequenceNum ?? 0) - (b.sequenceNum ?? 0))) {
         if (row.disabled === "Y") continue
         if (!row.artifactGroupId || !one("moqui.security.ArtifactGroup", {artifactGroupId: row.artifactGroupId})) {
-            ec.logger.error("Device route group " + row.routeGroupId + " names an artifact group that does not exist; left out")
+            ec.logger.error("Device route group " + row.deviceRouteGroupId + " names an artifact group that does not exist; left out")
             continue
         }
-        found.push(map(row))
+        // the answers name the key routeGroupId; it is stored as deviceRouteGroupId (K3)
+        found.push(Object.assign({routeGroupId: row.deviceRouteGroupId}, map(row)))
     }
     return found
 }
@@ -126,7 +127,7 @@ function displayRefusal(account) {
 
 // ===== devices =====
 function evidence(device, fieldName, summary, reason) {
-    configuration.auditRow(ACCOUNT, fieldName, device.displayUserId, device.deviceId, null, summary, reason)
+    configuration.auditRow(ACCOUNT, fieldName, device.displayUserId, device.deviceCredentialId, null, summary, reason)
 }
 function deviceState(row, at) {
     if (row.revokedDate) return {state: "revoked", stateReason: "Revoked"}
@@ -163,14 +164,14 @@ function userLabel(userId) {
 }
 // One device as it is listed: never a hash, a code or a secret.
 function deviceSummary(row, groups, at) {
-    const group = groups.get(row.routeGroupId)
+    const group = groups.get(row.deviceRouteGroupId)
     const display = userLabel(row.displayUserId)
     return Object.assign(
         {
-            deviceId: row.deviceId,
-            deviceName: row.deviceName || row.deviceId,
-            routeGroupId: row.routeGroupId,
-            routeGroupDescription: group?.description || row.routeGroupId,
+            deviceId: row.deviceCredentialId,
+            deviceName: row.deviceName || row.deviceCredentialId,
+            routeGroupId: row.deviceRouteGroupId,
+            routeGroupDescription: group?.description || row.deviceRouteGroupId,
             parameterTitle: group?.parameterTitle || "",
             parameterValue: row.parameterValue || "",
             displayUserId: row.displayUserId,
@@ -198,14 +199,14 @@ function deviceSummary(row, groups, at) {
 function findDevices(p) {
     requireView()
     const at = nowMs()
-    const groups = new Map(rows(ROUTE_GROUP).map(row => [row.routeGroupId, map(row)]))
+    const groups = new Map(rows(ROUTE_GROUP).map(row => [row.deviceRouteGroupId, map(row)]))
     const scoped = p.displayUserIdList == null ? null : new Set(Array.from(p.displayUserIdList).map(text).filter(Boolean))
     let found = find(DEVICE)
-    if (text(p.routeGroupId)) found = found.condition("routeGroupId", text(p.routeGroupId))
+    if (text(p.routeGroupId)) found = found.condition("deviceRouteGroupId", text(p.routeGroupId))
     if (text(p.facilityId)) found = found.condition("facilityId", text(p.facilityId))
     if (text(p.displayUserId)) found = found.condition("displayUserId", text(p.displayUserId))
     if (text(p.parameterValue)) found = found.condition("parameterValue", text(p.parameterValue))
-    if (text(p.deviceId)) found = found.condition("deviceId", text(p.deviceId))
+    if (text(p.deviceId)) found = found.condition("deviceCredentialId", text(p.deviceId))
     let all = Array.from(found.orderBy("-registeredDate").limit(2000).list()).map(map)
     const otherCount = scoped ? all.filter(row => !scoped.has(row.displayUserId)).length : 0
     if (scoped) all = all.filter(row => scoped.has(row.displayUserId))
@@ -252,7 +253,7 @@ function registerDevice(p) {
                 repeated: true,
                 reasonCode: null,
                 reason: "This device is registered; its code was shown once. Revoke it and register again for a new code.",
-                deviceId: first.deviceId,
+                deviceId: first.deviceCredentialId,
                 registrationCode: null,
                 codeExpireDate: ms(first.codeExpireDate)
             }
@@ -282,7 +283,7 @@ function registerDevice(p) {
     value.setFields(
         {
             deviceName,
-            routeGroupId: group.routeGroupId,
+            deviceRouteGroupId: group.routeGroupId,
             parameterValue: parameterValue || null,
             displayUserId: account.userId,
             facilityId: plain(p.facilityId, "The site", 40) || null,
@@ -307,13 +308,13 @@ function registerDevice(p) {
         "Device " + deviceName + " registered for " + group.routeGroupId + (parameterValue ? " (" + parameterValue + ")" : ""),
         reason || null
     )
-    ec.logger.info("Device " + value.deviceId + " registered by " + ec.user.username + " for " + group.routeGroupId)
+    ec.logger.info("Device " + value.deviceCredentialId + " registered by " + ec.user.username + " for " + group.routeGroupId)
     return {
         applied: true,
         repeated: false,
         reasonCode: null,
         reason: null,
-        deviceId: value.deviceId,
+        deviceId: value.deviceCredentialId,
         registrationCode: made.code,
         codeExpireDate: withCode ? now + codeMinutes * MINUTE : null
     }
@@ -323,7 +324,7 @@ function registerDevice(p) {
 // registration, within fifteen minutes of it. The write holds only while the registration has no code, so two asks show one.
 function issueDeviceCode(p) {
     requireManage()
-    const device = text(p.deviceId) ? find(DEVICE).condition("deviceId", text(p.deviceId)).forUpdate(true).one() : null
+    const device = text(p.deviceId) ? find(DEVICE).condition("deviceCredentialId", text(p.deviceId)).forUpdate(true).one() : null
     if (!device) return refused("DEVICE_UNAVAILABLE", "Device " + text(p.deviceId) + " is not available")
     if (device.registeredByUserId !== ec.user.userId)
         return refused("NOT_REGISTRAR", ec.l10n.localize("The code is shown to the administrator who registered the device"))
@@ -338,12 +339,12 @@ function issueDeviceCode(p) {
     const made = UserSecurityChecks.newDeviceCode()
     device.setFields({registrationCodeHash: made.codeHash, codeExpireDate: iso(now + codeMinutes * MINUTE)}, true, null, null)
     device.update()
-    evidence(device, "deviceRegistered", "The registration code of " + (device.deviceName || device.deviceId) + " was shown to its registrar", null)
+    evidence(device, "deviceRegistered", "The registration code of " + (device.deviceName || device.deviceCredentialId) + " was shown to its registrar", null)
     return {
         applied: true,
         reasonCode: null,
         reason: null,
-        deviceId: device.deviceId,
+        deviceId: device.deviceCredentialId,
         deviceName: device.deviceName,
         registrationCode: made.code,
         codeExpireDate: now + codeMinutes * MINUTE
@@ -354,16 +355,16 @@ function issueDeviceCode(p) {
 // holds its identity. A revoked device stays revoked; revoking it again answers the first revocation.
 function revokeDevice(p) {
     requireManage()
-    const device = text(p.deviceId) ? one(DEVICE, {deviceId: text(p.deviceId)}) : null
+    const device = text(p.deviceId) ? one(DEVICE, {deviceCredentialId: text(p.deviceId)}) : null
     if (!device) return refused("DEVICE_UNAVAILABLE", "Device " + text(p.deviceId) + " is not available")
-    if (device.revokedDate) return {applied: true, repeated: true, reasonCode: null, reason: null, deviceId: device.deviceId}
+    if (device.revokedDate) return {applied: true, repeated: true, reasonCode: null, reason: null, deviceId: device.deviceCredentialId}
     const reason = plain(p.reason, "The reason")
     const now = iso(nowMs())
     device.setFields({revokedDate: now, revokedByUserId: ec.user.userId, stopReason: "revoked"}, true, null, null)
     device.update()
-    evidence(device, "deviceRevoked", "Device " + (device.deviceName || device.deviceId) + " revoked", reason || null)
-    ec.logger.info("Device " + device.deviceId + " revoked by " + ec.user.username)
-    return {applied: true, repeated: false, reasonCode: null, reason: null, deviceId: device.deviceId}
+    evidence(device, "deviceRevoked", "Device " + (device.deviceName || device.deviceCredentialId) + " revoked", reason || null)
+    ec.logger.info("Device " + device.deviceCredentialId + " revoked by " + ec.user.username)
+    return {applied: true, repeated: false, reasonCode: null, reason: null, deviceId: device.deviceCredentialId}
 }
 
 // redeem#Device: the browser of this request becomes the device of the code, once. One answer for every refusal, so the
@@ -371,15 +372,15 @@ function revokeDevice(p) {
 function redeemDevice(p) {
     const out = UserSecurityChecks.redeemDeviceCode(String(p.code ?? ""))
     if (!out.redeemed) return {redeemed: false, reason: ec.l10n.localize("That code is not valid, was already used or has expired"), homePath: null}
-    const group = one(ROUTE_GROUP, {routeGroupId: out.routeGroupId})
+    const group = one(ROUTE_GROUP, {deviceRouteGroupId: out.routeGroupId})
     return {redeemed: true, reason: null, homePath: group?.homePath || "/Device"}
 }
 // get#DeviceStatus: what the browser of this request is registered as, for the device page: its name and where it opens.
 function deviceStatus() {
     const current = UserSecurityChecks.currentDevice()
     if (!current) return {registered: false, deviceName: null, homePath: null}
-    const device = one(DEVICE, {deviceId: current.deviceId})
-    const group = one(ROUTE_GROUP, {routeGroupId: current.routeGroupId})
+    const device = one(DEVICE, {deviceCredentialId: current.deviceId})
+    const group = one(ROUTE_GROUP, {deviceRouteGroupId: current.routeGroupId})
     return {registered: true, deviceName: device?.deviceName || "", homePath: group?.homePath || null}
 }
 

@@ -245,7 +245,8 @@ fn consume(canvas: &Canvas, nonce: &str) -> bool {
     found.get()
 }
 
-fn signal(caller: &Caller, payload: &Json) {
+/// A signal to the user's tabs, whether or not a run works.
+pub(super) fn signal(caller: &Caller, payload: &Json) {
     crate::run::events::send_signal(&Arc::downgrade(&caller.factory), &caller.user_id, payload);
 }
 
@@ -289,6 +290,8 @@ fn canvas_turn(caller: &Caller, params: &Params, canvas: &Canvas, text: &str, id
     if params.text("clientId").is_none() {
         map.insert("clientId".to_string(), Value::string("canvas"));
     }
+    // the canvas's own text is the agent's
+    map.remove("typed");
     write::turn(caller, &Params::new(map))
 }
 

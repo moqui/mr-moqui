@@ -3,13 +3,13 @@
 const boards = ec.resource.script('component://framework/service/org/moqui/call/CallBoards.js')
 const empty = () => ({kind:null, callLegId:null, requests:[]})
 function read(session) {
-    if (!session.stageState) return empty()
+    if (!session.stageStateJson) return empty()
     try {
-        const stage = JSON.parse(session.stageState)
+        const stage = JSON.parse(session.stageStateJson)
         if (stage && typeof stage === 'object' && Array.isArray(stage.requests)) return stage
     } catch (_) { /* logged below */ }
     // one unreadable stage must not stop the call: it is logged and treated as nobody presenting
-    ec.logger.error(`Call ${session.callSessionId} has an unreadable stage, treated as empty: ${String(session.stageState).slice(0, 200)}`)
+    ec.logger.error(`Call ${session.callSessionId} has an unreadable stage, treated as empty: ${String(session.stageStateJson).slice(0, 200)}`)
     return empty()
 }
 /**
@@ -24,7 +24,7 @@ function lostBrowser(session, before, after, reason) {
 function store(session, stage) {
     if (stage.requested) for (const key of Object.keys(stage.requested)) if (!stage.requests.includes(key)) delete stage.requested[key]
     const value = stage.callLegId || stage.requests.length ? JSON.stringify(stage) : null
-    if ((session.stageState || null) === value) return false
+    if ((session.stageStateJson || null) === value) return false
     const old = read(session)
     // another presenter stopped: a presenter paused for it may take the stage back, which its hosts are told
     if (old.callLegId && old.kind !== 'browser' && !stage.callLegId) {
@@ -32,7 +32,7 @@ function store(session, stage) {
             .parameters({callSessionId: session.callSessionId}).registerOnCommit()
     }
     if (old.wikiPageId && old.wikiPageId !== stage.wikiPageId) boards.close(session,old.wikiPageId)
-    session.set('stageState', value)
+    session.set('stageStateJson', value)
     return true
 }
 function leave(session, legId) {
@@ -63,6 +63,9 @@ function present(session,stage,leg,kind,pageId) {
         delete stage.inkEmbedded
         if (kind === 'screen' || kind === 'browser') stage.inkEpoch = Number(session.revision || 0) + 1
         else delete stage.inkEpoch
+        delete stage.assistLook
+        const look = kind === 'screen' ? lookOf(session, leg) : null
+        if (look) stage.assistLook = look
     }
     let data={}
     if (kind==='board') {
@@ -92,6 +95,27 @@ const one = (entity, fields) => ec.entity.find('moqui.call.' + entity).condition
 function personOf(legId) {
     const leg = one('CallLeg', {callLegId:legId})
     return leg?.statusId === 'ClsAnswered' ? one('CallParticipant', {callParticipantId:leg.callParticipantId}) : null
+}
+/**
+ * Whether Assist may look at what a leg shares (docs/ai/Assist.md, A shared screen): null unless a host let it and the share
+ * is of someone signed in, from their own page (a phone's share and a guest's are never looked at); else on, or off when
+ * that person turned it off in this call, on whatever page.
+ */
+function lookOf(session, legId) {
+    const captions = one('CallCaptions', {callSessionId:session.callSessionId})
+    if (captions?.assistOn !== 'Y' || captions.assistLookOn !== 'Y') return null
+    const person = personOf(legId)
+    if (!person?.userId || person.identityKindEnumId === 'CikGuest' || person.roleEnumId === 'CprGuest' ||
+        one('CallLeg', {callLegId:legId})?.legTypeEnumId !== 'CltWeb') return null
+    return person.assistLookOff === 'Y' ? 'off' : 'on'
+}
+/** Whether Assist may look changed: the share on the stage says so to everyone. */
+function lookChanged(session) {
+    const stage = read(session)
+    const look = stage.kind === 'screen' && stage.callLegId ? lookOf(session, stage.callLegId) : null
+    if (look) stage.assistLook = look
+    else delete stage.assistLook
+    return store(session, stage)
 }
 function setMode(session, mode) {
     const stage = read(session)
@@ -154,6 +178,13 @@ function change(p, engine) {
         } else {
             stage.inkEmbedded = p.embedded === true
         }
+    } else if (p.action === 'assistLook') {
+        // one's own choice, at any time, for all one shares in the call: kept with the person, so a page loaded again, another
+        // device and the next share have it. Nobody sets another's, a host neither.
+        if (!['on','off'].includes(p.mode)) return engine.refuse('badRequest','Unknown choice')
+        actor.set('assistLookOff', p.mode === 'off' ? 'Y' : null)
+        actor.update()
+        if (stage.assistLook && personOf(stage.callLegId)?.callParticipantId === actor.callParticipantId) stage.assistLook = p.mode
     } else if (p.action === 'lower') {
         if (target !== leg && !host) return engine.refuse('notAllowed', 'Only a host may dismiss another request')
         stage.requests = stage.requests.filter(id => id !== target)
@@ -175,4 +206,4 @@ function change(p, engine) {
     }
     return {stage:current, stageRevision:Number(session.revision), shareModeEnumId:mode}
 }
-;({read, end, leave, rebound, setMode, change, recurring, presentFor})
+;({read, end, leave, rebound, setMode, change, recurring, presentFor, lookChanged})

@@ -102,6 +102,8 @@ fn pdf_library() -> moqui_core::screen::PdfLibrary {
         main: std::fs::read_to_string(libs.join("pdf.min.mjs")).expect("pdf.min.mjs; run ./moq build-js"),
         worker: std::fs::read_to_string(libs.join("pdf.worker.min.mjs"))
             .expect("pdf.worker.min.mjs; run ./moq build-js"),
+        openjpeg: std::fs::read(libs.join("openjpeg.wasm")).expect("openjpeg.wasm; run ./moq build-js"),
+        jbig2: std::fs::read(libs.join("jbig2.wasm")).expect("jbig2.wasm; run ./moq build-js"),
     }
 }
 
@@ -127,6 +129,8 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
         max_size: 400,
         text_pages: 5,
         max_chars: 10_000,
+        range: None,
+        stop: None,
     };
     // The modules are imported from data: URLs while every request of the page is failed.
     let preview = engine.preview(&request).expect("a preview");
@@ -157,6 +161,94 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
         .expect("text");
     assert!(text_only.png.is_empty());
     assert_eq!(text_only.text, "Preview");
+
+    // Page by page: the second, with no text, is drawn; with a page of text only when every page is asked for.
+    let pages = engine
+        .render(
+            "<!DOCTYPE html><html><body><p>The first page has this line of text.</p>\
+             <div style='break-before: page; width: 200px; height: 200px; background: #c00'></div>\
+             <div style='break-before: page; width: 200px; height: 200px; background: #00c'></div></body></html>",
+        )
+        .expect("PDF bytes");
+    let read = |draw_all: bool, from: u32, images: u32| {
+        let range = moqui_core::screen::PdfPageRange {
+            from,
+            to: 9,
+            images,
+            draw_all,
+        };
+        let read = engine.preview(&moqui_core::screen::PdfPreviewRequest {
+            pdf: &pages,
+            range: Some(range),
+            ..request
+        });
+        let read = read.expect("pages");
+        assert_eq!(read.pages, 3);
+        read.list
+            .into_iter()
+            .map(|page| (page.number, page.scan, page.png.starts_with(b"\x89PNG"), page.text))
+            .collect::<Vec<_>>()
+    };
+    let list = read(false, 1, 1);
+    assert!(list[0].3.contains("this line of text"), "{list:?}");
+    assert_eq!(
+        list.iter()
+            .map(|(number, scan, drawn, _)| (*number, *scan, *drawn))
+            .collect::<Vec<_>>(),
+        [(1, false, false), (2, true, true), (3, true, false)]
+    );
+    assert!(read(true, 1, 2)[0].2);
+    assert_eq!(read(false, 3, 1)[0].0, 3);
+
+    // A JPEG 2000 and a JBIG2 scan are drawn by the vendored decoders; a broken one, or one with no decoder, says so.
+    let scan = |pdf: &[u8], library: &moqui_core::screen::PdfLibrary| {
+        let range = moqui_core::screen::PdfPageRange {
+            from: 1,
+            to: 1,
+            images: 1,
+            draw_all: false,
+        };
+        let read = engine.preview(&moqui_core::screen::PdfPreviewRequest {
+            pdf,
+            library,
+            range: Some(range),
+            ..request
+        });
+        let page = read.expect("a page").list.remove(0);
+        let corner = image::load_from_memory(&page.png)
+            .unwrap()
+            .to_rgb8()
+            .get_pixel(20, 20)
+            .0;
+        (page.undrawn, corner)
+    };
+    let jpeg2000 = include_bytes!("../fixtures/pdf/jpeg2000.pdf");
+    let (undrawn, corner) = scan(jpeg2000, &library);
+    assert!(!undrawn && corner[0] > 180 && corner[1] < 60, "red: {corner:?}");
+    assert_eq!(
+        scan(include_bytes!("../fixtures/pdf/jbig2.pdf"), &library),
+        (false, [0, 0, 0])
+    );
+    let broken: Vec<u8> = {
+        let at = jpeg2000.windows(2).position(|bytes| bytes == b"\xff\x52").unwrap();
+        let mut broken = jpeg2000.to_vec();
+        broken[at..at + 12].fill(0);
+        broken
+    };
+    assert_eq!(scan(&broken, &library), (true, [255, 255, 255]));
+    let none = moqui_core::screen::PdfLibrary {
+        openjpeg: Vec::new(),
+        ..pdf_library()
+    };
+    assert_eq!(scan(jpeg2000, &none), (true, [255, 255, 255]));
+
+    // A read whose run was canceled ends at once.
+    let stop: moqui_core::screen::PdfStop = std::sync::Arc::new(|| true);
+    let stopped = engine.preview(&moqui_core::screen::PdfPreviewRequest {
+        stop: Some(&stop),
+        ..request
+    });
+    assert!(stopped.unwrap_err().message().contains("stopped"));
 
     // Not a PDF: an error, and the engine goes on.
     let bad = engine.preview(&moqui_core::screen::PdfPreviewRequest {

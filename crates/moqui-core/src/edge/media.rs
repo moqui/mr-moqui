@@ -270,7 +270,7 @@ fn turn_salt(row: &crate::entity::EntityValue) -> String {
             .map(moqui_lib::object::to_plain_string)
             .unwrap_or_default()
     };
-    format!("{}|{}", text("keyFingerprint"), text("pairedDate"))
+    format!("{}|{}", text("keyHash"), text("pairedDate"))
 }
 
 /// On a node that takes links, the active pairings (`EdgeClientActive`) by id, each with what its TURN secret is
@@ -284,7 +284,7 @@ pub fn active_pairings(facade: &crate::entity::EntityFacade) -> Result<Vec<(Stri
         .find("moqui.edge.EdgeClient")?
         .eq("statusId", moqui_lib::object::Value::string("EdgeClientActive"))
         .select_field("pairedNodeId")
-        .select_field("keyFingerprint")
+        .select_field("keyHash")
         .select_field("pairedDate")
         .order_by("pairedNodeId", false)
         .disable_authz()
@@ -315,8 +315,8 @@ pub fn pairing_turn_salt(
         .find("moqui.edge.EdgeClient")?
         .eq("pairedNodeId", moqui_lib::object::Value::string(node))
         .eq("statusId", moqui_lib::object::Value::string("EdgeClientActive"))
-        .eq("keyFingerprint", moqui_lib::object::Value::string(key_fingerprint))
-        .select_field("keyFingerprint")
+        .eq("keyHash", moqui_lib::object::Value::string(key_fingerprint))
+        .select_field("keyHash")
         .select_field("pairedDate")
         .disable_authz()
         .one()?

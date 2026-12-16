@@ -18,18 +18,26 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========================================================= -->
 
     <entity entity-name="ScreenPathAlias" package="moqui.screen" use="configuration" cache="true">
-        <field name="aliasPath" type="text-medium" is-pk="true"/>
-        <field name="fromDate" type="date-time" is-pk="true"/>
-        <field name="thruDate" type="date-time"/>
+        <description>Each redirect has a stable ID. When periods overlap, the latest effective start wins.</description>
+        <field name="screenPathAliasId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.screen.ScreenPathAlias')"/>
+        <field name="aliasPath" type="text-medium" not-null="true" create-only="true" audit-identity="true"/>
+        <field name="fromDate" type="date-time" not-null="true" default="ec.user.nowTimestamp"
+                audit-identity="true" enable-audit-log="true"/>
+        <field name="thruDate" type="date-time" enable-audit-log="true"/>
         <field name="screenPath" type="text-medium"/>
+        <index name="SCREEN_ALIAS_PERIOD" unique="true">
+            <index-field name="aliasPath"/><index-field name="fromDate"/>
+        </index>
     </entity>
     <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration">
         <description>For scheduled screen renders to send by email and/or write to a resource location. Primarily intended for use
             on report screens with a form-list and saved-finds enabled, referencing the formListFindId for saved columns, parameters, etc.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
-        <field name="reportDefinitionId" type="id-long"/>
-        <field name="reportOwnerId" type="id"/>
-        <field name="paused" type="text-indicator"/>
+        <!-- A report schedule's own facts (its definition, owner, delivery mode, cap, pause reason and revision) are its
+            moqui.report.ReportSchedule (plans/archive/data-model-review/Framework-Content.md 2.7) -->
+        <field name="paused" type="text-indicator"><description>Y: the runner skips it (render#ScheduledScreens), a
+            screen schedule or a report schedule alike</description></field>
         <field name="screenPath" type="text-medium"/>
         <field name="formListFindId" type="id"/>
         <field name="renderMode" type="text-short"><description>Defaults to 'csv', can also use 'html-print' (or its older name 'xsl-fo'), with PDF rendering through the PDF renderer, or 'xlsx'</description></field>
@@ -44,16 +52,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emailSubject" type="text-long"/>
         <field name="userId" type="id"><description>Send email to UserAccount.emailAddress for the user</description></field>
         <field name="userGroupId" type="id"><description>Send email to UserAccount.emailAddress for each user in the group</description></field>
-        <field name="deliveryMode" type="text-short"><description>A report schedule's delivery (crates/moqui-report/src/delivery.rs):
-            empty for an owner-mode schedule (create#Schedule and the screen schedules), personal (the owner alone) or group
-            (owner-equivalent recipients, each sent their own message), set by store#Schedule and never by its caller</description></field>
-        <field name="recipientCap" type="number-integer"><description>The most recipients a group schedule delivers to, at most
-            the instance preference report.groupRecipientCeiling</description></field>
-        <field name="pausedReason" type="text-short"><description>Why a report schedule is paused other than by its owner:
-            owner-disabled (pause#OwnedSchedules, or a run that found its owner inactive) or transfer-pending
-            (transfer#DefinitionOwner, until the new owner resumes it)</description></field>
-        <field name="versionNumber" type="number-integer"><description>The revision store#Schedule, pause#Schedule and a
-            transfer advance; a stale expectedRevision is refused</description></field>
         <!-- FUTURE: consider adding 'topic' field for sending a Notification when a screen render is done, along with info about
             email or location; would be useful for more secure reports so user gets a notification (internal or email) and then can
             view the saved report through a browser if they have access -->
@@ -63,11 +61,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserGroup" short-alias="userGroup"/>
     </entity>
     <entity entity-name="ScreenScheduledLock" package="moqui.screen" use="transactional" cache="never">
-        <description>Runtime data for a scheduled ServiceJob (with a cronExpression), managed automatically by the service job runner.</description>
+        <description>Last occurrence of a scheduled screen and the active report lease, timed by the database.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
         <field name="lastRunTime" type="date-time"/>
-        <field name="reportRunningUntil" type="number-integer"/>
-        <field name="reportRunId" type="id-long"/>
+        <field name="leaseExpireDate" type="date-time"/>
+        <field name="leaseToken" type="text-medium"/>
         <relationship type="one" related="moqui.screen.ScreenScheduled"/>
     </entity>
     <view-entity entity-name="ScreenScheduledAndFind" package="moqui.screen">
@@ -125,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
         the latest 50 per user; read only for the current user, each record's screen rendered again as the user when listed. -->
     <entity entity-name="UserRecentRecord" package="moqui.screen" use="transactional" cache="never">
         <field name="userId" type="id" is-pk="true"/>
-        <field name="recordEntity" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
+        <field name="recordEntityName" type="text-medium" is-pk="true"><description>The record's entity name, as the screen's
             context element gives it.</description></field>
         <field name="recordId" type="text-medium" is-pk="true"/>
         <field name="appName" type="text-short"><description>The first name of the screen's path under the apps root

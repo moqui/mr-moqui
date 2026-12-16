@@ -167,7 +167,7 @@ pub fn slot_of(facade: &EntityFacade, bridge_id: &str) -> Result<Option<Slot>, L
                 .unwrap_or(Json::Null),
         },
         status: text(&row, "statusId").unwrap_or_default(),
-        error: text(&row, "lastErrorText"),
+        error: text(&row, "lastError"),
         stamp: text(&row, "lastUpdatedStamp"),
     }))
 }
@@ -698,7 +698,7 @@ impl Coordinator {
                 ]))
                 .select_field("chatBridgeId")
                 .select_field("statusId")
-                .select_field("lastErrorText")
+                .select_field("lastError")
                 .select_field("lastUpdatedStamp")
                 .disable_authz()
                 .list()
@@ -728,7 +728,7 @@ impl Coordinator {
                 if let Some(known) = state.known.get(&id) {
                     let mut slot = lock(&known.slot);
                     slot.status = text(row, "statusId").unwrap_or_default();
-                    slot.error = text(row, "lastErrorText");
+                    slot.error = text(row, "lastError");
                 }
             } else {
                 match slot_of(facade, &id) {

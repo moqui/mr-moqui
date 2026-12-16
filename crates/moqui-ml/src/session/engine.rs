@@ -129,6 +129,8 @@ pub struct EngineConfig {
     pub stop_grace: Duration,
     /// A session's script heap before its working memory: see [`script_heap_bytes`].
     pub heap_floor_mb: u64,
+    /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (weights/gguf.rs; on Unix only).
+    pub map_weights: bool,
 }
 
 impl Default for EngineConfig {
@@ -152,6 +154,7 @@ impl Default for EngineConfig {
             load_timeout: Duration::from_secs(600),
             stop_grace: Duration::from_secs(2),
             heap_floor_mb: 256,
+            map_weights: true,
         }
     }
 }
@@ -163,10 +166,15 @@ pub type ModelLogger = Arc<dyn Fn(&str, LogLevel, &str) + Send + Sync>;
 #[derive(Clone)]
 pub struct EngineHooks {
     pub logger: ModelLogger,
-    pub memory: Arc<dyn Fn() -> Memory + Send + Sync>,
+    /// The host's memory now, with the bytes loaded models hold as mapped file pages ([`State::mapped_held`]) taken
+    /// out of an available figure that counts the page cache as free ([`hardware::memory_less_mapped`]).
+    pub memory: HostMemory,
     /// A GPU's memory now ([`device::gpu_memory`]; a test's own); `None` where it is not known.
     pub device_memory: DeviceMemory,
 }
+
+/// How the engine reads the host's memory ([`EngineHooks::memory`]), given the mapped bytes loaded models hold.
+pub type HostMemory = Arc<dyn Fn(u64) -> Memory + Send + Sync>;
 
 /// How the engine reads a GPU's memory ([`EngineHooks::device_memory`]).
 pub type DeviceMemory = Arc<dyn Fn(&Device) -> Option<Memory> + Send + Sync>;
@@ -181,7 +189,7 @@ impl Default for EngineHooks {
                 LogLevel::Warn => tracing::warn!(model, "{text}"),
                 LogLevel::Error => tracing::error!(model, "{text}"),
             }),
-            memory: Arc::new(hardware::memory),
+            memory: Arc::new(hardware::memory_less_mapped),
             device_memory: Arc::new(device::gpu_memory),
         }
     }
@@ -229,15 +237,17 @@ impl ModelSpec {
         moqui_ml_proto::types::ModelSpec::from_catalog(entry, store, script, on).map(ModelSpec::from)
     }
 
-    /// Sessions are reused only for the same model, script, settings, device and dtype.
+    /// Sessions are reused only for the same model, script, settings, device, dtype and files (a vision tower that came
+    /// since).
     fn key(&self) -> String {
         format!(
-            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            "{}\u{1}{}\u{1}{}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.id,
             self.script.display(),
             self.settings,
             self.device,
-            self.dtype
+            self.dtype,
+            self.files
         )
     }
 }
@@ -396,6 +406,8 @@ struct Slot {
     /// The GPU it holds its weights on (`cuda:0`), and what its admission counted there.
     gpu: Option<String>,
     gpu_charged: u64,
+    /// What of its weights on the host are a file's pages ([`Placement::mapped`]).
+    mapped: u64,
     control: Arc<Control>,
     /// `None` while it loads.
     tx: Option<Sender<ToWorker>>,
@@ -511,6 +523,20 @@ impl State {
         self.held(None, &[]).0
     }
 
+    /// What loaded models hold on the host as a file's pages (a GGUF mapped on the CPU), each set of weights once.
+    /// The system counts these pages available while they are in its page cache, and reclaims them under pressure, so
+    /// a model loaded on that figure would push them out and leave the loaded model reading its weights from disk at
+    /// each token: they are taken out of it, as weights in the process's own memory are by the system itself. A load
+    /// under way is not in it: it is charged whole ([`Inner::admit`]'s `loading`).
+    fn mapped_held(&self) -> u64 {
+        let mut mapped: HashMap<&str, u64> = HashMap::new();
+        for slot in self.slots.iter().filter(|s| !s.loading && s.mapped > 0) {
+            let m = mapped.entry(slot.weights_key.as_str()).or_default();
+            *m = (*m).max(slot.mapped);
+        }
+        mapped.values().fold(0u64, |sum, m| sum.saturating_add(*m))
+    }
+
     /// What loads under way on the GPU `gpu` will take there.
     fn gpu_loading(&self, gpu: &str) -> u64 {
         self.slots
@@ -549,31 +575,46 @@ struct Inner {
     handles: AtomicUsize,
     /// What a spec needs on a GPU, by its key, the GPU and the need it came with ([`Inner::placement`]).
     gpu_needs: Mutex<HashMap<String, Need>>,
+    /// What a model keeps on the host as its files' mapped pages, by its key and device ([`Inner::mapped_bytes`]).
+    mapped_bytes: Mutex<HashMap<String, u64>>,
 }
 
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
     map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The session threads still running, counted until each has dropped its runtime and tensors, so that a shutdown can
-/// wait for them: a thread still on a GPU when the process exits crashes it on NVIDIA's Vulkan driver, and an engine
-/// opened next would load its weights beside the ones not yet freed (plans/archive/ML-Burn-Engine.md §7).
+/// The session threads still running, by their slots' ids, each until it has dropped its runtime and tensors and given
+/// their memory back, so that a shutdown can wait for them: a thread still on a GPU when the process exits crashes it
+/// on NVIDIA's Vulkan driver, and an engine opened next would load its weights beside the ones not yet freed
+/// (plans/archive/ML-Burn-Engine.md §7). An unload waits for the threads it ended, and a load for those whose slots
+/// went to make room for it: a free memory read before they are through (admission's, Qwen4's plan) counts their
+/// models in.
 #[derive(Default)]
 struct Workers {
-    live: Mutex<usize>,
+    live: Mutex<HashSet<u64>>,
     ended: Condvar,
 }
 
 impl Workers {
-    fn count(&self) -> MutexGuard<'_, usize> {
+    fn live(&self) -> MutexGuard<'_, HashSet<u64>> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits until no session thread runs, for at most `limit`; the threads still running.
     fn wait(&self, limit: Duration) -> usize {
+        self.wait_while(limit, |live| !live.is_empty())
+    }
+
+    /// Waits until the threads of `slots` have ended, for at most `limit`.
+    fn wait_for(&self, slots: &[u64], limit: Duration) {
+        self.wait_while(limit, |live| slots.iter().any(|id| live.contains(id)));
+    }
+
+    /// Waits while `running` says so of the live threads, for at most `limit`; how many are live then.
+    fn wait_while(&self, limit: Duration, running: impl Fn(&HashSet<u64>) -> bool) -> usize {
         let deadline = Instant::now() + limit;
-        let mut live = self.count();
-        while *live > 0 {
+        let mut live = self.live();
+        while running(&live) {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -584,24 +625,23 @@ impl Workers {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        *live
+        live.len()
     }
 }
 
-/// Held by a session thread for its whole run, the last thing it drops: it counts the thread as ended.
-struct WorkerGuard(Arc<Workers>);
+/// Held by the thread of a slot (its id) for its whole run, the last thing it drops: it says the thread ended.
+struct WorkerGuard(Arc<Workers>, u64);
 
 impl WorkerGuard {
-    fn new(workers: &Arc<Workers>) -> WorkerGuard {
-        *workers.count() += 1;
-        WorkerGuard(Arc::clone(workers))
+    fn new(workers: &Arc<Workers>, slot: u64) -> WorkerGuard {
+        workers.live().insert(slot);
+        WorkerGuard(Arc::clone(workers), slot)
     }
 }
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        let mut live = self.0.count();
-        *live = live.saturating_sub(1);
+        self.0.live().remove(&self.1);
         self.0.ended.notify_all();
     }
 }
@@ -663,6 +703,7 @@ impl Engine {
             workers: Arc::default(),
             handles: AtomicUsize::new(1),
             gpu_needs: Mutex::new(HashMap::new()),
+            mapped_bytes: Mutex::new(HashMap::new()),
         });
         if inner.config.idle_unload_minutes > 0 {
             let weak = Arc::downgrade(&inner);
@@ -875,6 +916,7 @@ impl Engine {
             charged,
             gpu: place.gpu.clone(),
             gpu_charged,
+            mapped: place.mapped,
             control: Arc::clone(&control),
             tx: None,
             affinities: VecDeque::new(),
@@ -883,17 +925,26 @@ impl Engine {
         });
         let index = st.slots.len() - 1;
         st.serve(index, bounds.affinity);
+        // the threads of slots that went (idle ones unloaded for this load's room among them)
+        let mut leaving: Vec<u64> = inner.workers.live().iter().copied().collect();
+        leaving.retain(|live| !st.slots.iter().any(|s| s.id == *live));
         drop(st);
-        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device);
+        // on Metal what it maps is the GPU's, whose figure counts it (device::gpu_memory)
+        let maps_on_host = !device.is_metal();
+        let started = Inner::spawn(inner, spec, id, Arc::clone(&control), &need, device, leaving);
         let mut st = inner.lock();
         match started {
-            Ok((tx, places)) => {
+            Ok((tx, made)) => {
                 if let Some(slot) = st.slots.iter_mut().find(|s| s.id == id) {
                     slot.tx = Some(tx.clone());
                     slot.loading = false;
                     // a shared model holds the sessions its script says once loaded (1 until then, with none set)
                     if slot.capacity > 0 {
-                        slot.capacity = places.max(1);
+                        slot.capacity = made.places.max(1);
+                    }
+                    // what it mapped by the plan it loaded with, over the estimate made before the load
+                    if let Some(mapped) = made.mapped_bytes.filter(|_| maps_on_host) {
+                        slot.mapped = mapped;
                     }
                 }
                 // sessions waiting to share it
@@ -942,10 +993,17 @@ impl Engine {
         session.call(request)
     }
 
+    /// The host's memory as admission reads it: its available figure less the mapped weights of loaded models where it
+    /// counts them free ([`EngineHooks::memory`]).
+    pub fn host_memory(&self) -> Memory {
+        let mapped = self.inner.lock().mapped_held();
+        (self.inner.hooks.memory)(mapped)
+    }
+
     /// How a model with `need` would fit now (System's mark); `model` is its id, whose loaded weights are shared.
     pub fn fit(&self, model: &str, need: &Need) -> Fit {
         let st = self.inner.lock();
-        let memory = (self.inner.hooks.memory)();
+        let memory = (self.inner.hooks.memory)(st.mapped_held());
         let limit = self.inner.limit();
         let shared = st.slots.iter().any(|s| s.model == model);
         let need_now = if shared { need.working_bytes } else { need.total() };
@@ -972,7 +1030,9 @@ impl Engine {
     pub fn fit_spec(&self, spec: &ModelSpec) -> FitReport {
         let inner = &self.inner;
         let host = |need: Need| {
-            let memory = (inner.hooks.memory)();
+            // the figure admission reads: less the mapped weights of loaded models
+            let mapped = inner.lock().mapped_held();
+            let memory = (inner.hooks.memory)(mapped);
             FitReport {
                 fit: self.fit(&spec.id, &need),
                 device: None,
@@ -1077,15 +1137,23 @@ impl Engine {
         self.inner.lock().queues.get(&mode).map_or(0, VecDeque::len)
     }
 
-    /// Unloads the idle sessions of `model` (System's Unload); a busy one stays until its caller lets it go. Answers
-    /// how many were unloaded.
+    /// Unloads the idle sessions of `model` (System's Unload); a busy one stays until its caller lets it go and its
+    /// model has a fresh state. Waits for their memory to be given back (for at most `stop_grace`; a tenth of
+    /// a second or so for a model that fills two GPUs). Answers how many were unloaded.
     pub fn unload(&self, model: &str) -> usize {
         let mut st = self.inner.lock();
-        let before = st.slots.len();
-        st.slots.retain(|s| s.busy || s.model != model);
-        let gone = before - st.slots.len();
+        let mut gone = Vec::new();
+        st.slots.retain(|s| {
+            let stays = s.busy || s.model != model;
+            if !stays {
+                gone.push(s.id);
+            }
+            stays
+        });
         self.inner.dispatch(&mut st);
-        gone
+        drop(st);
+        self.inner.workers.wait_for(&gone, self.inner.config.stop_grace);
+        gone.len()
     }
 
     /// Unloads the sessions idle since before `now` less `ml@idle-unload-minutes` (the unloader calls it).
@@ -1181,6 +1249,11 @@ struct Placement {
     gpu: Option<String>,
     /// The weights at the dtype they load at there, and the working memory.
     need: Need,
+    /// What of the weights the host holds as a file's pages, not the process's own memory: a GGUF's on the CPU, which
+    /// the loader maps (weights/gguf.rs), and the experts a model that places itself keeps in RAM (Qwen4's, mapped
+    /// from its body). Its quantized blocks are the file's; the repacked tiles built beside them at the first multiply
+    /// are not counted, as they were not before the blocks were mapped.
+    mapped: u64,
 }
 
 impl Placement {
@@ -1239,6 +1312,17 @@ fn working_of(need: &Need) -> u64 {
 /// conversations in (its `parked_mb`), and leaves the GPUs to it.
 fn places_itself(spec: &ModelSpec) -> bool {
     spec.settings.get("places_itself").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
+/// The bytes of the quantized tensors of `spec`'s GGUF files, which a load on the CPU maps rather than copies
+/// (weights/gguf.rs; its f32, f16 and bf16 tensors are dequantized into memory of its own); `None` when a header does
+/// not read (a file not there yet).
+fn gguf_quantized_bytes(spec: &ModelSpec) -> Option<u64> {
+    let mut total = 0u64;
+    for file in spec.files.iter().filter(|f| extension(f) == "gguf") {
+        total = total.saturating_add(crate::weights::gguf::quantized_bytes(&spec.dir.join(file))?);
+    }
+    Some(total)
 }
 
 /// The sessions that share one loaded model of `spec` at once, before it loads: its settings' `contexts` (1, a whole
@@ -1353,12 +1437,15 @@ impl Inner {
                     working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
                     exact: true,
                 },
+                mapped: self.mapped_bytes(spec, device),
             };
         }
         if device.is_cpu() {
+            let need = self.effective_need(spec, None);
             return Placement {
                 gpu: None,
-                need: self.effective_need(spec, None),
+                need,
+                mapped: self.mapped_bytes(spec, device),
             };
         }
         let gpu = device::device_name(device);
@@ -1367,6 +1454,7 @@ impl Inner {
             return Placement {
                 gpu: Some(gpu),
                 need: *need,
+                mapped: 0,
             };
         }
         let class = DeviceKind::parse(&gpu)
@@ -1385,7 +1473,57 @@ impl Inner {
             }
             None => spec.need,
         };
-        Placement { gpu: Some(gpu), need }
+        Placement {
+            gpu: Some(gpu),
+            need,
+            mapped: 0,
+        }
+    }
+
+    /// What `spec` keeps on the host as its files' mapped pages when it loads on `device`, the CPU (none on another,
+    /// whose tensors are read and uploaded): a GGUF's quantized tensors ([`gguf_quantized_bytes`]); for a model that
+    /// places itself (Qwen4) on the CPU every quantized tensor of its body but `token_embd.weight` (read by row, as the
+    /// engram is, not mapped; its MTP block is counted whether its settings load it or not), beside a GPU the experts
+    /// its plan leaves in RAM. Nothing where mapping is off (`ml@map-weights`, a system other than Unix). The x86 and
+    /// arm64 repacks of a 2-D matrix leave its blocks read once and evictable, yet they are counted, as the copied
+    /// blocks were before mapping; the experts are read from their blocks on every CPU (moe_swiglu_cpu,
+    /// indexed_matmul_t), never packed. A loaded model that says what it mapped (Qwen4's `mapped_bytes`, by the plan
+    /// it loaded with) sets its slot's figure in place of this estimate.
+    ///
+    /// Read from the files' headers once for the spec's key, its need (which a file of another size changes) and its
+    /// files' hashes, and the device, and kept for the engine's life; a self-placed model's estimate is its first
+    /// plan's, which a plan made again at its load (against the GPUs' free memory then) may change.
+    fn mapped_bytes(&self, spec: &ModelSpec, device: &Device) -> u64 {
+        if !crate::weights::gguf::maps(self.config.map_weights) {
+            return 0;
+        }
+        if !places_itself(spec) && !device.is_cpu() {
+            return 0;
+        }
+        let key = format!(
+            "{}\u{1}{}\u{1}{:?}\u{1}{:?}",
+            spec.key(),
+            device::device_name(device),
+            spec.need,
+            spec.file_sha256
+        );
+        if let Some(mapped) = lock_map(&self.mapped_bytes).get(&key) {
+            return *mapped;
+        }
+        let mapped = if !places_itself(spec) {
+            gguf_quantized_bytes(spec)
+        } else if device.is_cpu() {
+            crate::ops::qwen4::preview::body_of(&spec.dir, &spec.files, &spec.settings)
+                .and_then(|body| moqui_ml_meta::store::gguf::quantized_bytes_except(&body, &["token_embd.weight"]))
+        } else {
+            self_plan(spec, device)
+                .filter(|plan| plan.refused.is_none())
+                .map(|plan| plan.host_experts)
+        };
+        // kept only when the files read: one not there yet is read again at the next open
+        let Some(mapped) = mapped else { return 0 };
+        lock_map(&self.mapped_bytes).insert(key, mapped);
+        mapped
     }
 
     /// The spec's need, measured from the weight files when the spec's was an estimate (made before a fetch) or the
@@ -1559,7 +1697,7 @@ impl Inner {
         let limit = self.limit();
         let need = &place.need;
         let gpu = place.gpu.as_deref();
-        let host_free = (self.hooks.memory)().available_bytes;
+        let host_free = (self.hooks.memory)(st.mapped_held()).available_bytes;
         let gpu_free = gpu
             .and_then(|_| (self.hooks.device_memory)(device))
             .and_then(|memory| memory.available_bytes);
@@ -1641,7 +1779,8 @@ impl Inner {
     }
 
     /// Starts slot `id`'s session thread for `spec` and waits for its load (for at most the load's deadline and the
-    /// stop grace: a load stuck outside the script is closed and refused).
+    /// stop grace: a load stuck outside the script is closed and refused). The load begins once the threads of the slots
+    /// `leaving` have given their models' memory back (or after the stop grace), which its own plan may read.
     fn spawn(
         self: &Arc<Self>,
         spec: &ModelSpec,
@@ -1649,11 +1788,12 @@ impl Inner {
         control: Arc<Control>,
         need: &Need,
         device: Device,
-    ) -> Result<(Sender<ToWorker>, usize), SessionError> {
+        leaving: Vec<u64>,
+    ) -> Result<(Sender<ToWorker>, worker::LoadedAs), SessionError> {
         let fail = |kind| SessionError::new(&spec.id, spec.mode, kind);
         let heap = script_heap_bytes(self.config.heap_floor_mb, need);
         let (tx, inbox) = mpsc::channel();
-        let (loaded_tx, loaded): (Sender<Result<usize, SessionError>>, Receiver<_>) = mpsc::channel();
+        let (loaded_tx, loaded): (Sender<Result<worker::LoadedAs, SessionError>>, Receiver<_>) = mpsc::channel();
         let hook = Arc::clone(&self.hooks.logger);
         let model = spec.id.clone();
         let weak = Arc::downgrade(self);
@@ -1673,6 +1813,7 @@ impl Inner {
             load_timeout: self.config.load_timeout,
             batch: batches(spec),
             logger: Arc::new(move |level, text| hook(&model, level, text)),
+            map_weights: self.config.map_weights,
             released: Box::new(move |fresh| {
                 if let Some(inner) = weak.upgrade() {
                     inner.released(id, fresh);
@@ -1680,19 +1821,22 @@ impl Inner {
             }),
         };
         let thread_control = Arc::clone(&control);
-        let guard = WorkerGuard::new(&self.workers);
+        let guard = WorkerGuard::new(&self.workers, id);
+        let grace = self.config.stop_grace;
         std::thread::Builder::new()
             .name(format!("ml-{}", spec.id))
             .stack_size(worker::STACK)
             .spawn(move || {
-                // dropped after the run, and with it the session's runtime and tensors
-                let _guard = guard;
+                let guard = guard;
+                guard.0.wait_for(&leaving, grace);
+                // the session's runtime and tensors are dropped in the run
                 worker::run(start, thread_control, loaded_tx, inbox);
+                crate::device::give_back();
             })
             .map_err(|e| fail(ErrorKind::Load(format!("the session thread did not start: {e}"))))?;
         let limit = self.config.load_timeout.saturating_add(self.config.stop_grace);
         match loaded.recv_timeout(limit) {
-            Ok(Ok(places)) => Ok((tx, places)),
+            Ok(Ok(made)) => Ok((tx, made)),
             Ok(Err(err)) => Err(err),
             Err(RecvTimeoutError::Timeout) => {
                 control.kill();

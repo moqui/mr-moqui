@@ -7,6 +7,7 @@ aliases: [form, field, dialog, drop-down, dropdown, button, menu, filter, page, 
 sections:
   forms: Setting fields, drop-downs by label or value, dependent fields
   lists: Finding rows, filtering a list, paging, opening a row
+  trees: Opening a tree's rows by path, finding text in an editor
   dialogs: Dialogs, confirms and do Yes
   errors: What an error answer means and what to do next
 ---
@@ -32,6 +33,12 @@ in `[[ ]]`, then `--- ok` or `--- error` and why. Use the paths, labels and ids 
 - A list shows a page of rows with `(showing 25 of 312)`; page on before you say something is not there, or count and
   total with `data` instead (see `data-reads`).
 - `rows` (at most 100) shows more of a long screen.
+
+## Trees
+- `do` with a tree row's path opens it, and the folders on its way: `do plans/Remaining-Work.md`. A folder's name opens
+  or closes it. `elements=true` lists the rows with their paths.
+- `find` also looks in an editor's whole text, not only the lines shown, and moves there; then `key PageDown` reads on.
+  `do` on an editor only moves to it. To read a long text whole, use a tool that reads the file, not the screen.
 
 ## Dialogs
 - A dialog's fields exist only after `do` on its button: `do Create User Account`, then `set` its fields, then `do` its

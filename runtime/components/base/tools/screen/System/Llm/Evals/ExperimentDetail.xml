@@ -25,7 +25,7 @@
             canEdit = ec.user.hasPermission('MONITOR_EVAL'); canRun = ec.user.hasPermission('MONITOR_EVAL_RUN')
             const num = v => v == null ? null : v.toNumber ? v.toNumber() : Number(v)
             const find = (n, c) => Array.from(ec.entity.find(n).condition(c).disableAuthz().list())
-            const items = {}; for (const i of find('moqui.agent.AgentDatasetItem', {datasetId: experiment.datasetId})) items[i.itemId] = i
+            const items = {}; for (const i of find('moqui.agent.AgentDatasetItem', {agentDatasetId: experiment.agentDatasetId})) items[i.itemId] = i
             const scorers = {}; for (const s of find('moqui.agent.AgentScorer', {})) scorers[s.scorerId] = s
             humanScorers = Object.values(scorers).filter(s => s.scorerTypeEnumId === 'AgstHuman').map(s => ({value: s.scorerId, label: s.scorerName || s.scorerId}))
             const byResult = {}; for (const s of find('moqui.agent.AgentScore', {experimentId})) (byResult[s.resultId] = byResult[s.resultId] || []).push(s)
@@ -38,7 +38,7 @@
             const scorerStats = {}
             for (const s of find('moqui.agent.AgentScore', {experimentId})) { if (s.score == null) continue; const st = scorerStats[s.scorerId] = scorerStats[s.scorerId] || {n: 0, sum: 0, pass: 0}; st.n++; st.sum += num(s.score); if (s.passed === 'Y') st.pass++ }
             scorerRows = Object.entries(scorerStats).map(([id, st]) => ({scorerName: scorers[id]?.scorerName || id, count: st.n, mean: (st.sum / st.n).toFixed(2), pass: Math.round(st.pass / st.n * 100) + '%'}))
-            summary = (experiment.experimentName || experimentId) + ' · ' + (experiment.agentId || experiment.serviceName) + ' · dataset ' + experiment.datasetId + ' v' + experiment.datasetVersion + ' · ' + (ec.entity.find('moqui.basic.StatusItem').condition({statusId: experiment.statusId}).disableAuthz().one()?.description || experiment.statusId)
+            summary = (experiment.experimentName || experimentId) + ' · ' + (experiment.agentId || experiment.serviceName) + ' · dataset ' + experiment.agentDatasetId + ' v' + experiment.datasetVersion + ' · ' + (ec.entity.find('moqui.basic.StatusItem').condition({statusId: experiment.statusId}).disableAuthz().one()?.description || experiment.statusId)
                 + ' · ' + ((experiment.doneCount || 0) + (experiment.failedCount || 0)) + '/' + (experiment.resultCount || 0) + ' done'
                 + (experiment.meanScore == null ? '' : ' · mean ' + num(experiment.meanScore).toFixed(2) + ' · passed ' + Math.round(num(experiment.passRate) * 100) + '%')
                 + (experiment.cost == null ? '' : ' · cost ' + num(experiment.cost).toFixed(4))
@@ -50,7 +50,7 @@
         <label condition="experiment?.notes" text="${experiment.notes}" type="p"/>
         <container style="q-gutter-sm">
             <link url="compare" text="Compare with another" link-type="anchor"><parameter name="baseId" from="experimentId"/></link>
-            <link url="datasetDetail" text="Dataset" link-type="anchor"><parameter name="datasetId" from="experiment?.datasetId"/></link>
+            <link url="datasetDetail" text="Dataset" link-type="anchor"><parameter name="datasetId" from="experiment?.agentDatasetId"/></link>
             <link condition="running" url="advanceNow" text="Check now" link-type="hidden-form"><parameter name="experimentId"/></link>
             <link condition="running &amp;&amp; canRun" url="cancelExperiment" text="Cancel" link-type="hidden-form" confirmation="Cancel this experiment? Runs already started go on."><parameter name="experimentId"/></link>
         </container>
@@ -70,7 +70,7 @@
             <field name="expected"><default-field><display/></default-field></field>
             <field name="output"><default-field><display/></default-field></field>
             <field name="scores"><default-field><display/></default-field></field>
-            <field name="runId"><default-field title="Run"><link condition="runId" url="runs" text="${runId}" link-type="anchor"><parameter name="runId"/></link></default-field></field>
+            <field name="agentRunId"><default-field title="Run"><link condition="agentRunId" url="runs" text="${agentRunId}" link-type="anchor"><parameter name="runId" from="agentRunId"/></link></default-field></field>
         </form-list>
         <section name="ReviewSection" condition="canEdit &amp;&amp; humanScorers.length"><widgets>
             <label text="Review a result" type="h6"/>

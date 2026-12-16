@@ -13,8 +13,9 @@
  */
 
 //! The environment (plans/agent-code/13-Servers-Linking.md section 1): one MR Moqui instance, one node or a cluster,
-//! is one environment. Its id is made once and shared by the cluster through the `AgentCodeSetting` row
-//! `environment.id`; `runtime/db/agent_code_environment_id` caches it on each node. The descriptor
+//! is one environment. Its id is made once and shared by the cluster through the `InstancePreference` row
+//! `code.environment.id` (registered disabled: state the server keeps for itself, which no settings service lists or
+//! changes); `runtime/db/agent_code_environment_id` caches it on each node. The descriptor
 //! (`GET /.well-known/moqui/agent-code`, 09 section 6) tells a client what this server is and what it can do, with no
 //! user data.
 
@@ -26,14 +27,14 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Map};
 
-use crate::settings::SETTING;
+use crate::settings::PREFERENCE;
 use crate::support::text_of;
 
-/// The internal setting rows (not in the schema, so a client cannot write them).
-pub const ID_SETTING: &str = "environment.id";
+/// The environment's own preference rows (not in the schema, so a client cannot write them).
+pub const ID_SETTING: &str = "code.environment.id";
+pub const LABEL_SETTING: &str = "code.environment.label";
 /// The most bytes the environment id cache file holds (catalog row `storage/id-file-bytes`).
 pub const MAX_ID: usize = 64;
-pub const LABEL_SETTING: &str = "environment.label";
 
 const ID_FILE: &str = "db/agent_code_environment_id";
 
@@ -88,11 +89,11 @@ fn write_file(runtime: &Path, id: &str) {
 pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, Error> {
     let read_row = || -> Result<Option<String>, Error> {
         Ok(facade
-            .find(SETTING)?
-            .eq("settingName", Value::string(ID_SETTING))
+            .find(PREFERENCE)?
+            .eq("settingKey", Value::string(ID_SETTING))
             .disable_authz()
             .one()?
-            .and_then(|row| text_of(&row, "settingValue"))
+            .and_then(|row| text_of(&row, "preferenceValue"))
             .filter(|id| valid(id)))
     };
     if let Some(id) = read_row()? {
@@ -105,9 +106,10 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
         Some(id) => id,
         None => new_id()?,
     };
-    let mut row = facade.make_value(SETTING)?;
-    row.set("settingName", Value::string(ID_SETTING));
-    row.set("settingValue", Value::string(&id));
+    let mut row = facade.make_value(PREFERENCE)?;
+    row.set("settingKey", Value::string(ID_SETTING));
+    row.set("preferenceValue", Value::string(&id));
+    row.set("changedDate", crate::support::stamp(crate::support::now_millis()));
     // the server's own row, made on the first hello or descriptor of a caller who may not write settings
     let created = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -130,15 +132,15 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
 #[must_use]
 pub fn label(facade: &EntityFacade, full: bool) -> String {
     let stored = facade
-        .find(SETTING)
+        .find(PREFERENCE)
         .and_then(|find| {
-            find.eq("settingName", Value::string(LABEL_SETTING))
+            find.eq("settingKey", Value::string(LABEL_SETTING))
                 .disable_authz()
                 .one()
         })
         .ok()
         .flatten()
-        .and_then(|row| text_of(&row, "settingValue"));
+        .and_then(|row| text_of(&row, "preferenceValue"));
     stored.unwrap_or_else(|| if full { host_name() } else { "MR Moqui".to_string() })
 }
 

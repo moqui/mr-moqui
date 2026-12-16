@@ -71,7 +71,7 @@
         <out-parameters><parameter name="incidentId"/></out-parameters></service>
     <!-- Recovery (plans/archive/Monitoring.md, Later: Recovery). Approving, refusing, completing, cancelling and reverting need
          MONITOR_RECOVER; policies, adapters and the emergency stop MONITOR_RECOVER_ADMIN. -->
-    <service verb="run" noun="Recovery" type="rust" location="moqui_core::monitor::run_recovery" transaction="ignore">
+    <service verb="run" noun="Recovery" type="rust" location="moqui_core::monitor::run_recovery" transaction="ignore" outside-effect="process">
         <description>One pass of the recovery state machine (telemetry/recovery): move active actions on, verify the
             actions whose verify time has come, and record a decision for each open incident whose matching policy
             would now decide differently, running it when approved. Escalation always runs; nothing else runs while
@@ -86,7 +86,7 @@
     <service verb="refuse" noun="RecoveryDecision" type="rust" location="moqui_core::monitor::refuse_decision">
         <in-parameters><parameter name="decisionId" required="true"/><parameter name="reason"/></in-parameters>
         <out-parameters><parameter name="decision" type="Map"/></out-parameters></service>
-    <service verb="complete" noun="RecoveryAction" type="rust" location="moqui_core::monitor::complete_action">
+    <service verb="complete" noun="RecoveryAction" type="rust" location="moqui_core::monitor::complete_action" outside-effect="process">
         <description>Mark an action done or failed by hand: a manual action, or one whose controller did not report.</description>
         <in-parameters><parameter name="actionId" required="true"/><parameter name="outcome" required="true"><description>done or failed</description></parameter>
             <parameter name="note"/></in-parameters>
@@ -94,7 +94,7 @@
     <service verb="cancel" noun="RecoveryAction" type="rust" location="moqui_core::monitor::cancel_action">
         <in-parameters><parameter name="actionId" required="true"/></in-parameters>
         <out-parameters><parameter name="action" type="Map"/></out-parameters></service>
-    <service verb="revert" noun="RecoveryAction" type="rust" location="moqui_core::monitor::revert_action">
+    <service verb="revert" noun="RecoveryAction" type="rust" location="moqui_core::monitor::revert_action" outside-effect="process">
         <description>Undo an in-process action that took effect: resume the job or rule, remove the deny, bring the
             instance back.</description>
         <in-parameters><parameter name="actionId" required="true"/></in-parameters>
@@ -106,7 +106,7 @@
         <out-parameters><parameter name="policies" type="List"/><parameter name="adapters" type="List"/>
             <parameter name="actions" type="List"/><parameter name="stopped" type="Boolean"/></out-parameters></service>
     <service verb="store" noun="RecoveryPolicy" type="rust" location="moqui_core::monitor::store_policy">
-        <in-parameters><parameter name="policyId"/><parameter name="description"/><parameter name="enabled"/>
+        <in-parameters><parameter name="policyId"/><parameter name="description"/><parameter name="disabled"/>
             <parameter name="sequenceNum" type="Integer"/><parameter name="serviceName"/><parameter name="minSeverity"/>
             <parameter name="mode"/><parameter name="ladderJson" allow-html="any"/><parameter name="adapterId"/>
             <parameter name="contactJson" allow-html="any"/><parameter name="minConfidence" type="BigDecimal"/>
@@ -130,7 +130,7 @@
         <out-parameters><parameter name="settings" type="List"/><parameter name="overrides" type="List"/>
             <parameter name="instanceId"/><parameter name="memberCount" type="Integer"/>
             <parameter name="durations" type="List"/></out-parameters></service>
-    <service verb="set" noun="RuntimeSetting" type="rust" location="moqui_core::monitor::set_runtime_setting">
+    <service verb="set" noun="RuntimeSetting" type="rust" location="moqui_core::monitor::set_runtime_setting" outside-effect="process">
         <description>Set or extend an override on every running instance. A target rule is named by its target alone.</description>
         <in-parameters><parameter name="key"><description>The setting, as list#RuntimeSettings names it</description></parameter>
             <parameter name="target"><description>Instead of key: a log target, for a target rule</description></parameter>
@@ -139,10 +139,10 @@
             <parameter name="reason" required="true"/></in-parameters>
         <out-parameters><parameter name="override" type="Map"/><parameter name="onDisk"/>
             <parameter name="extended" type="Boolean"/></out-parameters></service>
-    <service verb="revert" noun="RuntimeSetting" type="rust" location="moqui_core::monitor::revert_runtime_setting">
+    <service verb="revert" noun="RuntimeSetting" type="rust" location="moqui_core::monitor::revert_runtime_setting" outside-effect="process">
         <description>Back to the on-disk value on every running instance.</description>
         <in-parameters><parameter name="key" required="true"/></in-parameters>
         <out-parameters><parameter name="reverted" type="Boolean"/></out-parameters></service>
-    <service verb="revert" noun="AllRuntimeSettings" type="rust" location="moqui_core::monitor::revert_all_runtime_settings">
+    <service verb="revert" noun="AllRuntimeSettings" type="rust" location="moqui_core::monitor::revert_all_runtime_settings" outside-effect="process">
         <out-parameters><parameter name="reverted" type="Integer"/></out-parameters></service>
 </services>

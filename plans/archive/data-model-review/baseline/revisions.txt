@@ -1,0 +1,37 @@
+moqui 0.1.0 (maximal): axum, calc, channels, chat-media, cluster-tls, code, collab, dav, devkit, devtools, edge, embedded-postgres, git, http, image, imap, imessage, inbound-smtp, instances, llm, media, ml, mysql, overture, pdf, postgres, presenter, print, rtc, sip, smtp, ssh, sso, telemetry, test-client, tools, tui, vault, web-push, xlsx, xmpp
+5109a340a30e3f09b37130108e019fd9c236c250be7779395935ea7bf962736f  -
+2005a6440b4cf56de43085410f26315d73dece6d34a6d32920669f65f33062c4  rust-toolchain.toml
+225f98160a64dd950027c7e91c12b8668f9d4190bedafc00190548518a9f0916  Cargo.lock
+0e5c1e7ce00664562e15adee37a3121d09f584cf3bc96c9d21ae318e970925f5  .cargo/config.toml
+109c425e392f647c1d98159e08c9779c53ba82cf40e50a225148a1380e7ff249  runtime/components/components.xml
+c943ad18fecb3c4a9e4dc17f00ad637408fbc8382f8635cb7113eaed84759656  runtime/conf/MoquiDevConf.xml
+b19cef7faa67ff7552a61516c2a200f7b78f5522  .
+ad013513f3cca255efcb426df27da00c8d9c7f33  runtime/components/addon/mr-boss
+0ce32574e50f3de3183d53bdbede99614e1fb039  runtime/components/addon/mr-home
+0a854065d6061fb7828364b21015a998b7a32ca4  runtime/components/addon/mr-l10n
+ea1cac3331d443306e0ea6703d2be8424e9bbd4b  runtime/components/addon/mr-mantle
+aba7a79dcb610e2ffa056193b9ad66631d88bdba  runtime/components/addon/mr-marble
+98ff59aa6effdd78cdce8029992352686576c3ae  runtime/components/addon/mr-pass
+4c6722372fa3aadcfa31535acf4bed9c7beddfb1  runtime/components/addon/mr-three
+bcc4aca67296020d3e48885541e7d17757d13368  ../moqui
+1187abf6d777714faea2332c68df14d4e2ac0b39  ../moqui/runtime
+eaa351c0ecbb1e35b6a194414e26152287f67d0e  java-runtime:component/AuthorizeDotNet
+89c8bbc34e08c21de707d645a3b9ca1024c201b1  java-runtime:component/HiveMind
+fedf3f42f26c6e23a996354baf717aad4732a66e  java-runtime:component/MarbleERP
+d7f0ac6fa8b362d26af118d590d160993e57bbba  java-runtime:component/PopCommerce
+6d668ed21164c2b560669e3551111ec64dacc19d  java-runtime:component/PopRestStore
+b993add68c5f47afe3bf431baeb075c88ad07ffa  java-runtime:component/SimpleScreens
+2bd89b504c3248dd59f672aedf1b2b27e09268ab  java-runtime:component/example
+134acb646fe607c2980473c085fd7fb9d9042678  java-runtime:component/mantle-edi
+5dbe61604b66f3b69248dfce55bf0d7ceb41d391  java-runtime:component/mantle-paytrace
+2356f076f1bd6ddbbe17c9e0622fd4beabc63a6a  java-runtime:component/mantle-shippo
+f53aba96a14fc97c6b42918300ee880fa0eb03a1  java-runtime:component/mantle-udm
+3fa07c672809910b1fe59caa050e5e4a8c20ea63  java-runtime:component/mantle-usl
+4d56d7f7cb579eeae96a1e559116e46b5df6dfbf  java-runtime:component/mantle-yotpo
+aa5f2ca4cb6cbf70d8657d140926b3615c02ad85  java-runtime:component/moqui-cups
+ M service/org/moqui/impl/PrintServices.xml
+9f2f48fb83336da20ab62370b7adeb37cb809da1  java-runtime:component/moqui-fop
+a40ada91a3100703537aef7e6d01a7a7a26d6163  java-runtime:component/moqui-image
+d086c44e63c4ae48ad375ceecf3bb4ad8f7566a4  java-runtime:component/moqui-poi
+91209cf5b4430a89c8145caafd5ce38b763e63de  java-runtime:component/moqui-sftp
+974c78793ecc2f7a0358c230e4aaa044e0a68c8a  java-runtime:component/moqui-sso

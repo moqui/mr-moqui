@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <transition name="builtInModel"><default-response url="../BuiltInModel"/></transition>
     <transition name="download">
-        <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId}" out-map="downloadOut"/>
+        <service-call name="org.moqui.agent.LocalModelServices.download#LocalModel" in-map="{localModelId: localModelId, vision: vision}" out-map="downloadOut"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">${localModelId}: ${downloadOut.stateText}. Refresh to see its progress.</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
@@ -50,14 +50,14 @@ along with this software (see the LICENSE.md file). If not, see
                 in-map="{localModelId: localModelId, location: location, mode: mode, description: description,
                     scriptLocation: ownScript || scriptLocation}"/>
         <actions><if condition="!ec.message.hasError()"><then>
-            <if condition="addOut.scriptSha256"><then>
+            <if condition="addOut.scriptHash"><then>
                 <message type="warning">Added ${localModelId}. Its script runs once confirmed: check its SHA-256 below and confirm it.</message>
             </then><else><message type="success">Added ${localModelId} as model ${addOut.modelId} on the local endpoint</message></else></if>
         </then></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
     <transition name="confirmScript">
-        <service-call name="org.moqui.agent.LocalModelServices.confirm#LocalModelScript" in-map="{localModelId: localModelId, scriptSha256: scriptSha256}"/>
+        <service-call name="org.moqui.agent.LocalModelServices.confirm#LocalModelScript" in-map="{localModelId: localModelId, scriptHash: scriptHash}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Confirmed the script of ${localModelId}: it runs until the file changes</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
@@ -260,12 +260,12 @@ along with this software (see the LICENSE.md file). If not, see
                             title="Confirm the script of ${localModelId}" condition="needsConfirm &amp;&amp; mayManage">
                         <label type="p" text="This file runs in the server's model sandbox each time ${localModelId} is used. Confirm it only if you have read it below: what is pinned is this text, by its SHA-256, and a later change to the file does not run until it is confirmed again."/>
                         <label type="p" style="text-weight-medium" text="${scriptText}"/>
-                        <label type="p" text="SHA-256 ${scriptSha256}"/>
+                        <label type="p" text="SHA-256 ${scriptHash}"/>
                         <label type="p" style="text-warning" condition="scriptTruncated" text="Only its first 64 KiB are shown here; the whole file is what is confirmed. Read the rest on the server before confirming."/>
                         <label type="pre" style="text-mono text-caption" text="${scriptSource ?? ''}"/>
                         <form-single name="ConfirmScript_${localModelId}" transition="confirmScript">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
-                            <field name="scriptSha256" from="scriptSha256"><default-field title=""><hidden/></default-field></field>
+                            <field name="scriptHash" from="scriptHash"><default-field title=""><hidden/></default-field></field>
                             <field name="submitButton"><default-field title="Confirm this script"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
@@ -298,6 +298,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </default-field></field>
                 <field name="progressText"><default-field title=""><display text="${progressPercent != null ? progressPercent + '% · ' : ''}${progressText}${failedText}"/></default-field></field>
                 <field name="filesText"><default-field title="Files"><display/></default-field></field>
+                <field name="visionText"><default-field title="Images"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <link url="builtInModel" text="Set up" icon="sym_o_settings_suggest" link-type="anchor-button" style="m-btn-flat"
                             parameter-map="{localModelId: localModelId}"/>
@@ -323,6 +324,19 @@ along with this software (see the LICENSE.md file). If not, see
                         <form-single name="Download_${localModelId}" transition="download">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="submitButton"><default-field title="Download ${sizeText}"><submit/></default-field></field>
+                        </form-single>
+                    </container-dialog>
+                    <container-dialog id="DownloadVision_${localModelId}" type="default" button-text="Vision file" icon="sym_o_image" width="600"
+                            title="Download the vision file of ${name}" condition="canDownloadVision" disable-condition="!mayManage"
+                            disable-message="Downloading a model needs the ML_MODEL_ADMIN permission">
+                        <label type="p" text="With it the model sees images: screenshots, photos and scanned pages in a message or a tool's result."/>
+                        <label type="p" text="Licence: ${licenceText}"/>
+                        <label type="p" text="Attribution: ${attribution}"/>
+                        <label type="p" style="m-muted" text="${visionSize}, beside the model's files. Replies to text stay as fast, unless the GPU is full: then the first image moves part of the model to the system's memory, and replies are slower until it loads again. Set up says which, and can turn images off."/>
+                        <form-single name="DownloadVision_${localModelId}" transition="download">
+                            <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="vision" from="true"><default-field title=""><hidden/></default-field></field>
+                            <field name="submitButton"><default-field title="Download ${visionSize}"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
                 </default-field></field>

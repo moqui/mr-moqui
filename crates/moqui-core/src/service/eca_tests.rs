@@ -437,7 +437,9 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
         permission_row(&facade, "CUSTOM_BACKUP", "ADMIN_BACKUP_DOWNLOAD")
             .create(&facade)
             .unwrap();
-        member_row(&facade, "CUSTOM_BACKUP", "U2").create(&facade).unwrap();
+        let mut member = member_row(&facade, "CUSTOM_BACKUP", "U2");
+        member.set("userGroupMemberId", Value::string("BACKUP_M"));
+        member.create(&facade).unwrap();
         let mut ended = permission_row(&facade, "CUSTOM_ENDED", "ADMIN_PASSWORD");
         ended.set("thruDate", stamp(1_000));
         ended.create(&facade).unwrap();
@@ -457,10 +459,12 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
         .create(&facade)
         .expect("an ended sealed grant");
     // ending a member's membership passes; reopening it does not
-    let mut ending = member_row(&facade, "CUSTOM_BACKUP", "U2");
+    let mut ending = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    ending.set("userGroupMemberId", Value::string("BACKUP_M"));
     ending.set("thruDate", crate::service::util::now_stamp());
     ending.update(&facade).expect("ending a membership");
-    let mut reopening = member_row(&facade, "CUSTOM_BACKUP", "U2");
+    let mut reopening = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    reopening.set("userGroupMemberId", Value::string("BACKUP_M"));
     reopening.set("thruDate", Value::Null);
     let err = reopening.update(&facade).expect_err("reopening a membership");
     assert!(err.to_string().contains("ADMIN_BACKUP_DOWNLOAD"), "{err}");
@@ -476,6 +480,92 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
         .create(&facade)
         .expect("a holder gives the membership");
     assert_eq!(member_count(&facade, "CUSTOM_BACKUP"), 2);
+}
+
+#[test]
+fn grant_checks_use_the_stored_identity_for_id_only_writes() {
+    let (facade, context, _runtime) = boot_security();
+    let _entered = context.enter();
+    let at = |millis| basic_convert(&Value::I64(millis), "Timestamp").value;
+    let membership = "moqui.security.UserGroupMember";
+    let permission = "moqui.security.UserGroupPermission";
+    {
+        let _authz = context.disable_authz();
+        seed_entity_allow(&facade);
+        seed_user(&facade, "plain", "Secret-12");
+        let mut row = member_row(&facade, "ADMIN", "U2");
+        row.set("userGroupMemberId", Value::string("M"));
+        row.create(&facade).unwrap();
+        let mut grant = permission_row(&facade, "CUSTOM", "ADMIN_PASSWORD");
+        grant.set("userGroupPermissionId", Value::string("P"));
+        grant.create(&facade).unwrap();
+        let mut later = member_row(&facade, "CUSTOM", "U3");
+        later.set("userGroupMemberId", Value::string("L"));
+        later.set("fromDate", at(4_102_444_800_000));
+        later.create(&facade).unwrap();
+    }
+    login_user("plain", "Secret-12").expect("login");
+    let mut widened = facade.make_value(membership).unwrap();
+    widened.set("userGroupMemberId", Value::string("L"));
+    widened.set("fromDate", at(0));
+    widened.set("thruDate", at(4_112_444_800_000));
+    let err = widened
+        .update(&facade)
+        .expect_err("a shortened end must not hide an earlier start");
+    assert!(err.to_string().contains("ADMIN_PASSWORD"), "{err}");
+    {
+        let _authz = context.disable_authz();
+        // These columns remain immutable even for someone authorized to change both grants.
+        for (entity, key, id, field, change) in [
+            (membership, "userGroupMemberId", "L", "userId", "U1"),
+            (membership, "userGroupMemberId", "L", "userGroupId", "ALL_USERS"),
+            (permission, "userGroupPermissionId", "P", "userPermissionId", "OTHER"),
+            (permission, "userGroupPermissionId", "P", "userGroupId", "OTHER"),
+        ] {
+            let mut edit = facade.make_value(entity).unwrap();
+            edit.set(key, Value::string(id));
+            edit.set(field, Value::string(change));
+            let err = edit.update(&facade).expect_err("retargeting a grant");
+            assert!(err.to_string().contains("immutable"), "{err}");
+        }
+    }
+    for (entity, key, id, check) in [
+        (membership, "userGroupMemberId", "M", "membership of group ADMIN"),
+        (
+            permission,
+            "userGroupPermissionId",
+            "P",
+            "grant permission ADMIN_PASSWORD",
+        ),
+    ] {
+        let mut row = facade.make_value(entity).unwrap();
+        row.set(key, Value::string(id));
+        let err = row.delete(&facade).expect_err("delete by id");
+        assert!(err.to_string().contains(check), "{err}");
+        row.set("thruDate", crate::service::util::now_stamp());
+        let err = row.update(&facade).expect_err("end by id");
+        assert!(err.to_string().contains(check), "{err}");
+        let _authz = context.disable_authz();
+        let current = facade
+            .find(entity)
+            .unwrap()
+            .eq(key, Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        assert!(current.get("thruDate").is_none_or(Value::is_null));
+        row.update(&facade).expect("authorized end");
+        let mut key_only = facade.make_value(entity).unwrap();
+        key_only.set(key, Value::string(id));
+        key_only.delete(&facade).expect("authorized delete");
+        assert!(facade
+            .find(entity)
+            .unwrap()
+            .eq(key, Value::string(id))
+            .one()
+            .unwrap()
+            .is_none());
+    }
 }
 
 #[test]

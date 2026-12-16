@@ -18,7 +18,8 @@
 //! The block reads pairs: for position `q`, the main model's residual after its last layer at `q - 1` (`(hc, d)`,
 //! zeros before the first token) and the token at `q`. Each residual is RMS-normalized whole (over `hc * d`, `hnorm`),
 //! the token's embedding on its own (`enorm`); each stream joins the two (`[embedding ; stream]`) and `eh_proj` takes
-//! that to `d`. A full-attention layer with its own experts follows, with its own cache at the main model's positions,
+//! that to `d`. At an image's token the token's embedding is the image's, as llama.cpp's `draft-mtp` feeds it. A
+//! full-attention layer with its own experts follows, with its own cache at the main model's places and positions,
 //! then the block's own final mixer (`nextn.hc_head_*`) and the main output head: the logits guess the token at
 //! `q + 1`. Its residual stands in for the main model's to draft one more.
 //!
@@ -34,6 +35,8 @@
 
 use super::hyper::{combine, HyperConnection};
 use super::model::{Layer, Mixer, Qwen4};
+use super::positions::{write_embeds, Images, Turns};
+use super::vision::ImageSpan;
 use super::AttentionState;
 use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
@@ -62,10 +65,14 @@ pub struct Mtp {
 pub struct MtpSeq<'a> {
     pub h: Tensor,
     pub tokens: Vec<u32>,
+    /// The images among `tokens`, by their places in the sequence.
+    pub images: &'a [ImageSpan],
+    /// The images the context holds, those of `tokens` too.
+    pub held: &'a Images,
     pub state: &'a mut MtpState,
 }
 
-/// The block's state: its attention cache, at the main model's positions.
+/// The block's state: its attention cache, at the main model's places.
 #[derive(Debug, Clone)]
 pub struct MtpState {
     pub attn: AttentionState,
@@ -107,19 +114,8 @@ impl Qwen4 {
         })
     }
 
-    /// The block over pairs at the next positions of its cache: `h` `(T, hc, d)` the main model's residuals of the
-    /// tokens before `tokens`. Gives its residual `(T, hc, d)` and the logits of the last pair `(1, vocab)`.
-    pub fn mtp_forward(&self, h: &Tensor, tokens: &[u32], state: &mut MtpState) -> Result<(Tensor, Tensor)> {
-        let mut seqs = [MtpSeq {
-            h: h.clone(),
-            tokens: tokens.to_vec(),
-            state,
-        }];
-        Ok(self.mtp_forward_many(&mut seqs)?.remove(0))
-    }
-
-    /// [`Self::mtp_forward`] for several contexts at once (a batched draft): their pairs through the block together,
-    /// each through its own cache. Gives each its residual and its last pair's logits `(1, vocab)`.
+    /// The block over several contexts' pairs at the next places of their caches (a batched draft, or one's prompt):
+    /// through the block together, each through its own cache. Gives each its residual and its last pair's logits `(1, vocab)`.
     pub fn mtp_forward_many(&self, seqs: &mut [MtpSeq<'_>]) -> Result<Vec<(Tensor, Tensor)>> {
         let mtp = self.mtp_block()?;
         let n = seqs.len();
@@ -165,6 +161,9 @@ impl Qwen4 {
         let eps = mtp.eps as f32;
         let ids: Vec<u64> = seqs.iter().flat_map(|s| s.tokens.iter().map(|&t| t as u64)).collect();
         let emb = self.embed.gather(&ids, &mtp.layer.device)?;
+        for (i, s) in seqs.iter().enumerate() {
+            write_embeds(&emb, starts[i], s.state.attn.len, lens[i], s.images)?;
+        }
         let mut res = (|| -> crate::tensor::Result<Tensor> {
             let hn = nn::rms_norm(&h.reshape((t, hc * d))?, &mtp.hnorm, eps)?.reshape((t, hc, d))?;
             let en = nn::rms_norm(&emb, &mtp.enorm, eps)?
@@ -183,7 +182,8 @@ impl Qwen4 {
         };
         let mut outs = Vec::with_capacity(n);
         for (i, s) in seqs.iter_mut().enumerate() {
-            outs.push(attn.forward(&part(&mix.mixed, i)?, &mut s.state.attn)?);
+            let turns = Turns::new(&self.rope, s.held);
+            outs.push(attn.forward(&part(&mix.mixed, i)?, &mut s.state.attn, &turns)?);
         }
         res = combine(&res, &join(outs)?, injection(&mix.inject)?)?;
         let mix = layer.ffn_hc.mix(&res)?;

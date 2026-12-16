@@ -41,6 +41,7 @@ const MESSAGE = "moqui.service.message.SystemMessage"
 const TYPE = "moqui.service.message.SystemMessageType"
 const REMOTE = "moqui.service.message.SystemMessageRemote"
 const ERROR = "moqui.service.message.SystemMessageError"
+const ERROR_ORDER = "-errorDate,-systemMessageErrorId"
 const SM = "org.moqui.impl.SystemMessageServices."
 const APPLY = "org.moqui.admin.OperationServices.apply#MessageRecovery"
 // how long a send or a consume may be under way before its outcome is unknown (the consume service's own limit is 30 minutes)
@@ -260,7 +261,7 @@ const step = (target, name, reason = null) => {
 }
 const stale = () => refused("STALE_REVISION", "It changed since it was read; read it again and repeat")
 function latestError(systemMessageId) {
-    return find(ERROR, {systemMessageId}).orderBy("-errorDate").limit(1).list()[0] || null
+    return find(ERROR, {systemMessageId}).orderBy(ERROR_ORDER).limit(1).list()[0] || null
 }
 // The framework's own action on a message, for a descriptor that registered it as safe to repeat.
 function nativeApply(target, action, given) {
@@ -493,7 +494,7 @@ function messageFind(p) {
 function latestErrors(ids) {
     const byMessage = new Map()
     if (!ids.length) return byMessage
-    for (const row of Array.from(find(ERROR).condition("systemMessageId", "in", ids).orderBy("-errorDate").limit(2000).list()))
+    for (const row of Array.from(find(ERROR).condition("systemMessageId", "in", ids).orderBy(ERROR_ORDER).limit(2000).list()))
         if (!byMessage.has(row.systemMessageId)) byMessage.set(row.systemMessageId, map(row))
     return byMessage
 }
@@ -665,7 +666,7 @@ function getMessage(p) {
     const message = target.row
     const assessed = engine.assess(recoveryKind, [target]).get(systemMessageId)
     const lineVisible = detailVisible(assessed)
-    const attempts = Array.from(find(ERROR, {systemMessageId}).orderBy("-errorDate").limit(20).list()).map(map)
+    const attempts = Array.from(find(ERROR, {systemMessageId}).orderBy(ERROR_ORDER).limit(20).list()).map(map)
     const statusText = statusId => text(one("moqui.basic.StatusItem", {statusId})?.description) || text(statusId)
     const types = named(TYPE, "systemMessageTypeId", [message.systemMessageTypeId].filter(Boolean))
     const remotes = named(REMOTE, "systemMessageRemoteId", [message.systemMessageRemoteId].filter(Boolean))

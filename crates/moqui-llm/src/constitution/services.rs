@@ -737,7 +737,7 @@ fn run_document(
     let row = crate::run::quietly(|| {
         facade
             .find("moqui.agent.AgentRun")
-            .and_then(|find| find.eq("runId", Value::string(run_id)).disable_authz().one())
+            .and_then(|find| find.eq("agentRunId", Value::string(run_id)).disable_authz().one())
     })
     .map_err(|error| error.to_string())?
     .ok_or_else(|| format!("there is no run {run_id}"))?;

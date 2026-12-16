@@ -251,6 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                 </box-toolbar><box-body-nopad>
                     <form-list name="UserGroupList" list="ugmList" transition="updateUserGroupMember">
+                        <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                         <field name="userId"><default-field><hidden/></default-field></field>
                         <field name="userGroupId"><default-field title="Group">
                             <display-entity entity-name="moqui.security.UserGroup"/>
@@ -316,6 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </actions><widgets>
                     <container-box><box-header><label text="Single Use Codes" style="text-danger" type="h5"/></box-header><box-body>
                         <label text="Write down these codes. They will only appear once." style="text-danger"/>
+                        <section name="SingleUseCodesShown" ai-opt-out="true"><widgets>
                         <container-row><row-col lg="4">
                             <container type="ul">
                                 <section-iterate name="SingleUseCodes1" list="singleUseCodes1" entry="code1"><widgets>
@@ -335,6 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </widgets></section-iterate>
                             </container>
                         </row-col></container-row>
+                        </widgets></section>
                     </box-body></container-box>
                 </widgets></section>
                 <container-box><box-header title="Authentication Methods"/>
@@ -409,6 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field><display/></default-field>
                     </field>
                     <field name="successfulLogin"><default-field title="Successful"><display/></default-field></field>
+                    <field name="madeForEnumId"><default-field title="Made by the server for"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
                     <field name="visitId"><default-field title="Visit">
                         <link url="visitDetail" text="${visitId}" link-type="anchor" condition="visitId"/>
                     </default-field></field>

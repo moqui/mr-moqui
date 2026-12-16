@@ -423,7 +423,16 @@ fn repository_info(id: &str) -> Option<Value> {
         ("description", opt_text(&field("description"))),
         ("repositoryKind", opt_text(&field("repositoryKind"))),
         ("defaultBranch", Value::string(&branch)),
-        ("headCommitId", opt_text(&field("headCommitId"))),
+        // the head is the repository's state (GitRepositoryState)
+        ("headCommitId", {
+            let _rows = rows_guard();
+            entity
+                .find(crate::GIT_REPOSITORY_STATE)
+                .ok()
+                .and_then(|find| find.eq("repositoryId", Value::string(id)).one().ok().flatten())
+                .and_then(|state| state.get("headCommitId").filter(|value| !is_empty(value)).cloned())
+                .unwrap_or(Value::Null)
+        }),
         ("archived", Value::Bool(!field("archivedDate").is_empty())),
         (
             "forkOf",
@@ -681,7 +690,7 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let of_repository = (|| -> Result<bool, moqui_core::context::Error> {
         let _rows = rows_guard();
-        let Some(job_row) = facade.find(JOB_RUN)?.eq("jobRunId", Value::string(&job)).one()? else {
+        let Some(job_row) = facade.find(JOB_RUN)?.eq("gitJobRunId", Value::string(&job)).one()? else {
             return Ok(false);
         };
         let run = job_row.get("pipelineRunId").map(to_plain_string).unwrap_or_default();

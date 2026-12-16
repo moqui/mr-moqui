@@ -228,7 +228,12 @@ fn token_vault(fixture: &Fixture, environment_id: &str, token: &str, tag: &str) 
             .unwrap()
             .eq("environmentId", s(&deploy::machine_environment(environment_id)))
             .delete_all();
-        let mut row = rows(fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", environment_id)]).remove(0);
+        let mut row = rows(
+            fixture,
+            crate::ci::CI_ENVIRONMENT,
+            &[("gitCiEnvironmentId", environment_id)],
+        )
+        .remove(0);
         row.set("vaultId", s(&vault.vault_id));
         row.set("machineAccess", s("Y"));
         row.update(&fixture.entity).unwrap();
@@ -270,7 +275,7 @@ fn requested_and_run(fixture: &Fixture, status: &'static str) -> String {
         exit_code: Some(i64::from(status != "success")),
         message: None,
     };
-    assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+    assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     id
 }
 
@@ -436,7 +441,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     let environment = rows(
         &fixture,
         "moqui.resource.GitCiEnvironment",
-        &[("environmentId", &environment_id)],
+        &[("gitCiEnvironmentId", &environment_id)],
     )
     .remove(0);
     assert_eq!(
@@ -574,7 +579,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
             exit_code: Some(0),
             message: None,
         };
-        assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+        assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
     assert_eq!(
         text(&deployment(&fixture, &unprotected), "statusId"),
@@ -625,7 +630,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
             exit_code: Some(0),
             message: None,
         };
-        assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+        assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
     let row = deployment(&fixture, &id);
     assert_eq!(
@@ -1020,7 +1025,7 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
             exit_code: Some(0),
             message: None,
         };
-        assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+        assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
     assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::WAITING_APPROVAL);
     let out = call_cached(
@@ -1087,12 +1092,12 @@ fn widening_an_environment_clears_its_secrets_and_a_new_target_its_token() {
         to_plain_string(&out["secretId"])
     };
     let value = || {
-        let row = rows(&fixture, crate::ci::CI_SECRET, &[("environmentId", &id)]).remove(0);
+        let row = rows(&fixture, crate::ci::CI_SECRET, &[("gitCiEnvironmentId", &id)]).remove(0);
         text(&row, "secretValue")
     };
     let machine = || {
         text(
-            &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", &id)])[0],
+            &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("gitCiEnvironmentId", &id)])[0],
             "machineAccess",
         )
     };
@@ -1121,8 +1126,8 @@ fn widening_an_environment_clears_its_secrets_and_a_new_target_its_token() {
     assert_eq!(value(), "the-prod-key");
     assert_eq!(
         text(
-            &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", &id)])[0],
-            "approverGroupId"
+            &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("gitCiEnvironmentId", &id)])[0],
+            "approverUserGroupId"
         ),
         "GIT_WRITERS"
     );
@@ -1140,7 +1145,7 @@ fn widening_an_environment_clears_its_secrets_and_a_new_target_its_token() {
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
-        let mut row = rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", &id)]).remove(0);
+        let mut row = rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("gitCiEnvironmentId", &id)]).remove(0);
         row.set("machineAccess", s("Y"));
         row.update(&fixture.entity).unwrap();
     }
@@ -1253,7 +1258,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         let stale = text(&row, "deploymentId");
         for (name, value) in [
             ("repositoryId", "site"),
-            ("environmentId", environment_id.as_str()),
+            ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
             ("statusId", deploy::WAITING_APPROVAL),
             ("leaseId", lease_id.as_str()),
@@ -1271,6 +1276,52 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         "{}",
         text(&row, "errorText")
     );
+}
+
+/// The sweep (`resume`) keeps a deployment whose lease is open and not past its `expireMillis` (the signed end, epoch
+/// millis), and fails the one whose lease passed its time.
+#[test]
+fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, _base, _work, _commit) = site("ci-deploy-lease-live");
+    let (target, _received) = fake_target(TOKEN);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
+    let now = crate::ci::now_millis();
+    let waiting = |tag: &str, expire: i64| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let lease_id = format!("LEASE_{tag}");
+        let mut lease = EntityValue::make(&fixture.entity, "moqui.security.vault.VaultLease").unwrap();
+        lease.set("leaseId", s(&lease_id));
+        lease.set("statusId", s("VlsOpen"));
+        lease.set("expireMillis", Value::I64(expire));
+        lease.create(&fixture.entity).unwrap();
+        let mut row = EntityValue::make(&fixture.entity, "moqui.resource.GitDeployment").unwrap();
+        row.set_sequenced_id_primary(&fixture.entity).unwrap();
+        for (name, value) in [
+            ("repositoryId", "site"),
+            ("gitCiEnvironmentId", environment_id.as_str()),
+            ("environmentName", "prod"),
+            ("statusId", deploy::WAITING_APPROVAL),
+            ("requestedByUserId", WRITER),
+            ("leaseId", lease_id.as_str()),
+        ] {
+            row.set(name, s(value));
+        }
+        row.create(&fixture.entity).unwrap();
+        text(&row, "deploymentId")
+    };
+    let live = waiting("LIVE", now + 60 * 60_000);
+    let past = waiting("PAST", now - 60_000);
+    {
+        let _entered = fixture.context.enter();
+        assert_eq!(deploy::resume(&fixture.entity, now).unwrap(), (0, 1));
+    }
+    assert_eq!(text(&deployment(&fixture, &live), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(text(&deployment(&fixture, &past), "statusId"), deploy::FAILED);
 }
 
 /// A lease opened in the lease dialog is the approval of whoever opened it, when a decision comes after it as well as
@@ -1300,7 +1351,7 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
         row.set_sequenced_id_primary(&fixture.entity).unwrap();
         for (name, value) in [
             ("repositoryId", "site"),
-            ("environmentId", environment_id.as_str()),
+            ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
             ("statusId", deploy::WAITING_APPROVAL),
             ("requestedByUserId", WRITER),
@@ -1351,7 +1402,12 @@ fn token_vault_leased(fixture: &Fixture, environment_id: &str) -> OperationalVau
         &serde_json::json!({ "keyId": "target", "secret": TOKEN }),
     );
     let _authz = fixture.context.disable_authz();
-    let mut row = rows(fixture, crate::ci::CI_ENVIRONMENT, &[("environmentId", environment_id)]).remove(0);
+    let mut row = rows(
+        fixture,
+        crate::ci::CI_ENVIRONMENT,
+        &[("gitCiEnvironmentId", environment_id)],
+    )
+    .remove(0);
     row.set("vaultId", s(&vault.vault_id));
     row.set("machineAccess", s("N"));
     row.update(&fixture.entity).unwrap();
@@ -1397,7 +1453,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         let mut row = rows(
             &fixture,
             crate::ci::CI_ENVIRONMENT,
-            &[("environmentId", &environment_id)],
+            &[("gitCiEnvironmentId", &environment_id)],
         )
         .remove(0);
         row.set("instanceEnvironmentId", s("prod-managed"));
@@ -1409,7 +1465,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         let id = text(&deployment, "deploymentId");
         for (name, value) in [
             ("repositoryId", "site"),
-            ("environmentId", environment_id.as_str()),
+            ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
             ("commitId", commit.as_str()),
             ("refName", "refs/heads/main"),
@@ -1519,7 +1575,7 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
             exit_code: Some(0),
             message: None,
         };
-        assert!(engine::finish_job(&fixture.entity, &text(&job, "jobRunId"), &outcome).unwrap());
+        assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
     ok(
         &fixture,
@@ -1682,7 +1738,7 @@ fn a_repository_deploys_to_its_owners_environment_when_the_application_asks() {
     let row = deployment(&fixture, &to_plain_string(&out["deploymentId"]));
     assert_eq!(
         (
-            text(&row, "environmentId"),
+            text(&row, "gitCiEnvironmentId"),
             text(&row, "repositoryId"),
             text(&row, "commitId")
         ),

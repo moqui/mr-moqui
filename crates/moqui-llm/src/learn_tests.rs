@@ -417,7 +417,7 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
         let mut call = bed.facade.make_value("moqui.agent.AgentToolCall").unwrap();
         call.set_sequenced_id_primary(&bed.facade).unwrap();
         for (field, value) in [
-            ("runId", Value::string(&done.run_id)),
+            ("agentRunId", Value::string(&done.run_id)),
             ("toolName", Value::string("screen")),
             ("argumentsJson", Value::string(arguments.to_string())),
             ("statusId", Value::string("AgtcDone")),
@@ -477,7 +477,7 @@ fn a_skill_saved_from_a_run_is_found_in_a_fresh_conversation_and_loads_as_untrus
         facade: bed.facade.clone(),
     };
     let agent = run::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
-    let tail = crate::assist::write::tail_of(&caller, None, &agent, None, text, crate::prompt::Surface::Drawer);
+    let tail = crate::assist::write::tail_of(&caller, None, &agent, None, text, crate::prompt::Surface::Drawer, false);
     assert!(tail.contains("skills that may fit: restock-shelf"), "{tail}");
     let start = StartRequest {
         tail: Some(tail),
@@ -695,6 +695,7 @@ fn a_remember_after_tool_text_is_a_card_the_user_confirms_never_a_saved_memory()
         &approval_id,
         &crate::approval::Decider::scripted(ANN, crate::approval::Channel::Drawer),
         &crate::approval::Decision::Reject {
+            pasted: Vec::new(),
             feedback: String::new(),
         },
     )
@@ -777,6 +778,7 @@ fn a_remember_after_tool_text_is_a_card_the_user_confirms_never_a_saved_memory()
         card["approvalId"].as_str().unwrap(),
         &crate::approval::Decider::scripted(ANN, crate::approval::Channel::Drawer),
         &crate::approval::Decision::Reject {
+            pasted: Vec::new(),
             feedback: String::new(),
         },
     )

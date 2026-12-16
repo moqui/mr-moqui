@@ -21,6 +21,7 @@ pub mod access;
 pub mod mapping;
 pub mod run;
 pub mod service;
+pub mod snapshot;
 pub mod source;
 pub mod transform;
 

@@ -1332,7 +1332,7 @@ fn feed_indexes_and_deletes_through_search() {
     std::fs::create_dir_all(&runtime).unwrap();
     std::fs::create_dir_all(&cluster_dir).unwrap();
     let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
-    moqui_host::load_data(&runtime, &framework, &cluster_dir, &moqui_host::LoadFlags::default()).unwrap();
+    crate::common::load_data(&runtime, &framework, &cluster_dir, &moqui_host::LoadFlags::default());
 
     let (cluster, driver) = crate::common::start_loaded(&runtime, &cluster_dir, 30);
     let driver: Arc<dyn DbDriver> = Arc::new(driver);

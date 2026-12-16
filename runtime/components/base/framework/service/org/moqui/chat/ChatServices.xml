@@ -1293,7 +1293,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .disableAuthz().call()?.capabilityMap || {}
             // a mesh radio's state for the room (CM4): its budget held something back lately, and what of the room waits for it
             const radios = {}
-            for (const row of ec.entity.find('moqui.chat.MeshRadio').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
+            for (const row of ec.entity.find('moqui.chat.MeshRadioAndState').condition('chatBridgeId', 'in', bridgeIds).disableAuthz().list()) radios[row.chatBridgeId] = row
             const meshState = (roomId, bridgeId) => {
                 const radio = radios[bridgeId]
                 if (!radio) return {}
@@ -1330,7 +1330,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ? new Date(String(bridge.lastStatusDate)).getTime() : Number(bridge.lastStatusDate)
                 let config = {}
                 try { config = JSON.parse(String(bridge.configJson || '{}')) || {} } catch (err) { config = {} }
-                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastErrorText === 'Your phone is signed out of this account',
+                return {lastSeenDate: seen, signedOut: bridge.statusId === 'CbsNotConnected' && bridge.lastError === 'Your phone is signed out of this account',
                     pushService: config.pushService !== false}
             }
             for (const row of mappings) {
@@ -1761,6 +1761,9 @@ along with this software (see the LICENSE.md file). If not, see
             public room; in a direct room it is CnlAll. Each new member's room list hears of it on chatUser:userId. No external
             user (EXTERNAL_USER) makes or is put in a record room.
 
+            A custom ChatRoomType marked invite-only starts with its creator alone and always has member visibility.
+            Invite additional people through ChatInviteServices.invite#Person.
+
             encrypted (C7) makes the room end-to-end encrypted, for good: only a direct or private room (reasonCode
             encryptedRoom for a public or record room). An encrypted direct room is its own room beside the plain one of the
             same users. Its messages are encrypted in the browsers (send#Message encrypted).</description>
@@ -1789,12 +1792,21 @@ along with this software (see the LICENSE.md file). If not, see
             const userId = ec.user.userId
             if (!userId) { ec.message.addError(ec.l10n.localize('No user to make a chat room for')); return }
             const type = TYPES[roomTypeEnumId] || roomTypeEnumId
-            if (!Object.values(TYPES).includes(type)) { ec.message.addError(`Unknown chat room type ${roomTypeEnumId}`); return }
+            const custom = !Object.values(TYPES).includes(type)
+            if (custom) {
+                // each a condition of its own: one() with the whole key leaves out a map's other fields
+                const registered = ec.entity.find('moqui.basic.Enumeration').condition('enumId', type)
+                    .condition('enumTypeId', 'ChatRoomType').condition('optionValue', 'invite-only').one()
+                if (!registered) { ec.message.addError(`Unknown chat room type ${roomTypeEnumId}`); return }
+                if (memberUserIdList && memberUserIdList.length) {
+                    ec.message.addError(ec.l10n.localize('Invite each person after creating the room')); return
+                }
+            }
             // an encrypted room (C7) is for its members: direct or private
             if (encrypted && !['CrtDirect', 'CrtPrivate'].includes(type)) { reasonCode = 'encryptedRoom'
                 ec.message.addError(ec.l10n.localize('An encrypted room is a direct or private room: public and record rooms are not encrypted')); return }
             let visibility = VISIBILITIES[visibilityEnumId] || visibilityEnumId || DEFAULT_VISIBILITY[type]
-            if (type === 'CrtDirect' || type === 'CrtPrivate') visibility = 'CrvMembers'
+            if (custom || type === 'CrtDirect' || type === 'CrtPrivate') visibility = 'CrvMembers'
             else if (type === 'CrtPublic') visibility = 'CrvUsers'
             else if (!['CrvMembers', 'CrvRecord'].includes(visibility)) visibility = 'CrvRecord'
             const others = Array.from(new Set((memberUserIdList || []).map((id) => String(id || '').trim()).filter((id) => id && id !== userId)))
@@ -1820,11 +1832,16 @@ along with this software (see the LICENSE.md file). If not, see
                 changeList: users.map((user) => ({userIdList: [user], changeKind: 'membership', chatRoomId: chatRoomId,
                     change: {member: true, roleEnumId: roleOf(user), action: 'joined', byUserId: userId}})),
                 pushMessage: {kind: 'room', action: 'joined', chatRoomId: chatRoomId}}).call()
-            let directKey = null
+            let directKeyHash = null
             if (type === 'CrtDirect') {
-                directKey = (encrypted ? 'e2ee:' : '') + [userId].concat(others).sort().join(',')
-                const existing = ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'CrtDirect').condition('directKey', directKey)
-                        .orderBy('createdDate').limit(1).list()
+                // the room of these people is one (CHAT_ROOM_DIRECT, unique): two makes at once wait for each other on their
+                // accounts' rows, locked in one order, so the second finds the first's room instead of being refused
+                const people = [userId].concat(others).sort()
+                for (const id of people) ec.entity.find('moqui.security.UserAccount').condition('userId', id).selectField('userId')
+                        .forUpdate(true).disableAuthz().one()
+                directKeyHash = ec.resource.digestText((encrypted ? 'e2ee:' : '') + people.join(','))
+                const existing = ec.entity.find('moqui.chat.ChatRoom').condition('roomTypeEnumId', 'CrtDirect').condition('directKeyHash', directKeyHash)
+                        .limit(1).list()
                 if (existing.length) {
                     chatRoomId = existing[0].chatRoomId
                     const mine = ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', chatRoomId).condition('userId', userId).one()
@@ -1864,7 +1881,7 @@ along with this software (see the LICENSE.md file). If not, see
             room.setFields({roomTypeEnumId: type, roomName: roomName ? String(roomName).trim() : (type === 'CrtRecord' ? recordId : null),
                 topic: topic || null, avatarLocation: avatarLocation || null, visibilityEnumId: visibility,
                 recordEntityName: type === 'CrtRecord' ? recordEntityName : null, recordId: type === 'CrtRecord' ? recordId : null,
-                directKey: directKey, retentionDays: retentionDays ?? null, createdByUserId: userId, createdDate: now,
+                directKeyHash: directKeyHash, retentionDays: retentionDays ?? null, createdByUserId: userId, createdDate: now,
                 lastEventSeq: 0, lastEventDate: now, encrypted: encrypted ? 'Y' : null}, true, null, null)
             room.create()
             chatRoomId = room.chatRoomId
@@ -3159,6 +3176,13 @@ along with this software (see the LICENSE.md file). If not, see
                     chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: sender,
                     authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
             }
+            // the records it names, as rows (ChatEventRecord) so a record's messages are a query; none for an encrypted one
+            if (!ciphertext) records.forEach((record, index) => {
+                const named = ec.entity.makeValue('moqui.chat.ChatEventRecord')
+                named.setFields({chatRoomId: chatRoomId, eventSeq: eventSeq, recordSeq: index + 1, recordEntityName: record.entity,
+                    recordId: record.id}, true, null, null)
+                named.create()
+            })
             // what the members hear about (ChatUserActivity, plans/archive/Comms-Messaging.md §5.2): its mentions, a reply to their
             // message, a reply in a thread they started or wrote in; current members only for the replies
             const activity = mentionIds.map((id) => ({userId: id, kind: 'mention'})).concat(replyActivity)
@@ -3533,7 +3557,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: what a message keeps beside its own row goes, for redact#Message and the retention
             (clean#RoomRetention): its mentions (no longer counted), its activity rows and those of the reactions to it
             (ChatUserActivity), its files (each file on its own: one that cannot be
-            removed is logged), its poll's rows, its link previews and links (ChatEventLink) and its search document. The caller has checked
+            removed is logged), its poll's rows, its link previews and links (ChatEventLink), the records it names
+            (ChatEventRecord) and its search document. The caller has checked
             access, and changes or deletes the message row itself. mentionedUserIdList are the users it mentioned, whose
             counts change.</description>
         <in-parameters>
@@ -3552,8 +3577,9 @@ along with this software (see the LICENSE.md file). If not, see
             // what users were to hear about it (ChatUserActivity): its mentions and replies, and the reactions to it
             for (const field of ['eventSeq', 'messageEventSeq'])
                 ec.entity.find('moqui.chat.ChatUserActivity').condition('chatRoomId', chatRoomId).condition(field, eventSeq).deleteAll()
-            // its links (the room's Links list)
+            // its links (the room's Links list) and the records it names
             ec.entity.find('moqui.chat.ChatEventLink').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).deleteAll()
+            ec.entity.find('moqui.chat.ChatEventRecord').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).deleteAll()
             ec.entity.find('moqui.chat.ChatViewOnceOpen').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).disableAuthz().deleteAll()
             // the files: each one on its own; a file that cannot be removed is logged. A file put over XMPP (attach#Upload) is
             // under the upload root, and goes with the last chat file on it, with the uploads that serve it (SEC-COM-14).
@@ -4230,7 +4256,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const old = ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).one()
                     const value = old || ec.entity.makeValue('moqui.call.CallTranscript')
                     if (!old) { value.setSequencedIdPrimary(); value.chatAttachmentId = chatAttachmentId; value.segment = 1; value.createdDate = ec.user.nowTimestamp }
-                    value.statusId = status; value.text = words || null; value.lastErrorText = error ? String(error).slice(0, 2000) : null
+                    value.statusId = status; value.text = words || null; value.lastError = error ? String(error).slice(0, 2000) : null
                     if (old) value.update(); else value.create()
                     return value.callTranscriptId
                 } finally { if (!authzWasDisabled) ec.artifactExecution.enableAuthz() }
@@ -4270,10 +4296,12 @@ along with this software (see the LICENSE.md file). If not, see
             put over XMPP, under the upload root (xmpp-server/upload@root, attach#Upload), is deleted when no other chat file is on
             it, with the XmppUpload rows of its location (SEC-COM-14). The text of a voice note (CallTranscript) goes too. The XmppUpload rows made to serve this chat file to
             XMPP clients (get#AttachmentUrls) go either way, so no upload URL outlives it. Its JPEG rendition, poster and playable variant, under the
-            chat root, goes too.</description>
+            chat root, goes too, and so do the pictures of it an agent was given (AgentArtifact.chatAttachmentId).</description>
         <in-parameters><parameter name="chatAttachmentId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).disableAuthz().one()
+            // locked, as an agent's copy of it is made (moqui-llm images/store.rs store_of_chat): one made first is found below, and
+            // one that comes later finds no file
+            const file = ec.entity.find('moqui.chat.ChatAttachment').condition('chatAttachmentId', chatAttachmentId).forUpdate(true).disableAuthz().one()
             if (!file) return
             const location = file.location ? String(file.location) : ''
             const chatRoot = (ec.factory.getConfValue('chat@attachment-root') || 'dbresource://chat').replace(/\/+$/, '') + '/'
@@ -4281,6 +4309,29 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.xmpp.XmppUpload').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
             // the text of a voice note (transcribe#VoiceNote) goes with it
             ec.entity.find('moqui.call.CallTranscript').condition('chatAttachmentId', chatAttachmentId).disableAuthz().deleteAll()
+            // the pictures of it an agent was given with a message (moqui-llm chat_pictures.rs): the conversation's line says
+            // that the picture is gone
+            const answeredRuns = new Set()
+            for (const artifact of ec.entity.find('moqui.agent.AgentArtifact').condition('chatAttachmentId', chatAttachmentId).disableAuthz().list()) {
+                const parts = ec.entity.find('moqui.agent.AgentArtifactPart').condition('agentArtifactId', artifact.agentArtifactId).disableAuthz()
+                for (const part of parts.list()) if (part.fileLocation) ec.resource.getLocationReference(part.fileLocation).delete()
+                parts.deleteAll()
+                if (artifact.agentRunId) answeredRuns.add(artifact.agentRunId)
+                artifact.delete()
+            }
+            // and the answers that name it to the room (content.assist.pictures) name it no more
+            for (const runId of answeredRuns) for (const answer of ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', file.chatRoomId)
+                    .condition('eventTypeEnumId', 'CetMessage').condition('contentJson', 'like', `%"runId":"${runId}"%`).disableAuthz().list()) {
+                const content = JSON.parse(answer.contentJson || '{}')
+                const pictures = Array.from(content.assist?.pictures || [])
+                const left = pictures.filter((one) => one.chatAttachmentId !== chatAttachmentId)
+                if (left.length === pictures.length) continue
+                content.assist.pictures = left
+                answer.set('contentJson', JSON.stringify(content))
+                answer.update()
+                ec.service.sync().name('org.moqui.chat.ChatServices.push#Update').parameters({chatRoomId: file.chatRoomId, eventSeq: answer.eventSeq,
+                    fields: {assist: content.assist}}).disableAuthz().call()
+            }
             // what the media helper kept of it under media@variant-location, named by its version, so while it is there (a
             // host with chat media: moqui-host)
             if (ec.factory.hasFeature('chat-media')) {
@@ -5241,7 +5292,9 @@ along with this software (see the LICENSE.md file). If not, see
             content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
             requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
-            done for a reply)}, the pattern of content.poll. body is the text a client without cards shows. Sent as
+            done for a reply), pictures (a reply's: what the agent was given to see: {name, chatAttachmentId} of a room's
+            picture, {name, screen: true} of the screen that person shared in the room's call)}, the pattern of
+            content.poll. body is the text a client without cards shows. Sent as
             senderUserId (the agent's chat user), only with authorization disabled; threadRootEventSeq as send#Message.
             The card is pushed as an update after the message (push#Update, fields {assist}). Out: eventSeq.</description>
         <in-parameters>

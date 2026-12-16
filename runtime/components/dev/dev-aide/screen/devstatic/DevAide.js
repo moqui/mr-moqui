@@ -77,12 +77,13 @@
         return groups;
     };
 
-    // The files of a reload report (absolute paths) that are in a root, relative to it.
+    // The files of a reload report (absolute paths) that are in a root, relative to it: those it reloaded and the other
+    // changed files it names (`changed`: a plan, a Rust source, a file outside every component), each once.
     pure.reloadedPaths = (report, rootPath) => {
-        const prefix = String(rootPath || "").replace(/[\\/]+$/, "") + "/";
-        return ((report && report.files) || [])
-            .map((file) => String(file.path || "").replace(/\\/g, "/"))
-            .filter((path) => path.startsWith(prefix.replace(/\\/g, "/")))
+        const prefix = String(rootPath || "").replace(/[\\/]+$/, "").replace(/\\/g, "/") + "/";
+        const named = ((report && report.files) || []).map((file) => file.path).concat((report && report.changed) || []);
+        return Array.from(new Set(named.map((path) => String(path || "").replace(/\\/g, "/"))))
+            .filter((path) => path.startsWith(prefix))
             .map((path) => path.slice(prefix.length));
     };
 
@@ -969,7 +970,7 @@
             Object.values(this.outlineTimers || {}).forEach(clearTimeout);
             this.rememberNow();
             root.removeEventListener("pagehide", this.onPageHide);
-            if (this.shared && this.rootId) this.post("presence", { rootId: this.rootId, paths: [] }).catch(() => {});
+            if (this.rootId) this.post("presence", { rootId: this.rootId, paths: [] }).catch(() => {});
             root.removeEventListener("resize", this.onResize);
             if (this.restoreDrawer) this.restoreDrawer();
             this.unmounted = true;
@@ -1002,20 +1003,22 @@
             openSettings() { root.location.assign("/qapps/dev/Settings"); },
             note(message, type) { this.$q.notify({ type: type || "positive", message, timeout: 4000, position: "bottom-right" }); },
             loadRoots() {
-                return this.get("roots").then((answer) => {
+                // a file named by its location (component://…, as an agent names one): the server says its root and path
+                return this.get("roots", this.query && this.query.location ? { file: this.query.location } : null).then((answer) => {
+                    const query = answer.fileRootId ? Object.assign({}, this.query, { rootId: answer.fileRootId, path: answer.filePath }) : this.query;
                     this.roots = answer.roots || [];
                     this.tier = answer.tier || "view";
                     this.gitAvailable = !!answer.gitAvailable;
                     this.upstreamEdits = !!answer.upstreamEdits;
                     this.shared = !!answer.shared;
                     if (this.shared) this.syncCoedit();
-                    const asked = this.query && this.query.rootId;
+                    const asked = query && query.rootId;
                     const site = this.roots.find((item) => !item.upstream);
                     this.selectRoot((asked && this.roots.find((item) => item.id === asked) ? asked : null) || (site || this.roots[0] || {}).id);
-                    const view = this.query && this.query.view, artifact = this.query && this.query.artifact;
-                    if (this.query && this.query.path) this.openFile(this.query.path, Number(this.query.line) || 0, false, { view, artifact });
+                    const view = query && query.view, artifact = query && query.artifact;
+                    if (query && query.path) this.openFile(query.path, Number(query.line) || 0, false, { view, artifact });
                     else if (artifact) this.openArtifactId(artifact, view);
-                    else if (this.query && this.query.page) this.openPage(this.query.page);
+                    else if (query && query.page) this.openPage(query.page);
                 }, this.fail);
             },
             selectRoot(id) {
@@ -1464,8 +1467,10 @@
             },
             compareDisk(tab) { tab.conflict = { diskText: (tab.disk && tab.disk.text) || "", diskHash: tab.disk && tab.disk.hash }; },
             // ---- shared mode (D19): who else has which files open, and their saves ----
+            // told on every server, not only a shared one: the file watcher watches the open files outside the
+            // components, so an edit from outside reaches their tabs
             tellPresence(always) {
-                if (!this.shared || !this.rootId) return;
+                if (!this.rootId) return;
                 const paths = this.tabs.map((tab) => tab.path);
                 const key = this.rootId + "|" + paths.join("|");
                 if (!always && key === this.presenceKey) return;
@@ -1491,7 +1496,7 @@
                 if (!this.root || !report) return;
                 const paths = pure.reloadedPaths(report, this.root.path);
                 if (!paths.length) return;
-                this.lastReload = (report.files || []).map((file) => file.path.split(/[\\/]/).pop() + ": " + file.summary).join("; ");
+                if ((report.files || []).length) this.lastReload = report.files.map((file) => file.path.split(/[\\/]/).pop() + ": " + file.summary).join("; ");
                 if (report.restart) this.restartNeeded = true;
                 if (report.rebuild) this.needRebuild();
                 for (const tab of this.tabs) if (paths.indexOf(tab.path) >= 0 && !tab.saving) this.reloadTab(tab);

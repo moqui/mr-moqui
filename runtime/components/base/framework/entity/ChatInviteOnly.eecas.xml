@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Invite-only chat rooms (docs/tools/Comms.md "Invite-only rooms"; ChatInvites.js): a room whose ChatRoomType value has
+    optionValue invite-only takes a person as a current member only by an invite of a member that they accepted
+    (ChatInviteServices accept#RoomInvite). The first rule refuses every other write that makes someone a member (a
+    bridge, an administrator's generic write, an import, another chat service); a load that turns entity ECA rules off
+    keeps it (moqui-entity load_feed/eca.rs is_kept_under_load), and only a seed or install load passes it. The second
+    ends the shares of a person who is no longer a current member with the room, as a location share's live audience
+    (LsaChatRoom). -->
+<eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <eeca id="ChatRoomMemberInviteOnly" entity="moqui.chat.ChatRoomMember" on-create="true" on-update="true"
+            run-before="true" get-entire-entity="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('checkMemberEntry',
+            {operation: eecaOperation, chatRoomId, chatActorId, userId, leftDate, originalValue})</script></actions>
+    </eeca>
+    <eeca id="ChatRoomMemberLeftInviteOnly" entity="moqui.chat.ChatRoomMember" on-update="true" on-delete="true"
+            get-entire-entity="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('memberLeft',
+            {operation: eecaOperation, chatRoomId, userId, leftDate, filterEnumId, originalValue})</script></actions>
+    </eeca>
+</eecas>

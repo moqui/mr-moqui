@@ -1448,7 +1448,7 @@ fn parameter_enums(param: &ParamDef, schemas: &mut Schemas<'_>) -> Option<Vec<Va
 }
 
 /// The in-parameters of an entity-auto service with no declared ones, from its entity (Java's `EntityDefinition` JSON
-/// schema of the REST API): each field but `lastUpdatedStamp` with its type and format; the primary key required for an
+/// schema of the REST API): writable fields, including the version of a guarded edit. The primary key is required for an
 /// update, a store and a delete (a delete takes only the key), and for a create when the key has more than one field
 /// (a single one is sequenced when it is left out). `None` when the entity is not defined.
 pub fn entity_auto_schema(facade: &EntityFacade, verb: &str, entity: &str) -> Option<Value> {
@@ -1459,7 +1459,11 @@ pub fn entity_auto_schema(facade: &EntityFacade, verb: &str, entity: &str) -> Op
             let mut properties = IndexMap::default();
             let mut required = Vec::new();
             for field in &definition.fields {
-                if field.name == "lastUpdatedStamp" || (verb == "delete" && !field.is_pk) {
+                let version = field.name == "lastUpdatedStamp";
+                if field.is_creation_stamp()
+                    || (version && !(definition.optimistic_lock && matches!(verb, "update" | "store")))
+                    || (verb == "delete" && !field.is_pk)
+                {
                     continue;
                 }
                 let mut schema = IndexMap::default();
@@ -1468,7 +1472,7 @@ pub fn entity_auto_schema(facade: &EntityFacade, verb: &str, entity: &str) -> Op
                     schema.insert("format".to_string(), Value::string(format));
                 }
                 properties.insert(field.name.clone(), Value::Map(schema));
-                if field.is_pk && key_required {
+                if (field.is_pk && key_required) || (version && verb == "update") {
                     required.push(Value::string(&field.name));
                 }
             }

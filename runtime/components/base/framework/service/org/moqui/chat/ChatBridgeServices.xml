@@ -715,7 +715,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="lookup" noun="BridgeNumber" type="rust" location="moqui_core::service::chat_bridge::lookup_bridge_number"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (SmsSpamServices judge#SmsText, plans/archive/Comms-Messaging.md §18.3 phase 11): what the provider of
             bridge chatBridgeId knows of phoneNumber, through its adapter's number lookup (Twilio Lookup v2's line type; a
             paid request, asked only when the spam filter's lookup is on): lineType (the provider's name: mobile, landline,
@@ -874,8 +874,8 @@ along with this software (see the LICENSE.md file). If not, see
             const RANK = {failed: 4, uncertain: 3, pending: 2, accepted: 1}
             // a group text's receipts, one a recipient (number to its receipt), or none
             const recipientsOf = (row) => {
-                if (!row.recipientReceipts) return null
-                try { return JSON.parse(String(row.recipientReceipts)) } catch (err) { return null }
+                if (!row.recipientReceiptsJson) return null
+                try { return JSON.parse(String(row.recipientReceiptsJson)) } catch (err) { return null }
             }
             // the error's text names the provider's API address and the account in it: a bridge administrator's to read,
             // the room's readers get the reason code (SEC-COM-98)
@@ -886,7 +886,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const entry = deliveryMap[Number(row.eventSeq)] = deliveryMap[Number(row.eventSeq)] || {state: 'accepted', retryable: false, destinations: []}
                 entry.destinations.push({chatBridgeDeliveryId: row.chatBridgeDeliveryId, chatBridgeId: row.chatBridgeId, bridgeName: bridge.name ?? null,
                     networkName: types[bridge.typeEnumId]?.description || null, state: state, reasonCode: row.reasonCode ?? null,
-                    error: admin ? (row.lastErrorText ?? null) : null, attemptCount: Number(row.attemptCount || 0), retryable: state === 'failed' || state === 'uncertain',
+                    error: admin ? (row.lastError ?? null) : null, attemptCount: Number(row.attemptCount || 0), retryable: state === 'failed' || state === 'uncertain',
                     receipt: row.receiptStatus ?? null, recipients: recipientsOf(row), path: row.deliveryPath ?? null,
                     adapterName: bridge.adapterName ?? null, note: row.deliveryNote ?? null, noteText: row.deliveryNoteText ?? null})
                 if (RANK[state] > RANK[entry.state]) entry.state = state
@@ -928,8 +928,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (!['CdsFailed', 'CdsUncertain'].includes(row.statusEnumId)) { reasonCode = 'notRetryable'; ec.message.addError(ec.l10n.localize('Only a failed or uncertain delivery is sent again')); return }
             ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeDeliveryId', chatBridgeDeliveryId)
                     .condition('statusEnumId', 'in', ['CdsFailed', 'CdsUncertain']).disableAuthz()
-                    .updateAll({statusEnumId: 'CdsPending', attemptCount: 0, nextAttemptDate: null, leaseOwner: null, leaseExpiresDate: null,
-                        reasonCode: null, lastErrorText: null})
+                    .updateAll({statusEnumId: 'CdsPending', attemptCount: 0, nextAttemptDate: null, leaseOwner: null, leaseExpireDate: null,
+                        reasonCode: null, lastError: null})
             ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
             ec.service.sync().name('org.moqui.chat.ChatBridgeServices.push#DeliveryState').parameters({chatRoomId: row.chatRoomId,
                 eventSeq: row.eventSeq}).disableAuthz().call()
@@ -943,7 +943,7 @@ along with this software (see the LICENSE.md file). If not, see
             which did not go as SMS: plans/archive/Comms-Messaging2.md §1); the others are kept as its receipt (receiptStatus) on an accepted
             delivery. A receipt never takes a delivered message back to sent, and the same receipt again changes nothing. A
             group text has one receipt a recipient (recipientNumber; a network may name the delivery by its group's id or by
-            otherRemoteEventId, its own): each recipient's is kept (recipientReceipts), and the delivery's receipt is theirs
+            otherRemoteEventId, its own): each recipient's is kept (recipientReceiptsJson), and the delivery's receipt is theirs
             together, the least of those not failed, and failed (the delivery failed) only when every recipient failed. The
             room hears of a change (push#DeliveryState). read (RCS: read on the phone) is past delivered and never taken back. With a final
             status (delivered, read, failed), providerContentId: the content the adapter made for the send, for it to delete
@@ -978,7 +978,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (recipientNumber) {
                 // a group text: this recipient's receipt, then the delivery's as theirs together
                 let recipients = {}
-                try { recipients = row.recipientReceipts ? JSON.parse(String(row.recipientReceipts)) : {} } catch (err) { recipients = {} }
+                try { recipients = row.recipientReceiptsJson ? JSON.parse(String(row.recipientReceiptsJson)) : {} } catch (err) { recipients = {} }
                 const before = recipients[recipientNumber]
                 if (before === status || (RANK[before] || 0) > RANK[status]) return
                 recipients[recipientNumber] = status
@@ -992,7 +992,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const standing = states.filter((one) => one !== 'failed')
                 overall = !standing.length ? 'failed' : standing.reduce((low, one) => (RANK[one] < RANK[low] ? one : low), standing[0])
                 if (overall === row.receiptStatus) {
-                    row.setFields({recipientReceipts: recipientsText, receiptDate: receiptDate || ec.user.nowTimestamp}, true, null, null)
+                    row.setFields({recipientReceiptsJson: recipientsText, receiptDate: receiptDate || ec.user.nowTimestamp}, true, null, null)
                     row.update()
                     changed = true
                     ec.service.sync().name('org.moqui.chat.ChatBridgeServices.push#DeliveryState').parameters({chatRoomId: row.chatRoomId,
@@ -1003,11 +1003,11 @@ along with this software (see the LICENSE.md file). If not, see
             // a failed message stays failed (and retryable as one): a later read changes nothing
             if (status === 'read' && (row.receiptStatus === 'failed' || row.statusEnumId === 'CdsFailed')) return
             const fields = {receiptStatus: overall, receiptDate: receiptDate || ec.user.nowTimestamp}
-            if (recipientsText) fields.recipientReceipts = recipientsText
+            if (recipientsText) fields.recipientReceiptsJson = recipientsText
             // an RCS only message (deliveryNote rcsOnly) did not go as SMS: its own reason, so the room says why
             const rcsOnlyFailed = row.deliveryNote === 'rcsOnly'
             if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: rcsOnlyFailed ? 'rcsOnlyFailed' : 'deliveryFailed',
-                lastErrorText: ((rcsOnlyFailed ? ec.l10n.localize('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') + (error ? ': ' : '') : '')
+                lastError: ((rcsOnlyFailed ? ec.l10n.localize('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') + (error ? ': ' : '') : '')
                     + (error ? String(error) : rcsOnlyFailed ? '' : ec.l10n.localize('The network could not deliver it'))).slice(0, 2000)})
             row.setFields(fields, true, null, null)
             row.update()
@@ -1093,7 +1093,7 @@ along with this software (see the LICENSE.md file). If not, see
             found = true
             const fields = {}
             // a worker holds it: its lease goes on (chat_bridge::LEASE_MILLIS) while the send's steps run
-            if ((providerContentId || renewLease === true) && row.leaseOwner) fields.leaseExpiresDate = new Date(Number(ec.user.nowTimestamp) + 60000)
+            if ((providerContentId || renewLease === true) && row.leaseOwner) fields.leaseExpireDate = new Date(Number(ec.user.nowTimestamp) + 60000)
             if (providerContentId) Object.assign(fields, {providerContentId: String(providerContentId).slice(0, 60), providerContentTries: null})
             else if (deletedContentId && row.providerContentId === deletedContentId) Object.assign(fields, {providerContentId: null, providerContentTries: null})
             if (noteCode) Object.assign(fields, {deliveryNote: String(noteCode).slice(0, 60), deliveryNoteText: noteText ? String(noteText).slice(0, 1000) : null})
@@ -1150,7 +1150,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeTyping" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_typing"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (ChatServices.signal#Typing, asynchronously; plans/archive/Comms-Messaging.md §18.3 phase 13): show the
             other side of each outbound bridge of room chatRoomId that a user of ours is typing, where the network has a
             typing indicator (business RCS: ChatBridgeAdapter::typing). At most once in 15 seconds for a room on this node;
@@ -1167,7 +1167,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeRead" type="rust" location="moqui_core::service::chat_bridge::provider::send_bridge_read"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (ChatServices.mark#Read, asynchronously; plans/archive/Comms-Messaging2.md §1): user userId read room
             chatRoomId up to eventSeq; each outbound bridge of the room whose network takes a business's read receipts (Sinch's
             RCS: ChatBridgeAdapter::read) is told that the latest message from the other side was read, only when eventSeq
@@ -1187,7 +1187,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="clean" noun="ProviderContent" type="rust" location="moqui_core::service::chat_bridge::provider::clean_provider_content"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (the delivery worker, once a day): delete the contents adapters made at their networks for sends
             (ChatBridgeDelivery.providerContentId: a Twilio Content resource) still named on deliveries made more than 2 days
             before nowMillis (a receipt that never came), each through its adapter; one that fails is logged and kept for
@@ -1200,7 +1200,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="BridgeDirect" type="rust" location="moqui_core::service::chat_bridge::web::send_bridge_direct"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal (SmsServices.send#SmsMessage): one message straight to a bridge's adapter, to externalRoomId,
             outside any room: no delivery row, no retry, nothing kept. The caller has checked what the network's rules need.
             rich (plans/archive/Comms-Messaging2.md §1): a text with buttons or a card, as send#Rich takes it, checked by
@@ -1227,7 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="run" noun="BridgeDeliveries" type="rust" location="moqui_core::service::chat_bridge::run_bridge_deliveries"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal: one round of the delivery worker now (at nowMillis: a test's clock): start the bridges, work the
             waiting input, send what is due. Out: sent, failed, retried, waiting.</description>
         <in-parameters><parameter name="nowMillis" type="Long"/></in-parameters>
@@ -1243,7 +1243,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="Bridges">
         <description>The chat bridges (ChatBridgeAdmin): each {chatBridgeId, name, typeEnumId, networkName, adapterName,
-            statusId, statusText, lastErrorText, lastErrorDate, lastStatusDate, sendsPerMinute, hasToken, roomCount (active
+            statusId, statusText, lastError, lastErrorDate, lastStatusDate, sendsPerMinute, hasToken, roomCount (active
             mappings), pendingCount, failedCount, uncertainCount, adapter (this build has one), refusedWebhookCount and
             refusedWebhookSince (the queued webhooks refused as not the network's and kept, ChatBridgeWebhookRefused, and
             the first one's date), healthJson (what the adapter last read of the bridge's own server: an iMessage bridge's
@@ -1274,7 +1274,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const id = row.chatBridgeId
                 bridgeList.push({chatBridgeId: id, name: row.name ?? null, typeEnumId: row.typeEnumId ?? null,
                     networkName: types[row.typeEnumId]?.description || null, adapterName: row.adapterName || types[row.typeEnumId]?.enumCode || null,
-                    statusId: row.statusId ?? null, statusText: statuses[row.statusId]?.description || null, lastErrorText: row.lastErrorText ?? null,
+                    statusId: row.statusId ?? null, statusText: statuses[row.statusId]?.description || null, lastError: row.lastError ?? null,
                     lastErrorDate: toMillis(row.lastErrorDate), lastStatusDate: toMillis(row.lastStatusDate), sendsPerMinute: row.sendsPerMinute ?? null,
                     hasToken: !!row.inboundTokenHash, adapter: caps[id]?.adapter === true,
                     roomCount: count('moqui.chat.ChatRoomBridge', {chatBridgeId: id, thruDate: null}),
@@ -1297,7 +1297,7 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of problems) problemList.push({chatBridgeDeliveryId: row.chatBridgeDeliveryId, chatBridgeId: row.chatBridgeId,
                 bridgeName: names[row.chatBridgeId] || row.chatBridgeId, chatRoomId: row.chatRoomId, roomName: roomNames[row.chatRoomId] || row.chatRoomId,
                 eventSeq: Number(row.eventSeq), state: row.statusEnumId === 'CdsFailed' ? 'failed' : 'uncertain', reasonCode: row.reasonCode ?? null,
-                error: row.lastErrorText ?? null, attemptCount: Number(row.attemptCount || 0), lastAttemptDate: toMillis(row.lastAttemptDate)})
+                error: row.lastError ?? null, attemptCount: Number(row.attemptCount || 0), lastAttemptDate: toMillis(row.lastAttemptDate)})
         ]]></script></actions>
     </service>
 

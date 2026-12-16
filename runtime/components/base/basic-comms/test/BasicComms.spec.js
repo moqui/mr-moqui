@@ -297,12 +297,12 @@ feature("Push Health lists each device with its counts and marks one that acknow
             // a phone that acknowledges, and a browser that never acknowledged a push: each with a push of an hour ago unacknowledged
             const devices = [["BC_SPEC_PHONE", "PushFcm", 2], ["BC_SPEC_WEB", "PushWeb", 0]]
             for (const [id, provider, acked] of devices) {
-                ec.entity.find("moqui.chat.PushOutbox").condition("subscriptionId", id).deleteAll()
-                ec.entity.find("moqui.security.user.WebPushSubscription").condition("subscriptionId", id).deleteAll()
-                ec.entity.makeValue("moqui.security.user.WebPushSubscription").setAll({subscriptionId: id, userId: USER,
+                ec.entity.find("moqui.chat.PushOutbox").condition("webPushSubscriptionId", id).deleteAll()
+                ec.entity.find("moqui.security.user.WebPushSubscription").condition("webPushSubscriptionId", id).deleteAll()
+                ec.entity.makeValue("moqui.security.user.WebPushSubscription").setAll({webPushSubscriptionId: id, userId: USER,
                     pushProviderEnumId: provider, endpoint: "bc-spec-" + id, endpointHash: "bc-spec-hash-" + id, platform: "android",
                     sentCount: 3, ackedCount: acked, failedCount: 1, lastPushDate: new Date(now - 3600000)}).create()
-                ec.entity.makeValue("moqui.chat.PushOutbox").setAll({pushOutboxId: id + "_PUSH", subscriptionId: id, userId: USER,
+                ec.entity.makeValue("moqui.chat.PushOutbox").setAll({pushOutboxId: id + "_PUSH", webPushSubscriptionId: id, userId: USER,
                     chatRoomId: "BC_SPEC_ROOM", eventSeq: 1, kindEnumId: "PokMessage", statusEnumId: "PosSent", createdDate: new Date(now - 3600000),
                     sentDate: new Date(now - 3600000)}).create()
             }
@@ -311,8 +311,8 @@ feature("Push Health lists each device with its counts and marks one that acknow
         const page = render("component://tools/screen/System.xml", "PushHealth", "qvt", {})
         sys(() => {
             for (const id of ["BC_SPEC_PHONE", "BC_SPEC_WEB"]) {
-                ec.entity.find("moqui.chat.PushOutbox").condition("subscriptionId", id).deleteAll()
-                ec.entity.find("moqui.security.user.WebPushSubscription").condition("subscriptionId", id).deleteAll()
+                ec.entity.find("moqui.chat.PushOutbox").condition("webPushSubscriptionId", id).deleteAll()
+                ec.entity.find("moqui.security.user.WebPushSubscription").condition("webPushSubscriptionId", id).deleteAll()
             }
         })
         const list = Array.from(found.deviceList)

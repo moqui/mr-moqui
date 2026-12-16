@@ -122,10 +122,7 @@ fn save_meeting_board(
         let room = match crate::room_of(&key) {
             Some(room) => room,
             None => {
-                let Some(state) = crate::stored(&key)? else {
-                    return Ok(None);
-                };
-                if state.get("editorUserIds").is_none_or(is_empty) {
+                if crate::stored(&key)?.is_none() || crate::stored_editors(&key)?.is_empty() {
                     return Ok(None);
                 }
                 let access = crate::access(&page, &writer)?;
@@ -313,11 +310,14 @@ fn get_document(
         "snapshotText".to_string(),
         open.map_or_else(|| field("snapshotText"), Value::string),
     );
-    let editors: Vec<Value> = to_plain_string(&field("editorUserIds"))
-        .split(',')
-        .filter(|id| !id.trim().is_empty())
-        .map(|id| Value::string(id.trim()))
-        .collect();
+    let editors: Vec<Value> = if row.is_some() {
+        crate::editors_of(facade, &key)?
+            .into_iter()
+            .map(Value::string)
+            .collect()
+    } else {
+        Vec::new()
+    };
     out.insert("unsavedUserIdList".to_string(), Value::List(editors));
     for name in ["lastChangeDate", "lastChangeUserId", "lastSaveDate"] {
         out.insert(name.to_string(), field(name));

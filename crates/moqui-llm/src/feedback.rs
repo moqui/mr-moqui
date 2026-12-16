@@ -70,7 +70,7 @@ pub fn record(
         let theirs = facade
             .find(SCORE)?
             .eq("scorerId", Value::string(SCORER))
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .eq("scoredByUserId", Value::string(user_id))
             .for_update(true)
             .disable_authz()
@@ -90,7 +90,7 @@ pub fn record(
         row.set_sequenced_id_primary(facade)?;
         row.set("scorerId", Value::string(SCORER));
         row.set("sourceEnumId", Value::string("AgssReview"));
-        row.set("runId", Value::string(run_id));
+        row.set("agentRunId", Value::string(run_id));
         row.set("score", Value::I64(score));
         row.set("passed", Value::string(if score == 1 { "Y" } else { "N" }));
         if let Some(reason) = reason.filter(|reason| !reason.trim().is_empty()) {
@@ -123,7 +123,7 @@ pub fn scores_of(facade: &EntityFacade, run_id: &str, user_id: &str) -> Result<V
     Ok(facade
         .find(SCORE)?
         .eq("scorerId", Value::string(SCORER))
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("scoredByUserId", Value::string(user_id))
         .disable_authz()
         .list()?
@@ -147,12 +147,24 @@ mod tests {
         assert_eq!(scores_of(&facade, "FB_R1", "ann").unwrap(), vec![1]);
         record(&facade, "FB_R1", "bob", Some("down"), None, None).unwrap();
         record(&facade, "FB_R1", "ann", Some("down"), None, None).unwrap();
-        assert_eq!(scores_of(&facade, "FB_R1", "ann").unwrap(), vec![0], "a new rating replaces the user's own");
+        assert_eq!(
+            scores_of(&facade, "FB_R1", "ann").unwrap(),
+            vec![0],
+            "a new rating replaces the user's own"
+        );
         record(&facade, "FB_R1", "ann", None, Some("up"), None).unwrap();
-        assert_eq!(scores_of(&facade, "FB_R1", "ann").unwrap(), vec![0], "taking back 👍 leaves 👎");
+        assert_eq!(
+            scores_of(&facade, "FB_R1", "ann").unwrap(),
+            vec![0],
+            "taking back 👍 leaves 👎"
+        );
         record(&facade, "FB_R1", "ann", None, Some("down"), None).unwrap();
         assert!(scores_of(&facade, "FB_R1", "ann").unwrap().is_empty());
-        assert_eq!(scores_of(&facade, "FB_R1", "bob").unwrap(), vec![0], "another member's stays");
+        assert_eq!(
+            scores_of(&facade, "FB_R1", "bob").unwrap(),
+            vec![0],
+            "another member's stays"
+        );
         assert_eq!(
             run_of_reply(Some(r#"{"assist":{"kind":"reply","runId":"R9"}}"#)).as_deref(),
             Some("R9")

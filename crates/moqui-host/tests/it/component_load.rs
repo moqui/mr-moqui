@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use moqui_core::driver::DbDriver;
-use moqui_host::{load_data, LoadFlags};
+use moqui_host::LoadFlags;
 use moqui_lib::object::{to_plain_string, Value};
 
 const ENTITIES: &str = r#"<entities>
@@ -86,6 +86,12 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <gate.comp.GateServices.initOrg orgId="ORG_B"/>
 </entity-facade-xml>"#;
 
+/// Its first row is good; the file's transaction rolls it back with the second.
+const BROKEN: &str = r#"<entity-facade-xml type="seed">
+    <gate.comp.GateOrg orgId="ORG_LOST" ownerOrgId="ORG_LOST"/>
+    <gate.comp.NoSuchEntity orgId="ORG_LOST"/>
+</entity-facade-xml>"#;
+
 #[test]
 fn a_component_loads_its_entities_rules_services_and_data() {
     if !crate::common::own_process() {
@@ -100,6 +106,7 @@ fn a_component_loads_its_entities_rules_services_and_data() {
         ("entity/GateEntities.xml", ENTITIES),
         ("entity/Gate.eecas.xml", RULES),
         ("service/gate/comp/GateServices.xml", SERVICES),
+        ("data/10-seed/gate/GateBroken.xml", BROKEN),
         ("data/10-seed/gate/GateData.xml", DATA),
     ] {
         let file = component.join(path);
@@ -114,7 +121,13 @@ fn a_component_loads_its_entities_rules_services_and_data() {
     .unwrap();
     std::fs::create_dir_all(&cluster_dir).unwrap();
     let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
-    load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    let report = moqui_host::load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    // a file that fails is named with its reason, and the load goes on with the next
+    let [failed] = report.failed_files.as_slice() else {
+        panic!("one data file fails: {:#?}", report.failed_files);
+    };
+    assert!(failed.location.ends_with("GateBroken.xml"), "{}", failed.location);
+    assert!(failed.reason.contains("NoSuchEntity"), "{}", failed.reason);
 
     let (cluster, driver) = crate::common::start_loaded(&runtime, &cluster_dir, 10);
     let mut conn = driver.connect().unwrap();
@@ -129,7 +142,7 @@ fn a_component_loads_its_entities_rules_services_and_data() {
     assert_eq!(
         orgs.len(),
         2,
-        "ORG_A from data, ORG_B from the service the data file calls"
+        "ORG_A from data, ORG_B from the service the data file calls, and nothing of the file that failed"
     );
     assert_eq!(text(&orgs[0], "flag"), "Y", "the rule's service set entityValue.flag");
     assert_eq!(text(&orgs[0], "location"), "HQ", "set-results");

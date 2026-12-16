@@ -115,7 +115,7 @@ pub fn enabled(entity: &EntityFacade) -> bool {
             let _rows = crate::rows_guard();
             entity
                 .find(super::RUNNER_POOL)
-                .and_then(|find| find.eq("enabled", Value::string("Y")).limit(1).list())
+                .and_then(|find| find.condition(super::pool_enabled_condition()).limit(1).list())
                 .is_ok_and(|rows| !rows.is_empty())
         }
     }
@@ -380,7 +380,7 @@ fn create_run(entity: &EntityFacade, request: &RunRequest, new: &NewRun<'_>) -> 
         run.set("approvalState", Value::string(new.approval));
         run.set("statusId", Value::string(new.status));
         run.set("statusMessage", opt(new.message.clone()));
-        run.set("environmentId", opt(request.environment_id.clone()));
+        run.set("gitCiEnvironmentId", opt(request.environment_id.clone()));
         run.set("retryOfRunId", opt(request.retry_of_run_id.clone()));
         run.set("createdDate", moqui_core::user::now_value());
         if super::ENDED.contains(&new.status) {
@@ -406,7 +406,7 @@ pub(crate) fn create_job(
 ) -> Result<EntityValue, Error> {
     let mut row = EntityValue::make(entity, JOB_RUN)?;
     row.set_sequenced_id_primary(entity)?;
-    let job_run_id = field(&row, "jobRunId").unwrap_or_default();
+    let job_run_id = field(&row, "gitJobRunId").unwrap_or_default();
     row.set(
         "pipelineRunId",
         field(run, "pipelineRunId").map_or(Value::Null, Value::string),
@@ -424,7 +424,7 @@ pub(crate) fn create_job(
     row.set("statusId", Value::string(status));
     row.set("statusMessage", opt(message.map(str::to_string)));
     row.set("timeoutMinutes", int(i64::from(job.timeout_minutes)));
-    row.set("jobSpec", Value::string(job.spec.to_string()));
+    row.set("jobSpecJson", Value::string(job.spec.to_string()));
     row.set("nextChunkSeq", int(1));
     row.set("logBytes", int(0));
     if status == "queued" {
@@ -436,7 +436,7 @@ pub(crate) fn create_job(
     row.create(entity)?;
     for (index, (name, command)) in job.steps.iter().enumerate() {
         let mut step = EntityValue::make(entity, JOB_STEP)?;
-        step.set("jobRunId", Value::string(&job_run_id));
+        step.set("gitJobRunId", Value::string(&job_run_id));
         step.set("stepSeq", int(i64::try_from(index + 1).unwrap_or(i64::MAX)));
         step.set("stepName", opt(name.clone()));
         step.set("command", Value::string(command));

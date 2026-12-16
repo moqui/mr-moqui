@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "3f796c8a", make: function (Vue) {
+        "m-call": { hash: "a3cca2fb", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -761,26 +761,41 @@
                       class: "m-muted"
                     }, _toDisplayString(_ctx.call.phase === 'connected' ? _ctx.t('Waiting for the others') : _ctx.t('Connecting')), 1))
                   : _createCommentVNode("", true),
-                (_ctx.inThis && !_ctx.compactLayout && (_ctx.call.captions.on || _ctx.call.captions.unavailable))
+                (_ctx.inThis && !_ctx.compactLayout && (_ctx.call.captions.on || _ctx.call.captions.unavailable || _ctx.call.looks.length))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 23,
                       class: "m-call-captions q-pa-sm rounded-borders",
                       style: {"background":"rgba(0,0,0,.78)","color":"#fff"},
                       "aria-live": "polite"
                     }, [
-                      _createElementVNode("div", {
-                        class: "text-caption",
-                        style: {"opacity":".85"}
-                      }, [
-                        _createVNode(_component_q_icon, {
-                          name: "sym_o_closed_caption",
-                          class: "q-mr-xs"
-                        }),
-                        _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
-                      ]),
-                      (_ctx.call.captions.unavailable)
+                      (_ctx.call.captions.on || _ctx.call.captions.unavailable)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 0,
+                            class: "text-caption",
+                            style: {"opacity":".85"}
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_closed_caption",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
+                        return (_openBlock(), _createElementBlock("div", {
+                          key: one.id,
+                          class: "m-call-look text-caption"
+                        }, [
+                          _createVNode(_component_q_icon, {
+                            name: "sym_o_visibility",
+                            class: "q-mr-xs"
+                          }),
+                          _createTextVNode(_toDisplayString(_ctx.moquiCall().lookText(one)), 1)
+                        ]))
+                      }), 128)),
+                      (_ctx.call.captions.unavailable)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
                             class: "text-caption text-warning"
                           }, [
                             _createVNode(_component_q_icon, {
@@ -943,9 +958,32 @@
                             _: 1
                           }, 8, ["color", "aria-label", "onClick"]))
                         : _createCommentVNode("", true),
-                      (_ctx.isHost && (_ctx.call.captions.transcriptAllowed || _ctx.call.captions.transcript))
+                      (_ctx.isHost && _ctx.call.captions.assist)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
                             key: 4,
+                            round: "",
+                            unelevated: "",
+                            color: _ctx.call.captions.assistLook ? 'primary' : 'grey-8',
+                            icon: _ctx.call.captions.assistLook ? 'sym_o_visibility' : 'sym_o_visibility_off',
+                            class: "m-call-assist-look",
+                            "aria-label": _ctx.t('Let Assist look at shared screens'),
+                            "aria-pressed": _ctx.call.captions.assistLook ? 'true' : 'false',
+                            onClick: $event => (_ctx.moquiCall().toggleAssistLook())
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_tooltip, { "max-width": "20rem" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.call.captions.assistLook ? _ctx.t('Stop Assist looking at shared screens') : _ctx.t('Let Assist look at a shared screen when someone asks it about what is shown: one picture each time, never a watch. Who shares can turn it off.')), 1)
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          }, 8, ["color", "icon", "aria-label", "aria-pressed", "onClick"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.isHost && (_ctx.call.captions.transcriptAllowed || _ctx.call.captions.transcript))
+                        ? (_openBlock(), _createBlock(_component_q_btn, {
+                            key: 5,
                             round: "",
                             unelevated: "",
                             color: _ctx.call.captions.transcript ? 'primary' : 'grey-8',
@@ -993,7 +1031,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.isHost)
                         ? (_openBlock(), _createBlock(_component_m_transcript_save, {
-                            key: 5,
+                            key: 6,
                             modelValue: _ctx.transcriptSave,
                             "onUpdate:modelValue": $event => ((_ctx.transcriptSave) = $event),
                             source: {callSessionId: _ctx.callSessionId},
@@ -1084,7 +1122,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.canRecord && !_ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 6,
+                            key: 7,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -1105,7 +1143,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.canRecord && _ctx.recording)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 7,
+                            key: 8,
                             round: "",
                             unelevated: "",
                             color: "negative",
@@ -1169,7 +1207,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.hasPhone)
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 8,
+                            key: 9,
                             round: "",
                             unelevated: "",
                             color: "grey-8",
@@ -1213,7 +1251,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.inThis && _ctx.known && _ctx.known.status !== 'ended')
                         ? (_openBlock(), _createBlock(_component_m_call_actions, {
-                            key: 9,
+                            key: 10,
                             view: _ctx.known
                           }, null, 8, ["view"]))
                         : _createCommentVNode("", true),
@@ -1237,7 +1275,7 @@
                       }, 8, ["aria-label", "onClick"]),
                       (_ctx.isHost && _ctx.known && _ctx.known.kind !== 'direct')
                         ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 10,
+                            key: 11,
                             flat: "",
                             "no-caps": "",
                             color: "negative",
@@ -1247,7 +1285,7 @@
                         : _createCommentVNode("", true),
                       (_ctx.known)
                         ? (_openBlock(), _createBlock(_component_m_ext_actions, {
-                            key: 11,
+                            key: 12,
                             slot: "call-actions",
                             item: {callSessionId: _ctx.callSessionId}
                           }, null, 8, ["item"]))
@@ -1756,7 +1794,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "2bbf8681", make: function (Vue) {
+        "m-call-compact": { hash: "4adff6d4", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -2004,26 +2042,41 @@
                         : _createCommentVNode("", true)
                     ]))
                   : _createCommentVNode("", true),
-                (true && (_ctx.call.captions.on || _ctx.call.captions.unavailable))
+                (true && (_ctx.call.captions.on || _ctx.call.captions.unavailable || _ctx.call.looks.length))
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 2,
                       class: "m-call-captions q-pa-sm rounded-borders",
                       style: {"background":"rgba(0,0,0,.78)","color":"#fff"},
                       "aria-live": "polite"
                     }, [
-                      _createElementVNode("div", {
-                        class: "text-caption",
-                        style: {"opacity":".85"}
-                      }, [
-                        _createVNode(_component_q_icon, {
-                          name: "sym_o_closed_caption",
-                          class: "q-mr-xs"
-                        }),
-                        _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
-                      ]),
-                      (_ctx.call.captions.unavailable)
+                      (_ctx.call.captions.on || _ctx.call.captions.unavailable)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 0,
+                            class: "text-caption",
+                            style: {"opacity":".85"}
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_closed_caption",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
+                        return (_openBlock(), _createElementBlock("div", {
+                          key: one.id,
+                          class: "m-call-look text-caption"
+                        }, [
+                          _createVNode(_component_q_icon, {
+                            name: "sym_o_visibility",
+                            class: "q-mr-xs"
+                          }),
+                          _createTextVNode(_toDisplayString(_ctx.moquiCall().lookText(one)), 1)
+                        ]))
+                      }), 128)),
+                      (_ctx.call.captions.unavailable)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
                             class: "text-caption text-warning"
                           }, [
                             _createVNode(_component_q_icon, {
@@ -2381,9 +2434,67 @@
                                     [_directive_close_popup]
                                   ])
                                 : _createCommentVNode("", true),
-                              (!_ctx.panel)
+                              (_ctx.isHost && (_ctx.call.captions.assistAllowed || _ctx.call.captions.assist))
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 1,
+                                    clickable: "",
+                                    class: "m-call-assist",
+                                    onClick: $event => (_ctx.moquiCall().toggleAssist())
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, {
+                                            name: "sym_o_assistant",
+                                            color: _ctx.call.captions.assist ? 'primary' : undefined
+                                          }, null, 8, ["color"])
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.call.captions.assist ? _ctx.t('Stop Assist listening') : _ctx.t('Let Assist listen')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                : _createCommentVNode("", true),
+                              (_ctx.isHost && _ctx.call.captions.assist)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 2,
+                                    clickable: "",
+                                    class: "m-call-assist-look",
+                                    onClick: $event => (_ctx.moquiCall().toggleAssistLook())
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, {
+                                            name: _ctx.call.captions.assistLook ? 'sym_o_visibility' : 'sym_o_visibility_off',
+                                            color: _ctx.call.captions.assistLook ? 'primary' : undefined
+                                          }, null, 8, ["name", "color"])
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.call.captions.assistLook ? _ctx.t('Stop Assist looking at shared screens') : _ctx.t('Let Assist look at shared screens')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                : _createCommentVNode("", true),
+                              (!_ctx.panel)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 3,
                                     clickable: "",
                                     onClick: $event => (_ctx.moquiCall().minimize())
                                   }, {
@@ -3138,7 +3249,7 @@
               ]))
             }
         } },
-        "m-call-guest": { hash: "57e5c477", make: function (Vue) {
+        "m-call-guest": { hash: "4083bd96", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createSlots: _createSlots, withKeys: _withKeys, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -3396,26 +3507,41 @@
                             _: 1
                           }))
                         : _createCommentVNode("", true),
-                      (true && (_ctx.call.captions.on || _ctx.call.captions.unavailable))
+                      (true && (_ctx.call.captions.on || _ctx.call.captions.unavailable || _ctx.call.looks.length))
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 1,
                             class: "m-call-captions q-pa-sm rounded-borders",
                             style: {"background":"rgba(0,0,0,.78)","color":"#fff"},
                             "aria-live": "polite"
                           }, [
-                            _createElementVNode("div", {
-                              class: "text-caption",
-                              style: {"opacity":".85"}
-                            }, [
-                              _createVNode(_component_q_icon, {
-                                name: "sym_o_closed_caption",
-                                class: "q-mr-xs"
-                              }),
-                              _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
-                            ]),
-                            (_ctx.call.captions.unavailable)
+                            (_ctx.call.captions.on || _ctx.call.captions.unavailable)
                               ? (_openBlock(), _createElementBlock("div", {
                                   key: 0,
+                                  class: "text-caption",
+                                  style: {"opacity":".85"}
+                                }, [
+                                  _createVNode(_component_q_icon, {
+                                    name: "sym_o_closed_caption",
+                                    class: "q-mr-xs"
+                                  }),
+                                  _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
+                                ]))
+                              : _createCommentVNode("", true),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
+                              return (_openBlock(), _createElementBlock("div", {
+                                key: one.id,
+                                class: "m-call-look text-caption"
+                              }, [
+                                _createVNode(_component_q_icon, {
+                                  name: "sym_o_visibility",
+                                  class: "q-mr-xs"
+                                }),
+                                _createTextVNode(_toDisplayString(_ctx.moquiCall().lookText(one)), 1)
+                              ]))
+                            }), 128)),
+                            (_ctx.call.captions.unavailable)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
                                   class: "text-caption text-warning"
                                 }, [
                                   _createVNode(_component_q_icon, {
@@ -3533,7 +3659,7 @@
               ]))
             }
         } },
-        "m-call-presentation": { hash: "b18ec85f", make: function (Vue) {
+        "m-call-presentation": { hash: "47dd9593", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode, withModifiers: _withModifiers, vModelSelect: _vModelSelect, vModelText: _vModelText, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -3989,9 +4115,36 @@
                       }, null, 8, ["disable", "label", "onClick"])
                     ]))
                   : _createCommentVNode("", true),
-                (_ctx.browserStage)
+                (_ctx.sharing && _ctx.call.stage.assistLook && _ctx.call.captions.assist)
                   ? (_openBlock(), _createElementBlock("div", {
                       key: 5,
+                      class: "m-call-look-switch q-py-xs"
+                    }, [
+                      (_ctx.mine)
+                        ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                            _createVNode(_component_q_toggle, {
+                              dense: "",
+                              "model-value": _ctx.call.stage.assistLook==='on' && !_ctx.call.lookOff,
+                              label: _ctx.t('Assist may look at what I share when someone asks it'),
+                              "onUpdate:modelValue": _ctx.setLook
+                            }, null, 8, ["model-value", "label", "onUpdate:modelValue"]),
+                            _createElementVNode("p", { class: "text-caption q-mb-none" }, _toDisplayString(_ctx.t('It gets one picture each time, as your screen is then, and everyone in the call is told. Mind what you show: in a window of this app too, the picture has the parts that Assist is otherwise kept from.')), 1)
+                          ], 64))
+                        : (_openBlock(), _createElementBlock("span", {
+                            key: 1,
+                            class: "text-caption"
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: _ctx.call.stage.assistLook==='on'?'sym_o_visibility':'sym_o_visibility_off',
+                              class: "q-mr-xs"
+                            }, null, 8, ["name"]),
+                            _createTextVNode(_toDisplayString(_ctx.call.stage.assistLook==='on' ? _ctx.t('Assist may look at this screen when someone asks it') : _ctx.t('Assist does not look at this screen')), 1)
+                          ]))
+                    ]))
+                  : _createCommentVNode("", true),
+                (_ctx.browserStage)
+                  ? (_openBlock(), _createElementBlock("div", {
+                      key: 6,
                       role: "status",
                       class: "m-call-presenter-banner row items-center q-gutter-xs text-caption"
                     }, [
@@ -4015,13 +4168,13 @@
                   : _createCommentVNode("", true),
                 (_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("p", {
-                      key: 6,
+                      key: 7,
                       class: "text-caption"
                     }, _toDisplayString(_ctx.t('The host has not shared the presenter with guests')), 1))
                   : _createCommentVNode("", true),
                 (_ctx.sharing && _ctx.stream)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 7,
+                      key: 8,
                       class: "row items-center q-gutter-xs m-stage-ink-tools"
                     }, [
                       (_ctx.mine || _ctx.host)
@@ -4132,7 +4285,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.sharing && _ctx.stream && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 8,
+                      key: 9,
                       ref: "viewport",
                       class: _normalizeClass(["m-present-viewport relative-position", {'m-present-preview':_ctx.mine}]),
                       style: _normalizeStyle({height:_ctx.mine?'8rem':_ctx.landscape?'calc(100dvh - 3rem)':'min(58dvh,48rem)',maxWidth:_ctx.mine?'15rem':'100%',background:'#121212',borderRadius:'8px',overflow:'hidden',touchAction:'none'}),
@@ -4165,7 +4318,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.sharing && _ctx.stream && !_ctx.mine && !_ctx.guestHidden)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 9,
+                      key: 10,
                       class: "row items-center q-gutter-xs"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -4191,7 +4344,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.tabControls)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 10,
+                      key: 11,
                       class: "row items-center q-gutter-xs"
                     }, [
                       _createVNode(_component_q_btn, {
@@ -4218,7 +4371,7 @@
                   : _createCommentVNode("", true),
                 (_ctx.notice)
                   ? (_openBlock(), _createElementBlock("div", {
-                      key: 11,
+                      key: 12,
                       role: "status",
                       class: "text-caption"
                     }, _toDisplayString(_ctx.notice), 1))

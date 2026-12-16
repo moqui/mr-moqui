@@ -174,6 +174,7 @@ save-db|Database|[name]|Save the embedded database and OpenSearch data to runtim
 reload-save|Database|[name]|clean-db, then restore a save-db copy
 clean-db|Database||Delete the embedded database, txlog, and OpenSearch data
 clean-log|Database||Delete the files in runtime/log
+import-rehearsal|Database|[--settings file] [--empty-schema java-dir] [--dump file] [opts]|Rehearse the whole Java import into two clean targets, one interrupted and resumed, compared and reconciled (report.md)
 build-js|JavaScript|[--force] [--offline] [component...]|Build verified component JavaScript libraries
 verify-js|JavaScript|[component...]|Rebuild from the locks and compare to the manifest
 add-js|JavaScript|list, search, versions, prepare or apply|Review and install a component library
@@ -204,7 +205,9 @@ android|Package|[emulator, init, dev or build] [--release] [--window] [args...]|
 clean-desktop|Package|[--dry-run]|Remove the build output of the desktop app, keeping the server build
 clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, keeping the server build
 release-audit|Release|[--version X]|Audit a release: advisories, AUTHORS signatures, versions, licenses; writes release-audit-<version>.md
-release-test|Release|[--skip steps] [--dir dir]|Run the release validation and write release-test-<version>.md: lints, every suite, clients, builds
+release-test|Release|[--skip steps] [--dir dir] [--prior-binary file]|Run the release validation and write release-test-<version>.md: lints, every suite, compatibility, clients, builds
+compat-check|Release|[--set framework,apps] [--freeze [version]] [opts]|Compare the entity model with the frozen release snapshots in compatibility/ (moqui lint --entities --compare)
+old-writers|Release|--prior file [--prior-ref ref] [opts]|Run a prior release binary beside this one on one database (scripts/data-model/compatibility.py)
 release-version|Release|<version> [component...]|Set a version in Cargo.toml, the app crates, component.xml, depends-on and addons.xml
 release-tag|Release|[--version X] [--push]|Tag v<version>, and branch release<major>.<minor>, in each repository of the release
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA

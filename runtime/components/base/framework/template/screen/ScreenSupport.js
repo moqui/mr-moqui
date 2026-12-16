@@ -171,7 +171,7 @@
                     return (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one();
                 };
                 const permitted = (row) => row && row.disabled !== "Y" && (!row.viewPermission || ec.user.hasPermission(row.viewPermission));
-                const profile = one("moqui.maps.MapProfile", "profileId", profileId || ec.user.getPreference("maps.profile") || "OUTLINE");
+                const profile = one("moqui.maps.MapProfile", "mapProfileId", profileId || ec.user.getPreference("maps.profile") || "OUTLINE");
                 const layer = permitted(profile) ? one("moqui.maps.MapLayer", "layerId", profile.basemapLayerId) : null;
                 const provider = layer && layer.providerId ? one("moqui.maps.MapProvider", "providerId", layer.providerId) : null;
                 // the profile the qvt map would draw: with outside requests off (maps@external-requests), one that asks another
@@ -460,8 +460,9 @@
     // writes a placeholder for its render-mode text, a qvt or a template: model-written client code would run in the
     // application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82)
     const PREVIEW_PLACEHOLDER = '<div class="m-preview-placeholder text-caption">(text, scripts and templates are not shown in a preview)</div>';
-    const renderTextCode = (node) => {
-        const code = renderTextCodeOf(node);
+    // encoder is the function that encodes a text with encode="true" for the mode.
+    const renderTextCode = (node, encoder = "sri.encodeHtml") => {
+        const code = renderTextCodeOf(node, encoder);
         return code ? js`
             if (sri.isOverlaid()) sri.write(${jsString(PREVIEW_PLACEHOLDER)});
             else {
@@ -469,7 +470,7 @@
             }
         ` : "";
     };
-    const renderTextCodeOf = (node) => {
+    const renderTextCodeOf = (node, encoder) => {
         const template = attr(node, "template");
         const label = template || "true";
         const encode = attr(node, "encode") === "true";
@@ -484,7 +485,7 @@
                 {
                     const $location = ${expandNoL10nExpr(attr(node, "location"))};
                     ${begin}
-                    sri.write(${encode ? `sri.encodeHtml(${call})` : call});
+                    sri.write(${encode ? `${encoder}(${call})` : call});
                     ${end}
                 }
             `;
@@ -493,7 +494,7 @@
         if (inline.trim() !== "") {
             const marker = `render-mode.text[inline][@template=${label}]`;
             const isTemplate = !template || template === "true";
-            const value = encode && !isTemplate ? `sri.encodeHtml(${jsString(inline)})` : jsString(inline);
+            const value = encode && !isTemplate ? `${encoder}(${jsString(inline)})` : jsString(inline);
             const written = isTemplate ? `sri.writeInlineText(${jsString(inline)});` : `sri.write(${value});`;
             const begin = boundary ? `if (sri.doBoundaryComments()) sri.write(${jsString(`<!-- BEGIN ${marker} -->`)});` : "";
             const end = boundary ? `if (sri.doBoundaryComments()) sri.write(${jsString(`<!-- END   ${marker} -->`)});` : "";
@@ -640,16 +641,18 @@
     const anyMacros = (mode) => {
         // A text type list names the mode; xsl-fo is the older name of html-print.
         const typeMatches = (type) => renderModeTypeMatches(type, mode);
+        // A qvt page is a Vue template: its encoder writes an opening brace as a character reference too (ScreenQvt.js, t).
+        const textCode = (node) => renderTextCode(node, mode === "qvt" ? "$v.t" : undefined);
         return {
             "include-screen": stmt((node) =>
                 `sri.renderIncludeScreen(${jsString(attr(node, "location"))}, ${jsString(attr(node, "share-scope"))});`),
             "render-mode": stmt((node) => {
                 const chosen = chooseRenderModeText(node, mode);
-                return chosen ? renderTextCode(chosen) : "";
+                return chosen ? textCode(chosen) : "";
             }),
             "text": stmt((node) => {
                 const type = attr(node, "type");
-                return !type || typeMatches(type) ? renderTextCode(node) : "";
+                return !type || typeMatches(type) ? textCode(node) : "";
             }),
             // A dynamic form is assembled when it renders: the call runs it, and its code is made then with the
             // dynamic-form element around the assembled form.

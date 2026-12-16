@@ -13,8 +13,10 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 
-<!-- Agent Code entities (plans/agent-code/01-Data-Mapping.md sections 2.1, 9.1 and 10). Made from the
-    plan tables, then kept by hand. Status and kind values are in data/AgentCodeTypeData.xml. -->
+<!-- Agent Code entities (plans/agent-code/01-Data-Mapping.md sections 2.1, 9.1 and 10): the ones with code
+    (crates/moqui-code). An entity enters the model with the code that writes it (plans/archive/Data-Model-Review.md M11): the
+    others of the design are in plans/agent-code/AgentCodeEntities.design.xml, not loaded, and return from there with
+    their code. Status and kind values are in data/AgentCodeTypeData.xml. -->
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
@@ -173,9 +175,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="nextAttemptDate" type="date-time"/>
+        <field name="lastAttemptDate" type="date-time"><description>When the last claim took it</description></field>
         <field name="leaseOwner" type="text-medium"/>
         <field name="leaseExpireDate" type="date-time"/>
-        <field name="lastErrorText" type="text-long"/>
+        <field name="lastError" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="doneDate" type="date-time"/>
     </entity>
@@ -995,18 +998,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="usedDate" type="date-time"/>
         <field name="usedByLoginKey" type="text-medium"/>
         <field name="attempts" type="number-integer"/>
-    </entity>
-
-    <entity entity-name="AgentCodeSetting" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="settingName" type="text-medium" is-pk="true"/>
-        <field name="settingValue" type="text-very-long"/>
-        <field name="lastUpdatedByUserId" type="id"/>
-    </entity>
-
-    <entity entity-name="AgentCodePolicy" package="moqui.agent.code" use="transactional" cache="never">
-        <field name="policyKey" type="text-medium" is-pk="true"/>
-        <field name="policyValue" type="text-very-long"/>
-        <field name="note" type="text-long"/>
     </entity>
 
     <entity entity-name="AgentCodeCleanupRun" package="moqui.agent.code" use="transactional" cache="never">

@@ -144,7 +144,7 @@ pub fn request(
     row.set_sequenced_id_primary(entity)?;
     let id = field(&row, "deploymentId").unwrap_or_default();
     row.set("repositoryId", Value::string(&repository));
-    row.set("environmentId", opt(field(environment, "environmentId")));
+    row.set("gitCiEnvironmentId", opt(field(environment, "gitCiEnvironmentId")));
     row.set("environmentName", opt(field(environment, "name")));
     row.set("commitId", Value::string(commit_id));
     row.set("refName", Value::string(ref_name));
@@ -170,7 +170,7 @@ pub fn request(
     let mut run_request = RunRequest::new(&repository, Event::Deploy, ref_name, commit_id);
     run_request.user_id = user_id;
     run_request.pipeline_name = Some(pipeline.clone());
-    run_request.environment_id = field(environment, "environmentId");
+    run_request.environment_id = field(environment, "gitCiEnvironmentId");
     let runs = queue::queue(provider, entity, &run_request)?;
     let Some(run) = runs.first() else {
         return refused(format!(
@@ -265,8 +265,8 @@ fn after_run(entity: &EntityFacade, run: &EntityValue, deployment: &EntityValue)
         );
         return end(entity, &id, WAITING_PIPELINE, FAILED, &message, vec![]);
     }
-    let environment = field(deployment, "environmentId")
-        .map(|environment| one(entity, CI_ENVIRONMENT, "environmentId", &environment))
+    let environment = field(deployment, "gitCiEnvironmentId")
+        .map(|environment| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &environment))
         .transpose()?
         .flatten();
     let Some(environment) = environment else {
@@ -359,7 +359,7 @@ fn ask_lease(environment: &EntityValue, deployment: &EntityValue) -> Result<Leas
     if super::is_yes(environment, "machineAccess") {
         return Ok(none);
     }
-    let environment_id = field(environment, "environmentId").unwrap_or_default();
+    let environment_id = field(environment, "gitCiEnvironmentId").unwrap_or_default();
     let target = field(environment, "targetUrl").unwrap_or_default();
     let operation = sign_operation(&id, &target);
     let lease_id = moqui_core::vault_hooks::ask_lease(&vault_id, &[token_binding(&environment_id)], &operation, None)
@@ -424,7 +424,8 @@ fn lease_open(entity: &EntityFacade, lease_id: &str) -> Result<bool, Error> {
 
 /// Whether the environment's vault holds the target's token item.
 pub(crate) fn has_token(entity: &EntityFacade, environment: &EntityValue) -> bool {
-    let (Some(vault_id), Some(environment_id)) = (field(environment, "vaultId"), field(environment, "environmentId"))
+    let (Some(vault_id), Some(environment_id)) =
+        (field(environment, "vaultId"), field(environment, "gitCiEnvironmentId"))
     else {
         return false;
     };
@@ -562,13 +563,13 @@ fn lease_approver_decides(entity: &EntityFacade, deployment: &EntityValue, appro
     let repository = field(deployment, "repositoryId").unwrap_or_default();
     let group = {
         let _rows = crate::rows_guard();
-        field(deployment, "environmentId")
+        field(deployment, "gitCiEnvironmentId")
             .and_then(|environment| {
-                one(entity, CI_ENVIRONMENT, "environmentId", &environment)
+                one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &environment)
                     .ok()
                     .flatten()
             })
-            .and_then(|environment| field(&environment, "approverGroupId"))
+            .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     moqui_core::user::as_user(approver, || {
         approver_now(group.as_deref(), &repository) && instance_approver(entity, deployment).is_ok()
@@ -601,8 +602,8 @@ fn refuse_by_lease(
 pub(crate) fn instance_approver(entity: &EntityFacade, deployment: &EntityValue) -> Result<(), String> {
     let group = {
         let _rows = crate::rows_guard();
-        field(deployment, "environmentId")
-            .and_then(|id| one(entity, CI_ENVIRONMENT, "environmentId", &id).ok().flatten())
+        field(deployment, "gitCiEnvironmentId")
+            .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten())
             .and_then(|environment| instance_environment(&environment))
             .and_then(|id| {
                 one(
@@ -941,7 +942,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
         let lease = one(entity, VAULT_LEASE, "leaseId", &lease_id)?;
         let live = lease.as_ref().is_some_and(|lease| {
             matches!(field(lease, "statusId").as_deref(), Some("VlsRequested" | "VlsOpen"))
-                && super::long(lease, "expiresAt").is_some_and(|expires| expires > now)
+                && super::long(lease, "expireMillis").is_some_and(|expires| expires > now)
         });
         if !live {
             let why =
@@ -1054,11 +1055,11 @@ pub fn step(entity: &EntityFacade, id: &str) -> Result<(), Error> {
         return Ok(());
     }
     if to == DEPLOYED {
-        if let Some(environment) = field(&deployment, "environmentId") {
+        if let Some(environment) = field(&deployment, "gitCiEnvironmentId") {
             set_fields(
                 entity,
                 CI_ENVIRONMENT,
-                "environmentId",
+                "gitCiEnvironmentId",
                 &environment,
                 None,
                 vec![
@@ -1099,8 +1100,8 @@ fn call_target(entity: &EntityFacade, deployment: &EntityValue) -> Answer {
             }
         }
     };
-    let environment = field(deployment, "environmentId")
-        .and_then(|id| one(entity, CI_ENVIRONMENT, "environmentId", &id).ok().flatten());
+    let environment = field(deployment, "gitCiEnvironmentId")
+        .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten());
     let outcome = match environment.as_ref().and_then(instance_environment) {
         Some(_) => deploy_managed(entity, deployment, environment.as_ref(), &component),
         None => attest_and_post(entity, deployment, &component),
@@ -1171,7 +1172,7 @@ fn sign_with_token(
     attestation: &super::attest::Attestation,
 ) -> Result<super::attest::Signed, String> {
     let name = field(environment, "name").unwrap_or_default();
-    let environment_id = field(environment, "environmentId").unwrap_or_default();
+    let environment_id = field(environment, "gitCiEnvironmentId").unwrap_or_default();
     if field(environment, "vaultId").is_none() {
         return Err(format!(
             "environment {name} names no vault that holds its target's token"
@@ -1263,8 +1264,8 @@ fn data_types(environment: &EntityValue) -> Vec<String> {
 
 fn attest_and_post(entity: &EntityFacade, deployment: &EntityValue, component: &str) -> Result<String, String> {
     let repository = field(deployment, "repositoryId").unwrap_or_default();
-    let environment = field(deployment, "environmentId")
-        .and_then(|id| one(entity, CI_ENVIRONMENT, "environmentId", &id).ok().flatten())
+    let environment = field(deployment, "gitCiEnvironmentId")
+        .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten())
         .ok_or_else(|| "its environment is gone".to_string())?;
     let name = field(&environment, "name").unwrap_or_default();
     let target = field(&environment, "targetUrl").unwrap_or_default();
@@ -1471,8 +1472,8 @@ fn write_status(entity: &EntityFacade, deployment: &EntityValue, state: &str, de
 
 /// Tell the requester how a deployment ended (and the approvers, when one was awaited or decided).
 fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
-    let environment = field(deployment, "environmentId")
-        .and_then(|id| one(entity, CI_ENVIRONMENT, "environmentId", &id).ok().flatten());
+    let environment = field(deployment, "gitCiEnvironmentId")
+        .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten());
     let state = field(deployment, "statusId").unwrap_or_default();
     let what = match state.as_str() {
         DEPLOYED => "was deployed",
@@ -1488,7 +1489,7 @@ fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
 }
 
 fn notify(deployment: &EntityValue, environment: &EntityValue, what: &str, to_approvers: bool) {
-    let group = field(environment, "approverGroupId").filter(|_| to_approvers);
+    let group = field(environment, "approverUserGroupId").filter(|_| to_approvers);
     notify_users(deployment, group.as_deref(), what);
 }
 

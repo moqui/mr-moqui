@@ -76,8 +76,9 @@ function archive(tileBytes = 70000, seed = 1) {
 }
 const put = lib.put
 const make = (entity, fields) => ec.entity.makeValue(entity).setAll(fields).createOrUpdate()
+// a layer with its registered revision (MapLayerSource)
 const layerRow = layerId =>
-    ec.entity.find("moqui.maps.MapLayer").condition("layerId", layerId).disableAuthz().useCache(false).one()
+    ec.entity.find("moqui.maps.MapLayerAndSource").condition("layerId", layerId).disableAuthz().useCache(false).one()
 function invoke(name, params = {}) {
     try {
         const result = ec.service.sync().name(name).parameters(params).call() || {}
@@ -158,10 +159,10 @@ spec({
             createdDate: ec.user.nowTimestamp
         })
         make("moqui.resource.ResourceShare", {
-            shareId: SHARE,
+            resourceShareId: SHARE,
             driveId: DRIVE,
             path: "archives/spec.pmtiles",
-            sharedWithUserId: HOLDER,
+            userId: HOLDER,
             permissionEnumId: "RspView",
             createdByUserId: "EX_JOHN_DOE",
             createdDate: ec.user.nowTimestamp
@@ -198,10 +199,10 @@ spec({
         put(COG_LOCATION, lib.cog())
         put(COG_STRIPS, lib.cog({strips: true}))
         make("moqui.resource.ResourceShare", {
-            shareId: COG_SHARE,
+            resourceShareId: COG_SHARE,
             driveId: DRIVE,
             path: "archives/spec.tif",
-            sharedWithUserId: HOLDER,
+            userId: HOLDER,
             permissionEnumId: "RspView",
             createdByUserId: "EX_JOHN_DOE",
             createdDate: ec.user.nowTimestamp
@@ -239,11 +240,13 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
+        del("moqui.maps.MapLayerSource", "layerId", Object.values(layers))
         del("moqui.maps.MapLayer", "layerId", Object.values(layers))
-        del("moqui.resource.ResourceShare", "shareId", [SHARE, COG_SHARE])
+        del("moqui.resource.ResourceShare", "resourceShareId", [SHARE, COG_SHARE])
         del("moqui.resource.ResourceDrive", "driveId", [DRIVE])
         del("moqui.maps.MapProvider", "providerId", [PROVIDER_OFF])
         http.reset()
+        del("moqui.maps.MapLayerSource", "layerId", Object.keys(COG_URL_LAYERS).map(cogUrlLayer))
         del("moqui.maps.MapLayer", "layerId", Object.keys(COG_URL_LAYERS).map(cogUrlLayer))
         del("moqui.server.ConnectionCheck", "connectionKey", Object.values(COG_PROVIDERS))
         del("moqui.maps.MapProvider", "providerId", Object.values(COG_PROVIDERS))
@@ -325,6 +328,24 @@ feature("registering records the revision of a drive's archive and a file's, and
     }
 })
 
+// D4: the registered revision is the layer's MapLayerSource, so registering an archive again changes that row and leaves
+// the cached layer's own row (its stamp, its cache entry) alone when nothing of the layer itself changed
+feature("registering an archive again writes its revision row, not the layer's own row", {
+    when() {
+        const plain = () => ec.entity.find("moqui.maps.MapLayer").condition("layerId", layers.drive).disableAuthz().useCache(false).one()
+        const source = () => ec.entity.find("moqui.maps.MapLayerSource").condition("layerId", layers.drive).disableAuthz().one()
+        const stampBefore = Number(plain().lastUpdatedStamp)
+        const registeredBefore = Number(source().sourceRegisteredDate)
+        const again = register(layers.drive, DRIVE_LOCATION)
+        return {again, stampBefore, stampAfter: Number(plain().lastUpdatedStamp), registeredBefore, registeredAfter: Number(source().sourceRegisteredDate)}
+    },
+    then({again, stampBefore, stampAfter, registeredBefore, registeredAfter}) {
+        again.applied
+        stampAfter == stampBefore
+        registeredAfter > registeredBefore
+    }
+})
+
 feature("the map-source transition answers a holder a range with the strong ETag, and refuses a non-holder", {
     when() {
         const row = layerRow(layers.drive)
@@ -352,9 +373,9 @@ feature("a stale revision is 409, and a revoked share is refused at the next req
         const stale = source(HOLDER, layers.drive, "0".repeat(64), "bytes=0-126")
         const fileRow = layerRow(layers.file)
         const plain = source(OTHER, layers.file, fileRow.sourceRevision, "bytes=127-200")
-        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({shareId: SHARE, revokedDate: ec.user.nowTimestamp}).update()
+        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({resourceShareId: SHARE, revokedDate: ec.user.nowTimestamp}).update()
         const revoked = source(HOLDER, layers.drive, row.sourceRevision, "bytes=127-200")
-        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({shareId: SHARE, revokedDate: null}).update()
+        ec.entity.makeValue("moqui.resource.ResourceShare").setAll({resourceShareId: SHARE, revokedDate: null}).update()
         // the file on disk changed in place (another size): 409 until it is registered again
         put(FILE_LOCATION, archive(3100, 5))
         const changed = source(OTHER, layers.file, fileRow.sourceRevision, "bytes=127-200")

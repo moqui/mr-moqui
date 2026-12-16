@@ -197,7 +197,7 @@ fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
     <moqui.resource.ResourceDrive driveId="WPD" driveName="Reached drive" driveKindEnumId="RdkShared" rootLocation="dbresource://reacheddrive"
             ownerUserId="EX_JOHN_DOE"/>
     <moqui.resource.DbResource resourceId="WPR1" filename="reacheddrive" isFile="N"/>
-    <moqui.resource.ResourceShare shareId="WPS1" driveId="WPD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
+    <moqui.resource.ResourceShare resourceShareId="WPS1" driveId="WPD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
             permissionEnumId="RspView" note="For the guard" createdByUserId="EX_JOHN_DOE" openedCount="0"/>
 </entity-facade-xml>"#,
         moqui_core::user::single_use_hash(token).unwrap()

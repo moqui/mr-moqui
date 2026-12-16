@@ -321,10 +321,18 @@ fn first_segments(listing: &str, dir: &str) -> HashSet<String> {
 fn get_roots(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
-    _parameters: &Parameters,
+    parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let mut out = Parameters::new();
+    let named = text(parameters, "file");
+    if let Some(file) = (!named.is_empty())
+        .then(|| crate::agent::file(&context, &named).ok())
+        .flatten()
+    {
+        out.insert("fileRootId".into(), Value::string(&file.root.id));
+        out.insert("filePath".into(), Value::string(&file.relative));
+    }
     out.insert("roots".into(), json_value(&context.roots));
     out.insert("gitAvailable".into(), Value::Bool(context.git().available()));
     out.insert("tier".into(), Value::string(context.tier.name()));
@@ -480,7 +488,12 @@ fn list_directory(
 /// The entries of [`list_directory`]: those of `path`, which is `dir` of `root`. A directory is ignored when every
 /// report git has in it is ignored and it holds no tracked path; when git cannot list the tracked paths, the reports
 /// alone decide.
-fn directory_entries(git: &Git, root: &Root, dir: &str, path: &Path) -> Result<Vec<serde_json::Value>, LibError> {
+pub(crate) fn directory_entries(
+    git: &Git,
+    root: &Root,
+    dir: &str,
+    path: &Path,
+) -> Result<Vec<serde_json::Value>, LibError> {
     let statuses = statuses(git, root, dir);
     let tracked = if statuses.iter().any(|(_, letter)| *letter == '!') {
         tracked_names(git, root, dir)
@@ -1017,8 +1030,9 @@ fn save_checked(
     Ok(out)
 }
 
-/// `set#Presence`: the files of a root this user has open (none when the page closes), on a shared dev server told to
-/// the other users (D19); the answer is the root's other editors.
+/// `set#Presence`: the files of a root this user has open (none when the page closes), whose directories outside the
+/// components the file watcher watches, and on a shared dev server told to the other users (D19); the answer is the
+/// root's other editors.
 fn set_presence(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1026,13 +1040,9 @@ fn set_presence(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let _authz = ec.disable_authz();
-    let root = context.root(&text(parameters, "rootId"))?.id.clone();
+    let root_of = context.root(&text(parameters, "rootId"))?;
+    let root = root_of.id.clone();
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    let mut out = Parameters::new();
-    if !context.settings.shared || user.is_empty() {
-        out.insert("editors".into(), Value::List(Vec::new()));
-        return Ok(out);
-    }
     let paths: Vec<String> = match parameters.get("paths") {
         Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
         _ => text(parameters, "paths")
@@ -1042,6 +1052,19 @@ fn set_presence(
             .map(str::to_string)
             .collect(),
     };
+    if !user.is_empty() {
+        let files = paths
+            .iter()
+            .filter_map(|path| context.resolve(root_of, path).ok())
+            .map(|resolved| resolved.path)
+            .collect();
+        crate::notify::set_open(&context.factory, &user, files);
+    }
+    let mut out = Parameters::new();
+    if !context.settings.shared || user.is_empty() {
+        out.insert("editors".into(), Value::List(Vec::new()));
+        return Ok(out);
+    }
     let username = moqui_core::user::current_username().ok().flatten().unwrap_or_default();
     crate::notify::set_presence(&context.facade, &user, &username, &root, paths);
     let editors = crate::notify::editors(&root, &user);
@@ -1205,9 +1228,30 @@ fn delete_path(
     if resolved.relative.is_empty() {
         return Err(LibError::new("a root is not deleted from here"));
     }
+    let mut out = Parameters::new();
+    out.insert("reload".into(), remove_path(&context, root, &resolved, None, None)?);
+    Ok(out)
+}
+
+/// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
+/// out of the running server and the index. `base` is the hash the file must still have. Out: the reload's report.
+///
+/// # Errors
+///
+/// Returns an error when it may not be written, is no longer at `base`, or cannot be removed.
+pub(crate) fn remove_path(
+    context: &Context,
+    root: &Root,
+    resolved: &confine::Resolved,
+    base: Option<&str>,
+    detail: Option<serde_json::Value>,
+) -> Result<Value, LibError> {
     context.may_write(root, &resolved.relative)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
+    if base.is_some() && before.as_deref() != base {
+        return Err(LibError::new("it changed meanwhile, so it was not deleted"));
+    }
     if resolved.path.is_dir() {
         std::fs::remove_dir_all(&resolved.path)
     } else {
@@ -1221,13 +1265,12 @@ fn delete_path(
             root: &root.id,
             path: &resolved.relative,
             hash_before: before.as_deref(),
+            detail,
             ..Write::default()
         },
     );
     let report = moqui_devkit::reload_paths(&context.factory, std::slice::from_ref(&resolved.path));
-    let mut out = Parameters::new();
-    out.insert("reload".into(), json_value(&report));
-    Ok(out)
+    Ok(json_value(&report))
 }
 
 /// The files of a root a search or Go to file reads: what git tracks and the untracked files it does not ignore, or a
@@ -1339,25 +1382,60 @@ fn search_files(
             crate::replace::MAX_QUERY_BYTES
         )));
     }
-    let regex = flag(parameters, "regex");
-    let case = flag(parameters, "caseSensitive");
-    let filter = text(parameters, "pathFilter");
+    let (results, truncated) = search_root(
+        &context,
+        root,
+        &Search {
+            query: &query,
+            regex: flag(parameters, "regex"),
+            case: flag(parameters, "caseSensitive"),
+            filter: &text(parameters, "pathFilter"),
+        },
+    )?;
+    let mut out = Parameters::new();
+    out.insert("truncated".into(), Value::Bool(truncated));
+    out.insert("results".into(), json_value(&results));
+    Ok(out)
+}
+
+/// What a search of a root's files looks for.
+pub(crate) struct Search<'a> {
+    pub query: &'a str,
+    pub regex: bool,
+    pub case: bool,
+    /// The paths to search in: part of a path, or empty for all.
+    pub filter: &'a str,
+}
+
+/// The lines of `root`'s files a search finds, each `{path, line, text}`, at most 500, and whether there are more; what
+/// `search#Files` and an agent's `source` answer.
+pub(crate) fn search_root(
+    context: &Context,
+    root: &Root,
+    search: &Search<'_>,
+) -> Result<(Vec<serde_json::Value>, bool), LibError> {
     const LIMIT: usize = 500;
+    let Search {
+        query,
+        regex,
+        case,
+        filter,
+    } = *search;
     let mut results = Vec::new();
     // text through git grep; a regular expression by Rust's, as Replace across files reads it, so the two agree
     let truncated;
     if let Some(hosted) = &root.hosted_branch {
         // a hosted root through the hosting's reads, with the same matcher and the scan's budgets (crate::hosted)
-        let matcher = crate::replace::compile(&query, regex, case).map_err(LibError::new)?;
-        truncated = crate::hosted::search_files(&context, hosted, &matcher, &filter, LIMIT, &mut results);
+        let matcher = crate::replace::compile(query, regex, case).map_err(LibError::new)?;
+        truncated = crate::hosted::search_files(context, hosted, &matcher, filter, LIMIT, &mut results);
     } else if root.kind == RootKind::Git && !regex {
         let mut args = vec!["grep", "-n", "-I", "--no-color", "-z", "--untracked", "-F"];
         if !case {
             args.push("-i");
         }
-        args.extend(["-e", &query, "--"]);
+        args.extend(["-e", query, "--"]);
         if !filter.is_empty() {
-            args.push(&filter);
+            args.push(filter);
         }
         // the first lines only: git stops at its closed pipe, not reading the rest of the root
         let (output, capped) = context.git().read_capped(&root.path, &args, GREP_MAX_BYTES)?;
@@ -1385,18 +1463,16 @@ fn search_files(
         }
     } else {
         // over the whole text, as Replace across files matches (`\n` across lines), answered by line
-        let matcher = crate::replace::compile(&query, regex, case).map_err(LibError::new)?;
-        truncated = crate::replace::scan_files(&context, root, &filter, &mut |file| {
+        let matcher = crate::replace::compile(query, regex, case).map_err(LibError::new)?;
+        truncated = crate::replace::scan_files(context, root, filter, &mut |file| {
             for (line, text) in crate::replace::matched_lines(&matcher, file.body, LIMIT - results.len()) {
                 results.push(serde_json::json!({ "path": file.relative, "line": line, "text": text }));
             }
             results.len() < LIMIT
         });
     }
-    let mut out = Parameters::new();
-    out.insert("truncated".into(), Value::Bool(truncated || results.len() >= LIMIT));
-    out.insert("results".into(), json_value(&results));
-    Ok(out)
+    let truncated = truncated || results.len() >= LIMIT;
+    Ok((results, truncated))
 }
 
 /// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and
@@ -1471,10 +1547,7 @@ fn set_setting(
     }
     let value = text(parameters, "settingValue");
     let facade = ec.factory().entity().ok_or_else(|| LibError::new("no entity facade"))?;
-    let mut row = facade.make_value(crate::settings::SETTING)?;
-    row.set("settingName", Value::string(&name));
-    row.set("settingValue", Value::string(value.trim()));
-    row.create_or_update(&facade)?;
+    crate::settings::store(&facade, &name, value.trim())?;
     tracing::info!(
         "Dev AIDE setting {name} set to {} by {}",
         value.trim(),
@@ -1776,10 +1849,7 @@ fn create_site_component(
     )?;
     let remote_added = init_repository(&context, &target, remote.as_deref());
     if context.settings.site_components.is_empty() {
-        let mut row = context.facade.make_value(crate::settings::SETTING)?;
-        row.set("settingName", Value::string("siteComponents"));
-        row.set("settingValue", Value::string(&name));
-        row.create_or_update(&context.facade)?;
+        crate::settings::store(&context.facade, "siteComponents", &name)?;
     }
     audit::record(
         &context.facade,

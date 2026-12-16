@@ -223,7 +223,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="VaultKeyCheck" package="moqui.security.vault" use="transactional" cache="never">
         <description>A key a user checked by comparing its fingerprint (§3.5): the checker and their personal key, the
             checked key (a personalKeyId with both its public halves, or lease-key: the server's lease key, V2), when
-            (checkedAt, epoch millis, as signed) and the checker's signature. A client verifies the signature with its own
+            (checkedMillis, epoch millis, as signed) and the checker's signature. A client verifies the signature with its own
             key before it relies on the check; a check is for one key, so a changed key is checked again.</description>
         <field name="keyCheckId" type="id" is-pk="true"/>
         <field name="checkerUserId" type="id"/>
@@ -232,7 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="checkedUserId" type="id"><description>The user whose key the checker compared it with, as signed; empty for the lease key</description></field>
         <field name="checkedEncrypt" type="text-medium"/>
         <field name="checkedVerify" type="text-medium"/>
-        <field name="checkedAt" type="number-integer"/>
+        <field name="checkedMillis" type="number-integer"/>
         <field name="signature" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Checker" related="moqui.security.UserAccount">
@@ -295,8 +295,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="holderKeyId" type="id"/>
         <field name="signature" type="text-medium"/>
         <field name="statusId" type="id"/>
-        <field name="expiresAt" type="number-integer"><description>Epoch millis: a day after it started, no share is taken
-            and it does not complete</description></field>
+        <field name="expireDate" type="date-time"><description>A day after it started: no share is taken and it does not
+            complete (not among the bytes its signature covers)</description></field>
         <field name="startedDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
         <relationship type="one" related="moqui.security.vault.VaultRecoveryKey"/>
@@ -323,7 +323,7 @@ along with this software (see the LICENSE.md file). If not, see
             senderKeyId the personal key the server checked the signature with) or an instance (instance: its link key, M6),
             with its purpose and the sender's signature (§3.3). Only the recipient lists it; their client checks the
             signature and files the value into a vault (filedDate).</description>
-        <field name="deliveryId" type="id" is-pk="true"/>
+        <field name="vaultDeliveryId" type="id" is-pk="true"/>
         <field name="recipientUserId" type="id"/>
         <field name="recipientKeyId" type="id"/>
         <field name="purpose" type="text-short"/>
@@ -351,7 +351,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="operation" type="text-medium"/>
         <field name="clusterMemberId" type="id"/>
         <field name="leasePublic" type="text-long"/>
-        <field name="expiresAt" type="number-integer"><description>Epoch millis, as signed</description></field>
+        <field name="expireMillis" type="number-integer"><description>Epoch millis, as signed</description></field>
         <field name="serverSignature" type="text-medium"/>
         <field name="sealedItemKeys" type="text-very-long"/>
         <field name="approvedByUserId" type="id"/>
@@ -421,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="subjectUserId" type="id"/>
         <field name="personalKeyId" type="id"/>
         <field name="keyVersion" type="number-integer"/>
-        <field name="deliveryId" type="id"/>
+        <field name="vaultDeliveryId" type="id"/>
         <field name="leaseId" type="id"/>
         <field name="detail" type="text-medium"/>
         <field name="eventDate" type="date-time"/>

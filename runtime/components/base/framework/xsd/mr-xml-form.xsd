@@ -606,6 +606,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="field-name" type="name-field" use="required"/></xs:complexType></xs:element>
         </xs:sequence>
         <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="exclude-deprecated" type="boolean" default="false">
+            <xs:annotation><xs:documentation>Omit deprecated non-key fields from this form.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="include" default="all">
             <xs:simpleType>
                 <xs:restriction base="xs:token">

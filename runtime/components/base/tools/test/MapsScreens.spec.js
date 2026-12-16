@@ -81,7 +81,7 @@ spec({
             authzActionEnumId: "AUTHZA_VIEW"
         })
         make("moqui.maps.MapAdapter", {
-            adapterKey: ADAPTER,
+            mapAdapterKey: ADAPTER,
             description: "Spec places",
             sequenceNum: 1,
             contextServiceName: "org.moqui.mapstest.MapsTestServices.get#RecordMapContext",
@@ -122,7 +122,7 @@ spec({
             .deleteAll()
         ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GRANT).deleteAll()
         ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GRANT).deleteAll()
-        ec.entity.find("moqui.maps.MapAdapter").condition("adapterKey", ADAPTER).deleteAll()
+        ec.entity.find("moqui.maps.MapAdapter").condition("mapAdapterKey", ADAPTER).deleteAll()
         ec.entity.find("moqui.maps.MapRoute").condition("mapRouteId", "MAPS_SCR_ROUTE").deleteAll()
         ec.artifactExecution.enableAuthz()
     }
@@ -466,7 +466,7 @@ feature("Configuration is refused to a Maps user; its settings entry and its pro
                 .condition({userGroupId: "ALL_USERS", preferenceKey: "maps.profile"})
                 .disableAuthz()
                 .one()?.preferenceValue,
-            profile: ec.entity.find("moqui.maps.MapProfile").condition("profileId", "OPENFREEMAP").disableAuthz().one(),
+            profile: ec.entity.find("moqui.maps.MapProfile").condition("mapProfileId", "OPENFREEMAP").disableAuthz().one(),
             // enabled then disabled by the administrator: two audit rows naming them
             audited: Array.from(
                 ec.entity

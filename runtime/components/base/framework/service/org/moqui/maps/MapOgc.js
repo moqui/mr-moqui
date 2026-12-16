@@ -578,12 +578,12 @@ function offeredLayers(provider) {
     const profileLayers = Array.from(cached(PROFILE_LAYER).condition("layerId", "in", ids).limit(2000).list())
     const cf = ec.entity.conditionFactory
     const either = [cf.makeCondition("basemapLayerId", "in", ids), cf.makeCondition("allowedOverrides", "like", "%basemap%")]
-    const profileIds = unique(profileLayers.map(row => String(row.profileId)))
-    if (profileIds.length) either.push(cf.makeCondition("profileId", "in", profileIds))
+    const profileIds = unique(profileLayers.map(row => String(row.mapProfileId)))
+    if (profileIds.length) either.push(cf.makeCondition("mapProfileId", "in", profileIds))
     const profiles = Array.from(cached(PROFILE).condition(cf.makeCondition(either, "or")).limit(1000).list()).filter(permittedRow)
-    const shownIn = new Set(profiles.map(row => String(row.profileId)))
+    const shownIn = new Set(profiles.map(row => String(row.mapProfileId)))
     const offered = new Set(profiles.map(row => String(row.basemapLayerId)))
-    for (const row of profileLayers) if (shownIn.has(String(row.profileId))) offered.add(String(row.layerId))
+    for (const row of profileLayers) if (shownIn.has(String(row.mapProfileId))) offered.add(String(row.layerId))
     const anyBasemap = profiles.some(row => listOf(row.allowedOverrides).includes("basemap"))
     return layers.filter(row => offered.has(String(row.layerId)) || (anyBasemap && row.isBasemap === "Y"))
 }

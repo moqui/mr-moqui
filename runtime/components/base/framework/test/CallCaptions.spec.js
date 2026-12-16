@@ -68,12 +68,12 @@ function provider(present) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: MODEL}).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", MODEL).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", ENDPOINT).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", ENDPOINT).deleteAll()
         if (!present) return
         if (ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
         const rows = [
-            ["moqui.llm.LlmEndpoint", {endpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
-            ["moqui.llm.LlmModel", {modelId: MODEL, endpointId: ENDPOINT, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmEndpoint", {llmEndpointId: ENDPOINT, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: MODEL, llmEndpointId: ENDPOINT, providerModel: "whisper-test", tier: "fast"}],
             ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: MODEL, reasoningLevel: "none"}],
         ]
         for (const [entity, fields] of rows) {
@@ -233,6 +233,7 @@ feature("a kept caption goes after calls/captions@retention-days, and a recordin
             const row = ec.entity.makeValue("moqui.call.CallTranscript")
             row.setFields(Object.assign({callSessionId: theCall.callSessionId, statusId: "CtsDone"}, fields), true, null, null)
             row.setSequencedIdPrimary()
+            row.set("createdDate", fields.createdDate)
             row.create()
             return row.callTranscriptId
         })
@@ -277,7 +278,7 @@ feature("a fake model on the built-in engine's local endpoint transcribes for ca
         remove()
         sys(() => {
             for (const [entity, fields] of [
-                ["moqui.llm.LlmModel", {modelId: LOCAL_MODEL, endpointId: "local", providerModel: "fake:stt",
+                ["moqui.llm.LlmModel", {modelId: LOCAL_MODEL, llmEndpointId: "local", providerModel: "fake:stt",
                     apiConfigJson: JSON.stringify({text: "Hello from the fake engine"})}],
                 ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe-live", modelId: LOCAL_MODEL, reasoningLevel: "none"}],
             ]) {
@@ -401,6 +402,88 @@ feature("a host lets Assist listen and chooses the members who may ask it, never
         captionsOff.captions.on == false
         afterCaptionsOff.row.assistOn == "N"
         afterCaptionsOff.legs.length == 0
+    }
+})
+
+// Assist looks at a shared screen (docs/ai/Assist.md, A shared screen): a host lets it, while Assist listens; the share on the stage
+// says so to every leg, only its sharer turns it off, and it goes with Assist. What the tool checks of it and the picture's way
+// are moqui-llm call_look_tests.rs; the sharer's page is webroot WebrootCallLook.spec.js.
+feature("a host lets Assist look at shared screens, and the one who shares turns it off for their share", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        // the share on the stage is told after the commit, on a service worker
+        const look = (userId, on) => {
+            const out = captions(userId, "set#CallAssistLook", {callSessionId: id, look: on})
+            ec.factory.waitWorkerPoolEmpty()
+            return out
+        }
+        const stage = () => as(B, "org.moqui.call.CallServices.get#Call", theCall).call.stage
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            const bind = (userId) => {
+                const callLegId = as(userId, "org.moqui.call.CallServices.get#Call", theCall).call.myLegId
+                return {callSessionId: id, callLegId, generation: as(userId, "org.moqui.call.CallServices.bind#Connection", {callSessionId: id, callLegId}).generation}
+            }
+            const legA = bind(A), legB = bind(B)
+            const act = (userId, leg, action, extra) => as(userId, "org.moqui.call.StageServices.change#CallStage", Object.assign({action}, leg, extra))
+            const early = look(A, true)
+            captions(A, "start#CallAssist", theCall)
+            act(B, legB, "ask")
+            const before = stage().assistLook
+            const byMember = look(B, true)
+            const allowed = look(A, true)
+            const shown = stage().assistLook
+            // each for what they share themselves: the host's no is no no for Bob's share
+            const byHost = act(A, legA, "assistLook", {mode: "off"})
+            act(A, legA, "assistLook", {mode: "on"})
+            const refused = act(B, legB, "assistLook", {mode: "off"})
+            look(A, false)
+            const stopped = stage().assistLook
+            look(A, true)
+            const again = stage().assistLook
+            // his page is loaded again, which ends the share, and shares anew: his no is the server's to keep
+            const reloaded = bind(B)
+            const ended = stage().kind
+            const shared = act(B, reloaded, "ask").stage.assistLook
+            const changed = act(B, reloaded, "assistLook", {mode: "on"}).stage.assistLook
+            // a look that came, and one that did not
+            const ask = (runId) => sys(() => call("org.moqui.call.CallCaptionServices.ask#AssistLook", {callSessionId: id, callLegId: legB.callLegId,
+                runId, requestId: "look:x", askedByUserId: A}))
+            ask("LOOK_SPEC_1")
+            ask("LOOK_SPEC_2")
+            sys(() => call("org.moqui.call.CallCaptionServices.note#AssistLooked", {callSessionId: id, runId: "LOOK_SPEC_1"}))
+            const looks = Array.from(captions(C, "get#CaptionState", theCall).assistLooks || [])
+            captions(A, "stop#CallAssist", theCall)
+            ec.factory.waitWorkerPoolEmpty()
+            const after = {stage: stage().assistLook, looks: Array.from(captions(C, "get#CaptionState", theCall).assistLooks || []), row: sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())}
+            act(B, reloaded, "stop")
+            captions(A, "stop#Captions", theCall)
+            sys(() => ec.entity.find("moqui.call.CallAssistLook").condition("callSessionId", id).deleteAll())
+            return {early, before, byMember, allowed, shown, byHost, refused, stopped, again, ended, shared, changed, looks, after, legB}
+        }))
+    },
+    then({early, before, byMember, allowed, shown, byHost, refused, stopped, again, ended, shared, changed, looks, after, legB}) {
+        early.reasonCode == "notListening"
+        before == null
+        byMember.reasonCode == "notAllowed"
+        allowed.captions.assistLook == true
+        shown == "on"
+        byHost.stage.assistLook == "on"
+        refused.stage.assistLook == "off"
+        stopped == null
+        again == "off"
+        ended == null
+        shared == "off"
+        changed == "on"
+        looks.length == 1
+        looks[0].leg == legB.callLegId
+        looks[0].of == "Captions B"
+        looks[0].by == "Captions A"
+        Number(looks[0].at) > 0
+        after.stage == null
+        after.row.assistLookOn == "N"
+        after.looks.length == 1
     }
 })
 

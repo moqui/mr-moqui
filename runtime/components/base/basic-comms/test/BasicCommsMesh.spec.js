@@ -139,6 +139,7 @@ feature("a radio running Meshtastic is saved with its network's bridge and port,
         const care = call("org.moqui.chat.MeshRadioServices.find#RadioCare", {})
         const careOf = Array.from(care.radioList || []).find(row => row.meshRadioId == saved.meshRadioId) || {}
         sys(() => {
+            ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId).deleteAll()
             ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", saved.meshRadioId).deleteAll()
             ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", saved.chatBridgeId).deleteAll()
         })
@@ -155,6 +156,38 @@ feature("a radio running Meshtastic is saved with its network's bridge and port,
         radio.helperName == "moqui-gpl-helper" && radio.helperFound == null && radio.directTextMax == 200
         listed.networkList.some(network => network.networkEnumId == "MnMeshtastic" && network.port == 4403)
         careOf.keyOffered === false
+    }
+})
+
+// D4 (plans/archive/Data-Model-Review.md): what the node holding a radio reads of it, and a test send asked of it, are its
+// MeshRadioState; the radio's own row (its settings and key) is not written by them
+feature("a radio's running state is written to its state row, never to the radio's own row", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const saved = call(MESH + ".store#Radio", {name: "Spec state radio", connectionKind: "serial", serialPath: "/dev/ttyACM8"})
+        const radioRow = () => sys(() => ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", saved.meshRadioId).one())
+        const stateRow = () => sys(() => ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId).one())
+        const made = stateRow()
+        const stampBefore = Number(radioRow().lastUpdatedStamp)
+        const test = call(MESH + ".send#RadioTest", {meshRadioId: saved.meshRadioId, text: "Spec state test"})
+        // as the adapter writes a frame: the state only
+        sys(() => ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId)
+            .updateAll({statusId: "MrsConnected", lastError: "spec frame", batteryMv: 4100}))
+        const stampAfter = Number(radioRow().lastUpdatedStamp)
+        const state = stateRow()
+        const listed = Array.from(call(MESH + ".find#Radios", {}).radioList || []).find(row => row.meshRadioId == saved.meshRadioId) || {}
+        sys(() => {
+            ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", saved.chatBridgeId).deleteAll()
+        })
+        return {saved, made, test, stampBefore, stampAfter, state, listed}
+    },
+    then({saved, made, test, stampBefore, stampAfter, state, listed}) {
+        saved.errors == "" && made.statusId == "MrsNotConnected"
+        test.errors == "" && JSON.parse(state.testRequestJson).text == "Spec state test"
+        stampAfter == stampBefore
+        listed.statusId == "MrsConnected" && listed.lastError == "spec frame" && listed.batteryMv == 4100 && listed.testPending === true
     }
 })
 

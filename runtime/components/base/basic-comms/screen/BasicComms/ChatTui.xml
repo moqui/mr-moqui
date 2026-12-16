@@ -234,6 +234,10 @@ along with this software (see the LICENSE.md file). If not, see
                             : event.encrypted ? ec.l10n.localize('Encrypted message')
                             : (event.bodyText || (event.poll ? ec.l10n.localize('Poll') + ': ' + (event.poll.question || '') : ''))
                         if (files.length) text = (text ? text + ' ' : '') + '[' + files.join(', ') + ']'
+                        // the pictures an agent was given for this answer
+                        const given = event.assist ? Array.from(event.assist.pictures || []).map((one) => one.screen
+                            ? ec.l10n.localize("{0}'s shared screen").replace('{0}', one.name || '') : one.name || '') : []
+                        if (given.length) text += ' [' + ec.l10n.localize('Pictures it was given: {0}').replace('{0}', given.join(', ')) + ']'
                         if (!text && event.type !== 'message') text = systemText(event, names)
                         if (event.edited) text += ' ' + ec.l10n.localize('(edited)')
                         // a disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): the terminal keeps nothing, and says so

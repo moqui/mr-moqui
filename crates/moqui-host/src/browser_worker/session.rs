@@ -32,12 +32,16 @@ use moqui_llm::browser::{BrowserCommand, BrowserSize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
 
+use self::screenshot::UserView;
 use super::axtree;
 use super::overlay;
 use super::protocol::Policy;
 use super::proxy::{self, Decision, Proxy};
 use crate::chromium::cdp::Connection;
 use crate::chromium::process::{self, ChromiumProcess};
+
+#[path = "screenshot.rs"]
+pub(super) mod screenshot;
 
 /// How long one DevTools call may take.
 const CALL_WAIT: Duration = Duration::from_secs(20);
@@ -76,6 +80,10 @@ pub(crate) struct StartSpec {
     pub(crate) sign_in: Option<(String, String)>,
     pub(crate) home: Option<String>,
     pub(crate) act_preview_ms: u64,
+    /// The browser of a picture of a page as its user ([`super::picture`]); none for a presenter's.
+    pub(crate) user: Option<UserView>,
+    /// The conf's `redact-keys`, for what a picture covers.
+    pub(crate) redact_keys: Vec<String>,
 }
 
 impl StartSpec {
@@ -130,7 +138,16 @@ impl StartSpec {
             .and_then(Value::as_u64)
             .unwrap_or(ACT_PREVIEW_MS)
             .min(5000);
+        let redact_keys = start
+            .get("redactKeys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         Ok(Self {
+            redact_keys,
             session,
             size,
             policy,
@@ -138,6 +155,7 @@ impl StartSpec {
             sign_in,
             home,
             act_preview_ms,
+            user: None,
         })
     }
 }
@@ -165,6 +183,7 @@ pub(crate) struct Session {
     size: Mutex<BrowserSize>,
     refs: Mutex<HashSet<i64>>,
     act_preview: Duration,
+    redact_keys: Vec<String>,
     page_events: broadcast::Sender<Value>,
     /// Kept for its drop: the browser stops and its profile goes.
     process: Mutex<Option<ChromiumProcess>>,
@@ -182,6 +201,12 @@ pub(crate) struct Session {
 const NO_WEBRTC: &str = "(() => { for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', \
     'RTCRtpSender', 'RTCRtpReceiver']) { try { Object.defineProperty(window, name, { value: undefined, configurable: false }) } \
     catch (_) {} } })()";
+
+/// Run there too: every shadow root is an open one, so that what is in it can be looked at before a picture.
+const OPEN_ROOTS: &str =
+    "(() => { const attach = Element.prototype.attachShadow; Object.defineProperty(Element.prototype, \
+    'attachShadow', { configurable: false, writable: false, value: function (init) { \
+    return attach.call(this, Object.assign({}, init, { mode: 'open' })); } }); })()";
 
 /// How long the call tab may take to sign in, open and join the call.
 const CALL_JOIN_WAIT: Duration = Duration::from_secs(45);
@@ -213,7 +238,12 @@ impl Session {
             "moqui-presenter-{}",
             moqui_core::user::random_string(16).map_err(|err| Error::new(err.message().to_string()))?
         );
-        let profile = moqui_lib::private_fs::new_dir_in(temp, "moqui-presenter").map_err(|err| {
+        // one named as the PDF engine's is removed at a start after a crash (pdf.rs remove_orphan_profiles)
+        let prefix = match &spec.user {
+            Some(_) => format!("chromium-{}", std::process::id()),
+            None => "moqui-presenter".to_string(),
+        };
+        let profile = moqui_lib::private_fs::new_dir_in(temp, &prefix).map_err(|err| {
             Error::new(format!(
                 "could not make the browser's profile in {}: {err}",
                 temp.display()
@@ -275,6 +305,7 @@ impl Session {
             size: Mutex::new(spec.size),
             refs: Mutex::new(HashSet::new()),
             act_preview: Duration::from_millis(spec.act_preview_ms),
+            redact_keys: spec.redact_keys.clone(),
             page_events: page_events.clone(),
             process: Mutex::new(Some(process)),
             _proxy: proxy,
@@ -309,7 +340,10 @@ impl Session {
         session.page_call("DOM.enable", json!({})).await?;
         session.page_call("Accessibility.enable", json!({})).await?;
         session
-            .page_call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": NO_WEBRTC }))
+            .page_call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": format!("{NO_WEBRTC};{OPEN_ROOTS}") }),
+            )
             .await?;
         session
             .page_call(
@@ -318,6 +352,9 @@ impl Session {
             )
             .await?;
         session.apply_size(spec.size).await?;
+        if let Some(user) = &spec.user {
+            session.as_user(user).await?;
+        }
         if let Some((url, _)) = &sign_in {
             session
                 .navigate(url)
@@ -520,6 +557,9 @@ impl Session {
                 )
                 .await?;
                 self.answer(format!("pointed at {reference}")).await
+            }
+            BrowserCommand::Screenshot { reference, full, side } => {
+                self.screenshot(reference.as_deref(), *full, *side).await
             }
             BrowserCommand::Back => self.history(-1).await,
             BrowserCommand::Forward => self.history(1).await,
@@ -862,7 +902,7 @@ impl Session {
     }
 
     /// The current page's URL and title.
-    async fn location(&self) -> (String, String) {
+    pub(crate) async fn location(&self) -> (String, String) {
         let Ok(history) = self.page_call("Page.getNavigationHistory", json!({})).await else {
             return (String::new(), String::new());
         };
@@ -1040,7 +1080,14 @@ async fn page_loop(
                 let url = params.pointer("/request/url").and_then(Value::as_str).unwrap_or("");
                 let resource_type = params.get("resourceType").and_then(Value::as_str).unwrap_or("");
                 let sign_in_url = sign_in.as_ref().map(|(url, _)| url.as_str());
-                let result = match request_rule(url, resource_type, sign_in_url) {
+                let rule = match request_rule(url, resource_type, sign_in_url) {
+                    // who is there: this browser only reads, and the server would refuse it and log each beat
+                    RequestRule::Continue if url.ends_with("/userStatusHeartbeat") => {
+                        RequestRule::Fail("the browser only reads")
+                    }
+                    rule => rule,
+                };
+                let result = match rule {
                     RequestRule::Continue => {
                         session
                             .page_call("Fetch.continueRequest", json!({ "requestId": request_id }))
@@ -1072,7 +1119,7 @@ async fn page_loop(
                             .await
                     }
                     RequestRule::Fail(why) => {
-                        tracing::info!(%url, "presenter: request refused: {why}");
+                        tracing::debug!(%url, "presenter: request refused: {why}");
                         session
                             .page_call(
                                 "Fetch.failRequest",

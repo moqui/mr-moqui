@@ -158,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="mark" noun="CalendarSync" allow-remote="false">
         <description>Internal: the result of the chat-calendar providers' change or cancel of an event: failed keeps it to be
-            tried again (calendarSyncPending, calendarSyncTries, calendarSyncNextDate a minute on, doubled each try to a day;
+            tried again (calendarSyncPending, calendarSyncAttemptCount, calendarSyncNextDate a minute on, doubled each try to a day;
             the tenth failure is logged and given up), at the event's next answer or change; else it is cleared.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>

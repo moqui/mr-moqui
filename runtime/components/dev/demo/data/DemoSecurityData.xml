@@ -61,49 +61,49 @@ along with this software (see the LICENSE.md file). If not, see
         (component://framework/data/MoquiSetupData.xml), another user's password without the old one, SFTP and git over
         SSH should SSH be turned back on, telemetry ingest, report files written on the server, and recovery actions and
         their policies, runtime log and telemetry settings, and scrape targets and synthetic checks on this host's network -->
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SearchRemote" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="DashboardRemote" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SSH_SFTP" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SSH_GIT" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_INGEST" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="REPORT_SAVE_LOCATION" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER_ADMIN" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_SETTINGS" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_PRIVATE_NETWORK" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0229" userGroupId="ADMIN" userPermissionId="SearchRemote" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0055" userGroupId="ADMIN" userPermissionId="DashboardRemote" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0212" userGroupId="ADMIN" userPermissionId="SSH_SFTP" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0211" userGroupId="ADMIN" userPermissionId="SSH_GIT" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0116" userGroupId="ADMIN" userPermissionId="MONITOR_INGEST" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0175" userGroupId="ADMIN" userPermissionId="REPORT_SAVE_LOCATION" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0118" userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0119" userGroupId="ADMIN" userPermissionId="MONITOR_RECOVER_ADMIN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0121" userGroupId="ADMIN" userPermissionId="MONITOR_SETTINGS" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0117" userGroupId="ADMIN" userPermissionId="MONITOR_PRIVATE_NETWORK" fromDate="0" thruDate="1265184000000"/>
     <!-- Admin's writes (framework SecurityTypeData.xml, AgentTypeData.xml): group grants and memberships, which would undo this
         lock-down, accounts across organizations, backups and their downloads, connections and their credentials, imports and
         exports, instance settings, jobs and recovery actions, and the agents' instance Constitution -->
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_MANAGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_GLOBAL" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_MANAGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_RUN" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_MANAGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_MANAGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_CONSTITUTION_GLOBAL" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0004" userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_MANAGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0015" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0014" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_GLOBAL" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0009" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0008" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0011" userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_MANAGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0023" userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_RUN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0021" userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_MANAGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0017" userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_MANAGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0013" userGroupId="ADMIN" userPermissionId="ADMIN_CONSTITUTION_GLOBAL" fromDate="0" thruDate="1265184000000"/>
     <!-- the agents' models, endpoints and keys, and saving skills; chat bridges and phone trunks (outside services); CI runner pools
         and their tokens; eval runs, which cost money; other visitors' browser session replays and push devices; and mail accounts
         hosted here -->
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ChatBridgeAdmin" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0027" userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0030" userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0051" userGroupId="ADMIN" userPermissionId="ChatBridgeAdmin" fromDate="0" thruDate="1265184000000"/>
     <!-- commands in the room with the node (docs/tools/Chat-Commands.md): a visitor runs none on a demo server -->
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="CHAT_COMMAND" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ChatStickerAdmin" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="VoiceAdmin" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="PushHealthAdmin" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0034" userGroupId="ADMIN" userPermissionId="CHAT_COMMAND" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0052" userGroupId="ADMIN" userPermissionId="ChatStickerAdmin" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0232" userGroupId="ADMIN" userPermissionId="VoiceAdmin" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0168" userGroupId="ADMIN" userPermissionId="PushHealthAdmin" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0063" userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0114" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0120" userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0" thruDate="1265184000000"/>
     <!-- handing another user's shared drives, shared mail accounts and report schedules to a new owner (framework
         SecurityTypeData.xml, ReportSetupData.xml): every visitor signs in as john.doe, so a hand-over moves another visitor's
         things -->
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="DRIVE_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="REPORT_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0054" userGroupId="ADMIN" userPermissionId="DRIVE_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0058" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0174" userGroupId="ADMIN" userPermissionId="REPORT_OWNER_CHANGE" fromDate="0" thruDate="1265184000000"/>
 </entity-facade-xml>

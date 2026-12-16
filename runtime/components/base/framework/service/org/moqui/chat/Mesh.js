@@ -38,6 +38,10 @@ const NETWORK_IDS = Object.keys(NETWORKS)
 const BRIDGE_TYPES = NETWORK_IDS.map(id => NETWORKS[id].bridgeType)
 const BRIDGE = "moqui.chat.ChatBridge"
 const RADIO = "moqui.chat.MeshRadio"
+// what the node holding a radio last read of it (D4), written by the adapter and the test request, never on RADIO
+const RADIO_STATE = "moqui.chat.MeshRadioState"
+// a radio with its state, for the reads that show both
+const RADIO_AND_STATE = "moqui.chat.MeshRadioAndState"
 const ADDRESS = "moqui.chat.ChatAddress"
 const CODE = "moqui.chat.ChatAddressLinkCode"
 const FOLLOW = "moqui.chat.MeshFollow"
@@ -883,7 +887,7 @@ function publicHostsAllowed() {
 
 function findRadios() {
     if (!admin()) return {radioList: []}
-    const radios = Array.from(find(RADIO).orderBy("createdDate").list())
+    const radios = Array.from(find(RADIO_AND_STATE).orderBy("createdDate").list())
     const bridges = {}
     if (radios.length)
         for (const row of find(BRIDGE)
@@ -968,7 +972,7 @@ function findRadios() {
                 linkTrusted: caps[row.chatBridgeId]?.senderVerified === true,
                 statusId: row.statusId || null,
                 statusText: statuses[row.statusId] || null,
-                lastErrorText: row.lastErrorText || null,
+                lastError: row.lastError || null,
                 lastErrorDate: millis(row.lastErrorDate),
                 lastFrameDate: millis(row.lastFrameDate),
                 batteryMv: row.batteryMv ?? null,
@@ -1055,7 +1059,6 @@ function storeRadio(p) {
             {
                 chatBridgeId: stored.chatBridgeId,
                 networkEnumId: network,
-                statusId: "MrsNotConnected",
                 createdDate: now,
                 strangersEnabled: "N"
             },
@@ -1079,15 +1082,17 @@ function storeRadio(p) {
     setBudget(row, p)
     // the region's limit comes with the radio's preset (the adapter writes both at connect): until then a share is kept
     // as given and cut to the limit once the radio reports its channel
-    if (!blank(p.airtimeBudgetPct) && row.airtimeLegalPct == null)
+    if (!blank(p.airtimeBudgetPct) && legalPct(row) == null)
         ec.message.addMessage(
             L("The radio has not reported its channel yet: the share is cut to the region's limit once it does"),
             "warning"
         )
     if (reachChanged) row.set("trustNetwork", "N")
     if (p.trustNetwork === "Y" || p.trustNetwork === "N") row.set("trustNetwork", p.trustNetwork)
-    if (created) row.create()
-    else row.update()
+    if (created) {
+        row.create()
+        ec.entity.makeValue(RADIO_STATE).setAll({meshRadioId: row.meshRadioId, statusId: "MrsNotConnected"}).create()
+    } else row.update()
     // a radio driven through a helper: it connects only once the operator installed it (CM11b)
     if (created && NETWORKS[network].helper)
         ec.message.addMessage(
@@ -1112,7 +1117,7 @@ function budgetRefusal(p, row) {
     const share = budgetNumber(p.airtimeBudgetPct)
     const window = budgetNumber(p.airtimeWindowMinutes)
     const cap = budgetNumber(p.queueCap)
-    const legal = decimalNumber(row?.airtimeLegalPct)
+    const legal = legalPct(row)
     if (share != null && !(share > 0 && share <= 100))
         return refuse("badBudget", "An airtime budget is a share of time above 0 and up to 100%")
     if (share != null && legal != null && share > legal)
@@ -1125,6 +1130,12 @@ function budgetRefusal(p, row) {
     if (cap != null && !(Number.isInteger(cap) && cap >= 1 && cap <= 10000))
         return refuse("badQueueCap", "A queue cap is 1 to 10000 messages")
     return null
+}
+
+/** The region's limit for a radio's channel, as its state last said it (null for none, or a radio not opened yet). */
+function legalPct(row) {
+    if (!row || blank(row.meshRadioId)) return null
+    return decimalNumber(one(RADIO_STATE, {meshRadioId: row.meshRadioId})?.airtimeLegalPct)
 }
 
 /** A radio's budget settings from `p` onto its row: each one given is set, an empty one cleared to its default. */
@@ -1143,12 +1154,14 @@ function sendTest(p) {
         .toLowerCase()
     if (to && !keyOf(to)) return refuse("badKey", "Send to a radio it hears, or to its public channel")
     const text = String(p.text || "").trim() || "Test from " + (row.radioName || "the server")
-    row.set(
+    // on the radio's state: the node holding it sends it, clears it and answers in testResultText
+    const state = one(RADIO_STATE, {meshRadioId: row.meshRadioId}) || ec.entity.makeValue(RADIO_STATE).set("meshRadioId", row.meshRadioId)
+    state.set(
         "testRequestJson",
         JSON.stringify({to: to || null, text: text.slice(0, 140), requestedBy: ec.user.userId, at: nowMs()})
     )
-    row.set("testResultText", L("Waiting for the radio"))
-    row.update()
+    state.set("testResultText", L("Waiting for the radio"))
+    state.createOrUpdate()
     return {}
 }
 

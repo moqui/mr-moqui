@@ -290,6 +290,12 @@ struct State {
     raw_line: usize,
     style_text: String,
     svg: usize,
+    /// Character tokens of one text run. The tokenizer may emit them one character at a time (the character after a
+    /// carriage return), and a placeholder is still one text node, so it is read when the run ends.
+    text_buf: String,
+    /// The line of the first reserved character in `text_buf`.
+    text_line: usize,
+    saw_reserved: bool,
 }
 
 struct Sink<'a> {
@@ -305,9 +311,13 @@ impl TokenSink for Sink<'_> {
         let line = usize::try_from(line_number).unwrap_or(0);
         let mut state = self.state.borrow_mut();
         match token {
-            Token::TagToken(tag) => return self.tag(&mut state, &tag, line),
+            Token::TagToken(tag) => {
+                self.finish_text(&mut state);
+                return self.tag(&mut state, &tag, line);
+            }
             Token::CharacterTokens(text) => self.characters(&mut state, &text, line),
             Token::CommentToken(text) => {
+                self.finish_text(&mut state);
                 if text.contains(FRAGMENT_OPEN) {
                     state
                         .problems
@@ -323,7 +333,8 @@ impl TokenSink for Sink<'_> {
                     ));
                 }
             }
-            Token::NullCharacterToken | Token::DoctypeToken(_) | Token::EOFToken => {}
+            // A null, a doctype or the end of the input ends the text run, as a tag does.
+            Token::NullCharacterToken | Token::DoctypeToken(_) | Token::EOFToken => self.finish_text(&mut state),
         }
         TokenSinkResult::Continue
     }
@@ -343,6 +354,22 @@ impl Sink<'_> {
             state.style_text.push_str(text);
             return;
         }
+        // The line of the first reserved character, so a run the tokenizer split still reports where it stands.
+        if !state.saw_reserved {
+            state.text_line = line;
+            state.saw_reserved = text.contains(is_reserved_char);
+        }
+        state.text_buf.push_str(text);
+    }
+
+    /// The fragment rules for the text run, now that it has ended.
+    fn finish_text(&self, state: &mut State) {
+        if state.text_buf.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut state.text_buf);
+        let line = state.text_line;
+        state.saw_reserved = false;
         if let Mode::Output { nonce, allowed } = self.mode {
             if text.contains(is_reserved_char) {
                 if let Some(raw) = &state.raw {
@@ -358,7 +385,7 @@ impl Sink<'_> {
                         .push(problem(line, "unsafe-markup", "a fragment inside an <svg>"));
                     return;
                 }
-                match fragment_refs(text, nonce) {
+                match fragment_refs(&text, nonce) {
                     Ok(refs) => {
                         if refs.iter().any(|found| !allowed.contains(&found.index)) {
                             state.problems.push(problem(

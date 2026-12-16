@@ -22,7 +22,8 @@
 //! with no `seal.json` (§6): a purpose other than `production` makes the `dev` seal by itself; a production instance
 //! waits for `moqui operator init`, unless `seal@method` names an automatic method, which then makes its seal and holds
 //! the recovery shares in memory until `moqui operator init --take-shares` reads them once. The method recorded in
-//! `seal.json` wins over the conf, and the `dev` seal is refused on a production instance (§3.8).
+//! `seal.json` wins over the conf, and the `dev` seal is refused on a production instance (§3.8). The purpose those rules
+//! take is the conf files' when an environment name or `runtime/.env` would lower it ([`seal_purpose`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ use serde_json::{Map, Value};
 use sha2::Digest as _;
 use zeroize::Zeroizing;
 
-use crate::context::conf_env::{conf_attribute, Override, Source, PURPOSE};
+use crate::context::conf_env::{conf_attribute, same_selector, Override, Source, PURPOSE};
 use crate::context::Error;
 
 mod bootstrap;
@@ -75,7 +76,7 @@ pub struct SealConf {
     pub socket: String,
     /// `seal@unseal-max-delay-seconds`: the longest wait the doubling delay after a wrong passphrase or share reaches.
     pub unseal_max_delay: Duration,
-    /// `instance@purpose`.
+    /// `instance@purpose` as the seal takes it ([`seal_purpose`]).
     pub purpose: String,
     /// What names the database a recovery bundle goes with: `instance@id` and the transactional datasource's
     /// database conf, host, name and schema (never its password).
@@ -134,20 +135,22 @@ impl SealConf {
     ///
     /// As [`Self::from_gate`].
     pub fn from_conf(conf: &MNode) -> Result<Self, Error> {
-        Self::from_gate(conf, &[])
+        Self::from_gate(conf, &[], &[])
     }
 
-    /// The settings from the merged conf of a boot and the environment names it applied. The settings that place the
+    /// The settings from the merged conf of a boot, the environment names it applied and the conf `files` it merged. The
+    /// settings that place the
     /// socket, pace the unseal attempts, name the program the `tpm` method runs, and say where the `kms` and `transit`
     /// methods send the root key and whose credential they send come only from the conf files (the server's user can
     /// write `runtime/.env`, and its children set the environment): one an environment name or `runtime/.env` set is
-    /// ignored, with an error logged, and its default is used.
+    /// ignored, with an error logged, and its default is used. The purpose is the conf files' when one of those would
+    /// lower it ([`seal_purpose`]), also with an error logged.
     ///
     /// # Errors
     ///
     /// Share counts that are not numbers, a threshold under 2 or over the shares, a method that is none, or a
     /// `systemd-creds` program that is not an absolute path.
-    pub fn from_gate(conf: &MNode, overrides: &[Override]) -> Result<Self, Error> {
+    pub fn from_gate(conf: &MNode, overrides: &[Override], files: &[crate::context::ConfFile]) -> Result<Self, Error> {
         let protected = |selector: &str| -> String {
             let set_outside = overrides.iter().any(|applied| {
                 applied.applied()
@@ -189,6 +192,15 @@ impl SealConf {
             )));
         }
         let max_delay = protected("seal@unseal-max-delay-seconds");
+        let purpose = seal_purpose(conf, overrides, files);
+        let merged_purpose = conf_attribute(conf, PURPOSE);
+        if purpose != merged_purpose {
+            tracing::error!(
+                "{PURPOSE} is {merged_purpose:?} by an environment name or runtime/.env, which the server's own user can \
+                 write: the seal takes the conf files' {purpose:?} (plans/archive/Sealed-Secrets.md §3.8); set the purpose \
+                 in a conf file"
+            );
+        }
         let cloud = methods::CloudConf {
             kms_provider: protected("seal@kms-provider"),
             kms_key: protected("seal@kms-key"),
@@ -215,7 +227,7 @@ impl SealConf {
             systemd_creds_command: command,
             socket: protected("seal@socket"),
             unseal_max_delay: Duration::from_secs(number("seal@unseal-max-delay-seconds", 300, max_delay)?),
-            purpose: conf_attribute(conf, PURPOSE),
+            purpose,
             database_identity: database_identity(conf),
             cloud,
             zone: Zone::parse(&protected("seal@zone")).map_err(|err| Error::new(format!("seal@zone: {err}")))?,
@@ -582,6 +594,34 @@ pub fn keeper_for(runtime_dir: &Path, conf: SealConf) -> Result<Arc<Keeper>, Err
     Ok(keeper)
 }
 
+/// `instance@purpose` as the seal's rules take it (plans/archive/Sealed-Secrets.md §3.8: the dev seal made at a first
+/// start, and refused on production): the merged conf's, unless an environment name or `runtime/.env` set it, which the
+/// server's own user can write; then the conf `files`' own (the last that sets it, `production` when none is known), so
+/// neither can lower a production instance to one that takes the dev seal. A process property (`-D`) is the operator's
+/// and stands, and an outside `production` stands too, since it lowers nothing.
+#[must_use]
+pub fn seal_purpose(conf: &MNode, overrides: &[Override], files: &[crate::context::ConfFile]) -> String {
+    let merged = conf_attribute(conf, PURPOSE);
+    let outside = overrides.iter().any(|applied| {
+        applied.applied()
+            && applied
+                .selector
+                .as_deref()
+                .is_some_and(|selector| same_selector(selector, PURPOSE))
+            && matches!(applied.source, Source::Environment | Source::DotEnv)
+    });
+    if !outside || merged == "production" {
+        return merged;
+    }
+    files
+        .iter()
+        .rev()
+        .filter_map(|file| MNode::parse_file(&file.path).ok())
+        .map(|node| conf_attribute(&node, PURPOSE))
+        .find(|purpose| !purpose.is_empty())
+        .unwrap_or_else(|| "production".to_string())
+}
+
 /// The keeper of `runtime_dir` for a process that works on its seal with no server and no boot (`moqui operator` on the
 /// files): the conf merged as a boot merges it ([`crate::context::gate_conf`]), with the conf it was made from. Its
 /// writes take the seal file's lock as a server's do; it is never opened unattended here, so a production runtime with
@@ -595,7 +635,10 @@ pub fn offline_keeper(
     framework_dir: &Path,
 ) -> Result<(Arc<Keeper>, crate::context::GateConf), Error> {
     let gate = crate::context::gate_conf(framework_dir, runtime_dir)?;
-    let keeper = keeper_for(runtime_dir, SealConf::from_gate(&gate.conf, &gate.overrides)?)?;
+    let keeper = keeper_for(
+        runtime_dir,
+        SealConf::from_gate(&gate.conf, &gate.overrides, &gate.files)?,
+    )?;
     Ok((keeper, gate))
 }
 
@@ -626,7 +669,10 @@ impl GateRequest<'_> {
     ///
     /// Settings that do not parse, or a `seal.json` that cannot be read.
     pub fn keeper(&self) -> Result<Arc<Keeper>, Error> {
-        keeper_for(self.runtime_dir, SealConf::from_gate(self.conf, self.overrides)?)
+        keeper_for(
+            self.runtime_dir,
+            SealConf::from_gate(self.conf, self.overrides, self.conf_files)?,
+        )
     }
 }
 
@@ -681,7 +727,8 @@ fn dev_refused() -> Error {
          production, and this runtime's seal.json is the dev seal, whose file holds its root key. Make its production \
          seal (a new root key, and recovery shares printed once) with `moqui operator rekey --method passphrase` in the \
          runtime directory, with or without a server running; at a terminal, `moqui load` and `moqui` offer to make it. \
-         Or set instance@purpose when this is not a production instance",
+         Or set instance@purpose in a conf file when this is not a production instance (an environment name or \
+         runtime/.env does not lower it for the seal)",
     )
 }
 

@@ -544,7 +544,7 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
             None => tracing::error!(
                 "the {ENTITY} row {} ({purpose}, generation {generation}, {}) does not open under this server's \
                  keyring (changed, or of another seal); it is left out",
-                text(row, "keyId"),
+                text(row, "secretKeyringId"),
                 text(row, "state")
             ),
         }
@@ -554,7 +554,7 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
 
 /// A key row of `purpose` opened, or `None` when it does not open under `keyring_key` with what it says of itself.
 fn open_row(keyring_key: &Key32, purpose: &str, row: &crate::entity::EntityValue) -> Option<Version> {
-    let key_id = text(row, "keyId");
+    let key_id = text(row, "secretKeyringId");
     let generation: u64 = text(row, "generation").trim().parse().ok()?;
     let state = text(row, "state");
     let until = Until {
@@ -637,7 +637,7 @@ fn create_version_in(
             let _authz = (moqui_entity::hooks::get().disable_authz)();
             let held = facade
                 .find(ENTITY)?
-                .eq("keyId", Value::string(id.as_str()))
+                .eq("secretKeyringId", Value::string(id.as_str()))
                 .use_cache(false)
                 .one()?;
             if let Some(held) = &held {
@@ -659,7 +659,7 @@ fn create_version_in(
                 previous: previous_until,
                 floor,
             };
-            row.set("keyId", Value::string(id.as_str()));
+            row.set("secretKeyringId", Value::string(id.as_str()));
             row.set("purpose", Value::string(purpose));
             row.set("generation", Value::I64(stored_generation));
             row.set("state", Value::string(state));
@@ -1370,7 +1370,7 @@ pub(crate) fn promote(
             let _authz = (moqui_entity::hooks::get().disable_authz)();
             let Some(mut row) = facade
                 .find(ENTITY)?
-                .eq("keyId", Value::string(version.key_id.as_str()))
+                .eq("secretKeyringId", Value::string(version.key_id.as_str()))
                 .use_cache(false)
                 .for_update(true)
                 .one()?
@@ -1447,7 +1447,7 @@ fn acknowledge_version(facade: &EntityFacade, key_id: &str, instance_id: &str) {
     }
     let made = unchecked(|| {
         let mut row = facade.make_value(ACK_ENTITY)?;
-        row.set("keyId", Value::string(key_id));
+        row.set("secretKeyringId", Value::string(key_id));
         row.set("instanceId", Value::string(instance_id));
         row.set("ackDate", Value::Timestamp(jiff::Timestamp::now()));
         row.create_or_update(facade)?;
@@ -1463,7 +1463,7 @@ fn acknowledged(facade: &EntityFacade, key_id: &str) -> Vec<String> {
     unchecked(|| {
         Ok(facade
             .find(ACK_ENTITY)?
-            .eq("keyId", Value::string(key_id))
+            .eq("secretKeyringId", Value::string(key_id))
             .use_cache(false)
             .list()?)
     })
@@ -1498,7 +1498,7 @@ fn members_without_protocol(facade: &EntityFacade, members: &[String]) -> Vec<St
     let marked: Vec<String> = match unchecked(|| {
         Ok(facade
             .find(ACK_ENTITY)?
-            .eq("keyId", Value::string(PROTOCOL_MARK))
+            .eq("secretKeyringId", Value::string(PROTOCOL_MARK))
             .use_cache(false)
             .list()?)
     }) {
@@ -1524,7 +1524,7 @@ fn drop_acknowledgements(facade: &EntityFacade, key_id: &str) {
     let dropped = unchecked(|| {
         for row in facade
             .find(ACK_ENTITY)?
-            .eq("keyId", Value::string(key_id))
+            .eq("secretKeyringId", Value::string(key_id))
             .use_cache(false)
             .list()?
             .iter()
@@ -1575,7 +1575,7 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
         let state = text(row, "state");
         if state == ACTIVE || state == PENDING {
             let entry = now_seen.entry(text(row, "purpose")).or_default();
-            entry.push_str(&text(row, "keyId"));
+            entry.push_str(&text(row, "secretKeyringId"));
             entry.push(' ');
         }
         if state == PENDING {
@@ -1583,7 +1583,7 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
                 Some(Value::Timestamp(at)) => Some(*at),
                 _ => None,
             };
-            pending.push((text(row, "purpose"), text(row, "keyId"), created));
+            pending.push((text(row, "purpose"), text(row, "secretKeyringId"), created));
         }
     }
     {
@@ -1749,7 +1749,7 @@ fn demote_version(
             let _authz = (moqui_entity::hooks::get().disable_authz)();
             let Some(mut row) = facade
                 .find(ENTITY)?
-                .eq("keyId", Value::string(version.key_id.as_str()))
+                .eq("secretKeyringId", Value::string(version.key_id.as_str()))
                 .use_cache(false)
                 .one()?
             else {
@@ -2107,7 +2107,7 @@ fn add_write_count(facade: &EntityFacade, key_id: &str, count: u64) -> Result<()
             let _authz = (moqui_entity::hooks::get().disable_authz)();
             let Some(mut row) = facade
                 .find(ENTITY)?
-                .eq("keyId", Value::string(key_id))
+                .eq("secretKeyringId", Value::string(key_id))
                 .use_cache(false)
                 .for_update(true)
                 .one()?
@@ -2136,7 +2136,7 @@ pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_jso
         .iter()
         .map(|row| {
             serde_json::json!({
-                "keyId": text(row, "keyId"),
+                "keyId": text(row, "secretKeyringId"),
                 "purpose": text(row, "purpose"),
                 "generation": text(row, "generation").trim().parse::<u64>().unwrap_or(0),
                 "state": text(row, "state"),

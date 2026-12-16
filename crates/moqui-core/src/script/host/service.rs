@@ -28,6 +28,22 @@ use crate::service::call::CallOptions;
 pub(super) static SERVICE_FACADE: HostClass = HostClass {
     name: "host:ServiceFacade",
     methods: &[
+        method!(
+            "ec.service",
+            "lockInTransaction",
+            [Text, Text],
+            Release,
+            lock_in_transaction
+        ),
+        method!("ec.service", "cleanupExpiredLocks", [], Release, cleanup_expired_locks),
+        method!("ec.service", "claimShareZip", [Text], Release, claim_share_zip),
+        method!(
+            "ec.service",
+            "releaseShareZip",
+            [Text, Text],
+            Release,
+            release_share_zip
+        ),
         method!("ec.service", "sync", [], sync),
         method!("ec.service", "async", [], async_call),
         method!("ec.service", "job", [Text], job),
@@ -136,6 +152,50 @@ fn fresh(is_async: bool) -> Ret {
         is_async,
     };
     Ret::Object(HostObject::new(Builder::new(call)), &SERVICE_CALL)
+}
+
+// No arbitrary script-supplied scope for the infrastructure leases.
+fn lock_in_transaction(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let key = call.text(1).unwrap_or_default();
+    let scope = match call.text(0).unwrap_or_default() {
+        "CallLimit" if key == "all" => "CallLimit",
+        "LocationOwner" if !key.is_empty() => "LocationOwner",
+        _ => return Err(HostError::message("Unknown transaction lock or empty key")),
+    };
+    crate::cluster::lock::Name::new(scope, key)
+        .lock_in_transaction(&super::entity_facade()?)
+        .map_err(HostError::Context)?;
+    Ok(Ret::Value(Value::Bool(true)))
+}
+
+fn lease_facade() -> Result<crate::entity::EntityFacade, HostError> {
+    let facade = super::entity_facade()?;
+    crate::entity::fence::check_write(crate::cluster::lock::ENTITY, "lease").map_err(super::entities::lib)?;
+    if facade.sim_active() || crate::entity::fence::active() {
+        return Err(HostError::message("Leases require a live, unfenced service"));
+    }
+    Ok(facade)
+}
+
+fn cleanup_expired_locks(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::cluster::lock::cleanup(&lease_facade()?);
+    Ok(Ret::Value(Value::Null))
+}
+
+fn claim_share_zip(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let owner =
+        crate::cluster::instance_id(super::factory()?.as_ref()).unwrap_or_else(|| std::process::id().to_string());
+    let claim = crate::cluster::lock::Name::new("ShareZip", call.text(0).unwrap_or_default())
+        .claim(&lease_facade()?, &owner, std::time::Duration::from_secs(300))
+        .map_err(HostError::Context)?;
+    Ok(Ret::Value(claim.map_or(Value::Null, |held| Value::string(held.token))))
+}
+
+fn release_share_zip(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let released = crate::cluster::lock::Name::new("ShareZip", call.text(0).unwrap_or_default())
+        .release(&lease_facade()?, call.text(1).unwrap_or_default())
+        .map_err(HostError::Context)?;
+    Ok(Ret::Value(Value::Bool(released)))
 }
 
 fn sync(_: &mut Call<'_>) -> Result<Ret, HostError> {

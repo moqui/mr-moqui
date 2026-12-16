@@ -13,7 +13,7 @@
  */
 
 //! Planning a run: which pipelines of a file an event starts, and the jobs of one, a job for each combination of a
-//! matrix (docs/interfaces/Pipelines.md "Jobs"). A planned job carries its `jobSpec`, the JSON its runner is given.
+//! matrix (docs/interfaces/Pipelines.md "Jobs"). A planned job carries its `jobSpecJson`, the JSON its runner is given.
 
 use serde_json::json;
 

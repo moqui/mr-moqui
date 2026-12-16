@@ -24,7 +24,8 @@
 //! ec.llm.isEnabled() -> boolean
 //! ec.llm.summarize(text, {maxWords, allowInTransaction}) -> string
 //! ec.llm.classify(text, labels, {allowInTransaction}) -> label
-//! ec.llm.extract(text, fields, {allowInTransaction}) -> {name: value}    fields: {name: description}
+//! ec.llm.extract(text, fields, {file, pages, allowInTransaction}) -> {name: value}    fields: {name: description}
+//!     file: {driveId, path} of Files, as the current user; an uploaded file; or bytes. An image or a PDF
 //! ec.llm.startRun(agentId, text) -> runId                  a background run as the current user (job surface; AgentAdmin)
 //! ```
 //!
@@ -59,7 +60,7 @@ static LLM: HostClass = HostClass {
         host_method!("ec.llm", "isEnabled", [], is_enabled),
         host_method!("ec.llm", "summarize", [Text, OptValue], None, summarize),
         host_method!("ec.llm", "classify", [Text, Value, OptValue], None, classify),
-        host_method!("ec.llm", "extract", [Text, Value, OptValue], None, extract),
+        host_method!("ec.llm", "extract", [NullableText, Value, OptValue], None, extract),
         host_method!("ec.llm", "startRun", [Text, Text], None, start_run),
     ],
     getters: &[],
@@ -191,7 +192,20 @@ fn extract(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let fields = moqui_lib::json::to_json(&call.value_or_null(1));
     let allow = allows_transaction(call.value(2));
     let (factory, facade) = (factory()?, entity()?);
-    let values = crate::ai_task::extract(&factory, &facade, &text, &fields, allow).map_err(HostError::Lib)?;
+    let (mut input, mut given) = (serde_json::json!({}), None);
+    if let Some(Value::Map(options)) = call.value(2) {
+        if let Some(file) = options.get("file").filter(|file| !file.is_null()) {
+            given = crate::task_file::Given::of(file).map_err(HostError::Lib)?;
+            if given.is_none() {
+                input["file"] = moqui_lib::json::to_json(file);
+            }
+        }
+        if let Some(pages) = text_option(options, "pages") {
+            input["pages"] = serde_json::json!(pages);
+        }
+    }
+    let values = crate::ai_task::extract(&factory, &facade, input, given.as_ref(), &text, &fields, allow)
+        .map_err(HostError::Lib)?;
     Ok(Ret::Value(moqui_lib::json::from_json(&values)))
 }
 

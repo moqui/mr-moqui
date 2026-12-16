@@ -48,7 +48,7 @@ function invoke(name, parameters = {}) {
 }
 const has = (value, pattern) => pattern.test(String(value ?? ""))
 const run = parameters => invoke(T + "run#Export", Object.assign({targetId: TARGET}, parameters))
-const records = () => Array.from(find(BATCH, {targetId: TARGET}).list()).map(row => row.getMap())
+const records = () => Array.from(find(BATCH, {transferTargetId: TARGET}).list()).map(row => row.getMap())
 const audits = () =>
     Array.from(
         find("moqui.entity.EntityAuditLog", {
@@ -82,11 +82,11 @@ spec({
                 make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId, fromDate: 0})
         }
         // the framework's own export target, with its translation readable only with a permission and at most three rows
-        const shipped = find("moqui.server.TransferTarget", {targetId: "messageTranslationsExport"}).one().getMap()
+        const shipped = find("moqui.server.TransferTarget", {transferTargetId: "messageTranslationsExport"}).one().getMap()
         make(
             "moqui.server.TransferTarget",
             Object.assign({}, shipped, {
-                targetId: TARGET,
+                transferTargetId: TARGET,
                 maxRows: 3,
                 columnsJson: JSON.stringify([
                     {name: "original", label: "Original", required: true},
@@ -107,8 +107,8 @@ spec({
         ec.message.clearErrors()
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
-        find(BATCH, {targetId: TARGET}).deleteAll()
-        find("moqui.server.TransferTarget", {targetId: TARGET}).deleteAll()
+        find(BATCH, {transferTargetId: TARGET}).deleteAll()
+        find("moqui.server.TransferTarget", {transferTargetId: TARGET}).deleteAll()
         for (const locale of ["zz_SP", "zz_SQ"]) find(MESSAGE, {locale}).deleteAll()
         for (const userGroupId of Object.values(groups)) {
             find("moqui.security.UserGroupPermission", {userGroupId}).deleteAll()
@@ -232,7 +232,7 @@ feature(
     {
         when() {
             const out = {}
-            find(BATCH, {targetId: TARGET}).deleteAll()
+            find(BATCH, {transferTargetId: TARGET}).deleteAll()
             const before = audits().length
             const request = {
                 selection: {locale: "zz_SP"},

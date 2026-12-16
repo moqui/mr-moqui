@@ -154,7 +154,7 @@ fn id_of(args: &mut Vec<String>, command: &str) -> Result<String, Error> {
     Ok(args.remove(0))
 }
 
-/// `moqui term <command> ...`: exits 1 on an error, and `wait` 2 on a timeout.
+/// `moqui term <command> ...`: exits 1 on an error, `wait` 2 on a timeout, and `run` as its command did.
 ///
 /// # Errors
 ///
@@ -217,6 +217,7 @@ pub fn dispatch(rest: &[String]) -> Result<i32, Error> {
             Ok(0)
         }
         "wait" => wait(&client, &mut args),
+        "run" => run(&client, &mut args),
         "events" => {
             let id = id_of(&mut args, "events")?;
             let after = take(&mut args, "--after").unwrap_or_else(|| "0".to_string());
@@ -240,7 +241,7 @@ pub fn dispatch(rest: &[String]) -> Result<i32, Error> {
             Ok(0)
         }
         other => Err(Error::new(format!(
-            "moqui term {other}: the commands are list, capture, send, wait and events (moqui help term)"
+            "moqui term {other}: the commands are list, capture, send, run, wait and events (moqui help term)"
         ))),
     }
 }
@@ -285,6 +286,48 @@ fn wait(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
             eprintln!("moqui term wait: {matched}");
             return Ok(0);
         }
+        // the next slice looks from where this one did, so nothing written between them is missed
+        if let Some(from) = json.get("from").and_then(Json::as_u64) {
+            body.insert("fromCount".to_string(), Json::from(from));
+        }
+    }
+}
+
+/// `moqui term run <id> [--timeout S] line...`: the line run at the shell's prompt, its output printed, in waits of at
+/// most [`WAIT_SLICE`]; exits with its status, 2 for a line the shell refused, and 124 when the time ran
+/// out, as `timeout` does.
+fn run(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
+    let id = id_of(args, "run")?;
+    let total = take(args, "--timeout")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(300);
+    let line = args.join(" ");
+    if line.trim().is_empty() {
+        return Err(Error::new("moqui term run <sessionId> [--timeout S] line..."));
+    }
+    let deadline = Instant::now() + Duration::from_secs(total);
+    let mut body = serde_json::json!({"text": line});
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now()).as_secs();
+        body["timeoutSeconds"] = Json::from(left.clamp(1, WAIT_SLICE));
+        let json = client.call(&format!("/{id}/run"), &[], Some(body))?;
+        let finished = json.get("finished").and_then(Json::as_bool).unwrap_or(false);
+        if finished || Instant::now() >= deadline {
+            let output = json.get("output").and_then(Json::as_str).unwrap_or_default();
+            if !output.is_empty() {
+                println!("{output}");
+            }
+            if !finished {
+                eprintln!("moqui term run: still running after {total} s");
+                return Ok(124);
+            }
+            // with no status the line started no command: a comment says nothing, one the shell refused says why
+            let refused = i64::from(!output.is_empty()) * 2;
+            let status = json.get("exitStatus").and_then(Json::as_i64).unwrap_or(refused);
+            return Ok(i32::try_from(status).unwrap_or(1));
+        }
+        // no text goes on with the line typed there, and never types it again
+        body = serde_json::json!({"fromCount": json.get("from")});
     }
 }
 

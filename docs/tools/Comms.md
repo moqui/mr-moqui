@@ -596,6 +596,16 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   (`calls/captions@store`). An end-to-end encrypted call has no captions. In the terminal a call shows whether captions
   are on, who turned them on and which service hears them, with Turn on and Turn off; the lines show in the browser. See
   [WebRTC, Captions](../interfaces/WebRTC.md#captions).
+- **Assist and a shared screen.** With Assist listening in the call, a host can press the eye button to let it look at what
+  someone shares. Ask it about that by voice, or name it in the call's chat ("@Assist what is the error here?"), and it
+  gets one picture of the share, taken then. Everyone in the call reads whose screen it looked at, for whom and when. If
+  you share, **Assist may look at what I share when someone asks it** is under your share: turn it off at any time,
+  for the rest of the call. A notice stays until you press OK each time it looked at yours. The picture has all that
+  you show, in a window of this app too, so mind what is on it. It never looks at the screen of a guest or of a phone,
+  nor in an end-to-end encrypted call ([Assist, A shared screen](../ai/Assist.md#a-shared-screen)).
+- **Pictures for Assist in a chat.** Attach a picture to a message that names Assist, or reply to a message that has
+  one and name Assist, and it sees that picture. It takes no other picture of the room, and none from a disappearing,
+  view-once or encrypted message. Its answer names the pictures it was given.
 - **Transcripts.** A host can keep a transcript of a call: the Transcript button, Keep a transcript (a room's owner or
   moderator can have every call of the room keep one from its start: room settings, Keep a transcript of each call).
   Captions come on with it, and everyone in the call is told that its hosts keep it; where the server asks for it
@@ -900,6 +910,24 @@ To show a link only for a time, the app sets the list again without it.
 
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
+
+### Invite-only rooms
+
+An app may add a room type whose `ChatRoomType` value has `optionValue="invite-only"`. A person becomes a current member
+of such a room only by an invite of a member that they accept (`org.moqui.chat.ChatInviteServices`):
+
+| Service | Caller | What it does |
+| --- | --- | --- |
+| `invite#Person` | A current member | A pending invite (`ChatRoomInvite`) for 30 days; the person is told (`ChatRoomInvite`). A person the member may not reach answers as not found. |
+| `accept#RoomInvite` | The invited person | They join (the membership event `via: invite`); each sharer of the room's live location audience is told ([Maps, A chat room as the audience](Maps.md#a-chat-room-as-the-audience)). |
+| `decline#RoomInvite`, `find#MyRoomInvites` | The invited person | Decline it; their pending invites. |
+
+The rule `ChatRoomMemberInviteOnly` (`framework/entity/ChatInviteOnly.eecas.xml`) refuses every other write that makes
+someone a current member: a bridge's member, an administrator's generic write, an import (also one with entity ECA rules
+off), and the other chat services (`add#Member`, invite links, join requests). It takes the room maker's first row of a
+room with no member yet, and a seed or install load. An accepted invite lets its person in once. Such a room takes no
+invite link and has at most `location@max-audience` members. A member who leaves, is taken out or blocks the room ends
+their own location shares with it.
 
 ## Tests
 

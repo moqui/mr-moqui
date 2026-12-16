@@ -22,12 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::driver::DbDriver;
 use moqui_core::entity::cache::{enter_sim, exit_sim};
 use moqui_core::transaction::{PoolConfig, TransactionManager};
 use moqui_host::db::embedded::EmbeddedCluster;
 use moqui_host::db::entity_facade::open_entity_facade;
-use moqui_host::{load_data, LoadFlags};
+use moqui_host::LoadFlags;
 use moqui_lib::object::Value;
 
 #[test]
@@ -81,7 +82,7 @@ fn an_external_postgres_from_the_conf_is_loaded_and_no_postmaster_starts() {
         moqui_lib::env::set_property(name, value.to_string());
     }
     let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
-    let report = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    let report = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     assert!(report.enumeration > 0, "enumeration {}", report.enumeration);
     assert!(
         !cluster_dir.join("data").exists(),

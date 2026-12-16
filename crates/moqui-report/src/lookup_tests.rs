@@ -245,7 +245,7 @@ fn a_dataset_save_refuses_a_bad_lookup() {
         "displayField":"currentPassword"}));
     // save#Definition runs in the service's transaction
     let save = |definition: &Json| {
-        facade.transactions_for("moqui.report.Definition").unwrap().run(
+        facade.transactions_for("moqui.report.ReportDefinition").unwrap().run(
             moqui_core::transaction::TransactionAttribute::UseOrBegin,
             None,
             || crate::definitions::save_owned(&ctx, definition, ""),
@@ -255,7 +255,7 @@ fn a_dataset_save_refuses_a_bad_lookup() {
     assert!(error.contains("fieldDefaults.disabled.lookup is refused"), "{error}");
     let saved = || {
         facade
-            .find("moqui.report.Definition")
+            .find("moqui.report.ReportDefinition")
             .unwrap()
             .eq("definitionId", Value::string("lookup-spec"))
             .count()

@@ -60,7 +60,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.chat.ChatBridge chatBridgeId="XMPP_JMP" typeEnumId="CbtSms" adapterName="sms-jmp" name="Ann's JMP" ownerUserId="XMPP_ANN"
         statusId="CbsNotConnected" configJson="{&quot;number&quot;:&quot;+15550100002&quot;,&quot;gateway&quot;:&quot;b.example&quot;}"/>
     <moqui.call.PhoneNumber phoneNumber="+15550100002" messagingBridgeId="XMPP_JMP" routeTypeEnumId="PnrUser" routeId="XMPP_ANN"/>
-    <moqui.call.PhoneNumberUser phoneNumber="+15550100002" userId="XMPP_ANN" fromDate="2026-01-01 00:00:00"/>
+    <moqui.call.PhoneNumberUser phoneNumberUserId="XMPP_ANN_PHONE" phoneNumber="+15550100002" userId="XMPP_ANN" fromDate="2026-01-01 00:00:00"/>
     <moqui.call.VoicePolicy voicePolicyId="DEFAULT" homeCountryCode="1"/>
 </entity-facade-xml>"#;
 

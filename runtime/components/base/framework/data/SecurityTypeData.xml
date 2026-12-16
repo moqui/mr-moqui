@@ -87,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         ChatServices, FileServices.get#DriveAccess). Granted to no group here: an app grants it to its outside users' group. -->
     <moqui.security.UserPermission userPermissionId="EXTERNAL_USER" description="External user (no record rooms, records drive, others' presence or agents)"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
     <!-- Delegated administration (the org.moqui.admin services and an app's Admin screens): a view and a write permission
         per responsibility, each granted to ADMIN; an app grants them to its own groups. ADMIN_IDENTITY_GLOBAL (an
         account-wide change of an identity that works for several organizations), ADMIN_ACCESS_MANAGE (grants and
@@ -111,24 +111,24 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_VIEW" description="Admin: view backup coverage"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_RUN" description="Admin: request a backup"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_DOWNLOAD" description="Admin: download a backup archive"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_OVERVIEW_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_GLOBAL" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_MANAGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_MANAGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_MANAGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_MANAGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_RUN" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_AUDIT_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_VIEW" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0019" userGroupId="ADMIN" userPermissionId="ADMIN_OVERVIEW_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0016" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0015" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0014" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_GLOBAL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0005" userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0004" userGroupId="ADMIN" userPermissionId="ADMIN_ACCESS_MANAGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0022" userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0021" userGroupId="ADMIN" userPermissionId="ADMIN_SETTINGS_MANAGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0012" userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0011" userGroupId="ADMIN" userPermissionId="ADMIN_CONNECTION_MANAGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0018" userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0017" userGroupId="ADMIN" userPermissionId="ADMIN_OPERATION_MANAGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0024" userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0023" userGroupId="ADMIN" userPermissionId="ADMIN_TRANSFER_RUN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0007" userGroupId="ADMIN" userPermissionId="ADMIN_AUDIT_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0010" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_VIEW" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0009" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0008" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0"/>
     <!-- Admin P3 (mr-boss plan/impl-admin.md P3): the access administration services, org.moqui.admin.AccessServices and
         IdentityServices.check#AdministrationPath, for every signed-in user: each checks ADMIN_ACCESS_VIEW or ADMIN_ACCESS_MANAGE
         itself and writes the security rows through the entity facade with authorization on, so the sealed-permission and
@@ -180,13 +180,13 @@ along with this software (see the LICENSE.md file). If not, see
 
     <moqui.security.UserPermission userPermissionId="DRIVE_OWNER_CHANGE" description="Drives: change the owner of another user's shared drive"/>
     <moqui.security.UserPermission userPermissionId="EMAIL_ACCOUNT_OWNER_CHANGE" description="Mail: change the owner of another user's shared mail account"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="DRIVE_OWNER_CHANGE" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_OWNER_CHANGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0054" userGroupId="ADMIN" userPermissionId="DRIVE_OWNER_CHANGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0058" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_OWNER_CHANGE" fromDate="0"/>
     <!-- Mail: a hosted or shared account with no store server is delivered here, the inbound listener's mail to its
         address stored in it; giving one an address takes this (EmailClientServices create#EmailAccount and
         update#EmailAccount; plans/archive/Security-Review.md SEC-MAIL-01) -->
     <moqui.security.UserPermission userPermissionId="EMAIL_ACCOUNT_HOSTED" description="Mail: make or re-address an account hosted on this server"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0"/>
     <moqui.security.ArtifactGroup artifactGroupId="ResourceOwnerServices" description="Owned resource lookup and owner change"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="ResourceOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
             artifactName="org\.moqui\.(resource\.FileServices\.(find#OwnedDrives|transfer#DriveOwner)|mail\.EmailClientServices\.(find#OwnedEmailAccounts|transfer#EmailAccountOwner))"/>
@@ -207,37 +207,37 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration description="Project or initiative" enumId="UgtCustomProject" enumTypeId="UserGroupType" optionIndicator="Y" sequenceNum="12"/>
 
     <moqui.security.UserPermission userPermissionId="ADMIN_LOGIN_AS" description="Admin Login As User"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ADMIN_LOGIN_AS" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0238" userGroupId="ADMIN_ADV" userPermissionId="ADMIN_LOGIN_AS" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="SQL_RUNNER_WEB" description="Tools: SQL Runner"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="SQL_RUNNER_WEB" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0252" userGroupId="ADMIN_ADV" userPermissionId="SQL_RUNNER_WEB" fromDate="0"/>
     <!-- Deploying a component from a git URL runs its code and loads its data (System > Components,
         docs/tools/Component-Deploy.md); sealed, and in production also needs moqui_conf__component_deploy__enabled=true. -->
     <moqui.security.UserPermission userPermissionId="COMPONENT_DEPLOY" description="System: deploy a component from git"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="COMPONENT_DEPLOY" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0239" userGroupId="ADMIN_ADV" userPermissionId="COMPONENT_DEPLOY" fromDate="0"/>
     <!-- Reading and saving the conf files on System > Conf > Edit; a save reloads the conf (docs/tools/Component-Deploy.md).
         The conf names the code the server runs, so it is sealed. -->
     <moqui.security.UserPermission userPermissionId="CONF_EDIT" description="System: edit the conf files"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="CONF_EDIT" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0240" userGroupId="ADMIN_ADV" userPermissionId="CONF_EDIT" fromDate="0"/>
     <!-- Turning the listeners (HTTP, HTTPS, SSH and the others) on and off and moving them while the server runs
         (org.moqui.admin.ListenerServices.set#Listener, plans/archive/Runtime-Config.md 3.6), with a recent sign-in. Apart from
         CONF_EDIT, so an incident responder switches services without editing the whole conf; sealed, as it can close
         every way in. -->
     <moqui.security.UserPermission userPermissionId="LISTENER_CONTROL" description="System: turn listeners on and off"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="LISTENER_CONTROL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0246" userGroupId="ADMIN_ADV" userPermissionId="LISTENER_CONTROL" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="ENCRYPTION_REWRAP" description="System: rewrap the encrypted fields to the current key (plans/archive/Sealed-Secrets.md S1.5)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="ENCRYPTION_REWRAP" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0243" userGroupId="ADMIN_ADV" userPermissionId="ENCRYPTION_REWRAP" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="KEY_ROTATE" description="System: rotate a key of the keyring, from System › Security › Keys (plans/archive/Sealed-Secrets.md S14)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="KEY_ROTATE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0245" userGroupId="ADMIN_ADV" userPermissionId="KEY_ROTATE" fromDate="0"/>
     <!-- The built-in SSH server (ssh-server@enabled, on ssh-server@port): SFTP over ssh-server sftp-root, and the admin command shell, which runs JavaScript. -->
     <moqui.security.UserPermission userPermissionId="SSH_SFTP" description="SSH: SFTP file access"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SSH_SFTP" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0212" userGroupId="ADMIN" userPermissionId="SSH_SFTP" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="SSH_SHELL" description="SSH: admin command shell; on a dev instance also the browser terminal's moqui> command line"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="SSH_SHELL" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0253" userGroupId="ADMIN_ADV" userPermissionId="SSH_SHELL" fromDate="0"/>
     <!-- Programs on the server's operating system in the browser terminal and at the moqui> prompt (sh), on a dev instance
         only (plans/archive/Terminal-Fancy.md D6): they run as the server's OS user, with its files, keys and processes,
         so it goes only to people trusted with that account. Sealed: only a holder grants it. -->
     <moqui.security.UserPermission userPermissionId="TERMINAL_HOST" description="Terminal: programs on the server's operating system, on a dev instance"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="TERMINAL_HOST" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0254" userGroupId="ADMIN_ADV" userPermissionId="TERMINAL_HOST" fromDate="0"/>
     <!-- The terminal client (plans/archive/Screen-TUI-Impl.md 4.2, 4.4) needs no permission: every user gets the apps over SSH
         and in the browser terminal, every screen is still checked as the user, and files are not downloaded. SSH_SHELL
         adds the admin shell's prompt before them, for a login by key or password at the SSH level, and on a dev instance
@@ -246,7 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
         repository. Grant it to the groups of developers. Git takes a connection that logged in by key (UserSshKey)
         unless ssh-server git-password-auth is true. -->
     <moqui.security.UserPermission userPermissionId="SSH_GIT" description="SSH: git clone, fetch and push"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="SSH_GIT" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0211" userGroupId="ADMIN" userPermissionId="SSH_GIT" fromDate="0"/>
     <!-- Git repositories (AT_GIT_REPOSITORY): view to clone, fetch and read; create and update to push new refs and
         fast-forwards; delete to force a push or delete a ref. Admins get all; grant others through ArtifactAuthz on
         this group, or on a group of their own with the repositoryId (or a pattern) as the artifact name. -->
@@ -256,17 +256,17 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactAuthz artifactAuthzId="GitRepositoriesADMIN" userGroupId="ADMIN"
             artifactGroupId="GitRepositories" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
     <moqui.security.UserPermission userPermissionId="LOAD_RUNNER" description="Tools: Load testing (run load scripts against this or an allowed server)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="LOAD_RUNNER" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0247" userGroupId="ADMIN_ADV" userPermissionId="LOAD_RUNNER" fromDate="0"/>
     <!-- System › Instances (org.moqui.dev.InstanceServices): starts containers, opens vault items under leases and makes
         databases on the hosts the rows name. Sealed; each service asks it (plans/archive/Security-Review.md SEC-TLS-02). -->
     <moqui.security.UserPermission userPermissionId="INSTANCE_ADMIN" description="System: Hosted instances (start containers and databases on the configured hosts and run their commands)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="INSTANCE_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0244" userGroupId="ADMIN_ADV" userPermissionId="INSTANCE_ADMIN" fromDate="0"/>
     <!-- Vaults (plans/archive/Vault-Instances.md §3): VAULT_ADMIN makes and deletes operational vaults and grants machine access
         on System > Vaults (an operational vault's members are changed by its members with the manage role);
         VAULT_RECOVERY holds a share of an organization's recovery key (§3.10). Both sealed. Neither opens a vault: that
         takes a member's personal key, in their client. -->
     <moqui.security.UserPermission userPermissionId="VAULT_ADMIN" description="System: operational vaults (make and delete them, grant machine access)"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN_ADV" userPermissionId="VAULT_ADMIN" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0255" userGroupId="ADMIN_ADV" userPermissionId="VAULT_ADMIN" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="VAULT_RECOVERY" description="System: hold a share of an organization's vault recovery key"/>
     <!-- Admin P18 (mr-boss plan/impl-admin.md P18; docs/security/Shared-Devices.md): the shared-device services,
         org.moqui.admin.DeviceServices, for every signed-in user: find#RouteGroups and find#Devices check ADMIN_ACCESS_VIEW

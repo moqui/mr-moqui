@@ -84,6 +84,7 @@ use moqui_ml_api::request::{asked_output, Effort, OUTPUT_LIMITS};
 use moqui_ml_api::ApiError;
 
 mod local_chat;
+mod pictures;
 
 const LLM_MODEL_ALIAS: &str = "moqui.llm.LlmModelAlias";
 pub(crate) const LLM_API_CLIENT: &str = "moqui.llm.LlmApiClient";
@@ -247,7 +248,8 @@ pub struct Prepared {
     pub level: Option<ReasoningLevel>,
     /// The fields passed on, without `model`, `stream` and `stream_options`.
     pub fields: Map<String, Json>,
-    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools).
+    /// The characters of the prompt's text (the strings of its messages or input, its instructions, and its tools), with
+    /// no inline image.
     pub prompt_chars: usize,
     /// A transcription's audio.
     pub audio: Option<Audio>,
@@ -280,9 +282,11 @@ impl Prepared {
         }
     }
 
-    /// The prompt's tokens, estimated as the model's calibration counts characters.
+    /// The prompt's tokens, estimated as the model's calibration counts characters, with those of its inline images by
+    /// their size.
     pub fn prompt_tokens(&self, target: &Target) -> u64 {
         super::tokens::Estimator::for_model(&target.model).tokens_of_chars(self.prompt_chars)
+            + pictures::tokens(&self.fields, target)
     }
 
     /// The most the call may use: its prompt and its output limit, with their cost at the model's prices.
@@ -754,7 +758,10 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
         [] => return Ok(None),
         [row] => (*row).clone(),
         _ => {
-            let ids: Vec<String> = gateway.iter().filter_map(|row| text_of(row, "clientId")).collect();
+            let ids: Vec<String> = gateway
+                .iter()
+                .filter_map(|row| text_of(row, "llmApiClientId"))
+                .collect();
             tracing::error!(
                 "LlmApiClient rows {} name the same credential with the gateway scope; the call is refused",
                 ids.join(", ")
@@ -762,7 +769,7 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
             return Err("more than one LlmApiClient with the gateway scope names this key".to_string());
         }
     };
-    let client_id = text_of(&row, "clientId").unwrap_or_default();
+    let client_id = text_of(&row, "llmApiClientId").unwrap_or_default();
     if flag_of(&row, "disabled") == Some(true) {
         return Err(format!("client {client_id} is disabled"));
     }
@@ -785,7 +792,7 @@ fn client_of(facade: &EntityFacade, credential: &Credential, user_id: &str) -> R
 
 /// Note a client's use, at most once a minute; a write that fails is logged and the call goes on.
 pub(crate) fn note_use(facade: &EntityFacade, row: &moqui_core::entity::EntityValue) {
-    let client_id = text_of(row, "clientId").unwrap_or_default();
+    let client_id = text_of(row, "llmApiClientId").unwrap_or_default();
     let now = jiff::Timestamp::now().as_millisecond();
     let used = row
         .get("lastUsedDate")
@@ -795,7 +802,7 @@ pub(crate) fn note_use(facade: &EntityFacade, row: &moqui_core::entity::EntityVa
         return;
     }
     let noted = facade.make_value(LLM_API_CLIENT).and_then(|mut update| {
-        update.set("clientId", Value::string(&client_id));
+        update.set("llmApiClientId", Value::string(&client_id));
         update.set("lastUsedDate", moqui_core::user::stamp_value(now));
         facade.transactions_for(LLM_API_CLIENT)?.run(
             moqui_core::transaction::TransactionAttribute::ForceNew,
@@ -915,31 +922,6 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest, open
     }
 }
 
-/// The first url of a content part in `fields` that is not inline: the value of a `url`, `image_url` or `file_url`
-/// key (a string, or an object's `url`) that does not start with `data:`. Walked with a stack of its own.
-fn remote_content_url(fields: &Map<String, Json>) -> Option<String> {
-    let mut pending: Vec<&Json> = fields.values().collect();
-    while let Some(value) = pending.pop() {
-        match value {
-            Json::Object(object) => {
-                for (key, inner) in object {
-                    if matches!(key.as_str(), "url" | "image_url" | "file_url") {
-                        if let Json::String(url) = inner {
-                            if !url.trim_start().to_ascii_lowercase().starts_with("data:") {
-                                return Some(url.clone());
-                            }
-                        }
-                    }
-                    pending.push(inner);
-                }
-            }
-            Json::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    None
-}
-
 /// A model of `/models`; a chat model on the built-in engine with its `context_length` when it is known without loading
 /// the model ([`local_chat::known_context`]).
 fn model_json(alias: &Alias, registry: &Registry) -> Json {
@@ -1012,20 +994,8 @@ fn call(
         )));
     }
     check_audio(&prepared, &target, &alias.name).map_err(Answer::Reply)?;
-    // a model server on the private network that fetches a content part's url would fetch it from there for the caller:
-    // only inline (data:) content goes to one (SEC-AI-100)
-    if target.endpoint.local || target.endpoint.allow_private_network {
-        if let Some(url) = remote_content_url(&prepared.fields) {
-            return Err(Answer::Reply(invalid(
-                Some("messages"),
-                "unsupported_content",
-                &format!(
-                    "model {} is on a private network: a content part may be inline (data:) only, not {}",
-                    alias.name,
-                    url.chars().take(100).collect::<String>()
-                ),
-            )));
-        }
+    if let Some(refused) = pictures::refusal(&prepared, &target, &alias.name) {
+        return Err(Answer::Reply(refused));
     }
     // a chat on the built-in engine: read here, so what it does not take is refused before the call is admitted, with
     // its output limit (at most the model's context) the reserve's
@@ -1042,6 +1012,11 @@ fn call(
             _ => local_chat::read_responses(&prepared.fields),
         }
         .map_err(|error| Answer::Reply(error.into()))?;
+        #[cfg(feature = "ml")]
+        moqui_ml_proto::image::check(ask.images.iter().map(Vec::len)).map_err(|why| {
+            let field = moqui_ml_api::chat::messages_field(kind);
+            Answer::Reply(invalid(Some(field), "invalid_image", &why))
+        })?;
         ask.max_tokens = moqui_ml_api::chat::output_limit(
             asked_output(&prepared.fields),
             target.model.max_output.map(u64::from),
@@ -1377,7 +1352,12 @@ impl Upstream<'_> {
                     .as_ref()
                     .map_or("", |client| client.client_id.as_str());
                 let conversation = format!("gateway:{client}:{}", ask.conversation());
-                local_chat::body(ask, &self.target.model.name, &self.caller.user_id, &conversation)
+                let mut body = local_chat::body(ask, &self.target.model.name, &self.caller.user_id, &conversation);
+                if !ask.images.is_empty() {
+                    let url = |bytes: &Vec<u8>| crate::images::send::Picture::new("image/*", bytes).data_url();
+                    body["images"] = ask.images.iter().map(url).collect();
+                }
+                body
             }
             (None, Kind::Speech) => speech_body(self.prepared, self.target),
             // the form's text fields as sent (no api-config: that is a chat model's)
@@ -1405,8 +1385,8 @@ impl Upstream<'_> {
         record.client_id = self.caller.client.as_ref().map(|client| client.client_id.clone());
         let log_content = self.llm.conf().content_log.enabled;
         if log_content {
-            // a transcription's audio is not logged: its type and size are
-            let mut logged = body.clone();
+            // an inline image and a transcription's audio are not logged: their type and size are
+            let mut logged = crate::images::send::logged(&body);
             if let (Some(audio), Json::Object(map)) = (&self.prepared.audio, &mut logged) {
                 map.insert(
                     "file".to_string(),
@@ -2404,7 +2384,7 @@ fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some(mut row) = facade
         .find(LLM_API_CLIENT)?
-        .eq("clientId", Value::string(&client_id))
+        .eq("llmApiClientId", Value::string(&client_id))
         .for_update(true)
         .one()?
     else {
@@ -2458,7 +2438,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let existing = match &client_id {
         Some(id) => facade
             .find(LLM_API_CLIENT)?
-            .eq("clientId", Value::string(id))
+            .eq("llmApiClientId", Value::string(id))
             .for_update(true)
             .one()?,
         None => None,
@@ -2536,8 +2516,8 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 .eq(field, Value::string(value))
                 .list()?
                 .iter()
-                .find(|row| has_gateway_scope(row) && text_of(row, "clientId") != client_id)
-                .and_then(|row| text_of(row, "clientId"));
+                .find(|row| has_gateway_scope(row) && text_of(row, "llmApiClientId") != client_id)
+                .and_then(|row| text_of(row, "llmApiClientId"));
             if let Some(other) = other {
                 add_error(format!(
                     "client {other} already has the gateway scope for this credential; one credential may have one gateway client"
@@ -2552,7 +2532,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
         None => {
             let mut row = facade.make_value(LLM_API_CLIENT)?;
             match &client_id {
-                Some(id) => row.set("clientId", Value::string(id)),
+                Some(id) => row.set("llmApiClientId", Value::string(id)),
                 None => row.set_sequenced_id_primary(facade)?,
             }
             row.set("createdDate", moqui_core::user::now_value());
@@ -2581,7 +2561,7 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     } else {
         row.update(facade)?;
     }
-    let id = row.get("clientId").map(to_plain_string).unwrap_or_default();
+    let id = row.get("llmApiClientId").map(to_plain_string).unwrap_or_default();
     Ok(BTreeMap::from([("clientId".to_string(), Value::string(id))]))
 }
 

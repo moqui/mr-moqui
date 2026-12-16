@@ -57,3 +57,98 @@ fn no_setting_holds_a_credential() {
         }
     }
 }
+
+/// An attribute of one element's text, its XML escapes undone.
+fn attribute(element: &str, name: &str) -> Option<String> {
+    // either quote, as an XML writer picks the one the value does not hold
+    let (start, quote) = ['"', '\''].iter().find_map(|quote| {
+        element
+            .find(&format!(" {name}={quote}"))
+            .map(|at| (at + name.len() + 3, *quote))
+    })?;
+    let end = start + element[start..].find(quote)?;
+    Some(
+        element[start..end]
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+#[test]
+fn every_server_setting_and_policy_is_a_registered_instance_preference_with_the_schema_default() {
+    // the InstanceSetting rows of the component's data (M4, #23) and the schema stay in step: each name registered once
+    // under its prefix as a JSON preference only an AgentCodeAdmin changes, with the schema's default
+    let data = include_str!("../../../runtime/components/base/agent-code/data/AgentCodeSettingsData.xml");
+    let mut registered = std::collections::BTreeMap::new();
+    for element in data.split("<moqui.server.InstanceSetting ").skip(1) {
+        let element = format!(" {}", &element[..element.find("/>").expect("an element ends")]);
+        let key = attribute(&element, "settingKey").expect("a key");
+        registered.insert(key, element);
+    }
+    for (kind, prefix) in [
+        (Kind::Server, super::SERVER_PREFIX),
+        (Kind::Policy, super::POLICY_PREFIX),
+    ] {
+        let key = if kind == Kind::Server { "server" } else { "policy" };
+        let names = schema().get(key).and_then(serde_json::Value::as_object).expect(key);
+        for name in names.keys() {
+            let element = registered
+                .remove(&format!("{prefix}{name}"))
+                .unwrap_or_else(|| panic!("{key} setting {name} has no InstanceSetting"));
+            assert_eq!(
+                attribute(&element, "valueTypeEnumId").as_deref(),
+                Some("IsvJson"),
+                "{name}"
+            );
+            assert_eq!(
+                attribute(&element, "managePermission").as_deref(),
+                Some("AgentCodeAdmin"),
+                "{name}"
+            );
+            // a policy is written through Agent Code alone: disabled for the instance settings
+            assert_eq!(
+                attribute(&element, "disabled").as_deref() == Some("Y"),
+                kind == Kind::Policy,
+                "{name}"
+            );
+            let default = default_of(kind, name);
+            let text = attribute(&element, "defaultValue").unwrap_or_default();
+            if default.is_null() {
+                assert_eq!(text, "", "{name}");
+            } else {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&text).ok(),
+                    Some(default),
+                    "{name}"
+                );
+            }
+        }
+    }
+    // the rest are the environment's own rows
+    let rest: Vec<_> = registered.keys().cloned().collect();
+    assert_eq!(rest, ["code.environment.id", "code.environment.label"]);
+}
+
+#[test]
+fn a_policy_refused_on_read_fails_closed_to_its_most_restrictive_value() {
+    // a malformed or out-of-schema policy row must not widen the ceiling to the default (full-access)
+    assert_eq!(super::fail_closed("limits.maxRuntimeMode"), json!("read-only"));
+    for text in ["\"wide\"", "not json", "42"] {
+        assert_eq!(
+            super::accepted(Kind::Policy, "limits.maxRuntimeMode", Some(text.into())),
+            Some(json!("read-only")),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        super::accepted(Kind::Policy, "limits.maxRuntimeMode", Some("\"auto\"".into())),
+        Some(json!("auto"))
+    );
+    // a server setting refused is passed over to its default
+    assert_eq!(
+        super::accepted(Kind::Server, "automaticGitFetchInterval", Some("\"wide\"".into())),
+        None
+    );
+}

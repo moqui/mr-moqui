@@ -34,6 +34,6 @@
     <moqui.basic.StatusItem statusId="RptDlvFailed" statusTypeId="ReportDelivery" sequenceNum="5" description="Failed" statusColor="negative"/>
     <moqui.basic.StatusItem statusId="RptDlvUncertain" statusTypeId="ReportDelivery" sequenceNum="6" description="Uncertain" statusColor="warning"/>
     <moqui.security.UserPermission userPermissionId="REPORT_OWNER_CHANGE" description="Pause another user's report schedules and hand them, with the report definitions they own, to a new owner"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="REPORT_OWNER_CHANGE" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0174" userGroupId="ADMIN" userPermissionId="REPORT_OWNER_CHANGE" fromDate="0"/>
     <moqui.basic.EnumerationType enumTypeId="ReportLegacyAdapter" description="Screen schedule admitted for group delivery (a screen path)"/>
 </entity-facade-xml>

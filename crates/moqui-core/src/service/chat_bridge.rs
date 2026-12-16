@@ -1162,7 +1162,7 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
     for row in bridges.values() {
         let info = bridge_info(row);
         let status = text_of(row, "statusId").unwrap_or_default();
-        let last_error = text_of(row, "lastErrorText");
+        let last_error = text_of(row, "lastError");
         lifecycle(factory, facade, &worker, &info, (&status, last_error.as_deref()), now);
         let sends_per_minute = int_of(row, "sendsPerMinute").and_then(|n| u32::try_from(n).ok());
         infos.insert(
@@ -1301,7 +1301,7 @@ fn set_status(facade: &EntityFacade, bridge_id: &str, status: &str, error: Optio
             ("lastStatusDate".to_string(), stamp(now)),
         ];
         if let Some(error) = error {
-            fields.push(("lastErrorText".to_string(), Value::string(error)));
+            fields.push(("lastError".to_string(), Value::string(error)));
             fields.push(("lastErrorDate".to_string(), stamp(now)));
         }
         let mut find = facade
@@ -1404,7 +1404,7 @@ fn deliver_head(
     let delivery_id = text_of(row, "chatBridgeDeliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     if millis_of(row, "nextAttemptDate").is_some_and(|at| at > now)
-        || (text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpiresDate").is_some_and(|at| at > now))
+        || (text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpireDate").is_some_and(|at| at > now))
     {
         return Ok(Step::Hold);
     }
@@ -1556,7 +1556,7 @@ fn deliver_head(
             .one()?;
         let Some(mut row) = row else { return Ok(0) };
         let free = row
-            .get("leaseExpiresDate")
+            .get("leaseExpireDate")
             .and_then(crate::user::value_millis)
             .is_none_or(|until| until <= now);
         let attempt_count = row
@@ -1574,7 +1574,7 @@ fn deliver_head(
         }
         row.set("attemptCount", Value::I64(attempts + 1));
         row.set("leaseOwner", Value::string(node));
-        row.set("leaseExpiresDate", stamp(now + LEASE_MILLIS));
+        row.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
         row.set("lastAttemptDate", stamp(now));
         row.update(facade)?;
         Ok(1)
@@ -1666,10 +1666,10 @@ fn deliver_head(
                         .eq("attemptCount", Value::I64(attempt))
                         .disable_authz()
                         .update_all([
-                            ("lastErrorText".to_string(), Value::string(&error)),
+                            ("lastError".to_string(), Value::string(&error)),
                             ("nextAttemptDate".to_string(), stamp(now + wait)),
                             ("leaseOwner".to_string(), Value::Null),
-                            ("leaseExpiresDate".to_string(), Value::Null),
+                            ("leaseExpireDate".to_string(), Value::Null),
                         ])
                 })?;
                 Step::Retry
@@ -1699,10 +1699,10 @@ fn deliver_head(
                     .disable_authz()
                     .update_all([
                         ("attemptCount".to_string(), Value::I64(attempts)),
-                        ("lastErrorText".to_string(), Value::string(&error)),
+                        ("lastError".to_string(), Value::string(&error)),
                         ("nextAttemptDate".to_string(), stamp(now + retry_after_ms.max(1_000))),
                         ("leaseOwner".to_string(), Value::Null),
-                        ("leaseExpiresDate".to_string(), Value::Null),
+                        ("leaseExpireDate".to_string(), Value::Null),
                     ])
             })?;
             Step::Retry
@@ -2078,16 +2078,16 @@ fn finish(
         ("statusEnumId".to_string(), Value::string(status)),
         ("reasonCode".to_string(), text(reason)),
         ("leaseOwner".to_string(), Value::Null),
-        ("leaseExpiresDate".to_string(), Value::Null),
+        ("leaseExpireDate".to_string(), Value::Null),
         ("nextAttemptDate".to_string(), Value::Null),
     ];
     if error.is_some() {
-        fields.push(("lastErrorText".to_string(), text(error)));
+        fields.push(("lastError".to_string(), text(error)));
     }
     if status == ACCEPTED {
         fields.push(("remoteEventId".to_string(), text(remote_id)));
         fields.push(("acceptedDate".to_string(), stamp(now)));
-        fields.push(("lastErrorText".to_string(), Value::Null));
+        fields.push(("lastError".to_string(), Value::Null));
     }
     force_new(facade, DELIVERY, || {
         let find = facade

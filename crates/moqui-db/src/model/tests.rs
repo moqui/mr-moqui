@@ -428,3 +428,100 @@ fn text_conf() -> MNode {
     )
     .unwrap()
 }
+
+#[test]
+fn audit_identity_must_be_plain_and_explicit() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Period" package="t" no-update-stamp="true">
+                <field name="periodId" type="id" is-pk="true"/>
+                <field name="ownerId" type="id" audit-identity="true"/>
+            </entity>
+            <entity entity-name="Invalid" package="t" no-update-stamp="true">
+                <field name="token" type="id" encrypt="true" audit-identity="true"/>
+            </entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    let period = model.entity("t.Period").unwrap();
+    assert!(period.field("ownerId").unwrap().audit_identity);
+    assert!(!period.field("periodId").unwrap().audit_identity);
+    assert!(model.entity("t.Invalid").is_err());
+    assert_eq!(model.problems().len(), 1);
+    assert!(model.problems()[0].contains("encrypted field token"));
+}
+
+#[test]
+fn model_marks_survive_extensions_and_view_aliases_without_removing_storage() {
+    let document = MNode::parse_text(
+        "entities.xml",
+        r#"<entities>
+            <entity entity-name="Item" package="t" no-update-stamp="true" runtime="true">
+                <field name="itemId" type="id" is-pk="true"/>
+                <field name="label" type="id"/>
+            </entity>
+            <extend-entity entity-name="Item" package="t" deprecated="true">
+                <field name="label" type="id" deprecated="true"/>
+            </extend-entity>
+            <view-entity entity-name="ItemView" package="t">
+                <member-entity entity-alias="I" entity-name="t.Item"/>
+                <alias name="caption" entity-alias="I" field="label"/>
+            </view-entity>
+            <entity entity-name="Search" package="t" no-update-stamp="true" rebuilt="true">
+                <field name="itemId" type="id" is-pk="true"/>
+            </entity>
+            <entity entity-name="Conflict" package="t" runtime="true" rebuilt="true">
+                <field name="itemId" type="id" is-pk="true"/>
+            </entity>
+        </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[document]).unwrap();
+    let item = model.entity("t.Item").unwrap();
+    assert!(item.runtime && item.deprecated && !item.rebuilt);
+    assert_eq!(item.field_names(), ["itemId", "label"]);
+    assert!(!item.field("itemId").unwrap().deprecated);
+    assert!(item.field("label").unwrap().deprecated);
+    assert!(model.entity("t.ItemView").unwrap().alias("caption").unwrap().deprecated);
+    let search = model.entity("t.Search").unwrap();
+    assert!(search.rebuilt && !search.runtime && !search.deprecated);
+    assert!(model.entity("t.Conflict").is_err());
+    assert_eq!(model.problems().len(), 1);
+}
+
+#[test]
+fn status_flow_field_requires_a_separate_text_column_and_status() {
+    let doc = MNode::parse_text(
+        "flows.xml",
+        r#"<entities>
+        <entity entity-name="Missing" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="statusId" type="id" is-pk="true"/>
+        </entity>
+        <entity entity-name="NoStatus" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="flow" type="id" is-pk="true"/>
+        </entity>
+        <entity entity-name="Wrong" package="t" no-update-stamp="true" status-flow-field="statusId">
+            <field name="statusId" type="id" is-pk="true"/>
+        </entity>
+        <entity entity-name="Changeable" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="statusId" type="id"/>
+            <field name="flow" type="id"/>
+        </entity>
+        <entity entity-name="Fixed" package="t" no-update-stamp="true" status-flow-field="flow">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="statusId" type="id"/>
+            <field name="flow" type="id" create-only="true"/>
+        </entity>
+    </entities>"#,
+    )
+    .unwrap();
+    let model = EntityModel::load(&id_conf(), &[doc]).unwrap();
+    // A flow field that an update can change is refused too: the next status change would be checked in its new flow.
+    for name in ["t.Missing", "t.NoStatus", "t.Wrong", "t.Changeable"] {
+        assert!(model.entity(name).is_err(), "{name}");
+    }
+    assert!(model.entity("t.Fixed").is_ok());
+}

@@ -16,7 +16,7 @@
                 // The explicit New form must not silently update an existing ID. Other callers retain upsert behavior. Only
                 // an administrator learns whether an ID exists; anyone else gets the store service's own refusal.
                 if (recoveryPolicyMode === 'create' && policyId && ec.user.hasPermission('MONITOR_RECOVER_ADMIN') &&
-                        ec.entity.find('moqui.monitor.RecoveryPolicy').condition('policyId', policyId).disableAuthz().one())
+                        ec.entity.find('moqui.monitor.RecoveryPolicy').condition('recoveryPolicyId', policyId).disableAuthz().one())
                     ec.message.addError(ec.l10n.localize('Policy ID already exists. Close this dialog and choose Edit on that row.'))
             ]]></script>
             <check-errors/>
@@ -30,7 +30,7 @@
             <script><![CDATA[
                 // As for policies: an explicit New form does not update an existing adapter, and only an administrator learns it exists.
                 if (recoveryAdapterMode === 'create' && adapterId && ec.user.hasPermission('MONITOR_RECOVER_ADMIN') &&
-                        ec.entity.find('moqui.monitor.RecoveryAdapter').condition('adapterId', adapterId).disableAuthz().one())
+                        ec.entity.find('moqui.monitor.RecoveryAdapter').condition('recoveryAdapterId', adapterId).disableAuthz().one())
                     ec.message.addError(ec.l10n.localize('Adapter ID already exists. Close this dialog and choose Edit on that row.'))
             ]]></script>
             <check-errors/>
@@ -66,7 +66,7 @@
                     (step.target ? ': ' + step.target : '') + (step.adapterId ? ' (' + step.adapterId + ')' : '')).join(' → ') : tr('Review steps JSON')
             } catch (_) { stepsText = tr('Review steps JSON') }
             return Object.assign({}, row, {stepsText:stepsText || tr('No steps'),
-                enabledText:tr(row.enabled === 'N' ? 'No' : 'Yes'), serviceText:row.serviceName || tr('Any service')})
+                disabledText:tr(row.disabled === 'Y' ? 'Yes' : 'No'), serviceText:row.serviceName || tr('Any service')})
         })
         // Action times as the viewer reads them (epoch milliseconds or date text from the service)
         const displayTime = value => {
@@ -91,8 +91,8 @@
             }
             return values
         }
-        policyForm = formValues(selectedPolicy, {enabled:'Y',minSeverity:'major',mode:'advisory',ladderJson:'[]'},
-            ['policyId','description','enabled','sequenceNum','serviceName','minSeverity','mode','ladderJson','adapterId','contactJson',
+        policyForm = formValues(selectedPolicy, {disabled:'N',minSeverity:'major',mode:'advisory',ladderJson:'[]'},
+            ['policyId','description','disabled','sequenceNum','serviceName','minSeverity','mode','ladderJson','adapterId','contactJson',
                 'minConfidence','cooldownMinutes','maxActionsPerDay','deadlineMinutes','verifyMinutes','maxRollbackRate'], 'StorePolicy')
         adapterForm = formValues(selectedAdapter, {adapterType:'manual',allowInternal:'N'},
             ['adapterId','description','adapterType','url','urlProperty','statusUrl','secretProperty','headerPropertiesJson','allowInternal','instructions'], 'StoreAdapter')
@@ -132,8 +132,8 @@
                                 <default-field title="Policy ID" tooltip="Leave empty to generate a new ID."><text-line/></default-field>
                             </field>
                             <field name="description"><default-field title="Description"><text-line size="60"/></default-field></field>
-                            <field name="enabled"><default-field title="Enabled"><drop-down no-current-selected-key="Y"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
-                            <field name="sequenceNum"><default-field title="Match order" tooltip="The first enabled matching policy applies."><text-line size="8"/></default-field></field>
+                            <field name="disabled"><default-field title="Disabled"><drop-down no-current-selected-key="N"><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
+                            <field name="sequenceNum"><default-field title="Match order" tooltip="The first matching policy that is not disabled applies."><text-line size="8"/></default-field></field>
                             <field name="serviceName"><default-field title="Service pattern" tooltip="Regular expression; empty matches any service."><text-line/></default-field></field>
                             <field name="minSeverity"><default-field title="Minimum severity"><drop-down allow-empty="true">
                                 <option key="minor" text="Minor"/><option key="major" text="Major"/><option key="critical" text="Critical"/>
@@ -157,7 +157,7 @@
                                 <field-ref name="editPolicyId"/><field-ref name="recoveryPolicyMode"/>
                                 <field-group title="Policy identity" box="true">
                                     <field-row><field-ref name="policyId"/><field-ref name="description"/></field-row>
-                                    <field-row><field-ref name="enabled"/><field-ref name="sequenceNum"/><field-ref name="mode"/></field-row>
+                                    <field-row><field-ref name="disabled"/><field-ref name="sequenceNum"/><field-ref name="mode"/></field-row>
                                 </field-group>
                                 <field-group title="Match incidents" box="true">
                                     <field-row><field-ref name="serviceName"/><field-ref name="minSeverity"/><field-ref name="minConfidence"/></field-row>
@@ -183,7 +183,7 @@
                         <form-list name="PolicyList" list="policyList" skip-form="true">
                             <field name="policyId"><default-field title="Policy"><display/></default-field></field>
                             <field name="description"><default-field title="Description"><display/></default-field></field>
-                            <field name="enabled"><default-field title="Enabled"><display text="${enabledText}"/></default-field></field>
+                            <field name="disabled"><default-field title="Disabled"><display text="${disabledText}"/></default-field></field>
                             <field name="serviceName"><default-field title="Service"><display text="${serviceText}"/></default-field></field>
                             <field name="minSeverity"><default-field title="Minimum severity"><display/></default-field></field>
                             <field name="mode"><default-field title="Mode"><display/></default-field></field>

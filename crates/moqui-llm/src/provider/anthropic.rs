@@ -14,7 +14,8 @@
 
 //! Anthropic Messages, native (`/v1/messages`). `cache_control` marks the end of the tools, of the system blocks and of
 //! the last history message, so the prefix is cached up to the newest turn. Tool results are `tool_result` blocks in a
-//! user message, consecutive ones together. A `thinking` block (its text may be empty when the thinking is omitted; the
+//! user message, consecutive ones together. An image is an inline `image` block before the text, in a user message or
+//! in a tool result's content. A `thinking` block (its text may be empty when the thinking is omitted; the
 //! `signature` carries it) and a `redacted_thinking` block are kept in the reply's replay bag and sent back unchanged,
 //! first in their assistant message, to the same endpoint and model. Thinking and effort come from the model's
 //! reasoning patches (`thinking`, `output_config.effort`); a response schema is `output_config.format`. Usage adds the
@@ -27,8 +28,8 @@ use serde_json::{json, Map, Value as Json};
 use super::classify::{anthropic_finish, classify_error, ErrorClass, Finish, ProviderError};
 use super::sse::Frame;
 use super::{
-    apply_patches, count, http_headers, text, Decoder, HttpCall, ModelRequest, Protocol, ProviderEvent, ReplayItem,
-    Role,
+    apply_patches, count, http_headers, text, Declined, Decoder, HttpCall, ModelRequest, Protocol, ProviderEvent,
+    ReplayItem, Role,
 };
 use crate::registry::Target;
 use crate::usage::Usage;
@@ -104,6 +105,20 @@ impl Protocol for AnthropicMessages {
     }
 }
 
+/// The blocks of message `index`: its images, then its text, the order Claude reads best.
+fn content(request: &ModelRequest, index: usize) -> Vec<Json> {
+    let mut blocks: Vec<Json> = request
+        .pictures_of(index)
+        .iter()
+        .map(|(_, picture)| {
+            json!({"type": "image",
+                "source": {"type": "base64", "media_type": picture.media_type, "data": picture.base64}})
+        })
+        .collect();
+    blocks.push(json!({"type": "text", "text": request.text_of(index)}));
+    blocks
+}
+
 fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
     let replays = request.replays(target);
     // (role, blocks), consecutive user-side entries merged
@@ -114,12 +129,18 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
     };
     for (index, message) in request.history.iter().enumerate() {
         match message.role {
-            Role::User => push("user", vec![json!({"type": "text", "text": request.text_of(index)})]),
+            Role::User => push("user", content(request, index)),
             Role::Tool => {
+                // the text alone unless images go with it, so a result without one has the bytes it always had
+                let content = if request.pictures_of(index).is_empty() {
+                    json!(request.text_of(index))
+                } else {
+                    Json::Array(content(request, index))
+                };
                 let mut block = json!({
                     "type": "tool_result",
                     "tool_use_id": message.tool_call_id.clone().unwrap_or_default(),
-                    "content": message.text,
+                    "content": content,
                 });
                 if message.is_error {
                     block["is_error"] = json!(true);
@@ -141,16 +162,17 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
                         }
                     }
                 }
-                if !message.text.is_empty() {
+                // the API refuses a text block that is empty or only whitespace
+                if !message.text.trim().is_empty() {
                     blocks.push(json!({"type": "text", "text": message.text}));
                 }
                 for call in &message.tool_calls {
                     blocks.push(json!({"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}));
                 }
-                if blocks.is_empty() {
-                    blocks.push(json!({"type": "text", "text": ""}));
+                // a reply with nothing to send again (its reasoning was another model's) is left out
+                if !blocks.is_empty() {
+                    push("assistant", blocks);
                 }
-                push("assistant", blocks);
             }
         }
     }
@@ -173,6 +195,20 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
             json!({"role": role, "content": blocks})
         })
         .collect()
+}
+
+/// `stop_details` of a refusal, `{type: "refusal", category, explanation}`: why the model declined.
+fn note_declined(details: Option<&Json>, out: &mut Vec<ProviderEvent>) {
+    let Some(details) = details.filter(|details| details["type"] == "refusal") else {
+        return;
+    };
+    let why = Declined {
+        category: text(details.get("category")),
+        explanation: text(details.get("explanation")),
+    };
+    if why != Declined::default() {
+        out.push(ProviderEvent::Declined(why));
+    }
 }
 
 #[derive(Debug, Default)]
@@ -326,6 +362,7 @@ impl AnthropicDecoder {
                 if let Some(reason) = text(event.pointer("/delta/stop_reason")) {
                     self.stop_reason = Some(reason);
                 }
+                note_declined(event.pointer("/delta/stop_details"), out);
                 if let Some(usage) = event.get("usage") {
                     self.note_usage(usage);
                 }
@@ -406,6 +443,7 @@ impl Decoder for AnthropicDecoder {
         if let Some(reason) = text(body.get("stop_reason")) {
             self.stop_reason = Some(reason);
         }
+        note_declined(body.get("stop_details"), out);
         self.event("message_stop", &json!({}), out);
     }
 }

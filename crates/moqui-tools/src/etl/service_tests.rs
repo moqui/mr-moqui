@@ -123,7 +123,7 @@ fn an_entity_source_and_a_lookup_read_no_encrypted_or_password_field() {
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
     let mut endpoint = facade.make_value("moqui.llm.LlmEndpoint").unwrap();
-    endpoint.set("endpointId", Value::string("ETL_SECRET"));
+    endpoint.set("llmEndpointId", Value::string("ETL_SECRET"));
     endpoint.set("description", Value::string("Endpoint"));
     endpoint.set("apiKey", Value::string("stored-api-key"));
     endpoint.create(&facade).unwrap();
@@ -154,7 +154,7 @@ fn an_entity_source_and_a_lookup_read_no_encrypted_or_password_field() {
         Mapping::from_map(&map).unwrap()
     };
     let plain = mapping(
-        vec![field(&[("targetField", "enumId"), ("sourceColumn", "endpointId")])],
+        vec![field(&[("targetField", "enumId"), ("sourceColumn", "llmEndpointId")])],
         &[],
     );
     plain.validate_with(&facade).unwrap();
@@ -165,13 +165,13 @@ fn an_entity_source_and_a_lookup_read_no_encrypted_or_password_field() {
     let rows = rows.borrow();
     let row = rows
         .iter()
-        .find(|row| row.get("endpointId").map(to_plain_string).as_deref() == Some("ETL_SECRET"))
+        .find(|row| row.get("llmEndpointId").map(to_plain_string).as_deref() == Some("ETL_SECRET"))
         .expect("the endpoint's row");
     assert_eq!(row.get("description").map(to_plain_string).as_deref(), Some("Endpoint"));
     assert!(!row.contains_key("apiKey"), "{row:?}");
     // a condition on it would tell whether a guess is its value
     let conditioned = mapping(
-        vec![field(&[("targetField", "enumId"), ("sourceColumn", "endpointId")])],
+        vec![field(&[("targetField", "enumId"), ("sourceColumn", "llmEndpointId")])],
         &[("apiKey", "guess")],
     );
     let refused = conditioned.validate_with(&facade).unwrap_err().to_string();
@@ -180,13 +180,13 @@ fn an_entity_source_and_a_lookup_read_no_encrypted_or_password_field() {
         "{refused}"
     );
     // a lookup neither answers it nor matches on it
-    for (matched, result) in [("endpointId", "apiKey"), ("apiKey", "endpointId")] {
+    for (matched, result) in [("llmEndpointId", "apiKey"), ("apiKey", "llmEndpointId")] {
         let looked_up = mapping(
             vec![
-                field(&[("targetField", "enumId"), ("sourceColumn", "endpointId")]),
+                field(&[("targetField", "enumId"), ("sourceColumn", "llmEndpointId")]),
                 field(&[
                     ("targetField", "description"),
-                    ("sourceColumn", "endpointId"),
+                    ("sourceColumn", "llmEndpointId"),
                     ("lookupEntityName", "moqui.llm.LlmEndpoint"),
                     ("lookupMatchField", matched),
                     ("lookupResultField", result),
@@ -262,7 +262,7 @@ fn an_entity_source_and_a_lookup_read_no_encrypted_or_password_field() {
     let held = held.borrow();
     let row = held
         .iter()
-        .find(|row| row.get("endpointId").map(to_plain_string).as_deref() == Some("ETL_SECRET"))
+        .find(|row| row.get("llmEndpointId").map(to_plain_string).as_deref() == Some("ETL_SECRET"))
         .expect("the endpoint's row");
     assert_eq!(
         row.get("apiKey").map(to_plain_string).as_deref(),

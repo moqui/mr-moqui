@@ -128,10 +128,10 @@ pub fn exchange(
 
 /// The client id a grant's row was made for, as the client gives it: its URL for a metadata document client.
 fn grant_client_id(facade: &EntityFacade, grant: &EntityValue) -> Result<String, OAuthError> {
-    let id = text_of(grant, "clientId").unwrap_or_default();
+    let id = text_of(grant, "mcpOAuthClientId").unwrap_or_default();
     let row = facade
         .find(CLIENT)
-        .and_then(|find| find.eq("clientId", Value::string(&id)).one())
+        .and_then(|find| find.eq("mcpOAuthClientId", Value::string(&id)).one())
         .map_err(|error| OAuthError::server(format!("the client could not be read: {error}")))?;
     Ok(row.and_then(|row| text_of(&row, "clientIdUrl")).unwrap_or(id))
 }
@@ -160,7 +160,7 @@ fn exchange_code(
     let Some(grant) = read_grant(facade, "codeHash", &hashed)? else {
         return Err(OAuthError::grant("the code is not valid"));
     };
-    let grant_id = text_of(&grant, "grantId").unwrap_or_default();
+    let grant_id = text_of(&grant, "mcpOAuthGrantId").unwrap_or_default();
     let at = now();
     // what can fail for this server's own reasons first, with the code not taken yet: a server_error then leaves the
     // client's retry a first use, not a reuse that would revoke the grant
@@ -174,7 +174,7 @@ fn exchange_code(
             tx.run(TransactionAttribute::ForceNew, None, || {
                 facade
                     .find(GRANT)?
-                    .eq("grantId", Value::string(&grant_id))
+                    .eq("mcpOAuthGrantId", Value::string(&grant_id))
                     .condition(Condition::is_null("codeUsedDate"))
                     .update_all([("codeUsedDate".to_string(), stamp(at))])
             })
@@ -231,7 +231,7 @@ fn exchange_code(
             tx.run(TransactionAttribute::ForceNew, None, || {
                 facade
                     .find(GRANT)?
-                    .eq("grantId", Value::string(&grant_id))
+                    .eq("mcpOAuthGrantId", Value::string(&grant_id))
                     .condition(Condition::is_null("revokedDate"))
                     .update_all([
                         ("loginKey".to_string(), Value::string(&access_hash)),
@@ -285,7 +285,7 @@ fn exchange_refresh(
         return Err(OAuthError::grant("the refresh token is not valid"));
     };
     let hashed = moqui_core::user::single_use_hash(refresh).map_err(|error| OAuthError::server(error.to_string()))?;
-    let Some(grant) = read_grant(facade, "grantId", grant_id)? else {
+    let Some(grant) = read_grant(facade, "mcpOAuthGrantId", grant_id)? else {
         return Err(OAuthError::grant("the refresh token is not valid"));
     };
     let at = now();
@@ -346,7 +346,7 @@ pub(super) fn rotate(
             tx.run(TransactionAttribute::ForceNew, None, || {
                 facade
                     .find(GRANT)?
-                    .eq("grantId", Value::string(grant_id))
+                    .eq("mcpOAuthGrantId", Value::string(grant_id))
                     .eq("refreshHash", Value::string(presented))
                     .condition(Condition::is_null("revokedDate"))
                     .update_all([
@@ -382,13 +382,13 @@ pub(super) fn after_rotation(
 /// caller checked the account.
 fn access_key(facade: &EntityFacade, grant: &EntityValue, settings: &Settings) -> Result<(String, String), OAuthError> {
     let user_id = text_of(grant, "userId").unwrap_or_default();
-    let grant_id = text_of(grant, "grantId").unwrap_or_default();
+    let grant_id = text_of(grant, "mcpOAuthGrantId").unwrap_or_default();
     let name = facade
         .find(CLIENT)
         .and_then(|find| {
             find.eq(
-                "clientId",
-                Value::string(text_of(grant, "clientId").unwrap_or_default()),
+                "mcpOAuthClientId",
+                Value::string(text_of(grant, "mcpOAuthClientId").unwrap_or_default()),
             )
             .one()
         })
@@ -449,8 +449,8 @@ fn end_key(facade: &EntityFacade, hash: &str) {
 fn note_client_use(facade: &EntityFacade, grant: &EntityValue) {
     let noted = facade.find(CLIENT).and_then(|find| {
         find.eq(
-            "clientId",
-            Value::string(text_of(grant, "clientId").unwrap_or_default()),
+            "mcpOAuthClientId",
+            Value::string(text_of(grant, "mcpOAuthClientId").unwrap_or_default()),
         )
         .update_all([("lastUsedDate".to_string(), stamp(now()))])
     });
@@ -468,14 +468,17 @@ pub fn revoke_grant(facade: &EntityFacade, grant_id: &str) {
 }
 
 fn try_revoke(facade: &EntityFacade, grant_id: &str) -> Result<(), Error> {
-    let grant = facade.find(GRANT)?.eq("grantId", Value::string(grant_id)).one()?;
+    let grant = facade
+        .find(GRANT)?
+        .eq("mcpOAuthGrantId", Value::string(grant_id))
+        .one()?;
     let Some(grant) = grant else { return Ok(()) };
     facade
         .transactions_for(GRANT)?
         .run(TransactionAttribute::ForceNew, None, || {
             facade
                 .find(GRANT)?
-                .eq("grantId", Value::string(grant_id))
+                .eq("mcpOAuthGrantId", Value::string(grant_id))
                 .condition(Condition::is_null("revokedDate"))
                 .update_all([
                     ("revokedDate".to_string(), stamp(now())),

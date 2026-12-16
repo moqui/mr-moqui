@@ -44,7 +44,7 @@ const QUOTA: &str = "moqui.llm.LlmQuota";
 const EVAL_QUOTA: &str = "AGENT_EVAL_NO_LIMIT";
 
 /// The `LlmModel` fields a recording's model settings may set on the replay model.
-const SETTINGS: [&str; 14] = [
+const SETTINGS: [&str; 15] = [
     "tier",
     "contextWindow",
     "maxOutput",
@@ -59,6 +59,7 @@ const SETTINGS: [&str; 14] = [
     "reasoningReplay",
     "intentPrefilter",
     "compactHighPercent",
+    "imageMaxSide",
 ];
 
 /// How long the endpoint's host has to take a connection.
@@ -72,6 +73,8 @@ pub struct Target {
     pub settings: Json,
     /// The conf's `api-config` patch, when the protocol takes a seed (Chat Completions).
     pub seed_base: Option<Json>,
+    /// Why it is sent no images ([`crate::registry::Target::sees_images`]): a task that attaches one needs them.
+    pub blind: Option<String>,
 }
 
 /// What [`live`] found.
@@ -122,7 +125,21 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live, Er
         settings: settings(&model),
         seed_base: (endpoint.protocol == ProtocolId::ChatCompletions)
             .then(|| model.api_config.clone().unwrap_or_else(|| json!({}))),
+        blind: registry
+            .resolve_model(&model.id, ReasoningLevel::None)
+            .map_or_else(|error| Some(error.to_string()), |target| why_blind(&target)),
     }))
+}
+
+/// Why `target` is sent no images; `None` when it is.
+fn why_blind(target: &crate::registry::Target) -> Option<String> {
+    if target.sees_images() {
+        return None;
+    }
+    let local = (target.endpoint.protocol == ProtocolId::Local)
+        .then(|| crate::local::blind(target))
+        .flatten();
+    Some(local.unwrap_or_else(|| "its vision is off".to_string()))
 }
 
 /// The rows the harness wrote, each kept as it was first, to put back.
@@ -195,7 +212,7 @@ impl Rows {
         // compaction summary, the schema repair), which would take the next recorded reply: the deterministic summary
         let mut fields: Vec<(String, String)> = vec![
             ("modelId".to_string(), REPLAY_MODEL.to_string()),
-            ("endpointId".to_string(), REPLAY_MODEL.to_string()),
+            ("llmEndpointId".to_string(), REPLAY_MODEL.to_string()),
             ("providerModel".to_string(), "replay".to_string()),
             ("sideCalls".to_string(), "N".to_string()),
         ];
@@ -210,13 +227,13 @@ impl Rows {
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         quietly(|| {
-            self.save(&facade, ENDPOINT, "endpointId", REPLAY_MODEL)?;
+            self.save(&facade, ENDPOINT, "llmEndpointId", REPLAY_MODEL)?;
             self.save(&facade, MODEL, "modelId", REPLAY_MODEL)?;
             put(
                 &facade,
                 ENDPOINT,
                 &[
-                    ("endpointId", REPLAY_MODEL),
+                    ("llmEndpointId", REPLAY_MODEL),
                     ("protocol", "fake"),
                     ("description", "Agent evaluation replay"),
                     ("isLocal", "Y"),
@@ -398,6 +415,7 @@ pub fn settings(model: &ModelConf) -> Json {
         },
         "intentPrefilter": if behavior.intent_hint { "hint" } else { "none" },
         "compactHighPercent": behavior.compact_high_percent,
+        "imageMaxSide": behavior.image_max_side,
     })
 }
 

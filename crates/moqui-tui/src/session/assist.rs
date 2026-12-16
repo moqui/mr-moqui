@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
+use crate::assist::plan;
 use crate::assist::settings::Settings;
-use crate::assist::state::{is_ended, is_paused, Effect, Follow};
+use crate::assist::state::{is_ended, Effect, Follow};
 use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
@@ -105,6 +106,11 @@ impl Session {
             }
             Key::Tab => {
                 self.assist.cycle(true);
+                return true;
+            }
+            // in the composer it is the mode's, for an agent that has modes; Tab goes on as before
+            Key::BackTab if area == Area::Composer && !self.assist.modes().is_empty() => {
+                self.next_mode();
                 return true;
             }
             Key::BackTab => {
@@ -196,7 +202,21 @@ impl Session {
             Some(Card::Approval(at)) => {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
-                lines.extend(card.changes.iter().map(|change| {
+                if !card.auto.is_empty() {
+                    lines.extend(crate::layout::wrap(
+                        &format!("Auto-approve asks you: {}", card.auto),
+                        72,
+                    ));
+                }
+                let plan = card.plan.as_ref().map(|plan| {
+                    lines.push(plan.count());
+                    plan::choices(
+                        self.assist.for_assist(),
+                        plan.next.iter().any(|mode| mode == plan::AUTO),
+                    )
+                });
+                let changes = if plan.is_some() { &[][..] } else { &card.changes[..] };
+                lines.extend(changes.iter().map(|change| {
                     format!(
                         "{}: {} → {}",
                         change.label,
@@ -209,6 +229,7 @@ impl Session {
                         approval_id: card.approval_id,
                         lines,
                         can_edit: card.can_edit,
+                        plan,
                     }),
                     then: Then::Nothing,
                     at: 0,
@@ -287,9 +308,11 @@ impl Session {
             ("Tasks", Act::Tasks),
             ("Agent", Act::Agent),
             (follow, Act::Follow),
+            ("Mode", Act::Modes),
             ("Settings", Act::Settings),
         ]
         .into_iter()
+        .filter(|(_, act)| *act != Act::Modes || !self.assist.modes().is_empty())
         .map(|(label, act)| MenuEntry {
             label: label.to_string(),
             act: MenuAct::Assist(act),
@@ -304,6 +327,7 @@ impl Session {
                 let version = self.assist.thread.context_version;
                 self.assist.thread = Thread::default();
                 self.assist.thread.context_version = version;
+                self.assist.serial += 1;
                 self.assist.queue.clear();
                 self.timers.remove(&Timer::Assist);
                 self.assist.focused = true;
@@ -355,6 +379,8 @@ impl Session {
                 };
                 self.set_message(text, false);
             }
+            Act::Modes => self.modes_menu(),
+            Act::Mode(mode) => self.choose_mode(&mode),
             Act::Settings => {
                 self.overlays
                     .push(Overlay::AssistSettings(Box::new(Settings::loading())));
@@ -390,6 +416,7 @@ impl Session {
                     self.assist.cursor = prompt.text.chars().count();
                     self.assist.composer = prompt.text;
                 }
+                self.assist.card_pasted.clear();
                 return;
             }
             Key::Enter => !multiline || press.alt || press.ctrl,
@@ -424,14 +451,16 @@ impl Session {
                     ("decision".to_string(), "reject".to_string()),
                     ("feedback".to_string(), text),
                 ]);
+                params.extend(self.pasted_in_card());
                 self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
             }
             PromptThen::AssistAnswer { run_id, question_id } => {
-                let params = BTreeMap::from([
+                let mut params = BTreeMap::from([
                     ("runId".to_string(), run_id),
                     ("questionId".to_string(), question_id),
                     ("text".to_string(), text),
                 ]);
+                params.extend(self.pasted_in_card());
                 self.assist_call("answer", "answer", "post", params);
             }
             PromptThen::AssistCode(password) => {
@@ -474,10 +503,15 @@ impl Session {
     pub(super) fn assist_decide(&mut self, approval_id: &str, choice: &str) {
         let decision = match choice {
             "Approve" => "approve",
+            _ if plan::approves_with(choice).is_some() => "approve",
             "Edit in screen" => "edit",
-            "Reject" => {
+            "Reject" | plan::KEEP_PLANNING => {
                 self.overlays.push(Overlay::Prompt(Prompt {
-                    title: format!("Reject: what should {} do instead?", self.assist.agent_name()),
+                    title: if choice == plan::KEEP_PLANNING {
+                        "Keep planning: what should change in the plan?".to_string()
+                    } else {
+                        format!("Reject: what should {} do instead?", self.assist.agent_name())
+                    },
                     text: String::new(),
                     then: PromptThen::AssistReject(approval_id.to_string()),
                 }));
@@ -485,9 +519,15 @@ impl Session {
             }
             _ => return,
         };
+        if choice == plan::APPROVE_AUTO && !self.explained(plan::AUTO, Then::AssistPlanAuto(approval_id.to_string())) {
+            return;
+        }
         let mut params = self.assist_ids();
         params.insert("approvalId".to_string(), approval_id.to_string());
         params.insert("decision".to_string(), decision.to_string());
+        if let Some(mode) = plan::approves_with(choice) {
+            params.insert("mode".to_string(), mode.to_string());
+        }
         self.assist_call(&format!("decide:{approval_id}"), "decide", "post", params);
     }
 
@@ -627,13 +667,24 @@ impl Session {
 
     // ---- the calls ----
 
-    fn assist_call(&mut self, lane: &str, call: &str, method: &str, mut parameters: BTreeMap<String, String>) {
+    pub(super) fn assist_call(
+        &mut self,
+        lane: &str,
+        call: &str,
+        method: &str,
+        mut parameters: BTreeMap<String, String>,
+    ) {
         // a decision carries the decider ticket while one holds, and is kept to send again should it be refused for
         // want of one (over `moqui tui --server`, plans/archive/LLM-A2A-Assist2.md AS18)
-        if matches!(call, "decide" | "submitted" | "returnHandoff") {
+        // likewise what turns on Auto-approve, and with a ticket a message and an answer are the user's own words there
+        let decides = matches!(call, "decide" | "allowOnce" | "submitted" | "returnHandoff")
+            || (matches!(call, "mode" | "turn") && parameters.get("mode").is_some_and(|mode| mode == plan::AUTO));
+        if decides || matches!(call, "turn" | "answer") {
             if let Some(ticket) = &self.assist.decider_ticket {
                 parameters.insert("deciderTicket".to_string(), ticket.clone());
             }
+        }
+        if decides {
             self.assist.decider_pending = Some((lane.to_string(), call.to_string(), parameters.clone()));
         }
         self.lanes.push(
@@ -681,7 +732,7 @@ impl Session {
     }
 
     /// The client's id and page version, which every turn, follow, context and decision carries.
-    fn assist_ids(&mut self) -> BTreeMap<String, String> {
+    pub(super) fn assist_ids(&mut self) -> BTreeMap<String, String> {
         BTreeMap::from([
             ("clientId".to_string(), self.assist.client_id()),
             (
@@ -692,21 +743,26 @@ impl Session {
     }
 
     /// The screen as the turn's `state`: its path and parameters, as JSON text.
-    fn page_state(&self) -> String {
+    pub(super) fn page_state(&self) -> String {
         serde_json::json!({"path": self.path(), "parameters": self.parameters(), "title": self.model().screen.title})
             .to_string()
     }
 
-    fn read_conversation(&mut self, id: &str) {
+    pub(super) fn read_conversation(&mut self, id: &str) {
         let mut params = BTreeMap::from([("conversationId".to_string(), id.to_string())]);
         params.insert("clientId".to_string(), self.assist.client_id());
+        self.asked("conversation", None);
         self.assist_call("conversation", "conversation", "get", params);
     }
 
     /// Send a message: a new conversation's first, or the next of this one (queued while its run works).
-    fn assist_send(&mut self, text: &str) {
+    pub(super) fn assist_send(&mut self, text: &str) {
         let text = text.trim();
         if text.is_empty() {
+            return;
+        }
+        if let Some(command) = plan::Command::of(text) {
+            self.run_command(command);
             return;
         }
         let max = self.assist.bootstrap.as_ref().map_or(64000, |boot| boot.max_chars);
@@ -724,7 +780,24 @@ impl Session {
             ("clientMessageId".to_string(), message_id.clone()),
             ("surface".to_string(), "tui".to_string()),
             ("state".to_string(), self.page_state()),
+            // written in the composer here, but for what was pasted into it
+            ("typed".to_string(), "true".to_string()),
         ]);
+        let pasted: Vec<String> = std::mem::take(&mut self.assist.pasted);
+        if !pasted.is_empty() {
+            params.insert("pasted".to_string(), serde_json::json!(pasted).to_string());
+        }
+        // a mode chosen before the first message goes with it, and /plan's with its text
+        let carried = self
+            .assist
+            .thread
+            .mode_untold()
+            .then(|| self.assist.thread.mode().to_string());
+        let told = carried.map(|mode| {
+            params.insert("mode".to_string(), mode.clone());
+            std::mem::replace(&mut self.assist.thread.mode_told, mode)
+        });
+        self.asked(&format!("turn:{message_id}"), told);
         let conversation = self.assist.thread.conversation_id.clone();
         if conversation.is_empty() {
             let agent = if self.assist.agent_id.is_empty() {
@@ -738,6 +811,10 @@ impl Session {
             params.insert("agentId".to_string(), agent);
         } else {
             params.insert("conversationId".to_string(), conversation);
+            // refused when the conversation is in another mode than the one shown here
+            if !params.contains_key("mode") {
+                params.insert("shownMode".to_string(), self.assist.thread.mode().to_string());
+            }
         }
         self.assist_call(&format!("turn:{message_id}"), "turn", "post", params);
     }
@@ -749,7 +826,7 @@ impl Session {
         let Some(run) = self.assist.thread.active().cloned() else {
             return;
         };
-        if is_paused(&run.state) && !force {
+        if run.waits_for_user() && !force {
             return;
         }
         let after = self.assist.thread.seq.get(&run.run_id).copied().unwrap_or(0);
@@ -770,7 +847,7 @@ impl Session {
             .assist
             .thread
             .active()
-            .is_some_and(|run| !is_paused(&run.state) && !is_ended(&run.state));
+            .is_some_and(|run| !run.waits_for_user() && !is_ended(&run.state));
         if waits && !self.lanes.busy(&Purpose::Assist("events".to_string())) {
             self.set_timer(Timer::Assist, Instant::now() + Duration::from_millis(POLL_MILLIS));
         }
@@ -787,8 +864,10 @@ impl Session {
             Ok(value) => value,
             Err(error) => {
                 let call = lane.split(':').next().unwrap_or(lane);
-                if matches!(call, "decide" | "submitted" | "returnHandoff")
-                    && result_code.as_deref() == Some("decider_ticket")
+                if matches!(
+                    call,
+                    "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+                ) && result_code.as_deref() == Some("decider_ticket")
                 {
                     // the key this terminal signs in by is a program's: the user confirms who they are once
                     self.assist.decider_ticket = None;
@@ -805,6 +884,14 @@ impl Session {
                 }
                 if let Some(message_id) = lane.strip_prefix("turn:") {
                     self.assist.thread.turn_failed(message_id, &error);
+                    self.turn_not_taken(lane);
+                }
+                if result_code.as_deref() == Some("mode_changed") {
+                    let id = self.assist.thread.conversation_id.clone();
+                    self.read_conversation(&id);
+                }
+                if call == "mode" {
+                    self.mode_refused(lane);
                 }
                 if lane == "bootstrap" {
                     self.assist.bootstrap = Some(Bootstrap {
@@ -831,8 +918,15 @@ impl Session {
             self.decider_confirmed(&value);
             return;
         }
-        if matches!(call, "decide" | "submitted" | "returnHandoff") {
-            self.assist.decider_pending = None;
+        if matches!(
+            call,
+            "decide" | "allowOnce" | "submitted" | "returnHandoff" | "mode" | "turn"
+        ) {
+            let own = self.assist.decider_pending.as_ref().is_some_and(|(of, ..)| of == lane);
+            let decided = if own { self.assist.decider_pending.take() } else { None };
+            if call == "decide" {
+                self.plan_decided(lane, decided, &value);
+            }
         }
         match call {
             "bootstrap" => {
@@ -847,13 +941,17 @@ impl Session {
             }
             "turn" => {
                 let message_id = lane.strip_prefix("turn:").unwrap_or_default();
+                // the user went on to another conversation: this one is in History
+                let Some(asked) = self.asked_here(lane) else {
+                    return;
+                };
                 self.assist.thread.turn_answered(message_id, &value, &client);
+                self.server_mode(&asked, &shell::json_text(&value, "mode"));
+                self.tell_mode();
                 self.assist_poll(true);
             }
             "conversation" => {
-                self.assist.thread.snapshot(&value, &client);
-                self.assist.card_at = 0;
-                self.assist.scroll = 0;
+                self.take_conversation(&value, &client);
                 self.assist_poll(false);
             }
             "events" => {
@@ -883,6 +981,10 @@ impl Session {
                 }
                 self.assist_poll(true);
             }
+            "mode" => {
+                self.mode_answered(lane, &value);
+            }
+            "allowOnce" => self.allowed_once(),
             "follow" | "context" => {
                 if let Some(follow) = value.get("follow").filter(|follow| follow.is_object()) {
                     self.assist.thread.take_follow(follow, &client);
@@ -988,6 +1090,14 @@ impl Session {
         let run = shell::json_text(&push.message, "runId");
         let known = !run.is_empty() && self.assist.thread.runs.contains_key(&run);
         if conversation != id && !known {
+            return;
+        }
+        if shell::json_text(&push.message, "event") == "mode.chosen" {
+            if self.mode_on_its_way() {
+                self.assist.mode_heard = true;
+            } else if shell::json_text(&push.message, "mode") != self.assist.thread.mode() {
+                self.read_conversation(&id);
+            }
             return;
         }
         if self.assist.thread.active_run.is_some() && (known || run.is_empty()) {

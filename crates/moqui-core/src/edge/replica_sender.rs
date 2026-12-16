@@ -15,7 +15,7 @@
 //! The replication sender of a pool (plans/archive/Edge-Node2.md §4.4, "Work from the pool to the edge node"). Every member of
 //! a local node's cluster links to the edge node, but replication's change notes are in memory in the member that
 //! wrote, and the edge node keeps one cursor per set. So one member sends: the one that holds the lock row
-//! `moqui.edge.EdgeSenderLock` `replicate`, claimed while its link is up and renewed while it holds it, by the
+//! `moqui.server.NamedLock` scope `EdgeSender` `replicate`, claimed while its link is up and renewed while it holds it, by the
 //! database's clock as the job lease is (`crate::service::job_lease`). A lease that lapsed is taken over by the next
 //! linked member that asks. The same member keeps the link's own rows (`CallMediaNode`, `SipNode`) and runs the
 //! minute's `refresh#PhoneFallbacks`.
@@ -34,16 +34,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moqui_lib::error::Error;
-use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 
+use crate::cluster::conditional::{update_where, Commit};
+use crate::cluster::lock::{token, Name};
 use crate::context::framework_thread;
 use crate::context::ExecutionContextFactory;
-use crate::entity::EntityFacade;
+use crate::entity::{Condition, EntityFacade};
 use crate::transaction::TransactionAttribute;
 use crate::user::stamp_value;
 
-pub const LOCK: &str = "moqui.edge.EdgeSenderLock";
+pub const LOCK: &str = crate::cluster::lock::ENTITY;
+const SCOPE: &str = "EdgeSender";
 /// The lock of the replication sender, which also keeps the link's own rows.
 pub const REPLICATE: &str = "replicate";
 /// The keys one note message carries at most; more go as their sets whole.
@@ -111,107 +114,118 @@ fn transaction<T>(facade: &EntityFacade, body: impl FnOnce() -> Result<T, Error>
         .run(TransactionAttribute::ForceNew, Some(Duration::from_secs(30)), body)
 }
 
-/// Claim or renew the lock `name` for `instance_id` for `lease`: renewed when it holds it, taken when it is free or its
-/// lease lapsed (the database's time), else who holds it. The row is made the first time.
-///
-/// # Errors
-///
-/// When the row cannot be read or written.
+/// Only a token obtained by this process can renew or release a lease. A restarted
+/// member with the same instance id waits for the previous lease to lapse.
+#[derive(Default)]
+struct Claims(std::collections::HashMap<String, (String, String, u64)>);
+
+fn ours(facade: &EntityFacade, name: &str, instance_id: &str) -> Option<(String, u64)> {
+    facade.with_slot_read(Claims::default, |claims| {
+        claims
+            .0
+            .get(name)
+            .filter(|(member, _, _)| member == instance_id)
+            .map(|(_, token, date)| (token.clone(), *date))
+    })
+}
+
+/// Claim or renew the lock for this member. Replicated batches keep their ordered
+/// millisecond fence as well as the unguessable token used to change the lease.
 pub fn claim(facade: &EntityFacade, name: &str, instance_id: &str, lease: Duration) -> Result<Claim, Error> {
-    if instance_id.is_empty() {
-        return Err(Error::new("the sender lock needs this member's instance id"));
+    if instance_id.is_empty() || name.is_empty() {
+        return Err(Error::new("the sender lock needs a name and this member's instance id"));
+    }
+    let key = Name::new(SCOPE, name);
+    if let Some((owned, date)) = ours(facade, name, instance_id) {
+        if key.renew(facade, &owned, lease)? {
+            return Ok(Claim::Renewed(date));
+        }
     }
     let now = crate::cluster::db_now(facade);
-    let until = now.saturating_add(i64::try_from(lease.as_millis()).unwrap_or(i64::MAX));
-    transaction(facade, || {
-        let there = facade
+    key.ensure(facade, now)?;
+    let row = transaction(facade, || {
+        facade
             .find(LOCK)?
-            .eq("lockName", Value::string(name))
+            .eq("lockScope", Value::string(SCOPE))
+            .eq("lockKey", Value::string(name))
             .use_cache(false)
             .disable_authz()
-            .one()?;
-        if there.is_none() {
-            let mut row = facade.make_value(LOCK)?;
-            row.set("lockName", Value::string(name));
-            row.create_if_missing(facade)?;
+            .one()
+    })?
+    .ok_or_else(|| Error::new(format!("missing sender lock {name}")))?;
+    if row
+        .get("leaseExpireDate")
+        .and_then(crate::user::value_millis)
+        .is_some_and(|end| end > now)
+    {
+        if let Some(owner) = row.get("leaseOwner").and_then(Value::as_str) {
+            return Ok(Claim::Held(owner.to_string()));
         }
-        // read for update, so a member that asks at the same time waits for this claim and then finds it held
-        let mut row = facade
-            .find(LOCK)?
-            .eq("lockName", Value::string(name))
-            .use_cache(false)
-            .for_update(true)
-            .disable_authz()
-            .one()?
-            .ok_or_else(|| Error::new(format!("the sender lock {name} could not be made")))?;
-        let holder = row.get("instanceId").map(to_plain_string).unwrap_or_default();
-        let lease = row.get("leaseExpireDate").and_then(crate::user::value_millis);
-        let token = |millis: i64| u64::try_from(millis).unwrap_or(0);
-        let claim = if holder == instance_id {
-            match row.get("claimedDate").and_then(crate::user::value_millis) {
-                Some(claimed) => Claim::Renewed(token(claimed)),
-                None => {
-                    row.set("claimedDate", stamp_value(now));
-                    Claim::Renewed(token(now))
-                }
-            }
-        } else if holder.is_empty() || lease.is_none_or(|lease| lease <= now) {
-            row.set("instanceId", Value::string(instance_id));
-            row.set("claimedDate", stamp_value(now));
-            Claim::Taken(token(now))
-        } else {
-            return Ok(Claim::Held(holder));
-        };
-        row.set("leaseExpireDate", stamp_value(until));
-        row.update(facade)?;
-        Ok(claim)
-    })
+    }
+    // Release retains the previous claim time. Guard it as well as availability so an
+    // intervening take and release cannot reuse, or roll back, a batch fence.
+    let previous = row.get("claimedDate").and_then(crate::user::value_millis);
+    // A legacy MySQL DATETIME may retain only whole seconds. Return exactly the fence
+    // another process will read from that column.
+    let digits = facade.with_entity(LOCK, |_, dialect, _| Ok(dialect.timestamp_digits().unwrap_or(3)))?;
+    let tick = 10_i64.pow(u32::from(3_u8.saturating_sub(digits)));
+    let floor = now - now.rem_euclid(tick);
+    let date = previous.map_or(floor, |old| floor.max(old.saturating_add(tick)));
+    let until = now.saturating_add(i64::try_from(lease.as_millis()).unwrap_or(i64::MAX));
+    let capability = token()?;
+    let condition = Condition::and(vec![
+        Condition::equals("lockScope", Value::string(SCOPE)),
+        Condition::equals("lockKey", Value::string(name)),
+        previous.map_or_else(
+            || Condition::is_null("claimedDate"),
+            |old| Condition::equals("claimedDate", stamp_value(old)),
+        ),
+        Condition::or(vec![
+            Condition::is_null("leaseToken"),
+            Condition::less_equal("leaseExpireDate", stamp_value(now)),
+        ]),
+    ]);
+    let fields = [
+        ("leaseOwner", Value::string(instance_id)),
+        ("leaseToken", Value::string(&capability)),
+        ("claimedDate", stamp_value(date)),
+        ("leaseExpireDate", stamp_value(until)),
+    ];
+    if update_where(facade, LOCK, &fields, &condition, Commit::Own)? == 0 {
+        return Ok(Claim::Held(key.holder(facade)?.map(|h| h.owner).unwrap_or_default()));
+    }
+    let date = u64::try_from(date).unwrap_or_default();
+    facade.with_slot(Claims::default, |claims| {
+        claims
+            .0
+            .insert(name.to_string(), (instance_id.to_string(), capability, date));
+    });
+    Ok(Claim::Taken(date))
 }
 
-/// Let the lock `name` go when `instance_id` holds it, so another member takes it at its next claim. True when it did.
-///
-/// # Errors
-///
-/// When the row cannot be written.
+/// Release only the claim held by this process.
 pub fn release(facade: &EntityFacade, name: &str, instance_id: &str) -> Result<bool, Error> {
-    transaction(facade, || {
-        let row = facade
-            .find(LOCK)?
-            .eq("lockName", Value::string(name))
-            .use_cache(false)
-            .for_update(true)
-            .disable_authz()
-            .one()?;
-        let Some(mut row) =
-            row.filter(|row| row.get("instanceId").map(to_plain_string).as_deref() == Some(instance_id))
-        else {
-            return Ok(false);
-        };
-        row.set("instanceId", Value::Null);
-        row.set("leaseExpireDate", Value::Null);
-        row.update(facade)?;
-        Ok(true)
-    })
+    let Some((owned, _)) = ours(facade, name, instance_id) else {
+        return Ok(false);
+    };
+    let released = Name::new(SCOPE, name).release(facade, &owned)?;
+    facade.with_slot(Claims::default, |claims| {
+        if claims
+            .0
+            .get(name)
+            .is_some_and(|(_, token, _)| moqui_lib::codec::constant_time_eq(token.as_bytes(), owned.as_bytes()))
+        {
+            claims.0.remove(name);
+        }
+    });
+    Ok(released)
 }
 
-/// Who holds the lock `name` now and until when (epoch milliseconds), if anyone does; a lapsed lease is still named.
-///
-/// # Errors
-///
-/// When the row cannot be read.
+/// The holder and expiration in epoch milliseconds, including a lapsed lease.
 pub fn holder(facade: &EntityFacade, name: &str) -> Result<Option<(String, Option<i64>)>, Error> {
-    transaction(facade, || {
-        let row = facade
-            .find(LOCK)?
-            .eq("lockName", Value::string(name))
-            .use_cache(false)
-            .disable_authz()
-            .one()?;
-        Ok(row.and_then(|row| {
-            let instance = row.get("instanceId").map(to_plain_string).unwrap_or_default();
-            (!instance.is_empty()).then(|| (instance, row.get("leaseExpireDate").and_then(crate::user::value_millis)))
-        }))
-    })
+    Ok(Name::new(SCOPE, name)
+        .holder(facade)?
+        .map(|h| (h.owner, Some(h.expires))))
 }
 
 /// This process's part in the lock, per facade: whether it is the sender, and the instance id it holds it as.

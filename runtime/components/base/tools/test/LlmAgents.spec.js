@@ -34,7 +34,7 @@ const asUser = (username, body) => {
 function removeAll() {
     ec.artifactExecution.disableAuthz()
     ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", AGENT).deleteAll()
-    ec.entity.find("moqui.agent.AgentRemoteEndpoint").condition("endpointId", ENDPOINT).deleteAll()
+    ec.entity.find("moqui.agent.AgentRemoteEndpoint").condition("remoteEndpointId", ENDPOINT).deleteAll()
     ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", GROUP).deleteAll()
     ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
@@ -141,7 +141,7 @@ feature("System › LLM › Agents › Agent renders the agent and a routine mem
     when() {
         ec.artifactExecution.disableAuthz()
         try {
-            ec.entity.makeValue("moqui.agent.AgentRemoteEndpoint").setFields({endpointId: ENDPOINT, kindEnumId: "ArekRoutine",
+            ec.entity.makeValue("moqui.agent.AgentRemoteEndpoint").setFields({remoteEndpointId: ENDPOINT, kindEnumId: "ArekRoutine",
                 url: "https://api.anthropic.com/v1/claude_code/routines/trig_spec/fire"}, true, null, null).createOrUpdate()
             ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", AGENT).updateAll({remoteEndpointId: ENDPOINT})
         } finally { ec.artifactExecution.enableAuthz() }

@@ -4045,8 +4045,8 @@ fn an_allowed_projects_index_is_read_off_dev_by_its_id_and_over_rest() {
     <moqui.security.UserAccount userId="AIDE_RD" username="aide.reader" userFullName="Aide Reader"/>
     <moqui.security.UserGroupMember userGroupId="AIDE_READERS" userId="AIDE_RD" fromDate="1265184000000"/>
     <moqui.security.UserAccount userId="AIDE_NO" username="aide.nobody" userFullName="Aide Nobody"/>
-    <moqui.devtools.DevArtifactProject projectId="PROJ_A" directory="{dir}" allowed="Y"/>
-    <moqui.devtools.DevArtifactProject projectId="PROJ_SHUT" directory="{dir}" allowed="N"/>
+    <moqui.devtools.DevArtifactProject devArtifactProjectId="PROJ_A" directory="{dir}" allowed="Y"/>
+    <moqui.devtools.DevArtifactProject devArtifactProjectId="PROJ_SHUT" directory="{dir}" allowed="N"/>
 </entity-facade-xml>"#,
         dir = project.display()
     );
@@ -4190,7 +4190,7 @@ fn an_allowed_projects_index_is_read_off_dev_by_its_id_and_over_rest() {
         let mut row = facade
             .find("moqui.devtools.DevArtifactProject")
             .unwrap()
-            .eq("projectId", Value::string("PROJ_A"))
+            .eq("devArtifactProjectId", Value::string("PROJ_A"))
             .one()
             .unwrap()
             .unwrap();

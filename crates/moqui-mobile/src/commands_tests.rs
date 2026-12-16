@@ -14,7 +14,7 @@
 
 use super::{
     call_name, chat_clear_of, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title,
-    orientation_of, sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
+    orientation_of, overture_headers, sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
 };
 use crate::calls::notify_signature;
 
@@ -236,4 +236,58 @@ fn the_call_notification_offers_mute_by_the_microphone() {
     assert_eq!(super::call_notice(false, false, false), "mute");
     assert_eq!(super::call_notice(false, true, true), "none");
     assert_eq!(super::call_notice(true, true, false), "none");
+}
+
+#[test]
+fn overture_is_read_only_at_its_public_files_and_in_ranges() {
+    const CATALOG: &str = "https://stac.overturemaps.org/catalog.json";
+    const PARQUET: &str = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-19.0/theme=places/type=place/part-0.parquet";
+    const TILES: &str = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-11-19.0/";
+    let named = |headers: &[(String, String)], name: &str| {
+        headers
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.clone())
+    };
+    let catalog = overture_headers(CATALOG, None, None).unwrap();
+    // the catalog refuses a request that names no client
+    assert!(named(&catalog, "user-agent").is_some());
+    assert_eq!(named(&catalog, "range"), None);
+    let range = overture_headers(PARQUET, Some(4), Some(8)).unwrap();
+    assert_eq!(named(&range, "range").as_deref(), Some("bytes=4-7"));
+    assert!(named(&range, "user-agent").is_some());
+    for name in ["addresses", "base", "places", "transportation"] {
+        let url = format!("{TILES}{name}.pmtiles");
+        assert!(overture_headers(&url, Some(0), Some(2_097_152)).is_ok(), "{url}");
+        assert!(
+            overture_headers(&url, Some(0), Some(2_097_153)).is_err(),
+            "{url}: too long"
+        );
+        assert!(overture_headers(&url, None, None).is_err(), "{url}: whole");
+    }
+    let refused = [
+        // a data file whole, an empty or backward range, a range of the catalog
+        (PARQUET.to_string(), None, None),
+        (PARQUET.to_string(), Some(8), Some(8)),
+        (PARQUET.to_string(), Some(8), Some(4)),
+        (PARQUET.to_string(), Some(8), None),
+        (CATALOG.to_string(), Some(0), Some(4)),
+        // another archive, another folder, each host's files on the other, another host
+        (format!("{TILES}buildings.pmtiles"), Some(0), Some(4)),
+        (format!("{TILES}base.pmtiles/x"), Some(0), Some(4)),
+        (TILES.replace("/tiles/", "/other/") + "base.pmtiles", Some(0), Some(4)),
+        (
+            PARQUET.replace("overturemaps-us", "overturemaps-extras-us"),
+            Some(0),
+            Some(4),
+        ),
+        (PARQUET.replace("/release/", "/private/"), Some(0), Some(4)),
+        (PARQUET.replace("overturemaps-us", "another-us"), Some(0), Some(4)),
+        // not https, and a query
+        (CATALOG.replace("https:", "http:"), None, None),
+        (format!("{CATALOG}?key=1"), None, None),
+    ];
+    for (url, start, end) in refused {
+        assert!(overture_headers(&url, start, end).is_err(), "{url} {start:?} {end:?}");
+    }
 }

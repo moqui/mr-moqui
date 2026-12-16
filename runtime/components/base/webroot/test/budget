@@ -8,4 +8,7 @@
 # O1, O2) with the merged upstream work of the same days: client 52.9 s measured, set to 53.
 # Dec 10, 2026: raised with the user's agreement to the measured 72.6 s on release (rounded up), after the MR Upgrade's
 # rounds 2 and 3 (plans/archive/MR-Upgrade-Framework.md); 69.0 s of it was measured on master before them.
-client = 73
+# Dec 16, 2026: client raised with the user's agreement to the final ./moq test-framework and test-apps of the data
+# model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 77.4 s measured, the higher of the day's two runs,
+# rounded up. A review of regression vs acceptance is due.
+client = 78

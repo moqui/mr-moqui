@@ -29,17 +29,6 @@ macro_rules! of_one {
     };
 }
 
-/// A convolution's kernel as candle's Metal takes it: candle 0.11.1's Metal `conv1d` and `conv2d` copy a kernel that is
-/// not contiguous and then multiply by the original (`metal_backend`, the im2col path), so on Metal one is made
-/// contiguous first; elsewhere it is passed as it is.
-fn metal_kernel(w: &candle_core::Tensor) -> candle_core::Result<std::borrow::Cow<'_, candle_core::Tensor>> {
-    if w.device().is_metal() && !w.is_contiguous() {
-        Ok(std::borrow::Cow::Owned(w.contiguous()?))
-    } else {
-        Ok(std::borrow::Cow::Borrowed(w))
-    }
-}
-
 impl Tensor {
     binary!(
         /// The matrix product over the last two dims; the batch dims must be equal.
@@ -63,13 +52,7 @@ impl Tensor {
             (Tensor(x), Tensor(w)) if super::gpu_lacks(&[x, w]) => super::on_candle_host(&[self, kernel], |h| {
                 h[0].conv1d(&h[1], padding, stride, dilation, groups)
             }),
-            (Tensor(x), Tensor(w)) => Ok(Tensor(x.conv1d(
-                &*metal_kernel(w)?,
-                padding,
-                stride,
-                dilation,
-                groups,
-            )?)),
+            (Tensor(x), Tensor(w)) => Ok(Tensor(x.conv1d(w, padding, stride, dilation, groups)?)),
         }
     }
 
@@ -88,13 +71,7 @@ impl Tensor {
             (Tensor(x), Tensor(w)) if super::gpu_lacks(&[x, w]) => super::on_candle_host(&[self, kernel], |h| {
                 h[0].conv2d(&h[1], padding, stride, dilation, groups)
             }),
-            (Tensor(x), Tensor(w)) => Ok(Tensor(x.conv2d(
-                &*metal_kernel(w)?,
-                padding,
-                stride,
-                dilation,
-                groups,
-            )?)),
+            (Tensor(x), Tensor(w)) => Ok(Tensor(x.conv2d(w, padding, stride, dilation, groups)?)),
         }
     }
 

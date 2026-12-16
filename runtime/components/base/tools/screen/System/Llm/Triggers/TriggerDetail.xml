@@ -30,6 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentTrigger" value-field="trigger"/>
+        <!-- the breaker and the failures are the trigger's running state, apart from its settings -->
+        <entity-find-one entity-name="moqui.agent.AgentTriggerState" value-field="triggerState"/>
         <entity-find entity-name="moqui.agent.AgentDefinition" list="agentList"><order-by field-name="agentName"/></entity-find>
         <entity-find entity-name="moqui.agent.AgentTriggerEvent" list="eventList" limit="50">
             <econdition field-name="triggerId"/><order-by field-name="-receivedDate"/></entity-find>
@@ -39,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Trigger ${triggerId}"/><box-toolbar>
             <link url="fireTrigger" text="Fire Now" confirmation="Start a run of this trigger now?"/>
-            <link url="resetBreaker" text="Reset Breaker" condition="trigger?.breakerState == 'open'"
+            <link url="resetBreaker" text="Reset Breaker" condition="triggerState?.breakerStateCode == 'open'"
                     confirmation="Close the breaker, so the trigger fires again?"/>
         </box-toolbar><box-body>
             <form-single name="EditTrigger" map="trigger" transition="storeTrigger">
@@ -66,9 +68,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                 <field name="failureLimit"><default-field title="Failure Limit" tooltip="Failures in a row that open the breaker (3)"><text-line size="6"/></default-field></field>
                 <field name="paused"><default-field><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
-                <field name="breakerState"><default-field title="Breaker"><display/></default-field></field>
-                <field name="failureCount"><default-field title="Failures in a Row"><display/></default-field></field>
-                <field name="lastFailureText"><default-field title="Last Failure"><display/></default-field></field>
+                <field name="breakerStateCode" from="triggerState?.breakerStateCode ?? 'closed'"><default-field title="Breaker"><display/></default-field></field>
+                <field name="failureCount" from="triggerState?.failureCount ?? 0"><default-field title="Failures in a Row"><display/></default-field></field>
+                <field name="lastError" from="triggerState?.lastError"><default-field title="Last Failure"><display/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>
@@ -77,12 +79,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="triggerEventId"><header-field title="Event"/><default-field><display/></default-field></field>
                 <field name="documentId"><header-field title="Record"/><default-field><display/></default-field></field>
                 <field name="receivedDate"><header-field title="Received"/><default-field><display/></default-field></field>
-                <field name="runId"><header-field title="Run"/><default-field><display text="${runId ?? 'waiting'}"/></default-field></field>
+                <field name="agentRunId"><header-field title="Run"/><default-field><display text="${agentRunId ?? 'waiting'}"/></default-field></field>
             </form-list>
         </box-body></container-box>
         <container-box><box-header title="Runs"/><box-body>
             <form-list name="RunList" list="runList" skip-form="true">
-                <field name="runId"><header-field title="Run"/><default-field><link url="runDetail" text="${runId}" link-type="anchor"/></default-field></field>
+                <field name="agentRunId"><header-field title="Run"/><default-field><link url="runDetail" text="${agentRunId}" link-type="anchor" parameter-map="{runId: agentRunId}"/></default-field></field>
                 <field name="triggerRef"><header-field title="Cause"/><default-field><display/></default-field></field>
                 <field name="statusId"><header-field title="Status"/><default-field>
                     <display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>

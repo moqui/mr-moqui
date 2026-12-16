@@ -93,7 +93,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
         del("moqui.server.ConnectionCheck", "connectionKey", [PROVIDER])
-        del("moqui.maps.MapProviderDayCount", "providerId", [PROVIDER])
+        ec.entity.find("moqui.server.BucketCounter").condition({counterScope: "MapProvider", counterKey: PROVIDER}).deleteAll()
         del("moqui.maps.MapProvider", "providerId", [PROVIDER])
         del("moqui.security.UserGroupMember", "userId", [USER, MANAGER])
         del("moqui.security.UserGroupPermission", "userGroupId", [MANAGERS])
@@ -174,7 +174,7 @@ feature("the Census answer is street-range interpolation, several matches ambigu
         policy({allowedOperations: null})
         out.afterPolicy = http.count()
         // its requests a day: today's count starts over, one is sent and the next refused with nothing sent
-        ec.entity.find("moqui.maps.MapProviderDayCount").condition("providerId", PROVIDER).deleteAll()
+        ec.entity.find("moqui.server.BucketCounter").condition({counterScope: "MapProvider", counterKey: PROVIDER}).deleteAll()
         policy({requestsPerDay: 1})
         http.add({method: "GET", url: SEARCH, status: 200, contentType: "application/json", body: SPRINGFIELDS, times: 1})
         const daily = [search({query: "3 Third St"}), search({query: "4 Fourth St"})]

@@ -22,8 +22,8 @@ const KEYS = {
     "moqui.security.EntityFilterSet": ["entityFilterSetId"],
     "moqui.security.EntityFilter": ["entityFilterId"],
     // their deletes only (withDeleted)
-    "moqui.security.UserGroupMember": ["userGroupId", "userId", "fromDate"],
-    "moqui.security.UserGroupPermission": ["userGroupId", "userPermissionId", "fromDate"]
+    "moqui.security.UserGroupMember": ["userGroupMemberId", "userGroupId", "userId", "fromDate"],
+    "moqui.security.UserGroupPermission": ["userGroupPermissionId", "userGroupId", "userPermissionId", "fromDate"]
 }
 
 const ms = value => {

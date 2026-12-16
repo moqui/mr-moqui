@@ -27,7 +27,7 @@ const ACTOR = 'moqui.chat.ChatActor'
 const BRIDGE = 'moqui.chat.ChatBridge'
 const NUMBER = 'moqui.call.PhoneNumber'
 const OPT_OUT = 'moqui.call.SmsOptOut'
-const COUNT = 'moqui.call.SmsSendCount'
+const countersApi = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
 const POLICY = 'moqui.call.VoicePolicy'
 const ACCOUNT = 'moqui.security.UserAccount'
 const DEFAULTS = { smsRoomMaxMembers: 10, smsRoomAddsPerDay: 20 }
@@ -153,20 +153,9 @@ function choicesFor(userId, theirs) {
   })
 }
 
-/** The day's count of counterKey (SmsSendCount). */
+/** The day's count of counterKey (BucketCounter). */
 function counted(counterKey) {
-  const row = one(COUNT, { counterKey, dayDate: today() })
-  return row ? Number(row.sentCount || 0) : 0
-}
-
-function countOne(counterKey) {
-  const row = find(COUNT).condition({ counterKey, dayDate: today() }).forUpdate(true).one()
-  if (row) {
-    row.setFields({ sentCount: Number(row.sentCount || 0) + 1, lastSentDate: ec.user.nowTimestamp }, true, null, null)
-    row.update()
-  } else {
-    ec.entity.makeValue(COUNT).setFields({ counterKey, dayDate: today(), sentCount: 1, lastSentDate: ec.user.nowTimestamp }, true, null, null).create()
-  }
+  return Number(countersApi.sms(counterKey, today()).countValue)
 }
 
 /** The adder's choices of our number for phoneNumber in a room (the add dialog). */
@@ -227,11 +216,6 @@ function addTextMember(p) {
     ourNumber: pick.phoneNumber, theirNumber: dest.number, memberName: blank(p.memberName) ? null : String(p.memberName).trim().slice(0, 60) })
     .requireNewTransaction(true).call() || {}
   if (ec.message.hasError() || !stored.chatRoomBridgeId) return { reasonCode: stored.reasonCode || null }
-  try {
-    ec.transaction.runRequireNew(null, 'The text member add was not counted', () => countOne('roomAdds:' + me))
-  } catch (err) {
-    ec.logger.error(`The add of text member ${dest.number} by ${me} was not counted: ${message(err)}`)
-  }
   const adder = one(ACCOUNT, { userId: me }) || {}
   const welcome = ec.resource.expand('${adder} added you to ${roomName}. You get its messages here as texts, and your replies go to the group. Reply STOP to leave.',
     '', { adder: adder.userFullName || adder.username || me, roomName: room.roomName || ec.l10n.localize('a group') })
@@ -274,6 +258,9 @@ function storeTextMember(p) {
     ec.message.addError(takenText({ takenRoomName: takenRoom.roomName, takenArchived: !!takenRoom.archivedDate }))
     return { reasonCode: 'noFreeNumber' }
   }
+  // Reserve in the new transaction that stores the member. A failed add rolls back its reservation.
+  if (!countersApi.sms('roomAdds:' + me, today(), 1, policy().smsRoomAddsPerDay).allowed)
+    return refuse('dailyLimit', 'The limit of text members added in a day is reached')
   const findExternal = () => Array.from(find(EXTERNAL).condition({ chatBridgeId, externalUserId: p.theirNumber }).list())[0]
   let external = findExternal()
   if (!external) {

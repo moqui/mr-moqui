@@ -104,6 +104,15 @@ fn steps_cards_and_the_done_line() {
     assert_eq!(thread.apply("r1", &paused, ME), vec![Effect::Paused]);
     assert_eq!(thread.status(), "Waiting for your approval");
     assert_eq!(thread.approvals[0].changes[0].proposed, "Closed");
+    // one that waits for a command goes on by itself, so it is followed as a working one is
+    let mut waits = thread.clone();
+    let command = event(
+        5,
+        "run.state",
+        json!({"state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "AgpsWait"}),
+    );
+    assert_eq!(waits.apply("r1", &command, ME), vec![]);
+    assert_eq!(waits.status(), "Waiting for the command to end");
     thread.apply(
         "r1",
         &event(
@@ -198,6 +207,29 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
     assert!(thread.apply("r1", &old, ME).is_empty());
     let rows: Vec<(RowKind, String)> = thread.rows().into_iter().map(|row| (row.kind, row.text)).collect();
     assert_eq!(rows[1], (RowKind::StepFailed, "· screen   failed".replace("   ", "  ")));
+    // with the server's title, in the history and in a live call
+    let mut titled = json.clone();
+    titled["items"][1]["parts"][0]["title"] = json!("screen · Save on /apps/tasks/EditTask");
+    titled["items"][2]["parts"][0]["brief"] = json!("2 problems");
+    thread.snapshot(&titled, "tui-1");
+    let call =
+        json!({"toolCallId": "t2", "messageId": "a1", "name": "source", "title": "source · roots", "arguments": {}});
+    thread.apply("r1", &event(8, "tool.call", call), ME);
+    let lines: Vec<String> = thread.rows().into_iter().skip(1).take(2).map(|row| row.text).collect();
+    assert_eq!(
+        lines,
+        [
+            "· screen · Save on /apps/tasks/EditTask  failed, 2 problems",
+            "· source · roots  …"
+        ]
+    );
+    let result = json!({"toolCallId": "t2", "status": "done", "brief": "12 roots",
+        "images": [{"attachmentId": "7", "name": "Order list"}]});
+    thread.apply("r1", &event(9, "tool.result", result), ME);
+    assert_eq!(
+        thread.rows()[2].text,
+        "· source · roots  ok, 12 roots, image Order list"
+    );
     assert_eq!(rows[2].1, "> Also this  (sending)");
     assert!(rows[3].1.starts_with("This answer has a canvas \"Hits\""));
 }

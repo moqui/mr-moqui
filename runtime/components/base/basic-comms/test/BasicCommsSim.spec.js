@@ -515,7 +515,7 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         notPending.status == 404
         mapped.reasonCode == "personalBridge"
         waiting.statusEnumId == "CdsPending"
-        waiting.lastErrorText == "Waiting for your phone"
+        waiting.lastError == "Waiting for your phone"
         Number(waiting.attemptCount) == 0
         listed.numbers[0] == ANA
         listed.subId == 1
@@ -551,12 +551,14 @@ feature(
                     .call()
             )
             const id = deliveryOf(anaRoom, sent.eventSeq).chatBridgeDeliveryId
-            sys(() =>
-                ec.entity
-                    .find(DELIVERY)
-                    .condition("chatBridgeDeliveryId", id)
-                    .updateAll({createdDate: new Date(Date.now() - 73 * HOUR), nextAttemptDate: null})
-            )
+            // The phone worker uses wall time. Reinsert the test delivery as a historical row.
+            sys(() => {
+                const delivery = ec.entity.find(DELIVERY).condition("chatBridgeDeliveryId", id).one()
+                delivery.delete()
+                delivery.set("createdDate", new Date(Date.now() - 73 * HOUR))
+                delivery.set("nextAttemptDate", null)
+                delivery.create()
+            })
             sys(() => ec.service.sync().name("org.moqui.chat.ChatBridgeServices.run#BridgeDeliveries").call())
             const unreachable = deliveryOf(anaRoom, sent.eventSeq)
             const late = post(
@@ -606,11 +608,11 @@ feature(
                 signedIn.key
             )
             const unpushed = bridgesOf()
-            state({statusId: "CbsNotConnected", lastErrorText: "Waiting for your phone", lastStatusDate: seen})
+            state({statusId: "CbsNotConnected", lastError: "Waiting for your phone", lastStatusDate: seen})
             const waiting = bridgesOf()
-            state({lastErrorText: "Your phone is signed out of this account"})
+            state({lastError: "Your phone is signed out of this account"})
             const out = bridgesOf()
-            state({statusId: "CbsConnected", lastErrorText: null})
+            state({statusId: "CbsConnected", lastError: null})
             return {seen: seen.getTime(), waiting, out, pushed, noPush, unpushed}
         },
         then({seen, waiting, out, pushed, noPush, unpushed}) {
@@ -621,7 +623,7 @@ feature(
             waiting.phone.lastSeenDate == seen
             waiting.phone.signedOut == false
             out.phone.signedOut == true
-            waiting.lastErrorText == null
+            waiting.lastError == null
         }
     }
 )

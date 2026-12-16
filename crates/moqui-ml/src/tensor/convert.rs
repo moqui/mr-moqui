@@ -36,12 +36,8 @@ impl Tensor {
     /// The tensor at `dtype` (no copy when it already is).
     #[inline]
     pub fn to_dtype(&self, dtype: DType) -> Result<Tensor> {
-        // candle's Metal casts from or to i32 and i16, and over no elements, on the host (no kernel of either); its
-        // CUDA casts them itself
         #[cfg(any(feature = "cuda", feature = "metal"))]
-        if super::lacks_int_casts(self.0.device())
-            && (super::gpu_lacks(&[&self.0]) || (matches!(dtype, DType::I32 | DType::I16) && dtype != self.dtype()))
-        {
+        if super::launches_over_none(self.0.device(), self.elem_count()) {
             return super::on_candle_host(&[self], |h| h[0].to_dtype(dtype));
         }
         Ok(Tensor(self.0.to_dtype(dtype.to_candle())?))

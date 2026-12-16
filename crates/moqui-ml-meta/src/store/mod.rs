@@ -22,15 +22,20 @@
 //! - [`Store::fetch`] a catalog entry's files through a [`Fetch`] the host supplies (the server's HTTP client): the free
 //!   disk space is checked first, each file is streamed into `<file>.part`, resumed from where it stopped with a
 //!   `Range` request, and renamed into place only when its SHA-256 matches; a mismatch is removed and refused.
+//! - A model's vision tower (`vision`) is optional: [`Store::status`] and [`Store::fetch`] of the entry know nothing of
+//!   it, and take [`CatalogEntry::of_vision`] for it; [`Store::verify`] and [`Store::remove_entry`] take it along where it
+//!   is there ([`Store::has_vision`]).
 //! - Only safetensors, GGUF and small JSON and text files are fetched; a pickle never is.
 //! - Every path is held to `ml@models-location` and `ml@model-roots`, symbolic links resolved.
 //! - **A catalog model's own files location** ([`Store::set_files_location`], its `LlmLocalModel.filesLocation`): its
 //!   files are read from, checked in, fetched into and removed from that directory in place of `<location>/<id>`, held
 //!   to it as the store's own are held to the store. The directory is the admin's: only the catalog's files are listed
 //!   there, a file there is never replaced or removed unless it is the catalog's (by its SHA-256), and the directory is
-//!   never made. The host checks the directory before it is set (it widens what the helper reads,
-//!   [`Store::check_files_use`] for what the store needs of it); one it refused leaves the model with no files at all
-//!   ([`StoreError::FilesLocation`]), never the store's. The store's clones share the locations.
+//!   never made. A catalog file there is made read-only once fetched or verified, as in the store (the engine maps a
+//!   loaded model's weights: `read_only`); the admin's other files are left as they are. The host checks the directory
+//!   before it is set (it widens what the helper reads, [`Store::check_files_use`] for what the store needs of it); one
+//!   it refused leaves the model with no files at all ([`StoreError::FilesLocation`]), never the store's. The store's
+//!   clones share the locations.
 //! - [`download`]: the [`Fetch`] the server's outbound client and the standalone helper's `pull` share, over the
 //!   host's HTTP [`download::Transport`] (redirects followed https only, a resumed range checked, a stalled or stopped
 //!   download closed).
@@ -398,7 +403,12 @@ impl Store {
         let own = location.map(|location| match location {
             Ok(OwnLocation { dir, mount }) => Own::At {
                 dir,
-                files: entry.files.iter().map(|file| file.path.clone()).collect(),
+                files: entry
+                    .files
+                    .iter()
+                    .chain(&entry.vision)
+                    .map(|file| file.path.clone())
+                    .collect(),
                 mount,
             },
             Err(why) => Own::Refused(why),
@@ -550,6 +560,13 @@ impl Store {
         }
     }
 
+    /// Whether `entry`'s vision tower is here, whole by its size.
+    pub fn has_vision(&self, entry: &CatalogEntry) -> bool {
+        entry
+            .of_vision()
+            .is_some_and(|tower| self.status(&tower) == Status::Present)
+    }
+
     /// How `entry` stands in its directory in the store, whatever its own files location: what is left there.
     pub fn status_in_store(&self, entry: &CatalogEntry) -> Status {
         match catalog::check_id(&entry.id) {
@@ -603,8 +620,12 @@ impl Store {
         let mut missing = Vec::new();
         let mut removed = Vec::new();
         let mut kept = Vec::new();
-        for file in &entry.files {
+        for file in entry.files.iter().chain(&entry.vision) {
             let path = self.file_path(&entry.id, &file.path)?;
+            if entry.vision.as_ref() == Some(file) && fs::symlink_metadata(&path).is_err() {
+                // the vision tower is optional
+                continue;
+            }
             if own && fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 kept.push((
                     file.path.clone(),
@@ -627,13 +648,16 @@ impl Store {
             } else {
                 Some(format!("{} bytes, the catalog says {}", meta.len(), file.size))
             };
-            if let Some(why) = why {
-                if own {
-                    kept.push((file.path.clone(), why));
-                } else {
-                    fs::remove_file(&path).map_err(io_error(&path))?;
-                    removed.push((file.path.clone(), why));
-                }
+            let Some(why) = why else {
+                // a catalog file checked, made read-only as a fetch leaves one (a file fetched before that did)
+                read_only(&path);
+                continue;
+            };
+            if own {
+                kept.push((file.path.clone(), why));
+            } else {
+                fs::remove_file(&path).map_err(io_error(&path))?;
+                removed.push((file.path.clone(), why));
             }
         }
         if missing.is_empty() && removed.is_empty() && kept.is_empty() {
@@ -692,7 +716,7 @@ impl Store {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path)(e)),
             _ => Ok(()),
         };
-        for file in &entry.files {
+        for file in entry.files.iter().chain(&entry.vision) {
             let path = self.file_path(&entry.id, &file.path)?;
             if let Some(parent) = path.parent().filter(|parent| parent.exists()) {
                 self.held(parent, &own)?;
@@ -934,7 +958,9 @@ impl Store {
                 actual,
             });
         }
-        fs::rename(&part, path).map_err(io_error(path))
+        fs::rename(&part, path).map_err(io_error(path))?;
+        read_only(path);
+        Ok(())
     }
 
     /// `path`, which exists, resolved and held inside `within` (itself resolved).
@@ -1035,6 +1061,23 @@ fn part_path(path: &Path) -> PathBuf {
 /// The bytes of a regular `.part` file (a link counts as none).
 fn part_len(path: &Path) -> u64 {
     fs::symlink_metadata(part_path(path)).map_or(0, |m| if m.file_type().is_file() { m.len() } else { 0 })
+}
+
+/// Makes a file the store wrote and checked read-only (0444, Unix): the engine maps a loaded model's weights, and a file
+/// overwritten in place under a map faults the process (docs/ai/Built-In-Models.md, The store). A copy over it by
+/// someone not root then fails, or with `cp -f` unlinks it first, which a map outlives; the store itself replaces a file
+/// by renaming over it and removes one by unlinking, both of which the directory's permissions decide. Not on Windows,
+/// where a read-only file cannot be removed. A failure is logged and the file left as it is.
+fn read_only(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o444)) {
+            tracing::warn!("{} is left writable: {error}", path.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// The model directories being fetched in this process: a second fetch of one is refused while the first runs.

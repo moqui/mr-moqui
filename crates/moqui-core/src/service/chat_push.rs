@@ -156,7 +156,7 @@ fn count_of(row: &EntityValue, field: &str) -> i64 {
 }
 
 fn leased(row: &EntityValue, now: i64) -> bool {
-    text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpiresDate").is_some_and(|until| until > now)
+    text_of(row, "leaseOwner").is_some() && millis_of(row, "leaseExpireDate").is_some_and(|until| until > now)
 }
 
 fn cut_chars(text: &str, max: usize) -> String {
@@ -518,8 +518,9 @@ fn claim(
             return Ok(None);
         }
         row.set("attemptCount", Value::I64(attempts + 1));
+        row.set("lastAttemptDate", stamp(now));
         row.set("leaseOwner", Value::string(node));
-        row.set("leaseExpiresDate", stamp(now + LEASE_MILLIS));
+        row.set("leaseExpireDate", stamp(now + LEASE_MILLIS));
         row.update(facade)?;
         Ok(Some(row))
     })
@@ -569,7 +570,7 @@ fn fan_out(
                         find.disable_authz().delete_all()
                     } else {
                         find.disable_authz()
-                            .update_all([("lastErrorText".to_string(), Value::string(error.to_string()))])
+                            .update_all([("lastError".to_string(), Value::string(error.to_string()))])
                     }
                 });
                 if let Err(error) = kept {
@@ -1078,7 +1079,7 @@ fn fan_out_job(
             Ok(true) => queued += 1,
             Ok(false) => {}
             Err(error) => tracing::error!(
-                subscription_id = %text_of(device, "subscriptionId").unwrap_or_default(),
+                subscription_id = %text_of(device, "webPushSubscriptionId").unwrap_or_default(),
                 "the push of chat event {room_id}::{seq} was not queued for a device: {error}"
             ),
         }
@@ -1108,11 +1109,11 @@ fn queue_message(
     push: &Push<'_>,
     now: i64,
 ) -> Result<bool, LibError> {
-    let subscription = text_of(device, "subscriptionId").unwrap_or_default();
+    let subscription = text_of(device, "webPushSubscriptionId").unwrap_or_default();
     let status = if push.held { HELD } else { PENDING };
     let rows = facade
         .find(OUTBOX)?
-        .eq("subscriptionId", Value::string(&subscription))
+        .eq("webPushSubscriptionId", Value::string(&subscription))
         .eq("chatRoomId", Value::string(&content.room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::greater_equal("eventSeq", Value::I64(content.event_seq)))
@@ -1123,7 +1124,7 @@ fn queue_message(
     }
     let rows = facade
         .find(OUTBOX)?
-        .eq("subscriptionId", Value::string(&subscription))
+        .eq("webPushSubscriptionId", Value::string(&subscription))
         .eq("chatRoomId", Value::string(&content.room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::is_in(
@@ -1140,7 +1141,7 @@ fn queue_message(
         .values()
         .iter()
         .filter(|row| leased(row, now))
-        .filter_map(|row| millis_of(row, "leaseExpiresDate"))
+        .filter_map(|row| millis_of(row, "leaseExpireDate"))
         .max();
     // a disappearing message's push is not sent past the message's own time (phase 16)
     let ttl_end = now + MESSAGE_TTL_SECONDS * 1000;
@@ -1166,7 +1167,7 @@ fn queue_message(
     }
     let mut row = facade.make_value(OUTBOX)?;
     row.set_sequenced_id_primary(facade)?;
-    row.set("subscriptionId", Value::string(&subscription));
+    row.set("webPushSubscriptionId", Value::string(&subscription));
     row.set("userId", Value::string(push.user));
     row.set("chatRoomId", Value::string(&content.room_id));
     row.set("eventSeq", Value::I64(content.event_seq));
@@ -1449,7 +1450,7 @@ fn signing_in(facade: &EntityFacade, users: Vec<String>, now: i64) -> Result<Vec
 fn newer_unread(facade: &EntityFacade, subscription: &str, room_id: &str, seq: i64) -> Result<bool, LibError> {
     Ok(facade
         .find(OUTBOX)?
-        .eq("subscriptionId", Value::string(subscription))
+        .eq("webPushSubscriptionId", Value::string(subscription))
         .eq("chatRoomId", Value::string(room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::greater("eventSeq", Value::I64(seq)))
@@ -1475,7 +1476,7 @@ fn older_leased(
 ) -> Result<bool, LibError> {
     Ok(facade
         .find(OUTBOX)?
-        .eq("subscriptionId", Value::string(subscription))
+        .eq("webPushSubscriptionId", Value::string(subscription))
         .eq("chatRoomId", Value::string(room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .eq("statusEnumId", Value::string(PENDING))
@@ -1500,7 +1501,7 @@ fn deliver_one(
     if leased(row, now) {
         return Ok(Step::Skipped);
     }
-    let subscription = text_of(row, "subscriptionId").unwrap_or_default();
+    let subscription = text_of(row, "webPushSubscriptionId").unwrap_or_default();
     let user = text_of(row, "userId").unwrap_or_default();
     let room_id = text_of(row, "chatRoomId").unwrap_or_default();
     let clear = text_of(row, "kindEnumId").as_deref() == Some(KIND_CLEAR);
@@ -1527,7 +1528,7 @@ fn deliver_one(
     }
     let device = facade
         .find(DEVICE)?
-        .eq("subscriptionId", Value::string(&subscription))
+        .eq("webPushSubscriptionId", Value::string(&subscription))
         .disable_authz()
         .one()?;
     let Some(device) = device.filter(|device| text_of(device, "disabledDate").is_none()) else {
@@ -1675,10 +1676,10 @@ fn deliver_one(
                     .eq("attemptCount", Value::I64(attempt))
                     .disable_authz()
                     .update_all([
-                        ("lastErrorText".to_string(), Value::string(&error)),
+                        ("lastError".to_string(), Value::string(&error)),
                         ("nextAttemptDate".to_string(), stamp(now + wait)),
                         ("leaseOwner".to_string(), Value::Null),
-                        ("leaseExpiresDate".to_string(), Value::Null),
+                        ("leaseExpireDate".to_string(), Value::Null),
                     ])
             })?;
             Ok(Step::Retried)
@@ -1703,11 +1704,11 @@ fn finish(
             ("statusEnumId".to_string(), Value::string(status)),
             ("reasonCode".to_string(), text(reason)),
             ("leaseOwner".to_string(), Value::Null),
-            ("leaseExpiresDate".to_string(), Value::Null),
+            ("leaseExpireDate".to_string(), Value::Null),
             ("nextAttemptDate".to_string(), Value::Null),
         ];
         if error.is_some() {
-            fields.push(("lastErrorText".to_string(), text(error)));
+            fields.push(("lastError".to_string(), text(error)));
         }
         if status == DROPPED {
             fields.push(("clearedDate".to_string(), stamp(now)));
@@ -1744,9 +1745,9 @@ fn finish_sent(facade: &EntityFacade, row: &EntityValue, attempt: i64, now: i64)
         current.set("statusEnumId", Value::string(SENT));
         current.set("sentDate", stamp(now));
         current.set("reasonCode", Value::Null);
-        current.set("lastErrorText", Value::Null);
+        current.set("lastError", Value::Null);
         current.set("leaseOwner", Value::Null);
-        current.set("leaseExpiresDate", Value::Null);
+        current.set("leaseExpireDate", Value::Null);
         current.set("nextAttemptDate", Value::Null);
         if dropped {
             current.set("clearedDate", stamp(now));
@@ -1757,7 +1758,7 @@ fn finish_sent(facade: &EntityFacade, row: &EntityValue, attempt: i64, now: i64)
     if let Some(seq) = clear_after {
         let user = text_of(row, "userId").unwrap_or_default();
         let room_id = text_of(row, "chatRoomId").unwrap_or_default();
-        let subscription = text_of(row, "subscriptionId").unwrap_or_default();
+        let subscription = text_of(row, "webPushSubscriptionId").unwrap_or_default();
         force_new(facade, OUTBOX, || {
             queue_clear(facade, &user, &subscription, &room_id, seq, now, None)
         })?;
@@ -1777,7 +1778,7 @@ fn device_result(facade: &EntityFacade, subscription: &str, result: DeviceResult
     let kept = force_new(facade, DEVICE, || {
         let row = facade
             .find(DEVICE)?
-            .eq("subscriptionId", Value::string(subscription))
+            .eq("webPushSubscriptionId", Value::string(subscription))
             .use_cache(false)
             .for_update(true)
             .disable_authz()
@@ -1821,7 +1822,7 @@ fn delete_device(facade: &EntityFacade, subscription: &str) {
     let deleted = force_new(facade, DEVICE, || {
         facade
             .find(DEVICE)?
-            .eq("subscriptionId", Value::string(subscription))
+            .eq("webPushSubscriptionId", Value::string(subscription))
             .disable_authz()
             .delete_all()
     });
@@ -1889,7 +1890,7 @@ fn queue_clear(
     let payload = payload.to_string();
     let open = facade
         .find(OUTBOX)?
-        .eq("subscriptionId", Value::string(subscription))
+        .eq("webPushSubscriptionId", Value::string(subscription))
         .eq("chatRoomId", Value::string(room_id))
         .eq("kindEnumId", Value::string(KIND_CLEAR))
         .eq("statusEnumId", Value::string(PENDING))
@@ -1910,7 +1911,7 @@ fn queue_clear(
     }
     let mut row = facade.make_value(OUTBOX)?;
     row.set_sequenced_id_primary(facade)?;
-    row.set("subscriptionId", Value::string(subscription));
+    row.set("webPushSubscriptionId", Value::string(subscription));
     row.set("userId", Value::string(user));
     row.set("chatRoomId", Value::string(room_id));
     row.set("eventSeq", Value::I64(seq));
@@ -1948,7 +1949,7 @@ fn queue_read_clear(
             .list()?
             .values()
             .iter()
-            .filter_map(|row| text_of(row, "subscriptionId"))
+            .filter_map(|row| text_of(row, "webPushSubscriptionId"))
             .collect(),
         None => HashSet::new(),
     };
@@ -1986,7 +1987,7 @@ fn queue_read_clear(
         let mut devices: BTreeSet<String> = shown
             .values()
             .iter()
-            .filter_map(|row| text_of(row, "subscriptionId"))
+            .filter_map(|row| text_of(row, "webPushSubscriptionId"))
             .collect();
         if !devices.is_empty() {
             read(facade.find(OUTBOX)?)
@@ -2147,7 +2148,7 @@ fn sim_phone_devices(
         .iter()
         .filter_map(|row| {
             let room = rooms.get(&text_of(row, "loginKey")?)?.clone();
-            Some((text_of(row, "subscriptionId")?, room))
+            Some((text_of(row, "webPushSubscriptionId")?, room))
         })
         .collect())
 }
@@ -2198,7 +2199,7 @@ pub(crate) fn forget_device_pushes(facade: &EntityFacade, subscription: &str) {
     let dropped = force_new(facade, OUTBOX, || {
         facade
             .find(OUTBOX)?
-            .eq("subscriptionId", Value::string(subscription))
+            .eq("webPushSubscriptionId", Value::string(subscription))
             .condition(Condition::is_in(
                 "statusEnumId",
                 vec![Value::string(PENDING), Value::string(HELD)],
@@ -2243,22 +2244,22 @@ fn ack_push(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Resu
             }
             push.set("ackedDate", stamp(now));
             push.update(facade)?;
-            text_of(&push, "subscriptionId")
+            text_of(&push, "webPushSubscriptionId")
         }
         None => facade
             .find(DEVICE)?
-            .eq("subscriptionId", Value::string(&push_id))
+            .eq("webPushSubscriptionId", Value::string(&push_id))
             .eq("userId", Value::string(&user))
             .disable_authz()
             .one()?
-            .and_then(|device| text_of(&device, "subscriptionId")),
+            .and_then(|device| text_of(&device, "webPushSubscriptionId")),
     };
     let Some(subscription) = subscription else {
         return out(false);
     };
     let device = facade
         .find(DEVICE)?
-        .eq("subscriptionId", Value::string(&subscription))
+        .eq("webPushSubscriptionId", Value::string(&subscription))
         .use_cache(false)
         .for_update(true)
         .disable_authz()
@@ -2293,7 +2294,7 @@ pub(crate) fn queue_test(
         let id = text_of(&row, "pushOutboxId").unwrap_or_default();
         let payload = json!({"v": 1, "kind": "test", "title": "Test notification", "sentDate": now,
             "tag": "moqui-test", "topic": "PushTest"});
-        row.set("subscriptionId", Value::string(subscription));
+        row.set("webPushSubscriptionId", Value::string(subscription));
         row.set("userId", Value::string(user));
         row.set("chatRoomId", Value::string(TEST_ROOM));
         row.set("eventSeq", Value::I64(0));
@@ -2320,7 +2321,7 @@ pub(crate) fn test_too_soon(facade: &EntityFacade, subscriptions: &[String], now
     Ok(facade
         .find(OUTBOX)?
         .condition(Condition::is_in(
-            "subscriptionId",
+            "webPushSubscriptionId",
             subscriptions.iter().map(Value::string).collect(),
         ))
         .eq("chatRoomId", Value::string(TEST_ROOM))
@@ -2377,7 +2378,7 @@ fn send_test_push(
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "subscriptionId"))
+        .filter_map(|row| text_of(row, "webPushSubscriptionId"))
         .collect();
     // one test a user in that time, whichever device asks: a test per endpoint let one user queue a post to each of
     // their endpoints every ten seconds (plans/archive/Security-Review-Medium.md SEC-COM-81)
@@ -2388,7 +2389,7 @@ fn send_test_push(
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "subscriptionId"))
+        .filter_map(|row| text_of(row, "webPushSubscriptionId"))
         .collect();
     if !subscriptions.is_empty() && test_too_soon(facade, &all_devices, now)? {
         let mut out = BTreeMap::from([
@@ -2487,10 +2488,10 @@ pub(crate) fn queue_reminder(facade: &EntityFacade, reminder: &Reminder<'_>, now
         {
             continue;
         }
-        let subscription = text_of(device, "subscriptionId").unwrap_or_default();
+        let subscription = text_of(device, "webPushSubscriptionId").unwrap_or_default();
         let mut row = facade.make_value(OUTBOX)?;
         row.set_sequenced_id_primary(facade)?;
-        row.set("subscriptionId", Value::string(&subscription));
+        row.set("webPushSubscriptionId", Value::string(&subscription));
         row.set("userId", Value::string(reminder.user));
         row.set("chatRoomId", Value::string(reminder.room_id));
         row.set("eventSeq", Value::I64(reminder.event_seq));

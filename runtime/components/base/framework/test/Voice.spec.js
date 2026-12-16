@@ -79,7 +79,7 @@ function clean() {
         }
         ec.entity.find("moqui.call.CallMediaNode").condition("instanceId", NODE).deleteAll()
         for (const r of ec.entity.find("moqui.call.CallRecording").condition("ownerUserId", "in", [A, B]).list()) {
-            for (const entity of ["CallRecordingConsent", "CallRecordingTrack", "CallRecordingSegment"]) {
+            for (const entity of ["CallNoticeConsentHistory", "CallNoticeConsent", "CallRecordingTrack", "CallRecordingSegment"]) {
                 ec.entity.find("moqui.call." + entity).condition("callRecordingId", r.callRecordingId).deleteAll()
             }
             r.delete()
@@ -189,7 +189,7 @@ feature("UDP or plain RTP needs a profile that allows it, never a silent downgra
 feature("a JMP trunk takes UDP and plain RTP by its profile and is never emergency-capable", {
     when() {
         const jmp = {name: "JMP", host: "jmp.example.test", port: 5008, transportEnumId: "VtrUdp", mediaEncryptionEnumId: "VmePlain",
-            providerProfileEnumId: "VppJmp", registerFlag: "Y", username: "15550100009", password: "three word secret"}
+            providerProfileEnumId: "VppJmp", isRegister: "Y", username: "15550100009", password: "three word secret"}
         const emergency = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "Y"}, jmp))
         const plain = admin("store#VoiceTrunk", Object.assign({emergencyCapable: "N"}, jmp))
         const later = plain.voiceTrunkId ? admin("store#VoiceTrunk", {voiceTrunkId: plain.voiceTrunkId, emergencyCapable: "Y"}) : {}
@@ -241,17 +241,31 @@ feature("a call goes out from a granted number; the same call from a number not 
         const notEnabled = placeA()
         admin("store#VoiceUserSetting", {userId: A, outboundEnabled: "Y"})
         const notGranted = placeA()
-        admin("grant#CallerId", {phoneNumber: MINE, userId: A})
+        const pair = {phoneNumber: MINE, userId: A}
+        const first = admin("grant#CallerId", pair)
+        const retry = admin("grant#CallerId", pair)
+        const revoke = {...pair, phoneNumberUserId: first.phoneNumberUserId}
+        const revoked = admin("revoke#CallerId", revoke)
+        const renewal = admin("grant#CallerId", pair)
+        const stale = admin("revoke#CallerId", revoke)
+        const periods = sys(() => Array.from(ec.entity.find("moqui.call.PhoneNumberUser").condition(pair).list()))
         const placed = placeA({idempotencyKey: "voice-spec-1"})
         const again = placeA({idempotencyKey: "voice-spec-1"})
         endAll()
         const other = placeA({fromNumber: OTHER})
         const mine = as(A, "find#MyCallerIds")
-        return {notEnabled, notGranted, placed, again, other, mine, row: session(placed.callSessionId), legs: legs(placed.callSessionId)}
+        return {notEnabled, notGranted, first, retry, revoked, renewal, stale, periods, placed, again, other, mine, row: session(placed.callSessionId), legs: legs(placed.callSessionId)}
     },
-    then({notEnabled, notGranted, placed, again, other, mine, row, legs}) {
+    then({notEnabled, notGranted, first, retry, revoked, renewal, stale, periods, placed, again, other, mine, row, legs}) {
         notEnabled.reasonCode == "notAllowed"
         notGranted.reasonCode == "callerIdNotAllowed"
+        first.phoneNumberUserId && retry.phoneNumberUserId == first.phoneNumberUserId && retry.repeated
+        revoked.revokedCount == 1
+        renewal.phoneNumberUserId && renewal.phoneNumberUserId != first.phoneNumberUserId
+        stale.reasonCode == "staleGrant"
+        periods.length == 2 && periods.every(row => row.grantedByUserId == ADMIN)
+        periods.some(row => row.phoneNumberUserId == first.phoneNumberUserId && row.thruDate != null)
+        periods.some(row => row.phoneNumberUserId == renewal.phoneNumberUserId && row.thruDate == null)
         placed.errors == ""
         placed.fromNumber == MINE
         placed.voiceTrunkId == trunkId
@@ -522,7 +536,7 @@ feature("a phone leg hears the recording notice and acknowledges it by pressing 
         as(null, "note#PhoneLeg", Object.assign({event: "answered"}, phone))
         const started = as(A, "org.moqui.call.CallRecordingServices.start#Recording", {callSessionId})
         const recId = started.callRecordingId
-        const consent = () => sys(() => ec.entity.find("moqui.call.CallRecordingConsent").condition({callRecordingId: recId, callLegId: placed.phoneLegId}).one())
+        const consent = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsent").condition({callRecordingId: recId, callLegId: placed.phoneLegId}).one())
         const recording = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", recId).one())
         const noticed = consent()
         as(null, "note#PhoneLeg", Object.assign({event: "dtmf", digits: "2"}, phone))

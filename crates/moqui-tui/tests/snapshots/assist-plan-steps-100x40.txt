@@ -1,0 +1,40 @@
+ ≡ apps ▸ tasks ▸ Tasks                                                                   Tue 14:32
+────────────────────────────────────────────────────┬───────────────────────────────────────────────
+ Open tasks                                         │ Dev Assist · Add a due date
+ Ship it                                            │ ─────────────────────────────────────────────
+                                                    │ > Add a due date
+                                                    │ · propose_edit · 1 file: Order.xml not done,
+                                                    │ Plan is on
+                                                    │ · present_plan · Order dates …
+                                                    │ Approved: Plan: Order dates
+                                                    │ Plan: Order dates · 1 of 3 steps done
+                                                    │ [x] 1. Add the field dueDate
+                                                    │ [ ] 2. Show it on the order
+                                                    │ [ ] 3. Test it
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │ Working: present_plan
+                                                    │ Manual ▸ Ask Dev Assist (F2)
+────────────────────────────────────────────────────┴───────────────────────────────────────────────
+ Manual: looks on its own; asks before each change
+ Enter=Review  Up/Down=Card  Tab=Next  o=Canvas  F10=Assist  Esc=Screen

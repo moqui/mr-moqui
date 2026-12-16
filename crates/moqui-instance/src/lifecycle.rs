@@ -30,8 +30,8 @@ use moqui_vault_server::lease::LeaseRegistry;
 
 use crate::actions;
 use crate::common::{
-    connect_host, fail, field, host_key_binding, host_needs_key, now, one, rows, HOST, HOST_TYPE, INSTANCE_VOLUME,
-    SERVICE_PACKAGE,
+    connect_host, fail, field, host_key_binding, host_needs_key, now, one, rows, Parts, HOST, HOST_TYPE,
+    INSTANCE_VOLUME, SERVICE_PACKAGE,
 };
 use crate::plan::{environment_of, instance};
 use crate::provision::Outcome;
@@ -200,7 +200,7 @@ pub fn act(
             "remove" => "IdsRemoved",
             _ => "IdsRunning",
         };
-        let mut row = instance(facade, instance_id)?;
+        let mut row = crate::plan::own(facade, instance_id)?;
         row.set("desiredStateEnumId", Value::string(desired));
         row.update(facade)?;
         if verb == "remove" {
@@ -213,7 +213,8 @@ pub fn act(
 
 /// Writes what the host says of an instance's container: its state (or `missing`), health, image digest and when.
 pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&ContainerInfo>) -> Result<(), LibError> {
-    let mut row = instance(facade, instance_id)?;
+    instance(facade, instance_id)?;
+    let mut row = Parts::new(instance_id);
     match info {
         Some(info) => {
             row.set("observedState", Value::string(&info.status));
@@ -227,7 +228,7 @@ pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&Container
                 .cloned()
                 .unwrap_or_else(|| info.image_id.clone());
             if !digest.is_empty() {
-                row.set("imageDigest", Value::string(digest));
+                row.set("imageHash", Value::string(digest));
             }
         }
         None => {
@@ -236,17 +237,16 @@ pub fn observe(facade: &EntityFacade, instance_id: &str, info: Option<&Container
         }
     }
     row.set("observedDate", now());
-    row.update(facade)?;
-    Ok(())
+    row.store(facade)
 }
 
 /// Marks an instance's host as not answering.
 pub(crate) fn unreachable(facade: &EntityFacade, instance_id: &str) -> Result<(), LibError> {
-    let mut row = instance(facade, instance_id)?;
-    row.set("observedState", Value::string("unreachable"));
-    row.set("observedDate", now());
-    row.update(facade)?;
-    Ok(())
+    instance(facade, instance_id)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("observedState", Value::string("unreachable"));
+    parts.set("observedDate", now());
+    parts.store(facade)
 }
 
 /// The instance and its container's id, refused when it has none.
@@ -284,7 +284,7 @@ pub fn stop_container(facade: &EntityFacade, instance_id: &str) -> Result<Option
 /// The `docker` host type's remove: the container (on Podman with its secrets), and its volumes, which hold its data,
 /// only when asked. The instance's row stays, with no container.
 pub fn remove_container(facade: &EntityFacade, instance_id: &str, remove_volumes: bool) -> Result<(), LibError> {
-    let (mut row, container) = container_of(facade, instance_id)?;
+    let (row, container) = container_of(facade, instance_id)?;
     let host = connect_host(&host_of(facade, &row)?)?;
     host.remove_container(&container, false)?;
     if remove_volumes {
@@ -296,12 +296,14 @@ pub fn remove_container(facade: &EntityFacade, instance_id: &str, remove_volumes
             }
         }
     }
-    row.set("instanceUuid", Value::Null);
-    row.set("observedState", Value::string("missing"));
-    row.set("observedHealth", Value::Null);
-    row.set("observedDate", now());
-    row.update(facade)?;
-    Ok(())
+    let mut own = crate::plan::own(facade, instance_id)?;
+    own.set("instanceUuid", Value::Null);
+    own.update(facade)?;
+    let mut parts = Parts::new(instance_id);
+    parts.set("observedState", Value::string("missing"));
+    parts.set("observedHealth", Value::Null);
+    parts.set("observedDate", now());
+    parts.store(facade)
 }
 
 /// The `docker` host type's check: what the host says of the container, written to the row.

@@ -42,10 +42,13 @@ mod agent_remote;
 mod agent_screens;
 mod agentws;
 mod assist;
+#[cfg(all(feature = "devtools", feature = "tui"))]
+mod assist_files;
 mod authz_revocation;
 mod backup;
 mod baseline;
 mod carried_live;
+mod clean_import_restart;
 mod cluster_listeners;
 mod cluster_notify;
 mod cluster_port;
@@ -84,6 +87,9 @@ mod edge_xmpp_s2s;
 mod entity_cache;
 mod entity_db;
 mod etl_runs;
+#[cfg(feature = "llm")]
+mod extract_file;
+mod fence_services;
 mod factory_restart;
 mod field_rw;
 mod gate1;
@@ -92,6 +98,8 @@ mod gateway;
 mod git_hosting;
 mod git_resources;
 mod git_storage;
+mod grant_periods;
+mod import_evidence;
 mod jingle;
 mod lan_reach;
 mod listener_control;
@@ -118,6 +126,10 @@ mod notws;
 mod opensearch_start;
 mod pdf;
 mod pg_external;
+#[cfg(feature = "devtools")]
+mod auto_mode;
+#[cfg(feature = "devtools")]
+mod plan_mode;
 mod presenter_worker;
 mod query_rest;
 mod qvt_report;
@@ -149,6 +161,10 @@ mod system_sync;
 mod telemetry_partitions;
 mod telemetry_rollup;
 mod termws;
+#[cfg(feature = "devtools")]
+mod termws_run;
+#[cfg(feature = "devtools")]
+mod termws_wait;
 mod test_client;
 mod tool_components;
 mod tools_screens;

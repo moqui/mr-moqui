@@ -94,20 +94,20 @@ function drawing(p, engine) {
     const actor=asMember(p.callSessionId)
     if (!actor) return {}
     const {session,member}=actor
-    const stage=JSON.parse(session.stageState || '{}')
+    const stage=JSON.parse(session.stageStateJson || '{}')
     if (session.statusId==='CssEnded' || member.roleEnumId!=='CprHost' || stage.kind!=='board' || stage.wikiPageId!==p.wikiPageId) {
         ec.message.addError(ec.l10n.localize('Only the host can change drawing on the staged board'))
         return {}
     }
-    const row=find(CB,{callSessionId:p.callSessionId,wikiPageId:p.wikiPageId,closedDate:null}).one()
-    if (!row) { ec.message.addError(ec.l10n.localize('Board has closed')); return {} }
+    const row=find(CB,{callSessionId:p.callSessionId,wikiPageId:p.wikiPageId}).one()
+    if (!row || row.closedDate) { ec.message.addError(ec.l10n.localize('Board has closed')); return {} }
     const editable=invoke(wiki+'get#WikiPageAccess',{wikiPageId:p.wikiPageId,userId:row.openedByUserId}).canUpdate
     stage.memberCanEdit=!!editable && p.memberCanEdit === true
     stage.guestCanEdit=!!editable && p.guestCanEdit === true
     row.setFields({memberCanEdit:stage.memberCanEdit?'Y':'N',guestCanEdit:stage.guestCanEdit?'Y':'N'},true,null,null)
     row.update()
     recheck(p.callSessionId)
-    session.set('stageState',JSON.stringify(stage))
+    session.set('stageStateJson',JSON.stringify(stage))
     engine.bump(session)
     session.update()
     engine.publishStage(session)

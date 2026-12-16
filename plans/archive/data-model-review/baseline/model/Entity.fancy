@@ -1,0 +1,8 @@
+<#-- Capture the model loaded by the entity facade, including aliases expanded by alias-all. -->
+<#assign definition = ec.entity.getEntityDefinition(name)>
+${JSON.stringify({
+    component, location, entity,
+    attributes: definition.getEntityNode().getAttributes(),
+    names: definition.getAllFieldNames(),
+    fields: entity.fields.map(field => definition.getFieldInfo(field.name))
+})}

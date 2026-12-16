@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The browser terminal's workspace (plans/archive/Terminal-Fancy.md §9.3), served by Terminal.xml in the qvue render
     mode, in the page's whole height below the header. A tab strip, each tab a tree of splits whose panes show a session
     (m-terminal-node, m-terminal-view); the New menu opens a session in a new tab; the side list holds all of the user's
-    sessions, here, shown nowhere, or opened on another device; Settings are the user's preferences (TERMINAL_CONFIG).
+    sessions, here, shown nowhere, or opened on another device; Settings is the store's dialog (m-terminal-settings).
     The sessions are the server's and the store's (moqui.terminal, js/WebrootTerminal.js): leaving the page leaves them
     running, and the layout comes back from this browser's storage. With nothing open the page opens one session: the
     command line for a user who has it, else the apps. -->
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         </q-btn-dropdown>
         <q-btn flat dense round icon="sym_o_list" :aria-label="labels.sessions" id="TerminalSessionsToggle" @click="listOpen = !listOpen"><q-tooltip>{{labels.sessions}}</q-tooltip></q-btn>
         <q-btn v-if="recordingOffered" flat dense round icon="sym_o_video_library" :aria-label="labels.recordings" id="TerminalRecordingsOpen" @click="openRecordings"><q-tooltip>{{labels.recordings}}</q-tooltip></q-btn>
-        <q-btn flat dense round icon="sym_o_settings" :aria-label="labels.settings" id="TerminalSettingsOpen" @click="openSettings"><q-tooltip>{{labels.settings}}</q-tooltip></q-btn>
+        <q-btn flat dense round icon="sym_o_settings" :aria-label="labels.settings" id="TerminalSettingsOpen" @click="store().openSettings()"><q-tooltip>{{labels.settings}}</q-tooltip></q-btn>
     </div>
     <div class="col row no-wrap" style="min-height: 0">
         <div class="col column no-wrap" style="min-width: 0">
@@ -106,55 +106,12 @@ along with this software (see the LICENSE.md file). If not, see
         <q-card-actions align="right"><q-btn flat no-caps :label="labels.close" v-close-popup></q-btn></q-card-actions>
     </q-card>
 </q-dialog>
-<q-dialog v-model="settingsOpen">
-    <q-card style="min-width: 320px; max-width: 92vw" id="TerminalSettings">
-        <q-card-section class="text-h6">{{labels.settings}}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-            <q-input dense outlined type="number" v-model.number="draft.fontSize" :label="labels.fontSize" :min="8" :max="32"></q-input>
-            <q-select dense outlined emit-value map-options v-model="draft.palette" :options="paletteChoices" :label="labels.palette"></q-select>
-            <q-select dense outlined v-model="draft.fontFamily" :options="fontChoices" :label="labels.fontFamily" :hint="labels.fontFamilyHint"
-                use-input fill-input hide-selected input-debounce="0" new-value-mode="add" @input-value="(value) => draft.fontFamily = value"></q-select>
-            <q-input dense outlined type="number" v-model.number="draft.scrollback" :label="labels.scrollback" :min="0" :max="100000"></q-input>
-            <q-select dense outlined emit-value map-options v-model="draft.opensFirst" :options="firstChoices" :label="labels.opensFirst"></q-select>
-            <q-select dense outlined emit-value map-options v-model="draft.bell" :options="bellChoices" :label="labels.bell"></q-select>
-            <q-toggle v-model="draft.copyOnSelect" :label="labels.copyOnSelect"></q-toggle>
-            <q-toggle v-model="draft.pasteProtection" :label="labels.pasteProtection"></q-toggle>
-        </q-card-section>
-        <q-card-section class="q-pt-none" id="TerminalNotify">
-            <div class="text-subtitle2">{{labels.notifications}}</div>
-            <div class="text-caption m-terminal-muted">{{labels.notificationsHint}}</div>
-            <q-toggle v-model="draft.notifyBlocked" :label="labels.notifyBlocked"></q-toggle>
-            <q-toggle v-model="draft.notifyDone" :label="labels.notifyDone"></q-toggle>
-            <q-toggle v-model="draft.notifyBell" :label="labels.notifyBell"></q-toggle>
-            <q-input dense outlined type="number" v-model.number="draft.notifyLongCommandSeconds" :min="0" :label="labels.notifyLong" :hint="labels.notifyLongHint"></q-input>
-        </q-card-section>
-        <q-card-section v-if="canHost" class="q-pt-none" id="TerminalProfiles">
-            <div class="text-subtitle2">{{labels.profiles}}</div>
-            <div class="text-caption m-terminal-muted q-mb-sm">{{labels.profilesHint}}</div>
-            <div v-for="(profile, index) in profileDraft" :key="index" class="row q-col-gutter-xs items-center q-mb-xs">
-                <q-input dense outlined class="col-3" v-model="profile.name" :label="labels.profileName"></q-input>
-                <q-input dense outlined class="col-3" v-model="profile.command" :label="labels.profileCommand"></q-input>
-                <q-input dense outlined class="col" v-model="profile.args" :label="labels.profileArgs"></q-input>
-                <q-input dense outlined class="col-12" v-model="profile.directory" :label="labels.profileDirectory"></q-input>
-                <q-toggle dense v-model="profile.agent" :label="labels.profileAgent"></q-toggle>
-                <q-space></q-space>
-                <q-btn flat dense round size="sm" icon="sym_o_delete" :aria-label="labels.remove" @click="profileDraft.splice(index, 1)"></q-btn>
-            </div>
-            <q-btn flat dense no-caps icon="sym_o_add" :label="labels.addProfile" @click="profileDraft.push({ name: '', command: '', args: '', directory: '', agent: false })"></q-btn>
-        </q-card-section>
-        <q-card-actions align="right">
-            <q-btn flat no-caps :label="labels.cancel" v-close-popup></q-btn>
-            <q-btn unelevated no-caps color="primary" :label="labels.save" id="TerminalSettingsSave" @click="saveSettings" v-close-popup></q-btn>
-        </q-card-actions>
-    </q-card>
-</q-dialog>
 </div></template>
 
 <script>
 const localize = (text) => (moqui.l10n ? moqui.l10n.localize(text) : text);
 const LAYOUT_KEY = "moqui.terminal.layout";
 const storageKey = () => (moqui.scopedKey ? moqui.scopedKey(LAYOUT_KEY) : LAYOUT_KEY);
-const KIND_ICONS = { apps: "sym_o_apps", command: "sym_o_terminal", host: "sym_o_computer" };
 
 module.exports = {
     provide() { return { workspace: this }; },
@@ -164,7 +121,7 @@ module.exports = {
         const soloSession = params.get("solo") === "true" ? params.get("session") || "" : "";
         return { height: 400, ready: !!store, terminalState: store ? store.state : { sessions: {}, order: [] },
             solo: !!soloSession, soloSession,
-            tabs: [], active: "", focusedPane: "", listOpen: false, settingsOpen: false, draft: {}, profileDraft: [], failed: "",
+            tabs: [], active: "", focusedPane: "", listOpen: false, failed: "",
             // a session's last lines, read when its row is hovered (plans/archive/Terminal-Fancy2.md §4.2)
             previews: {},
             // the recordings dialog (§4.5): the user's recordings, and the one playing
@@ -178,24 +135,10 @@ module.exports = {
                 noRecordings: localize("No recordings"), play: localize("Play"), download: localize("Download"),
                 forced: localize("recorded by the server"), close: localize("Close"),
                 watching: localize("watching"), opening: localize("Opening a terminal…"), tryAgain: localize("Try again"),
-                apps: localize("Apps"), command: localize("Command line"), fontSize: localize("Font size"),
-                fontFamily: localize("Font"), fontFamilyHint: localize("A CSS font list; empty for the default"),
-                scrollback: localize("Scrollback lines"), opensFirst: localize("Opens first"), cancel: localize("Cancel"),
-                save: localize("Save"), here: localize("Here"), shownNowhere: localize("Shown nowhere"),
+                apps: localize("Apps"), here: localize("Here"), shownNowhere: localize("Shown nowhere"),
                 elsewhere: localize("Open in another window"), ended: localize("Ended"), renamePrompt: localize("Name this session"),
-                endConfirm: localize("End this session? Its program stops."), default: localize("The default"),
-                copyOnSelect: localize("Copy on select"), pasteProtection: localize("Ask before pasting several lines into a shell"),
-                profiles: localize("Your programs"), profilesHint: localize("Programs the New menu opens on the server, such as an agent or a log; the command must be on the server's PATH."),
-                profileName: localize("Name"), profileCommand: localize("Command"), profileArgs: localize("Arguments"),
-                profileDirectory: localize("Directory"), profileAgent: localize("Agent"), remove: localize("Remove"),
-                addProfile: localize("Add a program"), notify: localize("Notifications"),
-                notifyDefault: localize("as in Settings"), notifyAll: localize("always"), notifyOff: localize("off"),
-                bell: localize("Bell"), bellVisual: localize("A flash"), bellSound: localize("A sound"), bellNone: localize("Nothing"),
-                notifications: localize("Notifications"), notificationsHint: localize("For a session you are not looking at, on this device and your others."),
-                notifyBlocked: localize("When a session waits for you"), notifyDone: localize("When a session is done"),
-                notifyBell: localize("When a session rings the bell"), notifyLong: localize("When a command runs longer than (seconds)"),
-                notifyLongHint: localize("0 for never; needs the shell integration"),
-                previousPrompt: localize("Previous prompt"), nextPrompt: localize("Next prompt"), palette: localize("Colors") } };
+                endConfirm: localize("End this session? Its program stops."), notify: localize("Notifications"),
+                notifyDefault: localize("as in Settings"), notifyAll: localize("always"), notifyOff: localize("off") } };
     },
     computed: {
         // the user's own sessions, then those shared with them (Terminal-Fancy2 §4.4)
@@ -209,31 +152,10 @@ module.exports = {
             const shared = (id) => !!this.terminalState.sessions[id].shared;
             return order.filter((id) => !shared(id)).concat(order.filter(shared));
         },
-        options() { return this.terminalState.options || { kinds: ["apps"], profiles: [] }; },
-        canHost() { return (this.options.kinds || []).includes("host"); },
-        paletteChoices() {
-            const names = moqui.terminal ? moqui.terminal.PALETTE_NAMES : { follow: "Follow the app" };
-            return Object.keys(names).map((value) => ({ label: localize(names[value]), value: value === "follow" ? "" : value }));
-        },
-        fontChoices() { return moqui.terminal ? moqui.terminal.FONTS.filter((font) => font) : []; },
-        bellChoices() {
-            return [{ label: this.labels.bellVisual, value: "visual" }, { label: this.labels.bellSound, value: "sound" }, { label: this.labels.bellNone, value: "none" }];
-        },
         canFloat() { return !this.solo && !this.narrow && !!(moqui.floats && moqui.floats.canFloat && moqui.floats.canFloat()); },
         narrow() { return !!(this.$q && this.$q.screen && this.$q.screen.width < 600); },
         zoomedPane() { const tab = this.tab(); return tab ? tab.zoom || "" : ""; },
-        newChoices() {
-            const kinds = this.options.kinds || ["apps"];
-            const choices = [];
-            if (kinds.includes("command")) choices.push({ key: "command", kind: "command", label: this.labels.command, icon: KIND_ICONS.command });
-            choices.push({ key: "apps", kind: "apps", label: this.labels.apps, icon: KIND_ICONS.apps });
-            if (kinds.includes("host")) for (const profile of this.options.profiles || [])
-                choices.push({ key: "host-" + profile.name, kind: "host", profile: profile.name, label: profile.title || profile.name, icon: KIND_ICONS.host });
-            return choices;
-        },
-        firstChoices() {
-            return [{ label: this.labels.default, value: "" }].concat(this.newChoices.map((choice) => ({ label: choice.label, value: choice.key })));
-        }
+        newChoices() { return this.ready ? moqui.terminal.choices() : []; }
     },
     watch: {
         active() { const tab = this.tab(); if (tab) this.focusPane(tab.focus); this.save(); }
@@ -527,29 +449,6 @@ module.exports = {
             return notify === "off" ? this.labels.notifyOff : notify === "all" ? this.labels.notifyAll : this.labels.notifyDefault;
         },
         cycleNotify(id) { this.store().cycleNotify(id).catch((err) => this.notify(err)); },
-        // ---- settings ----
-        openSettings() {
-            this.draft = Object.assign({}, this.store().state.settings);
-            let own = [];
-            try { own = JSON.parse((moqui.config && moqui.config.preferences && moqui.config.preferences.TERMINAL_PROFILES) || "[]"); } catch (e) { own = []; }
-            this.profileDraft = (Array.isArray(own) ? own : []).map((profile) => ({ name: profile.name || "", command: profile.command || "",
-                args: Array.isArray(profile.args) ? profile.args.join(" ") : profile.args || "", directory: profile.directory || "", agent: !!profile.agent }));
-            this.settingsOpen = true;
-        },
-        saveSettings() {
-            this.store().saveSettings(this.draft);
-            if (!this.canHost) return;
-            const own = this.profileDraft.filter((profile) => profile.name.trim() && profile.command.trim()).map((profile) => ({
-                name: profile.name.trim(), command: profile.command.trim(), args: profile.args.trim(), directory: profile.directory.trim(), agent: profile.agent }));
-            const vm = moqui.webrootVue || {};
-            const text = JSON.stringify(own);
-            if (moqui.config && moqui.config.preferences) moqui.config.preferences.TERMINAL_PROFILES = text;
-            if (vm.setPreference) Promise.resolve(vm.setPreference("TERMINAL_PROFILES", text)).then(() => {
-                // the New menu lists the profiles the server resolves
-                this.terminalState.options = null;
-                this.store().refresh();
-            });
-        },
         // the terminal's own keys (§9.5): Ctrl+Shift chords, which xterm.js passes over, rebindable as moqui.keymap actions;
         // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are)
         keyBindings() {
@@ -564,6 +463,7 @@ module.exports = {
                 { keys: "Ctrl+Shift+F", action: "terminalFind", label: localize("Find in the terminal"), run: () => { const pane = this.focusedSession(); if (pane) this.store().openSearch(pane); } },
                 { keys: "Ctrl+Shift+ArrowUp", action: "terminalPreviousPrompt", label: localize("Previous prompt"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpPrompt(key, true); } },
                 { keys: "Ctrl+Shift+ArrowDown", action: "terminalNextPrompt", label: localize("Next prompt"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpPrompt(key, false); } },
+                { keys: "Ctrl+Shift+End", action: "terminalEnd", label: localize("Jump to the end of the output"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpToEnd(key); } },
                 { keys: "Ctrl+Shift+G", action: "terminalLeave", label: localize("Leave the terminal"), run: () => { const canvas = document.getElementById("m-canvas"); if (canvas) { canvas.setAttribute("tabindex", "-1"); canvas.focus(); } } }
             ];
         }

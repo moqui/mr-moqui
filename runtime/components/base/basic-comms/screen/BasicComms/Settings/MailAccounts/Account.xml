@@ -89,13 +89,13 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <transition name="setMemberPermission">
-        <service-call name="org.moqui.mail.EmailClientServices.add#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId,
+        <service-call name="org.moqui.mail.EmailClientServices.add#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId,
                 permissionEnumId:permissionEnumId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="removeMember">
-        <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId}"/>
+        <service-call name="org.moqui.mail.EmailClientServices.remove#EmailAccountUser" in-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId}"/>
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
@@ -567,12 +567,13 @@ along with this software (see the LICENSE.md file). If not, see
                             <form-list name="AccountMembers" list="memberRows" transition="setMemberPermission" paginate="false" skip-header="true">
                                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                                 <field name="userId"><default-field><hidden/></default-field></field>
+                                <field name="emailAccountUserId"><default-field><hidden/></default-field></field>
                                 <field name="name"><default-field title="Who"><display/></default-field></field>
                                 <field name="permissionEnumId"><default-field title="May"><drop-down submit-on-select="true">
                                     <option key="EapRead" text="Read"/><option key="EapSend" text="Read and send"/><option key="EapManage" text="Manage"/></drop-down></default-field></field>
                                 <field name="remove" align="right"><default-field title="">
                                     <link url="removeMember" link-type="hidden-form-link" icon="sym_o_person_remove" text="" tooltip="Remove" style="m-btn-flat"
-                                            confirmation="Stop sharing this account with ${name}?" parameter-map="{emailAccountId:emailAccountId, userId:userId}"/>
+                                            confirmation="Stop sharing this account with ${name}?" parameter-map="{emailAccountId:emailAccountId, userId:userId, emailAccountUserId:emailAccountUserId}"/>
                                 </default-field></field>
                             </form-list>
                             <label type="p" text="Nobody shares it yet." style="m-muted q-pa-sm q-mb-none" condition="!memberRows.length"/>

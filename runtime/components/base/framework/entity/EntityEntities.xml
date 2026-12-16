@@ -25,6 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="pkPrimaryValue" type="text-medium"/>
         <field name="pkSecondaryValue" type="text-medium"/>
         <field name="pkRestCombinedValue" type="text-medium"/>
+        <!-- Named identity at the time of the change (F6). The original key survives translation during import.
+            Pre-existing rows keep their positional values. Only fields marked audit-identity enter the business key. -->
+        <field name="originalKeyJson" type="text-very-long"/>
+        <field name="businessIdentityJson" type="text-very-long"/>
         <field name="oldValueText" type="text-long"/>
         <field name="newValueText" type="text-long"/>
         <field name="changeReason" type="text-medium"/>
@@ -32,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changedByUserId" type="text-medium"/>
         <field name="changedInVisitId" type="text-medium"/>
         <field name="artifactStack" type="text-long"/>
-        <!-- not in Java (plans/Data-Model-Review.md F6, fault S8): the rows of one write of one record share changeId, the
+        <!-- not in Java (plans/archive/Data-Model-Review.md F6, fault S8): the rows of one write of one record share changeId, the
             auditHistorySeqId of its first row, and changedDate; changeOperation is create, update or delete (a delete logs
             each audited field's value as oldValueText). Both are empty on rows from before them. -->
         <field name="changeId" type="id"/>
@@ -44,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="ENTAUDLOG_PKPRIM"><index-field name="pkPrimaryValue"/></index>
         <!-- the changes by the second key value: an association's other side ("what was this person on") -->
         <index name="ENTAUDLOG_ENTPKSEC"><index-field name="changedEntityName"/><index-field name="pkSecondaryValue"/></index>
+        <!-- the changes by the rest of the key: a grant period's group, as its key is now the period id (K1, R18) -->
+        <index name="ENTAUDLOG_ENTPKREST"><index-field name="changedEntityName"/><index-field name="pkRestCombinedValue"/></index>
     </entity>
 
     <entity entity-name="SequenceValueItem" package="moqui.entity" use="transactional" cache="never">
@@ -359,8 +365,10 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="AGM"/>
     </view-entity>
     <entity entity-name="EntitySyncHistory" package="moqui.entity.sync" use="nontransactional" cache="never">
-        <field name="entitySyncId" type="id" is-pk="true"/>
-        <field name="startDate" type="date-time" is-pk="true"/>
+        <field name="entitySyncHistoryId" type="id" is-pk="true"
+                default="ec.entity.sequencedIdPrimary('moqui.entity.sync.EntitySyncHistory')"/>
+        <field name="entitySyncId" type="id" not-null="true" create-only="true"/>
+        <field name="startDate" type="date-time" not-null="true" create-only="true"/>
         <field name="finishDate" type="date-time"/>
         <field name="statusId" type="id"/>
         <field name="exclusiveFromTime" type="date-time"/>
@@ -372,10 +380,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="errorMessage" type="text-long"/>
         <relationship type="one" related="moqui.entity.sync.EntitySync"/>
         <relationship type="one" title="EntitySync" related="moqui.basic.StatusItem"/>
+        <index name="ENTITY_SYNC_HIST_SYNC"><index-field name="entitySyncId"/><index-field name="startDate"/></index>
     </entity>
+    <!-- Retired under Data-Model-Review R2 (Unwritten-Legacy group A): nothing writes or reads it. Keep the Java table in the source snapshot.
     <entity entity-name="EntitySyncRemove" package="moqui.entity.sync" use="nontransactional" cache="never">
         <field name="entitySyncRemoveId" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="primaryKeyRemoved" type="text-long"/>
     </entity>
+    -->
 </entities>

@@ -19,7 +19,7 @@
 use revue::layout::Rect;
 
 use super::state::{Row, RowKind};
-use super::{Area, Card, PANE_WIDTH};
+use super::{plan, Area, Card, PANE_WIDTH};
 use crate::layout::{display_width, truncate_width, wrap, Breakpoints};
 use crate::session::Session;
 use crate::theme::{Glyph, Role};
@@ -71,6 +71,9 @@ pub fn place(session: &Session, width: u16, breakpoints: &Breakpoints) -> Option
 /// The key line while the pane has the keys.
 pub fn key_line(session: &Session) -> String {
     match session.assist().area {
+        Area::Composer if !session.assist().modes().is_empty() => {
+            " Enter=Send  Shift+Tab=Mode  F4=Lines  Tab=Next  Alt+X=Stop  F10=Assist  F2=Close  Esc=Screen"
+        }
         Area::Composer => " Enter=Send  F4=Lines  Tab=Next  Alt+X=Stop  F10=Assist  F2=Close  Esc=Screen",
         Area::Cards => " Enter=Review  Up/Down=Card  Tab=Next  o=Canvas  F10=Assist  Esc=Screen",
         Area::Transcript => " Up/Down/PgUp/PgDn=Scroll  Tab=Next  o=Canvas  F10=Assist  Esc=Screen",
@@ -122,10 +125,23 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     // the composer and the status line
     let composer_row = bottom - 1;
     let on_composer = focused && assist.area == Area::Composer;
-    let mark = format!("{} ", paint.theme.glyph(Glyph::Crumb));
+    let crumb = paint.theme.glyph(Glyph::Crumb);
+    // the mode by its name, its color beside it
+    let mode = (!assist.modes().is_empty()).then(|| {
+        let role = match thread.mode() {
+            plan::PLAN => Role::Info,
+            plan::AUTO => Role::Warning,
+            _ => Role::Muted,
+        };
+        (plan::label(thread.mode(), assist.for_assist()), role)
+    });
+    let mark = mode.map_or_else(|| format!("{crumb} "), |(name, _)| format!("{name} {crumb} "));
     let field = Look::role(Role::Field).focused(on_composer);
     paint.fill_row(x, composer_row, room, field);
     paint.fixed(x, composer_row, &mark, field, room);
+    if let Some((name, role)) = mode {
+        paint.fixed(x, composer_row, name, Look::role(role).bold(), room);
+    }
     let inner = room.saturating_sub(display_width(&mark));
     let text_x = x + u16::try_from(display_width(&mark)).unwrap_or(2);
     if assist.composer.is_empty() && !on_composer {
@@ -156,6 +172,9 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let status_row = composer_row - 1;
     let (status, look) = match &assist.bootstrap {
         Some(boot) if !boot.enabled => (boot.reason.clone(), Look::role(Role::Negative)),
+        _ if assist.composer.starts_with('/') && !assist.composer.contains(char::is_whitespace) => {
+            (plan::help(assist.modes()), Look::role(Role::Muted))
+        }
         _ if !thread.owner.following && !thread.owner.client_id.is_empty() && thread.active_run.is_some() => {
             ("Following in another window".to_string(), Look::role(Role::Muted))
         }
@@ -259,6 +278,19 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
         match card {
             Card::Approval(at) => {
                 let card = &thread.approvals[at];
+                if let Some(plan) = &card.plan {
+                    push(
+                        &format!("! {}", card.summary),
+                        Look::role(Role::Warning).bold().focused(focused),
+                    );
+                    for line in plan.lines() {
+                        push(&line, Look::role(Role::Text));
+                    }
+                    for choice in plan::choices(assist.for_assist(), plan.next.iter().any(|mode| mode == plan::AUTO)) {
+                        push(&format!("[ {choice} ]"), Look::role(Role::Primary));
+                    }
+                    continue;
+                }
                 let kind = if card.classification.is_empty() {
                     String::new()
                 } else {

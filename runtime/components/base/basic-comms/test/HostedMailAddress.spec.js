@@ -100,9 +100,18 @@ feature("only a mail administrator sets a hosted account's quota, which clears i
         const held = as(HOLDER, "create#EmailAccount", { accountKindEnumId: "EakHosted", emailAddress: `quota-${run}@hosted.example.invalid` })
         // the user manages it too, but is no mail administrator
         const shared = as(HOLDER, "add#EmailAccountUser", { emailAccountId: held.emailAccountId, userId: USER, permissionEnumId: "EapManage" })
-        sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", held.emailAccountId).one()
-            .set("quotaFullDate", ec.user.nowTimestamp).update())
-        const read = () => sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", held.emailAccountId).one())
+        // the mark is the account's sync state (EmailAccountSync, plans/archive/Data-Model-Review.md D4): writing it leaves the
+        // account's own row (its lastUpdatedStamp) as it was
+        const stampOf = () => String(sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", held.emailAccountId)
+            .useCache(false).one()).lastUpdatedStamp)
+        const stampBefore = stampOf()
+        sys(() => {
+            const state = ec.entity.makeValue("moqui.basic.email.EmailAccountSync")
+            state.setFields({ emailAccountId: held.emailAccountId, quotaFullDate: ec.user.nowTimestamp }, true, null, null)
+            state.createOrUpdate()
+        })
+        const stampAfterMark = stampOf()
+        const read = () => sys(() => ec.entity.find("moqui.basic.email.EmailAccountAndSync").condition("emailAccountId", held.emailAccountId).one())
         const byOwner = as(USER, "update#EmailAccount", { emailAccountId: held.emailAccountId, quotaBytes: "1" })
         const afterOwner = read()
         const notNumber = as(HOLDER, "update#EmailAccount", { emailAccountId: held.emailAccountId, quotaBytes: "lots" })
@@ -110,9 +119,10 @@ feature("only a mail administrator sets a hosted account's quota, which clears i
         const afterHolder = read()
         const cleared = as(HOLDER, "update#EmailAccount", { emailAccountId: held.emailAccountId, quotaBytes: "" })
         const afterClear = read()
-        return { shared, byOwner, afterOwner, notNumber, byHolder, afterHolder, cleared, afterClear }
+        return { shared, byOwner, afterOwner, notNumber, byHolder, afterHolder, cleared, afterClear, stampBefore, stampAfterMark }
     },
-    then({ shared, byOwner, afterOwner, notNumber, byHolder, afterHolder, cleared, afterClear }) {
+    then({ shared, byOwner, afterOwner, notNumber, byHolder, afterHolder, cleared, afterClear, stampBefore, stampAfterMark }) {
+        stampAfterMark == stampBefore
         shared.error == ""
         byOwner.error.includes("mail administrator")
         afterOwner.quotaBytes == null

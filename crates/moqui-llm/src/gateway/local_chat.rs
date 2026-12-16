@@ -148,7 +148,10 @@ fn api_event(event: ProviderEvent) -> Option<api::Event> {
         ProviderEvent::ToolEnd { .. } => api::Event::ToolEnd,
         ProviderEvent::Usage(usage) => api::Event::Usage(api_usage(&usage)),
         ProviderEvent::UsageEstimated => api::Event::UsageEstimated,
-        ProviderEvent::Finish(_) | ProviderEvent::Started { .. } | ProviderEvent::Replay(_) => return None,
+        ProviderEvent::Finish(_)
+        | ProviderEvent::Started { .. }
+        | ProviderEvent::Replay(_)
+        | ProviderEvent::Declined(_) => return None,
     })
 }
 

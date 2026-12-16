@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::attach;
 use super::host::HostAccess;
-use crate::term::drive::{matched, Until};
+use crate::term::drive::{Until, Watch};
 use crate::term::screen::Scope;
 use crate::term::session::{Kind, Session};
 
@@ -133,17 +133,10 @@ pub(crate) async fn wait(access: &HostAccess, rest: &str) -> String {
         Err(why) => return format!("wait: {why}"),
     };
     let deadline = Instant::now() + timeout;
-    let from_event = session.last_event();
+    let mut watch = Watch::begin(&session, None);
     let found = loop {
-        let screen = match until.pattern {
-            Some(_) => {
-                session
-                    .screen(Scope::Last(usize::from(session.info().rows.max(1))), false)
-                    .await
-            }
-            None => None,
-        };
-        if let Some(found) = matched(&session, &until, from_event, screen.as_ref()) {
+        let seen = watch.reading(&session, &until).read(&session).await;
+        if let Some(found) = watch.matched(&session, &until, seen) {
             break found;
         }
         if Instant::now() >= deadline {

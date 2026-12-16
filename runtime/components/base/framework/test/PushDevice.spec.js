@@ -583,7 +583,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             return value
         }
         const clear = () => sys(() => {
-            ec.entity.find("moqui.llm.LlmApiClient").condition("clientId", client).deleteAll()
+            ec.entity.find("moqui.llm.LlmApiClient").condition("llmApiClientId", client).deleteAll()
             ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", group).deleteAll()
             ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", group).deleteAll()
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", group).deleteAll()
@@ -600,7 +600,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
                 })
                 const unnamed = speechOf()
                 const open = withConf("llm-facade/gateway@require-client", "false", speechOf)
-                const row = sys(() => make("moqui.llm.LlmApiClient", {clientId: client, userId: JOHN, loginKey: phone.hash, scopes: "a2a, gateway"}))
+                const row = sys(() => make("moqui.llm.LlmApiClient", {llmApiClientId: client, userId: JOHN, loginKey: phone.hash, scopes: "a2a, gateway"}))
                 const named = speechOf()
                 sys(() => {
                     row.disabled = "Y"

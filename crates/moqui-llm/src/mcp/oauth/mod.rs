@@ -378,11 +378,11 @@ pub fn grant_of_key(facade: &EntityFacade, hash: &str) -> Result<Option<Access>,
     if millis(&grant, "refreshExpireDate").is_none_or(|end| at > end) {
         return Ok(None);
     }
-    let grant_id = text_of(&grant, "grantId").unwrap_or_default();
+    let grant_id = text_of(&grant, "mcpOAuthGrantId").unwrap_or_default();
     if millis(&grant, "lastUsedDate").is_none_or(|used| at - used > USE_NOTE_MILLIS) {
         let noted = facade
             .find(GRANT)?
-            .eq("grantId", Value::string(&grant_id))
+            .eq("mcpOAuthGrantId", Value::string(&grant_id))
             .update_all([("lastUsedDate".to_string(), stamp(at))]);
         if let Err(error) = noted {
             tracing::warn!("the MCP OAuth grant {grant_id}'s use was not noted: {error}");
@@ -448,7 +448,7 @@ pub fn clean(facade: &EntityFacade, at: i64) -> Result<(i64, i64), Error> {
         if at - used < UNUSED_CLIENT_MILLIS {
             continue;
         }
-        let client_id = text_of(row, "clientId").unwrap_or_default();
+        let client_id = text_of(row, "mcpOAuthClientId").unwrap_or_default();
         match delete_unused(facade, row, &client_id) {
             Ok(true) => clients += 1,
             Ok(false) => {}
@@ -460,7 +460,12 @@ pub fn clean(facade: &EntityFacade, at: i64) -> Result<(i64, i64), Error> {
 
 /// Delete a client's row when no grant names it: whether it did.
 fn delete_unused(facade: &EntityFacade, row: &EntityValue, client_id: &str) -> Result<bool, Error> {
-    if facade.find(GRANT)?.eq("clientId", Value::string(client_id)).count()? > 0 {
+    if facade
+        .find(GRANT)?
+        .eq("mcpOAuthClientId", Value::string(client_id))
+        .count()?
+        > 0
+    {
         return Ok(false);
     }
     row.delete(facade)?;
@@ -501,17 +506,20 @@ fn delete_mcp_oauth_client(parameters: &Parameters, facade: &EntityFacade) -> Ou
     }
     let client_id = param(parameters, "clientId");
     let _authz = authz_off();
-    let grants = facade.find(GRANT)?.eq("clientId", Value::string(&client_id)).list()?;
+    let grants = facade
+        .find(GRANT)?
+        .eq("mcpOAuthClientId", Value::string(&client_id))
+        .list()?;
     for grant in grants.iter() {
-        revoke_grant(facade, &text_of(grant, "grantId").unwrap_or_default());
+        revoke_grant(facade, &text_of(grant, "mcpOAuthGrantId").unwrap_or_default());
     }
     facade
         .find(GRANT)?
-        .eq("clientId", Value::string(&client_id))
+        .eq("mcpOAuthClientId", Value::string(&client_id))
         .delete_all()?;
     facade
         .find(CLIENT)?
-        .eq("clientId", Value::string(&client_id))
+        .eq("mcpOAuthClientId", Value::string(&client_id))
         .delete_all()?;
     Ok(BTreeMap::new())
 }

@@ -236,11 +236,11 @@ feature('a data document gives every field it defines, its expression field read
             updates: [{ pk: { dataDocumentId: 'GridSpecDoc', fieldSeqId: '03' }, fields: { fieldPath: '(1)' } }] })
         // an expression over an encrypted field or password material reads without it
         asAdmin(() => {
-            call('create#moqui.monitor.ScrapeTarget', { targetId: 'GRID_SPEC_T', url: 'http://localhost:1/metrics',
+            call('create#moqui.monitor.ScrapeTarget', { scrapeTargetId: 'GRID_SPEC_T', url: 'http://localhost:1/metrics',
                 bearerToken: 'grid-spec-secret' })
             call('create#moqui.entity.document.DataDocument', { dataDocumentId: 'GridSpecTokenDoc', documentName: 'Grid spec token',
                 primaryEntityName: 'moqui.monitor.ScrapeTarget' })
-            call('create#moqui.entity.document.DataDocumentField', { dataDocumentId: 'GridSpecTokenDoc', fieldSeqId: '01', fieldPath: 'targetId' })
+            call('create#moqui.entity.document.DataDocumentField', { dataDocumentId: 'GridSpecTokenDoc', fieldSeqId: '01', fieldPath: 'scrapeTargetId' })
             call('create#moqui.entity.document.DataDocumentField', { dataDocumentId: 'GridSpecTokenDoc', fieldSeqId: '02',
                 fieldPath: 'bearerToken', fieldNameAlias: 'renamedToken' })
             call('create#moqui.entity.document.DataDocumentField', { dataDocumentId: 'GridSpecTokenDoc', fieldSeqId: '03',
@@ -254,7 +254,7 @@ feature('a data document gives every field it defines, its expression field read
                 fieldPath: "('p:' + pw)", fieldNameAlias: 'pwShown' })
         })
         const token = invoke(D + 'get#DataGridRows', { source: { type: 'entity', entityName: 'DataDocument.GridSpecTokenDoc',
-            conditions: { targetId: 'GRID_SPEC_T' } }, page: 1, size: 5 })
+            conditions: { scrapeTargetId: 'GRID_SPEC_T' } }, page: 1, size: 5 })
         const user = invoke(D + 'get#DataGridRows', { source: { type: 'entity', entityName: 'DataDocument.GridSpecUserDoc',
             conditions: { userId: 'GRID_PLAIN_USER' } }, page: 1, size: 5 })
         return { columns, rows, sorted, conditioned, exported, text, planted, token, user }
@@ -292,7 +292,7 @@ feature('a grid view of SQL is stored only by a user who may run SQL, and is mar
         const own = invoke(D + 'store#GridView', { description: 'Spec SQL view', sourceJson: JSON.stringify({ source: sql }) })
         const views = invoke(D + 'find#GridViews', {}).gridViews
         for (const viewId of [own.viewId, plainEntity.viewId]) asAdmin(() =>
-            ec.entity.find('moqui.database.GridView').condition({ viewId }).deleteAll())
+            ec.entity.find('moqui.database.GridView').condition({ gridViewId: viewId }).deleteAll())
         return { planted, plantedNested, plainEntity, own, views }
     },
     then({ planted, plantedNested, plainEntity, own, views }) {

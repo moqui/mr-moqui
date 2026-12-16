@@ -34,9 +34,10 @@
 const NUMBER = 'moqui.call.PhoneNumber'
 const POLICY = 'moqui.call.VoicePolicy'
 const RULE = 'moqui.call.SmsSpamRule'
+const RULE_STATE = 'moqui.call.SmsSpamRuleState'
 const KNOWN = 'moqui.call.SmsSpamNumber'
 const VOTE = 'moqui.call.SmsSpamVote'
-const COUNT = 'moqui.call.SmsSendCount'
+const countersApi = ec.resource.script('component://framework/service/org/moqui/BucketCounter.js')
 const LIST = 'moqui.call.CallerList'
 const ENTRY = 'moqui.call.CallerListEntry'
 const SETTING = 'moqui.call.CallHandlingSetting'
@@ -192,24 +193,13 @@ function today() {
 }
 
 /**
- * A lookup of the day reserved (SmsSendCount lookup, by delta 1) or given back (delta -1), in a transaction of its own so
+ * A lookup of the day reserved (BucketCounter lookup, by delta 1) or given back (delta -1), in a transaction of its own so
  * its row lock is not held through the provider's answer. A reserve answers false when the day's limit is reached.
  */
-function countLookup(max, delta) {
+function countLookup(day, max, delta) {
   let reserved = false
   ec.transaction.runRequireNew(null, 'The day\'s number lookups were not counted', () => {
-    const day = today()
-    const row = find(COUNT).condition({ counterKey: 'lookup', dayDate: day }).forUpdate(true).one()
-    if (delta > 0 && row && Number(row.sentCount || 0) >= max) return
-    if (row) {
-      row.setFields({ sentCount: Math.max(0, Number(row.sentCount || 0) + delta), lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      row.update()
-    } else if (delta > 0) {
-      const made = ec.entity.makeValue(COUNT)
-      made.setFields({ counterKey: 'lookup', dayDate: day, sentCount: 1, lastSentDate: ec.user.nowTimestamp }, true, null, null)
-      made.create()
-    }
-    reserved = true
+    reserved = countersApi.sms('lookup', day, delta, max).allowed
   })
   return reserved
 }
@@ -220,7 +210,8 @@ function lookupOf(number, chatBridgeId, pol) {
   if (kept && kept.lookupJson && ms(kept.lookupDate) > nowMs() - pol.smsSpamLookupDays * 86400000) {
     try { return JSON.parse(kept.lookupJson) } catch (err) { /* asked again */ }
   }
-  if (!countLookup(pol.smsSpamLookupMaxPerDay, 1)) {
+  const day = today()
+  if (!countLookup(day, pol.smsSpamLookupMaxPerDay, 1)) {
     ec.logger.warn(`Spam filter: the day's ${pol.smsSpamLookupMaxPerDay} number lookups are used; ${number} not looked up`)
     return null
   }
@@ -239,7 +230,7 @@ function lookupOf(number, chatBridgeId, pol) {
   if (out.reasonCode) {
     if (out.reasonCode === 'failed' && out.error) ec.logger.warn(`Spam filter: the lookup of ${number} failed: ${out.error}`)
     // a lookup that failed is not counted against the day
-    if (out.reasonCode === 'failed') countLookup(pol.smsSpamLookupMaxPerDay, -1)
+    if (out.reasonCode === 'failed') countLookup(day, pol.smsSpamLookupMaxPerDay, -1)
     return null
   }
   const found = { lineType: out.lineType || null, carrierName: out.carrierName || null, callerName: out.callerName || null }
@@ -363,13 +354,22 @@ function noteJudged(p) {
   return {}
 }
 
+/**
+ * The rules' counts are their SmsSpamRuleState (D4): each judged text counts there, so it never rewrites a rule the admin
+ * sets. The rule's row is locked, not written, so two texts that match it take turns.
+ */
 function countRules(ruleIds, field, hitDate) {
   for (const smsSpamRuleId of Array.from(new Set(ruleIds))) {
-    const rule = find(RULE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()
-    if (!rule) continue
-    rule.set(field, Number(rule[field] || 0) + 1)
-    if (hitDate) rule.set('lastHitDate', ec.user.nowTimestamp)
-    rule.update()
+    if (!find(RULE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()) continue
+    let state = find(RULE_STATE).condition('smsSpamRuleId', smsSpamRuleId).forUpdate(true).one()
+    if (!state) {
+      state = ec.entity.makeValue(RULE_STATE)
+      state.setFields({ smsSpamRuleId, hitCount: 0, notSpamCount: 0, spamCount: 0 }, true, null, null)
+      state.create()
+    }
+    state.set(field, Number(state[field] || 0) + 1)
+    if (hitDate) state.set('lastHitDate', ec.user.nowTimestamp)
+    state.update()
   }
 }
 
@@ -566,10 +566,14 @@ function notAdmin() {
 function getFilter() {
   const refusal = notAdmin()
   if (refusal) return refusal
-  return { settings: policy(), ruleList: Array.from(find(RULE).orderBy('ruleTypeEnumId').orderBy('pattern').list()).map((rule) => ({
-    smsSpamRuleId: rule.smsSpamRuleId, ruleTypeEnumId: rule.ruleTypeEnumId, pattern: rule.pattern || null, weight: Number(rule.weight || 0),
-    description: rule.description || null, disabled: rule.disabled === 'Y', hitCount: Number(rule.hitCount || 0),
-    notSpamCount: Number(rule.notSpamCount || 0), spamCount: Number(rule.spamCount || 0), lastHitDate: rule.lastHitDate || null })),
+  const states = new Map(Array.from(find(RULE_STATE).list()).map((row) => [row.smsSpamRuleId, row]))
+  return { settings: policy(), ruleList: Array.from(find(RULE).orderBy('ruleTypeEnumId').orderBy('pattern').list()).map((rule) => {
+    const state = states.get(rule.smsSpamRuleId) || {}
+    return {
+      smsSpamRuleId: rule.smsSpamRuleId, ruleTypeEnumId: rule.ruleTypeEnumId, pattern: rule.pattern || null, weight: Number(rule.weight || 0),
+      description: rule.description || null, disabled: rule.disabled === 'Y', hitCount: Number(state.hitCount || 0),
+      notSpamCount: Number(state.notSpamCount || 0), spamCount: Number(state.spamCount || 0), lastHitDate: state.lastHitDate || null }
+  }),
     voteList: votesList(), trustVotes: TRUST_VOTES }
 }
 
@@ -652,7 +656,10 @@ function deleteRule(p) {
   const refusal = notAdmin()
   if (refusal) return refusal
   const rule = blank(p.smsSpamRuleId) ? null : one(RULE, { smsSpamRuleId: p.smsSpamRuleId })
-  if (rule) rule.delete()
+  if (rule) {
+    find(RULE_STATE).condition('smsSpamRuleId', rule.smsSpamRuleId).deleteAll()
+    rule.delete()
+  }
   return {}
 }
 

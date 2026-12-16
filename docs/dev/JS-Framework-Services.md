@@ -35,6 +35,41 @@ ec.service.special().name("my.Services.notify#Shipped").parameters({ shipmentId 
 
 The builder members (`disableAuthz()`, `requireNewTransaction()`, `softValidate()`, `transactionTimeout()`, ...) are in [JS-Core-API](JS-Core-API.md). Writing a service is in [JS-Service-Scripts](JS-Service-Scripts.md), and what a failed call does to the transaction is in [Services](../logic/Services.md).
 
+### Retrying a keyed action
+
+For a client mutation, call `org.moqui.edge.ClientSyncServices.claim#ClientRequest` with `serviceName` and
+`clientRef` before doing work. Return its result when `duplicate` is true. Otherwise, in the same transaction,
+perform the action and call `store#ClientRequest` with the result. References are per user and service. A retry
+with different parameters returns the original answer. Use a new reference for a new action.
+
+For an action whose inputs must match, load
+`ec.resource.script("component://framework/service/org/moqui/OperationReceipt.js")`. Check access on every call.
+Use `once(request, action, kept)` in a transaction. Supply a code-owned `receiptKind`, `operationType`, raw
+`callerKey`, any `scopeKey` and a digest of the relevant input in `requestHash`. Omit `globalKey` unless
+preserving a globally reserved key. The scoped key hashes a JSON tuple including the current user. The receipt
+compares each original part on replay. An overlapping insert may need a retry in a new transaction. A result
+with `applied: true` consumes the key. Return safe fields only, using the optional `kept` callback to select them.
+The daily cleanup removes receipts with an elapsed `expireDate`. Keep durable business facts on their own records.
+When a completed result no longer stands (every message a send made was undone, so a resend is a new send), read the
+receipt locked with `previous(request, true)` and pass it to `reopen(row)` in the same transaction: the next completion
+records the new result, and a rollback keeps the old one. Never write the receipt's fields yourself.
+
+For a preview, `confirm(request, domain)` also requires `previewId`, `fingerprint` and `requestHash`. The domain
+provides `authorized()`, `lockPreview(id)`, `recalculate(preview)` and `apply(preview)`. Lock the preview row
+for update and return its `expireDate` and `fingerprint`. The first application requires an unexpired preview
+and a matching recalculated fingerprint. An authorized retry with matching inputs gets the recorded result
+even after the preview expires. For a single-use preview, mark it consumed inside `apply` and refuse
+consumed previews in `lockPreview` so a second caller key cannot apply the same preview again.
+The end is exclusive unless the domain includes `inclusiveEnd: true` on the locked preview.
+A split claim and completion service can check that boundary with `current(expireDate, inclusiveEnd)`.
+
+Mantle's signed-in posting services use `EntityLib.operation` and `complete` in the posting transaction.
+A preflight that may skip a new operation passes `false` as the fifth argument and calls `beginPosting(op)`
+after deciding to proceed. A failed write must roll back the claim. Payment runs can resume an incomplete
+run under the same key. Retain the audited `PostingOperation` for stock and ledger history, alongside the
+non-expiring receipt. A bearer link with no signed-in user keeps its domain's capability checks and original
+posting record. It has no access to a user's receipts.
+
 ### Service names
 
 A service's name is the path of its file below a component's `service/` directory with dots, then `verb#noun`: `service/org/moqui/impl/UserServices.xml` with `<service verb="update" noun="Password">` is `org.moqui.impl.UserServices.update#Password`. A service with no noun is `path.verb` (`org.moqui.impl.BasicServices.noop`).
@@ -285,6 +320,7 @@ The files directly under `org/moqui` hold the interfaces that have kept their Ja
 | `EmailClientServices.count#UnreadEmail` | `userId` → `unreadCount`, `unreadThreadCount`, `accountCountMap` |
 | `EmailClientServices.import#EmailMessages` | `emailFolderId*`, `file`, `fileList`, `location` or `messageText` → `importedCount`, `duplicateCount`, `failedCount` (`.eml` and `.mbox`) |
 | `EmailClientServices.run#EmailRules` | `emailAccountId`, `emailFolderId`, `emailRuleId`, `dryRun` → `matchedCount`, `actionCount`, `matchList` |
+| `EmailClientServices.create#EmailRule`, `update#EmailRule`, `find#EmailRules` | `ruleName`, `emailAccountId`, `matchAllEnumId`, `conditionList` of `{field, operator, value, header}`, `actionList` of `{action, value}` (or `conditionsJson`, `actionsJson` text) → `emailRuleId`; `ruleList`. The lists are kept as `EmailRuleCondition` and `EmailRuleAction` rows; a component's own rules (demo data) write them with `store#EmailRuleLines`, authorization disabled |
 
 `EmailClientServices` has about ninety services: folders and labels, identities, rules, out of office, text blocks, saved searches, OAuth sign-in of accounts ([Mail-OAuth](../interfaces/Mail-OAuth.md)), scheduled send and snooze jobs, and the change log the clients sync from. Read `runtime/components/base/framework/service/org/moqui/mail/EmailClientServices.xml`.
 

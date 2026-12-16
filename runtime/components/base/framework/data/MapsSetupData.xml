@@ -21,8 +21,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.maps.MapLayer layerId="OUTLINE_NE110" layerName="Country outlines" formatEnumId="MLF_TOPOJSON"
             description="Natural Earth 1:110m country outlines (world-atlas), served by this server"
             sourceUrl="/libs/naturalearth/countries-110m.json" crs="EPSG:4326" minZoom="0" maxZoom="6"
-            attribution="Natural Earth" sourceEdition="4.1.0" isBasemap="Y"/>
-    <moqui.maps.MapProfile profileId="OUTLINE" profileName="Outline" basemapLayerId="OUTLINE_NE110"
+            attribution="Natural Earth" isBasemap="Y"/>
+    <moqui.maps.MapLayerSource layerId="OUTLINE_NE110" sourceEdition="4.1.0"/>
+    <moqui.maps.MapProfile mapProfileId="OUTLINE" profileName="Outline" basemapLayerId="OUTLINE_NE110"
             description="Country outlines only, with no outside request: the installation default until a basemap is configured"
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="N" allowedOverrides="layers,extent,units"/>
 
@@ -36,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.maps.MapLayer layerId="OPENFREEMAP_LIBERTY" layerName="OpenFreeMap Liberty" providerId="OPENFREEMAP"
             formatEnumId="MLF_VECTOR_STYLE" styleLocation="https://tiles.openfreemap.org/styles/liberty" crs="EPSG:3857"
             minZoom="0" maxZoom="20" isBasemap="Y"/>
-    <moqui.maps.MapProfile profileId="OPENFREEMAP" profileName="OpenFreeMap" basemapLayerId="OPENFREEMAP_LIBERTY"
+    <moqui.maps.MapProfile mapProfileId="OPENFREEMAP" profileName="OpenFreeMap" basemapLayerId="OPENFREEMAP_LIBERTY"
             description="The OpenFreeMap Liberty basemap, loaded by the browser from tiles.openfreemap.org"
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="Y" allowedOverrides="basemap,layers,extent,units"
             disabled="Y"/>
@@ -53,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.maps.MapLayer layerId="USGS_TOPO" layerName="USGS Topo" providerId="USGS_NATIONAL_MAP" formatEnumId="MLF_WMTS"
             ogcLayers="USGSTopo" ogcMatrixSet="GoogleMapsCompatible" crs="urn:ogc:def:crs:EPSG::3857" minZoom="0" maxZoom="16"
             minLongitude="-180" minLatitude="-15" maxLongitude="180" maxLatitude="72" isBasemap="Y"/>
-    <moqui.maps.MapProfile profileId="USGS_TOPO" profileName="USGS Topo" basemapLayerId="USGS_TOPO"
+    <moqui.maps.MapProfile mapProfileId="USGS_TOPO" profileName="USGS Topo" basemapLayerId="USGS_TOPO"
             description="The USGS topographic basemap (the United States), loaded by the browser from basemap.nationalmap.gov"
             centerLongitude="-98.5" centerLatitude="39.5" zoom="4" externalAccess="Y" allowedOverrides="basemap,layers,extent,units"
             disabled="Y"/>
@@ -92,7 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
             description="The same regional Protomaps archive, drawn with the Protomaps dark style (register the same location)"
             styleLocation="/libs/protomaps/dark.json" assetsLocation="/libs/protomaps" crs="EPSG:3857"
             attribution="Protomaps&#10;© OpenStreetMap" isBasemap="Y" disabled="Y"/>
-    <moqui.maps.MapProfile profileId="LOCAL_PROTOMAPS" profileName="Local map" basemapLayerId="LOCAL_PROTOMAPS_LIGHT"
+    <moqui.maps.MapProfile mapProfileId="LOCAL_PROTOMAPS" profileName="Local map" basemapLayerId="LOCAL_PROTOMAPS_LIGHT"
             description="A regional map from an archive on this server, with no outside request"
             centerLongitude="0" centerLatitude="20" zoom="2" externalAccess="N" allowedOverrides="basemap,layers,extent,units"
             disabled="Y"/>
@@ -101,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
         record layer of the meshRadios adapter (data/ChatBridgeSetupData.xml, MeshRadioServices.find#RadioFeatures), offered
         to and answered for bridge administrators only. In no profile: a map shows it when it asks for it by ID, or when an
         administrator adds it to a profile. -->
-    <moqui.maps.MapLayer layerId="MESH_RADIOS" layerName="Mesh radios" formatEnumId="MLF_ADAPTER" adapterKey="meshRadios"
+    <moqui.maps.MapLayer layerId="MESH_RADIOS" layerName="Mesh radios" formatEnumId="MLF_ADAPTER" mapAdapterKey="meshRadios"
             description="This server's mesh radios and the radios they hear (repeaters, room servers, radios linked to no one), where their adverts say they are"
             viewPermission="ChatBridgeAdmin"/>
 

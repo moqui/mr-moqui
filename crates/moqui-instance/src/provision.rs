@@ -51,8 +51,8 @@ use zeroize::Zeroizing;
 
 use crate::actions::{self, Opened};
 use crate::common::{
-    connect_host, fail, field, leased, new_credential, new_item_id, now, one, rows, APP_INSTANCE, INSTANCE_DEPENDENCY,
-    INSTANCE_ENV, INSTANCE_HOST_CONFIG, INSTANCE_SECRET, INSTANCE_VOLUME,
+    connect_host, fail, field, leased, new_credential, new_item_id, now, one, rows, INSTANCE_DEPENDENCY,
+    INSTANCE_DETAIL, INSTANCE_ENV, INSTANCE_HOST_CONFIG, INSTANCE_SECRET, INSTANCE_VOLUME,
 };
 use crate::database::{self, AdminLogin, OneShot, Server, EXIT_EXISTS, ONE_SHOT_WAIT};
 use crate::kinds::{self, ContainerInput};
@@ -272,13 +272,13 @@ fn undo(facade: &EntityFacade, made: Vec<Made>, report: &mut Vec<String>) {
                         for name in [
                             "instanceUuid",
                             "pairingTokenHash",
-                            "pairingTokenExpires",
+                            "pairingTokenExpireDate",
                             "desiredStateEnumId",
                         ] {
                             row.set(name, Value::Null);
                         }
                         row.set("observedState", Value::string("missing"));
-                        row.update(facade)?;
+                        crate::common::store_detail(facade, &row)?;
                         Ok(())
                     });
                 (
@@ -349,8 +349,8 @@ fn deposit_credentials(
             // row too, whence its own file and its clients' come (parts)
             let (key, certificate) = kinds::tls_key_pair(&name)?;
             fields.insert("certificate".to_string(), json!(certificate));
-            let mut row =
-                one(facade, APP_INSTANCE, "appInstanceId", &id)?.ok_or_else(|| fail(format!("No AppInstance {id}")))?;
+            let mut row = one(facade, crate::common::APP_INSTANCE, "appInstanceId", &id)?
+                .ok_or_else(|| fail(format!("No AppInstance {id}")))?;
             row.set("tlsCertificate", Value::string(&certificate));
             row.update(facade)?;
             key
@@ -829,7 +829,7 @@ pub(crate) fn parts(
     // the certificates, which are public and on the rows: a database instance's own, beside its key, and the one of an
     // instance's database instance, which its datasource trusts alone (and checks the name against)
     let certificate_of = |instance_id: &str| -> Result<String, LibError> {
-        Ok(one(facade, APP_INSTANCE, "appInstanceId", instance_id)?
+        Ok(one(facade, INSTANCE_DETAIL, "appInstanceId", instance_id)?
             .map(|row| field(&row, "tlsCertificate"))
             .unwrap_or_default())
     };
@@ -900,7 +900,7 @@ pub(crate) fn replacement_spec(
         // the version it reports, so Monitor's Releases sees the new one (M4's monitor::version_of names it so)
         // its Monitor identity, with the version of the image it now runs, so Monitor's Releases sees it (§4.8)
         let mut next = instance.clone();
-        next.set("imageDigest", Value::string(image));
+        next.set("imageHash", Value::string(image));
         let identity = crate::monitor::identity_of(&field(instance, "environmentId"), &next);
         env.retain(|(name, _)| !identity.iter().any(|(given, _)| given == name));
         env.extend(identity);
@@ -980,7 +980,7 @@ fn make_container(
         let hash = moqui_vault::text::hex(&sha2::Sha256::digest(token.as_bytes()));
         instance.set("pairingTokenHash", Value::string(hash));
         let expires = moqui_core::user::now_millis() + kinds::PAIRING_TOKEN_MINUTES * 60 * 1000;
-        instance.set("pairingTokenExpires", moqui_core::user::stamp_value(expires));
+        instance.set("pairingTokenExpireDate", moqui_core::user::stamp_value(expires));
         secrets.push((
             kinds::PAIRING_TOKEN_FILE.to_string(),
             None,
@@ -1038,7 +1038,7 @@ fn make_container(
     });
     instance.set("instanceUuid", Value::string(&container));
     instance.set("desiredStateEnumId", Value::string("IdsRunning"));
-    instance.update(facade)?;
+    crate::common::store_detail(facade, &instance)?;
     report.push(format!(
         "container {} ({}) on host {host_id}, with {} secret files",
         spec.name,

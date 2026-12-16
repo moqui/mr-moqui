@@ -192,3 +192,100 @@ fn spec_selection_runs_what_it_depends_on_and_a_failure_exits_one() {
         "{out}"
     );
 }
+
+/// A runtime of the fixture component beside one whose data file names an entity that is not there, and that
+/// component's directory, for the test to remove.
+fn runtime_with_broken_data(tag: &str) -> Option<(TestRuntime, PathBuf)> {
+    let broken = PathBuf::from("/tmp").join(format!("mct-broken-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&broken);
+    std::fs::create_dir_all(broken.join("data")).unwrap();
+    std::fs::write(
+        broken.join("component.xml"),
+        "<component name=\"moqui-test-broken-data\" version=\"1.0.0\"/>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        broken.join("data/BrokenDemoData.xml"),
+        "<entity-facade-xml type=\"demo\"><gate.NoSuchEntity id=\"1\"/></entity-facade-xml>\n",
+    )
+    .unwrap();
+    let runtime = test_runtime(
+        tag,
+        &[
+            ("moqui-test-fixture", &fixture_component()),
+            ("moqui-test-broken-data", &broken),
+        ],
+    );
+    if runtime.is_none() {
+        let _ = std::fs::remove_dir_all(&broken);
+    }
+    Some((runtime?, broken))
+}
+
+/// One component's broken data file does not stop the others' specs. It is named with its reason at the start and in
+/// the summary, no snapshot is saved, and the run does not pass, though every spec did.
+#[test]
+fn a_data_file_that_does_not_load_fails_the_run_after_its_specs() {
+    let Some((runtime, broken)) = runtime_with_broken_data("data") else {
+        return;
+    };
+    let (out, err, ok) = moqui_test(&runtime, &["moqui-test-fixture", "--db", "snapshot"]);
+    let _ = std::fs::remove_dir_all(&broken);
+
+    assert!(!ok && err.contains("1 data file(s) did not load"), "{out}\n{err}");
+    assert!(out.contains("8 features: 8 passed, 0 failed"), "{out}");
+    let named: Vec<usize> = out.match_indices("BrokenDemoData.xml: ").map(|(at, _)| at).collect();
+    let specs = out.find(" > ").unwrap();
+    assert!(
+        matches!(named[..], [start, end] if start < specs && specs < end),
+        "{out}"
+    );
+    assert!(out.contains("gate.NoSuchEntity"), "{out}");
+    let saved = std::fs::read_dir(runtime.dir.join("save"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().join("moqui.dump").exists())
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(saved, 0, "a database without the file's rows is not saved");
+}
+
+/// The same for a client run: its server starts and its specs run, and the file is named at the start and the end.
+#[test]
+#[ignore = "opt-in: loads a database and serves it, about 12 s beyond the test above"]
+fn a_client_run_names_a_data_file_that_did_not_load_and_fails() {
+    let Some((runtime, broken)) = runtime_with_broken_data("client") else {
+        return;
+    };
+    let client = Command::new(env!("CARGO_BIN_EXE_moqui"))
+        .env("MOQUI_SHARED_RUNTIME", "off")
+        .args([
+            "test-client",
+            "moqui-test-fixture",
+            "--serve",
+            "--spec",
+            "Served",
+            "--out",
+        ])
+        .arg(runtime.dir.join("client"))
+        .current_dir(repo())
+        .env("MOQUI_RUNTIME", &runtime.dir)
+        .env("MOQUI_FRAMEWORK", repo().join("runtime/components/base/framework"))
+        .env("MOQUI_INSTALL", repo().join("runtime/install"))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&broken);
+
+    let (out, err) = (
+        String::from_utf8_lossy(&client.stdout).to_string(),
+        String::from_utf8_lossy(&client.stderr).to_string(),
+    );
+    assert!(
+        !client.status.success() && err.contains("1 data file(s) did not load"),
+        "{out}\n{err}"
+    );
+    assert!(out.contains(" passed, 0 failed"), "{out}");
+    assert_eq!(out.matches("BrokenDemoData.xml: ").count(), 2, "{out}");
+}

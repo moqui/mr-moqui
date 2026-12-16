@@ -3,7 +3,7 @@
 // A mesh radio's custody, health and positions (org.moqui.chat.MeshRadioServices; plans/archive/Chat-Mesh.md §4.11,
 // §4.12, CM8; docs/interfaces/Chat-Mesh.md). The node holding each radio (crates/moqui-channels/src/mesh) does what is
 // asked here: it reads and seals the key, gives it to a replacement, sets the advert's position, and writes the radio's
-// health to its MeshRadio row, which the readiness check and the screens read.
+// health to its MeshRadioState row, which the readiness check and the screens read.
 //
 // - Custody (ChatBridgeAdmin): findCare, keepKey, giveKey, forgetKey, setPosition. The key itself is never read here:
 //   only whether one is kept, and the public key it belongs to.
@@ -12,6 +12,8 @@
 //   their coordinates on the mesh.
 
 const RADIO = "moqui.chat.MeshRadio"
+// a radio with what its node last read of it (MeshRadioState), for the health and the screens
+const RADIO_AND_STATE = "moqui.chat.MeshRadioAndState"
 const BRIDGE = "moqui.chat.ChatBridge"
 const ADDRESS = "moqui.chat.ChatAddress"
 /** The mesh networks, and whether each one's radio gives its key to the server (its traits' custody: a radio running
@@ -151,7 +153,7 @@ function healthOf(row, now) {
 
 /** The radios of bridges that are not disabled, with their bridges. */
 function liveRadios() {
-    const radios = Array.from(find(RADIO).orderBy("createdDate").list())
+    const radios = Array.from(find(RADIO_AND_STATE).orderBy("createdDate").list())
     if (!radios.length) return []
     const bridges = {}
     for (const row of find(BRIDGE)
@@ -212,7 +214,7 @@ function findCare() {
     if (!admin()) return {radioList: []}
     const now = nowMs()
     return {
-        radioList: Array.from(find(RADIO).orderBy("createdDate").list()).map(row => {
+        radioList: Array.from(find(RADIO_AND_STATE).orderBy("createdDate").list()).map(row => {
             const health = healthOf(row, now)
             let pending = false
             try {

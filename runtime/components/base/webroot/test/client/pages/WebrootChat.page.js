@@ -494,6 +494,8 @@ test("an agent's room card: any member decides an approval, only the requester a
     const reply = chat.assistCard(event({ assist: { kind: "reply", runId: "R9", conversationId: "C9", requesterUserId: "ann" } }), "ann");
     assert.equal(reply.state, "done");
     assert.ok(reply.canViewRun);
+    const seen = chat.assistCard(event({ assist: { kind: "reply", requesterUserId: "ann", pictures: [{ name: "plan.png", chatAttachmentId: "1" }, { name: "Bob", screen: true }] } }), "bob");
+    assert.equal(seen.pictures, "Pictures it was given: plan.png, Bob's shared screen", "for everyone in the room");
 });
 
 test("a form question is answered in the room by the person who asked, unless a field picks a record", () => {
@@ -1806,9 +1808,9 @@ test("an invite link's expiry and uses read as words, its state follows them, an
     assert.equal(invites.expiryText(now + 7 * 86400000, now), "Ends in 7 days");
     assert.equal(invites.usesText(3, null), "3 used");
     assert.equal(invites.usesText(3, 10), "3 of 10 used");
-    assert.equal(invites.linkState({ expiryDate: now - 1 }, now), "expired");
+    assert.equal(invites.linkState({ expireDate: now - 1 }, now), "expired");
     assert.equal(invites.linkState({ maxUses: 5, useCount: 5 }, now), "usedUp");
-    assert.equal(invites.linkState({ maxUses: 5, useCount: 4, expiryDate: null }, now), "ok");
+    assert.equal(invites.linkState({ maxUses: 5, useCount: 4, expireDate: null }, now), "ok");
     assert.equal(invites.urlOf("/join/abc", "https://chat.example.com/"), "https://chat.example.com/join/abc");
     assert.deepEqual(invites.EXPIRY_CHOICES.map((choice) => choice.value), [1, 24, 168, 720, 0]);
 });

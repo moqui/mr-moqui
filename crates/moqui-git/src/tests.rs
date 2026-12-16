@@ -214,18 +214,41 @@ fn a_local_repository_is_a_bare_repository_on_disk() {
         commit.message_raw_sloppy().to_string().lines().next(),
         Some("Delete archive/a.md")
     );
-    let row = fixture
-        .entity
-        .find(super::GIT_REPOSITORY)
-        .unwrap()
-        .eq("repositoryId", Value::string("notes"))
-        .one()
-        .unwrap()
-        .unwrap();
-    assert_eq!(super::text(row.get("headCommitId")), Some(head.to_string()));
+    // the head is the repository's state (GitRepositoryState), not its configuration row (D4)
+    let read = |name: &str| {
+        let _rows = super::rows_guard();
+        fixture
+            .entity
+            .find(name)
+            .unwrap()
+            .eq("repositoryId", Value::string("notes"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        super::text(read(super::GIT_REPOSITORY_STATE).get("headCommitId")),
+        Some(head.to_string())
+    );
     if let Some(log) = git(&["--git-dir", &path.to_string_lossy(), "log", "--format=%s", "main"]) {
         assert_eq!(log.lines().count(), 5, "{log}");
     }
+    // a commit moves the state's head and leaves the repository's row (its lastUpdatedStamp) as it was
+    let stamp = |row: &EntityValue| row.get("lastUpdatedStamp").map(moqui_lib::object::to_plain_string);
+    let before = stamp(&read(super::GIT_REPOSITORY));
+    resources.write_bytes("git://notes/notes/c.md", b"one more\n").unwrap();
+    let after = read(super::GIT_REPOSITORY_STATE);
+    assert_ne!(
+        super::text(after.get("headCommitId")),
+        Some(head.to_string()),
+        "a new head"
+    );
+    assert_eq!(
+        stamp(&read(super::GIT_REPOSITORY)),
+        before,
+        "the repository's row is not written"
+    );
 }
 
 /// An import from a caller's http(s) source connects only to a public address, the kind its source was checked for: a
@@ -802,6 +825,37 @@ fn gc_options(dry_run: bool) -> super::gc::GcOptions {
 }
 
 #[test]
+fn protected_version_survives_removal_of_an_unreachable_git_object() {
+    use moqui_core::resource::protected::{protect, read_verified, Evidence, Reliance};
+    let fixture = fixture("protected");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "proofs", "db", None, None);
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let resources = fixture.context.factory().resource();
+    let path = "git://proofs/proof.txt";
+    resources.write_bytes(path, b"superseded").unwrap();
+    let store = super::db::DbStore::new(fixture.entity.clone(), "proofs", super::db::object_cache());
+    let issued = store.write(Kind::Blob, b"issued").unwrap();
+    let (_, reviewed) = store.find(&issued).unwrap().unwrap();
+    let use_ = Reliance {
+        record_entity_name: "moqui.test.Action".into(),
+        record_id: "A".into(),
+        purpose: "decision".into(),
+        audience: "reviewers".into(),
+        retain_until: None,
+    };
+    let version = protect(&fixture.entity, &use_, Evidence::Current(&reviewed), |_, _| Ok(true)).unwrap();
+    store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
+    let outcome = provider.gc(Some("proofs"), &gc_options(false)).unwrap();
+    assert_eq!(outcome[0].1.as_ref().unwrap().deleted, 1);
+    assert!(!rows_of(&fixture.entity, "proofs").contains_key(&issued.to_string()));
+    assert_eq!(
+        read_verified(&fixture.entity, &version.use_id, |_, _| Ok(true)).unwrap(),
+        b"issued"
+    );
+}
+
+#[test]
 fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
     let fixture = fixture("gc");
     let _entered = fixture.context.enter();
@@ -924,7 +978,7 @@ fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
         let _rows = super::rows_guard();
         let row = fixture
             .entity
-            .find(super::GIT_REPOSITORY)
+            .find(super::GIT_REPOSITORY_STATE)
             .unwrap()
             .eq("repositoryId", Value::string("gc"))
             .one()
@@ -939,7 +993,10 @@ fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
             .map(moqui_lib::object::to_plain_string)
             .unwrap_or_default()
             .contains("deleted 3"));
-        assert_eq!(row.get("gcLeaseOwner"), Some(&Value::Null));
+        assert!(moqui_core::cluster::lock::Name::new("GitCollect", "gc")
+            .holder(&fixture.entity)
+            .unwrap()
+            .is_none());
     }
 
     // a second run has nothing to do
@@ -1050,18 +1107,12 @@ fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
     };
     assert_eq!(store.update_refs(&[edit], true).unwrap(), [RefOutcome::Updated]);
     {
-        // as a push would leave it
+        // as a push would leave it (the head is the repository's state)
         let _rows = super::rows_guard();
-        let mut row = fixture
-            .entity
-            .find(super::GIT_REPOSITORY)
-            .unwrap()
-            .eq("repositoryId", Value::string("site"))
-            .one()
-            .unwrap()
-            .unwrap();
+        let mut row = EntityValue::make(&fixture.entity, super::GIT_REPOSITORY_STATE).unwrap();
+        row.set("repositoryId", Value::string("site"));
         row.set("headCommitId", Value::string(before.to_string()));
-        row.update(&fixture.entity).unwrap();
+        row.create_or_update(&fixture.entity).unwrap();
     }
     provider.refresh("site");
     let month_ago = jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000;

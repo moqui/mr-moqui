@@ -65,6 +65,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
 | `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). |
+| `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
 | `notice` | A publisher's request shown with the model (Kyutai's on its voices). |
@@ -99,6 +100,8 @@ pinned revision with only the files its script reads:
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
+| `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
+| `qwen4-35b-a3b-gsq-rco-iq3_s` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's, with `engram` naming its n-gram table's file: ISTA-DASLab's GGUF at about 3.5 bits (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`'s IQ3_S, a body of 16.6 GB, and its Q8_0 engram of 21.8 GB, on disk), in 5 GB less memory than UD-IQ4_NL and a little slower, for the same Macs beside other programs; and for a CUDA or Vulkan GPU of 16 GB (`keeps_up_on` `["metal", "cuda", "vulkan"]`, tested on NVIDIA cards), where its plan keeps only a few layers' experts in RAM (7 at 65536 tokens with the drafting block on CUDA, 5 on Vulkan) against UD-Q4_K_XL's 20 or so (plans/Qwen4-Local.md §7) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -280,6 +283,43 @@ GGUF's load, time to the first token of a 500-token prompt, prefill and decode t
 Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+## Images
+
+A chat model sees images with a vision tower, a second, smaller model that turns an image into tokens of the prompt. The
+Qwen4 entries have one (`vision`: Unsloth's `mmproj-F16.gguf`, 0.9 GB, 0.84 GiB loaded). It is optional:
+Vision file on System's Built-in page, `moqui models fetch <id> --vision` or a standalone helper's `pull <id> --vision`
+downloads it, and nothing else does. The `vision` setting on the model's Set up page turns images off with the file here.
+
+- **Which images.** PNG, JPEG, GIF (the first picture) and WebP, in a user's message and in a tool's result, from the
+  assistant, `ec.llm` and the gateway. [The helper's protocol](../interfaces/Ml-Helper.md#images) has their limits. An
+  image takes about a token for each 32 by 32 pixels, at most 2,116; a larger one is scaled down to that.
+- **Where the tower goes.** The plan places the model first, as it does without a tower, then the tower in what that
+  leaves: kept on the second GPU, else on the first, where 1.6 GiB is free (its weights and the largest image); else in
+  RAM, copied to the GPU for each image; else on the CPU, where a large image takes about half a minute. The plan's line
+  on the Set up page, `info`'s `vision` and the log say which.
+- **What it costs text.** Nothing while the tower has room of its own: on two GPUs of 16 GB UD-Q4_K_XL answers at 114 tokens
+  a second with the tower, before and after an image, as without it, and no layer moves. On one such GPU, which the model
+  fills, it answers at 70 until the first image, which moves the experts of two layers to RAM (a larger one may move more):
+  58 from then on, until the model loads again. The log says so when it happens.
+- **What it costs the others.** Images are read and encoded one at a time on the model's own thread, in turns of about a
+  tenth of a second with the other callers' steps between them, so their replies go on, slower meanwhile: beside ten
+  1920 by 1080 images, which took 31 s, another's reply on two GPUs came at 11 pieces a second and stood still for 1.5 s at
+  the longest. Two waits are longer. Where the tower runs on the CPU a turn is one of its 27 parts, up to a second for a large image. Where it is
+  copied to a full GPU for each image, the image is done in one turn of 1 to 4 seconds. A stopped call ends at its next
+  turn.
+- **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
+  gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+- **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
+  its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
+  soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
+  loads without it.
+- **An image again.** A conversation's next turn goes on from what is kept, so its earlier images are not encoded again.
+  Two images are the same only when their pixels are: a conversation never goes on from another picture of the same size.
+- **In memory.** An image's embeddings wait in RAM (up to 17 MB each) and go up with the piece of the prompt that has
+  them, within the working area the plan keeps; they are let go when the prompt has run.
+- **A model added from disk** sees with an `mmproj*.gguf` beside its files.
+
 ## Performance
 
 Measured on an M1 Pro (6 performance cores, 32 GB) in release builds, one model per process
@@ -324,6 +364,17 @@ whether an integrated GPU is used, so a writer there could change answers or rea
 Keep it, as `runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not
 shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never
 reaches `.kernels`: an id cannot start with `.`, and every file resolves inside its own model's directory.
+
+**Replacing a model's file.** The engine maps a loaded model's GGUF on the CPU and on a Mac's GPU
+([Admission](#the-engine-and-its-settings), `ml@map-weights`), so its file must never be written in place while the
+model may be loaded: write the new file beside it and rename it over the old (a map keeps the old file), or unload the
+model first. `cp`, `scp` and `rsync --inplace` onto a loaded model's file write in place: the helper dies with SIGBUS at
+the next page it reads past a shorter file's end (the desktop and phone apps, which run the engine in their own process,
+die; a Mac's GPU may go on with the pages it has, or read nothing), and a copy of the same size changes the weights
+under a running model. The store does neither: a download is written beside the file and renamed, Verify and Remove
+unlink, and a file the store wrote and checked is made read-only (0444, Unix), so a copy over it by a user other than
+root fails (`cp -f` unlinks it first, which is safe). On an air-gapped server, copy a model in the same way: to a new
+name, then rename.
 
 ```
 models/
@@ -415,7 +466,9 @@ An admin gives a directory or a weight file under `ml@models-location` or one of
 one of the components' model scripts, or a `.js` file in the model's own directory. The store finds the safetensors
 and GGUF files there (a sharded checkpoint by its `*.safetensors.index.json`), the `.js` files with their SHA-256, and
 any pickles, which are never loaded. A script from the model's directory is shown with its SHA-256 and confirmed once;
-the model is pinned to that hash, and a changed file is refused until it is confirmed again.
+the model is pinned to that hash, and a changed file is refused until it is confirmed again. Its files are the admin's,
+so the store makes none of them read-only: replace a loaded model's weight file by writing beside it and renaming, or
+unload it first, never by copying over it ([Replacing a model's file](#the-store)).
 
 ## Sessions
 
@@ -444,7 +497,9 @@ one shared load). A session's runtime holds every load
 its script made until the runtime is dropped, so a script may keep the layers it built and drop the state dict: what
 the layers use stays the cache's one copy, and another session's `load` of the same files finds it (a load of files
 since changed takes the old one's place). A load is freed when the runtime of the last session holding it is dropped
-(idle unload, unload, shutdown, a failed reset or load), and the memory returns.
+(idle unload, unload, shutdown, a failed reset or load), and the memory returns: the session's thread waits for the
+GPUs as it ends, since CUDA's driver keeps freed memory in its pool, taken by every reading, until the GPU is next
+waited for. An unload answers, and a load in an unloaded model's place begins, once that is done.
 
 The session's interface is messages: open (model, mode, options), a request, chunks back and the response on the
 request's own channel, and stop. The options given at open are every call's defaults under its own. A pending request
@@ -486,7 +541,7 @@ environment name, `moqui_conf__ml__download=auto`):
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
     max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
-    helper="auto" helper-idle-exit-minutes="30"/>
+    helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 ```
 
 | Setting | |
@@ -502,6 +557,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
 | `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
+| `map-weights` | Whether a GGUF's quantized tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
   caller waits in its mode's queue, which has a bounded depth and a share per caller (the key the caller passes: a
@@ -515,6 +571,29 @@ environment name, `moqui_conf__ml__download=auto`):
   is measured again from the files. The free memory is read at admission, after any wait for a session thread. Idle
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
+- **A GGUF's weights on the CPU, and on a Mac's GPU, are its file's pages** (`ml@map-weights`, on by default). The
+  loader maps the file (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/Candle-Upstream.md B) and a
+  quantized tensor on the CPU or on Metal borrows its blocks from the map: they are read at their first use and held
+  once, in the page cache, rather than copied into the process beside the cached file. On Metal the GPU reads the same
+  pages (a buffer over them for each tensor, no copy), which Qwen4 on an M1 Pro takes to a load of 1 s from the page
+  cache against 7, at the same speed, with 1 to 2 GB of the process's own memory against 21 to 24 (2026-12-13). A
+  discrete GPU's tensors, and f32, f16 and bf16 ones (dequantized), are read into memory of their own; a model wholly on
+  such GPUs maps nothing. A file that does not map, or a tensor not aligned for its block type, is read instead. Off
+  with `map-weights="false"` (model files on a network filesystem, where a mapped page can fault when the server goes
+  away), and never on Windows, where a mapped file can be neither replaced nor removed. The system counts mapped pages
+  available, and would reclaim them under pressure, so admission takes the mapped weights of loaded models (a GGUF's
+  quantized tensors on the CPU, the experts Qwen4's plan keeps in RAM, or all of its body's quantized tensors on the
+  CPU, `token_embd` left out, as it is read by row; a loaded Qwen4 says what its plan mapped) out of Linux's
+  `MemAvailable`, which counts them free whether they are resident or not yet read. Under a cgroup v2 limit, whose
+  `memory.current` counts the resident ones already, only the part not resident (this process's `RssFile` short of the
+  mapped bytes: a model loaded and not called yet, experts not yet routed, pages reclaimed) comes out of the limit's
+  room. Out of macOS's figure (free, inactive and speculative pages) come the mapped bytes past what the active file
+  pages can hold of them: a page not read yet is in the figure, and one the cache held before the model read it often
+  stays in it. What is mapped on Metal is counted as the GPU's, by the memory the device says it has allocated, and an
+  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles candle repacks
+  a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's own memory
+  and are not counted, as before; the blocks they were made from are counted, though read once. A mapped file must not
+  be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
   it has loaded),
@@ -859,6 +938,11 @@ resolving to Qwen3-ASR-1.7B on `metal:0` and Qwen3-TTS-0.6B on the CPU at q8_0 (
 | `turn.final` within 1 s of the end of the speech (with the gate's 600 ms of silence) | 1,013 ms (the text 575 ms after the turn closed), missed | 722 ms (282 ms), met | 313 ms (254 ms), met | 1,310 ms (877 ms), missed | 482 ms (55 ms), met | 82 ms (0 ms), met |
 | The speech keeping up as it plays | RTF 1.56: 19 stalls, 3.2 s waiting in 5.8 s of audio, missed | RTF 0.98: 1 stall of 0.25 s, nearly | RTF 0.56: no stall in 5.8 s, met | RTF 1.84: 22 stalls, 5.7 s waiting in 6.9 s, missed | RTF 0.25: 1 stall of 29 ms at the start, nearly | RTF 0.27: no stall in 4.9 s, met |
 
+Two legs at once on the M1 Pro do not keep up (2026-12-13, release, the families through the helper, `MOQUI_ACCEPT_LEGS=2`:
+both people speak at once, then both agents): the speech to text of both on the GPU has the turn's text 1.1 s after it
+closed, against 0.26 s for one, and the CPU's text to speech runs at RTF 0.81 to 1.08, with up to 3 stalls of 0.1 to 0.2 s
+each, against 0.60 and none. `calls/agent@local-legs` `auto` gives 1 there.
+
 ### `moqui models`
 
 The catalog and the store from the command line, with no server running (the runtime's conf and components as the
@@ -868,6 +952,7 @@ server reads them):
 | --- | --- |
 | `moqui models list` | Each catalog model: mode, size, state (present, partial, missing), licence; each family with its variants' devices and what a binding of it would open here with nothing loaded (on the GPU the helper `ml@helper` chooses reports, the helper started to ask it, so a Mac's CPU helper reports Metal; else the CPU); then the store's directories no catalog lists. |
 | `moqui models fetch <id>` | Shows the licence, attribution and any notice, then downloads with its progress; resumes a stopped download. Refused while `ml@download` is `never`. |
+| `moqui models fetch <id> --vision` | Downloads the model's vision file alone, with which it sees images ([Images](#images)). `list` shows it under its model with its size and state. |
 | `moqui models verify [--remove] [<id>]` | Checks the files of one model, or of every model with files here, by size and SHA-256, and reports what does not match; nothing is changed. With `--remove` a file that does not match is removed. |
 | `moqui models remove <id>` | Removes the model's directory. |
 | `moqui models hardware [--json]` | The hardware report below, with the hello of the helper `ml@helper` chooses (started to read it). |
@@ -913,6 +998,8 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   the model downloads.
 - **Download** starts the engine's background fetch (the path `ml@download` `auto` uses), whatever `ml@download` but
   `never`; a failed one is forgotten and tried at once. Refresh the page to see its progress.
+- **Vision file**, on a chat model that can see and is downloaded without it, shows the file's size and what it changes,
+  and downloads it alone. The Images column says whether the model sees.
 - **Remove** unloads the model and deletes a catalog model's files (its settings stay; in its own files location only
   the files whose SHA-256 is the catalog's, naming any left); it is refused while the model downloads. For a model added
   from disk it deletes its rows (`LlmLocalModel`, its `LlmModel` rows on the local endpoint and their
@@ -999,6 +1086,11 @@ sets its context, `settingsJson` the sampling settings and `working_memory_mb`. 
 speed, which Installed then shows. Another architecture's GGUF (Gemma, Phi) keeps llama.cpp's names, which the script
 does not read. Its spec is kept while its row and the size and time of its location,
 directory and script are unchanged; the session hashes the script bytes it runs at every open.
+
+**Updating its files.** The engine maps a GGUF loaded on the CPU, so a new version of the file goes in beside the old
+and is renamed over it (or the model is unloaded first, on the Installed tab): copying over a loaded file with `cp`,
+`scp` or `rsync --inplace` takes the helper down, or the desktop app with it, and a copy of the same size changes the
+weights of the running model ([Replacing a model's file](#the-store)).
 
 ## On the desktop
 

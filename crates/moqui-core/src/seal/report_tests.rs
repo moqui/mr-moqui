@@ -178,6 +178,61 @@ fn the_purpose_comes_from_the_last_file_that_sets_it_or_an_environment_name() {
     );
 }
 
+/// `runtime/.env` or an environment name that sets the purpose to dev does not lower a production instance for the seal
+/// (its first start, and the dev seal's refusal): the seal takes the conf files' purpose. A process property, a conf
+/// file's dev and an outside production stand.
+#[test]
+fn an_outside_purpose_does_not_lower_a_production_instance_for_the_seal() {
+    let set_by = |source: Source| Override {
+        name: "moqui_conf__instance__purpose".to_string(),
+        source,
+        selector: Some("instance@purpose".to_string()),
+        secret: false,
+        outcome: Outcome::Set,
+    };
+    let production = Runtime::new("<moqui-conf/>");
+    let files = production.files();
+    let dev = merged("dev");
+    for source in [Source::DotEnv, Source::Environment] {
+        let read = SealConf::from_gate(&dev, &[set_by(source)], &files).unwrap();
+        assert_eq!(read.purpose, "production", "{}", source.name());
+    }
+    // with no conf file known, the default stands: production
+    assert_eq!(
+        SealConf::from_gate(&dev, &[set_by(Source::DotEnv)], &[])
+            .unwrap()
+            .purpose,
+        "production"
+    );
+    // the operator's -D is not the server user's to write
+    assert_eq!(
+        SealConf::from_gate(&dev, &[set_by(Source::Property)], &files)
+            .unwrap()
+            .purpose,
+        "dev"
+    );
+    // no outside name: the merged conf's
+    assert_eq!(SealConf::from_gate(&dev, &[], &files).unwrap().purpose, "dev");
+    // a runtime conf that says dev is the conf files' own
+    let dev_files = Runtime::new(r#"<moqui-conf><instance purpose="dev"/></moqui-conf>"#);
+    let read = SealConf::from_gate(&dev, &[set_by(Source::DotEnv)], &dev_files.files()).unwrap();
+    assert_eq!(read.purpose, "dev");
+    // an outside production over a dev conf lowers nothing, and stands
+    let raised = SealConf::from_gate(&merged("production"), &[set_by(Source::DotEnv)], &dev_files.files()).unwrap();
+    assert_eq!(raised.purpose, "production");
+
+    // the report says the seal takes production
+    let overrides = [set_by(Source::DotEnv)];
+    let request = GateRequest {
+        runtime_dir: production.path(),
+        conf: &dev,
+        overrides: &overrides,
+        conf_files: &files,
+    };
+    let text = report(&request, Opener::Terminal, "sealed");
+    assert!(text.contains("the seal takes the conf files' production"), "{text}");
+}
+
 /// A seal file that does not parse: its error, and the way back by a backup or the recovery bundle.
 #[test]
 fn a_seal_file_that_cannot_be_read_is_named_with_its_error() {

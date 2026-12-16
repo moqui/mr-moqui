@@ -166,6 +166,7 @@ fn bed() -> Bed {
         &facade,
         "moqui.agent.AgentPresenterDirector",
         &[
+            ("agentPresenterDirectorId", s("P1-DIRECTOR")),
             ("presenterSessionId", s("P1")),
             ("userId", s(DIRECTOR)),
             ("fromDate", stamp(5)),
@@ -354,8 +355,8 @@ fn a_hold_is_let_go_when_its_holder_no_longer_directs_or_it_lapses() {
         bed.facade
             .find("moqui.agent.AgentPresenterDirector")
             .unwrap()
-            .eq("presenterSessionId", s("P1"))
-            .update_all([("thruDate".to_string(), stamp(0))])
+            .eq("agentPresenterDirectorId", s("P1-DIRECTOR"))
+            .update_all([("thruDate".to_string(), stamp(1))])
             .unwrap();
     }
     assert_eq!(
@@ -872,7 +873,7 @@ fn agent_run(bed: &Bed, run_id: &str, user: &str, state: moqui_llm::run::RunStat
         &bed.facade,
         "moqui.agent.AgentRun",
         &[
-            ("runId", s(run_id)),
+            ("agentRunId", s(run_id)),
             ("userId", s(user)),
             ("agentId", s("PC_PROFILE")),
             ("statusId", s(state.status_id())),
@@ -886,7 +887,7 @@ fn cancel_requested(bed: &Bed, run_id: &str) -> String {
     bed.facade
         .find("moqui.agent.AgentRun")
         .unwrap()
-        .eq("runId", s(run_id))
+        .eq("agentRunId", s(run_id))
         .use_cache(false)
         .one()
         .unwrap()
@@ -943,7 +944,7 @@ fn the_minute_check_settles_a_request_whose_run_ended_unseen() {
         bed.facade
             .find("moqui.agent.AgentRun")
             .unwrap()
-            .eq("runId", s(run))
+            .eq("agentRunId", s(run))
             .update_all([("endedDate".to_string(), stamp(minutes_ago))])
             .unwrap();
     }

@@ -24,7 +24,8 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::{load_run, quietly, RunLimits, StartRequest, MESSAGE, PART, RUN};
+use super::{load_run, quietly, AgentDef, RunLimits, StartRequest, MESSAGE, PART, RUN};
+use crate::approval::mode::{self, Mode};
 use crate::text_of;
 
 /// Start worker `worker_id`'s run for the manager run `parent_run_id` with `message`, within `limits`: the requesting
@@ -36,11 +37,13 @@ use crate::text_of;
 pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits: RunLimits) -> Result<String, String> {
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
         .ok_or_else(|| "There is no server context to start the worker in.".to_string())?;
-    let facade = factory.entity().ok_or_else(|| "The database is not open.".to_string())?;
+    let facade = factory
+        .entity()
+        .ok_or_else(|| "The database is not open.".to_string())?;
     let manager = quietly(|| {
         facade
             .find(RUN)?
-            .eq("runId", Value::string(parent_run_id))
+            .eq("agentRunId", Value::string(parent_run_id))
             .disable_authz()
             .one()
     })
@@ -51,6 +54,13 @@ pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits:
     }
     let run = super::RunRow::of(&manager);
     let _lifted = moqui_core::entity::fence::lift();
+    // an Auto-approve manager's worker works in it too where its own agent has the mode, and is never wider
+    // ([`mode::of_run`]); in Plan it is narrowed there
+    let mode = quietly(|| -> Result<Option<Mode>, Error> {
+        let has = AgentDef::load(&facade, worker_id)?.is_some_and(|agent| mode::offered(&agent).contains(&Mode::Auto));
+        Ok((has && mode::of_run(&facade, &run)? == Mode::Auto).then_some(Mode::Auto))
+    })
+    .map_err(|error| format!("The worker's mode could not be read: {error}"))?;
     let request = StartRequest {
         user_id: run.user_id.clone(),
         agent_id: worker_id.to_string(),
@@ -58,6 +68,7 @@ pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits:
         text: message.to_string(),
         limits,
         parent_run_id: Some(parent_run_id.to_string()),
+        mode,
         ..StartRequest::default()
     };
     super::start_run(&factory, &request)
@@ -80,7 +91,10 @@ fn answer_of(facade: &EntityFacade, conversation_id: &str) -> Result<String, Err
     };
     let parts = facade
         .find(PART)?
-        .eq("messageId", Value::string(text_of(message, "messageId").unwrap_or_default()))
+        .eq(
+            "agentMessageId",
+            Value::string(text_of(message, "agentMessageId").unwrap_or_default()),
+        )
         .eq("partKindEnumId", Value::string("AgpkText"))
         .order_by("partSeq", false)
         .disable_authz()
@@ -100,7 +114,12 @@ pub(crate) fn child_ended(factory: &Arc<ExecutionContextFactory>, child_run_id: 
         return;
     };
     let given = quietly(|| -> Result<Option<(String, String, String, Json)>, Error> {
-        let Some(row) = facade.find(RUN)?.eq("runId", Value::string(child_run_id)).disable_authz().one()? else {
+        let Some(row) = facade
+            .find(RUN)?
+            .eq("agentRunId", Value::string(child_run_id))
+            .disable_authz()
+            .one()?
+        else {
             return Ok(None);
         };
         let Some(parent) = text_of(&row, "parentRunId") else {
@@ -119,12 +138,17 @@ pub(crate) fn child_ended(factory: &Arc<ExecutionContextFactory>, child_run_id: 
     });
     match given {
         Ok(Some((parent, user_id, text, data))) => {
-            let open = quietly(|| load_run(&facade, &parent)).ok().flatten().is_some_and(|run| !run.state.is_terminal());
+            let open = quietly(|| load_run(&facade, &parent))
+                .ok()
+                .flatten()
+                .is_some_and(|run| !run.state.is_terminal());
             if !open {
                 return;
             }
             if let Err(error) = quietly(|| charge(&facade, &parent, &data)) {
-                tracing::error!("the spend of worker run {child_run_id} was not charged to its manager {parent}: {error}");
+                tracing::error!(
+                    "the spend of worker run {child_run_id} was not charged to its manager {parent}: {error}"
+                );
             }
             if let Err(error) = super::submit_input(factory, &parent, &user_id, "remote", &text, Some(&data)) {
                 tracing::error!("the end of worker run {child_run_id} did not reach its manager {parent}: {error}");
@@ -147,7 +171,7 @@ fn charge(facade: &EntityFacade, parent: &str, data: &Json) -> Result<(), Error>
     super::in_tx(facade, || {
         let Some(mut row) = facade
             .find(RUN)?
-            .eq("runId", Value::string(parent))
+            .eq("agentRunId", Value::string(parent))
             .for_update(true)
             .disable_authz()
             .one()?
@@ -155,7 +179,10 @@ fn charge(facade: &EntityFacade, parent: &str, data: &Json) -> Result<(), Error>
             return Ok(());
         };
         let input = crate::int_of(&row, "inputTokens").unwrap_or(0);
-        row.set("inputTokens", Value::I64(input.saturating_add(i64::try_from(tokens).unwrap_or(i64::MAX))));
+        row.set(
+            "inputTokens",
+            Value::I64(input.saturating_add(i64::try_from(tokens).unwrap_or(i64::MAX))),
+        );
         let before = crate::decimal_of(&row, "cost").unwrap_or_default();
         row.set("cost", Value::Decimal(before + cost));
         row.update(facade)
@@ -187,14 +214,22 @@ pub(crate) fn cancel_children(factory: &Arc<ExecutionContextFactory>, run_id: &s
             continue;
         }
         if let Err(error) = super::cancel_run(factory, &child.run_id, None) {
-            tracing::error!("worker run {} of the ended run {run_id} was not canceled: {error}", child.run_id);
+            tracing::error!(
+                "worker run {} of the ended run {run_id} was not canceled: {error}",
+                child.run_id
+            );
         }
     }
 }
 
 /// After the transaction that ended run `run_id` (a manager's or a worker's, `parent` its manager): its workers are
 /// canceled and, for a worker, its manager goes on.
-pub(crate) fn after_end(facade: &EntityFacade, factory: Option<Arc<ExecutionContextFactory>>, run_id: &str, parent: Option<String>) {
+pub(crate) fn after_end(
+    facade: &EntityFacade,
+    factory: Option<Arc<ExecutionContextFactory>>,
+    run_id: &str,
+    parent: Option<String>,
+) {
     let Some(factory) = factory else {
         return;
     };
@@ -225,7 +260,13 @@ pub(crate) fn after_end(facade: &EntityFacade, factory: Option<Arc<ExecutionCont
 
 /// After the transaction that paused worker run `run_id` for the user: its manager's stream says so
 /// (`worker.waiting`), so a drawer on the manager's conversation reads the worker's card there.
-pub(crate) fn after_pause(facade: &EntityFacade, factory: Option<Arc<ExecutionContextFactory>>, run_id: &str, parent: String, pause_kind: &'static str) {
+pub(crate) fn after_pause(
+    facade: &EntityFacade,
+    factory: Option<Arc<ExecutionContextFactory>>,
+    run_id: &str,
+    parent: String,
+    pause_kind: &'static str,
+) {
     let Some(factory) = factory else {
         return;
     };
@@ -238,7 +279,10 @@ pub(crate) fn after_pause(facade: &EntityFacade, factory: Option<Arc<ExecutionCo
             return;
         };
         let mut sink = super::EventSink::new(&factory, &facade, &parent, &manager.user_id);
-        sink.emit("worker.waiting", json!({"runId": parent, "workerRunId": run_id, "pauseKind": pause_kind}));
+        sink.emit(
+            "worker.waiting",
+            json!({"runId": parent, "workerRunId": run_id, "pauseKind": pause_kind}),
+        );
         if let Err(error) = quietly(|| sink.flush()) {
             tracing::warn!("the manager {parent} of worker run {run_id} was not told it waits: {error}");
         }
@@ -278,6 +322,6 @@ pub(crate) fn worker_runs(facade: &EntityFacade, run_ids: &[Value]) -> Result<Ve
         .list()?
         .values()
         .iter()
-        .filter_map(|row| text_of(row, "runId"))
+        .filter_map(|row| text_of(row, "agentRunId"))
         .collect())
 }

@@ -360,7 +360,7 @@ impl RecordModel for NoModel {
     }
 }
 
-/// The longest id the index keeps (`DevArtifact.artifactId` is `text-medium`); a record with a longer one is left out.
+/// The longest id the index keeps (`DevArtifact.devArtifactId` is `text-medium`); a record with a longer one is left out.
 const MAX_ID: usize = 255;
 
 /// The file being read: where it is and what kind of file it is.

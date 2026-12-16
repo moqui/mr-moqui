@@ -177,7 +177,8 @@ fn max_runtime_mode(call: &Call<'_>) -> String {
     crate::settings::policy_value(call.facade, "limits.maxRuntimeMode")
         .as_str()
         .and_then(runtime_mode_enum)
-        .unwrap_or("AgrmFull")
+        // a policy that names no mode allows the least, never the most
+        .unwrap_or("AgrmReadOnly")
         .to_string()
 }
 
@@ -478,7 +479,7 @@ fn latest_run(call: &Call<'_>) -> Result<Option<String>, CommandError> {
                 .list()
         })
         .map_err(|err| failed(&err))?;
-    let run_id = rows.iter().next().and_then(|row| text_of(row, "runId"));
+    let run_id = rows.iter().next().and_then(|row| text_of(row, "agentRunId"));
     Ok(run_id)
 }
 

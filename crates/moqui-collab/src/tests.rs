@@ -201,8 +201,9 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         ),
         "{events:?}"
     );
-    // a save with no change makes no version
+    // a save with no change makes no version, and a saved document has no unsaved editor rows
     assert_eq!(super::save(&key, None).unwrap(), None);
+    assert!(super::stored_editors(&key).unwrap().is_empty());
 
     // the state is stored; when both leave, the room closes
     let stored = call(
@@ -1172,8 +1173,9 @@ fn a_space_recheck_asks_its_editors_again_and_a_board_closes_when_no_editor_can_
     super::leave_as(&key, Some("departed"));
     super::tick();
     assert!(super::room_of(&key).is_none(), "a room no editor can save still closes");
-    let row = super::stored(&key).unwrap().expect("the state is kept");
-    assert!(to_plain_string(row.get("editorUserIds").unwrap()).contains("departed"));
+    super::stored(&key).unwrap().expect("the state is kept");
+    // the unsaved editor is a CollabDocumentEditor row of the document (D2), read back through the join
+    assert!(super::stored_editors(&key).unwrap().contains("departed"));
     set(None);
     super::join(&key, "roomowner", &[]).unwrap();
     assert!(room_render(&key).contains("Changed"), "the next join has the change");

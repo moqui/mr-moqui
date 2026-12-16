@@ -57,7 +57,7 @@
         are rows in the shared database, so the session-config flush="guarantee" of MoquiLocalConf.xml is not needed.
         Work from the pool (docs/Run-Deploy.md, Cluster, What is shared and what is not): any linked member sends from
         the outbox, the items of a key in order, each once; one member sends replication and keeps the edge node's call
-        media and SIP rows, the one holding the lock row EdgeSenderLock, and the others pass it their change notes on a
+        media and SIP rows, the one holding the NamedLock row of scope EdgeSender, and the others pass it their change notes on a
         cluster topic. Web protection's bans are shared with the other members and told up the link to the edge node,
         which refuses that client for this pairing's names. -->
 

@@ -1773,7 +1773,7 @@ fn own_numbers_and_phones_stay_on_the_server_and_the_nodes_go_to_it() {
     let trunk = |port: u16| {
         json!({"name": "Fake trunk", "host": "127.0.0.1", "port": port, "transportEnumId": "VtrUdp",
             "mediaEncryptionEnumId": "VmePlain", "providerProfileEnumId": "VppPlainLan", "username": "acct",
-            "password": "pw-of-acct", "registerFlag": "Y"})
+            "password": "pw-of-acct", "isRegister": "Y"})
     };
     let own_trunk_id = json_text(
         &server.ok(
@@ -1822,7 +1822,7 @@ fn own_numbers_and_phones_stay_on_the_server_and_the_nodes_go_to_it() {
                 ("providerProfileEnumId", Value::string("VppPlainLan")),
                 ("username", Value::string("desk")),
                 ("password", Value::string("pw-of-desk")),
-                ("registerFlag", Value::string("Y")),
+                ("isRegister", Value::string("Y")),
             ],
         ),
         "voiceTrunkId",
@@ -1971,7 +1971,7 @@ fn own_numbers_and_phones_stay_on_the_server_and_the_nodes_go_to_it() {
                 &[("sipDeviceId", &node_device_id)],
             )
             .is_empty()
-                && local_rows(&local, "moqui.call.SipDevice", &[("sipDeviceId", &node_device_id)])
+                && local_rows(&local, "moqui.call.SipDeviceState", &[("sipDeviceId", &node_device_id)])
                     .first()
                     .is_some_and(|row| !row.get("edgeDigestDate").is_none_or(String::is_empty))
         },

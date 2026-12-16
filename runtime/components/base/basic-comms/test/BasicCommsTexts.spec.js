@@ -312,7 +312,7 @@ feature("New phone rooms a user opens by typing numbers are capped an hour; a ro
         }
         const existing = open(THEIRS)
         // the hour's counts start over for the specs after this one
-        sys(() => ec.entity.find("moqui.security.public.AccountAttempt").deleteAll())
+        sys(() => ec.entity.find("moqui.server.BucketCounter").condition("counterScope", "PublicAccount").deleteAll())
         return {refused, opened, existing}
     },
     then({refused, opened, existing}) {

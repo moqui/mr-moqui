@@ -48,11 +48,11 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="add" noun="LocalModel" type="rust" location="moqui_llm::local::admin::add_local_model">
+    <service verb="add" noun="LocalModel" type="rust" location="moqui_llm::local::admin::add_local_model" outside-effect="process">
         <description>A model added from disk (D13): a directory or weight file under ml@models-location or
             ml@model-roots (refused elsewhere, symbolic links resolved), a mode and the script that runs it: a
             component's model script (component://...) or a .js file directly in the model's directory. A script of the
-            model's directory runs only once confirmed: pass the scriptSha256 shown to confirm it now (refused when the
+            model's directory runs only once confirmed: pass the scriptHash shown to confirm it now (refused when the
             file is not that one), else confirm#LocalModelScript later. Makes the LlmLocalModel row and an LlmModel of the
             same id on the local endpoint. Refuses an id that is a catalog model's, a model's here, or not lower case
             letters, digits, '.', '_' and '-' of at most 40.</description>
@@ -61,13 +61,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="location" required="true"/>
             <parameter name="mode" required="true"/>
             <parameter name="scriptLocation" required="true"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
             <parameter name="description"/>
         </in-parameters>
         <out-parameters>
             <parameter name="localModelId"/>
             <parameter name="modelId"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
             <parameter name="confirmed" type="Boolean"/>
             <parameter name="weightCount" type="Integer"/>
         </out-parameters>
@@ -79,24 +79,28 @@ along with this software (see the LICENSE.md file). If not, see
             changes after does not run until it is confirmed again.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
-            <parameter name="scriptSha256" required="true"/>
+            <parameter name="scriptHash" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="confirmed" type="Boolean"/>
-            <parameter name="scriptSha256"/>
+            <parameter name="scriptHash"/>
         </out-parameters>
     </service>
 
     <service verb="download" noun="LocalModel" type="rust" location="moqui_llm::local::admin::download_local_model"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Starts the download of a catalog model in the background, its progress on the page; a failed
             download is tried again at once. Refused for a model in no catalog, with ml@download never, and while the
             engine is not running.</description>
-        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="localModelId" required="true"/>
+            <parameter name="vision" type="Boolean" default-value="false"><description>Its vision file alone, with which
+                it sees images; a model's own download leaves it out.</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="stateText"/></out-parameters>
     </service>
 
-    <service verb="remove" noun="LocalModel" type="rust" location="moqui_llm::local::admin::remove_local_model">
+    <service verb="remove" noun="LocalModel" type="rust" location="moqui_llm::local::admin::remove_local_model" outside-effect="resource">
         <description>Removes a built-in model, unloading it first: a catalog model's files (its settings stay); a
             model added from disk's LlmLocalModel row and its LlmModel rows on the local endpoint, and its files when its
             directory is one of ml@models-location's own (not a catalog model's). Refuses a model added from disk that a
@@ -106,20 +110,20 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="load" noun="LocalModel" type="rust" location="moqui_llm::local::admin::load_local_model"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Loads a built-in model for the next caller (a session opened and let go), within its fit; refused
             as a call would be (not downloaded, a script not confirmed, does not fit).</description>
         <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
     </service>
 
     <service verb="unload" noun="LocalModel" type="rust" location="moqui_llm::local::admin::unload_local_model"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Unloads the idle sessions of a built-in model; a busy one stays until its caller lets it go.</description>
         <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
         <out-parameters><parameter name="unloaded" type="Integer"/></out-parameters>
     </service>
 
-    <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings">
+    <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings" outside-effect="process">
         <description>The settings of a built-in model, on its LlmLocalModel row (made with no location for a catalog
             model): contextLength (the script's max_tokens), device (cpu, metal, cuda, vulkan or auto, as ml@device takes
             them), dtype (f32, f16 or bf16),
@@ -175,7 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
-    <service verb="store" noun="LocalModelSetting" type="rust" location="moqui_llm::local::admin::store_local_model_setting">
+    <service verb="store" noun="LocalModelSetting" type="rust" location="moqui_llm::local::admin::store_local_model_setting" outside-effect="process">
         <description>One setting a catalog model's entry offers, on its LlmLocalModel row's settingsJson (made with no
             location when there is none): value read as the setting's type (a whole number, a number, one of its
             choices, true or false) and refused outside its range or choices; empty clears it, so the catalog's value
@@ -200,7 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="modelId"/></out-parameters>
     </service>
 
-    <service verb="store" noun="LocalModelFilesLocation" type="rust" location="moqui_llm::local::admin::store_local_model_files_location">
+    <service verb="store" noun="LocalModelFilesLocation" type="rust" location="moqui_llm::local::admin::store_local_model_files_location" outside-effect="resource">
         <description>Where a catalog model's files are read from in place of its directory in the store
             (ml@models-location/id), such as a directory on another disk: filesLocation on its LlmLocalModel row, kept
             resolved (symbolic links followed); empty clears it. It widens what the sandboxed model helper reads and
@@ -227,7 +231,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="try" noun="LocalModel" type="rust" location="moqui_llm::local::admin::try_local_model"
-            transaction="ignore">
+            transaction="ignore" outside-effect="process">
         <description>Try it: one call of a built-in model (or the fake engine's), timed, a first one with its load. An
             embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV

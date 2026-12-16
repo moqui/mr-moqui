@@ -3,7 +3,7 @@
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
-    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootChat.js", "/js/WebrootAssist.js", "/libs/vue/compiler-dom.cjs.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    scripts: ["/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootChat.js", "/js/WebrootAssist.js", "/js/WebrootAssistModes.js", "/js/WebrootAssistAuto.js", "/libs/vue/compiler-dom.cjs.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.page.js",
 })
 
@@ -12,8 +12,16 @@ browser.runInPage({
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
-        "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+        "/js/WebrootAssistPage.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.float.page.js",
+})
+
+// The modes and the plan's card (js/WebrootAssistModes.js), in the drawer mounted with Vue and Quasar.
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
+        "/js/WebrootAssistModes.js", "/js/WebrootAssistAuto.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistModes.page.js",
 })
 
 // From WebrootAssistCanvas.spec.js, merged here to share a spec run.
@@ -23,6 +31,13 @@ browser.runInPage({
     scripts: ["/js/MoquiLib.js", "/js/WebrootAssist.js", "/libs/openui/lang-core.min.js",
         "/files/component/webroot/test/client/pages/WebrootAssistCanvas-module.js", "/js/WebrootAssistCanvas.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssistCanvas.page.js",
+})
+
+// The pictures of a conversation (js/WebrootAssistImages.js), mounted with Vue and Quasar.
+
+browser.runInPage({
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/WebrootAssist.js", "/js/WebrootAssistImages.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistImages.page.js",
 })
 
 // The Constitution's reading view and reference dialog (js/WebrootConstitution.js): its logic, without Vue.

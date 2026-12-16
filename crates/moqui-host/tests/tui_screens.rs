@@ -367,9 +367,14 @@ fn drive_tools(link: &HostLink) {
                 .unwrap_or_default()
         })
         .collect();
+    // The list shows a group's name, the drop-down "name [ID]". One the user has already is refused, its grant
+    // overlapping the open one.
     let at = choices
         .iter()
-        .position(|choice| !choice.value.is_empty() && !taken.iter().any(|text| text.contains(&choice.value)))
+        .position(|choice| {
+            let shows = |name: &String| choice.label == format!("{name} [{}]", choice.value);
+            !choice.value.is_empty() && !taken.iter().any(shows)
+        })
         .expect("a group the user is not in");
     for _ in 0..at {
         view.on_key(&press(Key::Down));
@@ -673,7 +678,7 @@ fn snapshot_gallery(link: &HostLink) {
         if *name == "List" {
             list_order_holds_in_any_collation(&view);
         }
-        let text = masked(&list_stamps(name, view.screen_text(180, 50)), &stamps);
+        let text = masked(&as_data_grows(name, view.screen_text(180, 50)), &stamps);
         if *name != "Calendar" {
             if let Err(err) = golden(&format!("gallery-{name}-180x50"), &text) {
                 failures.push(err);
@@ -701,7 +706,7 @@ fn snapshot_gallery(link: &HostLink) {
             let mut theme = view.theme().clone();
             theme.ascii = true;
             view.set_theme(theme);
-            let text = masked(&list_stamps(name, view.screen_text(180, 50)), &stamps);
+            let text = masked(&as_data_grows(name, view.screen_text(180, 50)), &stamps);
             if let Err(err) = golden(&format!("gallery-{name}-180x50-ascii"), &text) {
                 failures.push(err);
             }
@@ -765,6 +770,18 @@ fn list_order_holds_in_any_collation(view: &AppView<HostLink>) {
         bytes, words,
         "{GOLDEN_LIST_TYPE} descriptions sort differently by collation"
     );
+}
+
+/// What changes with the data and not with the screens, as marks of their width: the Landing's count of all enumerations
+/// (each new one of any component moved its golden), and the List's stamps.
+fn as_data_grows(name: &str, text: String) -> String {
+    if name != "Landing" {
+        return list_stamps(name, text);
+    }
+    let card = text.find("─ All enumerations ─").expect("the count's card");
+    let start = card + text[card..].find(|ch: char| ch.is_ascii_digit()).expect("the count");
+    let digits = text[start..].chars().take_while(char::is_ascii_digit).count();
+    format!("{}{}{}", &text[..start], "#".repeat(digits), &text[start + digits..])
 }
 
 /// The List's Changed column (`yyyy-MM-dd HH:mm`, when the seed template was loaded) as `<stamp>`; other screens as

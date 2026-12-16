@@ -19,6 +19,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
+use moqui_core::entity::load_feed::LoadFailure;
 use moqui_devkit::testkit::{CaseResult, Failure, Outcome, SpecResult};
 use moqui_lib::error::Error;
 
@@ -177,6 +178,39 @@ pub fn budget_check(specs: &[ComponentSpec], budget: &dyn Fn(&str) -> Option<f64
         out.push_str(&lines);
     }
     (out, failures)
+}
+
+/// The data files the run's database is missing, each with its reason; empty when it has them all.
+pub fn missing_data(failed: &[LoadFailure]) -> String {
+    let mut out = String::new();
+    if failed.is_empty() {
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "\nData files that did not load into the test database, so their rows are missing and no snapshot is saved:"
+    );
+    for file in failed {
+        let _ = writeln!(out, "  {}: {}", file.location, one_line(&file.reason));
+    }
+    out
+}
+
+/// Text on one line, for a list and for the ready file of a served run.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Why a run did not pass, or `None` when it did.
+pub fn run_failure(failed: usize, missing: usize) -> Option<Error> {
+    let mut reasons = Vec::new();
+    if failed > 0 {
+        reasons.push(format!("{failed} test failure(s)"));
+    }
+    if missing > 0 {
+        reasons.push(format!("{missing} data file(s) did not load"));
+    }
+    (!reasons.is_empty()).then(|| Error::new(reasons.join(", ")))
 }
 
 /// The failures in full, then the summary line. Returns the text and how many

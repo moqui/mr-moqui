@@ -217,10 +217,55 @@ fn numbers_and_blanks_compare_as_the_data_check_compares_them() {
 }
 
 #[test]
-fn a_record_without_a_whole_primary_key_is_passed_over() {
-    let mut partial = record("", &[("description", "Sequenced")]);
-    partial.pk[0].1 = Value::Null;
-    let plan = planned(&[], &[partial], &[]);
+fn a_record_without_a_whole_primary_key_is_written_only_when_chosen_and_told_apart_by_its_values() {
+    let unkeyed = |description: &str| {
+        let mut partial = record("", &[("description", description)]);
+        partial.pk[0].1 = Value::Null;
+        partial
+    };
+    // new in the file: no row to compare, so nothing is read, and it waits for a choice
+    let mut reads = 0;
+    let plan = plan(&[], &[unkeyed("Sequenced")], &mut |_| {
+        reads += 1;
+        Db::Absent
+    });
+    assert_eq!(reads, 0);
+    assert_eq!(plan.len(), 1);
+    assert_eq!((plan[0].change, plan[0].action), (Change::Added, Action::Unkeyed));
+    assert_eq!(names(&plan[0]), ["description"]);
+    // two with other values are two records, not the last of one key; two with the same values are two rows too
+    let file = [unkeyed("First"), unkeyed("Second"), unkeyed("Second")];
+    let plan = planned(&[], &file, &[]);
+    assert_eq!(plan.len(), 3);
+    let keys: std::collections::BTreeSet<&str> = plan.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys.len(), 3);
+    // the same values in the base: unchanged, not written again
+    let plan = planned(&[unkeyed("First")], &[unkeyed("First")], &[]);
+    assert_eq!(actions(&plan)[0].2, Action::Keep);
+    // edited: its new values are new, and its old ones removed, which no row is found to delete
+    let plan = planned(&[unkeyed("First")], &[unkeyed("Firsts")], &[]);
+    let changes: Vec<(Change, Action)> = plan.iter().map(|item| (item.change, item.action)).collect();
+    assert_eq!(
+        changes,
+        [(Change::Added, Action::Unkeyed), (Change::Removed, Action::Unkeyed)]
+    );
+    // written only when chosen; unchosen holds the base; the removed one is kept, never deleted, and moves it
+    let added = plan[0].key.clone();
+    let none = resolve(&plan, &Choices::new()).unwrap();
+    assert_eq!(
+        (none.writes.len(), none.deletes.len(), none.kept, none.unchosen),
+        (0, 0, 2, 1)
+    );
+    let chosen = resolve(&plan, &BTreeMap::from([(added, "file".to_string())])).unwrap();
+    assert_eq!(
+        (chosen.writes.len(), chosen.deletes.len(), chosen.kept, chosen.unchosen),
+        (1, 0, 1, 0)
+    );
+}
+
+#[test]
+fn a_record_whose_row_cannot_be_read_is_passed_over() {
+    let plan = plan(&[], &[record("A", &[("description", "One")])], &mut |_| Db::Unknown);
     assert_eq!(plan[0].action, Action::Skip);
 }
 

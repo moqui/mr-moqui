@@ -319,6 +319,12 @@ pub enum Then {
     Submit(String),
     /// Run a transition link by its node id.
     FollowLink(String),
+    /// Turn on Auto-approve, now that the user read what it is.
+    AssistAuto,
+    /// Approve the plan of this approval and go on in Auto-approve, likewise.
+    AssistPlanAuto(String),
+    /// Let the call this approval denied through, once.
+    AssistAllow(String),
     /// Only close: an Esc that leaves the form's edits.
     Nothing,
 }
@@ -339,6 +345,8 @@ pub struct AssistApproval {
     pub approval_id: String,
     pub lines: Vec<String>,
     pub can_edit: bool,
+    /// A plan's choices ([`crate::assist::plan::choices`]), in place of the usual ones.
+    pub plan: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,9 +377,16 @@ impl Confirm {
         match &self.kind {
             ConfirmKind::Leave => &["Stay", "Discard", "Save"],
             ConfirmKind::Ask(_) => &["No", "Yes"],
+            ConfirmKind::Approval(card) if card.plan.is_some() => card.plan.unwrap_or_default(),
             ConfirmKind::Approval(card) if card.can_edit => &["Approve", "Edit in screen", "Reject"],
             ConfirmKind::Approval(_) => &["Approve", "Reject"],
         }
+    }
+
+    /// The columns a box with the widest choice on a line of its own takes.
+    pub fn least_width(&self) -> usize {
+        let widest = self.choices().iter().map(|choice| crate::layout::display_width(choice));
+        widest.max().unwrap_or(0) + 8
     }
 
     pub fn choice(&self) -> &'static str {

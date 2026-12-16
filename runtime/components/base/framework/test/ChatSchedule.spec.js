@@ -79,7 +79,7 @@ function makeUsers() {
     // takes nothing (the worker's sends fail at once; the rows stay)
     for (const deviceId of ["DEVA1", "DEVA2", "DEVA3"]) make("moqui.chat.ChatDevice", {userId: A, deviceId, displayName: "Browser " + deviceId, createdDate: new Date(T0)})
     make("moqui.security.UserLoginKey", {loginKey: "CHAT_SCHED_DEVICE_KEY", userId: A, fromDate: new Date(T0 - 3600000)})
-    make("moqui.security.user.WebPushSubscription", {subscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified",
+    make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified",
         endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
 }
 function cleanUp() {
@@ -371,9 +371,9 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         const id = as(A, SCHED + "schedule#Message", {chatRoomId: shared.team, body: "<p>flaky</p>", sendDate: clock + 30 * MINUTE}).chatScheduledMessageId
         const noticesBefore = notices(A, "ChatScheduleFailed")
         const tries = []
-        for (let i = 0; i < 4; i++) tries.push(job("fail#ScheduledMessage", {chatScheduledMessageId: id, failText: "deadlock"}).failed)
+        for (let i = 0; i < 4; i++) tries.push(job("fail#ScheduledMessage", {chatScheduledMessageId: id, lastError: "deadlock"}).failed)
         const fourth = scheduled(id)
-        const fifth = job("fail#ScheduledMessage", {chatScheduledMessageId: id, failText: "deadlock"})
+        const fifth = job("fail#ScheduledMessage", {chatScheduledMessageId: id, lastError: "deadlock"})
         const held = as(A, SCHED + "schedule#Message", {chatRoomId: shared.sealed, sendDate: clock + 2 * MINUTE, heldByDeviceId: "DEVA1"}).chatScheduledMessageId
         clock += 3 * MINUTE
         const review = as(A, SCHED + "report#HeldFailure", {chatScheduledMessageId: held, deviceId: "DEVA1", review: true})
@@ -381,7 +381,7 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         const reviewed = as(A, SCHED + "claim#HeldMessage", {chatScheduledMessageId: held, deviceId: "DEVA1", atOnce: true})
         const heldTries = []
         for (let i = 0; i < 5; i++) heldTries.push(as(A, SCHED + "report#HeldFailure", {chatScheduledMessageId: held, deviceId: "DEVA1", reasonCode: "encryptFailed",
-            failText: "no session"}).failed)
+            lastError: "no session"}).failed)
         // Send now on a failed held one: not taken again
         const again = as(A, SCHED + "claim#HeldMessage", {chatScheduledMessageId: held, deviceId: "DEVA1", atOnce: true})
         return {tries, fourth, fifth, row: scheduled(id), review, waits, reviewed, heldTries, heldRow: scheduled(held), again,
@@ -391,6 +391,8 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         tries.every((failed) => failed === false)
         fourth.statusEnumId == "CsmScheduled"
         fourth.attemptCount == 4
+        fourth.lastError == "deadlock"
+        fourth.lastAttemptDate != null
         fifth.failed == true
         row.statusEnumId == "CsmFailed"
         row.reasonCode == "failed"
@@ -581,7 +583,7 @@ feature("a reminder at its time: an Activity row, a ChatReminder notification an
         const outbox = () => sys(() => Array.from(ec.entity.find("moqui.chat.PushOutbox").condition({userId: A, kindEnumId: "PokReminder"}).orderBy("pushOutboxId").list()))
         // the push device as it was made: the earlier features' pushes to it failed (its keys are not real) and may have
         // turned it off
-        make("moqui.security.user.WebPushSubscription", {subscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified", disabledDate: null,
+        make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified", disabledDate: null,
             endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
         const noticesBefore = notices(A, "ChatReminder")
         const early = job("send#DueReminders")

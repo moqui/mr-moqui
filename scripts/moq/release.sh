@@ -4,7 +4,14 @@
 # release-test runs the suites of scripts/moq/test.sh with their output kept for its report.
 
 # The steps release-test can leave out, by --skip.
-RELEASE_TEST_STEPS='lints regression acceptance clients android build source'
+RELEASE_TEST_STEPS='lints regression compatibility old-writers acceptance clients android build source'
+
+# The entity model of each release, frozen at its release (plans/archive/Data-Model-Review.md §7 F2; docs/Build-Test.md, Entity
+# compatibility): compatibility/<version>/framework.json (base and dev) and apps.json (with the add-ons addons.xml
+# names), written once by compat-check --freeze and never changed. Each version there is one whose members may still
+# write beside this one; removing its directory ends that support.
+COMPAT_DIR=compatibility
+COMPAT_SETS='framework apps'
 
 # release_tool <args...>: crates/moqui-release, built first (a small crate of its own, outside the moqui binary).
 release_tool() {
@@ -45,8 +52,23 @@ task_release_audit() {
         [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
         apps+=(--app "$dir=$target")
     done
-    release_tool audit --root "$ROOT" --version "$version" --moq "$MOQ" --out "$MOQ_CWD/release-audit-$version.md" \
-        "${apps[@]}"
+    local status=0 out="$MOQ_CWD/release-audit-$version.md" log compat
+    release_tool audit --root "$ROOT" --version "$version" --moq "$MOQ" --out "$out" "${apps[@]}" || status=1
+    # the entity model against each frozen release's (F2), as a section of the report
+    log=$(mktemp "${TMPDIR:-/tmp}/moq-compat.XXXXXX")
+    if (task_compat_check --nobuild) >"$log" 2>&1; then compat=passed; else compat=failed; status=1; fi
+    if ! dry_run; then
+        {
+            printf '\n## Entity compatibility\n\n'
+            printf '%s: ./moq compat-check against %s/ (plans/archive/Data-Model-Review.md §7 F2).\n\n```\n' "$compat" "$COMPAT_DIR"
+            grep -v '^20[0-9][0-9]-' "$log"
+            printf '```\n'
+        } >>"$out"
+    else
+        cat "$log"
+    fi
+    rm -f "$log"
+    return $status
 }
 
 # release_skipped <step>: whether --skip named it.
@@ -79,24 +101,26 @@ source_check_unready() {
 }
 
 task_release_test() {
-    local version='' dir='' arg step reason status archive source
+    local version='' dir='' arg step reason status archive source prior='' prior_ref='' earlier
     local -a package
     package=()
     RELEASE_SKIP=
     while [ $# -gt 0 ]; do
         arg=$1
         case $arg in
-            --version | --dir | --skip)
+            --version | --dir | --skip | --prior-binary | --prior-ref)
                 [ $# -ge 2 ] || die "$arg needs a value"
                 case $arg in
                     --version) version=$2 ;;
                     --dir) dir=$(abs_path "$2") ;;
                     --skip) RELEASE_SKIP=$2 ;;
+                    --prior-binary) prior=$(abs_path "$2") ;;
+                    --prior-ref) prior_ref=$2 ;;
                 esac
                 shift
                 ;;
             --lite | --debug | --release | --enterprise | --nobuild) package+=("$arg") ;;
-            *) die "unknown argument $arg (release-test takes --version, --skip, --dir and a package option)" ;;
+            *) die "unknown argument $arg (release-test takes --version, --skip, --dir, --prior-binary, --prior-ref and a package option)" ;;
         esac
         shift
     done
@@ -137,12 +161,28 @@ $(ml_helper_glslc_hint)"
         framework_suites
         apps_suites
     fi
+    # the model against each frozen release's (F2), and a prior release's binary writing beside this one
+    if release_skipped compatibility; then suite_skip "entity compatibility" "--skip compatibility"; else
+        suite "entity compatibility" "$MOQ" compat-check ${package[@]+"${package[@]}"} --nobuild
+    fi
+    earlier=$(compat_earlier "$version")
+    if release_skipped old-writers; then suite_skip "old writers" "--skip old-writers"
+    elif [ -z "$prior" ] && [ -n "$earlier" ]; then
+        # a release frozen before this one has members that may write beside it: its binary must be tried
+        suite "old writers" old_writers_missing "$earlier"
+    elif [ -z "$prior" ]; then suite_skip "old writers" "no --prior-binary (the prior release's moqui)"; else
+        suite "old writers" "$MOQ" old-writers --prior "$prior" ${prior_ref:+--prior-ref "$prior_ref"} \
+            ${package[@]+"${package[@]}"} --nobuild
+    fi
     if release_skipped acceptance; then suite_skip "acceptance suite" "--skip acceptance"; else
         ACCEPT_NAMES=()
         ACCEPT_SPECS=
         ACCEPT_JUNIT=
         accept_suites
+        # the import evidence may not pass by saying what it lacks: a skip fails here
+        export MOQUI_REQUIRE_IMPORT_EVIDENCE=1
         accept_cargo_suites
+        unset MOQUI_REQUIRE_IMPORT_EVIDENCE
     fi
     if release_skipped clients; then suite_skip "client crates" "--skip clients"; else
         CLIENT_NAMES=()
@@ -185,6 +225,209 @@ task_release_tag() {
     release_tool tag --root "$ROOT" "$@"
 }
 
+# compat_names <snapshot>: the components a snapshot names, one a line.
+compat_names() {
+    python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["components"]))' "$1"
+}
+
+# compat_addons: the add-on components addons.xml names (the release's set, not what is checked out here).
+compat_addons() {
+    local ADDONS_FILES
+    ADDONS_FILES=("$ROOT/addons.xml")
+    addons_names component
+}
+
+# compat_runtime <dir> <set> [component...]: a disposable runtime of a set's components: base and dev, and for apps
+# the named components of runtime/components/addon, each of which must be there.
+compat_runtime() {
+    local dir=$1 set=$2 name
+    shift 2
+    rm -rf "$dir"
+    mkdir -p "$dir/components/addon" || die "could not make $(rel "$dir")"
+    ln -s "$ROOT/runtime/components/base" "$dir/components/base"
+    ln -s "$ROOT/runtime/components/dev" "$dir/components/dev"
+    cp "$ROOT/runtime/components/components.xml" "$dir/components/"
+    cp -R "$ROOT/runtime/conf" "$dir/conf"
+    [ "$set" = apps ] || return 0
+    for name in "$@"; do
+        if [ -e "$ROOT/runtime/components/base/$name" ] || [ -e "$ROOT/runtime/components/dev/$name" ]; then continue; fi
+        [ -f "$ROOT/runtime/components/addon/$name/component.xml" ] ||
+            die "the apps set names $name, which is not in runtime/components/addon: ./moq component-get"
+        ln -s "$ROOT/runtime/components/addon/$name" "$dir/components/addon/$name"
+    done
+}
+
+# compat_lint <set> <flag> <file> [more lint arguments]: moqui lint --entities with the flag on the set's disposable
+# runtime, with the add-ons the snapshot names (--compare) or addons.xml names (--snapshot).
+compat_lint() {
+    local set=$1 flag=$2 file=$3 runtime="$ROOT/target/compat/$1" line
+    local -a names
+    shift 3
+    names=()
+    if ! dry_run && [ "$set" = apps ]; then
+        if [ "$flag" = --compare ]; then
+            while IFS= read -r line; do names+=("$line"); done < <(compat_names "$file")
+        else
+            while IFS= read -r line; do names+=("$line"); done < <(compat_addons)
+        fi
+    fi
+    dry_run || compat_runtime "$runtime" "$set" ${names[@]+"${names[@]}"}
+    run_cmd env MOQUI_RUNTIME="$runtime" MOQUI_SHARED_RUNTIME=off "$COMPAT_BIN" lint --entities "$flag" "$file" "$@"
+}
+
+# compat_required <version>: whether a snapshot must be there: a release is tagged (v*), or the version is past 0.1.0,
+# the release that freezes the first.
+compat_required() {
+    [ -n "$(git -C "$ROOT" tag -l 'v*' 2>/dev/null | head -1)" ] && return 0
+    [ "$1" != 0.1.0 ] && [ "$(printf '%s\n%s\n' 0.1.0 "$1" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "$1" ]
+}
+
+# compat_earlier <version>: the releases frozen in compatibility/ other than this one, space separated.
+compat_earlier() {
+    local snapshot name found=''
+    for snapshot in "$ROOT/$COMPAT_DIR"/*/; do
+        [ -d "$snapshot" ] || continue
+        name=$(basename "$snapshot")
+        [ "$name" = "$1" ] || found="${found:+$found }$name"
+    done
+    printf '%s\n' "$found"
+}
+
+# old_writers_missing <versions>: release-test's old-writers step when a release is frozen and no prior binary given.
+old_writers_missing() {
+    warn "compatibility/ holds $1, whose members may write beside this release: give --prior-binary (its moqui)"
+    return 1
+}
+
+task_compat_check() {
+    local dir="$ROOT/$COMPAT_DIR" sets=$COMPAT_SETS freeze='' version='' set snapshot found='' status=0
+    OPT_PACKAGE=
+    OPT_NOBUILD=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --set)
+                [ $# -ge 2 ] || die "--set needs framework or apps"
+                sets=${2//,/ }
+                shift
+                ;;
+            --dir)
+                [ $# -ge 2 ] || die "--dir needs a directory"
+                dir=$(abs_path "$2")
+                shift
+                ;;
+            --freeze)
+                freeze=1
+                if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                    version=$2
+                    shift
+                fi
+                ;;
+            --lite) set_package lite ;;
+            --debug) set_package debug ;;
+            --release) set_package release ;;
+            --enterprise) set_package enterprise ;;
+            --nobuild) OPT_NOBUILD=1 ;;
+            *) die "unknown argument $1 (compat-check takes --set, --dir, --freeze [version] and a package option)" ;;
+        esac
+        shift
+    done
+    for set in $sets; do
+        case " $COMPAT_SETS " in *" $set "*) ;; *) die "no set $set: $COMPAT_SETS" ;; esac
+    done
+    if [ -n "$freeze" ]; then
+        [ -n "$version" ] || version=$(workspace_version)
+        [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give the version"
+        for set in $sets; do
+            [ ! -e "$dir/$version/$set.json" ] || die "$(rel "$dir/$version/$set.json") is frozen already: a snapshot is never written again"
+        done
+        case " $sets " in
+            *" framework "*) ;;
+            *) [ -f "$dir/$version/framework.json" ] || dry_run ||
+                die "freeze the framework set first: apps.json holds only what differs from it" ;;
+        esac
+        COMPAT_BIN=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+        run_cmd mkdir -p "$dir/$version" || die "could not make $(rel "$dir/$version")"
+        # the framework first: apps.json holds only the entities that differ from framework.json beside it
+        for set in $COMPAT_SETS; do
+            case " $sets " in *" $set "*) ;; *) continue ;; esac
+            info "Freezing the $set model of $version in $(rel "$dir/$version/$set.json")"
+            if [ "$set" = apps ]; then
+                compat_lint apps --snapshot "$dir/$version/apps.json" --base "$dir/$version/framework.json" ||
+                    die "the apps snapshot failed"
+            else
+                compat_lint "$set" --snapshot "$dir/$version/$set.json" || die "the $set snapshot failed"
+            fi
+        done
+        info "Commit $(rel "$dir/$version") with the release: compat-check compares every later model with it"
+        return 0
+    fi
+    for snapshot in "$dir"/*/*.json; do
+        [ -f "$snapshot" ] && found=1 && break
+    done
+    if [ -z "$found" ]; then
+        version=$(workspace_version)
+        if compat_required "$version"; then
+            warn "Entity compatibility: no snapshot in $(rel "$dir")/, though a release was made (a v* tag, or version $version past 0.1.0): freeze it (./moq compat-check --freeze <version>)"
+            return 1
+        fi
+        info "Entity compatibility: no snapshot yet in $(rel "$dir")/ (the release of 0.1.0 freezes the first: ./moq compat-check --freeze)"
+        return 0
+    fi
+    COMPAT_BIN=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    for snapshot in "$dir"/*/; do
+        for set in $sets; do
+            [ -f "$snapshot$set.json" ] || continue
+            heading "== the $set model against $(rel "$snapshot$set.json")"
+            compat_lint "$set" --compare "$snapshot$set.json" || status=1
+        done
+    done
+    return $status
+}
+
+task_old_writers() {
+    local prior='' ref='' version apps=''
+    local -a pass
+    OPT_PACKAGE=
+    OPT_NOBUILD=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --prior | --prior-ref | --apps)
+                [ $# -ge 2 ] || die "$1 needs a value"
+                case $1 in
+                    --prior) prior=$(abs_path "$2") ;;
+                    --prior-ref) ref=$2 ;;
+                    --apps) apps=$2 ;;
+                esac
+                shift
+                ;;
+            --lite) set_package lite ;;
+            --debug) set_package debug ;;
+            --release) set_package release ;;
+            --enterprise) set_package enterprise ;;
+            --nobuild) OPT_NOBUILD=1 ;;
+            *) die "unknown argument $1 (old-writers takes --prior, --prior-ref, --apps and a package option)" ;;
+        esac
+        shift
+    done
+    if [ -z "$prior" ]; then
+        info "Old writers: no --prior binary given, nothing to run"
+        return 0
+    fi
+    [ -x "$prior" ] || dry_run || die "$prior is not an executable moqui"
+    if [ -z "$ref" ]; then
+        version=$("$prior" version 2>/dev/null | sed -n 's/^moqui \([^ ]*\) .*/\1/p')
+        [ -n "$version" ] || dry_run || die "could not read the version of $prior: give --prior-ref"
+        ref=v${version:-0.0.0}
+    fi
+    git -C "$ROOT" rev-parse --verify -q "$ref^{commit}" >/dev/null || dry_run ||
+        die "no $ref in this repository (git fetch --tags), or give --prior-ref"
+    COMPAT_BIN=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    pass=()
+    [ -z "$apps" ] || pass=(--apps "$apps")
+    run_cmd python3 "$ROOT/scripts/data-model/compatibility.py" --old "$prior" --new "$COMPAT_BIN" --old-ref "$ref" \
+        ${pass[@]+"${pass[@]}"}
+}
+
 # ========== help ==========
 
 help_release_audit() {
@@ -221,8 +464,14 @@ step's result, time and counts, each failure with its message and log, the budge
 not run and the archives' SHA-256. The steps, in order; one that fails does not stop the rest:
   lints        cargo lint, cargo lint-min, scripts/check-packages.sh
   regression   the suites of test-all
+  compatibility  compat-check: the entity model against each frozen release's
+  old-writers  old-writers: with --prior-binary FILE (the prior release's moqui; its source is
+               --prior-ref, v<its version> by default); without one, not run, or failed once
+               compatibility/ holds an earlier release
   acceptance   the suites of accept-all: every test/acceptance spec and the Rust opt-in and ignored
-               tests (hours, not minutes)
+               tests (hours, not minutes); an import evidence test that lacks its Java checkout,
+               Java source or prior release fails here rather than skips
+               (MOQUI_REQUIRE_IMPORT_EVIDENCE=1)
   clients      the suites of test-clients
   android      scripts/check-android.sh, not run without the Android targets and NDK
   build        build --release, archive --ml-helper-downloads (the helpers' downloads beside it;
@@ -235,6 +484,57 @@ go under --dir, by default target/release-test/<version>-<time>/. The package op
 package by default) and --nobuild are as for test-all.
   ./moq release-test
   ./moq release-test --skip acceptance,source
+  ./moq release-test --prior-binary ~/moqui-0.1.0/moqui
+EOF
+}
+
+help_compat_check() {
+    cat <<EOF
+Compares the entity model with the model of each release frozen in compatibility/<version>/
+(docs/Build-Test.md, Changing the model after 0.1.0): moqui lint --entities --compare, for the framework set
+(base and dev; framework.json) and the application set (with the add-ons apps.json names, each of
+which must be in runtime/components/addon), each on a disposable runtime under target/compat/. A
+snapshot keeps the logical model once (keys, fields and types, required marks, indexes,
+relationships) and each dialect's SQL type of each dictionary type and its table options, so a
+changed type map or option is caught too; apps.json holds only the entities that differ from
+framework.json beside it. It reports a key, type or storage change, a removed entity, field or
+index, a new required field, a new unique index, a new foreign key on an existing table or a
+changed dialect option, and lists new plain indexes for review; it exits 1 on any of the first.
+With no snapshot it says "no snapshot yet" and passes, until a release is made (a v* tag, or a
+version past 0.1.0): then it fails. release-test, release-audit and CI's pipelines run it.
+--freeze [version] writes the snapshots of the version (the workspace's by default) once, at its
+release: the framework set, then the apps set of the add-ons addons.xml names (./moq component-get
+first; one that is not there refuses the freeze). Commit compatibility/<version>/ with the release.
+  --set framework,apps  the sets (both by default)
+  --dir DIR             the snapshots' directory (default compatibility/)
+$PACKAGE_OPTIONS_HELP
+      --nobuild        Use the binary as it is built
+  ./moq compat-check
+  ./moq compat-check --set framework --nobuild
+  ./moq compat-check --freeze 0.1.0
+EOF
+}
+
+help_old_writers() {
+    cat <<EOF
+Runs a prior release's binary beside this one on one disposable database
+(scripts/data-model/compatibility.py; docs/Build-Test.md, Changing the model after 0.1.0): the prior
+release makes the database from its own framework and application components (the --prior-ref
+tree of this repository and of each add-on's, v<its version> by default), this binary upgrades it,
+the prior one inserts and updates rows of a probe entity that gained a field and a deprecation;
+after a save-db and load-save of the result, this binary loads its seed data (seed, seed-initial
+and install) and the prior one loads its own again into the upgraded tables. It runs under
+target/data-model/ and exits 1 on a write the older release could not make. Without --prior it
+does nothing. release-test runs it with --prior-binary, and fails without one once compatibility/
+holds an earlier release.
+  --prior FILE      the prior release's moqui
+  --prior-ref REF   the git ref of its source (default v<its version>; git fetch --tags first, in
+                    each add-on's repository too)
+  --apps LIST       the add-ons to run beside the framework, or none (default: every one of
+                    runtime/components/addon, each of which must have the ref)
+$PACKAGE_OPTIONS_HELP
+      --nobuild        Use the binary as it is built
+  ./moq old-writers --prior ~/moqui-0.1.0/moqui
 EOF
 }
 

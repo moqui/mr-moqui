@@ -401,7 +401,7 @@ left out of the plan, or closed as failed when its turn comes; a step left with 
 
 **Ring groups** (System, Voice, Ring groups; `RingGroup`, `RingGroupMember`). A group rings its members all at once
 (`RgsSimultaneous`), in order (`RgsInOrder`, `ringSeconds` each) or in round robin (`RgsRoundRobin`: in order, starting
-after the member rung first last time, `lastMemberUserId`). Members in do not disturb, or busy with call waiting off, are
+after the member rung first last time, `RingGroupState.lastMemberUserId`). Members in do not disturb, or busy with call waiting off, are
 skipped, when the plan is made and again when their turn comes; each member's mobile rings with them. Every member rung
 gets a `CallUserLog` row (`CurRingGroupMember`): answered, or missed (seen at once when another member answered). With
 nobody answering, or outside the group's schedule, the fallback runs: the group's own voicemail box (its members share
@@ -716,7 +716,7 @@ gate.
   - Each is a `VoicePolicy` value, and a user's own setting can lower its own, never raise it.
   - A user's calls count the numbers they forward to, add to a call or transfer a call to.
   - Calls placed at once cannot pass a limit together: placing a call, a forward, a transfer to a number and an added
-    number each lock one row (`CallLimitLock`) until their transaction ends, then count the call rows, which that
+    number each lock one row (`NamedLock`, scope `CallLimit`, key `all`) until their transaction ends, then count the call rows, which that
     transaction makes. A call refused or never placed rolls back; a forward or added number the limits or policy refuse
     is closed `CerRefused`, which no limit counts.
   - Provider spending limits are set at the provider.
@@ -830,7 +830,7 @@ the RTP and the call media; the local node keeps the numbers, the users, the cal
   open there; a front pairing carries no `SipNode` row.
 - **An edge cluster** ([Edge-Node2](../../plans/archive/Edge-Node2.md) §4.6, E18). Every member runs an engine and loads every
   trunk, so each places calls out and takes those a trunk sends it. Only one registers the trunks: the holder of the
-  lock row `EdgeSenderLock` `sipTrunks` (a 30-second lease by the database's clock, renewed every 10 seconds, taken over
+  `NamedLock` row with scope `EdgeSender` and key `sipTrunks` (a 30-second lease by the database's clock, renewed every 10 seconds, taken over
   by another member within a few seconds of lapsing, let go when its engine stops); the others ping them. A provider
   sends its calls to the member that registered. Each member is a SIP node of its own: the local node keeps a `SipNode`
   row for each from its link to it, and a phone's binding names the member it registered with, so a call to the phone

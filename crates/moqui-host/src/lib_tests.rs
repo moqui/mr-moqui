@@ -434,7 +434,9 @@ fn server_sources() -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
 /// `// SAFETY:` comment just above it: detaching the process and the systemd clock (`libc` calls), `moqui test`'s
 /// effective uid, the root key's page locked out of swap (`mlock`, Linux), the embedded Postgres handle's one drop, the
 /// MySQL driver's connection, a leaked box its streaming
-/// result borrows and that only `Drop` frees, and the operator socket's inherited descriptor (sealed start); and the
+/// result borrows and that only `Drop` frees, the operator socket's inherited descriptor (sealed start), and the ML
+/// engine's read-only map of a GGUF file (moqui-ml `weights/gguf.rs`, sound while the file is not written in place,
+/// which the model store never does); and the
 /// vault crate's browser module (`wasm.rs`, built only to wasm32, not into the server), the pointers its worker passes. Everywhere else the compiler bounds-checks every buffer and string (1.4.1)
 /// and ownership frees each allocation once with no reference left to it (1.4.3), and a new `unsafe` fails this test
 /// until it is reviewed and listed. It does not prove the listed sites right, nor cover the dependencies' unsafe code or
@@ -449,6 +451,7 @@ fn the_server_has_unsafe_code_only_at_the_listed_reviewed_sites() {
         ("crates/moqui-host/src/operator/socket.rs", 1),
         ("crates/moqui-host/src/systemd_notify.rs", 1),
         ("crates/moqui-host/src/test_cmd/interrupt.rs", 1),
+        ("crates/moqui-ml/src/weights/gguf.rs", 1),
         ("crates/moqui-vault/src/wasm.rs", 5),
     ]
     .into_iter()
@@ -521,6 +524,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-lib/src/geo/overlay/wkt.rs", 1),
         ("crates/moqui-report/src/patterns.rs", 2),
         ("crates/moqui-tui/src/components/code.rs", 1),
+        // the id of the image placeholder token in a prompt (Qwen4 vision), not a secret
+        ("crates/moqui-ml/src/ops/qwen4/vision/mod.rs", 2),
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),
@@ -531,6 +536,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-instance/src/provision.rs", 1),
         ("crates/moqui-instance/src/rotate/mod.rs", 1),
         ("crates/moqui-lib/src/docker/spec.rs", 4),
+        // The entity linter compares the audit-hmac configuration flags, never a MAC or its key.
+        ("crates/moqui-devkit/src/entity_lint/rules.rs", 1),
         // public digests: a static file's, an ACME challenge's, a pinned certificate's; a DAV lock token
         ("crates/moqui-core/src/screen/static_files.rs", 1),
         ("crates/moqui-dav/src/dav/locks.rs", 1),

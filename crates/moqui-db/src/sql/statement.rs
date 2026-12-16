@@ -659,13 +659,13 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
     let updates: Vec<&str> = columns
         .iter()
         .copied()
-        .filter(|column| !pk_owned.contains(column))
+        .filter(|column| !pk_owned.contains(column) && !entity.field(column).is_some_and(|f| f.is_creation_stamp()))
         .map(|column| column_name(entity, column))
         .collect();
     if is_mysql(dialect) {
         sql.push_str(" ON DUPLICATE KEY UPDATE ");
         let targets: Vec<&str> = if updates.is_empty() {
-            vec![column_name(entity, first_column)]
+            vec![column_name(entity, pk.first().copied().unwrap_or(first_column))]
         } else {
             updates
         };

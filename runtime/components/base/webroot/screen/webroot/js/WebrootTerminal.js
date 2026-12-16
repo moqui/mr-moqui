@@ -85,6 +85,7 @@
     const REFUSALS = { reauthRequired: "Confirm it is you to open this terminal from here.", notAvailable: "This terminal is not available here." };
     const SETTINGS_PREFERENCE = "TERMINAL_CONFIG";
     const DEFAULT_SETTINGS = { fontSize: 14, fontFamily: "", scrollback: 5000, copyOnSelect: false, pasteProtection: true, opensFirst: "", bell: "visual",
+        keepOnClear: true,
         notifyBlocked: true, notifyDone: false, notifyBell: false, notifyLongCommandSeconds: 0 };
 
     function readSettings() {
@@ -115,7 +116,10 @@
         floating: {},
         lastFloat: "",
         // a session to show in a pane once the Terminal screen is there
-        pendingShow: ""
+        pendingShow: "",
+        // the Settings dialog (m-terminal-settings), and the session it was opened from, if one
+        settingsOpen: false,
+        settingsKey: ""
     });
     // Per session key, not reactive: { key, kind, term, fit, el, socket, received, drawn, acked, opened, shown }.
     const sessions = new Map();
@@ -126,7 +130,7 @@
         // watching: this window only watches (Terminal-Fancy2 §4.4), takenAway when another window took the typing
         if (!state.views[key])
             state.views[key] = { closed: false, reason: "", failed: "", taken: false, reauth: false, reconnecting: false, searching: false,
-                watching: false, takenAway: false, owner: "" };
+                watching: false, takenAway: false, owner: "", away: false };
         return state.views[key];
     }
 
@@ -382,6 +386,25 @@
         viewWatch = root.setInterval(reportViews, 2000);
     }
 
+    // A program's clear of the screen (CSI 2 J, 3 J) in a command line or a shell, where Settings keeps the output: what
+    // the screen showed scrolls off into the scrollback, which stays. A full-screen program draws in the alternate buffer,
+    // and clears that as it likes.
+    function onErase(session, params) {
+        const keep = state.settings.keepOnClear !== false && session.term.buffer.active.type === "normal";
+        if (params[0] === 3) return keep;
+        if (params[0] === 2 && session.term.options.scrollOnEraseInDisplay !== keep) session.term.options.scrollOnEraseInDisplay = keep;
+        return false;
+    }
+
+    // Whether the terminal is scrolled up from its end, for its views' Jump to end. xterm.js keeps the place while output
+    // comes, and follows it at the end.
+    function followed(session) {
+        const buffer = session.term.buffer.active;
+        const away = buffer.viewportY < buffer.baseY;
+        const shown = state.views[session.key];
+        if (shown && shown.away !== away) shown.away = away;
+    }
+
     // A prompt's place in the scrollback (OSC 133;A, §11.2), for jumping between prompts: xterm.js passes over the
     // sequence, so the page marks the line.
     function onMark(session, data) {
@@ -594,6 +617,7 @@
             inReach: false,
             gatherLabel: t("Gather terminals"),
             actions: (key) => [
+                { id: "settings", icon: "sym_o_settings", label: t("Terminal settings"), run: () => terminal.openSettings(key) },
                 { id: "popout", icon: "sym_o_open_in_new", label: t("Pop out"), run: () => terminal.popOut(key) },
                 { id: "end", icon: "sym_o_power_settings_new", label: t("End session"), run: () => terminal.endFloating(key) }
             ],
@@ -705,6 +729,26 @@
             state.order = state.order.filter((other) => other !== id);
         },
 
+        // The Settings dialog, with what acts on the session `key` alone when it is opened from one.
+        openSettings(key) {
+            state.settingsKey = key || "";
+            state.settingsOpen = true;
+            if (!state.options) terminal.refresh().catch(() => {});
+        },
+
+        // What the user may open, for the New menu and Settings' Opens first.
+        choices() {
+            const options = state.options || {};
+            const kinds = options.kinds || ["apps"];
+            const out = [];
+            if (kinds.includes("command")) out.push({ key: "command", kind: "command", label: t("Command line"), icon: "sym_o_terminal" });
+            out.push({ key: "apps", kind: "apps", label: t("Apps"), icon: "sym_o_apps" });
+            if (kinds.includes("host"))
+                for (const profile of options.profiles || [])
+                    out.push({ key: "host-" + profile.name, kind: "host", profile: profile.name, label: profile.title || profile.name, icon: "sym_o_computer" });
+            return out;
+        },
+
         saveSettings(changes) {
             Object.assign(state.settings, changes || {});
             for (const session of sessions.values()) {
@@ -729,9 +773,9 @@
 
         // The session `key`: its terminal made and its socket opened the first time. A view calls this when mounted.
         start(key, options) {
+            view(key);
             const known = sessions.get(key);
             if (known) return Promise.resolve(known);
-            view(key);
             return terminal.loadLibs().then(
                 () => sessions.get(key) || terminal.create(key, options),
                 (err) => {
@@ -773,6 +817,8 @@
             const session = { key, kind, term, fit: fitAddon, el, socket: null, received: 0, drawn: 0, acked: 0, opened: false, shown: Date.now(), retries: 0, prompts: [] };
             sessions.set(key, session);
             term.parser.registerOscHandler(133, (data) => onMark(session, data));
+            if (kind !== "apps") term.parser.registerCsiHandler({ final: "J" }, (params) => onErase(session, params));
+            term.onRender(() => followed(session));
             // a file and line in the output of a shell (path:line) opens in the Dev AIDE's Workspace (P9)
             if (kind !== "apps" && term.registerLinkProvider) term.registerLinkProvider(fileLinks(session));
             term.onBell(() => onBell(session));
@@ -898,8 +944,10 @@
         // A session's own notify setting, cycled: default (the user's settings), all, off.
         cycleNotify(id) {
             const info = state.sessions[id];
-            const next = { default: "all", all: "off", off: "default" }[(info && info.notify) || "default"];
-            return request("rename", { sessionId: id, notify: next }).then((out) => {
+            return terminal.setNotify(id, { default: "all", all: "off", off: "default" }[(info && info.notify) || "default"]);
+        },
+        setNotify(id, notify) {
+            return request("rename", { sessionId: id, notify }).then((out) => {
                 if (out.session && state.sessions[id]) Object.assign(state.sessions[id], out.session);
             });
         },
@@ -957,6 +1005,14 @@
         clearScrollback(key) {
             const session = sessions.get(key);
             if (session) session.term.clear();
+        },
+
+        // To the end of the output, which the terminal then follows again.
+        jumpToEnd(key) {
+            const session = sessions.get(key);
+            if (!session) return;
+            session.term.scrollToBottom();
+            session.term.focus();
         },
 
         // Find `text` in the session's scrollback, after (or before, `back`) the last match.
@@ -1375,7 +1431,7 @@
             return { views: state.views, query: "", found: true,
                 labels: { reconnect: t("Reconnect"), takeBack: t("Take it back"), confirm: t("Confirm it is you"), reconnecting: t("Connecting again…"),
                     find: t("Find"), previous: t("Previous match"), next: t("Next match"), close: t("Close"), copy: t("Copy"),
-                    paste: t("Paste"), selectAll: t("Select all"), clear: t("Clear scrollback"),
+                    paste: t("Paste"), selectAll: t("Select all"), clear: t("Clear scrollback"), toEnd: t("Jump to end"),
                     takenAway: t("Opened in another window: this one watches."), watchingOwn: t("This window watches."),
                     watching: t("Watching {owner}'s session") } };
         },
@@ -1466,6 +1522,9 @@
             takeBack() {
                 terminal.takeBack(this.sessionKey);
             },
+            toEnd() {
+                terminal.jumpToEnd(this.sessionKey);
+            },
             reconnect() {
                 // a remote attach to a command line or a shell wants a recent sign-in first (§8.2): a ticket in an app
                 if (this.shown.reauth && inApp()) confirmTicket().then(() => terminal.connect(this.sessionKey), () => {});
@@ -1493,7 +1552,9 @@
             '<q-btn flat dense round size="sm" icon="sym_o_keyboard_arrow_up" :aria-label="labels.previous" @click="find(true)"></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_keyboard_arrow_down" :aria-label="labels.next" @click="find(false)"></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_close" :aria-label="labels.close" @click="closeSearch"></q-btn></div>' +
-            '<div ref="screen" class="m-terminal-host col" style="min-height: 0; overflow: hidden" @click="focus"></div>' +
+            '<div class="col relative-position" style="min-height: 0"><div ref="screen" class="m-terminal-host absolute-full overflow-hidden" @click="focus"></div>' +
+            '<q-btn v-if="shown.away" unelevated dense no-caps size="sm" color="primary" icon="sym_o_vertical_align_bottom" class="m-terminal-end" ' +
+            ':label="labels.toEnd" @mousedown.prevent @click="toEnd"></q-btn></div>' +
             '<q-menu ref="menu" no-parent-event touch-position auto-close><q-list dense style="min-width: 160px">' +
             '<q-item clickable @click="menu(\'copy\')"><q-item-section>{{labels.copy}}</q-item-section><q-item-section side class="text-caption">Ctrl+Shift+C</q-item-section></q-item>' +
             '<q-item clickable @click="menu(\'paste\')"><q-item-section>{{labels.paste}}</q-item-section><q-item-section side class="text-caption">Ctrl+Shift+V</q-item-section></q-item>' +
@@ -1525,7 +1586,7 @@
                 unzoom: t("Restore"), close: t("Close pane"), end: t("End session"), float: t("Float"),
                 gone: t("This session ended with the server."), startAgain: t("Start again"),
                 floating: t("This session is in a floating window."), showHere: t("Show here"), watchers: t("Watching"),
-                revoke: t("Revoke"), mayType: t("may type"), mayWatch: t("may watch"),
+                revoke: t("Revoke"), mayType: t("may type"), mayWatch: t("may watch"), settings: t("Terminal settings"),
                 recordingHint: t("What this session shows is being recorded") } };
         },
         computed: {
@@ -1555,6 +1616,9 @@
         methods: {
             revoke(username) {
                 terminal.revoke(this.node.session, username);
+            },
+            settings() {
+                terminal.openSettings(this.node.session);
             },
             startDrag(event) {
                 const box = this.$el.getBoundingClientRect();
@@ -1593,6 +1657,7 @@
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_vertical_split" :aria-label="labels.splitRight" @click.stop="workspace.splitPane(node.id, \'row\')"><q-tooltip>{{labels.splitRight}}</q-tooltip></q-btn>' +
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_horizontal_split" :aria-label="labels.splitDown" @click.stop="workspace.splitPane(node.id, \'column\')"><q-tooltip>{{labels.splitDown}}</q-tooltip></q-btn>' +
             '<q-btn flat dense round size="sm" :icon="zoomed ? \'sym_o_close_fullscreen\' : \'sym_o_open_in_full\'" :aria-label="zoomed ? labels.unzoom : labels.zoom" @click.stop="workspace.zoomPane(node.id)"><q-tooltip>{{zoomed ? labels.unzoom : labels.zoom}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="!node.gone" flat dense round size="sm" icon="sym_o_settings" :aria-label="labels.settings" data-pane-settings @click.stop="settings"><q-tooltip>{{labels.settings}}</q-tooltip></q-btn>' +
             '<q-btn v-if="workspace.canFloat" flat dense round size="sm" icon="sym_o_picture_in_picture" :aria-label="labels.float" @click.stop="workspace.floatPane(node.id)"><q-tooltip>{{labels.float}}</q-tooltip></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_close" :aria-label="labels.close" @click.stop="workspace.closePane(node.id)"><q-tooltip>{{labels.close}}</q-tooltip></q-btn>' +
             '<q-btn flat dense round size="sm" icon="sym_o_power_settings_new" :aria-label="labels.end" @click.stop="workspace.endPane(node.id)"><q-tooltip>{{labels.end}}</q-tooltip></q-btn>' +
@@ -1712,7 +1777,158 @@
         },
         template:
             '<template v-for="key in keys" :key="key"><teleport v-if="target(key)" :to="target(key)">' +
-            '<m-terminal-view :session-key="key" :data-float-terminal="key"></m-terminal-view></teleport></template>'
+            '<m-terminal-view :session-key="key" :data-float-terminal="key"></m-terminal-view></teleport></template>' +
+            "<m-terminal-settings></m-terminal-settings>"
+    };
+
+    // The terminal's Settings (§9.6), one dialog for the Terminal screen, its panes and the floating windows: the user's
+    // preferences (TERMINAL_CONFIG) and own programs (TERMINAL_PROFILES), kept by Save, and first, when it was opened from
+    // a session, what acts on that session alone, at once.
+    const PROFILES_PREFERENCE = "TERMINAL_PROFILES";
+    components["m-terminal-settings"] = {
+        name: "mTerminalSettings",
+        data() {
+            return { state, draft: {}, profileDraft: [],
+                labels: { settings: t("Terminal settings"), fontSize: t("Font size"), fontFamily: t("Font"),
+                    fontFamilyHint: t("A CSS font list; empty for the default"), palette: t("Colors"), scrollback: t("Scrollback lines"),
+                    opensFirst: t("Opens first"), default: t("The default"), bell: t("Bell"), bellVisual: t("A flash"),
+                    bellSound: t("A sound"), bellNone: t("Nothing"), copyOnSelect: t("Copy on select"),
+                    pasteProtection: t("Ask before pasting several lines into a shell"),
+                    keepOnClear: t("Keep output when a program clears the screen"),
+                    thisSession: t("This session"), sessionHint: t("These act at once, on this session alone."),
+                    sessionNotify: t("Notifications of this session"), notifyDefault: t("As in Settings"), notifyAll: t("Always"), notifyOff: t("Off"),
+                    record: t("Record what it shows"), clear: t("Clear scrollback"),
+                    notifications: t("Notifications"), notificationsHint: t("For a session you are not looking at, on this device and your others."),
+                    notifyBlocked: t("When a session waits for you"), notifyDone: t("When a session is done"),
+                    notifyBell: t("When a session rings the bell"), notifyLong: t("When a command runs longer than (seconds)"),
+                    notifyLongHint: t("0 for never; needs the shell integration"),
+                    profiles: t("Your programs"), profilesHint: t("Programs the New menu opens on the server, such as an agent or a log; the command must be on the server's PATH."),
+                    profileName: t("Name"), profileCommand: t("Command"), profileArgs: t("Arguments"), profileDirectory: t("Directory"),
+                    profileAgent: t("Agent"), remove: t("Remove"), addProfile: t("Add a program"), cancel: t("Cancel"), save: t("Save") } };
+        },
+        computed: {
+            canHost() {
+                return ((this.state.options && this.state.options.kinds) || []).includes("host");
+            },
+            // the session it was opened from
+            info() {
+                return (this.state.settingsKey && this.state.sessions[this.state.settingsKey]) || null;
+            },
+            own() {
+                return !!(this.info && !this.info.shared);
+            },
+            keepsScrollback() {
+                return !!(this.info && this.info.kind !== "apps");
+            },
+            mayRecord() {
+                const offered = this.state.options && this.state.options.recording && this.state.options.recording !== "off";
+                return !!(offered && this.own && this.info.kind !== "apps" && this.info.state !== "ended" && !this.info.recordingForced);
+            },
+            notifyChoices() {
+                return [{ label: this.labels.notifyDefault, value: "default" }, { label: this.labels.notifyAll, value: "all" }, { label: this.labels.notifyOff, value: "off" }];
+            },
+            paletteChoices() {
+                return Object.keys(PALETTE_NAMES).map((value) => ({ label: t(PALETTE_NAMES[value]), value: value === "follow" ? "" : value }));
+            },
+            fontChoices() {
+                return FONTS.filter((font) => font);
+            },
+            firstChoices() {
+                return [{ label: this.labels.default, value: "" }].concat(terminal.choices().map((choice) => ({ label: choice.label, value: choice.key })));
+            },
+            bellChoices() {
+                return [{ label: this.labels.bellVisual, value: "visual" }, { label: this.labels.bellSound, value: "sound" }, { label: this.labels.bellNone, value: "none" }];
+            }
+        },
+        watch: {
+            "state.settingsOpen"(open) {
+                if (open) this.begin();
+            }
+        },
+        methods: {
+            begin() {
+                this.draft = Object.assign({}, state.settings);
+                let own = [];
+                try {
+                    own = JSON.parse((moqui.config && moqui.config.preferences && moqui.config.preferences[PROFILES_PREFERENCE]) || "[]");
+                } catch (e) {
+                    own = [];
+                }
+                this.profileDraft = (Array.isArray(own) ? own : []).map((profile) => ({ name: profile.name || "", command: profile.command || "",
+                    args: Array.isArray(profile.args) ? profile.args.join(" ") : profile.args || "", directory: profile.directory || "", agent: !!profile.agent }));
+            },
+            save() {
+                terminal.saveSettings(this.draft);
+                if (!this.canHost) return;
+                const own = this.profileDraft.filter((profile) => profile.name.trim() && profile.command.trim()).map((profile) => ({
+                    name: profile.name.trim(), command: profile.command.trim(), args: profile.args.trim(), directory: profile.directory.trim(), agent: profile.agent }));
+                const vm = shellVm();
+                const text = JSON.stringify(own);
+                if (moqui.config && moqui.config.preferences) moqui.config.preferences[PROFILES_PREFERENCE] = text;
+                if (vm.setPreference) Promise.resolve(vm.setPreference(PROFILES_PREFERENCE, text)).then(() => {
+                    // the New menu lists the profiles the server resolves
+                    state.options = null;
+                    terminal.refresh().catch(() => {});
+                });
+            },
+            setNotify(value) {
+                terminal.setNotify(state.settingsKey, value).catch(notifyError);
+            },
+            setRecording(on) {
+                terminal.setRecording(state.settingsKey, on);
+            },
+            clearScrollback() {
+                terminal.clearScrollback(state.settingsKey);
+            }
+        },
+        template:
+            '<q-dialog v-model="state.settingsOpen" aria-labelledby="TerminalSettingsTitle">' +
+            '<q-card style="min-width: 320px; max-width: 92vw" id="TerminalSettings">' +
+            '<q-card-section class="text-h6" id="TerminalSettingsTitle">{{labels.settings}}</q-card-section>' +
+            '<q-card-section v-if="own || keepsScrollback" class="q-pt-none q-gutter-sm" id="TerminalThisSession">' +
+            '<div><div class="text-subtitle2 ellipsis">{{labels.thisSession}}: {{info.title || state.settingsKey}}</div>' +
+            '<div class="text-caption m-terminal-muted">{{labels.sessionHint}}</div></div>' +
+            '<q-select v-if="own" dense outlined emit-value map-options :model-value="info.notify || \'default\'" :options="notifyChoices" :label="labels.sessionNotify" @update:model-value="setNotify"></q-select>' +
+            '<q-toggle v-if="mayRecord" :model-value="!!info.recording" :label="labels.record" @update:model-value="setRecording"></q-toggle>' +
+            '<q-btn v-if="keepsScrollback" outline no-caps size="sm" icon="sym_o_clear_all" :label="labels.clear" id="TerminalClearScrollback" @click="clearScrollback"></q-btn>' +
+            "</q-card-section>" +
+            '<q-card-section class="q-pt-none q-gutter-sm">' +
+            '<q-input dense outlined type="number" v-model.number="draft.fontSize" :label="labels.fontSize" :min="8" :max="32"></q-input>' +
+            '<q-select dense outlined emit-value map-options v-model="draft.palette" :options="paletteChoices" :label="labels.palette"></q-select>' +
+            '<q-select dense outlined v-model="draft.fontFamily" :options="fontChoices" :label="labels.fontFamily" :hint="labels.fontFamilyHint" ' +
+            'use-input fill-input hide-selected input-debounce="0" new-value-mode="add" @input-value="(value) => draft.fontFamily = value"></q-select>' +
+            '<q-input dense outlined type="number" v-model.number="draft.scrollback" :label="labels.scrollback" :min="0" :max="100000"></q-input>' +
+            '<q-select dense outlined emit-value map-options v-model="draft.opensFirst" :options="firstChoices" :label="labels.opensFirst"></q-select>' +
+            '<q-select dense outlined emit-value map-options v-model="draft.bell" :options="bellChoices" :label="labels.bell"></q-select>' +
+            '<q-toggle v-model="draft.keepOnClear" :label="labels.keepOnClear"></q-toggle>' +
+            '<q-toggle v-model="draft.copyOnSelect" :label="labels.copyOnSelect"></q-toggle>' +
+            '<q-toggle v-model="draft.pasteProtection" :label="labels.pasteProtection"></q-toggle>' +
+            "</q-card-section>" +
+            '<q-card-section class="q-pt-none" id="TerminalNotify">' +
+            '<div class="text-subtitle2">{{labels.notifications}}</div>' +
+            '<div class="text-caption m-terminal-muted">{{labels.notificationsHint}}</div>' +
+            '<q-toggle v-model="draft.notifyBlocked" :label="labels.notifyBlocked"></q-toggle>' +
+            '<q-toggle v-model="draft.notifyDone" :label="labels.notifyDone"></q-toggle>' +
+            '<q-toggle v-model="draft.notifyBell" :label="labels.notifyBell"></q-toggle>' +
+            '<q-input dense outlined type="number" v-model.number="draft.notifyLongCommandSeconds" :min="0" :label="labels.notifyLong" :hint="labels.notifyLongHint"></q-input>' +
+            "</q-card-section>" +
+            '<q-card-section v-if="canHost" class="q-pt-none" id="TerminalProfiles">' +
+            '<div class="text-subtitle2">{{labels.profiles}}</div>' +
+            '<div class="text-caption m-terminal-muted q-mb-sm">{{labels.profilesHint}}</div>' +
+            '<div v-for="(profile, index) in profileDraft" :key="index" class="row q-col-gutter-xs items-center q-mb-xs">' +
+            '<q-input dense outlined class="col-3" v-model="profile.name" :label="labels.profileName"></q-input>' +
+            '<q-input dense outlined class="col-3" v-model="profile.command" :label="labels.profileCommand"></q-input>' +
+            '<q-input dense outlined class="col" v-model="profile.args" :label="labels.profileArgs"></q-input>' +
+            '<q-input dense outlined class="col-12" v-model="profile.directory" :label="labels.profileDirectory"></q-input>' +
+            '<q-toggle dense v-model="profile.agent" :label="labels.profileAgent"></q-toggle>' +
+            "<q-space></q-space>" +
+            '<q-btn flat dense round size="sm" icon="sym_o_delete" :aria-label="labels.remove" @click="profileDraft.splice(index, 1)"></q-btn></div>' +
+            '<q-btn flat dense no-caps icon="sym_o_add" :label="labels.addProfile" @click="profileDraft.push({ name: \'\', command: \'\', args: \'\', directory: \'\', agent: false })"></q-btn>' +
+            "</q-card-section>" +
+            '<q-card-actions align="right">' +
+            '<q-btn flat no-caps :label="labels.cancel" v-close-popup></q-btn>' +
+            '<q-btn unelevated no-caps color="primary" :label="labels.save" id="TerminalSettingsSave" @click="save" v-close-popup></q-btn>' +
+            "</q-card-actions></q-card></q-dialog>"
     };
 
     // A recording played (Terminal-Fancy2 §4.5): xterm.js fed the asciicast's output at its times, with play, pause,

@@ -92,7 +92,7 @@ fn record_in_tx(
 ) -> Result<Recorded, Error> {
     let mut run = facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .for_update(true)
         .disable_authz()
         .one()?
@@ -117,7 +117,7 @@ fn record_in_tx(
         }
         let existing = facade
             .find(STEP)?
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .eq("stepSeq", Value::I64(step.seq))
             .disable_authz()
             .one()?;
@@ -125,7 +125,7 @@ fn record_in_tx(
             Some(row) => row.clone(),
             None => {
                 let mut row = facade.make_value(STEP)?;
-                row.set("runId", Value::string(run_id));
+                row.set("agentRunId", Value::string(run_id));
                 row.set("stepSeq", Value::I64(step.seq));
                 row
             }
@@ -157,7 +157,7 @@ fn record_in_tx(
     // the totals are the sum of every step, so a turn reported again is not counted twice
     let rows = facade
         .find(STEP)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .list()?;
     let mut recorded = Recorded {

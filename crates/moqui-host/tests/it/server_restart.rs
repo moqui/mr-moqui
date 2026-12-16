@@ -163,7 +163,8 @@ struct Running {
 
 /// A seeded dev runtime served by the binary's server in a child process, booted and listening.
 fn start(label: &str) -> Running {
-    let seeded = crate::common::seeded(label, "");
+    // dev in the conf file: the seal does not take it from the child's environment, and would wait for its init
+    let seeded = crate::common::seeded(label, r#"<instance purpose="dev"/>"#);
     // the binary's server reads its cluster in the runtime
     std::fs::create_dir_all(seeded.runtime.join("db")).unwrap();
     std::os::unix::fs::symlink(&seeded.cluster_dir, seeded.runtime.join("db/embedded")).unwrap();
@@ -182,7 +183,6 @@ fn start(label: &str) -> Running {
         .env("MOQUI_RUNTIME", &seeded.runtime)
         .env("MOQUI_FRAMEWORK", crate::common::framework_dir())
         .env("MOQUI_SHARED_RUNTIME", "off")
-        .env(setting("instance@purpose"), "dev")
         .env(
             setting("webapp-list/webapp[webroot]@http-listen-port"),
             port.to_string(),

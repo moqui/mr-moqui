@@ -236,7 +236,7 @@ fn mark_unseen(facade: &EntityFacade, bridge_id: &str, text: &str, now: i64) {
         return;
     };
     let status = text_of(&row, "statusId").unwrap_or_default();
-    let said = text_of(&row, "lastErrorText");
+    let said = text_of(&row, "lastError");
     if !(status == CONNECTED || (status == NOT_CONNECTED && said.as_deref() != Some(text))) {
         return;
     }
@@ -247,7 +247,7 @@ fn mark_unseen(facade: &EntityFacade, bridge_id: &str, text: &str, now: i64) {
             .disable_authz()
             .update_all(vec![
                 ("statusId".to_string(), Value::string(NOT_CONNECTED)),
-                ("lastErrorText".to_string(), Value::string(text)),
+                ("lastError".to_string(), Value::string(text)),
                 ("lastErrorDate".to_string(), moqui_core::user::stamp_value(now)),
             ])
     });

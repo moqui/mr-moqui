@@ -138,6 +138,83 @@ test("a floating terminal's window holds the whole view, its menu and banners, o
     store.end(key)
 })
 
+test("a terminal scrolled up stays there while output comes, and Jump to end goes back to following it", async () => {
+    const key = "end-1"
+    store.create(key, {kind: "host", connect: false, send: () => {}})
+    vm.shown = key
+    try {
+        await settle()
+        const term = store.session(key).term
+        const button = () => document.querySelector(".m-terminal-end")
+        await write(term, Array.from({length: 80}, (_, n) => "line " + n + "\r\n").join(""))
+        await settle()
+        assert.ok(!button(), "at the end there is no button")
+        term.scrollToLine(10)
+        await until(button)
+        await write(term, "more\r\n")
+        assert.equal(term.buffer.active.viewportY, 10, "the place is kept")
+        assert.ok(button().textContent.includes("Jump to end"))
+        button().click()
+        await until(() => !button())
+        assert.equal(term.buffer.active.viewportY, term.buffer.active.baseY)
+        await write(term, "followed\r\n")
+        assert.equal(term.buffer.active.viewportY, term.buffer.active.baseY)
+    } finally {
+        vm.shown = ""
+        store.end(key)
+        await settle()
+    }
+})
+
+test("the gear of a floating window opens Settings with what acts on its session, and Save keeps the preferences", async () => {
+    const key = "gear-1"
+    const asked = []
+    const fetching = window.fetch
+    window.fetch = (url, init) => {
+        asked.push([String(url), init && init.body ? JSON.parse(init.body) : null])
+        return Promise.resolve(new Response(JSON.stringify({session: {notify: "off", recording: true}}), {status: 200}))
+    }
+    store.state.options = {kinds: ["apps", "command"], profiles: [], recording: "offer"}
+    store.state.sessions[key] = {id: key, kind: "host", title: "build", notify: "default", state: "running"}
+    store.create(key, {kind: "host", connect: false, send: () => {}})
+    const id = store.float(key)
+    const kept = Object.assign({}, store.state.settings)
+    try {
+        await settle()
+        const gear = document.querySelector('[data-float-action="settings"]')
+        assert.equal(gear && gear.getAttribute("aria-label"), "Terminal settings")
+        gear.click()
+        const dialog = () => document.getElementById("TerminalSettings")
+        await until(dialog)
+        await settle()
+        const text = dialog().textContent
+        for (const label of ["This session: build", "Keep output when a program clears the screen", "Opens first", "Clear scrollback"])
+            assert.ok(text.includes(label), label)
+        // the session's own: recording at once, and its scrollback
+        const toggle = label => dialog().querySelector('.q-toggle[aria-label="' + label + '"]')
+        toggle("Record what it shows").click()
+        await until(() => asked.some(([, body]) => body && body.sessionId === key && body.record === "Y"))
+        const term = store.session(key).term
+        await write(term, Array.from({length: 80}, (_, n) => "line " + n + "\r\n").join(""))
+        document.getElementById("TerminalClearScrollback").click()
+        assert.equal(term.buffer.active.baseY, 0)
+        // a preference is kept by Save alone
+        toggle("Keep output when a program clears the screen").click()
+        await settle()
+        assert.equal(store.state.settings.keepOnClear, true)
+        document.getElementById("TerminalSettingsSave").click()
+        await until(() => !dialog())
+        assert.equal(store.state.settings.keepOnClear, false)
+    } finally {
+        window.fetch = fetching
+        Object.assign(store.state.settings, kept)
+        floats.close(id)
+        store.end(key)
+        delete store.state.sessions[key]
+        await settle()
+    }
+})
+
 test("a watching window keeps the session's size, sends nothing it is typed, says whose it watches, and takes the typing back", async () => {
     const sockets = []
     const openSocket = moqui.openSocket

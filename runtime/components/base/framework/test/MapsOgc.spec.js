@@ -269,7 +269,7 @@ spec({
             ogcLayers: "topp:parks"
         })
         make("moqui.maps.MapProfile", {
-            profileId: PROFILE,
+            mapProfileId: PROFILE,
             profileName: "Spec OGC",
             basemapLayerId: WMTS,
             viewPermission: PERMISSION,
@@ -278,12 +278,12 @@ spec({
             centerLatitude: 0,
             zoom: 2
         })
-        make("moqui.maps.MapProfileLayer", {profileId: PROFILE, layerId: WMS, sequenceNum: 1})
-        make("moqui.maps.MapProfileLayer", {profileId: PROFILE, layerId: WFS, sequenceNum: 2})
-        make("moqui.maps.MapProfileLayer", {profileId: PROFILE, layerId: WMTSP, sequenceNum: 3})
-        make("moqui.maps.MapProfileLayer", {profileId: PROFILE, layerId: PRIVATE, sequenceNum: 4})
+        make("moqui.maps.MapProfileLayer", {mapProfileId: PROFILE, layerId: WMS, sequenceNum: 1})
+        make("moqui.maps.MapProfileLayer", {mapProfileId: PROFILE, layerId: WFS, sequenceNum: 2})
+        make("moqui.maps.MapProfileLayer", {mapProfileId: PROFILE, layerId: WMTSP, sequenceNum: 3})
+        make("moqui.maps.MapProfileLayer", {mapProfileId: PROFILE, layerId: PRIVATE, sequenceNum: 4})
         make("moqui.maps.MapProfile", {
-            profileId: PROFILE2,
+            mapProfileId: PROFILE2,
             profileName: "Spec OGC 2",
             basemapLayerId: WMTS,
             externalAccess: "Y",
@@ -297,8 +297,8 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const del = (entity, field, values) => ec.entity.find(entity).condition(field, "in", values).deleteAll()
-        del("moqui.maps.MapProfileLayer", "profileId", [PROFILE, PROFILE2])
-        del("moqui.maps.MapProfile", "profileId", [PROFILE, PROFILE2])
+        del("moqui.maps.MapProfileLayer", "mapProfileId", [PROFILE, PROFILE2])
+        del("moqui.maps.MapProfile", "mapProfileId", [PROFILE, PROFILE2])
         del("moqui.maps.MapLayer", "providerId", [WMS, WMTS, WFS, WMTSP])
         del("moqui.server.ConnectionCheck", "connectionKey", [WMS, WMTS, WFS, WMTSP])
         del("moqui.maps.MapProvider", "providerId", [WMS, WMTS, WFS, WMTSP])
@@ -611,8 +611,8 @@ feature("Add OGC layer: Configuration's alone; a layer checked as a map draws it
             badStyle,
             overlay,
             basemap,
-            shown: !!find("moqui.maps.MapProfileLayer", {profileId: PROFILE2, layerId: overlay.layerId}),
-            profileBasemap: String(find("moqui.maps.MapProfile", {profileId: PROFILE2})?.basemapLayerId || "")
+            shown: !!find("moqui.maps.MapProfileLayer", {mapProfileId: PROFILE2, layerId: overlay.layerId}),
+            profileBasemap: String(find("moqui.maps.MapProfile", {mapProfileId: PROFILE2})?.basemapLayerId || "")
         }
     },
     then(out) {

@@ -37,7 +37,9 @@ fn read_dir(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
             read_dir(root, &path, files);
         } else {
             let relative = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-            files.push((relative, std::fs::read_to_string(&path).unwrap()));
+            // The fixtures are LF in git. A checkout may still hold CR, which would change every render.
+            let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            files.push((relative, text));
         }
     }
 }
@@ -62,11 +64,15 @@ fn stone() -> Package {
 
 fn expect(file: &str, actual: &str) {
     let path = testdata().join("golden").join(file);
+    // Same as the fixtures: compare the markup, not a checkout's carriage returns.
+    let actual = actual.replace("\r\n", "\n");
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(&path, actual).unwrap();
+        std::fs::write(&path, &actual).unwrap();
         return;
     }
-    let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing {}", path.display()));
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("missing {}", path.display()))
+        .replace("\r\n", "\n");
     assert_eq!(actual, expected, "{file}");
 }
 
@@ -662,6 +668,21 @@ fn fragments_stay_in_text() {
     let rendered = render(&stone(), &request);
     assert!(rendered.ok);
     assert!(rendered.html.contains("<h1>x:0</h1>"), "{}", rendered.html);
+}
+
+/// A carriage return makes the tokenizer emit the next character on its own. `${styles}` and `${content}` start a
+/// line, so a CRLF layout still renders: the placeholder is one text node.
+#[test]
+fn a_crlf_template_keeps_its_fragments() {
+    let layout = std::fs::read_to_string(testdata().join("stone/layouts/store.html.fancy-locked")).unwrap();
+    let crlf = layout.replace('\n', "\r\n");
+    assert!(crlf.contains("\r\n${styles}"), "{crlf:?}");
+    assert!(crlf.contains("\r\n${content}"), "{crlf:?}");
+    let package = stone_with(&[("layouts/store.html.fancy-locked", Some(crlf.as_str()))]);
+    let rendered = render(&package, &product_request());
+    assert!(rendered.ok, "{:?}", rendered.diagnostics);
+    assert!(rendered.html.contains("<h1>Stone mug"), "{}", rendered.html);
+    assert!(rendered.html.contains("rel=\"stylesheet\""), "{}", rendered.html);
 }
 
 #[test]

@@ -66,16 +66,15 @@ use moqui_channels as _;
 mod acme;
 #[cfg(feature = "presenter")]
 pub mod browser_worker;
+pub mod chromium;
 #[cfg(feature = "presenter")]
 pub mod presenter;
-pub mod chromium;
 // The database drivers (crates/moqui-drivers), at their old path.
 pub use moqui_drivers as db;
 #[cfg(feature = "git")]
 mod ci_run;
 mod conf_cmd;
 // `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
-mod models_cmd;
 mod detach;
 mod devtools_cmd;
 #[cfg(feature = "tui")]
@@ -87,6 +86,7 @@ pub mod edge_link;
 #[cfg(all(feature = "axum", not(feature = "edge")))]
 #[path = "edge_link_off.rs"]
 mod edge_link;
+mod models_cmd;
 #[cfg(feature = "vault")]
 mod vault_cmd;
 #[cfg(not(feature = "vault"))]
@@ -104,6 +104,9 @@ mod lan;
 mod embedded_checksum;
 mod embedded_files;
 mod embedded_programs;
+mod import_sets;
+#[cfg(feature = "embedded-postgres")]
+mod import_snapshot;
 mod install;
 #[cfg(feature = "manage")]
 pub mod manage_link;
@@ -148,9 +151,9 @@ mod chat_media;
 mod monitor;
 // A file's audio for a transcript (plans/archive/Machine-Learning.md §2.9): WAV and Ogg Opus in process, the rest
 // through the media helper; in every build.
-mod speech_audio;
 #[cfg(feature = "pdf")]
 pub mod pdf;
+mod speech_audio;
 // The PASS authority over gRPC (plans/archive/Edge-Node.md §5.5): direct on the gRPC listener and on the edge link, and the
 // sender of scripts' calls to one; with gRPC but no edge feature, an off stub for the listener.
 #[cfg(feature = "edge")]
@@ -228,9 +231,9 @@ mod guard_share;
 #[cfg(feature = "axum")]
 mod http;
 #[cfg(feature = "axum")]
-mod shed;
-#[cfg(feature = "axum")]
 pub mod in_process;
+#[cfg(feature = "axum")]
+mod shed;
 // the listener registry (plans/archive/Runtime-Config.md §3.1), where a server boots: the boot starts and stops its listeners
 // through it
 #[cfg(all(feature = "axum", feature = "code"))]
@@ -1263,10 +1266,28 @@ where
                 ))
             }
         }
+        [command, rest @ ..] if command == "import-snapshot" => {
+            #[cfg(feature = "embedded-postgres")]
+            {
+                import_snapshot::dispatch(rest)?;
+                Ok(None)
+            }
+            #[cfg(not(feature = "embedded-postgres"))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "import-snapshot requires an embedded-postgres build",
+                ))
+            }
+        }
         [command, rest @ ..] if command == "load" => {
             let flags = parse_load_args(rest)?;
             REFUSE_UNSEALED_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
             dispatch_load(&flags)?;
+            Ok(None)
+        }
+        [command, flag, rest @ ..] if command == "lint" && flag == "--entities" => {
+            devtools_cmd::dispatch_entity_lint(rest)?;
             Ok(None)
         }
         [command, flag, dirs @ ..] if command == "lint" && flag == "--groovy" && !dirs.is_empty() => {
@@ -1513,6 +1534,8 @@ pub struct LoadFlags {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadReport {
     pub records: u64,
+    /// Each file that failed and why. The file's own transaction rolled back and the load went on with the next.
+    pub failed_files: Vec<moqui_core::entity::load_feed::LoadFailure>,
     /// Startup loaded an empty database, requiring factory reinitialization.
     pub empty_db_loaded: bool,
     pub enumeration: i64,
@@ -1637,7 +1660,7 @@ fn datasource_target(conf: &moqui_core::entity::datasource::DatasourceConf, clus
 /// # Errors
 ///
 /// Returns an error when the build has no embedded Postgres, boot fails, a table cannot be created,
-/// or a data file fails.
+/// or the one file `location` names fails. A file that fails among others is in [`LoadReport::failed_files`].
 pub fn load_data(
     runtime_dir: impl AsRef<std::path::Path>,
     framework_dir: impl AsRef<std::path::Path>,
@@ -2792,7 +2815,7 @@ fn load_in_context(
     };
     let options = load_options(flags);
     let mut records = 0_u64;
-    let mut failed_files = 0_u64;
+    let mut failed_files = Vec::new();
     let load_started = std::time::Instant::now();
     let types = flags
         .data_types
@@ -2845,12 +2868,13 @@ fn load_in_context(
             match load_one(facade, location, &options, &mut failed_files) {
                 Ok(loaded) => records = records.saturating_add(loaded),
                 Err(err) => {
-                    tracing::error!(
-                        "Skipping to next file after error loading {location}: {}",
-                        moqui_core::entity::load_feed::error_chain(&err)
-                    );
+                    let reason = moqui_core::entity::load_feed::error_chain(&err);
+                    tracing::error!("Skipping to next file after error loading {location}: {reason}");
                     report_message_errors(location);
-                    failed_files += 1;
+                    failed_files.push(moqui_core::entity::load_feed::LoadFailure {
+                        location: location.clone(),
+                        reason,
+                    });
                 }
             }
         }
@@ -2865,8 +2889,11 @@ fn load_in_context(
         "Data load of {records} records finished in {:.3} seconds",
         load_started.elapsed().as_secs_f64()
     );
-    if failed_files > 0 {
-        tracing::error!("{failed_files} data files failed to load and were skipped, see the errors above");
+    if !failed_files.is_empty() {
+        tracing::error!(
+            "{} data files failed to load and were skipped, see the errors above",
+            failed_files.len()
+        );
     }
     // Report counts Java does not make, counted in Rust-only bins.
     let report = moqui_core::entity::RustOnlyEntityHits::enter(moqui_core::entity::RustOnlyEntityHits::LOAD_REPORT);
@@ -2878,6 +2905,7 @@ fn load_in_context(
     );
     Ok(LoadReport {
         records,
+        failed_files,
         empty_db_loaded: startup
             && existing == 0
             && flags.location.is_none()
@@ -2966,13 +2994,13 @@ fn load_one(
     facade: &moqui_core::entity::EntityFacade,
     location: &str,
     options: &moqui_core::entity::load_feed::LoadOptions,
-    failed_files: &mut u64,
+    failed_files: &mut Vec<moqui_core::entity::load_feed::LoadFailure>,
 ) -> Result<u64, moqui_lib::error::Error> {
     let started = std::time::Instant::now();
     tracing::info!("Loading entity data from {location}");
     let loaded = moqui_core::entity::load_feed::load_entity_data(facade, location, options)?;
     let records = loaded.records;
-    *failed_files += u64::try_from(loaded.failures.len()).unwrap_or(u64::MAX);
+    failed_files.extend(loaded.failures);
     report_message_errors(location);
     tracing::info!(
         "Loaded {records} records from {location} in {:.2}s",

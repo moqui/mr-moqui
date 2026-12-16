@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "c3fa13c39d23eed66c84829b4a1504d61c6bff3fbff194ac01146032981dfb99"
+    "sha256": "e4eadb49e5997f2af3212c8eb6d3d82f86e0b75a1ed26213128f9ef2bca48311"
   },
   "libraries": [
     {
@@ -1329,8 +1329,8 @@
       "id": "pdfjs",
       "name": "PDF.js",
       "version": "6.5.438",
-      "license": "Apache-2.0",
-      "note": "Only the display and worker modules. The standard_fonts (Foxit fonts under a BSD license, Liberation fonts under GPL-2.0 with a font exception), cmaps, iccs and wasm directories are not shipped.",
+      "license": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause",
+      "note": "The display and worker modules, and of the wasm directory the two decoders of scans: JPEG 2000 (OpenJPEG, BSD-2-Clause) and JBIG2 (of PDFium, BSD-3-Clause and Apache-2.0). The standard_fonts (Foxit fonts under a BSD license, Liberation fonts under GPL-2.0 with a font exception), cmaps, iccs and the rest of wasm are not shipped.",
       "source": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
       "npm": "pdfjs-dist@6.5.438",
       "tarballIntegrity": "sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==",
@@ -1346,6 +1346,18 @@
           "from": "build/pdf.worker.min.mjs",
           "size": 1271915,
           "sha256": "1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa"
+        },
+        {
+          "path": "pdfjs/openjpeg.wasm",
+          "from": "wasm/openjpeg.wasm",
+          "size": 220817,
+          "sha256": "7ea4b2b04613370ad4e9c1162da750cc88b4b176eac0d0c164b3caff23fc0a46"
+        },
+        {
+          "path": "pdfjs/jbig2.wasm",
+          "from": "wasm/jbig2.wasm",
+          "size": 103671,
+          "sha256": "466f45c2a61a698152fb5400c27e56ff2ceb73dcb71fde3fc366a502308eaab0"
         }
       ]
     },

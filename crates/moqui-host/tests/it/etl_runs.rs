@@ -332,7 +332,7 @@ fn reruns(
         let again = facade
             .find("moqui.etl.EtlRun")
             .unwrap()
-            .eq("runId", Value::string(text(&rerun, "runId")))
+            .eq("etlRunId", Value::string(text(&rerun, "runId")))
             .one()
             .unwrap()
             .expect("the rerun's EtlRun");
@@ -1173,7 +1173,7 @@ fn scheduled_runs_run_as_the_owner(
             let run = facade
                 .find("moqui.etl.EtlRun")
                 .unwrap()
-                .eq("runId", Value::string(text(&out, "runId")))
+                .eq("etlRunId", Value::string(text(&out, "runId")))
                 .one()
                 .unwrap()
                 .expect("the run's EtlRun");

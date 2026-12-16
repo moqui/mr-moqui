@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The terminal twin of PhoneDevices (style-guide §4.8): the user's desk and soft phones with their live registrations,
     Add a phone, New password and Remove (org.moqui.call.SipDeviceServices). A new phone's or a new password's credentials
-    show once, as the message after the change; they are not kept. -->
+    show once, after the redirect and kept from agents (ai-opt-out); they are not kept. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Desk and soft phones" default-menu-include="false">
 
@@ -22,8 +22,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.create#SipDevice').parameters({name: name || null,
                 deviceProfile: deviceProfile === 'legacy' ? 'legacy' : 'standard'}).requireNewTransaction(true).disableAuthz().call() || {}
-            if (!ec.message.hasError()) ec.message.addMessage(ec.resource.expand('Set up the phone with these; the password is shown only now. Username ${u}, password ${p}, domain ${d}, port ${port} (${tr}).', '',
-                {u: out.username, p: out.password, d: out.domain, port: out.tlsPort || out.sipPort || '', tr: out.transport || ''}), 'success')
+            if (!ec.message.hasError()) ec.web.sessionAttributes.newSipCredentials = ec.resource.expand('Set up the phone with these; the password is shown only now. Username ${u}, password ${p}, domain ${d}, port ${port} (${tr}).', '',
+                {u: out.username, p: out.password, d: out.domain, port: out.tlsPort || out.sipPort || '', tr: out.transport || ''})
         ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -32,8 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.rotate#SipDeviceCredential').parameter('sipDeviceId', sipDeviceId || '')
                 .requireNewTransaction(true).disableAuthz().call() || {}
-            if (!ec.message.hasError()) ec.message.addMessage(ec.resource.expand('The old password no longer works. Username ${u}, new password ${p}; it is shown only now.', '',
-                {u: out.username, p: out.password}), 'success')
+            if (!ec.message.hasError()) ec.web.sessionAttributes.newSipCredentials = ec.resource.expand('The old password no longer works. Username ${u}, new password ${p}; it is shown only now.', '',
+                {u: out.username, p: out.password})
         ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
@@ -51,6 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions><script><![CDATA[
         const out = ec.service.sync().name('org.moqui.call.SipDeviceServices.find#SipDevices').requireNewTransaction(true).disableAuthz().call() || {}
         ec.message.clearErrors()
+        newCredentials = ec.web?.sessionAttributes?.remove('newSipCredentials') || null
         registrarEnabled = !!out.registrarEnabled
         const when = (millis) => millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : ''
         deviceList = Array.from(out.deviceList || []).map((d) => ({sipDeviceId: d.sipDeviceId, name: d.name, username: d.username,
@@ -63,6 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <widgets>
         <label type="p" text="Desk and soft phones that register with this server and ring with your calls." style="m-muted"/>
+        <section name="NewCredentials" condition="newCredentials"><widgets>
+            <section name="NewCredentialsShown" ai-opt-out="true"><widgets><label type="p" text="${newCredentials}" style="text-positive"/></widgets></section>
+        </widgets></section>
         <section name="RegistrarOff" condition="!registrarEnabled"><widgets>
             <label type="p" text="The registrar is off on this server: phones cannot register until an administrator turns it on (sip-server/registrar@enabled)." style="text-warning"/>
         </widgets></section>

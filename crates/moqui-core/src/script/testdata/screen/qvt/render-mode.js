@@ -10,7 +10,7 @@ else {
     {
         const $location = ec.resource.expandNoL10n("component://x/template/Part.txt");
         if (sri.doBoundaryComments()) sri.write("<!-- BEGIN render-mode.text[@location=" + $location + "][@template=false] -->");
-        sri.write(sri.encodeHtml(sri.renderTextValue($location, "false")));
+        sri.write($v.t(sri.renderTextValue($location, "false")));
         if (sri.doBoundaryComments()) sri.write("<!-- END   render-mode.text[@location=" + $location + "][@template=false] -->");
     }
 }
@@ -26,7 +26,7 @@ else {
 if (sri.isOverlaid()) sri.write("<div class=\"m-preview-placeholder text-caption\">(text, scripts and templates are not shown in a preview)</div>");
 else {
     if (sri.doBoundaryComments()) sri.write("<!-- BEGIN render-mode.text[inline][@template=false] -->");
-    sri.write(sri.encodeHtml("a < b"));
+    sri.write($v.t("a < b"));
     if (sri.doBoundaryComments()) sri.write("<!-- END   render-mode.text[inline][@template=false] -->");
 }
 if (sri.isOverlaid()) sri.write("<div class=\"m-preview-placeholder text-caption\">(text, scripts and templates are not shown in a preview)</div>");

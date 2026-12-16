@@ -86,7 +86,7 @@ const told = () =>
     }))
 const states = definitionId =>
     Array.from(sys(() => ec.entity.find("moqui.report.AlertInstance").condition("definitionId", definitionId).list()))
-        .map(row => String(row.state))
+        .map(row => String(row.stateCode))
         .sort()
         .join(",")
 
@@ -154,7 +154,7 @@ feature("a business rule takes an audience, never a contact point, and is saved 
             checked: Array.from(checked.out?.recipients || [])
                 .map(recipient => recipient.userId + ":" + recipient.reasonCode)
                 .join(","),
-            rules: sys(() => ec.entity.find("moqui.report.Definition").condition("definitionId", "like", "rba-%").count())
+            rules: sys(() => ec.entity.find("moqui.report.ReportDefinition").condition("definitionId", "like", "rba-%").count())
         }
     },
     then({
@@ -393,7 +393,7 @@ feature(
 
 feature("a copy waits for its owner, and a leaving owner's rule is paused and handed to a qualified owner who resumes it", {
     when() {
-        const body = id => JSON.parse(String(one("moqui.report.Definition", {definitionId: id}).bodyJson))
+        const body = id => JSON.parse(String(one("moqui.report.ReportDefinition", {definitionId: id}).bodyJson))
         const copied = as("rda.equal", "copy#Definition", {definitionId: "rba-rule", newDefinitionId: "rba-copy"})
         const lookup = call(R + "find#OwnedAlertRules", {userId: "RDA_NEXT"})
         const lookupRefused = as("rda.equal", "find#OwnedAlertRules", {userId: "RDA_NEXT"})
@@ -445,7 +445,7 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
         // the leaving owner's readings are not the new owner's: the rule's state starts again
         const handedStates = states("rba-rule")
         const pending = [
-            one("moqui.report.Definition", {definitionId: "rba-rule"}).ownerId,
+            one("moqui.report.ReportDefinition", {definitionId: "rba-rule"}).ownerUserId,
             handed.paused,
             handed.pausedReason
         ].join(",")

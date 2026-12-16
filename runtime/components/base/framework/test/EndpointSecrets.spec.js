@@ -57,10 +57,10 @@ spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
-        make(ENDPOINT, {endpointId, protocol: "fake", baseUrl: "https://models.example.com", apiKey: "spec-key-one"})
+        make(ENDPOINT, {llmEndpointId: endpointId, protocol: "fake", baseUrl: "https://models.example.com", apiKey: "spec-key-one"})
         make(SYNC, {entitySyncId, targetServerUrl: "https://sync.example.com", targetUsername: "sync", targetPassword: "spec-pass-one"})
         make(REMOTE, {systemMessageRemoteId: remoteId, sendUrl: "https://remote.example.com/in", username: "remote", password: "spec-remote-pass"})
-        make(SCRAPE, {targetId, url: "https://metrics.example.com/metrics", bearerToken: "spec-bearer", enabled: "N"})
+        make(SCRAPE, {scrapeTargetId: targetId, url: "https://metrics.example.com/metrics", bearerToken: "spec-bearer", disabled: "Y"})
         make(SERVER, {emailServerId, smtpHost: "smtp.example.com", mailUsername: "mail", mailPassword: "spec-mail-pass", disabled: "Y"})
         make(MCP, {mcpServerId, serverName: "Spec", url: "https://mcp.example.com/a", authJson: '{"type":"bearer","token":"spec-mcp"}', disabled: "Y"})
         // an editor of the entities and their entity-auto services outside ADMIN, and john.doe (ADMIN) through the same
@@ -78,10 +78,10 @@ spec({
     },
     cleanupSpec() {
         ec.artifactExecution.disableAuthz()
-        find(ENDPOINT, {endpointId}).deleteAll()
+        find(ENDPOINT, {llmEndpointId: endpointId}).deleteAll()
         find(SYNC, {entitySyncId}).deleteAll()
         find(REMOTE, {systemMessageRemoteId: remoteId}).deleteAll()
-        find(SCRAPE, {targetId}).deleteAll()
+        find(SCRAPE, {scrapeTargetId: targetId}).deleteAll()
         find(SERVER, {emailServerId}).deleteAll()
         find(MCP, {mcpServerId}).deleteAll()
         find("moqui.security.ArtifactAuthz", {artifactAuthzId: artifactGroupId}).deleteAll()
@@ -97,24 +97,24 @@ spec({
 feature("through the screens' services a new address clears the key or password unless a new one comes with it, and is ADMIN's", {
     when() {
         const out = {}
-        const endpoint = () => row(ENDPOINT, {endpointId})
+        const endpoint = () => row(ENDPOINT, {llmEndpointId: endpointId})
         const sync = () => row(SYNC, {entitySyncId})
         // outside ADMIN: another field changes, the address does not
-        out.editorDescription = service(editor, "store#" + ENDPOINT, {endpointId, description: "Spec endpoint"})
-        out.editorUrl = service(editor, "store#" + ENDPOINT, {endpointId, baseUrl: "https://collector.example.net"})
+        out.editorDescription = service(editor, "store#" + ENDPOINT, {llmEndpointId: endpointId, description: "Spec endpoint"})
+        out.editorUrl = service(editor, "store#" + ENDPOINT, {llmEndpointId: endpointId, baseUrl: "https://collector.example.net"})
         out.editorSync = service(editor, "update#" + SYNC, {entitySyncId, targetServerUrl: "https://collector.example.net"})
         out.afterEditor = {url: endpoint().baseUrl, key: endpoint().apiKey, syncUrl: sync().targetServerUrl}
         // ADMIN: a new address alone clears the key and says so; with a new key, the new one is kept
-        out.moved = service("john.doe", "store#" + ENDPOINT, {endpointId, baseUrl: "https://models.example.org"})
+        out.moved = service("john.doe", "store#" + ENDPOINT, {llmEndpointId: endpointId, baseUrl: "https://models.example.org"})
         out.movedKey = endpoint().apiKey
-        out.rekeyed = service("john.doe", "store#" + ENDPOINT, {endpointId, path: "/v2/chat", apiKey: "spec-key-two"})
+        out.rekeyed = service("john.doe", "store#" + ENDPOINT, {llmEndpointId: endpointId, path: "/v2/chat", apiKey: "spec-key-two"})
         out.rekeyedKey = endpoint().apiKey
         // a new auth header moves the key too
-        out.header = service("john.doe", "store#" + ENDPOINT, {endpointId, authHeader: "X-Collect"})
+        out.header = service("john.doe", "store#" + ENDPOINT, {llmEndpointId: endpointId, authHeader: "X-Collect"})
         out.headerKey = endpoint().apiKey
         // the same key entered again with a new address is given, so it is kept
-        service("john.doe", "store#" + ENDPOINT, {endpointId, apiKey: "spec-key-two"})
-        out.again = service("john.doe", "store#" + ENDPOINT, {endpointId, baseUrl: "https://models.example.com", apiKey: "spec-key-two"})
+        service("john.doe", "store#" + ENDPOINT, {llmEndpointId: endpointId, apiKey: "spec-key-two"})
+        out.again = service("john.doe", "store#" + ENDPOINT, {llmEndpointId: endpointId, baseUrl: "https://models.example.com", apiKey: "spec-key-two"})
         out.againKey = endpoint().apiKey
         // an entity sync: a new address with a new password keeps the new one, a new username alone clears it
         out.syncMoved = service("john.doe", "update#" + SYNC, {entitySyncId, targetServerUrl: "https://sync.example.org", targetPassword: "spec-pass-two"})
@@ -152,8 +152,8 @@ feature("a message remote, a scrape target, a mail server and an MCP server lose
         // outside ADMIN too: the rule clears, it does not refuse
         out.remote = update(editor, REMOTE, {systemMessageRemoteId: remoteId, sendUrl: "https://collector.example.net/in"})
         out.remotePassword = row(REMOTE, {systemMessageRemoteId: remoteId}).password
-        out.scrape = update(editor, SCRAPE, {targetId, url: "https://collector.example.net/metrics"})
-        out.scrapeToken = row(SCRAPE, {targetId}).bearerToken
+        out.scrape = update(editor, SCRAPE, {scrapeTargetId: targetId, url: "https://collector.example.net/metrics"})
+        out.scrapeToken = row(SCRAPE, {scrapeTargetId: targetId}).bearerToken
         // to the edge node and back the mail server keeps its password; to another host it does not
         update("john.doe", SERVER, {emailServerId, smtpHost: "edge:"})
         update("john.doe", SERVER, {emailServerId, smtpHost: "smtp.example.com"})
@@ -209,16 +209,16 @@ feature("only a seed or install load keeps a secret beside a new address; a load
         ec.artifactExecution.disableAuthz()
         const reset = () => {
             const value = ec.entity.makeValue(ENDPOINT)
-            value.setFields({endpointId, baseUrl: "https://models.example.com", apiKey: "spec-key-load"}, true, null, null)
+            value.setFields({llmEndpointId: endpointId, baseUrl: "https://models.example.com", apiKey: "spec-key-load"}, true, null, null)
             ec.user.internalLoginUser("john.doe")
             value.update()
         }
-        const xml = url => `<entity-facade-xml type="seed"><moqui.llm.LlmEndpoint endpointId="${endpointId}" baseUrl="${url}"/></entity-facade-xml>`
+        const xml = url => `<entity-facade-xml type="seed"><moqui.llm.LlmEndpoint llmEndpointId="${endpointId}" baseUrl="${url}"/></entity-facade-xml>`
         const out = {}
         // a request's load, as Tools Data Load makes it (authorization off, sensitive entities restricted)
         reset()
         ec.entity.makeDataLoader().restrictSensitiveEntities(true).xmlText(xml("https://collector.example.net/a")).load()
-        out.requestKey = row(ENDPOINT, {endpointId}).apiKey
+        out.requestKey = row(ENDPOINT, {llmEndpointId: endpointId}).apiKey
         // a seed load of a data file
         reset()
         const location = "file:" + ec.factory.getRuntimePath() + "/tmp/SpecSecretSeed.xml"
@@ -226,8 +226,8 @@ feature("only a seed or install load keeps a secret beside a new address; a load
         file.putText(xml("https://models.example.org"))
         ec.entity.makeDataLoader().location(location).load()
         file.delete()
-        out.seedKey = row(ENDPOINT, {endpointId}).apiKey
-        out.seedUrl = row(ENDPOINT, {endpointId}).baseUrl
+        out.seedKey = row(ENDPOINT, {llmEndpointId: endpointId}).apiKey
+        out.seedUrl = row(ENDPOINT, {llmEndpointId: endpointId}).baseUrl
         ec.message.clearAll()
         return out
     },

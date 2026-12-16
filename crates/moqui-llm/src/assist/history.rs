@@ -143,7 +143,7 @@ fn approval_line(approval: &EntityValue) -> String {
 }
 
 /// The Markdown transcript of a conversation: its title, then each message's text in order (the user's turns and the
-/// agent's answers, no reasoning, tool calls or tool results), each run's approvals after its last message.
+/// agent's answers and the names of attached files, no reasoning, tool calls or tool results), each run's approvals after its last message.
 pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> Result<String, DrawerError> {
     let conversation_id = text_of(conversation, "conversationId").unwrap_or_default();
     let messages = quietly(|| {
@@ -157,7 +157,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
     let messages: Vec<EntityValue> = messages.values().to_vec();
     let run_ids: Vec<Value> = messages
         .iter()
-        .filter_map(|row| text_of(row, "runId"))
+        .filter_map(|row| text_of(row, "agentRunId"))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .map(Value::string)
@@ -168,7 +168,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         quietly(|| {
             facade
                 .find(crate::approval::APPROVAL)?
-                .condition(moqui_db::sql::Condition::is_in("runId", run_ids))
+                .condition(moqui_db::sql::Condition::is_in("agentRunId", run_ids))
                 .order_by("createdDate", false)
                 .disable_authz()
                 .list()
@@ -190,23 +190,31 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         surface,
     );
     for (index, message) in messages.iter().enumerate() {
-        let message_id = text_of(message, "messageId").unwrap_or_default();
+        let message_id = text_of(message, "agentMessageId").unwrap_or_default();
         let parts = quietly(|| {
             facade
                 .find(run::PART)?
-                .eq("messageId", Value::string(&message_id))
+                .eq("agentMessageId", Value::string(&message_id))
                 .order_by("partSeq", false)
                 .disable_authz()
                 .list()
         })?;
-        let text: Vec<String> = parts
+        let mut text: Vec<String> = parts
             .values()
             .iter()
             .filter(|part| text_of(part, "partKindEnumId").as_deref() == Some("AgpkText"))
             .filter_map(|part| text_of(part, "textValue"))
             .filter(|text| !text.trim().is_empty())
             .collect();
-        if !text.is_empty() {
+        // an attached file, an image too, is named: the transcript is text
+        let files = parts
+            .values()
+            .iter()
+            .filter(|part| text_of(part, "partKindEnumId").as_deref() == Some("AgpkFile"))
+            .filter_map(|part| text_of(part, "fileName"))
+            .map(|name| format!("> **Attached** · {}", crate::prompt::one_line(&name, 200)));
+        text.extend(files);
+        if !text.is_empty() && text_of(message, "role").as_deref() != Some(run::mode_note::ROLE) {
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {
@@ -221,13 +229,13 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             out.push(format!("{head}\n\n{}", text.join("\n\n")));
         }
         // a run's approvals after its last message
-        let run_id = text_of(message, "runId");
+        let run_id = text_of(message, "agentRunId");
         let last_of_run = run_id.is_some()
             && messages
                 .get(index + 1)
-                .is_none_or(|next| text_of(next, "runId") != run_id);
+                .is_none_or(|next| text_of(next, "agentRunId") != run_id);
         if last_of_run {
-            for approval in approvals.iter().filter(|row| text_of(row, "runId") == run_id) {
+            for approval in approvals.iter().filter(|row| text_of(row, "agentRunId") == run_id) {
                 out.push(approval_line(approval));
             }
         }
@@ -251,7 +259,14 @@ pub(super) fn export(caller: &Caller, params: &Params) -> Answer {
         .collect::<Vec<_>>()
         .join("-");
     let stem: String = stem.chars().take(60).collect();
-    let file_name = format!("{}.md", if stem.is_empty() { "conversation".to_string() } else { stem });
+    let file_name = format!(
+        "{}.md",
+        if stem.is_empty() {
+            "conversation".to_string()
+        } else {
+            stem
+        }
+    );
     Ok(json!({"conversationId": conversation_id, "fileName": file_name, "markdown": markdown}))
 }
 

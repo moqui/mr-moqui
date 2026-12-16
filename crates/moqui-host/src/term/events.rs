@@ -83,9 +83,9 @@ impl Events {
             self.push(at, "status", text, None);
         }
         for mark in &changes.marks {
-            match mark {
+            match mark.kind {
                 'A' => self.push(at, "prompt", "", None),
-                'D' => self.push(at, "command", "", changes.exit_status.map(i64::from)),
+                'D' => self.push(at, "command", "", mark.status.map(i64::from)),
                 _ => {}
             }
         }
@@ -118,23 +118,25 @@ impl Events {
 #[cfg(test)]
 mod tests {
     use super::{Events, KEPT};
-    use crate::term::track::Changes;
+    use crate::term::track::{Changes, Mark};
 
     #[test]
     fn events_are_numbered_kept_to_their_count_and_read_after_a_number() {
         let mut events = Events::default();
+        let mark = |kind, status| Mark { kind, at: 0, status };
         let changes = Changes {
             title: Some("vim".to_string()),
-            marks: vec!['D', 'A'],
-            exit_status: Some(2),
+            marks: vec![mark('D', Some(2)), mark('D', Some(0)), mark('A', None)],
             bell: true,
             ..Changes::default()
         };
         events.changes(5, &changes);
         let kinds: Vec<&str> = events.after(0).iter().map(|event| event.kind).collect();
-        assert_eq!(kinds, ["title", "command", "prompt", "bell"]);
+        assert_eq!(kinds, ["title", "command", "command", "prompt", "bell"]);
+        // each command's own status, though both ended in one read
         assert_eq!(events.after(1)[0].status, Some(2));
-        assert_eq!(events.last(), 4);
+        assert_eq!(events.after(2)[0].status, Some(0));
+        assert_eq!(events.last(), 5);
         for _ in 0..KEPT + 10 {
             events.push(6, "attach", "", None);
         }

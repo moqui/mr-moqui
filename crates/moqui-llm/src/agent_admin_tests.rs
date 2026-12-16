@@ -40,6 +40,11 @@ fn each_field_is_stored_as_the_runtime_reads_it() {
         ok("instructionsLocation", "component://dev-aide/prompt/dev.md"),
         Some("component://dev-aide/prompt/dev.md".to_string())
     );
+    assert_eq!(ok("modes", "manual, Plan"), Some("manual,plan".to_string()));
+    assert_eq!(
+        ok("planInstructionsLocation", "component://framework/prompt/plan.md"),
+        Some("component://framework/prompt/plan.md".to_string())
+    );
     assert_eq!(ok("a2aSkillsJson", "[]"), Some("[]".to_string()));
     // an empty text is the field's default
     assert_eq!(ok("surfaces", "  "), None);
@@ -82,6 +87,12 @@ fn a_value_the_runtime_would_not_read_is_refused_naming_it() {
             "component://tools/MoquiConf.xml",
             "component's Markdown file",
         ),
+        (
+            "planInstructionsLocation",
+            "file:///etc/passwd",
+            "component's Markdown file",
+        ),
+        ("modes", "manual,yolo", "yolo is not a mode"),
         ("a2aSkillsJson", "{\"id\": 1}", "JSON list"),
         ("a2aSkillsJson", "[", "not JSON"),
         ("runAsUserId", "a b", "an id"),

@@ -484,14 +484,15 @@ fn entity(ec: &ExecutionContext) -> Result<crate::entity::EntityFacade, Error> {
 }
 
 /// Due enabled rows of `entity_name`, or just the one named by `id_field` in `parameters` whatever its schedule.
+/// The rows of `entity_name`, or only the one the parameter `id_parameter` names by its key `id_field`.
 fn rows(
     ec: &ExecutionContext,
     entity_name: &str,
-    id_field: &str,
+    (id_parameter, id_field): (&str, &str),
     parameters: &Parameters,
 ) -> Result<(Vec<crate::entity::EntityValue>, bool), Error> {
     let only = parameters
-        .get(id_field)
+        .get(id_parameter)
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     let mut find = entity(ec)?.find(entity_name)?.use_cache(false);
@@ -536,7 +537,7 @@ fn authority(url: &str) -> String {
 /// One scrape: the body's families, the scrape's own `up`, `scrape_duration_seconds` and `scrape_samples_scraped`
 /// gauges, then decode and queue. Returns the points written and the status text, which counts the points skipped.
 fn scrape_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> Result<(usize, String), Error> {
-    let target_id = text(row, "targetId");
+    let target_id = text(row, "scrapeTargetId");
     let url = text(row, "url");
     let mut headers = vec![(
         "Accept".to_string(),
@@ -627,12 +628,12 @@ pub fn scrape_targets(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, Error> {
-    let (rows, forced) = rows(ec, TARGETS, "targetId", parameters)?;
+    let (rows, forced) = rows(ec, TARGETS, ("targetId", "scrapeTargetId"), parameters)?;
     let (mut scraped, mut failed, mut written) = (0i64, 0i64, 0i64);
     for row in rows {
-        let target_id = text(&row, "targetId").to_string();
+        let target_id = text(&row, "scrapeTargetId").to_string();
         if !forced
-            && (text(&row, "enabled") == "N"
+            && (text(&row, "disabled") == "Y"
                 || !due(ec, "scrape", &target_id, seconds(&row, "intervalSeconds", 60, 86_400)))
         {
             continue;
@@ -681,7 +682,7 @@ pub fn scrape_targets(
 /// One check as a root span of its own trace (kept whatever the sample ratio), with the request as its CLIENT child so
 /// a target that reads `traceparent` joins the trace. Returns the status text, or the failure.
 fn check_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> (Result<String, String>, Option<String>) {
-    let check_id = text(row, "checkId");
+    let check_id = text(row, "syntheticCheckId");
     let name = match text(row, "name") {
         "" => check_id,
         name => name,
@@ -746,13 +747,13 @@ pub fn run_checks(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, Error> {
-    let (rows, forced) = rows(ec, CHECKS, "checkId", parameters)?;
+    let (rows, forced) = rows(ec, CHECKS, ("checkId", "syntheticCheckId"), parameters)?;
     let (mut run, mut failed) = (0i64, 0i64);
     let mut last_trace = None;
     for row in rows {
-        let check_id = text(&row, "checkId").to_string();
+        let check_id = text(&row, "syntheticCheckId").to_string();
         if !forced
-            && (text(&row, "enabled") == "N"
+            && (text(&row, "disabled") == "Y"
                 || !due(ec, "check", &check_id, seconds(&row, "intervalSeconds", 60, 86_400)))
         {
             continue;

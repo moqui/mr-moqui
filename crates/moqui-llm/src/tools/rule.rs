@@ -45,6 +45,10 @@ impl AgentTool for RuleTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        super::title::text(args, "id").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let id = args.get("id").and_then(Json::as_str).map(str::trim).unwrap_or_default();
         if id.is_empty() {

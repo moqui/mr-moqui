@@ -581,7 +581,7 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
 
     // a push mirror of hosted to mirror-db over this SSH server, as john.doe with his key and the host key pinned;
     // then one to a repository that is not there, whose failure is kept on the row (GitRepositoryMirror, the one
-    // mechanism: plans/Data-Model-Review.md, fault B9)
+    // mechanism: plans/archive/Data-Model-Review.md, fault B9)
     let host_key = PrivateKey::from(Ed25519Keypair::from_seed(&HOST_SEED));
     let factory = Arc::clone(gate.server.factory());
     let mirror_id = std::cell::RefCell::new(String::new());
@@ -699,7 +699,7 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
                         "{:?} {:?} {:?}",
                         row.get("source"),
                         row.get("ecaStatus"),
-                        row.get("ecaError")
+                        row.get("lastError")
                     )
                 })
                 .collect();

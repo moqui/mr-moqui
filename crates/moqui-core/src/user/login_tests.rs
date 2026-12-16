@@ -861,7 +861,7 @@ fn a_login_once_the_account_is_known_leaves_one_history_row_a_minute() {
 }
 
 /// SEC-WEB-85: a failure and a success of one user in the same millisecond are both kept (the success's starts the
-/// new-device notice): each row has an id of its own (plans/Data-Model-Review.md, fault B10).
+/// new-device notice): each row has an id of its own (plans/archive/Data-Model-Review.md, fault B10).
 #[test]
 fn a_failure_and_a_success_in_one_millisecond_leave_two_history_rows() {
     let (ctx, facade) = open_ctx();
@@ -1448,7 +1448,7 @@ fn a_device_keys_reauthentication_counts_in_its_next_requests_and_no_others() {
     // a stamp an hour old is an hour old
     let hashed = password::hash_login_key(&device).unwrap();
     facade
-        .find(USER_LOGIN_KEY)
+        .find("moqui.security.UserLoginKeyUse")
         .unwrap()
         .eq("loginKey", Value::string(hashed))
         .update_all([("lastAuthDate".to_string(), stamp_value(now_millis() - 3_600_000))])
@@ -1464,7 +1464,8 @@ fn change_password_stores_argon2_and_rejects_history() {
     let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
     create_user(&facade, "ada", "Secret1!", |_| {});
-    for millis in 1..=5 {
+    // Two distinct history entries can share a date. Evict just the oldest by id.
+    for millis in [1, 1, 2, 3, 4] {
         let mut row = facade.make_value(PASSWORD_HISTORY).unwrap();
         row.set("userId", Value::string("ada"));
         row.set("fromDate", stamp(millis));
@@ -1486,7 +1487,14 @@ fn change_password_stores_argon2_and_rejects_history() {
         .list()
         .unwrap();
     assert_eq!(history.len(), 5);
-    assert!(history.iter().all(|row| field_millis(row, "fromDate") != Some(1)));
+    assert_eq!(
+        history
+            .iter()
+            .filter(|row| field_millis(row, "fromDate") == Some(1))
+            .count(),
+        1
+    );
+    assert!(history.iter().all(|row| !text(row, "userPasswordHistoryId").is_empty()));
     let current = change_password("ada", "Secret2!").unwrap_err();
     assert!(current.to_string().contains("current"), "{current}");
     let reused = change_password("ada", "Secret1!").unwrap_err();
@@ -1677,15 +1685,27 @@ fn a_device_key_lasts_ninety_days_notes_its_use_and_signs_out_alone() {
     let device = get_device_key("  Ada's laptop  ").unwrap();
     let other = get_device_key("Ada's phone").unwrap();
     let session = get_login_key(None).unwrap();
+    // the key with its use (UserLoginKeyUse, D4)
     let row_of = |key: &str| {
         let hashed = password::hash_login_key(key).unwrap();
         facade
-            .find(USER_LOGIN_KEY)
+            .find("moqui.security.UserLoginKeyAndUse")
             .unwrap()
             .eq("loginKey", Value::string(hashed))
             .one()
             .unwrap()
             .expect("the key's row")
+    };
+    let key_stamp = |key: &str| {
+        let hashed = password::hash_login_key(key).unwrap();
+        facade
+            .find(USER_LOGIN_KEY)
+            .unwrap()
+            .eq("loginKey", Value::string(hashed))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .and_then(|row| row.get("lastUpdatedStamp").map(moqui_lib::object::to_plain_string))
     };
     let row = row_of(&device);
     assert_eq!(text(&row, "deviceName"), "Ada's laptop");
@@ -1695,9 +1715,11 @@ fn a_device_key_lasts_ninety_days_notes_its_use_and_signs_out_alone() {
     assert_eq!(text(&row_of(&session), "deviceName"), "");
     logout().unwrap();
 
-    // a sign-in by the device's key notes its use; a session's key is not written to
+    // a sign-in by the device's key notes its use, on its use's row: the key's own row (a credential) is not written
+    let stamp = key_stamp(&device);
     login_user_key(&device).unwrap();
     let used = field_millis(&row_of(&device), "lastUsedDate").expect("the use is noted");
+    assert_eq!(key_stamp(&device), stamp, "a use leaves the key's row alone");
     logout().unwrap();
     login_user_key(&device).unwrap();
     assert_eq!(
@@ -2006,7 +2028,7 @@ fn an_account_without_a_password_confirms_by_a_code_to_its_verified_address() {
         let mut verified = facade.make_value("moqui.security.public.VerifiedAddress").unwrap();
         verified.set("userId", Value::string(user));
         verified.set("emailAddress", Value::string(format!("{user}@example.com")));
-        verified.set("verifiedAt", stamp(1));
+        verified.set("verifiedDate", stamp(1));
         verified.create(&facade).unwrap();
     }
     assert!(crate::user::reauth_email_code_offered("sso.only").unwrap());

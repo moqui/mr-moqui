@@ -157,7 +157,9 @@ function contractProblem(serviceName, contract) {
 // A registration as it is used: checked when read, and one with an unknown mode, a missing step, a service that is not
 // defined or lacks its contract, or columns that do not read, is logged by name and left out.
 function checked(row) {
-    const target = map(row)
+    // the registration as its callers name it: targetId, the stored transferTargetId (K3)
+    const {transferTargetId, ...stored} = map(row)
+    const target = Object.assign({targetId: transferTargetId}, stored)
     const mode = text(target.targetMode)
     const exporting = text(target.direction) === "export"
     const table = stepsFor(target)
@@ -279,7 +281,7 @@ function targetsOf(direction) {
 // The registered target of an id a caller gave, or an error: an unknown id, a disabled or a malformed registration alike.
 function targetOf(targetId, direction) {
     const id = text(targetId)
-    const row = /^[A-Za-z0-9_.-]{1,40}$/.test(id) ? one(TARGET, {targetId: id}) : null
+    const row = /^[A-Za-z0-9_.-]{1,40}$/.test(id) ? one(TARGET, {transferTargetId: id}) : null
     const target = row && row.disabled !== "Y" && text(row.direction) === direction ? checked(row) : null
     if (!target) throw new Error("Unknown " + direction + " target " + id)
     return target
@@ -293,7 +295,7 @@ function callTargetService(p) {
     const step = text(p.step)
     if (!Object.hasOwn(contracts, step)) throw new Error("Unknown transfer step " + step)
     const id = text(p.targetId)
-    const row = one(TARGET, {targetId: id})
+    const row = one(TARGET, {transferTargetId: id})
     const target = row && row.disabled !== "Y" ? checked(row) : null
     if (!target) throw new Error("Unknown transfer target " + id)
     const contract = contracts[step]

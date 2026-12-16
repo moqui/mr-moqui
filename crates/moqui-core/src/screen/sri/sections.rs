@@ -64,7 +64,7 @@ fn guarded_noting(
             if let Some(len) = written {
                 web::truncate_output(len);
             }
-            write_failure(state, &text);
+            write_error_text(state, &text);
             Ok(())
         }
         other => other,
@@ -85,12 +85,14 @@ fn failure_text(label: &str, err: &Error) -> String {
     }
 }
 
-/// Write the text of a failed render as the output kind needs it (see [`guarded`]).
-fn write_failure(state: &RenderState, text: &str) {
-    let body = match state.output_kind {
-        OutputKind::Vue => encode_html(text).replace('{', "&#123;"),
-        OutputKind::Json => json_error_array(text),
-        OutputKind::Text | OutputKind::Html => encode_html(text),
+/// Write an error's text in place of what it stopped, as the output kind needs it (see [`guarded`]): an `error` node in
+/// a JSON document, else [`encode_html`]. The text may quote what the request sent, and a Vue page is a template the
+/// client compiles: the encoding writes a brace as a character reference, so `{{ }}` is not an expression to run.
+fn write_error_text(state: &RenderState, text: &str) {
+    let body = if state.output_kind == OutputKind::Json {
+        json_error_array(text)
+    } else {
+        encode_html(text)
     };
     write(state, &body);
 }
@@ -132,7 +134,7 @@ pub fn check_widget_condition(state: &RenderState, element: &NodeLit) -> Result<
             if state.output_kind == OutputKind::Json {
                 return Ok(Held::Failed(text));
             }
-            write_failure(state, &text);
+            write_error_text(state, &text);
             Ok(Held::No)
         }
     }
@@ -586,13 +588,8 @@ fn render_single(
 
 /// The errors written in place of a screen's or section's widgets.
 fn write_errors(state: &RenderState, errors: &str) {
-    if errors.is_empty() {
-        return;
-    }
-    if state.output_kind == OutputKind::Json {
-        write(state, &json_error_array(errors));
-    } else {
-        write(state, &encode_html(errors));
+    if !errors.is_empty() {
+        write_error_text(state, errors);
     }
 }
 
@@ -614,7 +611,8 @@ fn write_not_offered(state: &RenderState, def: &ScreenDef) {
         let encoded = serde_json::to_string(&strip_controls(&text)).unwrap_or_else(|_| "\"\"".to_string());
         write(state, &format!(r#"[{{"t":"text","text":{encoded}}}]"#));
     } else {
-        write(state, &format!("<p class=\"text-grey\">{}</p>", encode_html(&text)));
+        let encoded = encode_html(&text);
+        write(state, &format!("<p class=\"text-grey\">{encoded}</p>"));
     }
 }
 
@@ -657,11 +655,7 @@ fn render_next_screen(state: &RenderState, runner: &dyn Runner) -> Result<(), Er
             "Tried to render subscreen in screen [{}] but there is no subscreens.@default-item, and no more valid subscreen names in the screen path [{:?}]",
             def.location, state.url_info.full_path
         );
-        if state.output_kind == OutputKind::Json {
-            write(state, &json_error_array(&message));
-        } else {
-            write(state, &encode_html(&message));
-        }
+        write_error_text(state, &message);
         return Ok(());
     }
     let next = Arc::clone(&defs[index + 1]);

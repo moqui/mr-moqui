@@ -21,9 +21,11 @@
 //! | worker → node | `hello` | `workerId`, `version`, `maxSessions`, `sessions`, `sandbox` (`ok`, or why sessions are refused) |
 //! | worker → node | `room` | `sessions`, `maxSessions`; every [`ROOM_SECONDS`] |
 //! | node → worker | `ping` | none; every [`ROOM_SECONDS`]. A worker ends a connection's sessions after [`SILENT_SECONDS`] with nothing from it |
-//! | node → worker | `start` | `id`, `session`, `size` `{width, height, scale}`, `origins` (the server's, `scheme://host:port`), `external`, `allow`, `block`, `certPins` (SPKI sha256 base64 of the server's leaf, trusted besides the system's), `signIn` `{path, key}`, `home` (a path), `actPreviewMs`; the reply has `captureTitle` |
+//! | node → worker | `start` | `id`, `session`, `size` `{width, height, scale}`, `origins` (the server's, `scheme://host:port`), `external`, `allow`, `block`, `certPins` (SPKI sha256 base64 of the server's leaf, trusted besides the system's), `signIn` `{path, key}`, `home` (a path), `actPreviewMs`, `redactKeys` (the conf's, for pictures); the reply has `captureTitle` |
 //! | node → worker | `command` | `id`, `session`, `command` (a `moqui_llm::browser::BrowserCommand` as JSON) |
 //! | node → worker | `call` | `id`, `session`, `path` (the call page and its query), `key` (the chat user's one-time key), `signIn` (its path), `audio`: the call tab opens, joins the call and captures the content tab (AP2) |
+//! | node → worker | `picture` | `id`, `picture` (a name for `stop`), `size`, `origins`, `certPins`, `signIn`, `home` (the page's path), `view` (its user's: [`super::picture`]), `side`, `looks` (several pictures of it), `redactKeys`: a picture of a page as its user, in a browser of its own that is gone when the reply goes; the reply has `png` and what it shows |
+//! | node → worker | `stop` | `picture`: that picture ends at once, with the error `stopped`; no reply of its own |
 //! | node → worker | `end` | `id`, `session`, `reason` |
 //! | worker → node | `reply` | `id`, `ok`; with `ok` the answer (`text`, `url`, `title`, `internal`), else `error` (one of [`ERRORS`]) and `message` |
 //! | worker → node | `event` | `session`, `event` `nav` with `url`, `title`, `internal` |
@@ -39,7 +41,20 @@ pub const ROOM_SECONDS: u64 = 10;
 /// Seconds of silence from its node after which a worker ends that connection's sessions.
 pub const SILENT_SECONDS: u64 = 30;
 /// The `error` values of a failed `reply`.
-pub const ERRORS: [&str; 6] = ["busy", "sandbox", "notFound", "refused", "failed", "badRequest"];
+pub const ERRORS: [&str; 10] = [
+    "busy",
+    "sandbox",
+    "notFound",
+    "refused",
+    "failed",
+    "badRequest",
+    // a picture: the page is kept from agents, or what may be shown of it could not be told
+    "kept",
+    "unproved",
+    // the browser did not get to the page as its user; the user stopped it
+    "unopened",
+    "stopped",
+];
 
 /// The `type` of `message`, or empty.
 #[must_use]

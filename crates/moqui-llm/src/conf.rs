@@ -369,6 +369,12 @@ pub struct ModelBehavior {
     /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
     /// Completions does not (some servers of it refuse a field they do not know).
     pub prompt_cache_key: Option<bool>,
+    /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
+    /// and 2576 the most ([`crate::images::STORED_SIDE`]).
+    pub image_max_side: Option<u32>,
+    /// The verdict on the model's `vision` capability (`LlmModelCapability`), an administrator's or a probe's; `None`
+    /// is none yet ([`crate::registry::Target::sees_images`]). The conf gives none.
+    pub vision: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -419,14 +425,17 @@ pub struct BindConf {
     pub model: String,
     pub fallback: Option<String>,
     pub reasoning: ReasoningLevel,
+    /// Only endpoints marked local take the feature's calls, its fallbacks too.
+    pub local_only: bool,
 }
 
 /// The features the framework binds; a component may bind its own.
 /// `transcribe` (dictation in the drawer, voicemail, voice notes) and `text-action` (the inline text actions) are bound
 /// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
 /// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
-/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2).
-pub const FEATURES: [&str; 10] = [
+/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2). `auto-approve` judges the
+/// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
+pub const FEATURES: [&str; 11] = [
     "assist",
     "title",
     "summarize",
@@ -437,6 +446,7 @@ pub const FEATURES: [&str; 10] = [
     "transcribe-live",
     "speak",
     "text-action",
+    "auto-approve",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -453,11 +463,15 @@ pub struct LimitsConf {
     /// Cost per user per day when no `LlmQuota` row applies; `None` is no limit.
     pub user_daily_cost: Option<Decimal>,
     pub approval_ttl_minutes: u32,
+    /// `limits@plan-ttl-minutes`: how long a plan waits for its approval, which is kept when the wait runs out.
+    pub plan_ttl_minutes: u32,
     pub lease_seconds: u32,
     pub heartbeat_seconds: u32,
     pub event_text_flush_ms: u32,
     /// `limits@user-open-runs`: the most runs of one user waiting or working at once (SEC-AI-89); 0 is no limit.
     pub user_open_runs: u32,
+    /// `limits@long-wait-seconds`: the longest a run waits for a command to end with no worker held; 0 is not at all.
+    pub long_wait_seconds: u32,
 }
 
 impl Default for LimitsConf {
@@ -471,10 +485,37 @@ impl Default for LimitsConf {
             user_daily_tokens: 10_000_000,
             user_daily_cost: Some(Decimal::from(20)),
             approval_ttl_minutes: 30,
+            plan_ttl_minutes: 240,
             lease_seconds: 60,
             heartbeat_seconds: 15,
             event_text_flush_ms: 300,
             user_open_runs: 4,
+            long_wait_seconds: 1800,
+        }
+    }
+}
+
+/// Auto-approve (`auto-approve`, [`crate::approval::auto`]): whether the mode is offered, when its denials put a
+/// conversation back in Manual, how long the classifier has, and what an administrator tells it of this server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoApproveConf {
+    pub enabled: bool,
+    /// Denials in a row that end it; 0 is none.
+    pub max_denials_in_row: u32,
+    /// Denials in all that end it; 0 is none.
+    pub max_denials: u32,
+    pub timeout_seconds: u32,
+    pub environment: Option<String>,
+}
+
+impl Default for AutoApproveConf {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_denials_in_row: 3,
+            max_denials: 10,
+            timeout_seconds: 20,
+            environment: None,
         }
     }
 }
@@ -716,6 +757,7 @@ pub struct LlmConf {
     pub models: Vec<ModelConf>,
     pub binds: Vec<BindConf>,
     pub limits: LimitsConf,
+    pub auto_approve: AutoApproveConf,
     pub content_log: ContentLogConf,
     pub screen_sessions: ScreenSessionsConf,
     /// The entities `data` reads directly.
@@ -819,6 +861,7 @@ impl LlmConf {
                     model,
                     fallback: attr(&element, "fallback"),
                     reasoning,
+                    local_only: flag(&element, "local-only", false),
                 });
             }
             for model in &models {
@@ -844,10 +887,22 @@ impl LlmConf {
                     Some(text) => Decimal::from_str(&text).ok().filter(|cost| !cost.is_zero()),
                 },
                 approval_ttl_minutes: number(&limits, "approval-ttl-minutes").unwrap_or(base.approval_ttl_minutes),
+                plan_ttl_minutes: number(&limits, "plan-ttl-minutes").unwrap_or(base.plan_ttl_minutes),
                 lease_seconds: number(&limits, "lease-seconds").unwrap_or(base.lease_seconds),
                 heartbeat_seconds: number(&limits, "heartbeat-seconds").unwrap_or(base.heartbeat_seconds),
                 event_text_flush_ms: number(&limits, "event-text-flush-ms").unwrap_or(base.event_text_flush_ms),
                 user_open_runs: number(&limits, "user-open-runs").unwrap_or(base.user_open_runs),
+                long_wait_seconds: number(&limits, "long-wait-seconds").unwrap_or(base.long_wait_seconds),
+            }
+        });
+        let auto_approve = child("auto-approve").map_or_else(AutoApproveConf::default, |auto| {
+            let base = AutoApproveConf::default();
+            AutoApproveConf {
+                enabled: flag(&auto, "enabled", false),
+                max_denials_in_row: number(&auto, "max-denials-in-row").unwrap_or(base.max_denials_in_row),
+                max_denials: number(&auto, "max-denials").unwrap_or(base.max_denials),
+                timeout_seconds: number(&auto, "timeout-seconds").unwrap_or(base.timeout_seconds),
+                environment: attr(&auto, "environment"),
             }
         });
         let content_log = child("content-log").map_or_else(ContentLogConf::default, |log| ContentLogConf {
@@ -1032,6 +1087,7 @@ impl LlmConf {
             models,
             binds,
             limits,
+            auto_approve,
             content_log,
             screen_sessions,
             data_entities,
@@ -1225,6 +1281,7 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
             None
         }
     };
+    behavior.image_max_side = number(element, "image-max-side");
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);
     Ok(model)

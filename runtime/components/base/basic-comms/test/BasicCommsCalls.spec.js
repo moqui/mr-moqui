@@ -188,11 +188,11 @@ function speechProvider(present) {
     sys(() => {
         ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "transcribe", modelId: SPEECH}).deleteAll()
         ec.entity.find("moqui.llm.LlmModel").condition("modelId", SPEECH).deleteAll()
-        ec.entity.find("moqui.llm.LlmEndpoint").condition("endpointId", SPEECH).deleteAll()
+        ec.entity.find("moqui.llm.LlmEndpoint").condition("llmEndpointId", SPEECH).deleteAll()
         if (!present || ec.entity.find("moqui.llm.LlmFeatureBinding").condition("featureId", "transcribe").count() > 0) return
         for (const [entity, fields] of [
-            ["moqui.llm.LlmEndpoint", {endpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
-            ["moqui.llm.LlmModel", {modelId: SPEECH, endpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
+            ["moqui.llm.LlmEndpoint", {llmEndpointId: SPEECH, protocol: "chat-completions", baseUrl: "http://127.0.0.1:9", isLocal: "Y"}],
+            ["moqui.llm.LlmModel", {modelId: SPEECH, llmEndpointId: SPEECH, providerModel: "whisper-test", tier: "fast"}],
             ["moqui.llm.LlmFeatureBinding", {featureId: "transcribe", modelId: SPEECH, reasoningLevel: "none"}]]) {
             const row = ec.entity.makeValue(entity)
             row.setFields(fields, true, null, null)
@@ -246,13 +246,26 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
             const consent = () => sys(() => {
                 const johnLeg = Array.from(ec.entity.find("moqui.call.CallLeg").condition({callSessionId: callId, statusId: "ClsAnswered"}).list())
                     .find((leg) => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", leg.callParticipantId).one()?.userId === john())
-                return johnLeg ? ec.entity.find("moqui.call.CallTranscriptConsent").condition({callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
+                return johnLeg ? ec.entity.find("moqui.call.CallNoticeConsent").condition({noticeKindEnumId: "CnkTranscript", callSessionId: callId, callLegId: johnLeg.callLegId}).one() : null
             })
             ec.user.internalLoginUser("basic.comms.caller")
             tui("startTranscript")
+            // Assist listens, and looked at John's shared screen once
+            const assist = (assistOn) => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callId).updateAll({assistOn}))
+            assist("Y")
+            sys(() => {
+                const look = ec.entity.makeValue("moqui.call.CallAssistLook")
+                look.setSequencedIdPrimary()
+                const sharer = ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: callId, userId: john()}).one()
+                look.setFields({callSessionId: callId, callParticipantId: sharer.callParticipantId, askedByUserId: ec.user.userId, askedDate: ec.user.nowTimestamp,
+                    takenDate: ec.user.nowTimestamp}, true, null, null)
+                look.create()
+            })
             const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
             const text = String(shown.output || "")
             ec.message.clearErrors()
+            assist("N")
+            sys(() => ec.entity.find("moqui.call.CallAssistLook").condition("callSessionId", callId).deleteAll())
             login("john.doe")
             tui("withdrawTranscript")
             const withdrawn = consent()
@@ -273,6 +286,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
         text.includes("Calls basic.comms.caller")
         text.includes("Captions are on")
         text.includes("Turn off captions")
+        /[AP]M: Assist looked at the screen of John Doe, Calls .+ asked/.test(text)
         text.includes("The hosts of this call keep a transcript of it (Calls basic.comms.caller turned it on).")
         text.includes("Withdraw consent")
         text.includes("Stop keeping the transcript")
@@ -511,7 +525,7 @@ feature("call-context: a phone caller's providers answer for the user rung, one 
             ec.entity.find("moqui.call.VoiceTrunk").condition("voiceTrunkId", TRUNK).deleteAll()
             const trunk = ec.entity.makeValue("moqui.call.VoiceTrunk")
             trunk.setFields({voiceTrunkId: TRUNK, name: "Context trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"}, true, null, null)
+                mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"}, true, null, null)
             trunk.create()
             const number = ec.entity.makeValue("moqui.call.PhoneNumber")
             number.setFields({phoneNumber: NUMBER, voiceTrunkId: TRUNK, routeTypeEnumId: "PnrUser", routeId: john()}, true, null, null)

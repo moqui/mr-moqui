@@ -17,17 +17,26 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use moqui_db::sql::{insert, select, update, CompareOp, Condition, FieldRef, LimitOffset};
-use moqui_lib::object::{is_empty, to_plain_string, Value};
-
 use super::define::{SemaphoreMode, ServiceDef};
-use super::util::{now_millis, now_stamp, reserve};
+use crate::cluster::lock::Name;
 use crate::context::Error;
-use crate::driver::DbRow;
 use crate::entity::EntityFacade;
-use crate::transaction::TransactionManager;
+use moqui_lib::object::{to_plain_string, Value};
+use sha2::{Digest, Sha256};
 
-const COLUMNS: [&str; 4] = ["serviceName", "parameterValue", "lockThread", "lockTime"];
+fn lock(key: &str) -> Name<'_> {
+    Name::new("ServiceSemaphore", key)
+}
+
+pub(super) fn lock_key(name: &str, scope: &str) -> String {
+    // A length prefix keeps separator characters unambiguous. Disjoint namespaces for literal and hashed keys.
+    let key = format!("s{}:{name}{scope}", name.len());
+    if key.len() <= 255 {
+        key
+    } else {
+        format!("h{}", moqui_lib::codec::hex_encode(&Sha256::digest(key.as_bytes())))
+    }
+}
 
 /// `None` when the service has no semaphore. The guard clears the row on drop.
 pub(crate) fn take(
@@ -38,10 +47,10 @@ pub(crate) fn take(
     if def.semaphore == SemaphoreMode::None {
         return Ok(None);
     }
-    let plan = plan(facade)?;
     let name = def.semaphore_name.clone().unwrap_or_else(|| def.name.clone());
     let scope = scope_value(def, parameters);
-    let owner = owner_label();
+    let key = lock_key(&name, &scope);
+    let owner = crate::cluster::linked_instance_id(facade).unwrap_or_else(owner_label);
     let started = Instant::now();
     let pause = if def.semaphore_sleep.is_zero() {
         Duration::from_millis(1)
@@ -49,18 +58,30 @@ pub(crate) fn take(
         def.semaphore_sleep
     };
     loop {
-        let (thread, time) = match try_lock(&plan, &name, &scope, def.semaphore_ignore, &owner)? {
-            None => {
-                return Ok(Some(Guard {
-                    tx: plan.tx.clone(),
-                    clear_sql: plan.clear_sql.clone(),
-                    owner,
-                    name,
-                    scope,
-                }))
-            }
-            Some(holder) => holder,
-        };
+        let lease = lock(&key);
+        if let Some(held) = lease.claim(facade, &owner, def.semaphore_ignore)? {
+            return Ok(Some(Guard {
+                facade: facade.clone(),
+                key,
+                token: held.token,
+            }));
+        }
+        let (thread, time) = lease
+            .holder(facade)?
+            .map(|held| {
+                let time = match crate::user::stamp_value(held.claimed) {
+                    Value::Timestamp(stamp) => moqui_lib::format::format_timestamp(
+                        stamp,
+                        Some("yyyy-MM-dd HH:mm:ss.SSS"),
+                        &crate::l10n::server_time_zone(),
+                        "",
+                    )
+                    .unwrap_or_else(|_| stamp.to_string()),
+                    _ => held.claimed.to_string(),
+                };
+                (held.owner, time)
+            })
+            .unwrap_or_default();
         if def.semaphore == SemaphoreMode::Fail {
             return Err(Error::new(format!(
                 "An instance of service semaphore {name} with parameter value [{scope}] is already running (thread [{thread}], locked at {time}) and it is setup to fail on semaphore conflict."
@@ -77,160 +98,17 @@ pub(crate) fn take(
 }
 
 pub(crate) struct Guard {
-    tx: TransactionManager,
-    clear_sql: String,
-    /// The label this call wrote. The clear only applies while the row still carries it, so a
-    /// holder whose lock was taken over after the ignore time does not free the new holder's lock.
-    owner: Value,
-    name: String,
-    scope: String,
+    facade: EntityFacade,
+    key: String,
+    token: String,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        let params = vec![
-            Value::Null,
-            Value::Null,
-            Value::string(&self.name),
-            Value::string(&self.scope),
-            self.owner.clone(),
-        ];
-        let cleared = reserve(&self.tx, |conn| {
-            conn.execute(&self.clear_sql, &params)?;
-            Ok(())
-        });
-        if let Err(err) = cleared {
+        if let Err(err) = lock(&self.key).release(&self.facade, &self.token) {
             tracing::warn!(error = %err, "semaphore clear failed");
         }
     }
-}
-
-struct Plan {
-    tx: TransactionManager,
-    select_sql: String,
-    insert_sql: String,
-    /// Claim a row nobody holds. Applies only while `lockThread` is still null.
-    claim_free_sql: String,
-    /// Claim a row whose hold expired. Applies only while `lockThread` is still the expired one.
-    claim_stale_sql: String,
-    clear_sql: String,
-}
-
-fn plan(facade: &EntityFacade) -> Result<Plan, Error> {
-    facade
-        .with_group(ServiceDef::semaphore_entity(), |entity, dialect, _, tx| {
-            let condition = Condition::and(vec![
-                Condition::bound("serviceName", CompareOp::Equals),
-                Condition::bound("parameterValue", CompareOp::Equals),
-            ]);
-            let fields: Vec<FieldRef> = COLUMNS.iter().copied().map(FieldRef::new).collect();
-            let select_sql = select(entity, dialect, &fields, Some(&condition), &[], LimitOffset::default())?.sql;
-            let insert_sql = insert(entity, dialect, &COLUMNS)?;
-            let set = ["lockThread", "lockTime"];
-            let free = Condition::and(vec![condition.clone(), Condition::is_null("lockThread")]);
-            let owned = Condition::and(vec![
-                condition.clone(),
-                Condition::bound("lockThread", CompareOp::Equals),
-            ]);
-            Ok(Plan {
-                tx: tx.clone(),
-                select_sql,
-                insert_sql,
-                claim_free_sql: update(entity, dialect, &set, Some(&free))?.sql,
-                claim_stale_sql: update(entity, dialect, &set, Some(&owned))?.sql,
-                clear_sql: update(entity, dialect, &set, Some(&owned))?.sql,
-            })
-        })
-        .map_err(Error::from)
-}
-
-/// None when this call owns the row, else the `lockThread` and `lockTime` of the holder, as text.
-///
-/// Every way to take the row is a conditional write, and one that changes no row means someone
-/// else got there first. Two callers cannot both win, and a lost insert race reads as held.
-fn try_lock(
-    plan: &Plan,
-    name: &str,
-    scope: &str,
-    ignore: Duration,
-    owner: &Value,
-) -> Result<Option<(String, String)>, Error> {
-    let name_value = Value::string(name);
-    let scope_value = Value::string(scope);
-    // As Java's message prints them: the lock time as `Timestamp.toString` does, in the server zone.
-    let holder = |row: Option<&DbRow>| {
-        let text = |field: &str| match row.and_then(|row| row.get(field)) {
-            None | Some(Value::Null) => "null".to_string(),
-            Some(Value::Timestamp(stamp)) => moqui_lib::format::format_timestamp(
-                *stamp,
-                Some("yyyy-MM-dd HH:mm:ss.SSS"),
-                &crate::l10n::server_time_zone(),
-                "",
-            )
-            .unwrap_or_else(|_| stamp.to_string()),
-            Some(value) => to_plain_string(value),
-        };
-        Some((text("lockThread"), text("lockTime")))
-    };
-    reserve(&plan.tx, |conn| {
-        let rows = conn.query(&plan.select_sql, &[name_value.clone(), scope_value.clone()])?;
-        let now = now_millis();
-        if let Some(row) = rows.first() {
-            if held(row, ignore, now) {
-                return Ok(holder(Some(row)));
-            }
-            let previous = row.get("lockThread").cloned().unwrap_or(Value::Null);
-            let claimed = if previous.is_null() {
-                let params = vec![owner.clone(), now_stamp(), name_value.clone(), scope_value.clone()];
-                conn.execute(&plan.claim_free_sql, &params)? > 0
-            } else {
-                let params = vec![
-                    owner.clone(),
-                    now_stamp(),
-                    name_value.clone(),
-                    scope_value.clone(),
-                    previous,
-                ];
-                conn.execute(&plan.claim_stale_sql, &params)? > 0
-            };
-            if claimed {
-                return Ok(None);
-            }
-            let rows = conn.query(&plan.select_sql, &[name_value, scope_value])?;
-            return Ok(holder(rows.first()));
-        }
-        let params = vec![name_value.clone(), scope_value.clone(), owner.clone(), now_stamp()];
-        match conn.execute(&plan.insert_sql, &params) {
-            Ok(_) => Ok(None),
-            Err(err) => {
-                // A concurrent insert of the same key is a held lock. Anything else is a failure.
-                let _ = conn.rollback();
-                conn.begin()?;
-                let rows = conn.query(&plan.select_sql, &[name_value, scope_value])?;
-                if rows.is_empty() {
-                    return Err(err);
-                }
-                Ok(holder(rows.first()))
-            }
-        }
-    })
-}
-
-fn held(row: &DbRow, ignore: Duration, now: i64) -> bool {
-    let thread = row.get("lockThread").cloned().unwrap_or(Value::Null);
-    let time = row.get("lockTime").cloned().unwrap_or(Value::Null);
-    let thread_set = !thread.is_null() && !is_empty(&thread);
-    let time_set = !time.is_null() && !is_empty(&time);
-    if !thread_set && !time_set {
-        return false;
-    }
-    if let Some(locked) = stamp_millis(&time) {
-        let ignore_ms = i64::try_from(ignore.as_millis()).unwrap_or(i64::MAX);
-        if now > locked.saturating_add(ignore_ms) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Java's `parameterValue`: `_NA_` with no (or an empty) `semaphore-parameter`, `_NULL_` when that parameter is
@@ -247,7 +125,7 @@ fn scope_value(def: &ServiceDef, parameters: &BTreeMap<String, Value>) -> String
 
 /// The thread, plus a number that is new on every call, so a hold can be told from a later hold
 /// by the same thread.
-fn owner_label() -> Value {
+fn owner_label() -> String {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let current = std::thread::current();
     let label = current.name().map(str::to_string).unwrap_or_else(|| {
@@ -255,14 +133,7 @@ fn owner_label() -> Value {
         format!("{id:?}")
     });
     let number = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Value::string(format!("{label}#{number}"))
-}
-
-fn stamp_millis(value: &Value) -> Option<i64> {
-    if value.is_null() || is_empty(value) {
-        return None;
-    }
-    to_plain_string(value).parse().ok()
+    format!("{label}#{number}")
 }
 
 #[cfg(test)]

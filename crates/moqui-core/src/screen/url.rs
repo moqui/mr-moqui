@@ -655,7 +655,7 @@ fn screen_path_alias(factory: &ExecutionContextFactory, alias_path: &str) -> Res
         Err(_) if super::definition::screen_entity_absent(&entity, "moqui.screen.ScreenPathAlias") => return Ok(None),
         Err(err) => return Err(err.into()),
     };
-    let now = Value::Timestamp(jiff::Timestamp::now());
+    let now = crate::user::now_effective_value();
     let mut open = Vec::new();
     for row in rows.values() {
         let from = row.get("fromDate").cloned().unwrap_or(Value::Null);
@@ -668,17 +668,19 @@ fn screen_path_alias(factory: &ExecutionContextFactory, alias_path: &str) -> Res
             continue;
         }
         let screen = row.get("screenPath").map(to_plain_string).unwrap_or_default();
-        if screen.is_empty() {
-            continue;
-        }
-        let from_ms = match &from {
-            Value::Timestamp(stamp) => Some(stamp.as_millisecond()),
+        let start = match from {
+            Value::Timestamp(stamp) => Some(stamp),
             _ => None,
         };
-        open.push((from_ms, screen));
+        open.push((start, screen));
     }
     open.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    Ok(open.into_iter().next().map(|(_, screen)| screen))
+    // A blank destination masks older redirects for the duration of this period.
+    Ok(open
+        .into_iter()
+        .next()
+        .map(|(_, screen)| screen)
+        .filter(|path| !path.is_empty()))
 }
 
 /// The names of `from` (clean, decoded path names) followed by `input`'s: drop empty segments and `.`, pop for `..`, and

@@ -1182,7 +1182,7 @@ fn create_or_update_of_a_read_value_or_a_given_stamp_is_not_one_upsert() {
 #[test]
 fn an_upsert_does_not_fit_an_entity_with_a_unique_index_on_mysql() {
     let fields: FieldMap = [
-        ("lockId", Value::string("L1")),
+        ("gitLfsLockId", Value::string("L1")),
         ("repositoryId", Value::string("R1")),
         ("lockPath", Value::string("a.bin")),
     ]
@@ -1446,7 +1446,7 @@ fn entity_rest_does_not_write_the_audit_log_or_the_monitor_rows() {
     let err = facade.rest("post", "moqui.entity.EntityAuditLog", &audit).unwrap_err();
     assert!(unauthorized(&err), "{err}");
     let mut key = BTreeMap::new();
-    key.insert("keyId".to_string(), Value::string("planted"));
+    key.insert("ingestKeyId".to_string(), Value::string("planted"));
     for entity in [
         "moqui.monitor.IngestKey",
         "moqui.monitor.RecoveryAction",
@@ -1802,8 +1802,13 @@ fn a_stamp_set_on_a_found_value_is_kept_without_a_row_read() {
 #[test]
 fn optimistic_lock_refuses_an_update_of_a_stale_value() {
     let fixture = ParityFixture::new();
-    let facade = fixture.open(None);
+    let tape = Arc::default();
+    let facade = fixture.open(Some(Arc::clone(&tape)));
     let entity = "moqui.test.ParityLocked";
+    let tx = facade.transactions_for(entity).unwrap();
+    let stats_before = super::cache::tx_cache_stats();
+    assert!(tx.begin(None).unwrap());
+    tx.set_cache_mode(crate::transaction::CacheMode::Hold).unwrap();
     let mut row = facade.make_value(entity).unwrap();
     row.set("lockedId", Value::string("L1"));
     row.create(&facade).unwrap();
@@ -1818,13 +1823,185 @@ fn optimistic_lock_refuses_an_update_of_a_stale_value() {
             .unwrap()
     };
     let (mut first, mut second) = (read(), read());
-    std::thread::sleep(Duration::from_millis(5));
     first.set("note", Value::string("first"));
     first.update(&facade).unwrap();
+    // One transaction, one clock tick. A guarded update still advances the stamp and checks it
+    // in SQL immediately, even if the transaction would normally hold writes until commit.
+    let writes = tape_writes(&tape);
+    let (_, condition) = writes.last().unwrap().split_once(" WHERE ").unwrap();
+    assert!(
+        condition.contains("locked_id") && condition.contains("last_updated_stamp"),
+        "{condition}"
+    );
+    assert_ne!(read().get("lastUpdatedStamp"), second.get("lastUpdatedStamp"));
     second.set("note", Value::string("second"));
     let err = second.update(&facade).unwrap_err();
     assert!(err.to_string().contains("updated by someone else"), "{err}");
     assert_eq!(read().get("note"), Some(&Value::string("first")));
+    assert!(tx.transaction_cache_active());
+    tx.commit().unwrap();
+    // The held create went out before the first guarded update, counted as that, not as raw SQL.
+    let stats = super::cache::tx_cache_stats().since(&stats_before);
+    assert_eq!(stats.early_flushes_of(super::cache::FlushCause::GuardedUpdate), 1);
+    assert_eq!(stats.early_flushes_of(super::cache::FlushCause::RawSql), 0);
+}
+
+#[test]
+fn optimistic_lock_requires_a_version_from_the_caller() {
+    let fixture = ParityFixture::new();
+    let facade = fixture.open(None);
+    let entity = "moqui.test.ParityLocked";
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("lockedId", Value::string("L1"));
+    row.create(&facade).unwrap();
+    let mut patch = facade.make_value(entity).unwrap();
+    patch.set("lockedId", Value::string("L1"));
+    patch.set("note", Value::string("unguarded"));
+    assert!(patch
+        .update(&facade)
+        .unwrap_err()
+        .to_string()
+        .contains("lastUpdatedStamp is required"));
+    patch.set("lastUpdatedStamp", Value::Null);
+    assert!(patch
+        .create_or_update(&facade)
+        .unwrap_err()
+        .to_string()
+        .contains("lastUpdatedStamp is required"));
+    let updated = facade
+        .find(entity)
+        .unwrap()
+        .eq("lockedId", Value::string("L1"))
+        .update_all([("note".to_string(), Value::string("bulk"))])
+        .unwrap();
+    assert_eq!(updated, 1);
+}
+
+/// A value created or updated carries the stamp the write wrote, as Java sets it on the value, so with optimistic
+/// locking the same value can be changed and written again in one transaction: create then update, update then update,
+/// then a create-or-update. A copy read before those writes is still refused.
+#[test]
+fn optimistic_lock_value_carries_the_stamp_it_wrote() {
+    let fixture = ParityFixture::new();
+    let facade = fixture.open(None);
+    let entity = "moqui.test.ParityLocked";
+    let read = || {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("lockedId", Value::string("L2"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let tx = facade.transactions_for(entity).unwrap();
+    assert!(tx.begin(None).unwrap());
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("lockedId", Value::string("L2"));
+    row.create(&facade).unwrap();
+    let mut stale = read();
+    for note in ["first", "second"] {
+        row.set("note", Value::string(note));
+        row.update(&facade).unwrap();
+    }
+    row.set("note", Value::string("third"));
+    row.create_or_update(&facade).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(read().get("note"), Some(&Value::string("third")));
+    stale.set("note", Value::string("stale"));
+    let err = stale.update(&facade).unwrap_err();
+    assert!(err.to_string().contains("updated by someone else"), "{err}");
+}
+
+/// A row with no stamp (written by raw SQL, or imported without one) can still be updated under optimistic locking,
+/// by a caller that has no version either; the update is guarded on the stamp still being null, and then has one.
+#[test]
+fn optimistic_lock_updates_a_row_that_has_no_stamp() {
+    let fixture = ParityFixture::new();
+    let tape = Arc::default();
+    let facade = fixture.open(Some(Arc::clone(&tape)));
+    let entity = "moqui.test.ParityLocked";
+    let mut row = facade.make_value(entity).unwrap();
+    row.set("lockedId", Value::string("N1"));
+    row.create(&facade).unwrap();
+    super::info::run_sql_with(
+        &facade,
+        "transactional",
+        r#"UPDATE "parity_locked" SET "last_updated_stamp" = ? WHERE "locked_id" = ?"#,
+        super::info::SqlRunOptions {
+            params: &[Value::Null, Value::string("N1")],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let read = || {
+        facade
+            .find(entity)
+            .unwrap()
+            .eq("lockedId", Value::string("N1"))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let mut stale = read();
+    assert_eq!(stale.get("lastUpdatedStamp"), Some(&Value::Null));
+    let mut patch = facade.make_value(entity).unwrap();
+    patch.set("lockedId", Value::string("N1"));
+    patch.set("note", Value::string("first"));
+    patch.update(&facade).unwrap();
+    let writes = tape_writes(&tape);
+    assert!(
+        writes.last().unwrap().contains(r#""last_updated_stamp" IS NULL"#),
+        "{writes:?}"
+    );
+    let after = read();
+    assert_eq!(after.get("note"), Some(&Value::string("first")));
+    assert!(after.get("lastUpdatedStamp").is_some_and(|stamp| !stamp.is_null()));
+    // The copy read while the stamp was null is now stale.
+    stale.set("note", Value::string("stale"));
+    let err = stale.update(&facade).unwrap_err();
+    assert!(
+        err.to_string().contains("is required") || err.to_string().contains("someone else"),
+        "{err}"
+    );
+}
+
+/// A write that may have run already (an interrupted import's replay) is compared with the stored row as its insert
+/// stored it: an integer given as another integer type, a decimal of another scale or a date-time as epoch
+/// milliseconds is the same, and only a different value is named.
+#[test]
+fn fields_unlike_stored_compares_values_as_the_insert_converted_them() {
+    let facade = crate::testing::open();
+    let mut row = facade.make_value("moqui.test.TestEntity").unwrap();
+    row.set("testId", Value::string("CMP"));
+    row.set("testNumberInteger", Value::I64(7));
+    row.set("testNumberDecimal", Value::Decimal("12.50".parse().unwrap()));
+    row.set("testDateTime", Value::I64(1_577_836_800_000));
+    row.create(&facade).unwrap();
+    let stored = facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string("CMP"))
+        .use_cache(false)
+        .one()
+        .unwrap()
+        .unwrap();
+    let mut given = super::FieldMap::new();
+    given.insert("testId".into(), Value::string("CMP"));
+    given.insert("testNumberInteger".into(), Value::I32(7));
+    given.insert("testNumberDecimal".into(), Value::Decimal("12.5000".parse().unwrap()));
+    given.insert("testDateTime".into(), Value::I64(1_577_836_800_000));
+    let unlike = facade
+        .fields_unlike_stored("moqui.test.TestEntity", &given, &stored)
+        .unwrap();
+    assert!(unlike.is_empty(), "{unlike:?}");
+    given.insert("testNumberDecimal".into(), Value::Decimal("12.51".parse().unwrap()));
+    let unlike = facade
+        .fields_unlike_stored("moqui.test.TestEntity", &given, &stored)
+        .unwrap();
+    assert_eq!(unlike, vec![Arc::from("testNumberDecimal")]);
 }
 
 fn test_entity_read(facade: &EntityFacade, test_id: &str) -> super::EntityValue {

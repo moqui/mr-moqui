@@ -125,13 +125,13 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
 
-    <service verb="start" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::start_run_docker">
+    <service verb="start" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::start_run_docker" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.start#InstanceRun"/></service>
-    <service verb="inspect" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::inspect_run_docker">
+    <service verb="inspect" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::inspect_run_docker" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.inspect#InstanceRun"/></service>
-    <service verb="remove" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::remove_run_docker">
+    <service verb="remove" noun="RunDocker" type="rust" location="moqui_git::ci::driver::docker::remove_run_docker" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.remove#InstanceRun"/></service>
-    <service verb="cleanup" noun="RunsDocker" type="rust" location="moqui_git::ci::driver::docker::cleanup_runs_docker">
+    <service verb="cleanup" noun="RunsDocker" type="rust" location="moqui_git::ci::driver::docker::cleanup_runs_docker" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.cleanup#InstanceRuns"/></service>
 
     <!-- The fake host type (crates/moqui-git/src/ci/driver/fake.rs): starts nothing, records what it was asked, and
@@ -167,16 +167,16 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="create" noun="DatabasePostgres" type="rust" location="moqui_instance::services::create_database_postgres"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.create#Database"/></service>
     <service verb="create" noun="DatabaseMySQL" type="rust" location="moqui_instance::services::create_database_mysql"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.create#Database"/></service>
     <service verb="check" noun="DatabasePostgres" type="rust" location="moqui_instance::services::check_database_postgres"
-            allow-remote="false">
+            allow-remote="false" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.check#Database"/></service>
     <service verb="check" noun="DatabaseMySQL" type="rust" location="moqui_instance::services::check_database_mysql"
-            allow-remote="false">
+            allow-remote="false" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.check#Database"/></service>
 
     <!-- ========== Managed instances (plans/archive/Vault-Instances.md §4; docs/Run-Deploy.md "Managed instances") ==========
@@ -284,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="provision" noun="AppInstance" type="rust" location="moqui_instance::services::provision_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Provision the instance and its dependencies not made yet (plans/archive/Vault-Instances.md §4.3): the
             credentials its kinds make, deposited; its database and user, made with the admin login; its volumes,
             network and container with secrets as files; started and checked. One that opens vault items runs only
@@ -300,23 +300,23 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="start" noun="AppInstance" type="rust" location="moqui_instance::services::start_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The host type's start, under leaseId or machine access when the host's key is a vault item.</description>
         <in-parameters><parameter name="appInstanceId" required="true"/><parameter name="leaseId"/></in-parameters>
         <out-parameters><parameter name="instanceActionId"/><parameter name="report"/></out-parameters>
     </service>
     <service verb="stop" noun="AppInstance" type="rust" location="moqui_instance::services::stop_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <in-parameters><parameter name="appInstanceId" required="true"/><parameter name="leaseId"/></in-parameters>
         <out-parameters><parameter name="instanceActionId"/><parameter name="report"/></out-parameters>
     </service>
     <service verb="restart" noun="AppInstance" type="rust" location="moqui_instance::services::restart_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <in-parameters><parameter name="appInstanceId" required="true"/><parameter name="leaseId"/></in-parameters>
         <out-parameters><parameter name="instanceActionId"/><parameter name="report"/></out-parameters>
     </service>
     <service verb="remove" noun="AppInstance" type="rust" location="moqui_instance::services::remove_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The host type's remove: the container, and its volumes (its data) only with removeVolumes. The
             instance's row and its vault items stay.</description>
         <in-parameters>
@@ -327,7 +327,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="instanceActionId"/><parameter name="report"/></out-parameters>
     </service>
     <service verb="check" noun="AppInstance" type="rust" location="moqui_instance::services::check_app_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>What the host says of the instance's container, written to its row; a host reached with a client key
             from the vault is checked during an action, under its lease.</description>
         <implements service="org.moqui.dev.InstanceServices.check#Instance"/>
@@ -336,23 +336,23 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The docker host type's services (the driver contract of InstanceHostType), over moqui_lib::docker: called by the
         actions above under their lease -->
     <service verb="init" noun="InstanceContainer" type="rust" location="moqui_instance::services::init_instance_container"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.init#Instance"/></service>
     <service verb="start" noun="InstanceContainer" type="rust" location="moqui_instance::services::start_instance_container"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.start#Instance"/></service>
     <service verb="stop" noun="InstanceContainer" type="rust" location="moqui_instance::services::stop_instance_container"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.stop#Instance"/></service>
     <service verb="remove" noun="InstanceContainer" type="rust" location="moqui_instance::services::remove_instance_container"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.remove#Instance"/></service>
     <service verb="check" noun="InstanceContainer" type="rust" location="moqui_instance::services::check_instance_container"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.check#Instance"/></service>
 
     <service verb="reconcile" noun="AppInstances" type="rust" location="moqui_instance::services::reconcile_app_instances"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The reconcile job: for each instance with a container, what its host says (state, health, image) is
             written beside its desired state. It changes nothing on a host. A host reached with a client key from the
             vault is left until an action runs.</description>
@@ -421,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="deploy" noun="GitDeployment" type="rust" location="moqui_instance::services::deploy_git_deployment"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>A deployment's deploy step to managed instances (crates/moqui-git only, with authorization disabled; the
             deployment deploying and leaseId its own): the component at the deployment's commit to the environment's mr-moqui instances over the manager link, no attestation posted, under leaseId or
             the environment's machine access.</description>
@@ -439,7 +439,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="backup" noun="DatabaseInstance" type="rust" location="moqui_instance::services::backup_database_instance"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>A database kind's backup, which a deploy runs first: one database (databaseName) or all, dumped by a
             one-shot client on the server's network into its backups volume (instanceName-backups), with the admin login
             from the lease the call runs under, checked against the server its item names.</description>
@@ -469,7 +469,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="fleetList" type="List"/></out-parameters>
     </service>
     <service verb="run" noun="InstanceRecovery" type="rust" location="moqui_instance::services::run_instance_recovery"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Monitor's instance recovery adapter (moqui-report calls it by name, with authorization disabled):
             the recovery action's step, read from its RecoveryAction (active) and RecoveryDecision (Approved), never from
             parameters. Approved by a person: that user must hold INSTANCE_ADMIN and be in the environment's approver
@@ -501,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Rotation (plans/archive/Vault-Instances.md §4.7, M5; crates/moqui-instance/src/rotate) -->
     <service verb="rotate" noun="Credential" type="rust" location="moqui_instance::rotate::services::rotate_credential"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The kinds' rotate service (InstanceKindSecret.rotateService): one instance's secret, now, under the
             lease handed to it (whose operation is this rotation's) or the environment's machine access; refused without
             either, and when the caller is not INSTANCE_ADMIN or not in the environment's approver group. In order: each
@@ -561,7 +561,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="rotate" noun="DueCredentials" type="rust" location="moqui_instance::rotate::services::rotate_due_credentials"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The job at the policy age (rotate_DueInstanceCredentials): in each environment, the items past their
             age that the manager rotates and a member has taken in are rotated under its machine access, or one lease of
             them is asked for, not again while a rotation waits for its lease. An item whose last rotation failed within

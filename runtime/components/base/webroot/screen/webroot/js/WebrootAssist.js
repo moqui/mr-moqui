@@ -75,9 +75,10 @@
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
-            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", noConversations: "No conversations",
+            reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
+            editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
             searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
@@ -90,7 +91,8 @@
             canvasFailed: "The canvas could not be loaded", canvasWriteCanceled: "Not saved: the write was not confirmed",
             canvasWriteTitle: "Save with {transition}?", canvasWriteNone: "No parameters",
             externalTitle: "Open this link?", externalNote: "The answer's link carries data in its address, which goes to {host}:", externalOpen: "Open",
-            attach: "Attach a file", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
+            attach: "Attach", attachFile: "Attach a file", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
+            shareTabNone: "This browser cannot share a tab", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
@@ -115,8 +117,10 @@
             settingsName: "Your assistant's name", settingsNameNote: "What you call your assistant. Its replies use it from your next conversation.",
             contextShort: "this model's window is less than the {n} tokens this assistant needs",
             settingsTurns: "Turns allowed", settingsTurnsDefault: "Default ({n})",
+            settingsScreens: "How Assist sees screens", settingsScreensText: "Text", settingsScreensPage: "Page", settingsScreensAuto: "Automatic",
+            settingsScreensNote: "Text is a rendering of its own and takes the fewest tokens. Page is the page you have open, as you see it. Automatic is Text, and Page where a screen has no text form.",
             settingsTurnsNote: "The steps a request may take before Assist asks whether to go on. More lets it finish larger tasks, and can cost more.",
-            settingsNote: "Applies to Assist in the browser and the terminal from the next message. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
+            settingsNote: "Applies to Assist in the browser and the terminal from the next message, and to a run at work from its next step, as a change of its mode does. Tools turned off leave the tool list at the next conversation. An authorization turned off is that one grant: what another of your grants opens (such as the same screens in another app) stays open. MCP, A2A and chat agents keep your full access.",
             settingsGeneral: "General", settingsTools: "Tools", settingsPermissions: "Permissions", settingsAuthorizations: "Authorizations",
             settingsFilter: "Filter", settingsCount: "{on} on · {off} off", settingsAllOn: "Turn all on", settingsAllOff: "Turn all off",
             settingsLocked: "Locked", settingsDeny: "Denied: read-only", settingsMembers: "Members", settingsPattern: "pattern",
@@ -140,12 +144,12 @@
             return id;
         },
         // Whether a field of a gathered form is opted out of AI (design-people PE-21): every field of a form in an ai-opt-out section
-        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n>.
+        // or screen (aiOffAll), else a name in its aiOff list, or that name with a multi row's _<n> or a find's _op, _from and the like.
         isAiOff(form, name) {
             if (!form || !name) return false;
             if (form.aiOffAll) return true;
             const text = String(name);
-            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^\d+$/.test(text.slice(off.length + 1))));
+            return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
         // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
         pageAiOff(doc) {
@@ -245,6 +249,7 @@
             const admin = !!(options && options.admin);
             if (assist.commands.indexOf(name) < 0 && !(admin && assist.adminCommands.indexOf(name) >= 0)) return null;
             const arg = (match[2] || "").trim();
+            if (assist.modes && assist.modes.commands.indexOf(name) >= 0) return assist.modes.parse(name, arg);
             if (name === "tier") {
                 const tier = arg.toLowerCase();
                 return ["fast", "balanced", "thorough"].indexOf(tier) >= 0 ? { name, arg: tier } : { name, arg: "", error: "fast, balanced or thorough" };
@@ -454,12 +459,18 @@
         // ---- the store: a conversation and its run events ----
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
+        // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
-            return { conversationId: null, title: "", agentId: null, items: [], results: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
+            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, queued: [], live: {}, references: {}, notes: [], chips: [],
-                follow: { clientId: null, contextVersion: 0, following: false }, contextVersion: 0, hasEarlier: false, status: "",
-                canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false };
+                follow: { clientId: null, contextVersion: 0, following: false }, followHeld: false, contextVersion: 0, hasEarlier: false, status: "",
+                canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
+                // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
+                mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
+                // this very conversation: what answers after another took its place is not for it
+                key: {} };
         },
         // the store's view of a run (the conversation's activeRun and runs shape, and what run.state, usage and run.done add)
         runOf(state, runId) {
@@ -542,7 +553,7 @@
             });
             const results = {};
             items.forEach((item) => item.parts.forEach((part) => {
-                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name };
+                if (part.kind === "tool-result" && part.toolCallId) results[part.toolCallId] = { status: part.isError ? "failed" : "done", isError: !!part.isError, text: part.text || "", name: part.name, brief: part.brief || "", images: part.images || [] };
             }));
             const pending = data.pending || {};
             const queued = (pending.queued || []).map((entry) => ({ inputId: entry.inputId, clientMessageId: entry.clientMessageId || null, text: entry.text || "",
@@ -590,6 +601,7 @@
                     following: !!data.follow.clientId && data.follow.clientId === (ctx && ctx.clientId) };
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
+            if (assist.modes) assist.modes.snapshot(state, data, ctx);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -620,7 +632,7 @@
         addOutgoing(state, clientMessageId, text, files) {
             const parts = [{ part: 1, kind: "text", text: String(text || "") }];
             (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: "file", attachmentId: String(file.attachmentId), ref: file.ref || null,
-                fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0 }));
+                fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0, image: file.image || null }));
             state.items.push({ messageId: null, seq: null, role: "user", runId: null, clientMessageId, parts, feedback: null, local: "sending",
                 attachmentIds: (files || []).map((file) => String(file.attachmentId)) });
             return state;
@@ -670,7 +682,7 @@
                         effects.push({ kind: "ended", runId: id });
                     } else {
                         if (!state.activeRunId) state.activeRunId = id;
-                        if (assist.isPaused(run.state)) effects.push({ kind: "paused", runId: id });
+                        if (assist.waitsForUser(run)) effects.push({ kind: "paused", runId: id });
                     }
                     break;
                 }
@@ -733,15 +745,21 @@
                 }
                 case "tool.call": {
                     const item = assist.itemOf(state, String(p.messageId), "assistant", id);
-                    if (!assist.stepOf(state, p.toolCallId)) item.parts.push({ part: item.parts.length + 1, kind: "tool-call", toolCallId: p.toolCallId, name: p.name,
+                    if (!assist.stepOf(state, p.toolCallId)) item.parts.push({ part: item.parts.length + 1, kind: "tool-call", toolCallId: p.toolCallId, name: p.name, title: p.title || null,
                         arguments: typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments || {}), classification: p.classification || null, status: "running" });
                     if (state.live[p.messageId]) { state.live[p.messageId].args = ""; state.live[p.messageId].tool = null; }
                     break;
                 }
                 case "tool.result": {
-                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name };
+                    state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "", images: p.images || [] };
+                    delete state.output[p.toolCallId];
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
+                    break;
+                }
+                // the last line a tool printed while it works: shown under its step in place of the one before, never stored
+                case "tool.output": {
+                    if (p.toolCallId && !state.results[p.toolCallId]) state.output[p.toolCallId] = String(p.line || "");
                     break;
                 }
                 case "input.folded": {
@@ -798,7 +816,8 @@
                     const status = p.status || ({ approve: "approved", reject: "rejected", edit: "handed-off", expire: "expired" })[p.decision] || "decided";
                     if (card) Object.assign(card, { status, decision: p.decision, feedback: p.feedback || card.feedback || null, handoffId: p.handoffId || card.handoffId || null,
                         decisionChannel: p.channel || card.decisionChannel || null, local: null });
-                    else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id };
+                    else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id,
+                        decisionChannel: p.channel || null, targetKind: p.targetKind || null, targetName: p.targetName || null };
                     break;
                 }
                 case "question.asked": {
@@ -851,8 +870,11 @@
                     else if (seq !== null && seq > (Number(state.floor[id]) || 0)) assist.addChip(state, event);
                     break;
                 }
+                // what the agent asks of the user's page: for the tab that was asked (js/WebrootAssistPage.js)
+                case "page.request": if (assist.page && assist.page.mine(state, id, event, ctx)) effects.push({ kind: "follow", runId: id, event }); break;
                 default: break;
             }
+            if (assist.modes) effects.push(...assist.modes.apply(state, id, event));
             state.status = assist.statusOf(state);
             return effects;
         },
@@ -881,6 +903,7 @@
         },
         // the messages of a run that ended stream no more
         endStreaming(state, runId) {
+            state.output = {};
             state.items.forEach((item) => {
                 if (item.runId !== runId) return;
                 item.streaming = false;
@@ -914,6 +937,8 @@
                 if (run.pauseKind === "AgpsApproval" || run.pauseKind === "approval" || run.state === "TASK_STATE_AUTH_REQUIRED") return labels.waitingApproval;
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return labels.waitingWorker;
+                if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
+                if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
@@ -956,7 +981,8 @@
                     rows.push({ key, kind: "user", text: item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
                         local: item.local, error: item.error || null, clientMessageId: item.clientMessageId, segments: assist.segments(
                             item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), null, true),
-                        files: item.parts.filter((part) => part.kind === "file" && part.attachmentId) });
+                        files: item.parts.filter((part) => part.kind === "file" && part.attachmentId),
+                        images: item.parts.filter((part) => part.kind === "file" && part.image).map((part) => part.image) });
                 } else if (item.role === "assistant") {
                     item.parts.forEach((part, partIndex) => {
                         const partKey = key + ":" + partIndex;
@@ -967,8 +993,10 @@
                         } else if (part.kind === "reasoning") rows.push({ key: partKey, kind: "reasoning", text: part.text });
                         else if (part.kind === "tool-call") {
                             const result = state.results[part.toolCallId] || null;
-                            rows.push({ key: partKey, kind: "step", toolCallId: part.toolCallId, name: part.name, title: assist.stepTitle(part.name, part.arguments),
+                            // by its call: the stored message has parts the streamed one lacks, and its card keeps what the user types
+                            rows.push({ key: "step:" + part.toolCallId, kind: "step", toolCallId: part.toolCallId, name: part.name, title: part.title || assist.stepTitle(part.name, part.arguments),
                                 arguments: part.arguments || "", status: result ? result.status : assist.stepStatus(part.status), result: result ? result.text : "",
+                                brief: result ? result.brief : "", images: result ? result.images || [] : [], output: result ? "" : state.output[part.toolCallId] || "",
                                 isError: !!(result && result.isError), approvalId: part.approvalId || null });
                         }
                     });
@@ -994,7 +1022,8 @@
             if (!text || /Run|Start|Pend|running/i.test(text)) return "running";
             return text.toLowerCase();
         },
-        // A step's title: its tool and what it was asked, from the arguments (the action, a path, a query or the tool run).
+        // The title of a step whose tool gave none (tool.call's title, which the server makes): its tool and what it was asked, from
+        // the arguments (the action, a path, a query or the tool run).
         stepTitle(name, args) {
             let parsed = null;
             if (args && typeof args === "object") parsed = args;
@@ -1027,6 +1056,8 @@
             applies(state, runId, event, ctx) {
                 const p = event && event.payload;
                 if (!p || !ctx || !ctx.followOn || !ctx.clientId) return false;
+                // the page stayed where the user has unsaved input (applyFollow): what the agent does elsewhere is not for it
+                if (state.followHeld && event.type !== "ui.navigate") return false;
                 if (p.clientId !== ctx.clientId) return false;
                 if (Number(p.contextVersion) !== Number(state.contextVersion)) return false;
                 const seq = event.seq === null || event.seq === undefined ? null : Number(event.seq);
@@ -1079,7 +1110,7 @@
                 if (!found.inReach) return { ok: false, reason: "reach" };
                 if (found.aiOffAll) return { ok: false, reason: "aiOff" };
                 if (!field) return { ok: true, form: found, index: found.index, field: "" };
-                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields)) return { ok: false, reason: "secret" };
+                if (assist.isSecret(field, secretFields) || assist.isSecret(t.field, secretFields) || (found.secret || []).indexOf(field) >= 0) return { ok: false, reason: "secret" };
                 if (assist.isAiOff(found, field) || assist.isAiOff(found, t.field)) return { ok: false, reason: "aiOff" };
                 const type = (found.types || {})[field];
                 if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return { ok: false, reason: "closed" };
@@ -1102,7 +1133,7 @@
                     const original = form.original || {};
                     Object.keys(now).forEach((name) => {
                         if (dirty.length >= caps.maxFormValues) return;
-                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || assist.isAiOff(form, name)) return;
+                        if (META_FIELDS.indexOf(name) >= 0 || assist.isSecret(name, secretFields) || (form.secret || []).indexOf(name) >= 0 || assist.isAiOff(form, name)) return;
                         const type = (form.types || {})[name];
                         if (type && CLOSED_TYPES.indexOf(String(type).toLowerCase()) >= 0) return;
                         const text = assist.valueText(now[name]);
@@ -1258,6 +1289,7 @@
             const i = input || {};
             const params = { text: i.text, clientMessageId: i.clientMessageId, clientId: i.clientId, conversationId: i.conversationId || null,
                 contextVersion: i.contextVersion, state: i.state || {} };
+            if (assist.page) params.pageView = assist.page.version;
             if (!i.conversationId && i.agentId) params.agentId = i.agentId;
             if (i.tier) params.tier = i.tier;
             // a web page handed over: the server gives it to the agent as untrusted content from the web
@@ -1555,6 +1587,9 @@
     // An approval kind's own card body (plans/archive/design-dev-aide.md 13.3): a component name by targetKind, given the card; it
     // may emit "arguments" with the edited arguments that Approve then sends (the dev-aide registers "file").
     assist.approvalRenderers = {};
+    // What else a kind with a card body of its own has of the card: { icon, badge(card) }, its icon and, once decided, its
+    // {label, color}. Its body then has the card's buttons too (a plan's, js/WebrootAssistModes.js).
+    assist.approvalCards = {};
     // What an approval's Approve does in the page before it decides, by the approval's targetName: given the card and
     // its arguments (as edited), a promise of the arguments to approve with. The dev tools' terminal "open" opens the
     // shell from this page (the terminal's checks are this request's) and approves with its sessionId.
@@ -1610,7 +1645,7 @@
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
         // the Settings dialog: its tab, the lists GET settings answered, each list's filter, and the error of the last change
-        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
+        settings: { open: false, tab: "tools", loading: false, error: "", nameError: "", turnsError: "", screensError: "", data: null, filter: { tools: "", permissions: "", authorizations: "" },
             seq: 0, posting: 0, raced: false },
         // the page's modal dialogs open (m-dialog counts them): Assist stays usable beside them (issue 206, beside())
         pageModals: 0 });
@@ -1928,10 +1963,10 @@
             S().webContext = { url, title: String(d.title || "").slice(0, 300), text: String(d.text || "").slice(0, 65536) };
             assist.openDrawer(true);
         },
-        // the palette's Ask: open the drawer and send the text
-        ask(text) {
+        // the palette's Ask, and a button's: open the drawer and send the text; `typed` when the user wrote it
+        ask(text, typed) {
             assist.openDrawer(true);
-            if (String(text || "").trim()) assist.send(String(text));
+            if (String(text || "").trim()) assist.send(String(text), typed);
         },
         newConversation() {
             assist.closeStream();
@@ -1947,10 +1982,13 @@
         load(conversationId, options) {
             if (!conversationId) return Promise.resolve();
             const opts = options || {};
+            const modeSeq = S().convo.modeSeq;
             return assist.call("conversation", { conversationId, clientId: assist.clientId }).then((json) => {
                 const convo = S().convo;
                 if (opts.onlyIf && convo.conversationId !== opts.onlyIf) return;
-                assist.snapshot(convo, json, assist.ctx());
+                // in place of another, or of a new one not made yet: nothing of that one stays, the mode picked for it above all
+                if (convo.conversationId !== String(conversationId)) Object.assign(convo, assist.emptyState());
+                assist.snapshot(convo, json, Object.assign({ modeSeq }, assist.ctx()));
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 S().pane = opts.pane || S().pane;
                 // a watch of this page: its form's Save ringed (again, as a page drawn since lost the mark)
@@ -2029,7 +2067,7 @@
             assist.addOutgoing(convo, clientMessageId, shown);
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
-            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion }, params)).then((json) => {
+            return assist.canvasCall(name, Object.assign({ clientMessageId, clientId: assist.clientId, contextVersion: convo.contextVersion, shownMode: convo.mode }, params)).then((json) => {
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (json.queued || json.existing) assist.refresh();
                 assist.ensureStream();
@@ -2105,7 +2143,7 @@
             const canvas = S().convo.canvas;
             if (!canvas || !problems || !problems.length) return;
             canvas.reported = problems;
-            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId }).then((json) => {
+            assist.canvasCall("canvasProblems", { problems, clientId: assist.clientId, shownMode: S().convo.mode }).then((json) => {
                 if (S().convo.canvas && S().convo.canvas.artifactId === canvas.artifactId) S().convo.canvas.problems = json.problems || [];
                 if (json.revalidation) { assist.refresh(); assist.ensureStream(); }
             }, () => {});
@@ -2113,12 +2151,14 @@
 
         // ---- sending ----
 
-        // The composer's text: a / command, else a turn (queued on the server while the run works).
-        send(text) {
+        // A message: a / command, else a turn (queued on the server while the run works). `typed` only for what the user wrote
+        // (the composer): a button's text is not their words, and says nothing of itself. `heard` while it listened for its
+        // name, where another person may have spoken.
+        send(text, typed, heard) {
             const value = String(text || "").trim();
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
-            if (command) return Promise.resolve(assist.runCommand(command));
+            if (command) return Promise.resolve(assist.runCommand(Object.assign(command, { typed: !!typed })));
             const limits = assist.limits();
             if (value.length > limits.maxMessageChars) { S().error = "At most " + limits.maxMessageChars + " characters"; return Promise.resolve(null); }
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
@@ -2128,18 +2168,25 @@
             S().webContext = null;
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
+            if (typed) Object.assign(S().convo.items[S().convo.items.length - 1], { typed: true }, heard ? { heard: true } : {});
             return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
         },
         sendTurn(clientMessageId, text, attachmentIds, webContext) {
             const convo = S().convo;
             S().error = "";
+            convo.followHeld = false;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
                 contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
                 webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
+            const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            if (assist.auto) assist.auto.toTurn(item, params);
+            const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
+                if (convo.key !== key) return json;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
+                if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 // a queued message's input id, and an earlier send's run, come from the conversation
                 // A run that ended before this answer has no stream; the conversation carries its persisted failure reason.
@@ -2149,7 +2196,10 @@
                 assist.ensureStream();
                 return json;
             }, (err) => {
+                if (convo.key !== key) return null;
                 assist.turnFailed(convo, clientMessageId, err.errors);
+                if (assist.modes) assist.modes.turnFailed(convo, params);
+                if (assist.auto) assist.auto.changed(err);
                 S().error = err.errors;
                 return null;
             });
@@ -2172,14 +2222,15 @@
             const go = (path) => { assist.vm.setUrl(path); };
             switch (command.name) {
                 case "new": assist.newConversation(); break;
-                case "tier": S().tier = command.arg; note(assist.labels.tier + ": " + command.arg); break;
-                case "help": note(assist.labels.help + (assist.isAdmin() ? " " + assist.labels.adminHelp : "")); break;
+                case "tier": S().tier = command.arg; if (assist.auto) assist.auto.tierPicked(); note(assist.labels.tier + ": " + command.arg); break;
+                case "help": note(assist.labels.help + (assist.modes ? assist.modes.help() : "") + (assist.isAdmin() ? " " + assist.labels.adminHelp : "")); break;
                 case "skill": {
                     // an @name loads the skill on the server, after the message (a synthetic skill call)
                     const parts = command.arg.split(/\s+/);
                     const text = "@" + parts[0].replace(/^@/, "") + (parts.length > 1 ? " " + parts.slice(1).join(" ") : "");
                     const clientMessageId = assist.newId("m-");
                     assist.addOutgoing(convo, clientMessageId, text);
+                    if (command.typed) convo.items[convo.items.length - 1].typed = true;
                     return assist.sendTurn(clientMessageId, text);
                 }
                 case "prompt": go("/qapps/system/Llm/PromptPreview"); break;
@@ -2189,7 +2240,7 @@
                 case "skills":
                     assist.call("mentions", { kind: "skills", q: command.arg }).then((json) => note((json.items || []).map((item) => item.name + (item.description ? " — " + item.description : "")).join("\n") || "-"));
                     break;
-                default: break;
+                default: return assist.modes ? assist.modes.run(command) : null;
             }
             return null;
         },
@@ -2207,13 +2258,14 @@
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             const params = { conversationId: convo.conversationId, clientMessageId: assist.newId("m-"), clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() };
+                shownMode: convo.mode, state: assist.currentPageState() };
             if (S().tier) params.tier = S().tier;
+            if (assist.page) params.pageView = assist.page.version;
             return assist.call("retry", params, "POST").then((json) => {
                 assist.turnAnswered(convo, params.clientMessageId, json, assist.ctx());
                 assist.refresh();
                 return json;
-            }, (err) => { S().error = err.errors; });
+            }, (err) => { S().error = err.errors; if (assist.auto) assist.auto.changed(err); });
         },
         feedback(messageId, rating, note) {
             return assist.call("feedback", { messageId, rating: rating || "", note: note || "" }, "POST").then((json) => {
@@ -2245,6 +2297,8 @@
         },
         // a decision: approve (with edited arguments), reject with feedback, or edit (Edit in screen: this tab follows the hand-off)
         decide(card, decision, extra) {
+            // the form opens in this page, which holds what the user has not saved: they save or clear that first
+            if (decision === "edit" && assist.page && assist.page.unsaved().length) { S().error = assist.labels.editUnsaved; return Promise.resolve(null); }
             const params = Object.assign({ approvalId: card.approvalId, decision }, extra);
             if (decision === "edit") { params.clientId = assist.clientId; params.contextVersion = S().convo.contextVersion; }
             return assist.busy("approval:" + card.approvalId, assist.call("decide", params, "POST").then((json) => {
@@ -2323,7 +2377,7 @@
             const doc = root.document;
             if (!runId || (doc && doc.visibilityState === "hidden")) return;
             const run = convo.runs[runId];
-            if (!force && run && assist.isPaused(run.state) && assist.stream === null) {
+            if (!force && assist.waitsForUser(run) && assist.stream === null) {
                 // a paused run's events up to now (cards made while this tab was away)
                 assist.catchUp(runId);
                 return;
@@ -2375,7 +2429,7 @@
             S().streaming = false;
             const convo = S().convo;
             const run = convo.runs[stream.runId];
-            if (convo.activeRunId !== stream.runId || !run || assist.isPaused(run.state) || assist.isEnded(run.state)) return;
+            if (convo.activeRunId !== stream.runId || !run || assist.waitsForUser(run) || assist.isEnded(run.state)) return;
             stream.attempts += 1;
             if ((err && (err.status === 503 || err.status === 0 || err.status === undefined)) || stream.attempts > 3) assist.startPolling(stream.runId);
             else if (err && err.status === 404) assist.refresh();
@@ -2394,7 +2448,7 @@
                 const convo = S().convo;
                 const run = convo.runs[runId];
                 const doc = root.document;
-                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.isPaused(run.state) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
+                if (convo.activeRunId !== runId || !run || assist.isEnded(run.state) || assist.waitsForUser(run) || (doc && doc.visibilityState === "hidden")) { stop(); return; }
                 const before = Number(convo.seq[runId]) || 0;
                 assist.catchUp(runId).then(() => {
                     if (!assist.pollTimer) return;
@@ -2462,12 +2516,16 @@
             const convo = S().convo;
             if (!convo.conversationId) return;
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
+            // another tab chose a mode: the conversation is read, whatever this tab streams
+            if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
         },
         onVisibility() {
             const doc = root.document;
             if (doc && doc.visibilityState === "hidden") { assist.closeStream(); return; }
             if (S().convo.activeRunId) assist.catchUp(S().convo.activeRunId).then(() => assist.ensureStream());
+            // the mode may have changed elsewhere while no signal came here
+            if (S().convo.conversationId && assist.modes && assist.modes.list().length) assist.refresh();
             assist.refreshTasks();
         },
         refreshTasks() {
@@ -2550,7 +2608,14 @@
             const vm = assist.vm;
             if (!vm) return {};
             const forms = assist.gatherForms();
-            return assist.pageState(vm.screenContext, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
+            // what is found by is as confidential as what is shown: a parameter or a filter of a field kept from AI stays here
+            const kept = { aiOff: assist.page ? assist.page.offNames() : [] };
+            const open = (values) => Object.fromEntries(Object.entries(values || {}).filter(([name]) => !assist.isAiOff(kept, name)));
+            const context = Object.assign({}, vm.screenContext);
+            context.parameters = open(context.parameters);
+            if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
+                .filter((filter) => Object.keys(filter.parameters).length);
+            return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
                 dialogs: assist.openDialogs() });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
@@ -2558,7 +2623,9 @@
             const vm = assist.vm;
             const doc = root.document;
             if (!vm || !doc) return [];
-            const reach = (vm.assistReach || []).map((id) => doc.getElementById(id)).filter((el) => el);
+            // Whether a form may go to AI is told as for the outline of the page, by one function (js/WebrootAssistPage.js): its
+            // place, a dialog's own place too. Without that nothing is in reach.
+            const reader = assist.page ? assist.page.reader() : null;
             const out = [];
             (moqui.screenForms || []).forEach((form) => {
                 const el = form.$refs && form.$refs.qForm ? form.$refs.qForm.$el : form.$el;
@@ -2570,23 +2637,25 @@
                 if (!name) return;
                 const dialogEl = el.closest(".q-dialog");
                 const types = {};
+                const secret = [];
                 el.querySelectorAll("input[name], textarea[name], select[name]").forEach((input) => {
                     const fieldName = input.getAttribute("name");
+                    if (fieldName && reader && assist.page.secret(input) && secret.indexOf(fieldName) < 0) secret.push(fieldName);
                     if (fieldName && !types[fieldName]) types[fieldName] = String(input.type || input.tagName || "").toLowerCase();
                 });
                 const fields = Object.keys(form.fields || {});
                 Object.keys(types).forEach((fieldName) => { if (fields.indexOf(fieldName) < 0) fields.push(fieldName); });
                 // ai-opt-out (the macros' data-ai-opt-out): a form in an opted-out section or screen, and the opted-out fields' names
-                const aiOffAll = !!el.closest("[data-ai-opt-out]");
+                const why = reader ? reader.why(el) : "not known";
+                const aiOffAll = !!why;
                 const aiOff = [];
                 el.querySelectorAll("[data-ai-field]").forEach((box) => {
                     const fieldName = box.getAttribute("data-ai-field");
                     if (fieldName && aiOff.indexOf(fieldName) < 0) aiOff.push(fieldName);
                 });
-                // never Assist's own content, wherever it is (data-assist-self, below)
-                const inReach = !el.closest(SELF) && (reach.some((area) => area.contains(el)) ||
-                    (!!dialogEl && !dialogEl.querySelector("#m-palette, #m-keys-help")));
-                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, aiOff, aiOffAll,
+                // never Assist's own content, wherever it is (data-assist-self)
+                const inReach = !why || /kept from AI$/.test(why);
+                out.push({ name, id: el.id || String(attrs.id || name), dialog: dialogEl ? assist.dialogIdOf(dialogEl) : null, inReach, fields, types, secret, aiOff, aiOffAll,
                     multi: !!(form.fields && form.fields._isMulti === "true"), kind: type === "mFormLink" ? "link" : type === "mFormList" ? "list" : "form",
                     values: form.fields || {}, original: form.fieldsOriginal || {}, action: form.action || attrs.action || "", vm: form, el });
             });
@@ -2614,6 +2683,7 @@
             if (assist.agentNavAt && Date.now() - assist.agentNavAt < 1500 && assist.lastInputAt < assist.agentNavAt) return;
             const convo = S().convo;
             if (!convo.conversationId) return;
+            convo.followHeld = false;
             assist.nextContextVersion(convo);
             assist.followQueue = [];
             const path = String(url || "").split("?")[0];
@@ -2660,7 +2730,9 @@
             const next = assist.followQueue.shift();
             if (!next) return;
             assist.followBusy = true;
-            assist.settled().then(() => {
+            // the page tool waits for the page itself (js/WebrootAssistPage.js)
+            (next.event.type === "page.request" ? Promise.resolve() : assist.settled()).then(() => {
+                if (next.event.type === "page.request") return assist.page.answer(next.runId, next.event);
                 // the user may have moved meanwhile: the event must still be this page's
                 if (!assist.follow.applies(S().convo, next.runId, next.event, assist.ctx())) return null;
                 return assist.applyFollow(next.event);
@@ -2678,6 +2750,17 @@
             if (event.type === "ui.navigate") {
                 const checked = assist.safePath(p.path, p.parameters, { linkBase: vm.linkBasePath || "/qapps" });
                 if (!checked.ok) { console.warn("Assist navigation refused: " + checked.error, p.path); return null; }
+                // what the user typed and did not save is never thrown away: the page stays, and a chip leads there
+                const held = !event.agreed && !!assist.page && assist.page.unsaved().length > 0;
+                S().convo.followHeld = held;
+                if (held) {
+                    assist.addChip(S().convo, event);
+                    S().announce = labels.heldUnsaved;
+                    // a hand-off's form is not filled then: the run is told so and goes on, rather than wait for a save
+                    const handoff = p.handoffId ? S().convo.handoffs[p.handoffId] : null;
+                    if (handoff) { S().error = assist.labels.editUnsaved; assist.abandonHandoff(handoff, "their page holds other changes they have not saved, so the form was not opened or filled"); }
+                    return null;
+                }
                 assist.agentNav = true;
                 assist.agentNavAt = Date.now();
                 try { vm.setUrl(checked.url); } finally { assist.agentNav = false; }
@@ -2697,6 +2780,7 @@
                 const target = found.form;
                 if (event.type === "ui.fill" && found.field) {
                     target.vm.fields[found.field] = p.value === null || p.value === undefined ? "" : String(p.value);
+                    if (assist.page) assist.page.filled(target.vm, found.field);
                     S().announce = labels.filled + ": " + (p.label || p.field);
                 }
                 assist.markField(target.el, found.field, event.type);
@@ -2796,6 +2880,7 @@
             const choice = assist.promptChoice(prompt, S().draft);
             if (choice.send) return assist.send(choice.text);
             S().draft = choice.draft;
+            if (assist.auto) assist.auto.pasted(choice.text || choice.draft);
             assist.focusComposer();
             return Promise.resolve(null);
         },
@@ -2864,7 +2949,7 @@
                 assist.upload("attachments", form).then((json) => {
                     const entry = S().attachments.find((one) => one.key === key);
                     if (entry) Object.assign(entry, { status: "ready", attachmentId: String(json.attachmentId), ref: json.ref || null, fileName: json.fileName || name,
-                        mediaType: json.mediaType || entry.mediaType, size: Number(json.size) || entry.size, readable: json.readable !== false });
+                        mediaType: json.mediaType || entry.mediaType, size: Number(json.size) || entry.size, readable: json.readable !== false, image: json.image || null });
                 }, (err) => {
                     if (assist.turnOff("attachments", err)) { assist.removeAttachment(key); return; }
                     const entry = S().attachments.find((one) => one.key === key);
@@ -2967,7 +3052,7 @@
                 listen.state = "waiting";
                 clearTimeout(assist.followTimer);
                 assist.listenAnswer = { askedAt: Date.now() };
-                assist.send(request);
+                assist.send(request, true, true);
             }, () => { listen.state = was === "following" && Date.now() < listen.followUntil ? "following" : "waiting"; })
                 .finally(() => { assist.listenBusy = false; });
         },
@@ -3137,7 +3222,7 @@
         // a queued message's Edit (op edit, text) or Cancel; one the run folded in already (409) reads the conversation again
         changeQueued(inputId, op, text) {
             const convo = S().convo;
-            return assist.busy("queued:" + inputId, assist.call("queued", assist.queuedParams(inputId, op, text), "POST").then((json) => {
+            return assist.busy("queued:" + inputId, assist.call("queued", assist.auto ? assist.auto.toEdit(assist.queuedParams(inputId, op, text)) : assist.queuedParams(inputId, op, text), "POST").then((json) => {
                 assist.queuedAnswered(convo, inputId, json);
                 return json;
             }, (err) => {
@@ -3273,6 +3358,13 @@
                 if (turns && limits) limits.maxSteps = turns.value || turns.default;
                 return true;
             }, (err) => { settings.turnsError = err.errors; return false; }));
+        },
+        // the General tab: how Assist sees screens (POST settings kind=screens: text, page or auto)
+        setScreens(value) {
+            const settings = S().settings;
+            settings.screensError = "";
+            const params = { kind: "screens", value: String(value || ""), agentId: settings.data ? settings.data.agentId : S().agentId };
+            return assist.busy("settings", assist.call("settings", params, "POST").then((json) => { settings.data = json; return true; }, (err) => { settings.screensError = err.errors; return false; }));
         },
         // the settings answer's name ({value, default}) as the assist agent's in the bootstrap
         applyName(name) {
@@ -3453,7 +3545,7 @@
             agentOptions() { return this.agents.map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
             // the page actions of the apps (page-action) whose agent this user has
             pageActions() { const ids = this.agents.map((agent) => agent.agentId); return (st().prompts.pageActions || []).filter((action) => action.screen || ids.indexOf(action.agent) >= 0); },
-            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return !!run && assist.isPaused(run.state); },
+            paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return assist.waitsForUser(run); },
             elsewhere() { const follow = this.convo.follow; return !!(this.convo.conversationId && follow.clientId && follow.clientId !== assist.clientId); },
             approvals() { return Object.keys(this.convo.approvals).map((key) => this.convo.approvals[key]); },
             // the status line goes to the approval the run waits on (issue 206)
@@ -3495,7 +3587,7 @@
                     .then((json) => { convo.summarizeNext = !!json.summarizeNext; }, (err) => { st().error = err.errors; });
             },
             showApproval() { if (this.toApproval && this.$refs.thread) this.$refs.thread.firstApproval(); },
-            setTier(tier) { st().tier = tier; },
+            setTier(tier) { st().tier = tier; if (assist.auto) assist.auto.tierPicked(); },
             setAgent(agentId) { if (agentId !== st().agentId) { st().agentId = agentId; assist.newConversation(); } },
             // a page action: its agent in a new conversation on this page, with its suggested prompts
             runPageAction(action) {
@@ -3718,10 +3810,17 @@
             saveSkillOn() { return assist.featureOn("saveSkill"); },
             queuedOn() { return !st().off.queued; },
             streaming() { return !!this.convo.activeRunId; },
+            modesOn() { return !!assist.modes; },
             // the approval cards by their tool call, the rest at the end
             approvalsByCall() {
                 const out = {};
                 Object.keys(this.convo.approvals).forEach((key) => { const card = this.convo.approvals[key]; if (card.toolCallId) out[card.toolCallId] = card; });
+                return out;
+            },
+            // what Plan approved itself (a plan's file), and what Auto-approve did, has no card: its step says it
+            cardsByCall() {
+                const out = {};
+                Object.keys(this.approvalsByCall).forEach((key) => { const card = this.approvalsByCall[key]; if (card.decisionChannel !== "mode" && !(card.auto && card.decisionChannel === "auto") && !card.once) out[key] = card; });
                 return out;
             },
             loose() {
@@ -3826,6 +3925,7 @@
             runCode(action, row) { const block = this.codeOf(row); if (block) action.run(block.code, block.language, row); },
             saveSkill(row) { assist.draftSkill(row.runId); },
             busyQueued(row) { return !!st().busy["queued:" + row.inputId]; },
+            pasteQueued(event) { if (assist.auto && event.clipboardData) assist.auto.pasted(event.clipboardData.getData("text/plain")); },
             editQueued(row) { this.editing = row.key; this.editText = row.text; },
             saveQueued(row) {
                 const text = this.editText;
@@ -3851,6 +3951,7 @@
                         '<div v-if="row.files && row.files.length" class="row justify-end q-gutter-xs q-mt-xs m-assist-files">' +
                             '<a v-for="file in row.files" :key="file.attachmentId" class="m-assist-file" :href="attachmentUrl(file.attachmentId)" :download="file.fileName || true" target="_blank" rel="noopener"' +
                                 ' :data-assist-file="file.attachmentId" :title="file.mediaType"><q-icon name="sym_o_attach_file" size="xs"></q-icon>{{file.fileName}} <span class="m-muted">{{sizeText(file.size)}}</span></a></div>' +
+                        '<m-assist-images v-if="row.images && row.images.length" class="justify-end" :images="row.images"></m-assist-images>' +
                         '<div v-if="row.local === \'sending\'" class="text-caption m-muted text-right">{{labels.sending}}</div>' +
                         '<div v-else-if="row.local === \'failed\'" class="text-caption text-negative text-right">{{labels.notSent}}{{row.error ? \': \' + row.error : \'\'}}' +
                             '<q-btn flat dense no-caps size="sm" :label="labels.retry" data-assist-action="resend" @click="resend(row)"></q-btn><q-btn flat dense round size="sm" icon="sym_o_close" :aria-label="labels.discard" @click="drop(row)"><q-tooltip>{{labels.discard}}</q-tooltip></q-btn></div>' +
@@ -3877,13 +3978,16 @@
                         '<div class="m-assist-step text-caption q-mb-xs" data-assist-item="step" :data-tool="row.name" :data-status="row.status">' +
                             '<div class="row items-center no-wrap cursor-pointer" @click="toggleStep(row.key)">' +
                                 '<q-spinner v-if="row.status === \'running\'" size="14px" class="q-mr-xs"></q-spinner><q-icon v-else :name="stepIcon(row.status)" size="xs" :color="row.isError ? \'negative\' : undefined" class="q-mr-xs"></q-icon>' +
-                                '<span class="ellipsis">{{row.title}}</span></div>' +
+                                '<span class="ellipsis" :title="row.title">{{row.title}}</span><span v-if="row.brief" class="m-assist-step-brief q-pl-sm">{{row.brief}}</span></div>' +
+                            '<div v-if="row.output" class="m-assist-step-output ellipsis" aria-hidden="true">{{row.output}}</div>' +
+                            '<m-assist-images v-if="row.images && row.images.length" :images="row.images"></m-assist-images>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
                             '</div>' +
+                            '<m-assist-step-mode v-if="modesOn" :tool-call-id="row.toolCallId" :approval="approvalsByCall[row.toolCallId]"></m-assist-step-mode>' +
                         '</div>' +
-                        '<m-assist-card v-if="approvalsByCall[row.toolCallId]" kind="approval" :card="approvalsByCall[row.toolCallId]"></m-assist-card>' +
+                        '<m-assist-card v-if="cardsByCall[row.toolCallId]" kind="approval" :card="cardsByCall[row.toolCallId]"></m-assist-card>' +
                     '</template>' +
                     '<div v-else-if="row.kind === \'done\'" class="m-assist-done text-caption m-muted q-mb-sm" data-assist-item="done" :data-state="row.state">' +
                         '<span v-if="row.failed" class="text-negative">{{row.errorText || row.errorCode || labels.errorTitle}} </span>{{doneText(row)}}' +
@@ -3892,7 +3996,7 @@
                     '</div>' +
                     '<div v-else-if="row.kind === \'queued\'" class="m-assist-user m-assist-queued q-mb-sm" data-assist-item="queued" :data-input-id="row.inputId">' +
                         '<div v-if="editing === row.key" class="m-assist-queued-edit">' +
-                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
+                            '<q-input v-model="editText" type="textarea" autogrow dense outlined autofocus data-assist-queued-text @paste="pasteQueued" @keydown.enter.exact.prevent="saveQueued(row)" @keydown.esc.prevent.stop="editing = null"></q-input>' +
                             '<div class="row justify-end q-gutter-xs q-mt-xs"><q-btn flat dense no-caps size="sm" :label="labels.cancel" @click="editing = null"></q-btn>' +
                                 '<q-btn unelevated dense no-caps size="sm" color="primary" :label="labels.save" :loading="busyQueued(row)" :disable="!editText.trim()" data-assist-action="queued-save" @click="saveQueued(row)"></q-btn></div>' +
                         '</div>' +
@@ -4029,7 +4133,9 @@
                 '<div class="q-mt-xs">' +
                     '<div v-for="file in files" :key="file.file" class="text-caption m-muted" data-assist-change-file>' +
                         '<q-icon :name="file.side === \'site\' ? \'sym_o_extension\' : \'sym_o_lock\'" size="xs"></q-icon> {{file.file.split(\'/\').slice(-3).join(\'/\')}}' +
-                        ' <span class="text-positive">+{{file.added}}</span> <span class="text-negative">−{{file.removed}}</span><span v-if="file.new"> (new)</span></div></div>' +
+                        ' <span class="text-positive">+{{file.added}}</span> <span class="text-negative">−{{file.removed}}</span><span v-if="file.new"> (new)</span>' +
+                        '<template v-if="file.deleted"> ({{t("deleted")}})<details v-if="file.removedText" data-assist-change-removed><summary>{{t("Its text")}}</summary>' +
+                            '<pre class="text-negative" style="white-space:pre-wrap">{{file.removedText.replace(/^/gm, "−")}}</pre></details></template></div></div>' +
                 '<div v-if="pending && previewSrc" class="q-mt-xs">' +
                     '<q-btn flat no-caps dense icon="sym_o_visibility" label="Preview" data-assist-action="preview-change-set" @click="previewing = !previewing"></q-btn>' +
                     '<div v-if="previewing" class="q-mt-xs">' +
@@ -4043,7 +4149,7 @@
     components["m-assist-card"] = {
         name: "mAssistCard",
         props: { kind: String, card: Object },
-        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", customArgs: null, confirmReturn: false,
+        data() { return { rejecting: false, feedback: "", editing: false, argsText: "", argsError: "", picked: [], values: {}, free: "", pastes: [], customArgs: null, confirmReturn: false,
             acting: false, actionError: "" }; },
         computed: {
             labels() { return labelsOf(this); },
@@ -4055,6 +4161,14 @@
             editableArgs() { return this.card.targetKind && this.card.targetKind !== "screen" && !this.renderer && (this.card.arguments || (this.card.tool && this.card.tool.arguments)); },
             // a kind's own card body (a change set's artifacts and files)
             renderer() { return assist.approvalRenderers[this.card.targetKind] || null; },
+            // a kind whose body has the buttons too
+            own() { return assist.approvalCards[this.card.targetKind] || null; },
+            badge() {
+                if (this.own) return this.own.badge(this.card);
+                const s = this.status;
+                return { label: this.statusLabel, color: s === "executed" || s === "approved" ? "positive" : s === "rejected" || s === "failed" || s === "conflict" ? "negative" : "grey" };
+            },
+            icon() { return this.own ? this.own.icon : this.card.classification === "destructive" ? "sym_o_warning" : "sym_o_approval"; },
             approveLabel() { return this.card.targetKind === "file" ? this.labels.acceptAll : this.editing ? this.labels.approveEdited : this.labels.approve; },
             editLabel() { return this.card.targetKind === "file" ? this.labels.reviewInEditor : this.labels.editInScreen; },
             statusLabel() {
@@ -4091,8 +4205,11 @@
             },
             edit() { assist.decide(this.card, "edit"); },
             startReject() { this.rejecting = true; },
-            reject() { assist.decide(this.card, "reject", { feedback: this.feedback }); },
-            useAlternative(text) { this.feedback = text; },
+            onPaste(event) { if (assist.auto) this.pastes = this.pastes.concat(assist.auto.pastedBy(event)); },
+            marked(params) { return assist.auto ? assist.auto.toCard(params, this.pastes) : params; },
+            reject() { assist.decide(this.card, "reject", this.marked({ feedback: this.feedback })); },
+            // the agent's words, not the user's
+            useAlternative(text) { this.feedback = text; this.pastes = this.pastes.concat(text); },
             preview() { assist.preview(this.card); },
             review() { assist.refresh(); },
             startEdit() {
@@ -4114,7 +4231,7 @@
                 if (this.card.multi && this.picked.length) answer.choices = this.picked.slice();
                 if (this.fields.length) answer.values = Object.assign({}, this.values);
                 if (this.free) answer.text = this.free;
-                assist.answer(this.card, answer);
+                assist.answer(this.card, this.marked(answer));
             },
             skip() { assist.abandonHandoff(this.card, "skipped"); },
             // edits made in the page are not what Assist saves: said once before it goes on
@@ -4128,11 +4245,12 @@
             '<q-card flat bordered class="m-assist-card q-mb-sm" :data-assist-card="kind" :data-status="status" :data-approval-id="card.approvalId" :data-question-id="card.questionId" :data-handoff-id="card.handoffId">' +
                 '<template v-if="kind === \'approval\'">' +
                     '<q-card-section class="q-pa-sm">' +
-                        '<div class="row items-center no-wrap"><q-icon :name="card.classification === \'destructive\' ? \'sym_o_warning\' : \'sym_o_approval\'" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
+                        '<div class="row items-center no-wrap"><q-icon :name="icon" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
                             '<div class="text-weight-medium ellipsis">{{card.summary || card.targetName}}</div><q-space></q-space>' +
-                            '<q-badge v-if="!pending" outline :color="status === \'executed\' || status === \'approved\' ? \'positive\' : status === \'rejected\' || status === \'failed\' || status === \'conflict\' ? \'negative\' : \'grey\'" data-assist-card-status>{{statusLabel}}</q-badge></div>' +
+                            '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
+                        '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +
                         '<table v-else-if="(card.changes || []).length && (pending || status === \'conflict\')" class="m-assist-changes q-mt-xs"><tbody>' +
                             '<tr v-for="change in card.changes" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}</td>' +
@@ -4144,10 +4262,10 @@
                         '<div v-if="card.preview && card.preview.ok === false" class="text-caption text-negative q-mt-xs">{{card.preview.error || card.preview.message}}</div>' +
                         '<div v-if="editing" class="q-mt-xs"><q-input v-model="argsText" type="textarea" autogrow dense outlined :label="labels.arguments" :error="!!argsError" :error-message="argsError" data-assist-args></q-input></div>' +
                         '<div v-if="actionError" class="text-caption text-negative q-mt-xs" data-assist-action-error>{{actionError}}</div>' +
-                        '<div v-if="rejecting" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback></q-input>' +
+                        '<div v-if="rejecting && pending" class="q-mt-xs"><q-input v-model="feedback" type="textarea" autogrow dense outlined autofocus :label="labels.feedback" data-assist-feedback @paste="onPaste" @drop="onPaste"></q-input>' +
                             '<div v-if="(card.alternatives || []).length" class="q-mt-xs"><q-chip v-for="alt in card.alternatives" :key="alt" dense clickable size="sm" @click="useAlternative(alt)">{{alt}}</q-chip></div></div>' +
                     '</q-card-section>' +
-                    '<q-card-actions v-if="pending" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
+                    '<q-card-actions v-if="pending && !own" align="left" class="q-pt-none q-px-sm q-pb-sm q-gutter-xs">' +
                         '<template v-if="!rejecting">' +
                             '<q-btn unelevated no-caps dense color="primary" :label="approveLabel" :loading="busy || acting" data-assist-action="approve" @click="approve"></q-btn>' +
                             '<q-btn v-if="card.canEdit" unelevated no-caps dense class="m-btn-tonal" :label="editLabel" :disable="busy" data-assist-action="edit" @click="edit"></q-btn>' +
@@ -4169,9 +4287,9 @@
                         '<div v-for="field in fields" :key="field.name" class="q-mt-xs">' +
                             '<q-select v-if="field.options && field.options.length" v-model="values[field.name]" :options="field.options" emit-value map-options dense outlined stack-label :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-select>' +
                             '<q-checkbox v-else-if="field.type === \'boolean\'" v-model="values[field.name]" dense :label="field.label" :data-assist-field="field.name"></q-checkbox>' +
-                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name"></q-input>' +
+                            '<q-input v-else v-model="values[field.name]" dense outlined stack-label :type="field.type === \'number\' ? \'number\' : field.type === \'date\' ? \'date\' : \'text\'" :label="field.label + (field.required ? \' *\' : \'\')" :data-assist-field="field.name" @paste="onPaste" @drop="onPaste"></q-input>' +
                         '</div>' +
-                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer"></q-input>' +
+                        '<q-input v-if="card.freeText !== false && !budget" v-model="free" dense outlined class="q-mt-xs" :label="options.length ? labels.other : labels.answer" data-assist-free @keyup.enter="submitAnswer" @paste="onPaste" @drop="onPaste"></q-input>' +
                     '</q-card-section>' +
                     '<q-card-actions v-if="!budget && (fields.length || card.multi || card.freeText !== false)" class="q-pt-none q-px-sm q-pb-sm"><q-btn unelevated no-caps dense color="primary" :label="labels.answer" :loading="busy" data-assist-action="answer" @click="submitAnswer"></q-btn></q-card-actions>' +
                 '</template>' +
@@ -4198,6 +4316,7 @@
             draft: { get() { return st().draft; }, set(value) { st().draft = value; } },
             running() { return !!st().convo.activeRunId; },
             attachOn() { return assist.featureOn("attachments"); },
+            shareOn() { return !!(assist.share && assist.share.available()); },
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
             uploading() { return st().attachments.some((file) => file.status === "uploading"); },
             dictation() { return assist.dictationNow(); },
@@ -4215,11 +4334,14 @@
             },
             // the suggested prompts above the composer once the thread has rows (the empty state shows them before)
             prompts() { return st().convo.items.length || st().convo.notes.length ? st().prompts.list.slice(0, 4) : []; },
-            commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; }
+            commandHint() { return /^\/[a-z]*$/.test(this.draft) ? this.labels.help + (assist.modes ? assist.modes.help() : "") + (assist.isAdmin() ? " " + this.labels.adminHelp : "") : ""; },
+            // the chip of the conversation's mode, for an agent that has modes (js/WebrootAssistModes.js)
+            modesOn() { return !!assist.modes && assist.modes.list().length > 0; }
         },
         methods: {
             input() { return this.$el && this.$el.querySelector ? this.$el.querySelector("textarea") : null; },
             onKey(event) {
+                if (assist.modes && assist.modes.key(event, !!this.commandHint || !!(this.mention && this.mentionRows.length))) return;
                 if (this.mention && this.mentionRows.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                     event.preventDefault();
                     const count = this.mentionRows.length;
@@ -4235,7 +4357,11 @@
                 if (event.key === "ArrowUp" && !this.draft) {
                     const mine = st().convo.items.filter((item) => item.role === "user");
                     const last = mine[mine.length - 1];
-                    if (last) { event.preventDefault(); this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"); }
+                    if (last) {
+                        event.preventDefault();
+                        this.draft = last.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n");
+                        if (assist.auto) assist.auto.recalled(last, this.draft);
+                    }
                 }
             },
             onInput(value) {
@@ -4273,10 +4399,11 @@
                 const text = this.draft;
                 if (!String(text).trim()) return;
                 this.draft = "";
-                assist.send(text);
+                assist.send(text, true);
             },
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
+            shareTab() { if (assist.share) assist.share.start(); },
             pickFiles() { const el = this.$refs.files; if (el) el.click(); },
             onFiles(event) { const files = event.target.files; assist.addFiles(files); event.target.value = ""; },
             removeFile(file) { assist.removeAttachment(file.key); },
@@ -4284,13 +4411,15 @@
             hasFiles(data) { return !!(data && ((data.files && data.files.length) || Array.from(data.types || []).indexOf("Files") >= 0)); },
             onDragOver(event) { if (this.attachOn && this.hasFiles(event.dataTransfer)) event.preventDefault(); },
             onDrop(event) {
+                if (assist.auto && event.dataTransfer && event.dataTransfer.getData) assist.auto.pasted(event.dataTransfer.getData("text/plain"));
                 if (!this.attachOn || !event.dataTransfer || !event.dataTransfer.files || !event.dataTransfer.files.length) return;
                 event.preventDefault();
                 assist.addFiles(event.dataTransfer.files);
             },
-            // a pasted file (an image from the clipboard) is attached; pasted text stays text
+            // a pasted file (an image from the clipboard) is attached; pasted text stays text, and is told as pasted
             onPaste(event) {
                 const data = event.clipboardData;
+                if (assist.auto && data && data.getData) assist.auto.pasted(data.getData("text/plain"));
                 if (!this.attachOn || !data || !data.files || !data.files.length) return;
                 event.preventDefault();
                 assist.addFiles(data.files);
@@ -4301,6 +4430,7 @@
         template:
             '<div class="m-assist-composer q-pa-sm" id="m-assist-composer" @dragover="onDragOver" @drop="onDrop" @paste="onPaste">' +
                 '<div v-if="s.error" class="text-caption text-negative q-mb-xs" id="m-assist-error">{{s.error}}</div>' +
+                '<m-assist-image-note></m-assist-image-note>' +
                 '<div v-if="prompts.length" class="row q-gutter-xs q-mb-xs m-assist-prompts" id="m-assist-prompts">' +
                     '<q-chip v-for="(prompt, index) in prompts" :key="prompt.promptId || index" clickable dense size="sm" :icon="prompt.send ? \'sym_o_send\' : undefined" data-assist-prompt' +
                         ' :data-send="prompt.send ? \'true\' : \'false\'" @click="choosePrompt(prompt)">{{prompt.label || prompt.text}}</q-chip></div>' +
@@ -4321,7 +4451,12 @@
                         '<q-item-section><q-item-label lines="1">{{row.title}}</q-item-label><q-item-label v-if="row.subtitle" caption lines="1">{{row.subtitle}}</q-item-label></q-item-section></q-item>' +
                 '</q-list>' +
                 '<div class="row items-end no-wrap q-gutter-x-xs">' +
-                    '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" @click="pickFiles"><q-tooltip>{{labels.attach}}</q-tooltip></q-btn>' +
+                    '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" aria-haspopup="menu"><q-tooltip>{{labels.attach}}</q-tooltip>' +
+                        '<q-menu class="m-assist-popup" anchor="top left" self="bottom left"><q-list dense>' +
+                            '<q-item clickable v-close-popup @click="pickFiles" data-assist-action="attach-file"><q-item-section avatar><q-icon name="sym_o_attach_file" size="xs"></q-icon></q-item-section><q-item-section>{{labels.attachFile}}</q-item-section></q-item>' +
+                            '<q-item clickable v-close-popup :disable="!shareOn" @click="shareTab" data-assist-action="share-tab"><q-item-section avatar><q-icon name="sym_o_screenshot_monitor" size="xs"></q-icon></q-item-section>' +
+                                '<q-item-section><q-item-label>{{labels.shareTab}}</q-item-label><q-item-label caption>{{shareOn ? labels.shareTabNote : labels.shareTabNone}}</q-item-label></q-item-section></q-item>' +
+                        '</q-list></q-menu></q-btn><m-assist-share></m-assist-share>' +
                         '<input ref="files" type="file" multiple :accept="accept" id="m-assist-file" style="display:none" @change="onFiles"></template>' +
                     '<q-btn v-if="dictation" flat round dense :icon="s.dictation.recording ? \'sym_o_stop_circle\' : \'sym_o_mic\'" :color="s.dictation.recording ? \'negative\' : undefined"' +
                         ' :loading="s.dictation.busy" id="m-assist-dictate" :data-assist-dictation="dictation" :data-recording="s.dictation.recording ? \'true\' : undefined"' +
@@ -4333,6 +4468,7 @@
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +
                 '</div>' +
+                '<m-assist-mode v-if="modesOn" class="q-mt-xs"></m-assist-mode>' +
             '</div>'
     };
 
@@ -4548,6 +4684,11 @@
                 return [{ value: 0, label: this.labels.settingsTurnsDefault.replace("{n}", info.default) }]
                     .concat(values.map((value) => ({ value: value, label: String(value) })));
             },
+            screensInfo() { return (this.data.general && this.data.general.screens) || null; },
+            screensOptions() {
+                const names = { text: this.labels.settingsScreensText, page: this.labels.settingsScreensPage, auto: this.labels.settingsScreensAuto };
+                return ((this.screensInfo && this.screensInfo.choices) || []).map((value) => ({ value, label: names[value] || value }));
+            },
             canvasExternal() { return !!(this.data.general ? this.data.general.canvasExternal : assist.features().canvasExternal); },
             surfaces() { const names = { drawer: this.labels.settingsSurfaceDrawer, tui: this.labels.settingsSurfaceTui };
                 return ((this.data.general && this.data.general.surfaces) || []).map((surface) => names[surface] || surface).join(", "); }
@@ -4577,6 +4718,7 @@
             setMemory(on) { assist.setMemory(on, "always"); },
             setCanvasExternal(on) { assist.setCanvasExternal(on); },
             setTurns(value) { assist.setTurns(value); },
+            setScreens(value) { assist.setScreens(value); },
             editName(text) { this.nameDraft = text || ""; st().settings.nameError = ""; },
             // saved when it is left or Enter is pressed, if it changed
             saveName() {
@@ -4615,6 +4757,11 @@
                                         ' :label="labels.settingsTurns" id="m-assist-settings-turns" @update:model-value="setTurns"' +
                                         ' :error="!!st.turnsError" :error-message="st.turnsError"></q-select>' +
                                     '<div class="text-caption m-muted">{{labels.settingsTurnsNote}}</div></div>' +
+                                '<div v-if="screensInfo" class="q-mb-md" style="max-width:360px;">' +
+                                    '<q-select dense outlined emit-value map-options :model-value="screensInfo.value" :options="screensOptions" :disable="busy"' +
+                                        ' :label="labels.settingsScreens" id="m-assist-settings-screens" @update:model-value="setScreens"' +
+                                        ' :error="!!st.screensError" :error-message="st.screensError"></q-select>' +
+                                    '<div class="text-caption m-muted">{{labels.settingsScreensNote}}</div></div>' +
                                 '<div v-if="memoryOn"><q-toggle :model-value="memory.preference" :label="labels.remember" id="m-assist-settings-memory" @update:model-value="setMemory"></q-toggle></div>' +
                                 '<div class="text-caption m-muted q-ml-xl q-mb-sm">{{labels.memoryNote}}</div>' +
                                 '<div v-if="canvasOn"><q-toggle :model-value="canvasExternal" :label="labels.settingsCanvasExternal" id="m-assist-settings-canvas-external" @update:model-value="setCanvasExternal"></q-toggle></div>' +

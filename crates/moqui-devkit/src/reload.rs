@@ -126,6 +126,10 @@ pub struct ReloadReport {
     pub rebuild: bool,
     /// webroot JavaScript or CSS changed: the open pages should reload.
     pub client_reload: bool,
+    /// Every changed path given, as `files` names them, those of no known kind and those outside every component among
+    /// them (a plan, a Rust source): the open editor tabs of them take the new text (the dev-aide's `DevReload`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 impl ReloadReport {
@@ -191,7 +195,8 @@ pub fn recent_reports(factory: &ExecutionContextFactory) -> Vec<Arc<ReloadReport
 }
 
 /// Reload what `paths` define on `factory`, in the entered context or a new one, and answer what was done. Paths in
-/// no component (other than the runtime conf) and paths of no known kind are left out of the report.
+/// no component (other than the runtime conf) and paths of no known kind are left out of its `files`; its `changed`
+/// names every path. A report with no `files` goes to the listeners but is not kept for the reload log.
 pub fn reload_paths(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -> ReloadReport {
     with_reload_lock(factory, || reload_paths_held(factory, paths))
 }
@@ -226,7 +231,7 @@ pub(crate) fn reload_paths_held(factory: &Arc<ExecutionContextFactory>, paths: &
         let _authz = entered_here.as_ref().map(ExecutionContext::disable_authz);
         run(factory, paths)
     };
-    {
+    if !report.files.is_empty() {
         let mut reports = lock(&reloads.reports);
         if reports.len() == KEPT_REPORTS {
             reports.pop_front();
@@ -288,12 +293,14 @@ fn note(factory: &Arc<ExecutionContextFactory>, path: &Path, component: Option<&
 fn run(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -> ReloadReport {
     let started = std::time::Instant::now();
     let mut files: Vec<FileReload> = Vec::new();
+    let mut changed: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for path in paths {
         let path = canonical(path);
         if !seen.insert(path.clone()) {
             continue;
         }
+        changed.push(path.display().to_string());
         if let Some(file) = classify(factory, &path) {
             files.push(file);
         }
@@ -316,6 +323,7 @@ fn run(factory: &Arc<ExecutionContextFactory>, paths: &[PathBuf]) -> ReloadRepor
         rebuild: files.iter().any(|file| file.rebuild),
         client_reload: files.iter().any(|file| file.kind == ArtifactKind::Client),
         files,
+        changed,
     };
     report.files.retain(|file| file.kind != ArtifactKind::Other);
     report

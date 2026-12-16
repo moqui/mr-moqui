@@ -693,6 +693,49 @@ fn model_only_in(dirs: ModelDirs) -> Result<Arc<ExecutionContextFactory>, Error>
     Ok(factory)
 }
 
+/// Lint and compatibility are separate operations. Recording known lint findings cannot waive a release check.
+pub(crate) fn dispatch_entity_lint(args: &[String]) -> Result<(), Error> {
+    use moqui_devkit::entity_lint::{run, Mode};
+    let mode = match args {
+        [] => Mode::Lint(None),
+        [flag, file] if !file.starts_with("--") && !file.is_empty() => match flag.as_str() {
+            "--baseline" => Mode::Lint(Some(Path::new(file))),
+            "--write-baseline" => Mode::WriteBaseline(Path::new(file)),
+            "--snapshot" => Mode::Snapshot(Path::new(file), None),
+            "--compare" => Mode::Compare(Path::new(file)),
+            _ => return Err(crate::usage::command_usage("lint")),
+        },
+        [flag, file, base_flag, base]
+            if flag == "--snapshot"
+                && base_flag == "--base"
+                && ![file, base].iter().any(|f| f.is_empty() || f.starts_with("--")) =>
+        {
+            Mode::Snapshot(Path::new(file), Some(Path::new(base)))
+        }
+        _ => return Err(crate::usage::command_usage("lint")),
+    };
+    let factory = model_only(None)?;
+    let report = run(&factory, mode)?;
+    for finding in &report.review {
+        println!("review {finding}");
+    }
+    for finding in &report.errors {
+        println!("error {finding}");
+    }
+    println!(
+        "Entity lint: {} errors, {} for review, {} known, {} retired",
+        report.errors.len(),
+        report.review.len(),
+        report.known,
+        report.retired
+    );
+    if report.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new("entity lint failed"))
+    }
+}
+
 /// The flags of `moqui autodoc`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AutodocArgs {

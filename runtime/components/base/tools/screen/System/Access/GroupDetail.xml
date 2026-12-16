@@ -83,7 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="endMember">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.end#Membership" out-map="ended"
-                    in-map="{userGroupId:userGroupId, userId:memberUserId, fromDate:memberFromDate, expectedRevision:expectedRevision,
+                    in-map="{userGroupId:userGroupId, userId:memberUserId, userGroupMemberId:userGroupMemberId, expectedRevision:expectedRevision,
                         thruDate:(thruDate || null), reason:(reason || null)}"/>
             <if condition="!ec.message.hasError()">
                 <script>ec.message.addMessage(ended.applied ? 'Membership ended' : ended.reason, ended.applied ? 'success' : 'warning')</script>
@@ -416,14 +416,14 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="stateText"><default-field title="State"><display/></default-field></field>
                             <field name="actions">
                                 <default-field title="">
-                                    <container-dialog id="EndMember_${userId}_${fromDate}" button-text="End" icon="sym_o_person_remove" width="520"
+                                    <container-dialog id="EndMember_${userGroupMemberId}" button-text="End" icon="sym_o_person_remove" width="520"
                                             title="End ${userFullName}'s membership" condition="canManage &amp;&amp; !ended">
                                         <label type="p" text="${userFullName} loses this group's permissions and app gates from the date given; the membership stays on record."/>
                                         <form-single name="EndMember" transition="endMember"
-                                                map="{userGroupId:userGroupId, memberUserId:userId, memberFromDate:fromDate, expectedRevision:revision}">
+                                                map="{userGroupId:userGroupId, memberUserId:userId, userGroupMemberId:userGroupMemberId, expectedRevision:revision}">
                                             <field name="userGroupId"><default-field><hidden/></default-field></field>
                                             <field name="memberUserId"><default-field><hidden/></default-field></field>
-                                            <field name="memberFromDate"><default-field><hidden/></default-field></field>
+                                            <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                                             <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                             <field name="thruDate"><default-field title="End on" tooltip="Empty ends it now"><date-time/></default-field></field>
                                             <field name="reason"><default-field title="Reason"><text-line size="50"/></default-field></field>
@@ -667,6 +667,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.security.UserPermission" value-field="userPermission"/>
                                     </row-actions>
+                                    <field name="userGroupPermissionId"><default-field><hidden/></default-field></field>
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="userPermissionId">
                                         <default-field title="Permission ID">
@@ -678,7 +679,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="submitButton"><default-field title="Update"><submit/></default-field></field>
                                     <field name="deleteButton">
                                         <default-field title="">
-                                            <link url="deleteUserGroupPermission" text="Remove" btn-type="danger"
+                                            <link url="deleteUserGroupPermission" parameter-map="{userGroupPermissionId:userGroupPermissionId, userGroupId:userGroupId}" text="Remove" btn-type="danger"
                                                     confirmation="Remove ${userPermissionId} from ${userGroupId}? The grant is deleted, not ended."/>
                                         </default-field>
                                     </field>
@@ -759,6 +760,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </box-toolbar>
                             <box-body>
                                 <form-list name="UserGroupMemberList" list="ugmList" transition="updateUserGroupMember">
+                                    <field name="userGroupMemberId"><default-field><hidden/></default-field></field>
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="userId">
                                         <header-field title="User account" show-order-by="true"/>

@@ -61,8 +61,8 @@ use serde_json::{json, Value as Json};
 
 use crate::actions::{self, Opened, Requested};
 use crate::common::{
-    connect_host, fail, field, find, host_needs_key, one, rows, ACTION, APP_INSTANCE, ENVIRONMENT, IMAGE,
-    INSTANCE_DEPENDENCY, INSTANCE_SECRET, KIND, SERVICE_PACKAGE,
+    connect_host, fail, field, find, host_needs_key, one, rows, ACTION, ENVIRONMENT, IMAGE, INSTANCE_DEPENDENCY,
+    INSTANCE_DETAIL, INSTANCE_SECRET, KIND, SERVICE_PACKAGE,
 };
 use crate::plan::{self, Destination};
 
@@ -394,7 +394,7 @@ fn commit_of(entry: &Json) -> &str {
 
 /// The instances of `environment_id` that `request` changes, made and wanted running, in the order they roll.
 fn instances_of(facade: &EntityFacade, request: &Request, kind_id: &str) -> Result<Vec<EntityValue>, LibError> {
-    let mut found: Vec<EntityValue> = find(facade, APP_INSTANCE)?
+    let mut found: Vec<EntityValue> = find(facade, INSTANCE_DETAIL)?
         .eq("environmentId", Value::string(&request.environment_id))
         .eq("instanceKindId", Value::string(kind_id))
         .list()?
@@ -420,7 +420,7 @@ fn clustered(facade: &EntityFacade, instance: &EntityValue) -> Result<bool, LibE
     if cluster.is_empty() {
         return Ok(false);
     }
-    let members = rows(facade, APP_INSTANCE, "clusterId", &cluster)?
+    let members = rows(facade, INSTANCE_DETAIL, "clusterId", &cluster)?
         .iter()
         .filter(|row| plan::is_made(row))
         .count();
@@ -684,7 +684,7 @@ fn target_of(facade: &EntityFacade, link: &dyn Link, instance: EntityValue) -> R
     Ok(Target {
         kind,
         cluster_id: field(&instance, "clusterId"),
-        image_before: field(&instance, "imageDigest"),
+        image_before: field(&instance, "imageHash"),
         image_after: None,
         image_row: None,
         components_after: components.clone(),
@@ -1148,7 +1148,7 @@ fn change(
             if let Some(image) = target.image_row.as_ref().filter(|_| target.image_after.is_some()) {
                 row.set("instanceImageId", Value::string(field(image, "instanceImageId")));
             }
-            row.update(facade)?;
+            crate::common::store_detail(facade, &row)?;
             annotate(target, request, &status, &mut report);
             actions::finish(facade, &action_id, actions::DONE, &report.join("\n"))?;
             set_fields(
@@ -1332,7 +1332,7 @@ fn restore_old(
     host.start(old)?;
     let mut row = plan::instance(facade, instance_id)?;
     row.set("instanceUuid", Value::string(old));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     let info = host.inspect(old)?;
     crate::lifecycle::observe(facade, instance_id, info.as_ref())
 }
@@ -1412,7 +1412,7 @@ fn replace(facade: &EntityFacade, target: &Target, image: &str, report: &mut Vec
     };
     let mut row = plan::instance(facade, &id)?;
     row.set("instanceUuid", Value::string(&made));
-    row.update(facade)?;
+    crate::common::store_detail(facade, &row)?;
     let info = host.inspect(&made)?;
     crate::lifecycle::observe(facade, &id, info.as_ref())?;
     report.push(format!(
@@ -1674,8 +1674,8 @@ pub fn git_request(
     let ci_environment = one(
         facade,
         CI_ENVIRONMENT,
-        "environmentId",
-        &field(&deployment, "environmentId"),
+        "gitCiEnvironmentId",
+        &field(&deployment, "gitCiEnvironmentId"),
     )?
     .ok_or_else(|| fail(format!("GitDeployment {deployment_id}'s environment is gone")))?;
     let environment_id = field(&ci_environment, "instanceEnvironmentId");

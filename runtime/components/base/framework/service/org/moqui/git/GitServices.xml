@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             when empty. An empty credential keeps the one stored; it is kept encrypted and never returned. A new or
             re-enabled mirror is pushed soon. A change of where the credential goes (the url's scheme, host or port, its
             user or username, hostKeyFingerprint) needs the credential again in the same call, or clearCredential. Who
-            gives the credential (or makes the mirror) is createdByUserId: a push of a mirror whose giver no longer has
+            gives the credential (or makes the mirror) is credentialUserId. A push of a mirror whose giver no longer has
             the delete right pauses it (enabled N) without using the credential, unless it was stored with
             authorization disabled (storedAuthzDisabled). Needs the delete right on the repository (as its webhooks
             do), or authorization disabled.</description>
@@ -73,8 +73,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="mirrorList" type="List"><description>Maps: mirrorId, repositoryId, url, username,
-                hostKeyFingerprint, refPattern, deleteRefs, enabled, hasCredential, lastPushDate, lastResult, lastError,
-                nextAttemptDate, attemptCount, createdByUserId, createdDate</description></parameter>
+                hostKeyFingerprint (the row's hostKeyHash), refPattern, deleteRefs, enabled (the row's disabled, inverted),
+                hasCredential, lastPushDate, lastAttemptDate, lastResult, lastError, nextAttemptDate, attemptCount,
+                createdByUserId, credentialUserId, createdDate</description></parameter>
         </out-parameters>
     </service>
     <service verb="push" noun="GitRepositoryMirror" type="rust" location="moqui_git::service::mirror::push_mirror_now">
@@ -133,7 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
                 local ref refused, a branch a rule refused</description></parameter>
         </out-parameters>
     </service>
-    <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository">
+    <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository" outside-effect="resource">
         <description>Make a repository ready: create the bare repository of a local kind (a local repository is also
             created on its first use), fetch a remote kind for the first time. A db kind needs nothing. With
             contentRepository it needs the update right, as setup#GitLfs.</description>
@@ -155,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="commitId"><description>Empty when it had them all</description></parameter></out-parameters>
     </service>
-    <service verb="export" noun="GitRepository" type="rust" location="moqui_git::service::export_repository">
+    <service verb="export" noun="GitRepository" type="rust" location="moqui_git::service::export_repository" outside-effect="resource">
         <description>Write a db kind repository as a bare repository on disk, with its branch and HEAD, so it can be
             cloned and pushed with the git command line. Object ids are the same as in the database. Needs the delete
             right on the repository, or authorization disabled.</description>
@@ -364,7 +365,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergeRequestCreated" type="Boolean"/>
         </out-parameters>
     </service>
-    <service verb="fork" noun="GitRepository" type="rust" location="moqui_git::service::review::fork_repository">
+    <service verb="fork" noun="GitRepository" type="rust" location="moqui_git::service::review::fork_repository" outside-effect="resource">
         <description>Make repositoryId a fork of sourceRepositoryId, a local or db repository the current user may view:
             a new repository of the same kind, in the source's fork network (forkNetworkId, the root's id, set on the
             source too when it had none; forkOfRepositoryId names the source), with the source's branches and tags as
@@ -425,7 +426,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- The storage of db and local repositories (docs/interfaces/Git-Hosting.md, Storage) -->
     <service verb="gc" noun="GitRepositories" type="rust" location="moqui_git::service::gc_repositories"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Delete the objects of db kind repositories that no ref reaches (and no change in progress or of
             the last git-server gc-reflog-days days needs) and that were not written or referenced in the last
             git-server gc-prune-days days; then repack: store the versions of each path as deltas of each other, the newest
@@ -788,13 +789,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="conflictPaths" type="List"/>
         </out-parameters>
     </service>
-    <service verb="archive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::archive_repository">
+    <service verb="archive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::archive_repository" outside-effect="resource">
         <description>Archive a repository: read only from now (pushes, ref writes, merges and writes refused), its open
             merge requests closed, left out of find#GitRepositories unless asked. Needs delete.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="closedMergeRequestCount" type="Integer"/></out-parameters>
     </service>
-    <service verb="unarchive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::unarchive_repository">
+    <service verb="unarchive" noun="GitRepository" type="rust" location="moqui_git::service::hosting::unarchive_repository" outside-effect="resource">
         <description>Make an archived repository writable again. Needs delete.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
     </service>
@@ -809,7 +810,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
     <service verb="delete" noun="GitRepository" type="rust" location="moqui_git::service::repository::delete_repository"
-            transaction-timeout="1800">
+            transaction-timeout="1800" outside-effect="resource">
         <description>Delete a repository and everything the framework keeps of it: its refs and objects (the rows of a
             db kind, the directory of a local or remote kind), its Git LFS objects and locks, its push log
             (GitUpdate), commit statuses, webhooks, branch rules, merge requests and their reviewers, its pipeline
@@ -1155,10 +1156,17 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 webhookList = []
                 if (!access.canDelete) { ec.message.addError(ec.resource.expand('You may not see the webhooks of ${repositoryId}', '', {repositoryId})); return }
-                for (const hook of Array.from(ec.entity.find('moqui.resource.GitWebhook').condition('repositoryId', repositoryId).orderBy('webhookId').disableAuthz().list())) {
+                const hooks = Array.from(ec.entity.find('moqui.resource.GitWebhook').condition('repositoryId', repositoryId).orderBy('webhookId').disableAuthz().list())
+                // the last attempt is the webhook's state row (GitWebhookState), not the webhook's
+                const states = {}
+                if (hooks.length) for (const state of ec.entity.find('moqui.resource.GitWebhookState')
+                        .condition('webhookId', 'in', hooks.map((hook) => hook.webhookId)).disableAuthz().list()) states[state.webhookId] = state
+                for (const hook of hooks) {
+                    const state = states[hook.webhookId]
+                    // active is the interface's name: the row keeps disabled (empty is active)
                     webhookList.push({webhookId: hook.webhookId, repositoryId: hook.repositoryId, url: hook.url, events: hook.events,
-                        active: hook.active, description: hook.description, hasSecret: !!hook.secret, createdDate: hook.createdDate,
-                        lastDeliveryDate: hook.lastDeliveryDate, lastDeliveryStatus: hook.lastDeliveryStatus})
+                        active: hook.disabled === 'Y' ? 'N' : 'Y', description: hook.description, hasSecret: !!hook.secret, createdDate: hook.createdDate,
+                        lastDeliveryDate: state?.lastDeliveryDate ?? null, lastDeliveryStatus: state?.lastDeliveryStatus ?? null})
                 }
             ]]></script>
         </actions>
@@ -1192,7 +1200,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const unknown = list.filter((item) => !known.includes(item))
                 if (unknown.length) { ec.message.addError('Not webhook events: ' + unknown.join(', ')); return }
                 const fields = {repositoryId, url: target, events: list.join(',') || null,
-                    active: (active === false || active === 'N' || active === 'false') ? 'N' : 'Y', description: description || null}
+                    disabled: (active === false || active === 'N' || active === 'false') ? 'Y' : null, description: description || null}
                 if (secret) fields.secret = secret
                 let hook = webhookId ? ec.entity.find('moqui.resource.GitWebhook').condition('webhookId', webhookId).disableAuthz().one() : null
                 if (hook && hook.repositoryId !== repositoryId) { ec.message.addError('Webhook ' + webhookId + ' is not of repository ' + repositoryId); return }
@@ -1229,6 +1237,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!access.canDelete) { ec.message.addError(ec.resource.expand('You may not change the webhooks of ${repositoryId}', '', {repositoryId: hook.repositoryId})); return }
                 ec.entity.find('moqui.service.message.SystemMessage').condition({systemMessageTypeId: 'GitWebhook', receiverId: webhookId, statusId: 'SmsgProduced'})
                         .disableAuthz().updateAll({statusId: 'SmsgCancelled'})
+                ec.entity.find('moqui.resource.GitWebhookState').condition('webhookId', webhookId).disableAuthz().deleteAll()
                 hook.delete()
             ]]></script>
         </actions>
@@ -1291,7 +1300,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const messages = Array.from(find().orderBy('-initDate').orderBy('-systemMessageId').offset(pageIndex * pageSize).limit(pageSize).list())
                 for (const message of messages) {
                     const errors = Array.from(ec.entity.find('moqui.service.message.SystemMessageError').condition('systemMessageId', message.systemMessageId)
-                            .orderBy('-errorDate').disableAuthz().list()).map((error) => ({errorDate: error.errorDate, errorText: error.errorText}))
+                            .orderBy('-errorDate,-systemMessageErrorId').disableAuthz().list()).map((error) => ({errorDate: error.errorDate, errorText: error.errorText}))
                     deliveryList.push({systemMessageId: message.systemMessageId, event: message.docType, statusId: message.statusId,
                         initDate: message.initDate, lastAttemptDate: message.lastAttemptDate, processedDate: message.processedDate,
                         failCount: message.failCount || 0, httpStatus: message.remoteMessageId, messageText: message.messageText, errorList: errors})
@@ -1299,7 +1308,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
-    <service verb="send" noun="GitWebhookDelivery" type="rust" location="moqui_git::service::hosting::send_webhook_delivery">
+    <service verb="send" noun="GitWebhookDelivery" type="rust" location="moqui_git::service::hosting::send_webhook_delivery" outside-effect="remote-call">
         <description>The send service of SystemMessage type GitWebhook: POST the message's JSON to its webhook's URL
             with X-Moqui-Event, X-Moqui-Delivery and, with a secret, X-Hub-Signature-256 (sha256= the HMAC-SHA256 of
             the body). Internal addresses are refused unless git-server webhook-private-network. A status that is not

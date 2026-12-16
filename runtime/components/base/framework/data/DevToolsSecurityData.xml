@@ -19,8 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
 <entity-facade-xml type="seed">
     <moqui.security.UserGroup userGroupId="AIDE_READERS" description="Artifact index readers (allowed projects, any instance)"/>
     <moqui.security.UserPermission userPermissionId="AIDE_READ" description="Read the artifact index of an allowed project"/>
-    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AIDE_READ" fromDate="0"/>
-    <moqui.security.UserGroupPermission userGroupId="AIDE_READERS" userPermissionId="AIDE_READ" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0025" userGroupId="ADMIN" userPermissionId="AIDE_READ" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0263" userGroupId="AIDE_READERS" userPermissionId="AIDE_READ" fromDate="0"/>
 
     <!-- the index's reads (find#Artifacts, every get#Artifact* and get#HempTrace) and their REST resource; each service checks the
         permission and the project itself -->

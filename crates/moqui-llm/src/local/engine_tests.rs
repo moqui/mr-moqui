@@ -455,6 +455,7 @@ fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context()
     let request = |messages: serde_json::Value, cache: Option<&str>| ChatRequest {
         messages,
         options: serde_json::json!({"max_tokens": 64, "cache": cache}),
+        images: Vec::new(),
         affinity: cache.map(str::to_string),
         caller: Some("user-1".to_string()),
     };
@@ -1570,4 +1571,118 @@ fn a_variant_too_large_says_its_plans_refusal_or_its_need() {
         "qwen4 does not fit cuda:0 at its settings: Qwen4's dense weights, cache and working area need 9.0 GB of the \
          device's memory"
     );
+}
+
+/// Says how many images it was given and their bytes, and refuses one that begins with `!`.
+const EYES: &str = r"
+;({
+  load(weights, conf) { return {vision: weights.files['mmproj.gguf'] && !conf.broken ? 'here' : null}; },
+  info(model) { return {context: 2048, template: 'plain', tool_format: null, vision: model.vision}; },
+  generate(model, messages, opts, onToken) {
+    const images = opts.images || [];
+    if (images.length && !model.vision) throw new Error('image refused: the model was loaded with no vision tower');
+    if (opts.slow) while (onToken('.') !== false);
+    if (images.some(i => i[0] === 33)) throw new Error('image refused: image 1: no picture');
+    const text = images.map(i => Array.from(i).join(' ')).join(', ');
+    return {text, finish: 'stop', usage: {input: 1, cached: 0, output: 1}};
+  },
+})
+";
+
+/// A model sees once its vision file is here too (which no other download brings) and its setting does not say no; its
+/// images reach the script as bytes, one it refuses is the request's fault, and a helper of before them is named.
+#[test]
+fn a_model_sees_images_once_its_vision_file_is_here() {
+    let scratch = Scratch::new("eyes");
+    let sha: String = Sha256::digest(CONFIG)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let file = |path: &str| serde_json::json!({"path": path, "url": format!("https://models.example/{path}"), "sha256": sha, "size": CONFIG.len()});
+    let catalog = serde_json::json!({"format": 1, "models": [{"id": "eyes", "mode": "chat",
+        "script": "component://framework/ml/eyes.js", "files": [file("config.json")], "vision": file("mmproj.gguf"),
+        "licence": {"code": "MIT", "weights": "MIT"}, "attribution": "Tiny test models", "working_memory_mb": 1}]});
+    scratch.write("fw/ml/catalog.json", catalog.to_string().as_bytes());
+    scratch.write("fw/ml/eyes.js", EYES.as_bytes());
+    scratch.downloaded("eyes");
+    let fetch = MemoryFetch(
+        HashMap::from([("https://models.example/mmproj.gguf".to_string(), CONFIG.to_vec())]),
+        std::sync::atomic::AtomicUsize::new(0),
+    );
+    let set: Arc<Mutex<Option<serde_json::Value>>> = Arc::default();
+    let row_set = Arc::clone(&set);
+    let engine = scratch.engine("auto", Arc::new(fetch)).with_rows(Arc::new(move |name| {
+        (name == "eyes").then(|| LocalModelRow {
+            id: "eyes".to_string(),
+            settings: lock(&row_set).clone(),
+            ..LocalModelRow::default()
+        })
+    }));
+    let eyes = model("eyes", "eyes");
+    let ask = |images: Vec<Vec<u8>>| {
+        let request = ChatRequest {
+            messages: serde_json::json!([{"role": "user",
+                "content": (0..images.len()).map(moqui_ml_proto::image::part).collect::<Vec<_>>()}]),
+            options: serde_json::json!({"max_tokens": 8}),
+            images,
+            ..ChatRequest::default()
+        };
+        engine.chat(&eyes, &request, &mut |_| true, &within())
+    };
+    assert_eq!(ask(Vec::new()).unwrap().text, "");
+    let why = engine.blind(&eyes).expect("blind");
+    assert!(why.contains("moqui models fetch eyes --vision"), "{why}");
+    // it comes while a call runs on the loaded model: said so, and used once that call is over
+    let (running, stop) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let request = ChatRequest {
+                messages: serde_json::json!([{"role": "user", "content": "x"}]),
+                options: serde_json::json!({"slow": true}),
+                ..ChatRequest::default()
+            };
+            let on_text = &mut |_: &str| {
+                running.store(true, Ordering::SeqCst);
+                !stop.load(Ordering::SeqCst)
+            };
+            engine.chat(&eyes, &request, on_text, &within()).unwrap();
+        });
+        let until = |what: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(what());
+        };
+        until(&|| running.load(Ordering::SeqCst));
+        engine.start_vision_download("eyes").unwrap();
+        until(&|| {
+            engine
+                .blind(&eyes)
+                .is_some_and(|why| why.contains("while the model is in use"))
+        });
+        stop.store(true, Ordering::SeqCst);
+        until(&|| engine.blind(&eyes).is_none());
+    });
+    // loaded without it by the text call above, it is loaded again with it
+    assert_eq!(ask(vec![vec![1, 2], vec![255]]).unwrap().text, "1 2, 255");
+    match ask(vec![b"!".to_vec()]) {
+        Err(LocalError::Invalid(why)) => assert!(why.contains("image 1: no picture"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // a tower that its load leaves out: the model sees nothing as it is loaded
+    *lock(&set) = Some(serde_json::json!({"broken": true}));
+    engine.forget("eyes");
+    // what each chat asks first
+    assert_eq!(engine.context(&eyes, &within()), Some(2048));
+    let why = engine.blind(&eyes).expect("blind");
+    assert!(why.contains("did not load"), "{why}");
+    *lock(&set) = Some(serde_json::json!({"vision": false}));
+    assert!(engine.blind(&eyes).unwrap().contains("setting is off"));
+    engine.shutdown();
+
+    let mut hello = moqui_ml_proto::message::Hello::new("0.1.0");
+    assert_eq!(takes_no_images(&hello), None);
+    hello.protocol.1 = moqui_ml_proto::IMAGES - 1;
+    assert!(takes_no_images(&hello).unwrap().contains("./moq build"));
 }

@@ -331,7 +331,7 @@ fn chat_on_the_built_in_engine_answers_through_the_gateway() {
     assert_eq!(
         (
             text(row, "source").as_str(),
-            text(row, "endpointId").as_str(),
+            text(row, "llmEndpointId").as_str(),
             text(row, "finishReason").as_str(),
             text(row, "usageEstimated") == "Y"
         ),

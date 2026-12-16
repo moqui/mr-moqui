@@ -102,7 +102,7 @@ A decimal is a host value, not a JavaScript number (`script/oxide/decimal.rs`, t
 28 digits exactly and keeps its scale, as Java's `BigDecimal` does: `1.50` stays `1.50`.
 
 **How one arrives.** A service parameter of type `BigDecimal`, an entity field of a decimal type
-(`number-decimal`, `currency-amount`, `currency-precise`), `basicConvert(x, "BigDecimal")`, a `<set>` with
+(`number-decimal`, `number-rate`, `currency-amount`, `currency-precise`), `basicConvert(x, "BigDecimal")`, a `<set>` with
 `type="BigDecimal"`, and `toDecimal(x)`. A number literal such as `1.5` is a JavaScript number.
 
 | Global | |
@@ -334,8 +334,8 @@ helper functions above are also on the class Java has them on. Sources: `script/
 
 | Member | |
 |---|---|
-| `encodeHtml(text)` | HTML-escaped text. Null is `""` |
-| `encodeHtmlJsSafe(text)` | HTML escapes plus those a single-quoted JavaScript string needs |
+| `encodeHtml(text)` | HTML-escaped text: `& < > " '` and `{`, which is `&#123;` so that `{{ }}` in the text is not an expression of a qvt page (a Vue template); it reads as `{` in HTML text and attributes. Null is `""` |
+| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs |
 | `fieldValuesEncodeHtmlJsSafe(map)` | The map as a JavaScript object literal with its values escaped that way; `"null"` for what is not a map |
 | `ipMatches(patterns, address)` | The address matches one of the patterns. No patterns matches every address |
 | `isSafeSinglePathSegment(text)` | The text is one path segment of URL-safe characters |

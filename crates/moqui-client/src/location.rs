@@ -18,7 +18,8 @@
 //! account's device key, as the app's other requests go, so the share's device binding takes it. What the server
 //! answers is handled as the browser's Maps page handles it (`Browse.qvue` `report`):
 //!
-//! - 200: sent; the next waits for the share's interval.
+//! - 200: sent; the next waits for the share's interval. Its `thruDate` is the share's end, which an ongoing share's
+//!   report moves forward: the reporter keeps the newest ([`Reporter::thru_ms`]).
 //! - 429: too soon; the point waits for `retryAfterSeconds`, a newer one taking its place.
 //! - 409 `STALE` and another 400: that point is passed over.
 //! - 409 `CLOCK_AHEAD` and 400 `BEFORE_SHARE`: the device's clock is off, so from then on points go without the
@@ -169,6 +170,9 @@ pub struct Reporter {
     stopped: Option<Stopped>,
     /// An `OTHER_DEVICE` across a renewal of the device key was tried again once.
     renewal_retried: bool,
+    /// The share's end as the server last answered it (`thruDate` of a taken report, epoch milliseconds): an ongoing
+    /// share's end moves forward on a report (`location@allow-ongoing`), so the newest one the server gave is kept.
+    thru_ms: Option<i64>,
 }
 
 impl Reporter {
@@ -186,6 +190,7 @@ impl Reporter {
             in_flight: false,
             stopped: None,
             renewal_retried: false,
+            thru_ms: None,
         }
     }
 
@@ -197,6 +202,11 @@ impl Reporter {
     /// Why it is no longer sent, once it is not.
     pub fn stopped(&self) -> Option<Stopped> {
         self.stopped
+    }
+
+    /// The share's end as the server last answered it, epoch milliseconds; none before a report was taken.
+    pub fn thru_ms(&self) -> Option<i64> {
+        self.thru_ms
     }
 
     /// The audience version the person confirmed for this share, sent from now on.
@@ -318,6 +328,11 @@ impl Reporter {
         match (status, reason) {
             (200, _) => {
                 self.last_ms = Some(sent.observed_ms);
+                // the share's end the server answers: an ongoing share's moves forward, and an older answer never
+                // takes it back
+                if let Some(thru) = json.get("thruDate").and_then(Value::as_i64).filter(|thru| *thru > 0) {
+                    self.thru_ms = Some(self.thru_ms.map_or(thru, |known| known.max(thru)));
+                }
                 self.next_at_ms = now_ms + self.interval_ms;
                 self.waiting_or(Outcome::Sent)
             }

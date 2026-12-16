@@ -429,7 +429,7 @@ fn two_local_nodes_comms_stay_apart() {
             .disable_authz()
             .one()
             .unwrap()
-            .and_then(|row| row.get("keyFingerprint").map(to_plain_string))
+            .and_then(|row| row.get("keyHash").map(to_plain_string))
             .unwrap_or_default();
         let salt = moqui_core::edge::media::pairing_turn_salt(&facade, node, &key)
             .unwrap()

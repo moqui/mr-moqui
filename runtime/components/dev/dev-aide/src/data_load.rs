@@ -20,7 +20,8 @@
 //! a conflict the user settles with Keep database or Take file. The data loader never deletes, so a record removed
 //! from the file is deleted only by the user's choice, and only where the database still has the base's values. The
 //! writes are one transaction; the baseline moves to the file's text only after it committed, and a retry finds the
-//! records written as already applied.
+//! records written as already applied. A record with no whole primary key (a sequenced id the load makes) has no row to
+//! compare: it is told apart by its values, and one new in the file is written, as a new row, only when chosen.
 
 use std::collections::BTreeMap;
 
@@ -73,14 +74,25 @@ impl Record {
         !self.pk.is_empty() && self.pk.iter().all(|(_, value)| !blank(value))
     }
 
-    /// The entity and primary key, as the plan's choices name a record.
+    /// The entity and primary key, as the plan's choices name a record; a record with no whole primary key adds a
+    /// fingerprint of its values, since its key names no row and two such records differ by their values only.
     pub(crate) fn key(&self) -> String {
         let pk: Vec<String> = self
             .pk
             .iter()
             .map(|(name, value)| format!("{name}={}", to_plain_string(value)))
             .collect();
-        format!("{}[{}]", self.entity, pk.join(","))
+        if self.complete() {
+            return format!("{}[{}]", self.entity, pk.join(","));
+        }
+        let values: Vec<String> = self
+            .fields
+            .iter()
+            .filter(|(_, value)| !blank(value))
+            .map(|(name, value)| format!("{name}={}", to_plain_string(value)))
+            .collect();
+        let print = sha256(values.join("\n").as_bytes());
+        format!("{}[{}]~{}", self.entity, pk.join(","), &print[..print.len().min(12)])
     }
 }
 
@@ -120,11 +132,15 @@ pub(crate) enum Action {
     Remove,
     /// Removed from the file and not in the database: nothing to do.
     Gone,
-    /// No whole primary key, or the database could not be read: not compared or written (Load this file loads it).
+    /// The database could not be read: not compared or written (Load this file loads it).
     Skip,
     /// A record of an entity the caller may not read, changed, added or removed in the file: written (or deleted)
     /// only when chosen, never compared with the database.
     Differs,
+    /// No whole primary key, so no row to compare. New in the file (an edited one is new too: its values are its key):
+    /// written only when chosen, as a new row whose key the load makes, as Load this file writes it. Removed from the
+    /// file: its row cannot be found to delete, so it is left as the database has it.
+    Unkeyed,
 }
 
 /// A field of a planned record on each side: absent where that side has no such record or field.
@@ -151,12 +167,21 @@ pub(crate) struct Planned {
 }
 
 /// The records of a side by key, the last one of a key winning as it does in a load, in the order of their first
-/// appearance.
+/// appearance. Two records with no whole primary key and the same values are two rows in a load, so each after the
+/// first of them takes its count in its key.
 fn by_key(records: &[Record]) -> (Vec<String>, BTreeMap<String, usize>) {
     let mut order = Vec::new();
     let mut index = BTreeMap::new();
+    let mut unkeyed: BTreeMap<String, usize> = BTreeMap::new();
     for (at, record) in records.iter().enumerate() {
-        let key = record.key();
+        let mut key = record.key();
+        if !record.complete() {
+            let seen = unkeyed.entry(key.clone()).or_insert(0);
+            *seen += 1;
+            if *seen > 1 {
+                key = format!("{key}#{seen}");
+            }
+        }
         if index.insert(key.clone(), at).is_none() {
             order.push(key);
         }
@@ -288,7 +313,10 @@ pub(crate) fn plan(base: &[Record], file: &[Record], db: &mut dyn FnMut(&Record)
             continue;
         }
         if !now.complete() {
-            planned.action = Action::Skip;
+            // no row to compare: its values are its key, so it is new in the file (the same values in the base are
+            // unchanged, above), written only when chosen
+            planned.action = Action::Unkeyed;
+            planned.fields = sides_of(names(), before, Some(now), &Db::Unknown, |_, file, _| !blank(file));
             out.push(planned);
             continue;
         }
@@ -335,7 +363,9 @@ pub(crate) fn plan(base: &[Record], file: &[Record], db: &mut dyn FnMut(&Record)
         };
         if before.blind {
             planned.action = Action::Differs;
-        } else if before.complete() {
+        } else if !before.complete() {
+            planned.action = Action::Unkeyed;
+        } else {
             let row = db(before);
             let names = || before.fields.keys().cloned().collect::<Vec<_>>();
             (planned.action, planned.fields) = match &row {
@@ -391,6 +421,14 @@ pub(crate) fn resolve<'a>(planned: &'a [Planned], choices: &Choices) -> Result<R
                 resolved.kept += 1;
                 resolved.unchosen += 1;
             }
+            // a removed record with no key: no row is found to delete, so the database keeps it, and the base moves
+            (Action::Unkeyed, _) if item.change == Change::Removed => resolved.kept += 1,
+            (Action::Unkeyed, Some("file")) => resolved.writes.push(item),
+            (Action::Unkeyed, Some("database")) => resolved.kept += 1,
+            (Action::Unkeyed, _) => {
+                resolved.kept += 1;
+                resolved.unchosen += 1;
+            }
             (Action::Keep | Action::Applied | Action::Gone | Action::Skip, _) => {}
         }
     }
@@ -407,7 +445,7 @@ fn counts(planned: &[Planned]) -> Json {
     json!({
         "unchanged": count(Action::Keep), "write": count(Action::Write), "applied": count(Action::Applied),
         "conflict": count(Action::Conflict), "remove": count(Action::Remove), "gone": count(Action::Gone),
-        "skip": count(Action::Skip), "differs": count(Action::Differs),
+        "skip": count(Action::Skip), "differs": count(Action::Differs), "unkeyed": count(Action::Unkeyed),
     })
 }
 
@@ -827,9 +865,9 @@ struct Loaded {
     applied: usize,
     unchanged: usize,
     conflicts: usize,
-    /// Records of the file not compared or written (no whole primary key, a read that failed).
+    /// Records of the file not compared or written (a database read that failed).
     passed_over: usize,
-    /// Removals and differing records nothing was chosen for.
+    /// Removals, differing records and records with no key nothing was chosen for.
     unchosen: usize,
 }
 
@@ -953,7 +991,7 @@ fn load_changed_records(
         ))
     } else if loaded.unchosen > 0 {
         Err(format!(
-            "{} removed or not compared record{} had no choice, so the next load offers {} again",
+            "{} removed, not compared or unkeyed record{} had no choice, so the next load offers {} again",
             loaded.unchosen,
             if loaded.unchosen == 1 { "" } else { "s" },
             if loaded.unchosen == 1 { "it" } else { "them" }

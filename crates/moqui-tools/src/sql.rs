@@ -358,7 +358,7 @@ fn issue_token(facade: &EntityFacade, user_id: Option<&str>, db: &str, sql_text:
         row.set("userId", user_id.map_or(Value::Null, Value::string));
         row.set("db", Value::string(db));
         row.set("textHash", Value::String(text_hash(sql_text)));
-        row.set("expireTime", Value::Timestamp(expire));
+        row.set("expireDate", Value::Timestamp(expire));
         row.create(facade)
     })?;
     Ok(token)
@@ -395,7 +395,7 @@ fn take_token(facade: &EntityFacade, token: &str, user_id: Option<&str>, db: &st
         }
     };
     let field = |name: &str| row.get(name).map(to_plain_string);
-    let fresh = matches!(row.get("expireTime"), Some(Value::Timestamp(expire)) if *expire > jiff::Timestamp::now());
+    let fresh = matches!(row.get("expireDate"), Some(Value::Timestamp(expire)) if *expire > jiff::Timestamp::now());
     fresh
         && field("userId").filter(|user| !user.is_empty()).as_deref() == user_id
         && field("db").as_deref() == Some(db)
@@ -411,7 +411,7 @@ pub fn purge_tokens(facade: &EntityFacade) -> Result<i64, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     facade
         .find(SQL_RUN_TOKEN)?
-        .condition(Condition::less("expireTime", Value::Timestamp(jiff::Timestamp::now())))
+        .condition(Condition::less("expireDate", Value::Timestamp(jiff::Timestamp::now())))
         .delete_all()
 }
 

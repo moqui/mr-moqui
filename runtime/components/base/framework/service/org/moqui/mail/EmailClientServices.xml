@@ -117,7 +117,8 @@ along with this software (see the LICENSE.md file). If not, see
             const memberIds = Object.keys(memberLevels)
             const reach = [cf.makeCondition('ownerUserId', 'equals', userId)]
             if (memberIds.length) reach.push(cf.makeCondition('emailAccountId', 'in', memberIds))
-            const rows = Array.from(ec.entity.find('moqui.basic.email.EmailAccount').condition(cf.makeCondition(reach, 'or'))
+            // with each one's sync state (lastSyncDate, lastSyncError: EmailAccountSync)
+            const rows = Array.from(ec.entity.find('moqui.basic.email.EmailAccountAndSync').condition(cf.makeCondition(reach, 'or'))
                     .condition(cf.makeCondition('statusId', 'not-equals', 'EasRemoved', true)).list())
             const defaultFiling = (kind) => kind === 'EakExternal' ? 'ErfLinkedOnly' : (kind === 'EakInternal' ? null : 'ErfAllMatches')
             for (const row of rows) {
@@ -139,7 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (includeRemoved) {
                 // the owner's removed accounts, whose mail was kept: only to delete them
-                for (const row of ec.entity.find('moqui.basic.email.EmailAccount').condition('ownerUserId', userId)
+                for (const row of ec.entity.find('moqui.basic.email.EmailAccountAndSync').condition('ownerUserId', userId)
                         .condition('statusId', 'EasRemoved').list()) {
                     accountList.push({emailAccountId: row.emailAccountId, ownerUserId: row.ownerUserId ?? null,
                         ownerPartyId: row.ownerPartyId ?? null, accountKindEnumId: row.accountKindEnumId ?? null,
@@ -369,6 +370,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="emailServerId"/></out-parameters>
         <actions><script><![CDATA[
+            // what is to change on the account's EmailAccountSync row (its sync and quota state), when anything
+            let syncState = null
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
@@ -399,7 +402,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const next = text === '' || text === '0' ? null : text
                 if (String(account.quotaBytes ?? '') !== String(next ?? '')) {
                     account.set('quotaBytes', next)
-                    account.set('quotaFullDate', null)
+                    syncState = Object.assign(syncState || {}, {quotaFullDate: null})
                 }
             }
             if (isInternal) {
@@ -549,14 +552,20 @@ along with this software (see the LICENSE.md file). If not, see
                 // worth a try: a sign-in that failed, or a server that could not be reached, is tried again
                 if (secretCleared) {
                     account.set('statusId', 'EasAuthFailed')
-                    account.set('lastSyncError', ec.l10n.localize('The server changed: enter the password again, or sign in with the provider again'))
+                    syncState = Object.assign(syncState || {}, {lastSyncError: ec.l10n.localize('The server changed: enter the password again, or sign in with the provider again')})
                 } else if (!given(statusId) && ['EasAuthFailed', 'EasError'].includes(account.statusId)) {
                     account.set('statusId', 'EasActive')
-                    account.set('lastSyncError', null)
+                    syncState = Object.assign(syncState || {}, {lastSyncError: null})
                 }
             }
             if (given(syncIntervalMinutes)) account.set('syncIntervalMinutes', blank(syncIntervalMinutes))
             account.update()
+            // the sync and quota state is the account's EmailAccountSync row (plans/archive/Data-Model-Review.md D4)
+            if (syncState) {
+                const state = ec.entity.makeValue('moqui.basic.email.EmailAccountSync')
+                state.setFields(Object.assign({emailAccountId: account.emailAccountId}, syncState), true, null, null)
+                state.createOrUpdate()
+            }
         ]]></script></actions>
     </service>
 
@@ -624,8 +633,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (!account.ownerUserId && ec.user.userId) account.set('ownerUserId', ec.user.userId)
             account.update()
             ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
-            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
-                    .conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: now})
+            // every grant that has not ended: a current one ends now, a scheduled one at its own start (an empty period),
+            // so none starts on the removed account
+            const cf = ec.entity.conditionFactory
+            for (const grant of ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
+                    .condition(cf.makeCondition([cf.makeCondition('thruDate', 'is-null', null),
+                        cf.makeCondition('thruDate', 'greater', now)], 'or')).forUpdate(true).list())
+                grant.set('thruDate', Number(grant.fromDate) > Number(now) ? grant.fromDate : now).update()
             if (ownedServer) ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', ownedServer)
                     .updateAll({mailPassword: null, smtpPassword: null, oauthRefreshToken: null})
             const messageCount = ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', emailAccountId).count()
@@ -676,12 +690,17 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.entity.find('moqui.basic.email.EmailIdentity').condition('emailAccountId', emailAccountId).deleteAll()
                 const ruleIds = Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId)
                         .selectField('emailRuleId').list()).map((row) => row.emailRuleId)
-                if (ruleIds.length) ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', 'in', ruleIds).deleteAll()
+                if (ruleIds.length) {
+                    ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', 'in', ruleIds).deleteAll()
+                    ec.entity.find('moqui.basic.email.EmailRuleCondition').condition('emailRuleId', 'in', ruleIds).deleteAll()
+                    ec.entity.find('moqui.basic.email.EmailRuleAction').condition('emailRuleId', 'in', ruleIds).deleteAll()
+                }
                 ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailAccountId', emailAccountId).deleteAll()
+                ec.entity.find('moqui.basic.email.EmailAccountSync').condition('emailAccountId', emailAccountId).deleteAll()
                 ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).deleteAll()
                 if (ownedServer && ec.entity.find('moqui.basic.email.EmailAccount').condition('emailServerId', ownedServer).count() === 0) {
                     ec.entity.find('moqui.basic.email.EmailServerAccessToken').condition('emailServerId', ownedServer).deleteAll()
@@ -860,7 +879,7 @@ along with this software (see the LICENSE.md file). If not, see
             transferred = false
             const me = ec.user.userId
             if (!me) { ec.message.addError('Sign in to change a mail account\'s owner'); return }
-            const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).disableAuthz().one()
+            const row = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).disableAuthz().one()
             if (row == null || row.ownerUserId !== fromUserId) { ec.message.addError(`Email account ${emailAccountId} is not owned by ${fromUserId}`); return }
             if (fromUserId !== me && !ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE')) {
                 ec.message.addError('EMAIL_ACCOUNT_OWNER_CHANGE is required to change another user\'s mail account'); return }
@@ -875,8 +894,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers').parameter('userIdList', [toUserId])
                     .disableAuthz().call()?.anyExternal !== false) {
                 ec.message.addError(`User ${toUserId} cannot own a mail account: an external user`); return }
-            ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).condition('userId', toUserId)
-                    .conditionDate('fromDate', 'thruDate', null).disableAuthz().updateAll({thruDate: ec.user.nowTimestamp})
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, toUserId)
+            const members = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId).condition('userId', toUserId)
+                    .conditionDate('fromDate', 'thruDate', null).disableAuthz().list()
+            if (members.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (members.length) {
+                members[0].set('thruDate', ec.user.nowTimestamp)
+                members[0].update()
+            }
             row.ownerUserId = toUserId
             row.update()
             transferred = true
@@ -890,11 +915,15 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="userId" required="true"/>
+            <parameter name="emailAccountUserId"/>
             <parameter name="permissionEnumId" default-value="EapRead"/>
         </in-parameters>
-        <out-parameters><parameter name="fromDate" type="Timestamp"/></out-parameters>
+        <out-parameters><parameter name="fromDate" type="Timestamp"/><parameter name="emailAccountUserId"/></out-parameters>
         <actions><script><![CDATA[
             if (!['EapRead', 'EapSend', 'EapManage'].includes(permissionEnumId)) { ec.message.addError(`Unknown permission ${permissionEnumId}`); return }
+            // Serialize with changes of account kind and ownership, then with direct edits of this user's periods.
+            ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).one()
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, userId)
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
@@ -906,15 +935,23 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(`User ${userId} not found`); return }
             const current = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
                     .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).list()
+            if (current.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (emailAccountUserId && current[0]?.emailAccountUserId !== emailAccountUserId) {
+                ec.message.addError('The mail account grant changed'); return }
             if (current.length) {
-                for (const row of current) { row.set('permissionEnumId', permissionEnumId); row.update() }
-                fromDate = current[0].fromDate
+                const member = current[0]
+                member.set('permissionEnumId', permissionEnumId)
+                member.update()
+                emailAccountUserId = member.emailAccountUserId
+                fromDate = member.fromDate
                 return
             }
             const row = ec.entity.makeValue('moqui.basic.email.EmailAccountUser')
+            row.setSequencedIdPrimary()
             row.setFields({emailAccountId: emailAccountId, userId: userId, fromDate: ec.user.nowTimestamp,
                 permissionEnumId: permissionEnumId}, false, null, null)
             row.create()
+            emailAccountUserId = row.emailAccountUserId
             fromDate = row.fromDate
             // the user's mail change cursor starts again, so a client reads the account it now has
             ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
@@ -926,19 +963,31 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="userId" required="true"/>
+            <parameter name="emailAccountUserId"/>
         </in-parameters>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
             removedCount = 0
+            // Serialize with changes of account kind and ownership, then with direct edits of this user's periods.
+            ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).forUpdate(true).one()
+            ec.entity.lockGrantPeriods('moqui.basic.email.EmailAccountUser', emailAccountId, userId)
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess')
                     .parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
             if (!(access.level >= 1)) { ec.message.addError(`Email account ${emailAccountId} not found`); return }
             if (access.level < 3 && userId !== ec.user.userId) { ec.message.addError(`You may not change who shares email account ${emailAccountId}`); return }
-            removedCount = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
-                    .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).updateAll({thruDate: ec.user.nowTimestamp})
+            const current = ec.entity.find('moqui.basic.email.EmailAccountUser').condition('emailAccountId', emailAccountId)
+                    .condition('userId', userId).conditionDate('fromDate', 'thruDate', null).list()
+            if (current.length > 1) { ec.message.addError('More than one current mail account grant'); return }
+            if (!current.length) return
+            const member = current[0]
+            if (emailAccountUserId && member.emailAccountUserId !== emailAccountUserId) {
+                ec.message.addError('The mail account grant changed'); return }
+            member.set('thruDate', ec.user.nowTimestamp)
+            member.update()
+            removedCount = 1
             // the user's mail change cursor starts again, so a client drops the account's mail
-            if (removedCount) ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
+            ec.service.sync().name('org.moqui.mail.EmailClientServices.reset#MailChanges').parameter('userIdList', [userId]).disableAuthz().call()
         ]]></script></actions>
     </service>
 
@@ -992,7 +1041,11 @@ along with this software (see the LICENSE.md file). If not, see
             })
             if (success && ['EasAuthFailed', 'EasError'].includes(access.account.statusId)) {
                 ec.service.sync().name('update#moqui.basic.email.EmailAccount').parameters({emailAccountId: emailAccountId,
-                    statusId: 'EasActive', lastSyncError: null}).disableAuthz().call()
+                    statusId: 'EasActive'}).disableAuthz().call()
+                // the error is the account's sync state (EmailAccountSync)
+                const state = ec.entity.makeValue('moqui.basic.email.EmailAccountSync')
+                state.setFields({emailAccountId: emailAccountId, lastSyncError: null}, true, null, null)
+                state.createOrUpdate()
             }
         ]]></script></actions>
     </service>
@@ -1163,7 +1216,7 @@ along with this software (see the LICENSE.md file). If not, see
                     // the placeholder made with the account, never on the server and with no mail, is not kept as a folder
                     const placeholder = !previous.folderPath &&
                             ec.entity.find('moqui.basic.email.EmailMessage').condition('emailFolderId', previous.emailFolderId).count() === 0 &&
-                            ec.entity.find('moqui.basic.email.EmailMessage').condition('remoteFolderId', previous.emailFolderId).count() === 0 &&
+                            ec.entity.find('moqui.basic.email.EmailMessageRemote').condition('remoteFolderId', previous.emailFolderId).count() === 0 &&
                             ec.entity.find(FOLDER).condition('parentFolderId', previous.emailFolderId).count() === 0
                     if (placeholder) {
                         ec.entity.find('moqui.basic.email.EmailRemoteChange').condition('emailFolderId', previous.emailFolderId).deleteAll()
@@ -1917,7 +1970,7 @@ along with this software (see the LICENSE.md file). If not, see
             const FIELDS = ['emailMessageId', 'rootEmailMessageId', 'parentEmailMessageId', 'emailAccountId', 'emailFolderId',
                 'emailIdentityId', 'statusId', 'emailTypeEnumId', 'messageId', 'subject', 'body', 'bodyText', 'contentType', 'fromAddress',
                 'fromName', 'toAddresses', 'ccAddresses', 'bccAddresses', 'inReplyTo', 'referencesHeader', 'isRead', 'isFlagged',
-                'isAnswered', 'hasAttachment', 'snippet', 'messageSize', 'sendError', 'remoteUid'].concat(DATE_FIELDS)
+                'isAnswered', 'hasAttachment', 'snippet', 'messageSize', 'sendError'].concat(DATE_FIELDS)
             const toMillis = (value) => {
                 if (value == null || value === '') return null
                 if (typeof value === 'number') return value
@@ -2028,9 +2081,14 @@ along with this software (see the LICENSE.md file). If not, see
                 labels[label.emailLabelId] = {emailLabelId: label.emailLabelId, labelName: label.labelName ?? null, color: label.color ?? null}
             const labelsOf = {}
             for (const row of joins) if (labels[row.emailLabelId]) (labelsOf[row.emailMessageId] ||= []).push(labels[row.emailLabelId])
+            // the IMAP UID, where the server has the message (EmailMessageRemote)
+            const remoteUids = {}
+            for (const row of ec.entity.find('moqui.basic.email.EmailMessageRemote').condition('emailMessageId', 'in', ids).list())
+                remoteUids[row.emailMessageId] = row.remoteUid ?? null
             for (const row of rows) {
                 const message = {}
                 for (const field of FIELDS.concat(includeHeaders ? ['headersString'] : [])) message[field] = row[field] ?? null
+                message.remoteUid = remoteUids[row.emailMessageId] ?? null
                 for (const field of DATE_FIELDS) message[field] = toMillis(row[field])
                 message.unsubscribeMethod = unsubscribeOf(row.headersString)
                 message.fromVerdict = fromVerdictOf(row)
@@ -2163,7 +2221,7 @@ along with this software (see the LICENSE.md file). If not, see
             last sync. A POP3 account is fetch-only into the Inbox, by
             UIDL. Each message, folder and account is on its own: one that fails is logged and the rest go on; a
             refused sign-in marks the account EasAuthFailed with lastSyncError. No two syncs of an account run at once
-            (syncLockedUntil): a second one reports busy. pushOnly makes only the queued changes; inboxOnly reads the
+            (the MailSync lease): a second one reports busy. pushOnly makes only the queued changes; inboxOnly reads the
             Inbox (and the other folders only when mail left it). A POP3 account of a provider sign-in uses AUTH XOAUTH2.
 
             Live progress for a screen ("Syncing 1,204 of 8,000"): a NotificationMessage on the topic emailSyncProgress
@@ -2793,6 +2851,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             ec.entity.find('moqui.basic.email.EmailMessageAttachment').condition('emailMessageId', 'in', ids).deleteAll()
             ec.entity.find('moqui.basic.email.EmailMessageLabel').condition('emailMessageId', 'in', ids).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailMessageRemote').condition('emailMessageId', 'in', ids).deleteAll()
             // the thread's own references among the ones going, then the rows
             ec.entity.find(MESSAGE).condition('emailMessageId', 'in', ids).updateAll({rootEmailMessageId: null, parentEmailMessageId: null})
             ec.entity.find(MESSAGE).condition('emailMessageId', 'in', ids).deleteAll()
@@ -2807,9 +2866,9 @@ along with this software (see the LICENSE.md file). If not, see
             const ids = emailMessageIdList.filter((id) => id)
             if (!ids.length) return
             ec.entity.find('moqui.basic.email.EmailMessageLabel').condition('emailMessageId', 'in', ids).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailMessageRemote').condition('emailMessageId', 'in', ids).deleteAll()
             ec.entity.find('moqui.basic.email.EmailMessage').condition('emailMessageId', 'in', ids)
-                    .updateAll({emailAccountId: null, emailFolderId: null, emailIdentityId: null, emailServerId: null,
-                        remoteFolderId: null, remoteUid: null})
+                    .updateAll({emailAccountId: null, emailFolderId: null, emailIdentityId: null, emailServerId: null})
         ]]></script></actions>
     </service>
 
@@ -3607,11 +3666,12 @@ along with this software (see the LICENSE.md file). If not, see
                 draft.setFields(fields, true, null, null)
             } else {
                 // a draft moved to another account leaves the old one's server
-                if (accountChanged && draft.remoteFolderId) {
+                const remote = accountChanged ? ec.entity.find('moqui.basic.email.EmailMessageRemote')
+                        .condition('emailMessageId', draft.emailMessageId).one() : null
+                if (remote != null && remote.remoteFolderId) {
                     ec.service.sync().name('org.moqui.mail.EmailClientServices.push#RemoteChanges').parameters({emailAccountId: draft.emailAccountId,
                         changeType: 'delete', emailMessageIdList: [draft.emailMessageId]}).disableAuthz().call()
-                    fields.remoteFolderId = null
-                    fields.remoteUid = null
+                    remote.delete()
                 }
                 draft.setFields(fields, true, null, null)
             }
@@ -4313,8 +4373,10 @@ along with this software (see the LICENSE.md file). If not, see
         are still accepted in a rule with no app to do them, which logs and skips them. -->
     <service verb="normalize" noun="EmailRule">
         <description>Internal, for create#EmailRule, update#EmailRule and test#EmailRule: the conditions and actions of a
-            rule checked and in their stored form, or an error saying what is wrong. A conditionsJson or actionsJson text is
-            read as the list. conditionsOnly checks only the conditions (a rule tried before it has actions).</description>
+            rule checked and in their normal form (conditionList of {field, operator, value, header}, actionList of
+            {action, value}), or an error saying what is wrong. A conditionsJson or actionsJson text (what an editor sends)
+            is read as the list. conditionsOnly checks only the conditions (a rule tried before it has actions).
+            store#EmailRuleLines keeps them as rows.</description>
         <in-parameters>
             <parameter name="conditionList" type="List"/>
             <parameter name="actionList" type="List"/>
@@ -4323,8 +4385,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="conditionsOnly" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="conditionsJson"/>
-            <parameter name="actionsJson"/>
+            <parameter name="conditionList" type="List"/>
+            <parameter name="actionList" type="List"/>
         </out-parameters>
         <actions><script><![CDATA[
             const FIELDS = ['from', 'to', 'cc', 'subject', 'body', 'hasAttachment', 'listId', 'size', 'header']
@@ -4342,8 +4404,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const givenConditions = listOf(conditionList, conditionsJson)
             const givenActions = listOf(actionList, actionsJson)
-            conditionsJson = null
-            actionsJson = null
+            conditionList = null
+            actionList = null
             if (givenConditions == null) { ec.message.addError(ec.l10n.localize('The rule conditions are not a list')); return }
             if (givenActions == null) { ec.message.addError(ec.l10n.localize('The rule actions are not a list')); return }
             const conditions = []
@@ -4373,7 +4435,7 @@ along with this software (see the LICENSE.md file). If not, see
                 conditions.push(condition)
             }
             if (!conditions.length) { ec.message.addError(ec.l10n.localize('A rule needs a condition')); return }
-            if (conditionsOnly) { conditionsJson = JSON.stringify(conditions); return }
+            if (conditionsOnly) { conditionList = conditions; return }
             const actions = []
             for (const given of givenActions) {
                 if (given == null || typeof given !== 'object') { ec.message.addError(ec.l10n.localize('Each rule action is an {action, value}')); return }
@@ -4386,8 +4448,89 @@ along with this software (see the LICENSE.md file). If not, see
                 actions.push(value ? {action: action, value: value} : {action: action})
             }
             if (!actions.length) { ec.message.addError(ec.l10n.localize('A rule needs an action')); return }
-            conditionsJson = JSON.stringify(conditions)
-            actionsJson = JSON.stringify(actions)
+            conditionList = conditions
+            actionList = actions
+        ]]></script></actions>
+    </service>
+    <service verb="store" noun="EmailRuleLines" allow-remote="false">
+        <description>Internal (authorization disabled), for create#EmailRule, update#EmailRule and a component's own rules
+            (demo data): a rule's conditions and actions, normalized by normalize#EmailRule, as its EmailRuleCondition and
+            EmailRuleAction rows in place of those it had. The folder of a moveToFolder and the label of an addLabel are
+            kept by id when the rule's account has one of that id, path or name, else by the name given.</description>
+        <in-parameters>
+            <parameter name="emailRuleId" required="true"/>
+            <parameter name="conditionList" type="List"/>
+            <parameter name="actionList" type="List"/>
+            <parameter name="conditionsJson" allow-html="any"/>
+            <parameter name="actionsJson" allow-html="any"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('store#EmailRuleLines is internal')); return }
+            const rule = ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', emailRuleId).one()
+            if (rule == null) { ec.message.addError(`Email rule ${emailRuleId} not found`); return }
+            const normal = ec.service.sync().name('org.moqui.mail.EmailClientServices.normalize#EmailRule').parameters({
+                conditionList: conditionList, actionList: actionList, conditionsJson: conditionsJson, actionsJson: actionsJson}).call()
+            if (ec.message.hasError()) return
+            const accountId = rule.emailAccountId || null
+            const folders = accountId ? Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', accountId)
+                    .orderBy('sequenceNum,emailFolderId').list()) : []
+            const labels = accountId ? Array.from(ec.entity.find('moqui.basic.email.EmailLabel').condition('emailAccountId', accountId).list()) : []
+            // as run#EmailRules finds them: by id, then path, then name ignoring case
+            const findFolder = (value) => folders.find((folder) => folder.emailFolderId === value)
+                    || folders.find((folder) => folder.folderPath && folder.folderPath === value)
+                    || folders.find((folder) => String(folder.folderName || '').toLowerCase() === String(value).toLowerCase()) || null
+            const findLabel = (value) => labels.find((known) => known.emailLabelId === value)
+                    || labels.find((known) => String(known.labelName || '').toLowerCase() === String(value).toLowerCase()) || null
+            ec.entity.find('moqui.basic.email.EmailRuleCondition').condition('emailRuleId', emailRuleId).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailRuleAction').condition('emailRuleId', emailRuleId).deleteAll()
+            Array.from(normal.conditionList || []).forEach((condition, index) => {
+                const row = ec.entity.makeValue('moqui.basic.email.EmailRuleCondition')
+                row.setFields({emailRuleId: emailRuleId, conditionSeq: index + 1, fieldCode: condition.field,
+                    headerName: condition.header ?? null, operatorCode: condition.operator, conditionValue: condition.value ?? ''}, false, null, null)
+                row.create()
+            })
+            Array.from(normal.actionList || []).forEach((action, index) => {
+                const folder = action.action === 'moveToFolder' ? findFolder(action.value) : null
+                const label = action.action === 'addLabel' ? findLabel(action.value) : null
+                const row = ec.entity.makeValue('moqui.basic.email.EmailRuleAction')
+                row.setFields({emailRuleId: emailRuleId, actionSeq: index + 1, actionCode: action.action,
+                    emailFolderId: folder ? folder.emailFolderId : null, emailLabelId: label ? label.emailLabelId : null,
+                    actionValue: folder || label ? null : (action.value ?? null)}, false, null, null)
+                row.create()
+            })
+        ]]></script></actions>
+    </service>
+    <service verb="get" noun="EmailRuleLines" allow-remote="false">
+        <description>Internal, for the rule services: the conditions and actions of rules, from their rows, in the form
+            normalize#EmailRule gives (an action's value is its folder's or label's id when it has one). lineMap is by
+            emailRuleId; an action whose folder or label is gone has missing true.</description>
+        <in-parameters><parameter name="emailRuleIdList" type="List" required="true"/></in-parameters>
+        <out-parameters><parameter name="lineMap" type="Map"/></out-parameters>
+        <actions><script><![CDATA[
+            lineMap = {}
+            const ids = Array.from(emailRuleIdList || []).filter((id) => id)
+            if (!ids.length) return
+            for (const id of ids) lineMap[id] = {conditionList: [], actionList: []}
+            for (const row of ec.entity.find('moqui.basic.email.EmailRuleCondition').condition('emailRuleId', 'in', ids)
+                    .orderBy('emailRuleId').orderBy('conditionSeq').list()) {
+                const condition = {field: row.fieldCode, operator: row.operatorCode, value: row.conditionValue ?? ''}
+                if (row.fieldCode === 'header') condition.header = row.headerName ?? null
+                lineMap[row.emailRuleId].conditionList.push(condition)
+            }
+            const actionRows = Array.from(ec.entity.find('moqui.basic.email.EmailRuleAction').condition('emailRuleId', 'in', ids)
+                    .orderBy('emailRuleId').orderBy('actionSeq').list())
+            const folderIds = actionRows.map((row) => row.emailFolderId).filter((id) => id)
+            const labelIds = actionRows.map((row) => row.emailLabelId).filter((id) => id)
+            const folders = new Set(folderIds.length ? Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailFolderId', 'in', folderIds)
+                    .selectField('emailFolderId').list()).map((row) => row.emailFolderId) : [])
+            const labels = new Set(labelIds.length ? Array.from(ec.entity.find('moqui.basic.email.EmailLabel').condition('emailLabelId', 'in', labelIds)
+                    .selectField('emailLabelId').list()).map((row) => row.emailLabelId) : [])
+            for (const row of actionRows) {
+                const value = row.emailFolderId || row.emailLabelId || row.actionValue || ''
+                const action = value ? {action: row.actionCode, value: value} : {action: row.actionCode}
+                if ((row.emailFolderId && !folders.has(row.emailFolderId)) || (row.emailLabelId && !labels.has(row.emailLabelId))) action.missing = true
+                lineMap[row.emailRuleId].actionList.push(action)
+            }
         ]]></script></actions>
     </service>
     <service verb="get" noun="EmailRuleAccess">
@@ -4414,7 +4557,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="EmailRules">
         <description>The rules the current user may change, in order: their own, and those on the accounts they manage
             (emailAccountId for one account's, which also lists the user's rules on all accounts). Each has its fields,
-            conditionList, actionList, accountName (null for all accounts) and isOwner.</description>
+            conditionList, actionList (an action whose folder or label is gone has missing true), accountName (null for all
+            accounts) and isOwner.</description>
         <in-parameters><parameter name="emailAccountId"/></in-parameters>
         <out-parameters><parameter name="ruleList" type="List"><parameter name="rule" type="Map"/></parameter></out-parameters>
         <actions><script><![CDATA[
@@ -4429,8 +4573,9 @@ along with this software (see the LICENSE.md file). If not, see
             const reach = [cf.makeCondition('ownerUserId', 'equals', ec.user.userId)]
             if (managed.length) reach.push(cf.makeCondition('emailAccountId', 'in', managed))
             let find = ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
-            const parse = (text) => { try { const list = JSON.parse(text || '[]'); return Array.isArray(list) ? list : [] } catch (err) { return [] } }
             const rules = Array.from(find.orderBy('sequenceNum').orderBy('emailRuleId').list())
+            const lines = rules.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+                    .parameter('emailRuleIdList', rules.map((row) => row.emailRuleId)).call().lineMap : {}
             const uses = {}
             if (rules.length) for (const use of ec.entity.find('moqui.basic.email.EmailRuleUse')
                     .condition('emailRuleId', 'in', rules.map((row) => row.emailRuleId)).list()) uses[use.emailRuleId] = use
@@ -4438,10 +4583,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (emailAccountId && row.emailAccountId && row.emailAccountId !== emailAccountId) continue
                 ruleList.push({emailRuleId: row.emailRuleId, ruleName: row.ruleName ?? null, emailAccountId: row.emailAccountId ?? null,
                     accountName: row.emailAccountId ? (names[row.emailAccountId] ?? null) : null, ownerUserId: row.ownerUserId ?? null,
-                    isOwner: row.ownerUserId === ec.user.userId, sequenceNum: row.sequenceNum ?? null, enabled: row.enabled !== 'N',
+                    isOwner: row.ownerUserId === ec.user.userId, sequenceNum: row.sequenceNum ?? null, enabled: row.disabled !== 'Y',
                     matchAllEnumId: row.matchAllEnumId || 'ErmAll', stopProcessing: row.stopProcessing === 'Y',
-                    matchedCount: Number(uses[row.emailRuleId]?.matchedCount ?? 0), conditionList: parse(row.conditionsJson),
-                    actionList: parse(row.actionsJson)})
+                    matchedCount: Number(uses[row.emailRuleId]?.matchedCount ?? 0),
+                    conditionList: Array.from(lines[row.emailRuleId]?.conditionList ?? []), actionList: Array.from(lines[row.emailRuleId]?.actionList ?? [])})
             }
         ]]></script></actions>
     </service>
@@ -4483,11 +4628,12 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.makeValue('moqui.basic.email.EmailRule')
             row.setSequencedIdPrimary()
             row.setFields({ownerUserId: ec.user.userId, emailAccountId: emailAccountId || null, ruleName: String(ruleName).trim(),
-                sequenceNum: sequenceNum, enabled: enabled === 'N' || enabled === false ? 'N' : 'Y', matchAllEnumId: matchAllEnumId,
-                conditionsJson: normal.conditionsJson, actionsJson: normal.actionsJson,
+                sequenceNum: sequenceNum, disabled: enabled === 'N' || enabled === false ? 'Y' : null, matchAllEnumId: matchAllEnumId,
                 stopProcessing: stopProcessing === 'Y' || stopProcessing === true ? 'Y' : 'N'}, false, null, null)
             row.create()
             emailRuleId = row.emailRuleId
+            ec.service.sync().name('org.moqui.mail.EmailClientServices.store#EmailRuleLines').parameters({emailRuleId: emailRuleId,
+                conditionList: normal.conditionList, actionList: normal.actionList}).disableAuthz().call()
         ]]></script></actions>
     </service>
     <service verb="update" noun="EmailRule">
@@ -4521,18 +4667,23 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const conditionsGiven = conditionList != null || conditionsJson != null
             const actionsGiven = actionList != null || actionsJson != null
+            let normal = null
             if (conditionsGiven || actionsGiven) {
-                const normal = ec.service.sync().name('org.moqui.mail.EmailClientServices.normalize#EmailRule').parameters({
-                    conditionList: conditionList, actionList: actionList,
-                    conditionsJson: conditionsGiven ? conditionsJson : row.conditionsJson, actionsJson: actionsGiven ? actionsJson : row.actionsJson}).call()
+                const stored = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+                        .parameter('emailRuleIdList', [emailRuleId]).call().lineMap[emailRuleId]
+                normal = ec.service.sync().name('org.moqui.mail.EmailClientServices.normalize#EmailRule').parameters({
+                    conditionList: conditionsGiven ? conditionList : Array.from(stored.conditionList),
+                    actionList: actionsGiven ? actionList : Array.from(stored.actionList).map((action) => action.value ? {action: action.action, value: action.value} : {action: action.action}),
+                    conditionsJson: conditionsGiven ? conditionsJson : null, actionsJson: actionsGiven ? actionsJson : null}).call()
                 if (ec.message.hasError()) return
-                row.set('conditionsJson', normal.conditionsJson)
-                row.set('actionsJson', normal.actionsJson)
             }
-            if (enabled != null) row.set('enabled', enabled === 'N' || enabled === false || enabled === 'false' ? 'N' : 'Y')
+            // the parameter is the interface's enabled; the row keeps disabled (empty is enabled)
+            if (enabled != null) row.set('disabled', enabled === 'N' || enabled === false || enabled === 'false' ? 'Y' : null)
             if (stopProcessing != null) row.set('stopProcessing', stopProcessing === 'Y' || stopProcessing === true || stopProcessing === 'true' ? 'Y' : 'N')
             if (sequenceNum != null && sequenceNum !== '') row.set('sequenceNum', Number(sequenceNum))
             row.update()
+            if (normal) ec.service.sync().name('org.moqui.mail.EmailClientServices.store#EmailRuleLines').parameters({emailRuleId: emailRuleId,
+                conditionList: normal.conditionList, actionList: normal.actionList}).disableAuthz().call()
         ]]></script></actions>
     </service>
     <service verb="delete" noun="EmailRule">
@@ -4544,6 +4695,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (check.rule == null) { ec.message.addError(`Email rule ${emailRuleId} not found`); return }
             if (!check.canChange) { ec.message.addError(`You may not delete email rule ${emailRuleId}`); return }
             ec.entity.find('moqui.basic.email.EmailRuleUse').condition('emailRuleId', emailRuleId).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailRuleCondition').condition('emailRuleId', emailRuleId).deleteAll()
+            ec.entity.find('moqui.basic.email.EmailRuleAction').condition('emailRuleId', emailRuleId).deleteAll()
             ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', emailRuleId).deleteAll()
         ]]></script></actions>
     </service>
@@ -4638,12 +4791,17 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!Array.isArray(conditions) || !conditions.length) { ec.message.addError(ec.l10n.localize('The rule conditions are not a list')); return }
                 rules.push({id: null, name: 'the rule', all: matchAllEnumId !== 'ErmAny', stop: false, conditions: conditions, actions: []})
             }
-            for (const row of conditionsJson ? [] : ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
-                    .orderBy('sequenceNum').orderBy('emailRuleId').list()) {
-                if (emailRuleId ? row.emailRuleId !== emailRuleId : row.enabled === 'N') continue
+            const ruleRows = (conditionsJson ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
+                    .orderBy('sequenceNum').orderBy('emailRuleId').list()))
+                    .filter((row) => emailRuleId ? row.emailRuleId === emailRuleId : row.disabled !== 'Y')
+            const ruleLines = ruleRows.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+                    .parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
+            for (const row of ruleRows) {
                 try {
-                    const conditions = JSON.parse(row.conditionsJson || '[]'), actions = JSON.parse(row.actionsJson || '[]')
-                    if (!Array.isArray(conditions) || !Array.isArray(actions) || !conditions.length) throw new Error('no conditions')
+                    const conditions = Array.from(ruleLines[row.emailRuleId]?.conditionList ?? [])
+                    const actions = Array.from(ruleLines[row.emailRuleId]?.actionList ?? []).map((action) =>
+                            action.value ? {action: action.action, value: action.value} : {action: action.action})
+                    if (!conditions.length) throw new Error('no conditions')
                     rules.push({id: row.emailRuleId, name: row.ruleName || row.emailRuleId, all: row.matchAllEnumId !== 'ErmAny',
                         stop: row.stopProcessing === 'Y', conditions: conditions, actions: actions, owner: row.ownerUserId ?? null})
                 } catch (err) {
@@ -4920,7 +5078,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (dryRun) return
             // the counts apart from the rules (EmailRuleUse), each under a lock of its rule's row, so two runs at once
-            // count both (plans/Data-Model-Review.md, fault T7)
+            // count both (plans/archive/Data-Model-Review.md, fault T7)
             for (const ruleId of Object.keys(matched)) {
                 const rule = ec.entity.find('moqui.basic.email.EmailRule').condition('emailRuleId', ruleId).forUpdate(true).one()
                 if (rule == null) continue
@@ -4980,13 +5138,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
                 if (check.rule == null) { ec.message.addError(`Email rule ${emailRuleId} not found`); return }
                 if (!check.canChange) { ec.message.addError(`You may not try email rule ${emailRuleId}`); return }
-                conditions = check.rule.conditionsJson
+                conditions = Array.from(ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+                        .parameter('emailRuleIdList', [emailRuleId]).call().lineMap[emailRuleId]?.conditionList ?? [])
                 if (!match) match = check.rule.matchAllEnumId || 'ErmAll'
                 if (!accountId) accountId = check.rule.emailAccountId || null
             }
             if (conditionList != null || conditionsJson != null) conditions = null
             const normal = ec.service.sync().name('org.moqui.mail.EmailClientServices.normalize#EmailRule').parameters({
-                conditionList: conditionList, conditionsJson: conditions ?? conditionsJson, conditionsOnly: true}).call()
+                conditionList: conditions ?? conditionList, conditionsJson: conditionsJson, conditionsOnly: true}).call()
             if (ec.message.hasError()) return
             if (!match) match = 'ErmAll'
             if (!['ErmAll', 'ErmAny'].includes(match)) { ec.message.addError(`Unknown rule match ${match}`); return }
@@ -5004,7 +5163,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const newest = Math.min(Math.max(Number(limit) || 50, 1), 1000)
             const result = ec.service.sync().name('org.moqui.mail.EmailClientServices.run#EmailRules').parameters({emailFolderId: emailFolderId,
-                dryRun: true, conditionsJson: normal.conditionsJson, matchAllEnumId: match, limit: newest}).call()
+                dryRun: true, conditionsJson: JSON.stringify(Array.from(normal.conditionList || [])), matchAllEnumId: match, limit: newest}).call()
             if (ec.message.hasError()) return
             matchList = Array.from(result.matchList || []).map((found) => ({emailMessageId: found.emailMessageId, store: found.store ?? 'email',
                 threadId: found.threadId ?? found.emailMessageId, rootEmailMessageId: found.rootEmailMessageId ?? found.emailMessageId,
@@ -5098,11 +5257,15 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.message.hasError()) return
             if (!(access.level >= 1)) { ec.message.addError(`Email account ${accountId} not found`); return }
             if (access.level < 3) { ec.message.addError(`You may not add rules to email account ${accountId}`); return }
-            const existing = Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', accountId).list())
-                    .find((rule) => { try { const conditions = JSON.parse(rule.conditionsJson || '[]'), actions = JSON.parse(rule.actionsJson || '[]')
-                        return conditions.length === 1 && conditions[0].field === 'from' && conditions[0].operator === 'is'
-                            && String(conditions[0].value).toLowerCase() === address.toLowerCase() && actions.some((action) => action.action === 'markSpam')
-                    } catch (err) { return false } })
+            const accountRules = Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition('emailAccountId', accountId).list())
+            const accountLines = accountRules.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+                    .parameter('emailRuleIdList', accountRules.map((rule) => rule.emailRuleId)).call().lineMap : {}
+            const existing = accountRules.find((rule) => {
+                const conditions = Array.from(accountLines[rule.emailRuleId]?.conditionList ?? [])
+                const actions = Array.from(accountLines[rule.emailRuleId]?.actionList ?? [])
+                return conditions.length === 1 && conditions[0].field === 'from' && conditions[0].operator === 'is'
+                    && String(conditions[0].value).toLowerCase() === address.toLowerCase() && actions.some((action) => action.action === 'markSpam')
+            })
             if (existing) {
                 emailRuleId = existing.emailRuleId
             } else {
@@ -5495,7 +5658,7 @@ along with this software (see the LICENSE.md file). If not, see
             const row = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
             if (row == null) return
             const toMillis = (value) => value == null || value === '' ? null : Number(value)
-            outOfOffice = {emailAccountId: emailAccountId, enabled: row.enabled === 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
+            outOfOffice = {emailAccountId: emailAccountId, enabled: row.disabled !== 'Y', fromDate: toMillis(row.fromDate), thruDate: toMillis(row.thruDate),
                 subject: row.subject ?? null, bodyHtml: row.bodyHtml ?? null, internalBodyHtml: row.internalBodyHtml ?? null,
                 replyOncePerDays: row.replyOncePerDays ?? null, replyAudienceEnumId: row.replyAudienceEnumId || 'EraEveryone',
                 internalDomains: row.internalDomains || null}
@@ -5545,7 +5708,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!domains.includes(domain)) domains.push(domain)
             }
             const row = ec.entity.makeValue('moqui.basic.email.EmailOutOfOffice')
-            row.setFields({emailAccountId: emailAccountId, enabled: enabled ? 'Y' : 'N', fromDate: fromDate, thruDate: thruDate, subject: subject,
+            row.setFields({emailAccountId: emailAccountId, disabled: enabled ? null : 'Y', fromDate: fromDate, thruDate: thruDate, subject: subject,
                 bodyHtml: bodyHtml, internalBodyHtml: internalBodyHtml, replyOncePerDays: replyOncePerDays,
                 replyAudienceEnumId: replyAudienceEnumId, internalDomains: domains.length ? domains.join(',') : null}, true, null, null)
             // the whole reply is stored: a field left empty clears what was there
@@ -5613,7 +5776,7 @@ along with this software (see the LICENSE.md file). If not, see
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
             if (account == null || account.accountKindEnumId === 'EakInternal' || !account.emailServerId) return
             const reply = ec.entity.find('moqui.basic.email.EmailOutOfOffice').condition('emailAccountId', emailAccountId).one()
-            if (reply == null || reply.enabled !== 'Y' || !reply.bodyHtml) return
+            if (reply == null || reply.disabled === 'Y' || !reply.bodyHtml) return
             const nowMillis = Number(toMillis(ec.user.nowTimestamp))
             const fromMillis = toMillis(reply.fromDate), thruMillis = toMillis(reply.thruDate)
             if ((fromMillis != null && fromMillis > nowMillis) || (thruMillis != null && thruMillis <= nowMillis)) return

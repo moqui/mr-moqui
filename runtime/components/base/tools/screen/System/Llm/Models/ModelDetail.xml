@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="modelRowMap" from="modelRow ?? {modelId: modelId}"/>
         <entity-find entity-name="moqui.llm.LlmModelCapability" list="verdictList">
             <econdition field-name="modelId"/></entity-find>
-        <set field="capabilityRows" from="['tools', 'parallel-tools', 'json-schema', 'streaming', 'reasoning-replay', 'prompt-caching']
+        <set field="capabilityRows" from="['tools', 'parallel-tools', 'json-schema', 'streaming', 'reasoning-replay', 'prompt-caching', 'vision']
                 .map(capability => { const stored = verdictList.find(row => row.capability == capability);
                     return {modelId: modelId, capability: capability, verdict: stored?.verdict ?? '', source: stored?.source ?? '',
                         probeDate: stored?.probeDate ?? null, evidence: stored?.evidence ?? ''} })"/>
@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-col xs="12" md="6">
                             <field-group title="Identity" box="true">
                                 <field-ref name="description"/>
-                                <field-row><field-ref name="endpointId"/><field-ref name="providerModel"/></field-row>
+                                <field-row><field-ref name="llmEndpointId"/><field-ref name="providerModel"/></field-row>
                                 <field-row><field-ref name="tier"/><field-ref name="disabled"/></field-row>
                             </field-group>
                         </field-col>
@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row><field-ref name="listLimit"/><field-ref name="catalogSize"/></field-row>
                                 <field-row><field-ref name="maxToolCalls"/><field-ref name="maxConcurrency"/></field-row>
                                 <field-row><field-ref name="compactHighPercent"/><field-ref name="compactLowPercent"/></field-row>
-                                <field-ref name="charsPerToken"/>
+                                <field-row><field-ref name="charsPerToken"/><field-ref name="imageMaxSide"/></field-row>
                                 <fields-not-referenced/>
                             </field-group>
                         </field-col>
@@ -171,7 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
 
         <container-box><box-header title="Capabilities"/><box-body>
-            <label text="A probe's verdict comes with its evidence; a verdict set here is the admin's and no probe replaces it (empty removes it)." type="p"/>
+            <label text="A probe's verdict comes with its evidence; a verdict set here is the admin's and no probe replaces it (empty removes it). Vision is whether the model is sent images: with no verdict a Claude model is and another is not, and no probe asks." type="p"/>
             <form-list name="CapabilityList" list="capabilityRows" transition="setCapability">
                 <field name="modelId"><default-field><hidden/></default-field></field>
                 <field name="capability"><default-field><display/></default-field></field>

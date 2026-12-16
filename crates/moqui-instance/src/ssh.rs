@@ -185,6 +185,11 @@ fn private_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, LibErro
 /// standard output. The key and the pinned host key are files of a directory of this call's alone, removed after.
 pub fn run(program: &str, target: &SshTarget, key: &[u8], command: &SshCommand) -> Result<String, LibError> {
     target.check()?;
+    moqui_core::entity::fence::check_effect(
+        moqui_core::entity::fence::Effect::RemoteCall,
+        "a command on an instance's host",
+    )
+    .map_err(|err| LibError::new(err.to_string()))?;
     let remote = remote_command(command)?;
     let mut nonce = [0_u8; 8];
     moqui_vault::rng::Rng::fill(&mut moqui_vault::rng::OsRng, &mut nonce);

@@ -111,6 +111,10 @@ impl AgentTool for RememberTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        super::title::text(args, "fact").map(str::to_string)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let keep = match Keep::of(&args) {
             Ok(keep) => keep,
@@ -118,6 +122,9 @@ impl AgentTool for RememberTool {
         };
         if let Err(error) = gate_open(ctx) {
             return error.outcome();
+        }
+        if let Some(refused) = approval::mode::refuse(ctx) {
+            return refused;
         }
         if !memory::needs_confirmation(ctx) {
             return save(ctx, &keep);
@@ -148,7 +155,7 @@ impl AgentTool for RememberTool {
         match approval::request(ctx, &request) {
             Requested::Pause(pause) => ToolOutcome::Pause(pause),
             // a policy is no person: a fact from tool text is kept only when the user confirms it
-            Requested::Approved(_) | Requested::Refused(_) => ToolError::new(
+            Requested::Approved(_) | Requested::Refused(_) | Requested::Denied(_) => ToolError::new(
                 "needs_confirmation",
                 "This came from text a tool read, so it is kept only when the user confirms it, and nobody can confirm \
                  it here. Nothing was kept.",

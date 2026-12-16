@@ -137,6 +137,15 @@ impl AgentTool for PresentTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let action = super::title::text(args, "action")?;
+        Some(super::title::page_act(
+            args,
+            action,
+            &["path", "url", "press", "kind", "ref", "text", "size"],
+        ))
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
             return ToolOutcome::Failed("the present tool runs only in a request's context".to_string());
@@ -145,6 +154,10 @@ impl AgentTool for PresentTool {
         let action = text(&args, "action").unwrap_or_default();
         if !ACTIONS.contains(&action) {
             return ToolOutcome::Failed(format!("action is one of {}", ACTIONS.join(", ")));
+        }
+        // what it starts, stops and shows is seen by the people in the call
+        if let Some(refused) = approval::mode::refuse(ctx).filter(|_| action != "look") {
+            return refused;
         }
         if action == "start" {
             return start(&factory, &user, &args);
@@ -270,6 +283,7 @@ fn start(factory: &Arc<ExecutionContextFactory>, user: &str, args: &Json) -> Too
                     control.presenter_session_id
                 ),
                 data: Some(json!({"session": control.presenter_session_id, "status": control.status})),
+                ..ToolResult::default()
             })
         }
         Err(why) => ToolOutcome::Failed(why),
@@ -334,6 +348,7 @@ fn browse(control: &Control, user: &str, command: &BrowserCommand) -> ToolOutcom
                     json!({"url": answer.url, "title": answer.title, "action": command.action(),
                     "session": control.presenter_session_id}),
                 ),
+                ..ToolResult::default()
             })
         }
         Err(BrowserError::NoSession) => ToolOutcome::Failed(format!(

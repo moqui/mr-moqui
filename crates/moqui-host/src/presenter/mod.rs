@@ -22,6 +22,7 @@ pub(crate) mod call;
 pub(crate) mod control;
 pub(crate) mod direct;
 pub(crate) mod link;
+pub(crate) mod picture;
 pub(crate) mod route;
 pub(crate) mod services;
 
@@ -89,7 +90,7 @@ pub fn note_served_origin(origin: &str) {
 }
 
 /// The origin the worker's browser opens the server at: `calls/presenter@server-url`, else the origin a test server
-/// serves on, else this node's HTTPS listener on localhost (a worker on this machine).
+/// serves on, else this node's own listener on localhost (a browser on this machine), HTTPS unless that is off.
 pub(crate) fn server_origin() -> String {
     let given = setting("server-url");
     if !given.is_empty() {
@@ -98,9 +99,18 @@ pub(crate) fn server_origin() -> String {
     if let Some(served) = SERVED_ORIGIN.get() {
         return served.clone();
     }
-    let port = conf_env::setting("webapp-list/webapp[webroot]@https-port");
-    let port = port.trim();
-    format!("https://localhost:{}", if port.is_empty() { "8443" } else { port })
+    let listen = |name: &str| {
+        conf_env::setting(&format!("webapp-list/webapp[webroot]@{name}"))
+            .trim()
+            .to_string()
+    };
+    let (scheme, port, usual) = if listen("https-listen-enabled") == "false" && listen("http-listen-enabled") == "true"
+    {
+        ("http", listen("http-listen-port"), "8080")
+    } else {
+        ("https", listen("https-listen-port"), "8443")
+    };
+    format!("{scheme}://localhost:{}", if port.is_empty() { usual } else { &port })
 }
 
 /// The SPKI pin of the server's own leaf in `runtime/cert/localhost.crt`, which the worker's Chromium trusts beside
@@ -148,6 +158,7 @@ pub fn install(factory: &Arc<ExecutionContextFactory>) {
         return;
     }
     moqui_llm::browser::install_browser_sessions(Arc::new(Provider));
+    moqui_llm::picture::install_page_pictures(Arc::new(picture::Pictures));
     moqui_llm::presenter::install_presenter_hooks(Arc::new(services::Hooks));
     let on = enabled();
     moqui_core::startup::integration(
@@ -268,6 +279,7 @@ pub(crate) fn answer_of(reply: &Json) -> Result<BrowserAnswer, BrowserError> {
         url: text("url"),
         title: text("title"),
         internal: reply.get("internal").and_then(Json::as_bool).unwrap_or(false),
+        picture: picture::bytes_of(reply),
     })
 }
 

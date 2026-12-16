@@ -40,15 +40,18 @@ pub enum FlushCause {
     NoTxCache,
     /// The frame held more than its size cap.
     Size,
+    /// An update of an optimistic-lock entity, whose guarded statement must count its row now.
+    GuardedUpdate,
 }
 
 impl FlushCause {
-    pub const ALL: [FlushCause; 5] = [
+    pub const ALL: [FlushCause; 6] = [
         FlushCause::View,
         FlushCause::SelectiveFind,
         FlushCause::RawSql,
         FlushCause::NoTxCache,
         FlushCause::Size,
+        FlushCause::GuardedUpdate,
     ];
 
     #[must_use]
@@ -59,6 +62,7 @@ impl FlushCause {
             FlushCause::RawSql => "raw sql",
             FlushCause::NoTxCache => "no-tx-cache",
             FlushCause::Size => "size",
+            FlushCause::GuardedUpdate => "guarded update",
         }
     }
 
@@ -69,6 +73,7 @@ impl FlushCause {
             FlushCause::RawSql => 2,
             FlushCause::NoTxCache => 3,
             FlushCause::Size => 4,
+            FlushCause::GuardedUpdate => 5,
         }
     }
 }
@@ -87,7 +92,7 @@ pub struct TxCacheStats {
     /// Finds and counts in a cache frame that queried the database.
     pub db_reads: u64,
     /// Early flushes, by [`FlushCause`] in the order of [`FlushCause::ALL`].
-    pub early_flushes: [u64; 5],
+    pub early_flushes: [u64; 6],
     /// View reads that saw the frame's held rows through shadowed member tables, with no early flush.
     pub shadowed_reads: u64,
     /// Statements, rows and waited round trips of the flushes at commit.
@@ -133,7 +138,7 @@ impl TxCacheStats {
     /// What changed from `earlier` to this, both totals of one thread.
     #[must_use]
     pub fn since(&self, earlier: &TxCacheStats) -> TxCacheStats {
-        let mut early_flushes = [0; 5];
+        let mut early_flushes = [0; FlushCause::ALL.len()];
         for (index, slot) in early_flushes.iter_mut().enumerate() {
             *slot = self.early_flushes[index].saturating_sub(earlier.early_flushes[index]);
         }

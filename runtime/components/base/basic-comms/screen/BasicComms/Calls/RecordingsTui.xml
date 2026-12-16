@@ -39,7 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         const length = (millis) => { const s = Math.round(Number(millis || 0) / 1000); return !s ? '' : s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s' }
         recordingList = Array.from(out.recordingList || []).map((r) => ({callRecordingId: r.callRecordingId,
             whenText: r.startedDate ? ec.l10n.format(new Date(Number(r.startedDate)), 'MMM d, h:mm a') : '',
-            who: Array.from(r.people || []).join(', '), stateText: (STATES[r.state] || r.state) + (r.lastErrorText ? ' (' + r.lastErrorText + ')' : ''),
+            who: Array.from(r.people || []).join(', '), stateText: (STATES[r.state] || r.state) + (r.lastError ? ' (' + r.lastError + ')' : ''),
             lengthText: length(r.durationMs), byText: r.ownerName || '', canDelete: !!r.canDelete}))
     ]]></script></actions>
 

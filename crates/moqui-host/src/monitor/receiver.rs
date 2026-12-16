@@ -239,9 +239,7 @@ pub(crate) fn admit(factory: &ExecutionContextFactory) -> Result<tokio::sync::Ow
         .clamp(1, 4096);
     let budget = factory.extension(|_| tokio::sync::Semaphore::new(maximum));
     budget.try_acquire_owned().map_err(|_| {
-        receiver_counts(factory)
-            .refused_busy
-            .fetch_add(1, Ordering::Relaxed);
+        receiver_counts(factory).refused_busy.fetch_add(1, Ordering::Relaxed);
         Refusal::retryable(503, "telemetry receiver is busy", receiver_retry_after(factory))
     })
 }
@@ -289,9 +287,7 @@ pub(crate) async fn authorize(
         }
         let max = factory.conf_number("telemetry/receiver", "requests-per-minute", 600_usize);
         if !factory.extension(|_| RateLimit::default()).allow(&key, max) {
-            receiver_counts(&factory)
-                .refused_rate
-                .fetch_add(1, Ordering::Relaxed);
+            receiver_counts(&factory).refused_rate.fetch_add(1, Ordering::Relaxed);
             return Err(Refusal::retryable(
                 429,
                 "ingest key rate limit exceeded",
@@ -436,10 +432,11 @@ pub(crate) fn enqueue(
         }
         return Err(Refusal::new(503, NO_STORE));
     }
-    let mut decoded = decode(&factory.extension(|factory| {
-        Decoder::receiving(moqui_core::telemetry::for_factory(factory).resource().service_name)
-    }))
-    .map_err(|e| Refusal::new(400, e.to_string()))?;
+    let mut decoded =
+        decode(&factory.extension(|factory| {
+            Decoder::receiving(moqui_core::telemetry::for_factory(factory).resource().service_name)
+        }))
+        .map_err(|e| Refusal::new(400, e.to_string()))?;
     let refused = refuse_claims(
         decoded.index,
         &mut decoded.documents,
@@ -473,7 +470,7 @@ pub(crate) fn touch_key(factory: &ExecutionContextFactory, ec: &ExecutionContext
     if let Some(entity) = factory.entity() {
         let _authz = ec.disable_authz();
         if let Err(error) = entity.find("moqui.monitor.IngestKey").and_then(|find| {
-            find.eq("keyId", Value::string(key))
+            find.eq("ingestKeyId", Value::string(key))
                 .update_all([("lastSeen".into(), Value::I64(crate::logging::now_millis()))])
         }) {
             tracing::warn!(%error, "could not update ingest source last-seen time");
@@ -490,7 +487,10 @@ pub(crate) fn gunzip(body: &[u8], limit: usize) -> Result<Vec<u8>, Refusal> {
         .read_to_end(&mut bytes)
         .map_err(|_| Refusal::new(400, "invalid gzip OTLP body"))?;
     if bytes.len() > limit {
-        return Err(Refusal::new(413, "decompressed ingest body exceeds the configured limit"));
+        return Err(Refusal::new(
+            413,
+            "decompressed ingest body exceeds the configured limit",
+        ));
     }
     Ok(bytes)
 }
@@ -604,8 +604,8 @@ async fn ingest(
             if !content_type.starts_with("application/json") {
                 return Err(Refusal::new(415, "recovery reports require JSON"));
             }
-            let json: serde_json::Value = serde_json::from_slice(&body)
-                .map_err(|_| Refusal::new(400, "invalid recovery report JSON"))?;
+            let json: serde_json::Value =
+                serde_json::from_slice(&body).map_err(|_| Refusal::new(400, "invalid recovery report JSON"))?;
             moqui_report::recovery::callback(ec, &json).map_err(|error| Refusal::new(400, error.to_string()))?;
             return Ok((0, String::new()));
         }

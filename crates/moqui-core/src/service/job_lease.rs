@@ -237,7 +237,7 @@ pub(crate) fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error>
     let ids: Vec<Value> = renewing.iter().map(Value::string).collect();
     let condition = Condition::and(vec![
         Condition::is_in("jobRunId", ids),
-        Condition::equals("instanceId", Value::string(&instance)),
+        Condition::equals("leaseOwner", Value::string(&instance)),
     ]);
     let (statement, tx) = facade
         .with_group(JOB_LOCK, |entity, dialect, _, tx| {

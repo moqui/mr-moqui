@@ -388,13 +388,15 @@ cover, as `uncoveredStores`). IronStone answers both.
   notes the threads of messages changed since then, for a writer whose transaction began before. A page ends before a
   thread that would take it past about 20000 messages (`more`), so no thread is cut.
 
-**A request once by its `clientRef`** (`^[A-Za-z0-9_.:-]{1,64}$`, the user's own per request kind; `ClientRequestRef`,
-kept `client-sync@request-keep-days`, 30). The first request runs and its answer is kept in the same transaction; one sent
-again answers it with `duplicate: true` and does nothing. Chat's `edit`, `redact`, `react`, `votePoll` and `markRead`
-(`ClientSyncServices.call#ClientRequest`), and the Inbox's `state` and `viewAction` (`run#Operation`, so an app's inbox
-source is covered too). An app's own mutation uses `claim#ClientRequest` and `store#ClientRequest`. A ref is keyed by
-user and request kind alone, not by its parameters: a client gives each request its own ref, and the same ref with
-other parameters answers the first request's result. Sent again after 30 days, the request runs again.
+**A request once by its `clientRef`** (`^[A-Za-z0-9_.:-]{1,64}$`, the user's own per request kind).
+A client `OperationReceipt` keeps the answer for `client-sync@request-keep-days` (30 by default). The first request
+and its result commit together. A retry returns that result with `duplicate: true`, even with different parameters.
+Use a new reference for each new request. After cleanup removes an expired receipt, reusing its reference
+runs the request again.
+
+This covers Chat's `edit`, `redact`, `react`, `votePoll` and `markRead` (`ClientSyncServices.call#ClientRequest`)
+and the Inbox's `state` and `viewAction` (`run#Operation`, including an app's inbox source). An app's own
+mutation uses `claim#ClientRequest` and `store#ClientRequest`.
 
 **Conflicts.**
 
@@ -646,6 +648,13 @@ the same as in a browser ([Comms, Boards and the stage](../tools/Comms.md)).
   On Wayland, which gives an app window no place and no keep-above, there is no overlay, and the strokes show on the
   presenter's small view of the share.
 - A window kept out of screen capture (`secureScreen`, a view-once photo open) is black in a share, as the OS keeps it.
+
+**A picture of the page for Assist.** Assist sees the page in the app's window as it is, with unsaved input and open dialogs
+([Assist, Pictures taken in the user's browser](../ai/Assist.md#pictures-taken-in-the-users-browser)).
+`moquiDesktop.capturePage(clip)` (`bridge::capture_page`) gives the page that asks a PNG of its own webview, whole or a part, by
+the DevTools protocol, with no prompt. It has no way to name another page, window or screen. The page is covered first as in
+the server's pictures (`js/WebrootAssistCover.js`). While any reason holds the window's screen protection there is no picture. Share this tab with Assist uses it
+too, with no picker, and the user sees the picture before it is attached.
 
 The live checks for each OS are in [Testing-Needed](../../plans/Testing-Needed.md#desktop-and-mobile-apps).
 

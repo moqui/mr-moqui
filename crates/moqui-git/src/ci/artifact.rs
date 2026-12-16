@@ -134,7 +134,7 @@ fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, i
             return Ok(());
         }
     };
-    let Some(job) = super::one(entity, JOB_RUN, "jobRunId", job_run_id)? else {
+    let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)? else {
         return Ok(());
     };
     let known = long(&job, "testFailedCount").unwrap_or(0);
@@ -145,7 +145,7 @@ fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, i
         }
         seq += 1;
         let mut row = EntityValue::make(entity, TEST_FAILURE)?;
-        row.set("jobRunId", Value::string(job_run_id));
+        row.set("gitJobRunId", Value::string(job_run_id));
         row.set("testSeq", int(seq));
         row.set("suiteName", Value::string(&failure.suite));
         row.set("testName", Value::string(&failure.test));
@@ -158,7 +158,7 @@ fn record_failures(entity: &EntityFacade, job_run_id: &str, blobs: &BlobStore, i
     super::set_fields(
         entity,
         JOB_RUN,
-        "jobRunId",
+        "gitJobRunId",
         job_run_id,
         None,
         vec![
@@ -189,13 +189,13 @@ pub fn store(
     input: &mut dyn Read,
 ) -> Result<Option<String>, Error> {
     let _rows = crate::rows_guard();
-    let job_run_id = field(job, "jobRunId").unwrap_or_default();
+    let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
     // a cache of a job that was given secrets (an environment's allowedRefs on a branch no rule protects) is of the
     // protected class too: a build with secrets may have left them in it, and no untrusted run reads it (find_cache)
     let protected = is_yes(run, "protectedRef")
         || (upload.kind == Kind::Cache && {
             let spec: serde_json::Value =
-                serde_json::from_str(&field(job, "jobSpec").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
+                serde_json::from_str(&field(job, "jobSpecJson").unwrap_or_default()).unwrap_or(serde_json::Value::Null);
             !super::trust::secrets_for(entity, run, &spec, false)?.is_empty()
         });
     if upload.kind == Kind::Cache {
@@ -221,7 +221,7 @@ pub fn store(
     let max = i64::try_from(super::number_setting("max-artifacts", 100)).unwrap_or(100);
     let count = entity
         .find(RUN_ARTIFACT)?
-        .eq("jobRunId", Value::string(&job_run_id))
+        .eq("gitJobRunId", Value::string(&job_run_id))
         .count()?;
     if count >= max {
         return Err(Error::new(format!(
@@ -309,7 +309,7 @@ pub fn store(
     };
     let mut row = EntityValue::make(entity, RUN_ARTIFACT)?;
     row.set_sequenced_id_primary(entity)?;
-    row.set("jobRunId", Value::string(&job_run_id));
+    row.set("gitJobRunId", Value::string(&job_run_id));
     row.set("pipelineRunId", opt(field(run, "pipelineRunId")));
     row.set("repositoryId", opt(field(run, "repositoryId")));
     row.set("ownerId", opt(owner));
@@ -318,7 +318,7 @@ pub fn store(
     row.set("path", opt(upload.path.map(str::to_string)));
     row.set("blobId", Value::string(&info.id));
     row.set("sizeBytes", int(i64::try_from(info.size).unwrap_or(i64::MAX)));
-    row.set("sha256", Value::string(&info.id));
+    row.set("contentHash", Value::string(&info.id));
     row.set("cacheKey", opt(upload.cache_key.map(str::to_string)));
     row.set("protectedRef", yes_no(protected));
     row.set("keep", Value::string("N"));
@@ -337,7 +337,7 @@ pub fn store(
     // way, so uploads sent at once do not each pass max-artifacts (SEC-GIT-90)
     let uploads = entity
         .find(RUN_ARTIFACT)?
-        .eq("jobRunId", Value::string(&job_run_id))
+        .eq("gitJobRunId", Value::string(&job_run_id))
         .count()?;
     if uploads > max {
         row.delete(entity)?;
@@ -353,7 +353,7 @@ pub fn store(
         let mut used = u64::try_from(stored_bytes(entity, key, id)?).unwrap_or(0);
         // an upload of no said size made room for the bytes it stored (never evicting itself)
         if used > cap && trusted && upload.size.is_none() {
-            let stored_id = field(&row, "artifactId");
+            let stored_id = field(&row, "gitRunArtifactId");
             used = evict_caches(entity, key, id, used, cap, stored_id.as_deref())?;
         }
         if used > cap {
@@ -367,7 +367,7 @@ pub fn store(
             tracing::error!(job = %job_run_id, "the failed tests of a report were not recorded: {err}");
         }
     }
-    Ok(field(&row, "artifactId"))
+    Ok(field(&row, "gitRunArtifactId"))
 }
 
 /// Delete the caches kept under `key` `id`, least recently used first (by `lastUsedDate`, else when they were made),
@@ -392,7 +392,7 @@ fn evict_caches(
         .list()?;
     for cache in caches
         .iter()
-        .filter(|cache| keep.is_none() || field(cache, "artifactId").as_deref() != keep)
+        .filter(|cache| keep.is_none() || field(cache, "gitRunArtifactId").as_deref() != keep)
     {
         if used <= target {
             break;
@@ -509,13 +509,13 @@ pub fn content(entity: &EntityFacade, artifact: &EntityValue) -> Result<Option<(
 pub fn touch_cache(entity: &EntityFacade, artifact: &EntityValue) {
     let _rows = crate::rows_guard();
     let now = super::now_millis();
-    let Some(id) = field(artifact, "artifactId") else {
+    let Some(id) = field(artifact, "gitRunArtifactId") else {
         return;
     };
     let touched = super::set_fields(
         entity,
         RUN_ARTIFACT,
-        "artifactId",
+        "gitRunArtifactId",
         &id,
         None,
         vec![
@@ -569,8 +569,15 @@ pub fn expire(entity: &EntityFacade, now: i64) -> Result<Expired, Error> {
         .condition(Condition::is_not_null("logBlobId"))
         .list()?;
     for job in jobs.iter() {
-        let Some(id) = field(job, "jobRunId") else { continue };
-        match super::set_fields(entity, JOB_RUN, "jobRunId", &id, None, vec![("logBlobId", Value::Null)]) {
+        let Some(id) = field(job, "gitJobRunId") else { continue };
+        match super::set_fields(
+            entity,
+            JOB_RUN,
+            "gitJobRunId",
+            &id,
+            None,
+            vec![("logBlobId", Value::Null)],
+        ) {
             Ok(_) => expired.logs += 1,
             Err(err) => tracing::error!(job = %id, "an expired log was not removed: {err}"),
         }
@@ -580,16 +587,18 @@ pub fn expire(entity: &EntityFacade, now: i64) -> Result<Expired, Error> {
     let chunk_jobs = entity
         .find(LOG_CHUNK)?
         .condition(Condition::less("createdDate", moqui_core::user::stamp_value(stale)))
-        .select_field("jobRunId")
+        .select_field("gitJobRunId")
         .limit(10_000)
         .list()?;
     let mut seen = std::collections::BTreeSet::new();
     for chunk in chunk_jobs.iter() {
-        let Some(id) = field(chunk, "jobRunId") else { continue };
+        let Some(id) = field(chunk, "gitJobRunId") else {
+            continue;
+        };
         if !seen.insert(id.clone()) {
             continue;
         }
-        let ended = super::one(entity, JOB_RUN, "jobRunId", &id)?.is_none_or(|job| {
+        let ended = super::one(entity, JOB_RUN, "gitJobRunId", &id)?.is_none_or(|job| {
             field(&job, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str()))
                 && millis(&job, "finishedDate").is_none_or(|finished| finished < stale)
         });
@@ -602,3 +611,7 @@ pub fn expire(entity: &EntityFacade, now: i64) -> Result<Expired, Error> {
     }
     Ok(expired)
 }
+
+#[cfg(test)]
+#[path = "artifact_tests.rs"]
+mod tests;

@@ -13,9 +13,9 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 
-<!-- Agent Code types (plans/agent-code/01-Data-Mapping.md section 12): engines, drivers, modes, kinds and the
-    statuses of the new entities. The run statuses Agent Code adds (queued, prepared, ...) come with the harness engine,
-    with llm/run/state.rs. -->
+<!-- Agent Code types (plans/agent-code/01-Data-Mapping.md section 12): engines, drivers, kinds and the
+    statuses of the new entities. The agent modes are the framework's (framework/data/AgentTypeData.xml). The run
+    statuses Agent Code adds (queued, prepared, ...) come with the harness engine, with llm/run/state.rs. -->
 <entity-facade-xml type="seed">
 
     <moqui.basic.EnumerationType enumTypeId="AgentEngine" description="Agent Engine"/>

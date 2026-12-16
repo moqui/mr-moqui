@@ -68,7 +68,7 @@ fn instance(facade: &moqui_core::entity::EntityFacade, id: &str, environment: &s
         INSTANCE,
         json!({ "appInstanceId": id, "instanceKindId": "mr-moqui", "environmentId": environment,
                 "pairingTokenHash": hash(token),
-                "pairingTokenExpires": moqui_core::user::now_millis() + in_ms }),
+                "pairingTokenExpireDate": moqui_core::user::now_millis() + in_ms }),
     );
 }
 
@@ -81,6 +81,22 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
     instance(&facade, "pair-a", &environment, "token-a", 60_000);
     instance(&facade, "pair-b", &environment, "token-b", 60_000);
     instance(&facade, "pair-c", &environment, "token-c", -1_000);
+    // the instance's own row, which a person edits: what pairing and the link write is on its extensions (K5, D4)
+    let own_stamp = || {
+        sys(|| {
+            facade
+                .find(INSTANCE)
+                .unwrap()
+                .eq("appInstanceId", moqui_lib::object::Value::string("pair-a"))
+                .use_cache(false)
+                .one()
+                .unwrap()
+                .and_then(|row| row.get("lastUpdatedStamp").map(moqui_lib::object::to_plain_string))
+                .unwrap_or_default()
+        })
+    };
+    let stamp = own_stamp();
+    assert!(!stamp.is_empty());
 
     let paired = sys(|| link::pair(&facade, "token-a", "fp-a", &bundle_key)).unwrap();
     assert_eq!(paired.app_instance_id, "pair-a");
@@ -94,11 +110,21 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
         ""
     );
     assert_eq!(
-        field_of(&facade, INSTANCE, "appInstanceId", "pair-a", "linkKeyFingerprint"),
+        field_of(&facade, INSTANCE, "appInstanceId", "pair-a", "linkKeyHash"),
         "fp-a"
     );
     let pinned = sys(|| link::pinned_approvers(&link::instance(&facade, "pair-a").unwrap()));
     assert_eq!(pinned, paired.approvers);
+    sys(|| link::note_state(&facade, "pair-a", "linked", Some("sealed"), "10.0.0.7"));
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", "pair-a", "sealState"),
+        "sealed"
+    );
+    assert_eq!(
+        own_stamp(),
+        stamp,
+        "pairing and the link's state leave the instance's own row alone"
+    );
 
     // once: again it is refused; and it pairs no other instance
     let again = sys(|| link::pair(&facade, "token-a", "fp-x", &bundle_key)).unwrap_err();
@@ -106,7 +132,7 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
     let other = sys(|| link::pair(&facade, "token-b", "fp-b", &bundle_key)).unwrap();
     assert_eq!(other.app_instance_id, "pair-b");
     assert_eq!(
-        field_of(&facade, INSTANCE, "appInstanceId", "pair-a", "linkKeyFingerprint"),
+        field_of(&facade, INSTANCE, "appInstanceId", "pair-a", "linkKeyHash"),
         "fp-a"
     );
     // in time: an expired token is refused and cleared
@@ -373,4 +399,27 @@ fn a_caller_outside_instance_admin_or_the_environment_group_is_refused() {
         field_of(&facade, INSTANCE, "appInstanceId", "authz-a", "pairingTokenHash"),
         hash("unused-authz")
     );
+}
+
+/// A field set on an instance's extensions that no extension holds is refused by the store, which writes nothing,
+/// rather than dropped (a renamed field left behind in a caller).
+#[test]
+fn a_field_no_extension_holds_is_refused_and_nothing_is_written() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let id = new_id("parts");
+    let mut parts = crate::common::Parts::new(&id);
+    parts.set("linkState", moqui_lib::object::Value::string("paired"));
+    parts.set("linkKeyFingerprint", moqui_lib::object::Value::string("old name"));
+    let error = sys(|| parts.store(&facade)).unwrap_err().to_string();
+    assert!(error.contains("linkKeyFingerprint"), "{error}");
+    let written = sys(|| {
+        facade
+            .find("moqui.server.instance.AppInstanceObserved")
+            .unwrap()
+            .eq("appInstanceId", moqui_lib::object::Value::string(&id))
+            .count()
+    })
+    .unwrap();
+    assert_eq!(written, 0);
 }

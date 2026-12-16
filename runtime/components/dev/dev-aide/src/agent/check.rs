@@ -22,7 +22,7 @@ use moqui_devkit::{check, recent_reports, Problem, Severity};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, file, session_context};
@@ -62,12 +62,39 @@ impl AgentTool for CheckTool {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        let mut title = match arg(args, "file") {
+            Some(file) => title::path(file),
+            None => "the last reloads".to_string(),
+        };
+        if args.get("text").is_some_and(Json::is_string) {
+            title.push_str(" as proposed");
+        }
+        if let Some(project) = arg(args, "project") {
+            title.push_str(&format!(" in {}", title::file_name(project)));
+        }
+        Some(title)
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         match run(ctx, &args) {
-            Ok(answer) => super::json(&answer),
+            Ok(answer) => super::json(&answer).with_brief(brief_of(&answer)),
             Err(error) => error.outcome(),
         }
     }
+}
+
+/// What a check found: its errors, else its problems.
+fn brief_of(answer: &Json) -> Option<String> {
+    let errors = answer["errors"]
+        .as_u64()
+        .and_then(|errors| usize::try_from(errors).ok());
+    let problems = answer["problems"].as_array()?.len();
+    Some(match errors {
+        Some(errors) if errors > 0 => title::counted(errors, "error"),
+        _ if problems > 0 => title::counted(problems, "problem"),
+        _ => "no problems".to_string(),
+    })
 }
 
 fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
@@ -189,14 +216,15 @@ fn js_problems(path: &std::path::Path, text: &str) -> Vec<Problem> {
     }]
 }
 
-/// D17's rule: a change to a file of an upstream component while the lock is on, with where the extension goes.
+/// D17's rule: a change to a file of an upstream component while the lock is on, with where the extension goes. A site
+/// component's file and any file of a root Settings marks as developed here are the instance's own work: no problem.
 pub(crate) fn upstream_problem(
     context: &Context,
     root: &crate::roots::Root,
     relative: &str,
     path: &std::path::Path,
 ) -> Option<Problem> {
-    if root.is_site_path(relative) || context.upstream_edits() {
+    if root.is_own_path(relative) || context.upstream_edits() {
         return None;
     }
     let component = root

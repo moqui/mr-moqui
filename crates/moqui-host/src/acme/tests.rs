@@ -345,3 +345,22 @@ fn a_host_name_is_a_dns_name_an_authority_issues_for() {
         assert!(!valid_host(bad), "{bad}");
     }
 }
+
+#[test]
+fn a_previous_order_cannot_release_a_later_order_on_the_same_member() {
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context();
+    let factory = ctx.factory();
+    factory.set_entity(moqui_core::testing::open());
+    let host = "shop.example.com";
+    let token = store::claim_lock(factory, host, "one").unwrap().unwrap();
+    assert!(store::locked_elsewhere(factory, host, "two").unwrap());
+    assert!(store::claim_lock(factory, host, "two").unwrap().is_none());
+    store::release_lock(factory, host, &token).unwrap();
+    let fresh = store::claim_lock(factory, host, "one").unwrap().unwrap();
+    assert!(store::check_lock(factory, host, &token).is_err());
+    store::release_lock(factory, host, &token).unwrap();
+    store::check_lock(factory, host, &fresh).unwrap();
+    assert!(store::live_locks(factory).unwrap().contains(host));
+    store::release_lock(factory, host, &fresh).unwrap();
+    assert!(!store::live_locks(factory).unwrap().contains(host));
+}

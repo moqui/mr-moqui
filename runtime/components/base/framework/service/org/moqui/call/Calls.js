@@ -436,7 +436,7 @@ function ringEnded(session, action, extra) {
 function bump(session) {
   session.set('revision', Number(session.revision || 1) + 1)
   let changed = false
-  if (session.stageState) {
+  if (session.stageStateJson) {
     const stage = stageRules.read(session)
     if (session.statusId === 'CssEnded') changed = stageRules.end(session)
     else {
@@ -897,9 +897,9 @@ function presentBrowser(p) {
   if (!leg || !isBrowserLeg(leg) || leg.statusId !== 'ClsAnswered') return refuse('notFound', 'Leg not found')
   const session = lockSession(leg.callSessionId)
   if (!session || session.statusId === 'CssEnded') return refuse('callEnded', 'The call has ended')
-  const before = session.stageState || null
+  const before = session.stageStateJson || null
   const presented = stageRules.presentFor(session, leg.callLegId)
-  if ((session.stageState || null) !== before) {
+  if ((session.stageStateJson || null) !== before) {
     const published = bump(session)
     session.update()
     if (!published) publishStage(session)
@@ -916,6 +916,28 @@ function noticePresenter(p) {
   if (!session || session.statusId === 'CssEnded') return {}
   mediaControl(session, { action: 'presenterNotice', presenterLegId: p.callLegId || null, guestsView: truthy(p.guestsView),
     frame: Object.assign({ rtc: 'presenter' }, p.notice || {}) })
+  return {}
+}
+
+/**
+ * Internal (tell#AssistLook, after a commit): a host let Assist look at shared screens or not, or Assist went off: the
+ * share on the stage now says it to every leg.
+ */
+function lookChanged(p) {
+  const session = p.callSessionId ? lockSession(p.callSessionId) : null
+  if (!session || session.statusId === 'CssEnded' || !stageRules.lookChanged(session)) return {}
+  const published = bump(session)
+  session.update()
+  if (!published) publishStage(session)
+  return {}
+}
+
+/** Internal (CallAssistLook.js): a frame of Assist's looking, for the leg whose share it is (callLegId) or every leg. */
+function lookFrame(p) {
+  const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
+  if (!session || session.statusId === 'CssEnded') return {}
+  mediaControl(session, Object.assign({ action: 'assistLook', frame: Object.assign({ rtc: 'assistLook' }, p.frame) },
+    p.callLegId ? { callLegId: p.callLegId } : {}))
   return {}
 }
 
@@ -1928,7 +1950,7 @@ function expire() {
     .condition('startedDate', '<', startedBefore).selectField('callSessionId').limit(500).list())
     .filter((s) => find(LEG).condition('callSessionId', s.callSessionId).condition('statusId', 'in', OPEN_LEG).count() === 0)
     .map((s) => ({ callSessionId: s.callSessionId }))
-  const expiredGuests = Array.from(find(GUEST).condition('revokedDate', null).condition('credentialExpiry', '<', new Date(now))
+  const expiredGuests = Array.from(find(GUEST).condition('revokedDate', null).condition('credentialExpireDate', '<', new Date(now))
     .selectField('callGuestId').limit(500).list()).map((g) => ({ callGuestId: g.callGuestId }))
   return {
     endedCount: eachSafely('ringing', ringing) + eachSafely('mediaNodeLost', orphaned) + eachSafely('empty', empty),
@@ -2028,7 +2050,7 @@ function linkByToken(token) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(token || ''))) return null
   const link = find(LINK).condition('tokenHash', ec.user.singleUseCodeHash(String(token))).one()
   if (!link || link.revokedDate) return null
-  if (link.expiryDate && ms(link.expiryDate) <= nowMs()) return null
+  if (link.expireDate && ms(link.expireDate) <= nowMs()) return null
   return link
 }
 
@@ -2053,7 +2075,7 @@ function createLink(p) {
   link.setFields({
     wikiPageId:p.wikiPageId || null, tokenHash: ec.user.singleUseCodeHash(token), name, ownerUserId: me, chatRoomId, shareModeEnumId:p.shareModeEnumId || 'CsmAnyone',
     policyEnumId: p.policy === 'link' ? 'ClpLink' : 'ClpLobby', video: p.video === false || p.video === 'false' ? 'N' : 'Y',
-    createdDate: ec.user.nowTimestamp, expiryDate: new Date(nowMs() + hours * 3600000),
+    createdDate: ec.user.nowTimestamp, expireDate: new Date(nowMs() + hours * 3600000),
     e2eeRequired: truthy(p.requireE2ee) || roomRequiresE2ee(chatRoomId) ? 'Y' : 'N',
   }, true, null, null)
   link.create()
@@ -2068,7 +2090,7 @@ function linkView(link) {
   return {
     callLinkId: link.callLinkId, name: link.name, wikiPageId:link.wikiPageId || null, shareModeEnumId:link.shareModeEnumId || 'CsmAnyone', policy: link.policyEnumId === 'ClpLink' ? 'link' : 'lobby',
     video: link.video !== 'N', chatRoomId: link.chatRoomId || null, createdDate: ms(link.createdDate),
-    expiryDate: ms(link.expiryDate), lastUsedDate: ms(link.lastUsedDate), callSessionId: active ? active.callSessionId : null,
+    expireDate: ms(link.expireDate), lastUsedDate: ms(link.lastUsedDate), callSessionId: active ? active.callSessionId : null,
     waitingCount: waiting, e2ee: link.e2eeRequired === 'Y',
   }
 }
@@ -2078,7 +2100,7 @@ function findLinks() {
   const me = currentUser()
   if (!me) return { linkList: [] }
   const linkList = Array.from(find(LINK).condition('ownerUserId', me).condition('revokedDate', null)
-    .condition('expiryDate', '>', new Date(nowMs())).orderBy('-createdDate').limit(100).list()).map(linkView)
+    .condition('expireDate', '>', new Date(nowMs())).orderBy('-createdDate').limit(100).list()).map(linkView)
   return { linkList }
 }
 
@@ -2175,7 +2197,7 @@ function linkSession(link) {
 function openLink(p) {
   const me = currentUser()
   const link = me && p.callLinkId ? one(LINK, { callLinkId: p.callLinkId }) : null
-  if (!link || link.ownerUserId !== me || link.revokedDate || (link.expiryDate && ms(link.expiryDate) <= nowMs())) {
+  if (!link || link.ownerUserId !== me || link.revokedDate || (link.expireDate && ms(link.expireDate) <= nowMs())) {
     return refuse('notFound', 'Call link not found')
   }
   const session = linkSession(link)
@@ -2223,7 +2245,7 @@ function guestJoin(p) {
   guest.setSequencedIdPrimary()
   guest.setFields({
     callLinkId: link.callLinkId, callSessionId: session.callSessionId, displayName: name,
-    credentialHash: ec.user.singleUseCodeHash(credential), credentialExpiry: new Date(nowMs() + GUEST_HOURS * 3600000),
+    credentialHash: ec.user.singleUseCodeHash(credential), credentialExpireDate: new Date(nowMs() + GUEST_HOURS * 3600000),
     createdDate: now, admittedDate: straightIn ? now : null,
   }, true, null, null)
   guest.create()
@@ -2254,7 +2276,7 @@ function guestJoin(p) {
 function guestOf(credential) {
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(String(credential || ''))) return null
   const guest = find(GUEST).condition('credentialHash', ec.user.singleUseCodeHash(String(credential))).one()
-  if (!guest || guest.revokedDate || ms(guest.credentialExpiry) <= nowMs()) return null
+  if (!guest || guest.revokedDate || ms(guest.credentialExpireDate) <= nowMs()) return null
   const link = one(LINK, { callLinkId: guest.callLinkId })
   if (!link || link.revokedDate) return null
   const participant = one(PARTICIPANT, { callGuestId: guest.callGuestId })
@@ -3279,7 +3301,7 @@ const operations = {
   addPhoneLeg, offerUsers, closeUserLegs, closePhoneLeg, transferLeave, setHeld, setKind, mergeInto, context,
   startFromDevice, deviceCaller, ringStep, closeOffers, closeForward,
   refusedTargets: (p) => ({ refusedUserIdList: refusedTargets(Array.from(p.userIdList || [])) }),
-  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter,
+  joinAgent, sendAgent, leaveAgent, joinBrowser, leaveBrowser, presentBrowser, noticePresenter, lookChanged, lookFrame,
   start, startPhone, phoneEvent, phoneToVoicemail, answer, decline, join, leave, end, move, holdOwn, bind, heartbeat, release, mediaEvent, expire, expireItem, get, active,
   registerNode, capabilities, history, countMissed, markMissedSeen, createLink, findLinks, revokeLink, checkToken, openLink,
   guestJoin, guestState, guestBind, guestLeave, admit: (p) => admitOrDeny(p, true), deny: (p) => admitOrDeny(p, false),

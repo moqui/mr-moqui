@@ -1050,6 +1050,26 @@ check "build-js builds a component" 0 'a built' -- env PATH="$JSBIN:$PATH" "$M" 
 check "build-js wrote the component's output" 0 '' -- test -f "$R/runtime/components/addon/js-a/screen/Js/libs/hello.js"
 check "build-js stamps the component apart" 0 '' -- test -f "$R/target/js/js-a/stamp.json"
 lacks "build-js is current after a build" 'built' -- env PATH="$JSBIN:$PATH" "$M" build-js
+# A manifest asset and a license text the manifest does not list are current, so build-js does not rebuild. A license
+# path the manifest lists still has to match its sha256.
+js_component js-assets 'echo "assets built"'
+# Git Bash has perl, which js-state.pl hashes with, and not always shasum.
+HELLO_SHA=$(printf 'hello\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+ASSET_SHA=$(printf 'asset\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+LICENSE_SHA=$(printf 'license\n' | perl -MDigest::SHA=sha256_hex -e 'binmode STDIN; local $/; print sha256_hex(<>)')
+js_libs=$R/runtime/components/addon/js-assets/screen/Js/libs
+printf '{"libraries":[{"id":"hello","files":[{"path":"hello.js","sha256":"%s"},{"path":"licenses/kept.txt","sha256":"%s"}]}],"assets":[{"path":"diagram.css","sha256":"%s"}]}\n' \
+    "$HELLO_SHA" "$LICENSE_SHA" "$ASSET_SHA" >"$js_libs/MANIFEST.json"
+mkdir -p "$js_libs/licenses"
+printf 'hello\n' >"$js_libs/hello.js"
+printf 'asset\n' >"$js_libs/diagram.css"
+printf 'license\n' >"$js_libs/licenses/kept.txt"
+printf 'extra\n' >"$js_libs/licenses/extra.txt"
+lacks "an asset and an unlisted license stay current" 'assets built' -- env PATH="$JSBIN:$PATH" "$M" build-js js-assets
+printf 'tampered\n' >"$js_libs/licenses/kept.txt"
+check "a listed license must match its sha256" 1 '' -- \
+    perl "$R/scripts/js-state.pl" check "$R/runtime/components/addon/js-assets/build" "$js_libs" "$R/target/js/js-assets"
+rm -rf "$R/runtime/components/addon/js-assets"
 check "build-js names a component" 0 'a built' -- env PATH="$JSBIN:$PATH" "$M" build-js --force js-a
 check "build-js refuses an unknown component" 1 'no component nope' -- env PATH="$JSBIN:$PATH" "$M" build-js nope
 check "verify-js runs each component" 0 'a verified' -- env PATH="$JSBIN:$PATH" "$M" verify-js js-a
@@ -1331,6 +1351,8 @@ check "accept-all runs the Rust acceptance tests" 0 'cargo test-slow$' -- dry "$
 check "accept-all runs the opt-in host tests" 0 'cargo test -p moqui-host --test gate3 --test client_browser --test tui_screens$' -- \
     dry "$M" accept-all
 check "accept-all runs gate3_browser" 0 'cargo test -p moqui-host --test gate3_browser$' -- dry "$M" accept-all
+check "accept-all runs the import evidence" 0 'cargo test -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::$' -- \
+    dry "$M" accept-all
 check "accept-all writes a dated junit directory" 0 '--junit .*/junit/[0-9]{8}-[0-9]{6}$' -- dry "$M" accept-all --junit junit
 check "accept-all takes no component" 1 'unknown argument' -- "$M" accept-all app-x
 # the release tasks (scripts/moq/release.sh): crates/moqui-release does the work, release-test runs the suites with their
@@ -1370,6 +1392,30 @@ check "release-version needs a version" 1 'needs the version' -- dry "$M" releas
 check "release-version passes its arguments" 0 'moqui-release -- version --root .* 1.0.0 mr-x --check$' -- \
     dry "$M" release-version 1.0.0 mr-x --check
 check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
+# entity compatibility (plans/archive/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
+check "compat-check passes with no snapshot yet" 0 'no snapshot yet' -- dry "$M" compat-check
+check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
+check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
+check "release-test checks entity compatibility" 0 'moq compat-check --nobuild$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test leaves out the old writers without a prior binary" 0 'skipped old writers \(no --prior-binary' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+check "release-test runs the old writers with the prior binary" 0 'moq old-writers --prior /bin/sh --prior-ref v1.2.3 --nobuild$' -- \
+    dry "$M" release-test --version 9.9.9 --prior-binary /bin/sh --prior-ref v1.2.3 \
+    --skip lints,regression,acceptance,clients,android,build,source
+check "old-writers runs the exercise with the prior release" 0 'compatibility.py --old /bin/sh --new .*/moqui --old-ref v1.2.3$' -- \
+    dry "$M" old-writers --prior /bin/sh --prior-ref v1.2.3
+check "old-writers without a prior binary does nothing" 0 'no --prior binary' -- dry "$M" old-writers
+mkdir -p "$R/compatibility/0.0.9" && printf '{"format":2}\n' >"$R/compatibility/0.0.9/framework.json"
+check "release-test fails the old writers without a prior binary once a release is frozen" 0 'old_writers_missing 0.0.9$' -- \
+    dry "$M" release-test --version 9.9.9 --skip lints,regression,acceptance,clients,android,build,source
+rm -rf "$R/compatibility"
+check "accept-all gives the import evidence the binary it tests" 0 'env MOQUI_TEST_BINARY=.*/target/release/moqui cargo test -p moqui-host --test it' -- \
+    dry "$M" accept-all
+# the import rehearsal (scripts/data-model/Rehearsal.py): settings never on the command line
+check "import-rehearsal runs the rehearsal with the binary" 0 'Rehearsal.py --binary .*/target/release/moqui --empty-schema .*/moqui-java$' -- \
+    dry "$M" import-rehearsal --empty-schema moqui-java
+check "import-rehearsal refuses a password argument" 1 'private --settings file' -- dry "$M" import-rehearsal --password x
 rm -rf "$R/runtime/components/addon/app-x" "$R/runtime/components/addon/app-y" "$R/runtime/components/base/fw-x"
 check "test still resolves to test" 0 'moqui test$' -- dry "$M" test
 check "chromium-download unknown option" 1 'unknown option --full' -- "$M" chromium-download --full

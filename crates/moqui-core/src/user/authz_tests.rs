@@ -174,6 +174,7 @@ fn groups_loaded_while_the_generation_moves_are_not_kept() {
     let context = ExecutionContextFactory::test_context();
     let _entered = context.enter();
     let loaded = super::cached(
+        super::Across::Write,
         |cache| cache.groups.clone(),
         || {
             // An authorization write lands while the groups are read.
@@ -635,6 +636,259 @@ fn authorization_checks_stay_cached_until_the_user_changes_as_in_java() {
         )
         .expect_err("a new user loads and enforces the deny");
     assert!(err.to_string().contains("deny record"), "{err}");
+}
+
+/// A membership of `user` in `group`, whose id is the group's, from long ago to `thru` (none is open).
+fn member(world: &World, group: &str, user: &str, thru: Option<i64>) -> EntityValue {
+    let mut member = world.facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupMemberId", Value::string(group));
+    member.set("userGroupId", Value::string(group));
+    member.set("userId", Value::string(user));
+    member.set("fromDate", super::super::stamp_value(1));
+    member.set("thruDate", thru.map_or(Value::Null, super::super::stamp_value));
+    member.create(&world.facade).unwrap();
+    member
+}
+
+/// The authorizations the current user's checks come from.
+fn check_ids(world: &World) -> Vec<String> {
+    let _guard = world.context.disable_authz();
+    let checks = super::user_checks(&world.facade).unwrap();
+    let mut ids: Vec<String> = checks.iter().map(|check| check.artifact_authz_id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+/// In a context that stays open (an agent run, a job) a membership that ends and one that starts are seen at that
+/// instant, with no write to say so. A write still leaves the checks as they were, and what the user and a narrow
+/// credential withhold stays withheld in the checks read again.
+#[test]
+fn a_membership_that_starts_or_ends_is_seen_in_an_open_context_and_stays_narrowed() {
+    let world = world();
+    let _entered = world.context.enter();
+    // Far enough off that the checks below are made before it; they are skipped if a slow machine passes it.
+    let change = super::super::now_millis() + 700;
+    {
+        let _guard = world.context.disable_authz();
+        let at = super::super::stamp_value;
+        for (group, from, thru) in [
+            ("EndingGroup", 1, Some(change)),
+            ("StartingGroup", change, None),
+            // a later end is not the next thing to happen
+            ("LaterGroup", 1, Some(change + 3_600_000)),
+        ] {
+            let mut member = world.facade.make_value("moqui.security.UserGroupMember").unwrap();
+            member.set("userGroupMemberId", Value::string(group));
+            member.set("userGroupId", Value::string(group));
+            member.set("userId", Value::string("timed"));
+            member.set("fromDate", at(from));
+            member.set("thruDate", thru.map_or(Value::Null, at));
+            member.create(&world.facade).unwrap();
+        }
+        for (id, group) in [
+            ("ENDING", "EndingGroup"),
+            ("STARTING", "StartingGroup"),
+            ("STARTING_OFF", "StartingGroup"),
+            ("LATER", "LaterGroup"),
+        ] {
+            create(
+                &world.facade,
+                "moqui.security.ArtifactGroupMember",
+                &[
+                    ("artifactGroupId", id),
+                    ("artifactName", "test.Timed#Row"),
+                    ("artifactTypeEnumId", "AT_SERVICE"),
+                ],
+            );
+            create(
+                &world.facade,
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", id),
+                    ("userGroupId", group),
+                    ("artifactGroupId", id),
+                    ("authzTypeEnumId", "AUTHZT_ALLOW"),
+                    ("authzActionEnumId", "AUTHZA_ALL"),
+                ],
+            );
+        }
+    }
+    session::set_user("timed", "timed");
+    super::super::withhold::set_withheld(Some(std::sync::Arc::new(super::super::withhold::Withheld {
+        artifact_groups: ["STARTING_OFF".to_string()].into(),
+        ..Default::default()
+    })));
+    super::super::withhold::set_credential_floor("ai");
+    let narrowed = super::super::withhold::withheld().expect("withheld");
+    let floor = || session::with_session(|session| session.authz.floor.clone());
+    let credential = floor().expect("a floor");
+
+    let before = check_ids(&world);
+    // A write moves the generation, and the groups are read again; the checks stay, as in Java.
+    grant(&world, "WRITTEN", "AT_SERVICE", "test.Timed#Row", "AUTHZT_ALLOW", "N");
+    let groups = super::current_user_groups().unwrap();
+    let after_write = check_ids(&world);
+    if super::super::now_millis() < change {
+        assert_eq!(before, ["ENDING", "LATER"]);
+        assert_eq!(after_write, before, "a write does not reload the checks");
+        assert!(groups.contains("EndingGroup") && !groups.contains("StartingGroup"));
+    }
+
+    while super::super::now_millis() < change {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let groups = super::current_user_groups().unwrap();
+    assert!(groups.contains("StartingGroup") && !groups.contains("EndingGroup"));
+    assert_eq!(
+        check_ids(&world),
+        ["LATER", "STARTING", "WRITTEN"],
+        "the ended grant is gone, the started one is held, and what the user turned off stays off"
+    );
+    assert_eq!(super::super::withhold::withheld(), Some(narrowed));
+    assert_eq!(floor(), Some(credential));
+    assert_eq!(super::super::withhold::floor_scope().as_deref(), Some("ai"));
+    let next = session::with_session(|session| session.authz.groups_until.clone());
+    assert_eq!(next, Some(super::super::stamp_value(change + 3_600_000)));
+}
+
+/// The boundary is dropped with the checks themselves, not only when the groups are asked for: the checks are read first
+/// by every decision.
+#[test]
+fn checks_read_for_ended_groups_are_not_used_again() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let kept = |millis: i64| {
+        session::with_session(|session| {
+            session.authz.checks = Some(Vec::new().into());
+            session.authz.unnarrowed = Some(Vec::new().into());
+            session.authz.groups_until = None;
+            let stamp = super::super::stamp_value;
+            session
+                .authz
+                .note_boundaries(vec![stamp(i64::from(u32::MAX) * 1000), stamp(millis)]);
+        });
+        super::with_cache(|cache| (cache.checks.is_some(), cache.unnarrowed.is_some()))
+    };
+    assert_eq!(kept(super::super::now_millis() + 60_000), (true, true));
+    assert_eq!(kept(super::super::now_millis()), (false, false));
+}
+
+/// A boundary that passes while a read runs leaves nothing to drop the read by later, so the read is made again and the
+/// first is never kept. Not timed, and whatever other tests do to the process's generation: the read itself notes a
+/// boundary already passed.
+#[test]
+fn a_read_a_boundary_passed_under_is_made_again_and_not_kept() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let groups = |name: String| std::sync::Arc::new(std::collections::HashSet::from([name]));
+    let pass = || {
+        let now = super::super::stamp_value(super::super::now_millis());
+        session::with_session(|session| session.authz.note_boundaries(vec![now]));
+    };
+    let kept = || session::with_session(|session| session.authz.groups.clone());
+    let read = |across: super::Across, boundaries: usize| {
+        session::with_session(|session| session.authz.groups = None);
+        let reads = std::cell::Cell::new(0);
+        let found = super::cached(
+            across,
+            |cache| cache.groups.clone(),
+            || {
+                reads.set(reads.get() + 1);
+                if reads.get() <= boundaries {
+                    pass();
+                }
+                Ok(groups(format!("read{}", reads.get())))
+            },
+            |cache, value| cache.groups = Some(value),
+        )
+        .unwrap();
+        (found, reads.get())
+    };
+    for across in [super::Across::Write, super::Across::Login] {
+        let (found, reads) = read(across, 1);
+        assert_eq!((found, reads), (groups("read2".into()), 2));
+        assert_ne!(kept(), Some(groups("read1".into())));
+        // a boundary under every read: the last answer is given, and nothing is kept
+        let (found, reads) = read(across, usize::MAX);
+        assert_eq!((found, reads), (groups("read3".into()), super::BOUNDARY_READS));
+        assert_eq!(kept(), None);
+    }
+    // the checks are kept across writes, so what is kept of them does not depend on other tests
+    read(super::Across::Login, 1);
+    assert_eq!(kept(), Some(groups("read2".into())));
+}
+
+/// The same with the real read: a membership that ends while the memberships are read is gone from the answer.
+#[test]
+fn a_membership_that_ends_while_the_groups_are_read_is_not_kept() {
+    let world = world();
+    let _entered = world.context.enter();
+    let _guard = world.context.disable_authz();
+    let end = super::super::now_millis() + 100;
+    member(&world, "ENDS_IN_READ", "ending", Some(end));
+    session::set_user("ending", "ending");
+    let found = super::cached(
+        super::Across::Login,
+        |cache| cache.groups.clone(),
+        || {
+            let read = super::load_user_groups(&world.facade);
+            while super::super::now_millis() <= end {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            read
+        },
+        |cache, groups| cache.groups = Some(groups),
+    )
+    .unwrap();
+    assert!(!found.contains("ENDS_IN_READ"), "{found:?}");
+    let kept = session::with_session(|session| session.authz.groups.clone());
+    assert!(kept.is_none_or(|kept| !kept.contains("ENDS_IN_READ")));
+}
+
+/// An end date written after the checks were read leaves them as they were, as every write does, and takes effect when
+/// it comes.
+#[test]
+fn an_end_date_written_after_the_checks_were_read_takes_effect_when_it_passes() {
+    let world = world();
+    let _entered = world.context.enter();
+    let mut row = {
+        let _guard = world.context.disable_authz();
+        grant(&world, "CHECKED", "AT_SERVICE", "test.Ended#Row", "AUTHZT_ALLOW", "N");
+        let mut authz = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        for (name, value) in [
+            ("artifactAuthzId", "ENDED_LATER"),
+            ("userGroupId", "EndedLater"),
+            ("artifactGroupId", "CHECKED"),
+            ("authzTypeEnumId", "AUTHZT_ALLOW"),
+            ("authzActionEnumId", "AUTHZA_ALL"),
+        ] {
+            authz.set(name, Value::string(value));
+        }
+        authz.create(&world.facade).unwrap();
+        member(&world, "EndedLater", "dated", None)
+    };
+    session::set_user("dated", "dated");
+    assert_eq!(check_ids(&world), ["CHECKED", "ENDED_LATER"]);
+    let end = super::super::now_millis() + 700;
+    let write = |row: &mut EntityValue, end: i64| {
+        let _guard = world.context.disable_authz();
+        row.set("thruDate", super::super::stamp_value(end));
+        row.update(&world.facade).unwrap();
+    };
+    write(&mut row, end);
+    let after_write = check_ids(&world);
+    let noted = session::with_session(|session| session.authz.groups_until.clone());
+    if super::super::now_millis() < end {
+        assert_eq!(after_write, ["CHECKED", "ENDED_LATER"], "the write leaves the checks");
+        assert_eq!(noted, Some(super::super::stamp_value(end)));
+    }
+    while super::super::now_millis() <= end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // a slow machine may have made no check before the end; then it is the write's own change, and stays
+    if noted.is_some() || after_write.len() == 1 {
+        assert_eq!(check_ids(&world), ["CHECKED"]);
+    }
 }
 
 #[test]

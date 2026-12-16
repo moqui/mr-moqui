@@ -416,7 +416,7 @@ pub fn clients(facade: &EntityFacade) -> Result<Vec<EdgeClientInfo>, Error> {
             .iter()
             .map(|row| EdgeClientInfo {
                 paired_node_id: text(row, "pairedNodeId"),
-                key_fingerprint: text(row, "keyFingerprint"),
+                key_fingerprint: text(row, "keyHash"),
                 status_id: text(row, "statusId"),
                 linked: false,
                 down: false,

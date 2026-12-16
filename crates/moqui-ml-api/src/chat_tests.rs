@@ -69,8 +69,8 @@ fn a_chat_request_is_read_for_the_engine() {
     assert!(!ask.parallel && ask.forced());
 
     let user = |content: Json| json!({"model": "x", "messages": [{"role": "user", "content": content}]});
-    let image = user(json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]));
-    assert_eq!(chat_refused(image)["error"]["code"], "unsupported_content");
+    let audio = user(json!([{"type": "input_audio", "input_audio": {"data": "AA"}}]));
+    assert_eq!(chat_refused(audio)["error"]["code"], "unsupported_content");
     let mut logprobs = user(json!("hi"));
     logprobs["logprobs"] = json!(true);
     assert_eq!(chat_refused(logprobs)["error"]["param"], "logprobs");
@@ -369,4 +369,85 @@ fn the_prompt_bound_is_counted_by_the_readers() {
     let responses = json!({"instructions": long, "input": "hi"});
     let refused = read_responses(responses.as_object().unwrap()).unwrap_err();
     assert_eq!(refused.code.as_deref(), Some("context_length_exceeded"), "{refused}");
+}
+
+/// An image is its bytes in a `data:` URL, in a user's message or a tool's result; nothing is fetched or opened, and no
+/// JSON is an image by its shape.
+#[test]
+fn images_are_read_from_data_urls_alone() {
+    let image = |url: &str| json!({"type": "image_url", "image_url": {"url": url}});
+    let png = "data:image/png;base64,iVBORw==";
+    let chat = |messages: Json| {
+        let body = json!({"model": "x", "messages": messages});
+        read_chat(&prepare(Kind::Chat, body.to_string().as_bytes()).unwrap().fields)
+    };
+    let ask = chat(json!([
+        {"role": "user", "content": [image(png), {"type": "text", "text": "what"}]},
+        {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "look", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "a page"}, image("DATA:image/webp;base64,AAEC")]},
+    ]))
+    .unwrap();
+    assert_eq!(ask.images, [b"\x89PNG".to_vec(), vec![0, 1, 2]]);
+    let (first, second) = (
+        json!({"type": "image", "image": 0}),
+        json!({"type": "image", "image": 1}),
+    );
+    assert_eq!(
+        ask.messages[0]["content"],
+        json!([first, {"type": "text", "text": "what"}])
+    );
+    assert_eq!(
+        ask.messages[2]["content"],
+        json!([{"type": "text", "text": "a page"}, second])
+    );
+
+    let body = json!({"model": "x", "input": [
+        {"role": "user", "content": [{"type": "input_image", "image_url": png}]},
+        {"type": "function_call", "call_id": "c1", "name": "look", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": [{"type": "input_image", "image_url": png}]}]});
+    let ask = read_responses(&prepare(Kind::Responses, body.to_string().as_bytes()).unwrap().fields).unwrap();
+    assert_eq!((ask.images.len(), &ask.messages[2]["content"]), (2, &json!([second])));
+
+    let code = |part: Json| {
+        let error = chat(json!([{"role": "user", "content": [part]}])).unwrap_err();
+        error.json()["error"]["code"].as_str().unwrap().to_string()
+    };
+    for url in [
+        "https://example.com/a.png",
+        "http://10.0.0.1/",
+        "file:///etc/passwd",
+        "/etc/passwd",
+        "",
+    ] {
+        assert_eq!(code(image(url)), "unsupported_image_url", "{url}");
+    }
+    assert_eq!(code(image("data:image/svg+xml;base64,AAEC")), "unsupported_image");
+    assert_eq!(code(image("data:image/png,raw")), "invalid_image_url");
+    assert_eq!(code(image("data:image/png;base64,***")), "invalid_image_url");
+    assert_eq!(
+        code(json!({"type": "input_image", "file_id": "file-1"})),
+        "invalid_value"
+    );
+    // a Responses error names its own field
+    let body = json!({"model": "x", "input": [{"role": "user", "content": [image("https://example.com/a.png")]}]});
+    let error = read_responses(&prepare(Kind::Responses, body.to_string().as_bytes()).unwrap().fields).unwrap_err();
+    assert_eq!(error.param.as_deref(), Some("input"));
+    // the engine's own part, sent by a client
+    for part in [
+        json!({"type": "image", "image": 0}),
+        json!({"type": "image", "image": {"tokens": 4}}),
+    ] {
+        assert_eq!(code(part), "unsupported_content");
+    }
+    // a system text and an assistant's have none
+    for role in ["system", "assistant"] {
+        assert!(
+            chat(json!([{"role": role, "content": [image(png)]}])).is_err(),
+            "{role}"
+        );
+    }
+    // a text part with more to it is its text
+    let ask =
+        chat(json!([{"role": "user", "content": [{"type": "text", "text": "x", "image": {"tokens": 4}}]}])).unwrap();
+    assert_eq!(ask.messages[0]["content"], "x");
 }

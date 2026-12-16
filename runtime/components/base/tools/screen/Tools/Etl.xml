@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const term = String(context.term || '').toLowerCase()
                 const kind = String(context.targetTypeEnumId || 'EtltEntity')
                 const names = !term ? [] : kind == 'EtltService' ? Array.from(ec.service.knownServiceNames || []).filter((name) => String(name).toLowerCase().includes(term) && !String(name).includes('.delete#')).sort().slice(0, 50)
-                    : ec.entity.getAllEntityNames().filter((name) => String(name).toLowerCase().includes(term)).slice(0, 50)
+                    : ec.entity.getAllEntityNames(null, true).filter((name) => String(name).toLowerCase().includes(term)).slice(0, 50)
                 const valueMaps = ec.entity.find('moqui.etl.EtlValueMap').orderBy('valueMapId').list().map((row) => ({valueMapId: row.valueMapId, description: row.description}))
                 out = {targetNames: names, valueMaps, canExpression: ec.user.hasPermission('GROOVY_SHELL_WEB'), canSql: ec.user.hasPermission('SQL_RUNNER_WEB'),
                     userId: ec.user.userId, isAdmin: ec.user.hasPermission('DATABASE_ADMIN')}

@@ -17,7 +17,7 @@ one from what worked: the screens, fields, buttons and services of a run that su
 name: create-user-account          # kebab-case: a-z, 0-9 and -
 title: Creating a user account
 description: Use when the user asks to add a login for a person.   # starts "Use when", at most 160 characters
-kind: procedure                    # procedure, reference or guide
+kind: procedure                    # procedure, reference, guide or plan
 aliases: [login, new user]         # words users say for it
 screens: [/apps/system/Security/UserAccount/UserAccountList]
 risk: confirm                      # reversible, confirm or irreversible

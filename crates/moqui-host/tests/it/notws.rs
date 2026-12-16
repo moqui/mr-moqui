@@ -23,9 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::NotificationMessage;
-use moqui_host::{load_data, start_server, LoadFlags};
+use moqui_host::{start_server, LoadFlags};
 use moqui_lib::object::{basic_convert, Value};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
@@ -130,14 +131,14 @@ fn notws_push_and_one_cluster_invalidation() {
         std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base")).unwrap();
     moqui_core::context::layout::link_base_set(&base, &runtime).unwrap();
 
-    load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default()).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     let demo = base.join("webroot/data/WebrootSecurityDemoData.xml");
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
         ..LoadFlags::default()
     };
-    load_data(&runtime, &framework, &cluster_dir, &demo_flags).unwrap();
+    load_data(&runtime, &framework, &cluster_dir, &demo_flags);
 
     // 0 binds an ephemeral cluster port. Empty would listen on 8444. This does not touch the repo .env.
     moqui_lib::env::set_property("moqui_conf__cluster_member__https_port", "0");
@@ -454,8 +455,8 @@ fn member_fingerprints(factory: &Arc<ExecutionContextFactory>) -> (String, Strin
     let facade = factory.entity().unwrap();
     let members = facade.find("moqui.server.ClusterMember").unwrap().list().unwrap();
     let row = members.values().first().expect("cluster member");
-    let session_fp = field_text(row, "sessionKeyFingerprint");
-    let cert_fp = field_text(row, "certFingerprint");
+    let session_fp = field_text(row, "sessionKeyHash");
+    let cert_fp = field_text(row, "certHash");
     drop(entered);
     assert!(!session_fp.is_empty());
     assert!(!cert_fp.is_empty());
@@ -479,8 +480,8 @@ fn insert_peer(factory: &Arc<ExecutionContextFactory>, session_fp: &str, cert_fp
     row.set("instanceId", Value::string("wave3-peer"));
     row.set("clusterBaseUrl", Value::string(format!("https://127.0.0.1:{port}")));
     row.set("heartbeat", heartbeat);
-    row.set("sessionKeyFingerprint", Value::string(session_fp));
-    row.set("certFingerprint", Value::string(cert_fp));
+    row.set("sessionKeyHash", Value::string(session_fp));
+    row.set("certHash", Value::string(cert_fp));
     facade.begin("moqui.server.ClusterMember", None).unwrap();
     row.create(&facade).unwrap();
     facade.commit("moqui.server.ClusterMember").unwrap();

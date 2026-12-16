@@ -138,7 +138,7 @@ spec({
         for (const userId of [M1, M2, M3, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "Spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
-            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", statusId: "VtsOk", disabled: "N"})
+            mediaEncryptionEnumId: "VmeSrtp", providerProfileEnumId: "VppGeneric", disabled: "N"})
         nodesUp()
     },
     cleanupSpec() {
@@ -387,11 +387,10 @@ feature("a stale step's timer or voicemail control does nothing: only the step t
 feature("round robin starts after the member rung first last time, and keeps that across calls", {
     when() {
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, strategyEnumId: "RgsRoundRobin"})
-        sys(() => {
-            const g = ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one()
-            g.set("lastMemberUserId", null)
-            g.update()
-        })
+        sys(() => ec.entity.find("moqui.call.RingGroupState").condition("ringGroupId", groupId).deleteAll())
+        // the rotation is the group's RingGroupState (D4): a call leaves the group's own row alone
+        const groupStamp = () => String(sys(() => ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one().lastUpdatedStamp))
+        const stampBefore = groupStamp()
         const firstCall = receive()
         const first = offered(firstCall.callSessionId)
         endCall(firstCall.callSessionId)
@@ -404,9 +403,11 @@ feature("round robin starts after the member rung first last time, and keeps tha
         const third = offered(thirdCall.callSessionId)
         endCall(thirdCall.callSessionId)
         status(M3, {inCall: "N"})
-        return {first, second, third, last: sys(() => ec.entity.find("moqui.call.RingGroup").condition("ringGroupId", groupId).one().lastMemberUserId)}
+        return {first, second, third, stampBefore, stampAfter: groupStamp(),
+            last: sys(() => ec.entity.find("moqui.call.RingGroupState").condition("ringGroupId", groupId).one().lastMemberUserId)}
     },
-    then({first, second, third, last}) {
+    then({first, second, third, last, stampBefore, stampAfter}) {
+        stampAfter == stampBefore
         first.join(",") == M1
         second.join(",") == M2
         third.join(",") == M1
@@ -420,6 +421,9 @@ feature("outside its schedule a group goes straight to its fallback: its box, an
         const notShared = as(OUT, "store#CommsSchedule", {name: "RG spec hours", timeZone: "Europe/Berlin", shared: true})
         as(ADMIN, "store#CommsScheduleRule", {commsScheduleId: schedule.commsScheduleId, ruleTypeEnumId: "CsrWeekly", dayOfWeek: 1, fromTime: "08:00", thruTime: "12:00"})
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, commsScheduleId: schedule.commsScheduleId, strategyEnumId: "RgsSimultaneous"})
+        // a user's own schedule is not one for a group to follow
+        const personal = as(OUT, "store#CommsSchedule", {name: "RG spec own hours", timeZone: "Europe/Berlin"})
+        const onPersonal = as(ADMIN, "store#RingGroup", {ringGroupId: groupId, commsScheduleId: personal.commsScheduleId, strategyEnumId: "RgsSimultaneous"})
         const evaluate = (atMs) => engine("evaluate#CallHandling", {ringGroupId: groupId, fromNumber: CALLER, atMs})
         // Monday 2026-11-02 in Berlin (UTC+1): 10:00 is 09:00 UTC (open), 13:00 is 12:00 UTC (closed)
         const open = evaluate(new Date("2026-11-02T09:00:00Z").getTime())
@@ -434,11 +438,12 @@ feature("outside its schedule a group goes straight to its fallback: its box, an
         const toEmergency = as(ADMIN, "store#RingGroup", {ringGroupId: groupId, fallbackTypeEnumId: "RgfNumber", fallbackId: "911"})
         const inUse = as(ADMIN, "delete#CommsSchedule", {commsScheduleId: schedule.commsScheduleId})
         as(ADMIN, "store#RingGroup", {ringGroupId: groupId, fallbackTypeEnumId: "RgfVoicemail", commsScheduleId: ""})
-        return {schedule, notShared, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}
+        return {schedule, notShared, personal, onPersonal, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}
     },
-    then({schedule, notShared, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}) {
+    then({schedule, notShared, personal, onPersonal, open, closed, toGroup, toItself, toNumber, toEmergency, inUse}) {
         schedule.errors == ""
         notShared.reasonCode == "notAllowed"
+        !!personal.commsScheduleId && onPersonal.reasonCode == "notFound"
         open.stepList[0].type == "ring"
         open.stepList[0].users.length == 3
         closed.stepList.map((s) => s.type).join(",") == "voicemail"

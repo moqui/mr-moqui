@@ -28,21 +28,21 @@ use moqui_llm::usage::{CallRecord, CallSource, Usage};
 use crate::common::{basic, exchange, http_request, start_with_data};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="gate-fake" protocol="fake" description="Gate fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="gate-model" endpointId="gate-fake" providerModel="fake-1" tier="fast" priceInput="2"
+    <moqui.llm.LlmEndpoint llmEndpointId="gate-fake" protocol="fake" description="Gate fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="gate-model" llmEndpointId="gate-fake" providerModel="fake-1" tier="fast" priceInput="2"
         priceOutput="8" currencyUomId="USD"/>
     <moqui.llm.LlmFeatureBinding featureId="classify" modelId="gate-model" reasoningLevel="none"/>
-    <moqui.llm.LlmModel modelId="gate-local-embed" endpointId="local" providerModel="fake:embed"
+    <moqui.llm.LlmModel modelId="gate-local-embed" llmEndpointId="local" providerModel="fake:embed"
         apiConfigJson="{&quot;dimensions&quot;: 16}"/>
-    <moqui.llm.LlmModel modelId="gate-local-stt" endpointId="local" providerModel="fake:stt"
+    <moqui.llm.LlmModel modelId="gate-local-stt" llmEndpointId="local" providerModel="fake:stt"
         apiConfigJson="{&quot;text&quot;: &quot;Call me back at four&quot;}"/>
-    <moqui.llm.LlmModel modelId="gate-local-classify" endpointId="local" providerModel="fake"/>
-    <moqui.llm.LlmModel modelId="gate-local-real" endpointId="local" providerModel="qwen3-embedding-0.6b"/>
+    <moqui.llm.LlmModel modelId="gate-local-classify" llmEndpointId="local" providerModel="fake"/>
+    <moqui.llm.LlmModel modelId="gate-local-real" llmEndpointId="local" providerModel="qwen3-embedding-0.6b"/>
     <moqui.llm.LlmFeatureBinding featureId="embed" modelId="gate-local-embed" reasoningLevel="none"/>
     <moqui.llm.LlmFeatureBinding featureId="transcribe" modelId="gate-local-stt" reasoningLevel="none"/>
     <moqui.agent.AgentToolExposure toolName="gate_find_enums" serviceName="org.moqui.impl.BasicServices.find#Enumeration"
         title="Find enumerations" lockVersion="1"/>
-    <moqui.agent.AgentToolPolicy agentId="assist" sequenceNum="90" toolPattern="gate_*" classificationEnumId="AgclRead"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_90" agentId="assist" sequenceNum="90" toolPattern="gate_*" classificationEnumId="AgclRead"/>
 </entity-facade-xml>"#;
 
 fn get(address: std::net::SocketAddr, auth: &str, path: &str) -> (u16, String) {
@@ -109,7 +109,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         create(
             "moqui.agent.AgentRun",
             &[
-                ("runId", Value::string("GATE_RUN")),
+                ("agentRunId", Value::string("GATE_RUN")),
                 ("conversationId", Value::string("GATE_CONV")),
                 ("agentId", Value::string("assist")),
                 ("userId", Value::string("EX_JOHN_DOE")),
@@ -120,7 +120,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         create(
             "moqui.agent.AgentMessage",
             &[
-                ("messageId", Value::string("GATE_MSG")),
+                ("agentMessageId", Value::string("GATE_MSG")),
                 ("conversationId", Value::string("GATE_CONV")),
                 ("messageSeq", Value::I64(1)),
                 ("role", Value::string("user")),
@@ -129,7 +129,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         create(
             "moqui.agent.AgentMessagePart",
             &[
-                ("messageId", Value::string("GATE_MSG")),
+                ("agentMessageId", Value::string("GATE_MSG")),
                 ("partSeq", Value::I64(1)),
                 ("partKindEnumId", Value::string("AgpkText")),
                 ("textValue", Value::string("Find the open orders")),
@@ -138,7 +138,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         create(
             "moqui.agent.AgentRunEvent",
             &[
-                ("runId", Value::string("GATE_RUN")),
+                ("agentRunId", Value::string("GATE_RUN")),
                 ("eventSeq", Value::I64(1)),
                 ("eventType", Value::string("run.state")),
                 ("payloadJson", Value::string(r#"{"state":"TASK_STATE_SUBMITTED"}"#)),
@@ -148,7 +148,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             "moqui.agent.AgentToolCall",
             &[
                 ("toolCallId", Value::string("GATE_TC")),
-                ("runId", Value::string("GATE_RUN")),
+                ("agentRunId", Value::string("GATE_RUN")),
                 ("toolName", Value::string("screen")),
                 ("classificationEnumId", Value::string("AgclRead")),
                 ("statusId", Value::string("AgtcRunning")),
@@ -196,7 +196,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             (out, errors)
         };
         let working = [
-            ("runId", Value::string("GATE_RUN")),
+            ("agentRunId", Value::string("GATE_RUN")),
             ("statusId", Value::string("AgrWorking")),
         ];
         let (_, errors) = call("update#moqui.agent.AgentRun", &working);
@@ -204,7 +204,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         let (_, errors) = call(
             "update#moqui.agent.AgentRun",
             &[
-                ("runId", Value::string("GATE_RUN")),
+                ("agentRunId", Value::string("GATE_RUN")),
                 ("statusId", Value::string("AgrSubmitted")),
             ],
         );
@@ -233,6 +233,10 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             })
             .unwrap();
         assert_eq!(gate_model.get("usable").map(to_plain_string).as_deref(), Some("yes"));
+        assert_eq!(
+            gate_model.get("autoApprove").map(to_plain_string).as_deref(),
+            Some("not tested: how well it judges is not known")
+        );
         assert_eq!(
             gate_model.get("source").map(to_plain_string).as_deref(),
             Some("database")
@@ -295,7 +299,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(totals.get("runsToday").map(to_plain_string).as_deref(), Some("1"));
 
-        // the probe against the fake: every capability is yes, an admin's verdict stays
+        // the probe against the fake: every capability but sight is yes, an admin's verdict stays
         let (_, errors) = call(
             "org.moqui.agent.AgentAdminServices.set#ModelCapability",
             &[
@@ -313,7 +317,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         let Some(Value::List(capabilities)) = probed.get("capabilityList") else {
             panic!("{probed:?}")
         };
-        assert_eq!(capabilities.len(), 6);
+        assert_eq!(capabilities.len(), 7);
         for capability in capabilities {
             let Value::Map(capability) = capability else {
                 panic!("{capability:?}")
@@ -321,7 +325,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             let name = capability.get("capability").map(to_plain_string).unwrap_or_default();
             assert_eq!(
                 capability.get("verdict").map(to_plain_string).as_deref(),
-                Some("yes"),
+                Some(if name == "vision" { "no" } else { "yes" }),
                 "{capability:?}"
             );
             assert_eq!(
@@ -349,6 +353,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             ("reasoning-replay", "yes", "probe"),
             ("streaming", "yes", "probe"),
             ("tools", "yes", "probe"),
+            ("vision", "no", "probe"),
         ]
         .iter()
         .map(|(a, b, c)| ((*a).to_string(), (*b).to_string(), (*c).to_string()))
@@ -373,7 +378,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
                 .unwrap()
                 .eq("userId", Value::string("EX_JOHN_DOE"))
                 .eq("modelId", Value::string("gate-model"))
-                .eq("source", Value::string(source))
+                .eq("callSourceCode", Value::string(source))
                 .list()
                 .unwrap()
                 .iter()
@@ -385,8 +390,8 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         };
         let probe = by_source("probe");
         assert_eq!(probe.len(), 1, "{probe:?}");
-        // tools, parallel tools, the schema and streaming one call each, the replay and the cache two
-        assert_eq!(probe[0].0, "8");
+        // tools, parallel tools, the schema, streaming and sight one call each, the replay and the cache two
+        assert_eq!(probe[0].0, "9");
         assert!(probe[0].1.parse::<f64>().is_ok_and(|cost| cost > 0.0), "{probe:?}");
         assert_eq!(by_source("test").first().map(|(calls, _)| calls.as_str()), Some("1"));
 
@@ -472,7 +477,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         let local_calls = facade
             .find("moqui.llm.LlmCall")
             .unwrap()
-            .eq("endpointId", Value::string("local"))
+            .eq("llmEndpointId", Value::string("local"))
             .list()
             .unwrap();
         let sources: BTreeSet<String> = local_calls
@@ -498,7 +503,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             duplicate(
                 "moqui.agent.AgentMessage",
                 &[
-                    ("messageId", Value::string(id)),
+                    ("agentMessageId", Value::string(id)),
                     ("conversationId", Value::string("GATE_CONV")),
                     ("messageSeq", Value::I64(seq)),
                     ("role", Value::string("user")),
@@ -513,7 +518,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             duplicate(
                 "moqui.agent.AgentRun",
                 &[
-                    ("runId", Value::string(id)),
+                    ("agentRunId", Value::string(id)),
                     ("conversationId", Value::string("GATE_CONV")),
                     ("userId", Value::string("EX_JOHN_DOE")),
                     ("clientRequestId", Value::string("request-1")),
@@ -674,8 +679,8 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
 }
 
 const RUN_DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.llm.LlmEndpoint endpointId="runs-fake" protocol="fake" description="Runs fake" isLocal="Y"/>
-    <moqui.llm.LlmModel modelId="runs-model" endpointId="runs-fake" providerModel="fake-1" tier="fast"/>
+    <moqui.llm.LlmEndpoint llmEndpointId="runs-fake" protocol="fake" description="Runs fake" isLocal="Y"/>
+    <moqui.llm.LlmModel modelId="runs-model" llmEndpointId="runs-fake" providerModel="fake-1" tier="fast"/>
     <moqui.llm.LlmFeatureBinding featureId="assist" modelId="runs-model" reasoningLevel="none"/>
 </entity-facade-xml>"#;
 
@@ -787,7 +792,7 @@ fn runs_stream_their_events_to_their_owner_and_one_conversation_has_one_active_r
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
         let mut row = facade.make_value("moqui.agent.AgentRun").unwrap();
-        row.set("runId", Value::string("OTHERS_RUN"));
+        row.set("agentRunId", Value::string("OTHERS_RUN"));
         row.set("userId", Value::string("_NA_"));
         row.set("statusId", Value::string("AgrCompleted"));
         row.create(&facade).unwrap();

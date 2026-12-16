@@ -205,6 +205,25 @@ pub trait Component: Sync {
         None
     }
 
+    /// The lines of its own text that hold `needle` (lower case), in order, for the screen's text search: an editor,
+    /// whose text is more than the screen shows. None for a component whose text the search does not reach.
+    fn text_lines(&self, _props: &Value, _state: &ComponentState, _needle: &str) -> Vec<usize> {
+        Vec::new()
+    }
+
+    /// The line of [`Self::text_lines`] its cursor is on.
+    fn text_line(&self, _props: &Value, _state: &ComponentState) -> usize {
+        0
+    }
+
+    /// Move to `needle` on the line `line`, one of [`Self::text_lines`].
+    fn go_to_text(&self, _props: &Value, _state: &mut ComponentState, _line: usize, _needle: &str) {}
+
+    /// Whether Enter writes in its text (an editor's line break), so pressing the component by name only focuses it.
+    fn enter_writes(&self) -> bool {
+        false
+    }
+
     /// Poll only while the component has explicitly enabled it.
     fn poll_millis(&self, _props: &Value, _state: &ComponentState) -> Option<u64> {
         None

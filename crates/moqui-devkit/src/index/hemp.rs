@@ -1122,7 +1122,7 @@ fn broken_still(facade: &moqui_core::entity::EntityFacade, link: &BrokenLink) ->
         let removed = facade
             .find(super::ARTIFACT)?
             .disable_authz()
-            .eq("artifactId", Value::string(&target))
+            .eq("devArtifactId", Value::string(&target))
             .one()?
             .as_ref()
             .map(super::artifact_of)

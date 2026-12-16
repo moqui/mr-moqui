@@ -19,7 +19,7 @@ fn refused(kind: Kind, body: Json) -> (u16, Json) {
     (reply.status, serde_json::from_str(&reply.body).unwrap())
 }
 
-fn target() -> Target {
+pub(super) fn target() -> Target {
     Target {
         endpoint: crate::conf::EndpointConf::new("e", ProtocolId::ChatCompletions, "http://127.0.0.1:9"),
         model: crate::conf::ModelConf::new("m", "e", "provider-name"),
@@ -344,29 +344,6 @@ fn require_client_takes_a_gateway_scoped_key_as_its_own_client() {
     let caller = authenticate(context.factory(), &facade, &request(&scoped_key)).unwrap();
     assert_eq!((caller.user_id.as_str(), caller.client), ("GW_ANN", None));
     moqui_core::user::logout().unwrap();
-}
-
-/// SEC-AI-100: a content part's url that is not inline is found wherever it sits in the request (a chat message's
-/// image_url, a responses input's file_url), so a model server on the private network is never handed one to fetch.
-#[test]
-fn a_remote_content_url_is_found_and_an_inline_one_is_not() {
-    let fields = |value: serde_json::Value| value.as_object().unwrap().clone();
-    let inline = fields(serde_json::json!({"messages": [{"role": "user", "content": [
-        {"type": "text", "text": "see https://example.com in text"},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]}));
-    assert_eq!(super::remote_content_url(&inline), None);
-    let chat = fields(serde_json::json!({"messages": [{"role": "user", "content": [
-        {"type": "image_url", "image_url": {"url": "http://10.0.0.5/admin"}}]}]}));
-    assert_eq!(
-        super::remote_content_url(&chat).as_deref(),
-        Some("http://10.0.0.5/admin")
-    );
-    let responses = fields(serde_json::json!({"input": [{"role": "user", "content": [
-        {"type": "input_file", "file_url": "http://169.254.169.254/latest/meta-data"}]}]}));
-    assert_eq!(
-        super::remote_content_url(&responses).as_deref(),
-        Some("http://169.254.169.254/latest/meta-data")
-    );
 }
 
 /// A `multipart/form-data` body with `boundary`: the text `fields`, then each file of `files` (field, type, bytes).
@@ -946,7 +923,7 @@ fn the_audio_routes_answer_through_the_gateway() {
     assert_eq!(
         (
             text(row, "source").as_str(),
-            text(row, "endpointId").as_str(),
+            text(row, "llmEndpointId").as_str(),
             text(row, "usageEstimated").as_str()
         ),
         ("gateway", "local", "Y")
@@ -1061,7 +1038,7 @@ fn the_audio_routes_answer_through_the_gateway() {
     let row = logged.last().unwrap();
     assert_eq!(
         (
-            text(row, "endpointId").as_str(),
+            text(row, "llmEndpointId").as_str(),
             text(row, "inputTokens").as_str(),
             text(row, "usageEstimated") == "Y"
         ),

@@ -42,7 +42,7 @@ use crate::common::{exchange, http_request, Gate};
 
 const NODE: &str = "local-pool";
 const GROUP: &str = "moqui.security.UserGroup";
-const LOCK: &str = "moqui.edge.EdgeSenderLock";
+const LOCK: &str = moqui_core::cluster::lock::ENTITY;
 
 const EDGE_CONF: &str = r#"<edge>
     <queue-kind name="pool" service="org.moqui.edge.EdgeServices.receive#EdgeEcho"/>
@@ -166,8 +166,11 @@ fn hand_lock_to(local: &Gate, instance: &str) {
     in_context(&local.server, |facade| {
         let until = moqui_core::user::now_millis() + 60_000;
         let mut row = facade.make_value(LOCK).unwrap();
-        row.set("lockName", Value::string("replicate"));
-        row.set("instanceId", Value::string(instance));
+        row.set("lockScope", Value::string("EdgeSender"));
+        row.set("lockKey", Value::string("replicate"));
+        row.set("leaseOwner", Value::string(instance));
+        row.set("leaseToken", Value::string("fixture-claim"));
+        row.set("claimedDate", moqui_core::user::stamp_value(until - 60_000));
         row.set("leaseExpireDate", moqui_core::user::stamp_value(until));
         row.create_or_update(facade).unwrap();
     });
@@ -258,7 +261,9 @@ fn only_the_lock_holder_sends_replication_and_a_new_holder_sends_whole() {
 
     // the lock is free: this member takes it and sends the set whole
     in_context(&local.server, |facade| {
-        moqui_core::edge::replica::sender::release(facade, "replicate", &member_id).unwrap();
+        assert!(moqui_core::cluster::lock::Name::new("EdgeSender", "replicate")
+            .release(facade, "fixture-claim")
+            .unwrap());
     });
     wait_until(Duration::from_secs(5), "the set whole from the new sender", || {
         replica(&edge, "ADMIN").is_some()
@@ -291,7 +296,9 @@ fn only_the_lock_holder_sends_replication_and_a_new_holder_sends_whole() {
 
     // and back: the set goes whole under a new epoch, with what was written meanwhile
     in_context(&local.server, |facade| {
-        moqui_core::edge::replica::sender::release(facade, "replicate", &member_id).unwrap();
+        assert!(moqui_core::cluster::lock::Name::new("EdgeSender", "replicate")
+            .release(facade, "fixture-claim")
+            .unwrap());
     });
     wait_until(Duration::from_secs(5), "the full send of a new sender", || {
         replica(&edge, "EDGE_P_MEANWHILE").as_deref() == Some("Written meanwhile")
@@ -312,7 +319,8 @@ fn only_the_lock_holder_sends_replication_and_a_new_holder_sends_whole() {
             tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
                 facade
                     .find(LOCK)?
-                    .eq("lockName", Value::string("replicate"))
+                    .eq("lockScope", Value::string("EdgeSender"))
+                    .eq("lockKey", Value::string("replicate"))
                     .use_cache(false)
                     .for_update(true)
                     .one()?;

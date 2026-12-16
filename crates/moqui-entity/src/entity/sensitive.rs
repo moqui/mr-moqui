@@ -59,6 +59,8 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
 const IDENTITY_ADMIN_ENTITY_KEYS: &[&str] = &[
     "userloginkey",
+    // a device key's use (D4), protected as its key is
+    "userloginkeyuse",
     "usergroupmember",
     "usergrouppermission",
     "userpermission",
@@ -95,12 +97,24 @@ const SECRET_CONFIG_ENTITY_KEYS: &[&str] = &["emailserver", "systemmessageremote
 const AUDIT_ENTITY_KEYS: &[&str] = &[
     // the decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): its own service reads it
     "secretaccesslog",
+    // Lease tokens authorize renewal and release.
+    "namedlock",
+    // A generic delete would reset an account or messaging limit.
+    "bucketcounter",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
+    // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
+    "operationreceipt",
+    "backuprequestledger",
     "databaseaudit",
     // the replay keys of signed requests: a generic delete would let a captured message through again (SEC-DAT-90)
     "signaturereplay",
     "sqlruntoken",
+    // A protected version is read through its relying record, never by blob id, storage key or use id alone.
+    "protectedcontentuse",
+    "contentblob",
+    "contentblobchunk",
+    "contentblobupload",
     "databaseconnection",
     "databasejob",
     "databasejobstatement",
@@ -117,7 +131,6 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "locationshare",
     "locationshareaudience",
     "locationshareaudiencemember",
-    "locationshareowner",
     "locationlatest",
     "locationtrailpoint",
     "locationxmpplatest",
@@ -176,6 +189,11 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "appinstancedependency",
     "appinstancevolume",
     "appinstancehostconfig",
+    // what the monitor, the manager link and the sealed start keep of an instance (K5): pinned keys, a pairing token's
+    // hash, the approver set
+    "appinstanceobserved",
+    "appinstancepairing",
+    "appinstanceseal",
     "instanceaction",
     // the allowPrivateNetwork flag of a scrape target or synthetic check is set in Monitor/Checks, with its permission
     "scrapetarget",
@@ -195,12 +213,13 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "samlflow",
     // a SIP trunk's stored password goes to its host: store#VoiceTrunk clears it when the endpoint changes
     "voicetrunk",
+    // and its state (D4): the status the engines report decides emergency readiness, and only Voice.js writes it
+    "voicetrunkstate",
     // ACME: a challenge row is answered on the TLS listener and a certificate row written to runtime/cert, so only an
     // order (setup#AcmeName and the renewal job) writes them
     "acmename",
     "acmechallenge",
     "acmecertificate",
-    "acmeorderlock",
     // a job's serviceName and parameters run with authorization off; its users decide whom it runs as
     "servicejob",
     "servicejobparameter",
@@ -229,6 +248,9 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "meshadminsession",
     "meshadminline",
     "meshadminconfirm",
+    // a person's invite to a chat room: an accepted one is what lets them into an invite-only room
+    // (ChatInviteOnly.eecas.xml), so only ChatInviteServices writes it
+    "chatroominvite",
 ];
 
 /// The text after the last `.`, in lower case.
@@ -734,6 +756,10 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
+        for name in ["moqui.service.OperationReceipt", "moqui.server.BackupRequestLedger"] {
+            assert!(is_restricted_generic_entity(name));
+            assert!(is_generic_write_refused(name));
+        }
         assert!(is_restricted_generic_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.database.SqlRunToken"));
         assert!(is_audit_entity("moqui.database.DatabaseConnection"));
@@ -745,7 +771,6 @@ mod tests {
             "moqui.maps.LocationShare",
             "moqui.maps.LocationShareAudience",
             "moqui.maps.LocationShareAudienceMember",
-            "moqui.maps.LocationShareOwner",
             "moqui.maps.LocationLatest",
             "moqui.maps.LocationTrailPoint",
             "moqui.maps.LocationXmppLatest",
@@ -757,6 +782,8 @@ mod tests {
         // runner's permission (SEC-TLS-88)
         for name in [
             "moqui.database.DatabaseJob",
+            "moqui.server.NamedLock",
+            "moqui.server.BucketCounter",
             "moqui.database.DatabaseJobStatement",
             "DatabaseJobStatement",
         ] {
@@ -772,12 +799,13 @@ mod tests {
             "moqui.security.sso.OidcFlow",
             "moqui.security.sso.SamlFlow",
             "moqui.call.VoiceTrunk",
+            "moqui.call.VoiceTrunkState",
             "moqui.basic.email.EmailOAuthProvider",
             "moqui.basic.print.NetworkPrinter",
             "moqui.server.AcmeName",
             "moqui.server.AcmeChallenge",
             "moqui.server.AcmeCertificate",
-            "moqui.server.AcmeOrderLock",
+            "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
             "moqui.monitor.RecoveryAction",
             "moqui.monitor.RecoveryAdapter",
@@ -832,6 +860,11 @@ mod tests {
         for name in [
             "moqui.server.instance.InstanceEnvironment",
             "moqui.server.instance.AppInstanceSecret",
+            // an instance's extensions (K5) take the instance's own protection: written only by its services
+            "moqui.server.instance.AppInstance",
+            "moqui.server.instance.AppInstanceObserved",
+            "moqui.server.instance.AppInstancePairing",
+            "moqui.server.instance.AppInstanceSeal",
         ] {
             assert!(
                 !is_restricted_generic_entity(name) && is_generic_write_refused(name),

@@ -15,7 +15,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use moqui_lib::object::{basic_convert, Value};
 
@@ -244,18 +243,11 @@ fn held_fail_semaphore_errors() {
     let _entered = ctx.enter();
     crate::service::lint(std::slice::from_ref(&path)).unwrap();
     let _authz = ctx.disable_authz();
-    let mut row = facade
-        .make_value("moqui.service.semaphore.ServiceParameterSemaphore")
+    let key = crate::service::semaphore::lock_key("lock#Row", "_NA_");
+    crate::cluster::lock::Name::new("ServiceSemaphore", &key)
+        .claim(&facade, "other", std::time::Duration::from_secs(60))
+        .unwrap()
         .unwrap();
-    row.set("serviceName", Value::string("lock#Row"));
-    row.set("parameterValue", Value::string("_NA_"));
-    row.set("lockThread", Value::string("other"));
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0);
-    row.set("lockTime", basic_convert(&Value::I64(millis), "Timestamp").value);
-    row.create(&facade).unwrap();
     let err = sync("lock#Row", &BTreeMap::new()).unwrap_err();
     let text = err.to_string();
     // Java's text, with the holder's thread
@@ -280,22 +272,29 @@ fn a_stale_semaphore_is_taken_over_and_its_old_owner_cannot_free_the_new_hold() 
     let _entered = ctx.enter();
     crate::service::lint(std::slice::from_ref(&path)).unwrap();
     let _authz = ctx.disable_authz();
-    let mut quick =
+    let mut patient =
         crate::service::define::ServiceDef::clone(&crate::service::define::find("guard#Row").expect("registered"));
-    quick.semaphore_ignore = std::time::Duration::from_millis(1);
-    let mut patient = quick.clone();
     patient.semaphore_ignore = std::time::Duration::from_secs(3600);
     let none = BTreeMap::new();
 
-    let first = crate::service::semaphore::take(&quick, &none, &facade)
+    let first = crate::service::semaphore::take(&patient, &none, &facade)
         .unwrap()
         .expect("first hold");
     assert!(
         crate::service::semaphore::take(&patient, &none, &facade).is_err(),
         "held"
     );
-    std::thread::sleep(std::time::Duration::from_millis(10));
-    let second = crate::service::semaphore::take(&quick, &none, &facade)
+    // Expire the held lease explicitly. A 1 ms lease can lapse before even the first contention check.
+    let mut held = facade
+        .find("moqui.server.NamedLock")
+        .unwrap()
+        .eq("lockScope", Value::string("ServiceSemaphore"))
+        .one()
+        .unwrap()
+        .expect("the service holds its lease");
+    held.set("leaseExpireDate", crate::user::stamp_value(1));
+    held.update(&facade).unwrap();
+    let second = crate::service::semaphore::take(&patient, &none, &facade)
         .unwrap()
         .expect("takes over the stale hold");
     // The first holder finishing late must not free the second holder's lock.
@@ -1969,11 +1968,11 @@ fn a_status_change_not_allowed_names_the_statuses() {
         ]
     };
     assert_eq!(
-        super::status_transition_message(&values(Value::string("Open"))),
+        super::status_check::status_transition_message(&values(Value::string("Open"))),
         "Status change not allowed from Open to Done"
     );
     assert_eq!(
-        super::status_transition_message(&values(Value::Null)),
+        super::status_check::status_transition_message(&values(Value::Null)),
         "Status change not allowed from TsOpen to Done"
     );
 }
@@ -2369,4 +2368,178 @@ fn a_thread_state_target_that_faulted_is_marked_a_fault() {
     assert_eq!(entry("elsewhere:X").get("fault"), None);
     assert_eq!(failed.len(), 3, "{failed:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn entity_auto_uses_the_stored_status_flow_including_default() {
+    let extra = write_fixture(
+        "status-flow",
+        r#"<entities>
+        <entity entity-name="FlowItem" package="t" status-flow-field="routeId">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="routeId" type="id" create-only="true"/>
+            <field name="statusId" type="id"/>
+        </entity>
+    </entities>"#,
+    );
+    let text = std::fs::read_to_string(crate::testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    let conf = moqui_lib::node::MNode::parse_text("moqui-conf", &text).unwrap();
+    conf.first_named("entity-facade")
+        .unwrap()
+        .append("load-entity")
+        .set_attribute("location", extra.display().to_string());
+    let facade = crate::testing::open_with_conf(&conf);
+    std::fs::remove_file(extra).unwrap();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for (flow, to) in [("Default", "Closed"), ("Special", "Reviewed")] {
+        let mut transition = facade.make_value("moqui.basic.StatusFlowTransition").unwrap();
+        transition.set("statusFlowId", Value::string(flow));
+        transition.set("statusId", Value::string("Open"));
+        transition.set("toStatusId", Value::string(to));
+        transition.create(&facade).unwrap();
+    }
+    for (id, flow, allowed, denied) in [
+        ("1", None, "Closed", "Reviewed"),
+        ("2", Some("Special"), "Reviewed", "Closed"),
+    ] {
+        let mut row = facade.make_value("t.FlowItem").unwrap();
+        row.set("itemId", Value::string(id));
+        row.set("statusId", Value::string("Open"));
+        if let Some(flow) = flow {
+            row.set("routeId", Value::string(flow));
+        }
+        row.create(&facade).unwrap();
+        let update = |status: Option<&str>, route: Option<&str>| {
+            let mut params = BTreeMap::from([("itemId".into(), Value::string(id))]);
+            if let Some(status) = status {
+                params.insert("statusId".into(), Value::string(status));
+            }
+            if let Some(route) = route {
+                params.insert("routeId".into(), Value::string(route));
+            }
+            super::sync_checked("update#t.FlowItem", &params, &super::CallOptions::default())
+        };
+        let other = if flow.is_some() { "Default" } else { "Special" };
+        let err = update(Some(denied), Some(other)).unwrap_err();
+        assert!(err.to_string().contains("Status change not allowed"), "{err}");
+        ctx.message().clear_errors();
+        // Nor in two requests: the flow alone cannot be changed, so the next status change is still checked in this one.
+        let err = update(None, Some(other)).unwrap_err();
+        assert!(err.to_string().contains("create-only"), "{err}");
+        ctx.message().clear_errors();
+        let err = update(Some(denied), None).unwrap_err();
+        assert!(err.to_string().contains("Status change not allowed"), "{err}");
+        ctx.message().clear_errors();
+        let result = update(Some(allowed), flow).unwrap();
+        assert_eq!(result["oldStatusId"], Value::string("Open"));
+    }
+}
+
+#[test]
+fn entity_auto_ignores_spoofed_creation_stamps() {
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let params = BTreeMap::from([
+        ("commitStatusId".into(), Value::string("new")),
+        ("createdDate".into(), Value::I64(123_000)),
+        ("createdByUserId".into(), Value::string("spoofed")),
+    ]);
+    sync("create#moqui.resource.GitCommitStatus", &params).unwrap();
+    let row = facade
+        .find("moqui.resource.GitCommitStatus")
+        .unwrap()
+        .eq("commitStatusId", Value::string("new"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(row.get("createdDate").is_some_and(|v| !v.is_null()));
+    assert_eq!(row.get("createdDate"), row.get("lastUpdatedStamp"));
+    assert_ne!(row.get("createdByUserId"), Some(&Value::string("spoofed")));
+
+    let mut imported = params;
+    let name = "moqui.resource.GitCommitStatus";
+    imported.insert("commitStatusId".into(), Value::string("historical"));
+    imported.insert("createdByUserId".into(), Value::string("author"));
+    super::store_entity(&facade, name, &imported).unwrap();
+    imported.insert("createdDate".into(), Value::I64(456_000));
+    imported.insert("createdByUserId".into(), Value::string("replacement"));
+    super::store_entity(&facade, name, &imported).unwrap();
+    let row = facade
+        .find(name)
+        .unwrap()
+        .eq("commitStatusId", Value::string("historical"))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get("createdByUserId"), Some(&Value::string("author")));
+    assert_eq!(
+        row.get("createdDate"),
+        Some(&Value::Timestamp(jiff::Timestamp::from_millisecond(123_000).unwrap()))
+    );
+}
+
+#[test]
+fn guarded_command_locks_current_row_but_direct_edits_require_the_callers_stamp() {
+    let extra = write_fixture(
+        "guarded-command",
+        r#"<entities><entity entity-name="GuardedItem" package="t" optimistic-lock="true">
+            <field name="itemId" type="id" is-pk="true"/>
+            <field name="label" type="text-medium"/>
+        </entity></entities>"#,
+    );
+    let service = write_fixture(
+        "command-action",
+        r#"<services>
+        <service verb="advance" noun="GuardedItem"><actions>
+            <service-call name="update#t.GuardedItem" in-map="{itemId:'abc',label:'advanced'}"/>
+        </actions></service>
+    </services>"#,
+    );
+    let text = std::fs::read_to_string(crate::testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    let conf = moqui_lib::node::MNode::parse_text("moqui-conf", &text).unwrap();
+    conf.first_named("entity-facade")
+        .unwrap()
+        .append("load-entity")
+        .set_attribute("location", extra.display().to_string());
+    let facade = crate::testing::open_with_conf(&conf);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    crate::service::lint(std::slice::from_ref(&service)).unwrap();
+    let mut params = BTreeMap::from([
+        ("itemId".into(), Value::string("abc")),
+        ("label".into(), Value::string("old")),
+    ]);
+    sync("create#t.GuardedItem", &params).unwrap();
+    let read = || {
+        facade
+            .find("t.GuardedItem")
+            .unwrap()
+            .eq("itemId", Value::string("abc"))
+            .one()
+            .unwrap()
+            .unwrap()
+    };
+    let original = read().get("lastUpdatedStamp").unwrap().clone();
+    sync("advance#GuardedItem", &BTreeMap::new()).unwrap();
+    assert_eq!(read().get("label"), Some(&Value::string("advanced")));
+    let update = |params: &BTreeMap<String, Value>| {
+        super::sync_checked("update#t.GuardedItem", params, &super::CallOptions::default())
+    };
+    let err = update(&params).unwrap_err();
+    assert!(err.to_string().contains("lastUpdatedStamp is required"), "{err}");
+    ctx.message().clear_errors();
+    params.insert("lastUpdatedStamp".into(), original);
+    let err = update(&params).unwrap_err();
+    assert!(err.to_string().contains("updated by someone else"), "{err}");
+    assert_eq!(read().get("label"), Some(&Value::string("advanced")));
+    std::fs::remove_file(extra).unwrap();
+    std::fs::remove_file(service).unwrap();
 }

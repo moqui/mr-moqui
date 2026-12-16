@@ -344,6 +344,22 @@ pub fn gpu_memory(device: &Device) -> Option<crate::hardware::Memory> {
     candle_gpu_memory(device.as_candle()?)
 }
 
+/// Has the GPUs give the system back what the tensors dropped so far held, for a session thread that has ended (its
+/// model may have been on more than its own device: Qwen4's layers on a second GPU). Two of candle's backends keep a
+/// dropped tensor's memory until the device is next waited for, which an unloaded model's was for as long as nothing
+/// else ran there: Metal its buffers (and a mapped file's map with them), and CUDA what its driver's memory pool
+/// reserved, where `cuMemFreeAsync` puts it and [`gpu_memory`], admission and Qwen4's plan count it taken. The others
+/// free theirs, or keep a pool that [`gpu_memory`] knows. A device another model runs on is waited for too, only as
+/// far as its work queued by now. A failure is logged.
+pub(crate) fn give_back() {
+    let opened: Vec<Device> = gpus().values().filter_map(|opened| opened.clone().ok()).collect();
+    for device in opened.iter().filter(|d| d.is_metal() || d.is_cuda()) {
+        if let Err(e) = device.synchronize() {
+            tracing::warn!("{} did not free an unloaded model's memory: {e}", device_name(device));
+        }
+    }
+}
+
 #[cfg(feature = "cuda")]
 fn cuda_memory(cuda: &candle_core::CudaDevice) -> Option<crate::hardware::Memory> {
     let (free, total) = cuda.cuda_stream().context().mem_get_info().ok()?;

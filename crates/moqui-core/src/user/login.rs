@@ -32,6 +32,10 @@ use crate::entity::{EntityFacade, EntityValue};
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const USER_AUTHC_FACTOR: &str = "moqui.security.UserAuthcFactor";
 const USER_LOGIN_KEY: &str = "moqui.security.UserLoginKey";
+/// What each use of a device's key writes, kept off the key's row (D4).
+const USER_LOGIN_KEY_USE: &str = "moqui.security.UserLoginKeyUse";
+/// The fields of a device key's use, on [`USER_LOGIN_KEY_USE`].
+const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate"];
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
@@ -495,6 +499,11 @@ fn authenticate(
 /// stored. The one row a minute also bounds what automation logging in with a key on every request writes; if those
 /// volumes grow, key logins may be recorded differently.
 fn save_history(user_id: &str, successful: bool) {
+    save_history_as(user_id, successful, None);
+}
+
+/// [`save_history`] of a sign-in that was not the person's own: `made_for` (a `LoginMadeFor` enumId) says what for.
+fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     if user_id.is_empty() || !policy::login_history_store() {
         return;
     }
@@ -512,6 +521,9 @@ fn save_history(user_id: &str, successful: bool) {
         .filter(|id| !id.is_empty());
     if let Some(visit_id) = &visit_id {
         fields.insert("visitId".to_string(), Value::string(visit_id));
+    }
+    if let Some(made_for) = made_for {
+        fields.insert("madeForEnumId".to_string(), Value::string(made_for));
     }
     let Some(factory) = ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory())) else {
         tracing::warn!("UserLoginHistory create failed: no execution context");
@@ -533,12 +545,36 @@ fn save_history(user_id: &str, successful: bool) {
     ) else {
         return;
     };
-    factory.service_pools().spawn("UserLoginHistory create", move || {
-        let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
-        // a failure releases the minute (the claim's drop), so a later login is recorded
-        claim.keep(stored.is_ok());
-        stored
-    });
+    let pools = Arc::clone(&factory);
+    let write = move || {
+        pools.service_pools().spawn("UserLoginHistory create", move || {
+            let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
+            // a failure releases the minute (the claim's drop), so a later login is recorded
+            claim.keep(stored.is_ok());
+            stored
+        });
+    };
+    // the row names the Visit, which a sign-in may have started in the transaction it runs in: written once that ended,
+    // however it did (a failed login is recorded all the same)
+    let tx = entity_facade()
+        .and_then(|facade| facade.transactions_for(session::VISIT).map_err(Error::from))
+        .ok()
+        .filter(crate::transaction::TransactionManager::in_transaction);
+    let Some(tx) = tx else {
+        return write();
+    };
+    let write = Arc::new(Mutex::new(Some(write)));
+    let after = || {
+        let write = Arc::clone(&write);
+        move || {
+            if let Some(write) = moqui_lib::sync::lock(&write).take() {
+                write();
+            }
+        }
+    };
+    if let Err(err) = tx.on_commit(after()).and_then(|()| tx.on_rollback(after())) {
+        tracing::error!("UserLoginHistory not scheduled after the sign-in: {err}");
+    }
 }
 
 /// Above this many users the claims older than a minute are pruned.
@@ -621,7 +657,7 @@ impl Drop for HistoryClaim {
 
 /// Create the history row in `fields` at `from_date` unless a row of the user and `kind` is there from the minute before
 /// it (written by another node, or before a restart): at most one a minute. The row has an id of its own, so two nodes
-/// that write at the same moment no longer meet on a key (plans/Data-Model-Review.md, fault B10).
+/// that write at the same moment no longer meet on a key (plans/archive/Data-Model-Review.md, fault B10).
 fn store_history(
     user_id: &str,
     kind: &HistoryKind,
@@ -647,6 +683,17 @@ fn store_history(
         return Ok(());
     }
     fields.insert("fromDate".to_string(), stamp_value(from_date));
+    // a Visit whose transaction was rolled back is none
+    if let Some(visit_id) = fields.get("visitId").cloned() {
+        let visit = entity_facade()?
+            .find(session::VISIT)?
+            .eq("visitId", visit_id)
+            .use_cache(false)
+            .one()?;
+        if visit.is_none() {
+            fields.remove("visitId");
+        }
+    }
     create_history(&fields)
 }
 
@@ -1187,7 +1234,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
-        restore_key_stamps(&row, &user_id);
+        let used = key_use(&facade, &hashed);
+        restore_key_stamps(&row, used.as_ref(), &user_id);
     }
     if !key_scope.is_empty() {
         session::set_scoped_key(Some(hashed.clone()));
@@ -1203,8 +1251,8 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
 /// too: the desktop and mobile clients sign every request in by the key, each a session of its own, so a
 /// re-authentication kept only in the session never counted there, and every action behind `require#RecentAuth` failed
 /// in the apps (plans/archive/Security-Review.md SEC-CLI-107). The session's own later stamp stays.
-fn restore_key_stamps(row: &EntityValue, user_id: &str) {
-    if let Some(at) = field_millis(row, "lastAuthDate") {
+fn restore_key_stamps(row: &EntityValue, used: Option<&EntityValue>, user_id: &str) {
+    if let Some(at) = used.and_then(|used| field_millis(used, "lastAuthDate")) {
         keep_later_stamp(LAST_AUTH, at, user_id);
     }
     // the strong sign-in that made the key, or the last strong re-authentication in a request it signed in
@@ -1246,13 +1294,19 @@ fn note_on_device_key(fields: &[(&str, Value)]) {
             return;
         }
     };
+    let (on_use, on_key): (Vec<_>, Vec<_>) = fields.iter().partition(|(name, _)| KEY_USE_FIELDS.contains(name));
     let written = facade.transactions_for(USER_LOGIN_KEY).and_then(|tx| {
         tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(USER_LOGIN_KEY)?
-                .eq("loginKey", Value::string(&hashed))
-                .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))
-                .map(|_| ())
+            if !on_key.is_empty() {
+                facade
+                    .find(USER_LOGIN_KEY)?
+                    .eq("loginKey", Value::string(&hashed))
+                    .update_all(on_key.iter().map(|(name, value)| ((*name).to_string(), value.clone())))?;
+            }
+            if !on_use.is_empty() {
+                store_key_use(&facade, &hashed, &on_use)?;
+            }
+            Ok(())
         })
     });
     if let Err(err) = written {
@@ -1264,16 +1318,17 @@ fn note_on_device_key(fields: &[(&str, Value)]) {
 /// transaction of its own; the login stands whatever happens to the note.
 fn note_key_used(facade: &EntityFacade, row: &EntityValue, hashed: &str) {
     let now = now_millis();
-    if field_millis(row, "lastUsedDate").is_some_and(|used| now - used <= 60_000) {
+    let used = key_use(facade, hashed);
+    if used
+        .as_ref()
+        .and_then(|used| field_millis(used, "lastUsedDate"))
+        .is_some_and(|used| now - used <= 60_000)
+    {
         return;
     }
-    let written = facade.transactions_for(USER_LOGIN_KEY).and_then(|tx| {
+    let written = facade.transactions_for(USER_LOGIN_KEY_USE).and_then(|tx| {
         tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(USER_LOGIN_KEY)?
-                .eq("loginKey", Value::string(hashed))
-                .update_all([("lastUsedDate".to_string(), stamp_value(now))])
-                .map(|_| ())
+            store_key_use(facade, hashed, &[&("lastUsedDate", stamp_value(now))])
         })
     });
     if let Err(err) = written {
@@ -1282,6 +1337,33 @@ fn note_key_used(facade: &EntityFacade, row: &EntityValue, hashed: &str) {
             text_field(row, "userId")
         );
     }
+}
+
+/// The use of the device key `hashed` (D4: on its own row, so a use leaves the key's alone); none before its first.
+fn key_use(facade: &EntityFacade, hashed: &str) -> Option<EntityValue> {
+    facade
+        .find(USER_LOGIN_KEY_USE)
+        .and_then(|find| find.eq("loginKey", Value::string(hashed)).use_cache(false).one())
+        .unwrap_or_else(|err| {
+            tracing::warn!("a device key's use was not read: {err}");
+            None
+        })
+}
+
+/// Write `fields` of the use of the device key `hashed`, making its row at its first use.
+fn store_key_use(
+    facade: &EntityFacade,
+    hashed: &str,
+    fields: &[&(&str, Value)],
+) -> Result<(), moqui_lib::error::Error> {
+    let mut made = facade.make_value(USER_LOGIN_KEY_USE)?;
+    made.set("loginKey", Value::string(hashed));
+    made.create_if_missing(facade)?;
+    facade
+        .find(USER_LOGIN_KEY_USE)?
+        .eq("loginKey", Value::string(hashed))
+        .update_all(fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())))?;
+    Ok(())
 }
 
 /// Log in with an app password (`UserAppPassword`), the password of one device's or app's client for one protocol,
@@ -1984,6 +2066,10 @@ fn make_key(
         ]))
         .list()?;
     for old in expired.iter() {
+        facade
+            .find(USER_LOGIN_KEY_USE)?
+            .eq("loginKey", Value::string(text_field(old, "loginKey")))
+            .delete_all()?;
         old.delete(&facade)?;
     }
     Ok(login_key)
@@ -1997,8 +2083,8 @@ pub const PRESENTER_KEY_SCOPE: &str = "presenter";
 /// How long a presenter's sign-in key may wait to be taken.
 const PRESENTER_KEY_MILLIS: i64 = 60_000;
 
-/// A one-time key that signs the presenter's browser in as `user_id` (a presenter profile's run-as or chat user), good
-/// for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
+/// A one-time key that signs a browser of the server's in as `user_id` (a presenter profile's run-as or chat user, or
+/// the user a page is pictured for, [`super::picture_mark`]), good for a minute: [`sign_in_presenter_key`] takes it once and marks the web session with `mark`
 /// ([`super::session::set_presenter_mark`]). The key itself is returned once and stored hashed.
 ///
 /// # Errors
@@ -2064,7 +2150,18 @@ pub fn sign_in_presenter_key(key: &str) -> Result<String, Error> {
     let Some(account) = find_user_id(&facade, &user_id)? else {
         return Err(refused_credential());
     };
-    recorded_login(&text_field(&account, "username"), false, Credential::Key)?;
+    // the server signs itself in here, so the history says what for
+    let made_for = if session::is_picture(&mark) {
+        "LmfScreenshot"
+    } else {
+        "LmfPresenter"
+    };
+    let username = text_field(&account, "username");
+    let (known, result) = internal_login(&username, false, false, Address::Required, Credential::Key);
+    if let Some(user_id) = known {
+        save_history_as(&user_id, result.is_ok(), Some(made_for));
+    }
+    result?;
     session::set_presenter_mark(&mark);
     Ok(mark)
 }
@@ -2179,6 +2276,13 @@ pub fn logout_local() -> Result<(), Error> {
 ///
 /// Returns an error when the account row cannot be updated. The session is cleared either way.
 pub fn logout() -> Result<(), Error> {
+    // a request that may only read ends no session: the session would go although the account could not be written
+    if crate::web::current_request().is_some() && crate::entity::fence::active() {
+        return Err(Error::new(format!(
+            "{} a sign-out is not allowed here",
+            crate::entity::fence::FENCE_ERROR
+        )));
+    }
     // As Java's `logoutLocal`, a web logout runs the webapp's before-logout actions while the user is still there.
     if crate::web::current_request().is_some() {
         if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
@@ -2458,8 +2562,13 @@ pub fn change_password(user_id: &str, new_password: &str) -> Result<(), Error> {
     let hashed = hash_password(new_password)?;
     let tx = facade.transactions_for(USER_ACCOUNT)?;
     tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-        remember_history(&facade, &account, user_id)?;
-        trim_history(&facade, user_id)?;
+        // Make room before inserting. The newest password must survive even if two changes share
+        // a timestamp and the new id sorts before the previous one.
+        let limit = usize::try_from(policy::history_limit().max(0)).unwrap_or(0);
+        trim_history(&facade, user_id, limit.saturating_sub(1))?;
+        if limit > 0 {
+            remember_history(&facade, &account, user_id)?;
+        }
         Ok(update_password_fields(&facade, &account, &hashed)?)
     })?;
     Ok(())
@@ -2895,14 +3004,14 @@ fn remember_history(facade: &EntityFacade, account: &EntityValue, user_id: &str)
     Ok(())
 }
 
-fn trim_history(facade: &EntityFacade, user_id: &str) -> Result<(), Error> {
+fn trim_history(facade: &EntityFacade, user_id: &str, keep: usize) -> Result<(), Error> {
     let rows = facade
         .find(PASSWORD_HISTORY)?
         .eq("userId", Value::string(user_id))
         .order_by("fromDate", false)
+        .order_by("userPasswordHistoryId", false)
         .list()?;
-    let limit = usize::try_from(policy::history_limit().max(0)).unwrap_or(0);
-    let overflow = rows.len().saturating_sub(limit);
+    let overflow = rows.len().saturating_sub(keep);
     for row in rows.iter().take(overflow) {
         row.delete(facade)?;
     }

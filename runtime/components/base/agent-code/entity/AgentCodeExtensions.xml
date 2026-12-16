@@ -85,26 +85,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="workRootId" type="id"/>
         <field name="branch" type="text-medium"/>
         <field name="providerInstanceId" type="id"/>
-        <field name="harnessThreadId" type="id"/>
         <field name="harnessModel" type="text-medium"/>
         <field name="reasoningLevel" type="text-medium"/>
         <field name="modelOptionsJson" type="text-very-long"/>
-        <field name="runtimeModeEnumId" type="id"/>
-        <field name="interactionModeEnumId" type="id"/>
         <field name="titleSourceEnumId" type="id"/>
         <field name="parentConversationId" type="id"/>
-        <field name="rootConversationId" type="id"/>
-        <field name="relationEnumId" type="id"/>
-        <field name="forkPointJson" type="text-very-long"/>
-        <field name="delegatedFromRunId" type="id"/>
-        <field name="delegatedFromToolCallId" type="id"/>
-        <field name="createdByKindEnumId" type="id"/>
         <field name="creationSourceEnumId" type="id"/>
-        <field name="linkId" type="id"/>
-        <field name="remoteConversationId" type="id"/>
         <field name="autoSettleDisabled" type="text-indicator"/>
-        <field name="streamingModeEnumId" type="id"/>
-        <field name="hostInstanceId" type="id"/>
         <field name="archivedDate" type="date-time"/>
         <field name="deletedDate" type="date-time"/>
         <field name="conversationKind" type="text-short"><description>Null for a thread; agentChannel for a channel.</description></field>

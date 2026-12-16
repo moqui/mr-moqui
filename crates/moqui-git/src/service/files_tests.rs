@@ -1094,7 +1094,7 @@ fn shares_and_public_links_with_password_expiry_revoke_and_a_file_drop() {
     let stored = facade
         .find("moqui.resource.ResourceShare")
         .unwrap()
-        .eq("shareId", text(&out_text(&link, "shareId")))
+        .eq("resourceShareId", text(&out_text(&link, "shareId")))
         .one()
         .unwrap()
         .unwrap();
@@ -1325,7 +1325,10 @@ fn a_link_upload_takes_a_files_last_name_and_is_capped() {
         facade
             .find("moqui.resource.ResourceShare")
             .unwrap()
-            .condition(moqui_core::entity::Condition::equals("shareId", text(&share_id)))
+            .condition(moqui_core::entity::Condition::equals(
+                "resourceShareId",
+                text(&share_id),
+            ))
             .one()
             .unwrap()
             .unwrap()
@@ -1827,9 +1830,14 @@ fn a_records_drive_shows_its_folder_map_and_only_the_records_a_user_may_see() {
         &facade,
         "moqui.resource.ResourceFavorite",
         &[
+            ("resourceFavoriteId", text("FAV_SECRET")),
             ("userId", text("bob")),
             ("driveId", text(&records)),
             ("path", text("party/SECRET1/content_2/secret.pdf")),
+            (
+                "pathHash",
+                text(&moqui_lib::sigv4::sha256_hex(b"party/SECRET1/content_2/secret.pdf")),
+            ),
         ],
     );
     ok(
@@ -2380,6 +2388,7 @@ impl moqui_core::screen::PdfEngine for FakePdf {
             height: 40,
             pages: 3,
             text: format!("fake pdf text {}", request.pdf.len()),
+            ..Default::default()
         })
     }
 }

@@ -300,7 +300,7 @@ spec({
         all("moqui.server.JobParameterDefinition", "jobName", jobNames)
         all("moqui.server.JobRegistration", "jobName", jobNames)
         ec.entity.find("moqui.server.RecoveryDescriptor").condition("descriptorKey", "like", "specAj%").deleteAll()
-        ec.entity.find("moqui.server.OperationResult").condition("operationKey", "like", "recovery:spec-aj%").deleteAll()
+        ec.entity.find("moqui.service.OperationReceipt").condition("operationKey", "like", "recovery:spec-aj%").deleteAll()
         all(JOB, "jobName", jobNames)
         all(TOPIC_USER, "topic", Object.values(topics))
         // the spec users' settings of the framework's topics

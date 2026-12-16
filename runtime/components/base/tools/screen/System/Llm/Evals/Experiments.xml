@@ -13,13 +13,13 @@
     <transition name="compare"><default-response url="../Compare"/></transition>
     <actions>
         <entity-find entity-name="moqui.agent.AgentExperiment" list="experimentList">
-            <econdition field-name="datasetId" ignore-if-empty="true"/><order-by field-name="-startedDate"/></entity-find>
+            <econdition field-name="agentDatasetId" from="datasetId" ignore-if-empty="true"/><order-by field-name="-startedDate"/></entity-find>
         <entity-find entity-name="moqui.agent.AgentDataset" list="datasetList"><order-by field-name="datasetName"/></entity-find>
         <script><![CDATA[
             canRun = ec.user.hasPermission('MONITOR_EVAL_RUN')
             const pct = v => v == null ? '' : Math.round((v.toNumber ? v.toNumber() : Number(v)) * 100) + '%'
-            const datasets = {}; for (const d of datasetList) datasets[d.datasetId] = d.datasetName
-            experimentRows = Array.from(experimentList).map(e => Object.assign(e.getMap(), {datasetName: datasets[e.datasetId] || e.datasetId,
+            const datasets = {}; for (const d of datasetList) datasets[d.agentDatasetId] = d.datasetName
+            experimentRows = Array.from(experimentList).map(e => Object.assign(e.getMap(), {datasetName: datasets[e.agentDatasetId] || e.agentDatasetId,
                 target: e.agentId || e.serviceName, progress: (e.doneCount || 0) + (e.failedCount || 0) + ' / ' + (e.resultCount || 0) + (e.failedCount ? ' (' + e.failedCount + ' failed)' : ''),
                 mean: e.meanScore == null ? '' : (e.meanScore.toNumber ? e.meanScore.toNumber() : Number(e.meanScore)).toFixed(2), pass: pct(e.passRate)}))
             // agents an experiment can run: those that serve the job surface
@@ -48,7 +48,7 @@
             <label text="New experiment" type="h5"/>
             <label text="Agent runs are on the job surface as you, so the agent must serve job and they cost what a run costs. At most 200 items × trials." type="p"/>
             <form-single name="StartExperiment" transition="startExperiment">
-                <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetList" key="${datasetId}" text="${datasetName} (v${versionNum || 0})"/></drop-down></default-field></field>
+                <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetList" key="${agentDatasetId}" text="${datasetName} (v${versionNum || 0})"/></drop-down></default-field></field>
                 <field name="agentId"><default-field title="Agent"><drop-down allow-empty="true"><list-options list="agentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
                 <field name="serviceName"><default-field title="Or service"><text-line size="50"/></default-field></field>
                 <field name="trials"><default-field><text-line size="3" default-value="1"/></default-field></field>

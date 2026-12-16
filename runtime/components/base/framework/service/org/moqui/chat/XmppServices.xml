@@ -290,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="send" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::send_queued_stanza"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The edge queue's xmppOut handler on an edge node (plans/archive/JMP-Chat.md J4): a stanza of paired node
             pairedNodeId for another server, payload {stanza}, sent on the edge node's streams when it is from that
             pairing's XMPP domain (its own, rooms. or upload.); refused when it is not, or names this node's own domains.
@@ -823,7 +823,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Blocking and push ========== -->
 
-    <!-- One block list with chat's (ChatBlocks.js, plans/Data-Model-Review.md fault S9): a JID of this server's user is a
+    <!-- One block list with chat's (ChatBlocks.js, plans/archive/Data-Model-Review.md fault S9): a JID of this server's user is a
         block of that person in chat (ChatUserBlock), with what a chat block does; only other servers' JIDs and domains
         are rows of XmppBlockedJid. -->
     <service verb="get" noun="BlockedJids">

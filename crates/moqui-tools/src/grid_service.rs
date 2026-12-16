@@ -325,14 +325,16 @@ fn save_data_grid_changes(parameters: &BTreeMap<String, Value>, facade: &EntityF
 fn view_value(row: &moqui_core::entity::EntityValue) -> Value {
     let mut entry = IndexMap::default();
     for field in [
-        "viewId",
+        "gridViewId",
         "description",
         "ownerUserId",
         "isShared",
         "sourceJson",
         "layoutJson",
     ] {
-        entry.insert(field.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
+        // the answer keeps the screen's name for the row's key
+        let key = if field == "gridViewId" { "viewId" } else { field };
+        entry.insert(key.to_string(), row.get(field).cloned().unwrap_or(Value::Null));
     }
     // a view of another user's SQL is shown before it is run
     let source = row.get("sourceJson").map(to_plain_string).unwrap_or_default();
@@ -386,7 +388,7 @@ fn owned_view(
     view_id: &str,
     user: &str,
 ) -> Result<Option<moqui_core::entity::EntityValue>, LibError> {
-    match facade.find(GRID_VIEW)?.eq("viewId", Value::string(view_id)).one()? {
+    match facade.find(GRID_VIEW)?.eq("gridViewId", Value::string(view_id)).one()? {
         Some(row) if row.get("ownerUserId").map(to_plain_string).as_deref() == Some(user) => Ok(Some(row)),
         Some(_) => {
             add_error("That grid view is another user's");
@@ -460,7 +462,10 @@ fn store_grid_view(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) 
         row.update(facade)?;
     }
     let mut out = BTreeMap::new();
-    out.insert("viewId".to_string(), row.get("viewId").cloned().unwrap_or(Value::Null));
+    out.insert(
+        "viewId".to_string(),
+        row.get("gridViewId").cloned().unwrap_or(Value::Null),
+    );
     Ok(out)
 }
 

@@ -117,7 +117,7 @@ fn may_read(facade: &EntityFacade, row: &EntityValue, me: &str) -> Result<bool, 
 /// dropped its keys at the limit; the row is marked at its next use or the member's next start).
 fn shown_status(row: &EntityValue) -> String {
     let status = field(row, "statusId");
-    if [REQUESTED, OPEN].contains(&status.as_str()) && int_field(row, "expiresAt") <= now_millis() {
+    if [REQUESTED, OPEN].contains(&status.as_str()) && int_field(row, "expireMillis") <= now_millis() {
         return super::ENDED.to_string();
     }
     status
@@ -236,7 +236,6 @@ fn list_row(row: &EntityValue) -> Value {
         "keyVersion",
         "operation",
         "clusterMemberId",
-        "expiresAt",
         "statusId",
         "requestedByUserId",
         "requestedDate",
@@ -249,6 +248,10 @@ fn list_row(row: &EntityValue) -> Value {
         if let Some(given) = row.get(name) {
             map.insert(name.to_string(), given.clone());
         }
+    }
+    // the list's own name for the lease's end, which the vault screens and clients read (epoch millis, as signed)
+    if let Some(given) = row.get("expireMillis") {
+        map.insert("expiresAt".to_string(), given.clone());
     }
     let items: Json = serde_json::from_str(&field(row, "leaseItems")).unwrap_or(Json::Null);
     let bindings: Vec<String> = items

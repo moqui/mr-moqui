@@ -176,6 +176,19 @@ fn a_fetch_lays_out_files_reports_progress_and_verifies() {
         store.need(&model, HeldOn::Gpu).weights_bytes
     );
     let path = store.file_path("tiny", "model.safetensors").expect("path");
+    // read-only once checked (Unix), so a copy over a loaded model's mapped file fails rather than faulting it; the
+    // store still removes it (an unlink)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+        // a file fetched before the store did this is made read-only when it verifies
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("writable");
+        store.verify(&model).expect("verifies");
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o444);
+    }
     assert_eq!(weight_bytes(&path, Some("bf16"), true).expect("bf16"), 4 * 8 * 2);
     assert_eq!(weight_bytes(&path, None, false).expect("own"), 4 * 8 * 2);
     store.remove("tiny").expect("removes");
@@ -482,6 +495,8 @@ fn a_files_location_of_its_own_takes_the_place_of_the_store() {
         "the catalog's files alone"
     );
     // a file there that is not the catalog's is the admin's: reported by verify, never removed or replaced
+    // replaced, as an admin replaces a file the store made read-only
+    std::fs::remove_file(own.join("tok/vocab.txt")).expect("replace");
     std::fs::write(own.join("tok/vocab.txt"), b"a\nc\n").expect("changed");
     let Err(StoreError::Verify { kept, removed, .. }) = store.verify(&model) else {
         panic!("not the catalog's");
@@ -867,6 +882,11 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
     let path = store.file_path("linked-part", "merges.txt").expect("path");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(&body));
     std::thread::sleep(std::time::Duration::from_millis(5));
+    // written in place (the store left it read-only)
+    let mut writable = std::fs::metadata(&path).expect("meta").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    std::fs::set_permissions(&path, writable).expect("writable");
     std::fs::write(&path, b"MERGES").expect("changed");
     assert_eq!(sha256_memo(&path).expect("memo"), sha(b"MERGES"));
 }
@@ -899,4 +919,30 @@ fn a_fetch_another_process_holds_is_busy_and_the_lock_is_left_out_of_the_listing
         [("config.json".to_string(), bytes.len() as u64)],
         "the lock file is hidden"
     );
+}
+
+#[test]
+fn a_vision_tower_is_fetched_only_when_asked_for_and_goes_with_the_model() {
+    let scratch = Scratch::new("vision");
+    let store = store(&scratch);
+    let body = b"GGUF, as far as the store looks";
+    let mut model = entry("sees", &[("m.gguf", body), ("mmproj-F16.gguf", body)]);
+    assert!(model.of_vision().is_none());
+    model.vision = model.files.pop();
+    let fetch = FakeFetch::new(&[("m.gguf", body), ("mmproj-F16.gguf", body)]);
+    store.fetch(&model, &fetch, &mut |_| true).unwrap();
+    // the model is whole without it, and it is not here
+    assert_eq!(store.status(&model), Status::Present);
+    assert!(!store.has_vision(&model));
+    assert_eq!(fetch.requests.borrow().len(), 1);
+    store.verify(&model).unwrap();
+    let tower = model.of_vision().unwrap();
+    store.fetch(&tower, &fetch, &mut |_| true).unwrap();
+    assert!(store.has_vision(&model));
+    // what is wrong with it is found with the model's files, and it is removed with them
+    let path = store.file_path("sees", "mmproj-F16.gguf").unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, vec![1; body.len()]).unwrap();
+    assert!(store.verify(&model).is_err());
+    assert!(!store.has_vision(&model));
 }

@@ -241,12 +241,14 @@ pub(crate) fn run(
     components: &mut Vec<TestComponent>,
     started: Instant,
 ) -> Result<(), Error> {
-    // The snapshot, made once here so the workers only restore it; and the load order of the components.
-    {
+    // The snapshot, made once here so the workers only restore it; and the load order of the components. With a data file
+    // that fails there is none, and each worker loads its own database.
+    let missing = {
         let fixture = super::fixture::open(runtime, framework, DbMode::Snapshot, false)?;
         super::drop_unloaded(components, &fixture.factory);
         super::order_by_load(components, &fixture.factory);
-    }
+        fixture.failed_files.clone()
+    };
     let bins = deal(units(components, args.acceptance), args.workers);
     let out_dir = runtime.join("tmp").join(format!("test-workers-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir)
@@ -304,7 +306,7 @@ pub(crate) fn run(
             .unwrap_or((usize::MAX, usize::MAX))
     };
     all.sort_by_key(order);
-    let outcome = super::finish_report(args, None, &all, started, false);
+    let outcome = super::finish_report(args, None, &all, &missing, started, false);
     // the workers' results and logs: kept to explain a run that did not pass (or with --keep), else removed
     if outcome.is_ok() && !args.keep {
         if let Err(err) = std::fs::remove_dir_all(&out_dir) {

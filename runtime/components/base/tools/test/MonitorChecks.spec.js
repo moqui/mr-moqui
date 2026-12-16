@@ -38,8 +38,8 @@ function flagOf(entityName, key, id) {
 }
 function removeRows() {
     sys(() => {
-        ec.entity.find("moqui.monitor.ScrapeTarget").condition("targetId", TARGET).deleteAll()
-        ec.entity.find("moqui.monitor.SyntheticCheck").condition("checkId", CHECK).deleteAll()
+        ec.entity.find("moqui.monitor.ScrapeTarget").condition("scrapeTargetId", TARGET).deleteAll()
+        ec.entity.find("moqui.monitor.SyntheticCheck").condition("syntheticCheckId", CHECK).deleteAll()
     })
 }
 function ungrant() {
@@ -72,15 +72,15 @@ spec({
 feature("without MONITOR_PRIVATE_NETWORK a target or check cannot be let onto the private network", {
     when() {
         const raised = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:9100/metrics", allowPrivateNetwork: "Y"})
-        const notMade = flagOf("moqui.monitor.ScrapeTarget", "targetId", TARGET)
+        const notMade = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
         const plain = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "https://metrics.example.com/metrics"})
-        const made = flagOf("moqui.monitor.ScrapeTarget", "targetId", TARGET)
+        const made = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
         const checkRaised = errorsOf("store#SyntheticCheck", {checkId: CHECK, url: "http://10.0.0.5/", allowPrivateNetwork: "Y"})
         // an administrator allowed the row; the user may still change its interval, not its URL
-        sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("targetId", TARGET).one().set("allowPrivateNetwork", "Y").update())
+        sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("scrapeTargetId", TARGET).one().set("allowPrivateNetwork", "Y").update())
         const interval = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "https://metrics.example.com/metrics", intervalSeconds: 120})
         const moved = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:8080/admin"})
-        const after = flagOf("moqui.monitor.ScrapeTarget", "targetId", TARGET)
+        const after = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
         return {raised, notMade, plain, made, checkRaised, interval, moved, after}
     },
     then({raised, notMade, plain, made, checkRaised, interval, moved, after}) {
@@ -103,7 +103,7 @@ feature("a holder of MONITOR_PRIVATE_NETWORK lets a check reach the private netw
     },
     when() {
         const stored = errorsOf("store#SyntheticCheck", {checkId: CHECK, name: "Exporter", url: "http://10.0.0.5/", allowPrivateNetwork: "Y"})
-        const check = flagOf("moqui.monitor.SyntheticCheck", "checkId", CHECK)
+        const check = flagOf("moqui.monitor.SyntheticCheck", "syntheticCheckId", CHECK)
         const moved = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:9100/metrics"})
         ungrant()
         return {stored, check, moved}
@@ -112,5 +112,34 @@ feature("a holder of MONITOR_PRIVATE_NETWORK lets a check reach the private netw
         stored == ""
         check.flag == "Y"
         moved == ""
+    }
+})
+
+feature("a target is on unless disabled: the scrape passes over one disabled (Y) and reads it once that is undone", {
+    when() {
+        removeRows()
+        const stored = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:9/metrics", timeoutSeconds: 1})
+        const disabledOf = () =>
+            sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("scrapeTargetId", TARGET).useCache(false).one().disabled || "")
+        const unset = disabledOf()
+        errorsOf("store#ScrapeTarget", {targetId: TARGET, disabled: "Y"})
+        const off = disabledOf()
+        const skipped = sys(() => ec.service.sync().name(SERVICES + "scrape#Targets").parameters({}).call())
+        const offStatus = sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("scrapeTargetId", TARGET).useCache(false).one().lastStatus || "")
+        errorsOf("store#ScrapeTarget", {targetId: TARGET, disabled: "N"})
+        sys(() => ec.service.sync().name(SERVICES + "scrape#Targets").parameters({}).call())
+        ec.message.clearErrors()
+        const onStatus = sys(() => ec.entity.find("moqui.monitor.ScrapeTarget").condition("scrapeTargetId", TARGET).useCache(false).one().lastStatus || "")
+        return {stored, unset, off, skipped: skipped != null, offStatus, onStatus}
+    },
+    then({stored, unset, off, skipped, offStatus, onStatus}) {
+        stored == ""
+        // made without the flag: on (empty is not disabled)
+        unset == ""
+        off == "Y"
+        skipped
+        // a disabled target is not read; the same target with the flag undone is (it fails: nothing listens)
+        offStatus == ""
+        onStatus != ""
     }
 })

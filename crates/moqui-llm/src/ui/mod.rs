@@ -209,7 +209,7 @@ impl Canvas {
     pub fn of_id(facade: &EntityFacade, artifact_id: &str) -> Result<Option<Self>, Error> {
         let row = facade
             .find(ARTIFACT)?
-            .eq("artifactId", Value::string(artifact_id))
+            .eq("agentArtifactId", Value::string(artifact_id))
             .disable_authz()
             .one()?;
         match row {
@@ -229,7 +229,7 @@ impl Canvas {
     pub fn locked(facade: &EntityFacade, artifact_id: &str) -> Result<Option<Self>, Error> {
         let row = facade
             .find(ARTIFACT)?
-            .eq("artifactId", Value::string(artifact_id))
+            .eq("agentArtifactId", Value::string(artifact_id))
             .for_update(true)
             .disable_authz()
             .one()?;
@@ -242,10 +242,10 @@ impl Canvas {
     }
 
     fn read(facade: &EntityFacade, row: &EntityValue) -> Result<Self, Error> {
-        let artifact_id = text_of(row, "artifactId").unwrap_or_default();
+        let artifact_id = text_of(row, "agentArtifactId").unwrap_or_default();
         let parts = facade
             .find(ARTIFACT_PART)?
-            .eq("artifactId", Value::string(&artifact_id))
+            .eq("agentArtifactId", Value::string(&artifact_id))
             .order_by("partSeq", false)
             .disable_authz()
             .list()?;
@@ -265,7 +265,7 @@ impl Canvas {
         Ok(Self {
             artifact_id,
             conversation_id: text_of(row, "conversationId").unwrap_or_default(),
-            run_id: text_of(row, "runId").unwrap_or_default(),
+            run_id: text_of(row, "agentRunId").unwrap_or_default(),
             dialect: text_of(row, "dialect").unwrap_or_else(|| "openui".to_string()),
             title: text_of(row, "artifactName").unwrap_or_default(),
             version: int_of(row, "versionNum").unwrap_or(0),
@@ -339,12 +339,12 @@ impl Canvas {
             Some(canvas) => {
                 let mut row = facade
                     .find(ARTIFACT)?
-                    .eq("artifactId", Value::string(&canvas.artifact_id))
+                    .eq("agentArtifactId", Value::string(&canvas.artifact_id))
                     .for_update(true)
                     .disable_authz()
                     .one()?
                     .ok_or_else(|| Error::new(format!("canvas {} is gone", canvas.artifact_id)))?;
-                row.set("runId", Value::string(run_id));
+                row.set("agentRunId", Value::string(run_id));
                 row.set("artifactName", Value::string(title));
                 row.set("dialect", Value::string(dialect));
                 row.set("versionNum", Value::I64(version));
@@ -355,7 +355,7 @@ impl Canvas {
             None => {
                 let mut row = facade.make_value(ARTIFACT)?;
                 row.set_sequenced_id_primary(facade)?;
-                row.set("runId", Value::string(run_id));
+                row.set("agentRunId", Value::string(run_id));
                 row.set("conversationId", Value::string(conversation_id));
                 row.set("artifactKind", Value::string("canvas"));
                 row.set("artifactName", Value::string(title));
@@ -364,7 +364,7 @@ impl Canvas {
                 row.set("createdDate", crate::run::stamp(now));
                 row.set("lastUpdatedDate", crate::run::stamp(now));
                 row.create(facade)?;
-                text_of(&row, "artifactId").unwrap_or_default()
+                text_of(&row, "agentArtifactId").unwrap_or_default()
             }
         };
         set_part(facade, &artifact_id, 1, "AgpkText", Some(&prepared.program), None)?;
@@ -446,7 +446,7 @@ fn set_part(
 ) -> Result<(), Error> {
     let found = facade
         .find(ARTIFACT_PART)?
-        .eq("artifactId", Value::string(artifact_id))
+        .eq("agentArtifactId", Value::string(artifact_id))
         .eq("partSeq", Value::I64(seq))
         .for_update(true)
         .disable_authz()
@@ -455,7 +455,7 @@ fn set_part(
         Some(row) => row,
         None => {
             let mut row = facade.make_value(ARTIFACT_PART)?;
-            row.set("artifactId", Value::string(artifact_id));
+            row.set("agentArtifactId", Value::string(artifact_id));
             row.set("partSeq", Value::I64(seq));
             row
         }

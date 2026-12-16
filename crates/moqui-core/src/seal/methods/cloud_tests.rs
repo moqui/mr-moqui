@@ -679,7 +679,7 @@ fn the_cloud_settings_are_read_from_the_conf_files_only() {
         secret: false,
         outcome: Outcome::Set,
     };
-    let read = SealConf::from_gate(&conf, &[from_env]).unwrap();
+    let read = SealConf::from_gate(&conf, &[from_env], &[]).unwrap();
     assert_eq!(read.cloud.transit_url, "");
     assert_eq!(read.cloud.transit_key, "k");
     assert_eq!(read.cloud.transit_mount, "transit");

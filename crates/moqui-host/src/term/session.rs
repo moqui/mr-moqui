@@ -36,6 +36,8 @@ use tokio::time::Instant;
 
 use super::attention::{Attention, Status};
 use super::events::{Event, Events};
+#[cfg(feature = "devtools")]
+use super::marks::Marks;
 use super::registry::Registry;
 use super::ring::Ring;
 #[cfg(feature = "devtools")]
@@ -199,14 +201,37 @@ enum Command {
         keep: Option<super::record::Keep>,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// The output after count `from`, up to `to` (all of it so far).
+    #[cfg(feature = "devtools")]
+    Span {
+        from: u64,
+        to: Option<u64>,
+        reply: oneshot::Sender<Option<Span>>,
+    },
     /// A program's input (§4.3): `text` as typed, then the named `keys`, in the modes in force; answers the count of
     /// the output so far, or why it was refused.
     #[cfg(feature = "devtools")]
     Send {
         text: String,
         keys: Vec<String>,
+        /// Only while the shell is at its prompt (a run's line): else `NOT_AT_PROMPT`.
+        at_prompt: bool,
         reply: oneshot::Sender<Result<u64, String>>,
     },
+}
+
+/// Why a line for a shell at its prompt was not typed.
+#[cfg(feature = "devtools")]
+pub(crate) const NOT_AT_PROMPT: &str = "The shell is not at its prompt";
+
+/// A stretch of a session's kept output.
+#[cfg(feature = "devtools")]
+pub(crate) struct Span {
+    /// The count before its first byte: later than was asked for when the ring had let those bytes go.
+    pub from: u64,
+    pub bytes: Vec<u8>,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// What the session list shows of a session.
@@ -258,9 +283,9 @@ pub(crate) struct Session {
     pub(crate) origin: super::Origin,
     /// Its last events, numbered (plans/archive/Terminal-Fancy2.md §4.3).
     events: Mutex<Events>,
-    /// The number of its last event when a program last sent it input (`send_keys`), `u64::MAX` before any: a wait for
-    /// a prompt counts the prompt marks after it, so a command that ends before the wait begins is not missed.
-    sent_after: AtomicU64,
+    /// Its shell marks and the last input a program sent, placed in its output: what a wait counts from.
+    #[cfg(feature = "devtools")]
+    marks: Mutex<Marks>,
     /// The users the owner shared it with, and whether each may type (§4.4, D3).
     shares: Mutex<std::collections::BTreeMap<String, bool>>,
     /// Its recording now (§4.5).
@@ -513,6 +538,8 @@ impl Session {
     /// The client's input, to the program; false when the program no longer reads.
     pub async fn write(&self, bytes: Vec<u8>) -> bool {
         self.typed.store(true, Ordering::Relaxed);
+        #[cfg(feature = "devtools")]
+        lock(&self.marks).typed(&bytes);
         self.input.send(bytes).await.is_ok()
     }
 
@@ -550,13 +577,38 @@ impl Session {
         answer.await.ok().flatten()
     }
 
+    /// The output after count `from`, up to count `to` (all of it so far), or what the ring still holds of it.
+    #[cfg(feature = "devtools")]
+    pub async fn span(&self, from: u64, to: Option<u64>) -> Option<Span> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(Command::Span { from, to, reply }).await.ok()?;
+        answer.await.ok().flatten()
+    }
+
     /// `text` as typed, then the named `keys` (§4.3), from a program: it does not count as the user typing. Answers the
     /// count of the session's output so far; `Err` with why for input refused, `Ok(Err)` when the task is gone.
     #[cfg(feature = "devtools")]
     pub async fn send_keys(&self, text: String, keys: Vec<String>) -> Result<u64, String> {
+        self.send(text, keys, false).await
+    }
+
+    /// `line` and Enter, typed only when the shell is at its prompt, which is settled where its output is read: no
+    /// other program's line, and no command it started, comes between.
+    #[cfg(feature = "devtools")]
+    pub async fn send_line(&self, line: String) -> Result<u64, String> {
+        self.send(line, vec!["Enter".to_string()], true).await
+    }
+
+    #[cfg(feature = "devtools")]
+    async fn send(&self, text: String, keys: Vec<String>, at_prompt: bool) -> Result<u64, String> {
         let (reply, answer) = oneshot::channel();
         self.commands
-            .send(Command::Send { text, keys, reply })
+            .send(Command::Send {
+                text,
+                keys,
+                at_prompt,
+                reply,
+            })
             .await
             .map_err(|_| "the session has ended".to_string())?;
         answer.await.map_err(|_| "the session has ended".to_string())?
@@ -574,10 +626,10 @@ impl Session {
         lock(&self.events).after(after)
     }
 
-    /// The number of its last event when a program last sent it input, `u64::MAX` before any.
-    #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
-    pub fn sent_after(&self) -> u64 {
-        self.sent_after.load(Ordering::SeqCst)
+    /// What `read` says of its marks and its programs' input.
+    #[cfg(feature = "devtools")]
+    pub fn marks<T>(&self, read: impl FnOnce(&Marks) -> T) -> T {
+        read(&lock(&self.marks))
     }
 
     fn event(&self, kind: &'static str, text: impl Into<String>, status: Option<i64>) {
@@ -652,7 +704,8 @@ pub(crate) fn spawn(registry: &Arc<Registry>, spec: Spec, program: Program) -> A
         typed: std::sync::atomic::AtomicBool::new(false),
         origin: spec.origin.clone(),
         events: Mutex::new(Events::default()),
-        sent_after: AtomicU64::new(u64::MAX),
+        #[cfg(feature = "devtools")]
+        marks: Mutex::new(Marks::starting_at(spec.count_from)),
         shares: Mutex::new(std::collections::BTreeMap::new()),
         recording: Mutex::new(None),
         thread: std::sync::OnceLock::new(),
@@ -927,6 +980,8 @@ impl Pump {
             ring.push(bytes, self.count, &changes.rests);
         }
         self.count += bytes.len() as u64;
+        #[cfg(feature = "devtools")]
+        lock(&self.session.marks).output(bytes.len(), &changes.marks, self.tracker.alternate_screen());
         let now = now_millis();
         if changes.any() || !changes.marks.is_empty() {
             lock(&self.session.events).changes(now, &changes);
@@ -948,6 +1003,10 @@ impl Pump {
         }
         if status_changed {
             self.publish_status();
+        }
+        #[cfg(feature = "devtools")]
+        if status_changed || changes.status.is_some() {
+            lock(&self.session.marks).status();
         }
         if let Some(attention) = attention {
             self.attend(attention);
@@ -1050,6 +1109,10 @@ impl Pump {
         if changed {
             self.publish_status();
             self.send_state();
+        }
+        #[cfg(feature = "devtools")]
+        if quiet {
+            lock(&self.session.marks).status();
         }
         if let Some(attention) = attention {
             self.attend(attention);
@@ -1240,17 +1303,31 @@ impl Pump {
                 let _ = reply.send(self.read_screen(scope, ansi));
             }
             #[cfg(feature = "devtools")]
-            Command::Send { text, keys, reply } => {
+            Command::Span { from, to, reply } => {
+                let _ = reply.send(self.span(from, to));
+            }
+            #[cfg(feature = "devtools")]
+            Command::Send {
+                text,
+                keys,
+                at_prompt,
+                reply,
+            } => {
+                if at_prompt && !self.session.marks(Marks::at_prompt) {
+                    let _ = reply.send(Err(NOT_AT_PROMPT.to_string()));
+                    return;
+                }
+                let mut entered = false;
                 let sent = super::keys::send(&text, &keys, &self.tracker.modes()).and_then(|bytes| {
+                    entered = bytes.contains(&b'\r') || bytes.contains(&b'\n');
                     self.session
                         .input
                         .try_send(bytes)
                         .map_err(|_| "the session's program is not reading its input".to_string())
                 });
                 if sent.is_ok() {
-                    // the pump has taken every event of the output before this input
-                    let last = self.session.last_event();
-                    self.session.sent_after.store(last, Ordering::SeqCst);
+                    // the pump has taken every byte of the output before this input
+                    lock(&self.session.marks).sent(entered);
                 }
                 let _ = reply.send(sent.map(|()| self.count));
             }
@@ -1276,6 +1353,29 @@ impl Pump {
         if let Some(screen) = self.screen.as_mut() {
             screen.resize(cols, rows);
         }
+    }
+
+    /// The kept output from count `from` up to `to`; from the ring's oldest point at rest when it starts later.
+    #[cfg(feature = "devtools")]
+    fn span(&self, from: u64, to: Option<u64>) -> Option<Span> {
+        let ring = self.ring.as_ref()?;
+        let to = to.unwrap_or(self.count).min(self.count);
+        let from = from.min(to);
+        let (from, mut bytes) = match ring.since(from, self.count) {
+            Some(bytes) => (from, bytes),
+            None => {
+                let (rest, bytes, _) = ring.replay_from_rest(self.count, self.tracker.modes());
+                (rest, bytes)
+            }
+        };
+        bytes.truncate(usize::try_from(to.saturating_sub(from)).unwrap_or(usize::MAX));
+        let info = self.session.info();
+        Some(Span {
+            from,
+            bytes,
+            cols: info.cols,
+            rows: info.rows,
+        })
     }
 
     /// The screen read, made first from the replay a new window would get when there is none (D6).
@@ -1461,6 +1561,11 @@ impl Pump {
                         let _ = out.try_send(Out::Text(ended_message(status, reason)));
                         let _ = out.try_send(Out::Close(reason.to_string()));
                         let _ = reply.send(Attached { client: 0, out: receiver, viewer: joining.observe });
+                    }
+                    // what it wrote last can still be read (a run whose line ended the shell)
+                    #[cfg(feature = "devtools")]
+                    Some(Command::Span { from, to, reply }) => {
+                        let _ = reply.send(self.span(from, to));
                     }
                     Some(Command::End { .. }) | None => return,
                     Some(_) => {}

@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::entity::load_feed::LoadFailure;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 
@@ -52,6 +53,8 @@ pub struct TestFixture {
     scratch: Option<PathBuf>,
     /// The snapshot (`runtime/save/test-*`) this run restored or made: kept when the run ends, the others pruned.
     snapshot: Option<PathBuf>,
+    /// The data files the database is missing, when the run loaded it: the specs run, and the run does not pass.
+    pub failed_files: Vec<LoadFailure>,
     /// Whether the run is on a scratch runtime (`fresh`, `snapshot`), removed or kept, rather than the runtime itself.
     pub on_scratch: bool,
     pub runtime_dir: PathBuf,
@@ -100,7 +103,7 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
     let framework = canonical(framework)?;
     // The first attach wins: the log files stay in the runtime's log directory, not a scratch runtime that goes.
     let log_dir = crate::logging::attach_files(&runtime, None);
-    let mut snapshot = None;
+    let mut prepared = Prepared::default();
     let (run_runtime, scratch) = match mode {
         DbMode::None => return Err(Error::new("--db none does not open a database")),
         DbMode::Existing => (runtime.clone(), None),
@@ -114,7 +117,7 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
                 let _ = std::fs::write(scratch.join(super::interrupt::KEEP_MARK), "");
             }
             match prepare_database(&runtime, &framework, &scratch, mode) {
-                Ok(used) => snapshot = used,
+                Ok(database) => prepared = database,
                 Err(err) => {
                     if !keep {
                         super::interrupt::untrack(&scratch);
@@ -142,7 +145,8 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
             db: Some(db),
             on_scratch: run_runtime != runtime,
             scratch,
-            snapshot,
+            snapshot: prepared.snapshot,
+            failed_files: prepared.failed_files,
             runtime_dir: run_runtime,
             log_dir,
         }),
@@ -264,9 +268,18 @@ fn copy_files(from: &Path, to: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Load the test database into `scratch`, or restore it from its snapshot. Answers the snapshot's directory
-/// (`runtime/save/test-*`) when the run restored or made one.
-fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMode) -> Result<Option<PathBuf>, Error> {
+/// The test database of a run.
+#[derive(Default)]
+struct Prepared {
+    /// The snapshot's directory (`runtime/save/test-*`) when the run restored or made one.
+    snapshot: Option<PathBuf>,
+    /// The data files that failed to load. A snapshot is saved only without any, so a restored database has none.
+    failed_files: Vec<LoadFailure>,
+}
+
+/// Load the test database into `scratch`, or restore it from its snapshot. A data file that fails is named and the run
+/// goes on without its rows, so one component's broken file does not stop the specs of the others.
+fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMode) -> Result<Prepared, Error> {
     let cluster = scratch.join("db/embedded");
     let dump = match mode {
         DbMode::Snapshot => Some(
@@ -301,7 +314,10 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
         if let Some(dir) = &dir {
             mark_used(dir);
         }
-        return Ok(dir);
+        return Ok(Prepared {
+            snapshot: dir,
+            ..Prepared::default()
+        });
     }
     let started = Instant::now();
     tracing::warn!("Loading the test database (all data types) in {}", scratch.display());
@@ -312,8 +328,16 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
         build_artifact_index: matches!(mode, DbMode::Snapshot),
         ..crate::LoadFlags::default()
     };
-    crate::load_data(scratch, framework, &cluster, &flags)?;
+    let report = crate::load_data(scratch, framework, &cluster, &flags)?;
     tracing::warn!("Loaded in {:.1}s", started.elapsed().as_secs_f64());
+    if !report.failed_files.is_empty() {
+        // not saved: a later run would restore it and pass without the rows
+        print!("{}", super::report::missing_data(&report.failed_files));
+        return Ok(Prepared {
+            snapshot: None,
+            failed_files: report.failed_files,
+        });
+    }
     if let Some(dump) = dump {
         if let Some(dir) = dump.parent() {
             std::fs::create_dir_all(dir).map_err(io("could not create the snapshot directory"))?;
@@ -328,9 +352,12 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
         if let Some(dir) = &dir {
             mark_used(dir);
         }
-        return Ok(dir);
+        return Ok(Prepared {
+            snapshot: dir,
+            ..Prepared::default()
+        });
     }
-    Ok(None)
+    Ok(Prepared::default())
 }
 
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.

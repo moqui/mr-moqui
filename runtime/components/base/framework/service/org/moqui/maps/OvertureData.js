@@ -108,23 +108,23 @@ function deleteAddresses(importId) {
         const ids = Array.from(
             ec.entity
                 .find(ADDRESS)
-                .condition({importId})
-                .selectField("addressId")
-                .orderBy("addressId")
+                .condition({overtureImportId: importId})
+                .selectField("overtureAddressId")
+                .orderBy("overtureAddressId")
                 .limit(DELETE_PAGE)
                 .disableAuthz()
                 .list()
-        ).map(row => row.addressId)
+        ).map(row => row.overtureAddressId)
         if (!ids.length) return
         ec.transaction.runRequireNew(null, "Removing an Overture run's address points", () =>
-            asSystem(() => ec.entity.find(ADDRESS).condition("addressId", "in", ids).disableAuthz().deleteAll())
+            asSystem(() => ec.entity.find(ADDRESS).condition("overtureAddressId", "in", ids).disableAuthz().deleteAll())
         )
         if (ids.length < DELETE_PAGE) return
     }
 }
 function deleteRunData(run) {
-    asSystem(() => ec.entity.find(PLACE).condition({importId: run.importId}).disableAuthz().deleteAll())
-    if (run.themeId === "ADDRESSES" || !run.themeId) deleteAddresses(run.importId)
+    asSystem(() => ec.entity.find(PLACE).condition({overtureImportId: run.overtureImportId}).disableAuthz().deleteAll())
+    if (run.overtureThemeId === "ADDRESSES" || !run.overtureThemeId) deleteAddresses(run.overtureImportId)
     const location = text(run.archiveLocation)
     if (location) {
         try {
@@ -136,26 +136,26 @@ function deleteRunData(run) {
     }
 }
 function setRun(importId, fields) {
-    asSystem(() => ec.entity.makeValue(IMPORT).setAll(Object.assign({importId}, fields)).update())
+    asSystem(() => ec.entity.makeValue(IMPORT).setAll(Object.assign({overtureImportId: importId}, fields)).update())
 }
 // End run importId as statusId (failed or cancelled), its staged data deleted
 function endRun(run, statusId, reasonCode, reason) {
     deleteRunData(run)
-    setRun(run.importId, {
+    setRun(run.overtureImportId, {
         statusId,
         reasonCode: reasonCode || null,
         failureText: reason ? String(reason).slice(0, 4000) : null,
         finishedDate: ec.user.nowTimestamp,
         cancelRequested: null
     })
-    return {importId: run.importId, statusId, releaseVersion: run.releaseVersion, reason: reason || null}
+    return {importId: run.overtureImportId, statusId, releaseVersion: run.releaseVersion, reason: reason || null}
 }
 
 // ===== Configuration › Overture =====
 function themeRow(theme) {
     return {
-        themeId: theme.themeId,
-        themeName: L(text(theme.themeName) || theme.themeId),
+        themeId: theme.overtureThemeId,
+        themeName: L(text(theme.themeName) || theme.overtureThemeId),
         description: L(text(theme.description)),
         licenseName: text(theme.licenseName),
         licenseUrl: text(theme.licenseUrl),
@@ -173,11 +173,11 @@ function themeRow(theme) {
 }
 function runRow(run, regions, themes) {
     return {
-        importId: run.importId,
+        importId: run.overtureImportId,
         regionId: run.regionId,
         regionName: regions[run.regionId] || run.regionId,
-        themeId: run.themeId,
-        themeName: themes[run.themeId] || run.themeId,
+        themeId: run.overtureThemeId,
+        themeName: themes[run.overtureThemeId] || run.overtureThemeId,
         releaseVersion: text(run.releaseVersion),
         schemaVersion: text(run.schemaVersion),
         statusId: run.statusId,
@@ -222,18 +222,18 @@ function changesText(json) {
 }
 function findData() {
     const themes = rows(THEME).filter(theme => theme.disabled !== "Y")
-    const themeNames = Object.fromEntries(themes.map(theme => [theme.themeId, L(text(theme.themeName) || theme.themeId)]))
+    const themeNames = Object.fromEntries(themes.map(theme => [theme.overtureThemeId, L(text(theme.themeName) || theme.overtureThemeId)]))
     const regionRows = rows(REGION).sort((a, b) => text(a.regionName).localeCompare(text(b.regionName)))
     const regionNames = Object.fromEntries(regionRows.map(region => [region.regionId, text(region.regionName)]))
-    const runs = Array.from(find(IMPORT).orderBy("-importId").limit(MAX_RUNS).list())
+    const runs = Array.from(find(IMPORT).orderBy("-overtureImportId").limit(MAX_RUNS).list())
     const regions = regionRows.map(region => {
         const regionThemes = rows(REGION_THEME, {regionId: region.regionId}).map(row => {
-            const active = row.activeImportId ? one(IMPORT, {importId: row.activeImportId}) : null
-            const previous = row.previousImportId ? one(IMPORT, {importId: row.previousImportId}) : null
-            const last = find(IMPORT, {regionId: region.regionId, themeId: row.themeId}).orderBy("-importId").limit(1).one()
+            const active = row.activeImportId ? one(IMPORT, {overtureImportId: row.activeImportId}) : null
+            const previous = row.previousImportId ? one(IMPORT, {overtureImportId: row.previousImportId}) : null
+            const last = find(IMPORT, {regionId: region.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-overtureImportId").limit(1).one()
             return {
-                themeId: row.themeId,
-                themeName: themeNames[row.themeId] || row.themeId,
+                themeId: row.overtureThemeId,
+                themeName: themeNames[row.overtureThemeId] || row.overtureThemeId,
                 activeImportId: row.activeImportId || null,
                 activeRelease: active ? text(active.releaseVersion) : "",
                 activeRows: active ? num(active.rowsKept) : null,
@@ -253,7 +253,7 @@ function findData() {
             box: [region.west, region.south, region.east, region.north].map(value => num(value).toFixed(4)).join(", "),
             area: Math.round(areaOf(region) * 10) / 10,
             releaseVersion: text(region.releaseVersion),
-            profileId: region.profileId || null,
+            profileId: region.mapProfileId || null,
             themes: regionThemes
         }
     })
@@ -292,7 +292,7 @@ function findReleases() {
 }
 
 function acknowledgeLicense(p) {
-    const theme = one(THEME, {themeId: text(p.themeId)})
+    const theme = one(THEME, {overtureThemeId: text(p.themeId)})
     if (!theme) return refuse("RECORD_UNAVAILABLE", say("There is no Overture theme ${themeId}", {themeId: text(p.themeId)}))
     const licenses = licenseList(theme.licenses)
     for (const license of Array.from(p.licenses || []).map(text)) {
@@ -304,7 +304,7 @@ function acknowledgeLicense(p) {
         ec.entity
             .makeValue(THEME)
             .setAll({
-                themeId: theme.themeId,
+                overtureThemeId: theme.overtureThemeId,
                 licenses: licenses.join(","),
                 licenseAckUserId: ec.user.userId,
                 licenseAckDate: ec.user.nowTimestamp
@@ -345,20 +345,20 @@ function storeRegion(p) {
     if (release && !/^[0-9][0-9.-]{0,39}$/.test(release))
         return refuse("RELEASE_INVALID", say("${release} is not a release version", {release}))
     const profileId = text(p.profileId)
-    if (profileId && !one(PROFILE, {profileId}))
+    if (profileId && !one(PROFILE, {mapProfileId: profileId}))
         return refuse("RECORD_UNAVAILABLE", say("The map profile ${profileId} is not registered", {profileId}))
     const themeIds = Array.from(p.themeIds || [])
         .map(text)
         .filter(Boolean)
     for (const themeId of themeIds)
-        if (!one(THEME, {themeId})) return refuse("RECORD_UNAVAILABLE", say("There is no Overture theme ${themeId}", {themeId}))
+        if (!one(THEME, {overtureThemeId: themeId})) return refuse("RECORD_UNAVAILABLE", say("There is no Overture theme ${themeId}", {themeId}))
     let regionId = text(p.regionId)
     if (regionId && !one(REGION, {regionId}))
         return refuse("RECORD_UNAVAILABLE", say("There is no Overture region ${regionId}", {regionId}))
     asSystem(() => {
         const value = ec.entity
             .makeValue(REGION)
-            .setAll(Object.assign({regionName: name, releaseVersion: release || null, profileId: profileId || null}, region))
+            .setAll(Object.assign({regionName: name, releaseVersion: release || null, mapProfileId: profileId || null}, region))
         if (regionId) value.set("regionId", regionId).update()
         else {
             value.setSequencedIdPrimary()
@@ -366,7 +366,7 @@ function storeRegion(p) {
             regionId = String(value.regionId)
         }
         for (const themeId of themeIds)
-            if (!one(REGION_THEME, {regionId, themeId})) ec.entity.makeValue(REGION_THEME).setAll({regionId, themeId}).create()
+            if (!one(REGION_THEME, {regionId, overtureThemeId: themeId})) ec.entity.makeValue(REGION_THEME).setAll({regionId, overtureThemeId: themeId}).create()
     })
     return {regionId}
 }
@@ -389,7 +389,7 @@ function preflight(region, theme) {
             "LICENSE_NOT_ACKNOWLEDGED",
             say("The license of ${theme} has not been acknowledged by an administrator", {theme: L(text(theme.themeName))})
         ]
-    if (theme.disabled === "Y") return ["THEME_DISABLED", say("The theme ${theme} is disabled", {theme: theme.themeId})]
+    if (theme.disabled === "Y") return ["THEME_DISABLED", say("The theme ${theme} is disabled", {theme: theme.overtureThemeId})]
     const area = areaOf(region)
     if (area > maxArea())
         return [
@@ -403,7 +403,7 @@ function preflight(region, theme) {
 }
 // A run of the region theme in progress, an abandoned one failed on the way
 function runningOf(regionId, themeId) {
-    for (const run of rows(IMPORT, {regionId, themeId}).filter(run => IN_PROGRESS.includes(run.statusId))) {
+    for (const run of rows(IMPORT, {regionId, overtureThemeId: themeId}).filter(run => IN_PROGRESS.includes(run.statusId))) {
         if (stale(run)) {
             endRun(run, "OviFailed", "ABANDONED", L("The run stopped with no word for an hour: taken as abandoned"))
             continue
@@ -414,11 +414,11 @@ function runningOf(regionId, themeId) {
 }
 function startImport(p) {
     const region = one(REGION, {regionId: text(p.regionId)})
-    const theme = one(THEME, {themeId: text(p.themeId)})
+    const theme = one(THEME, {overtureThemeId: text(p.themeId)})
     if (!region || !theme) return refuse("RECORD_UNAVAILABLE", L("Choose a region and a theme of it"))
     const refused = preflight(region, theme)
     if (refused) return refuse(refused[0], refused[1])
-    if (runningOf(region.regionId, theme.themeId))
+    if (runningOf(region.regionId, theme.overtureThemeId))
         return refuse("RUN_IN_PROGRESS", L("A run of this region and theme is in progress: cancel it or wait for it"))
     let release = text(p.releaseVersion) || text(region.releaseVersion)
     if (!release) {
@@ -430,11 +430,11 @@ function startImport(p) {
     if (!/^[0-9][0-9.-]{0,39}$/.test(release))
         return refuse("RELEASE_INVALID", say("${release} is not a release version", {release}))
     const run = asSystem(() => {
-        if (!one(REGION_THEME, {regionId: region.regionId, themeId: theme.themeId}))
-            ec.entity.makeValue(REGION_THEME).setAll({regionId: region.regionId, themeId: theme.themeId}).create()
+        if (!one(REGION_THEME, {regionId: region.regionId, overtureThemeId: theme.overtureThemeId}))
+            ec.entity.makeValue(REGION_THEME).setAll({regionId: region.regionId, overtureThemeId: theme.overtureThemeId}).create()
         const value = ec.entity.makeValue(IMPORT).setAll({
             regionId: region.regionId,
-            themeId: theme.themeId,
+            overtureThemeId: theme.overtureThemeId,
             statusId: "OviPending",
             releaseVersion: release,
             userId: ec.user.userId,
@@ -447,22 +447,22 @@ function startImport(p) {
     })
     const jobRunId = ec.service
         .job(JOB)
-        .parameters({importId: run.importId, force: !!(p.force === true || p.force === "true")})
+        .parameters({importId: run.overtureImportId, force: !!(p.force === true || p.force === "true")})
         .run()
     if (!jobRunId) {
         endRun(run, "OviFailed", "JOB_NOT_STARTED", L("The import job did not start"))
         return refuse("JOB_NOT_STARTED", L("The import job did not start"))
     }
-    setRun(run.importId, {jobRunId})
-    return {importId: run.importId, jobRunId}
+    setRun(run.overtureImportId, {jobRunId})
+    return {importId: run.overtureImportId, jobRunId}
 }
 
 function runImport(p) {
-    const run = one(IMPORT, {importId: text(p.importId)})
+    const run = one(IMPORT, {overtureImportId: text(p.importId)})
     if (!run) return refuse("RECORD_UNAVAILABLE", say("There is no Overture import ${importId}", {importId: text(p.importId)}))
-    if (run.statusId !== "OviPending") return {importId: run.importId, statusId: run.statusId, releaseVersion: run.releaseVersion}
+    if (run.statusId !== "OviPending") return {importId: run.overtureImportId, statusId: run.statusId, releaseVersion: run.releaseVersion}
     const region = one(REGION, {regionId: run.regionId})
-    const theme = one(THEME, {themeId: run.themeId})
+    const theme = one(THEME, {overtureThemeId: run.overtureThemeId})
     if (!region || !theme) return endRun(run, "OviFailed", "RECORD_UNAVAILABLE", L("Its region or theme is gone"))
     // the job runs as the administrator who started it: their own grant, asked again, as the rest of the preflight
     if (!ownGrant("start#OvertureImport", "all"))
@@ -474,13 +474,13 @@ function runImport(p) {
         )
     const refused = preflight(region, theme)
     if (refused) return endRun(run, "OviFailed", refused[0], refused[1])
-    setRun(run.importId, {statusId: "OviRunning", lastProgressDate: ec.user.nowTimestamp})
+    setRun(run.overtureImportId, {statusId: "OviRunning", lastProgressDate: ec.user.nowTimestamp})
     let read = null
     try {
         read = ec.service
             .sync()
             .name(S + "read#OvertureTheme")
-            .parameters({importId: run.importId})
+            .parameters({importId: run.overtureImportId})
             .disableAuthz()
             .call()
     } catch (error) {
@@ -504,7 +504,7 @@ function runImport(p) {
         countryCodes: text(read?.countryCodes).slice(0, 60) || null,
         changesJson: read?.changes ? JSON.stringify(read.changes) : null
     }
-    setRun(run.importId, counts)
+    setRun(run.overtureImportId, counts)
     const current = Object.assign({}, run, counts)
     if (!read?.valid)
         return endRun(
@@ -514,8 +514,8 @@ function runImport(p) {
             text(read?.reason)
         )
     // Buildings: the archive, written through the resource facade where no drive holds it (the layer guards it)
-    if (theme.themeId === "BUILDINGS") {
-        const location = ARCHIVE_ROOT + "/" + region.regionId + "/buildings-" + run.importId + ".pmtiles"
+    if (theme.overtureThemeId === "BUILDINGS") {
+        const location = ARCHIVE_ROOT + "/" + region.regionId + "/buildings-" + run.overtureImportId + ".pmtiles"
         try {
             asSystem(() => ec.resource.putContent(location, read.bytes, "Overture buildings " + run.releaseVersion))
         } catch (error) {
@@ -532,14 +532,14 @@ function runImport(p) {
             maxLongitude: num(bounds[2]),
             maxLatitude: num(bounds[3])
         }
-        setRun(run.importId, archive)
+        setRun(run.overtureImportId, archive)
         Object.assign(current, archive)
     }
     // checked before anything in use changes
     const kept = Number(counts.rowsKept || 0)
     if (kept === 0) return endRun(current, "OviFailed", "NO_ROWS", L("The release has no row of this theme in the region"))
-    const regionTheme = one(REGION_THEME, {regionId: run.regionId, themeId: run.themeId})
-    const active = regionTheme?.activeImportId ? one(IMPORT, {importId: regionTheme.activeImportId}) : null
+    const regionTheme = one(REGION_THEME, {regionId: run.regionId, overtureThemeId: run.overtureThemeId})
+    const active = regionTheme?.activeImportId ? one(IMPORT, {overtureImportId: regionTheme.activeImportId}) : null
     const force = p.force === true || p.force === "true"
     if (active && !force && kept < MIN_SHARE * (num(active.rowsKept) || 0))
         return endRun(
@@ -552,12 +552,12 @@ function runImport(p) {
             })
         )
     // the run as it is now: one cancelled, or taken for abandoned and ended, while it read is not made active
-    const now = one(IMPORT, {importId: run.importId})
+    const now = one(IMPORT, {overtureImportId: run.overtureImportId})
     if (now?.statusId !== "OviRunning" || now?.cancelRequested === "Y") {
         if (now?.statusId === "OviRunning") return endRun(current, "OviCancelled", "CANCELLED", L("The import was cancelled"))
         deleteRunData(current)
         return {
-            importId: run.importId,
+            importId: run.overtureImportId,
             statusId: now?.statusId || "OviFailed",
             releaseVersion: run.releaseVersion,
             reason: now?.failureText || null
@@ -568,9 +568,9 @@ function runImport(p) {
     const found = Array.from(read.licenses || []).map(entry => text(entry.license) || UNKNOWN_LICENSE)
     const newLicenses = Array.from(new Set(found.filter(license => !covered.includes(license))))
     if (newLicenses.length) {
-        setRun(run.importId, {statusId: "OviReview", newLicenses: newLicenses.join(","), finishedDate: ec.user.nowTimestamp})
+        setRun(run.overtureImportId, {statusId: "OviReview", newLicenses: newLicenses.join(","), finishedDate: ec.user.nowTimestamp})
         return {
-            importId: run.importId,
+            importId: run.overtureImportId,
             statusId: "OviReview",
             releaseVersion: run.releaseVersion,
             rowsKept: kept,
@@ -579,7 +579,7 @@ function runImport(p) {
     }
     const activated = activate(Object.assign(current, {finishedDate: ec.user.nowTimestamp}), force)
     if (activated.error) return endRun(current, "OviFailed", activated.error[0], activated.error[1])
-    return {importId: run.importId, statusId: "OviActive", releaseVersion: run.releaseVersion, rowsKept: kept}
+    return {importId: run.overtureImportId, statusId: "OviActive", releaseVersion: run.releaseVersion, rowsKept: kept}
 }
 
 // Point the region's Buildings layer at archive location (registered as the revision maps read), made when not there,
@@ -601,13 +601,13 @@ function pointLayer(region, theme, regionTheme, run) {
                 .create()
         ec.entity
             .makeValue(LAYER)
-            .setAll({
-                layerId,
-                resourceLocation: run.archiveLocation,
-                sourceEdition: text(run.releaseVersion).slice(0, 60),
-                attribution: text(theme.attribution)
-            })
+            .setAll({layerId, resourceLocation: run.archiveLocation, attribution: text(theme.attribution)})
             .update()
+        // the release on the layer's registered revision (MapLayerSource), which register#ArchiveLayer completes
+        ec.entity
+            .makeValue("moqui.maps.MapLayerSource")
+            .setAll({layerId, sourceEdition: text(run.releaseVersion).slice(0, 60)})
+            .createOrUpdate()
     })
     const registered = ec.service
         .sync()
@@ -616,13 +616,13 @@ function pointLayer(region, theme, regionTheme, run) {
         .call()
     if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
     if (!registered?.applied) throw new Error(text(registered?.reason) || "the archive did not register")
-    const profileId = text(region.profileId)
-    if (profileId && one(PROFILE, {profileId}) && !one(PROFILE_LAYER, {profileId, layerId})) {
-        const count = Number(ec.entity.find(PROFILE_LAYER).condition({profileId}).disableAuthz().count())
+    const profileId = text(region.mapProfileId)
+    if (profileId && one(PROFILE, {mapProfileId: profileId}) && !one(PROFILE_LAYER, {mapProfileId: profileId, layerId})) {
+        const count = Number(ec.entity.find(PROFILE_LAYER).condition({mapProfileId: profileId}).disableAuthz().count())
         asSystem(() =>
             ec.entity
                 .makeValue(PROFILE_LAYER)
-                .setAll({profileId, layerId, sequenceNum: (count + 1) * 10, defaultVisible: "Y"})
+                .setAll({mapProfileId: profileId, layerId, sequenceNum: (count + 1) * 10, defaultVisible: "Y"})
                 .create()
         )
     }
@@ -633,30 +633,30 @@ function pointLayer(region, theme, regionTheme, run) {
 // {error: [code, reason]} when it could not.
 function activate(run, force) {
     const region = one(REGION, {regionId: run.regionId})
-    const theme = one(THEME, {themeId: run.themeId})
+    const theme = one(THEME, {overtureThemeId: run.overtureThemeId})
     let superseded = []
     try {
         ec.transaction.runRequireNew(null, "Could not activate the Overture import", () => {
-            const regionTheme = find(REGION_THEME, {regionId: run.regionId, themeId: run.themeId}).forUpdate(true).one()
+            const regionTheme = find(REGION_THEME, {regionId: run.regionId, overtureThemeId: run.overtureThemeId}).forUpdate(true).one()
             if (!regionTheme) throw new Error("the region no longer imports this theme")
-            const fields = {regionId: run.regionId, themeId: run.themeId}
-            if (theme.themeId === "BUILDINGS") fields.layerId = pointLayer(region, theme, regionTheme, run)
+            const fields = {regionId: run.regionId, overtureThemeId: run.overtureThemeId}
+            if (theme.overtureThemeId === "BUILDINGS") fields.layerId = pointLayer(region, theme, regionTheme, run)
             const active = text(regionTheme.activeImportId)
             const previous = text(regionTheme.previousImportId)
-            if (previous && previous !== run.importId) superseded.push(previous)
+            if (previous && previous !== run.overtureImportId) superseded.push(previous)
             // other runs of the region theme that wait for review are of releases passed over now
-            for (const waiting of rows(IMPORT, {regionId: run.regionId, themeId: run.themeId, statusId: "OviReview"}))
-                if (waiting.importId !== run.importId) superseded.push(waiting.importId)
-            if (active && active !== run.importId)
-                asSystem(() => ec.entity.makeValue(IMPORT).setAll({importId: active, statusId: "OviPrevious"}).update())
-            fields.previousImportId = active && active !== run.importId ? active : null
-            fields.activeImportId = run.importId
+            for (const waiting of rows(IMPORT, {regionId: run.regionId, overtureThemeId: run.overtureThemeId, statusId: "OviReview"}))
+                if (waiting.overtureImportId !== run.overtureImportId) superseded.push(waiting.overtureImportId)
+            if (active && active !== run.overtureImportId)
+                asSystem(() => ec.entity.makeValue(IMPORT).setAll({overtureImportId: active, statusId: "OviPrevious"}).update())
+            fields.previousImportId = active && active !== run.overtureImportId ? active : null
+            fields.activeImportId = run.overtureImportId
             asSystem(() => {
                 ec.entity.makeValue(REGION_THEME).setAll(fields).update()
                 ec.entity
                     .makeValue(IMPORT)
                     .setAll({
-                        importId: run.importId,
+                        overtureImportId: run.overtureImportId,
                         statusId: "OviActive",
                         activatedDate: ec.user.nowTimestamp,
                         finishedDate: run.finishedDate || ec.user.nowTimestamp,
@@ -665,7 +665,7 @@ function activate(run, force) {
                     })
                     .update()
                 for (const importId of superseded)
-                    ec.entity.makeValue(IMPORT).setAll({importId, statusId: "OviSuperseded"}).update()
+                    ec.entity.makeValue(IMPORT).setAll({overtureImportId: importId, statusId: "OviSuperseded"}).update()
             })
         })
     } catch (error) {
@@ -675,7 +675,7 @@ function activate(run, force) {
     // the runs older than the previous one: their rows and archives, each failure logged and the rest gone on with
     for (const importId of superseded) {
         try {
-            const old = one(IMPORT, {importId})
+            const old = one(IMPORT, {overtureImportId: importId})
             if (old) deleteRunData(old)
         } catch (error) {
             ec.logger.error("Overture: could not remove the data of superseded run " + importId + ": " + (error.message || error))
@@ -685,11 +685,11 @@ function activate(run, force) {
 }
 
 function activateImport(p) {
-    const run = one(IMPORT, {importId: text(p.importId)})
+    const run = one(IMPORT, {overtureImportId: text(p.importId)})
     if (!run) return refuse("RECORD_UNAVAILABLE", say("There is no Overture import ${importId}", {importId: text(p.importId)}))
     if (run.statusId !== "OviReview")
         return refuse("NOT_IN_REVIEW", L("Only a run that waits for license review is activated here"))
-    const theme = one(THEME, {themeId: run.themeId})
+    const theme = one(THEME, {overtureThemeId: run.overtureThemeId})
     const covered = licenseList(theme?.licenses)
     const missing = licenseList(run.newLicenses).filter(license => !covered.includes(license))
     if (missing.length)
@@ -700,14 +700,14 @@ function activateImport(p) {
                 theme: L(text(theme?.themeName))
             })
         )
-    const regionTheme = one(REGION_THEME, {regionId: run.regionId, themeId: run.themeId})
-    const active = regionTheme?.activeImportId ? one(IMPORT, {importId: regionTheme.activeImportId}) : null
+    const regionTheme = one(REGION_THEME, {regionId: run.regionId, overtureThemeId: run.overtureThemeId})
+    const active = regionTheme?.activeImportId ? one(IMPORT, {overtureImportId: regionTheme.activeImportId}) : null
     if (active && runOrder(run) < runOrder(active))
         return refuse(
             "OLDER_THAN_ACTIVE",
             say("Run ${importId} started before the active one (${active}): discard it, or import again", {
-                importId: run.importId,
-                active: active.importId
+                importId: run.overtureImportId,
+                active: active.overtureImportId
             })
         )
     const activated = activate(run, p.force === true || p.force === "true" || run.forced === "Y")
@@ -717,22 +717,22 @@ function activateImport(p) {
 
 // The order runs were made in: their sequenced IDs
 const runOrder = run => {
-    const order = Number(run.importId)
+    const order = Number(run.overtureImportId)
     return Number.isFinite(order) ? order : 0
 }
 
 // Discard a run that waits for review: its staged rows and archive are deleted, and the active release stays
 function discardImport(p) {
-    const run = one(IMPORT, {importId: text(p.importId)})
+    const run = one(IMPORT, {overtureImportId: text(p.importId)})
     if (!run || run.statusId !== "OviReview")
         return refuse("NOT_IN_REVIEW", L("Only a run that waits for license review is discarded"))
     deleteRunData(run)
-    setRun(run.importId, {statusId: "OviDiscarded", finishedDate: ec.user.nowTimestamp})
+    setRun(run.overtureImportId, {statusId: "OviDiscarded", finishedDate: ec.user.nowTimestamp})
     return {}
 }
 
 function cancelImport(p) {
-    const run = one(IMPORT, {importId: text(p.importId)})
+    const run = one(IMPORT, {overtureImportId: text(p.importId)})
     if (!run || !IN_PROGRESS.includes(run.statusId)) return refuse("NOT_IN_PROGRESS", L("That run is not in progress"))
     if (run.statusId === "OviPending" || stale(run)) {
         endRun(
@@ -743,40 +743,40 @@ function cancelImport(p) {
         )
         return {}
     }
-    setRun(run.importId, {cancelRequested: "Y"})
+    setRun(run.overtureImportId, {cancelRequested: "Y"})
     return {}
 }
 
 function rollbackTheme(p) {
     const regionId = text(p.regionId)
     const themeId = text(p.themeId)
-    const regionTheme = one(REGION_THEME, {regionId, themeId})
+    const regionTheme = one(REGION_THEME, {regionId, overtureThemeId: themeId})
     if (!regionTheme) return refuse("RECORD_UNAVAILABLE", L("That region does not import that theme"))
     if (runningOf(regionId, themeId)) return refuse("RUN_IN_PROGRESS", L("A run of this region and theme is in progress"))
-    const previous = regionTheme.previousImportId ? one(IMPORT, {importId: regionTheme.previousImportId}) : null
+    const previous = regionTheme.previousImportId ? one(IMPORT, {overtureImportId: regionTheme.previousImportId}) : null
     if (!previous || previous.statusId !== "OviPrevious")
         return refuse("NOTHING_TO_ROLL_BACK", L("There is no previous release kept for this region and theme"))
     const region = one(REGION, {regionId})
-    const theme = one(THEME, {themeId})
+    const theme = one(THEME, {overtureThemeId: themeId})
     const rolledBack = text(regionTheme.activeImportId)
     try {
         ec.transaction.runRequireNew(null, "Could not roll back the Overture import", () => {
-            const fields = {regionId, themeId, activeImportId: previous.importId, previousImportId: null}
+            const fields = {regionId, overtureThemeId: themeId, activeImportId: previous.overtureImportId, previousImportId: null}
             if (themeId === "BUILDINGS") fields.layerId = pointLayer(region, theme, regionTheme, previous)
             asSystem(() => {
                 ec.entity.makeValue(REGION_THEME).setAll(fields).update()
                 ec.entity
                     .makeValue(IMPORT)
-                    .setAll({importId: previous.importId, statusId: "OviActive", activatedDate: ec.user.nowTimestamp})
+                    .setAll({overtureImportId: previous.overtureImportId, statusId: "OviActive", activatedDate: ec.user.nowTimestamp})
                     .update()
-                if (rolledBack) ec.entity.makeValue(IMPORT).setAll({importId: rolledBack, statusId: "OviRolledBack"}).update()
+                if (rolledBack) ec.entity.makeValue(IMPORT).setAll({overtureImportId: rolledBack, statusId: "OviRolledBack"}).update()
             })
         })
     } catch (error) {
         return refuse("ROLLBACK_FAILED", String(error.message || error))
     }
     if (rolledBack) {
-        const old = one(IMPORT, {importId: rolledBack})
+        const old = one(IMPORT, {overtureImportId: rolledBack})
         if (old) deleteRunData(old)
     }
     return {}
@@ -787,23 +787,24 @@ function removeTheme(p) {
     const region = one(REGION, {regionId})
     if (!region) return refuse("RECORD_UNAVAILABLE", say("There is no Overture region ${regionId}", {regionId}))
     const themeId = text(p.themeId)
-    const regionThemes = rows(REGION_THEME, {regionId}).filter(row => !themeId || row.themeId === themeId)
+    const regionThemes = rows(REGION_THEME, {regionId}).filter(row => !themeId || row.overtureThemeId === themeId)
     for (const row of regionThemes)
-        if (runningOf(regionId, row.themeId))
+        if (runningOf(regionId, row.overtureThemeId))
             return refuse("RUN_IN_PROGRESS", L("A run of this region is in progress: cancel it first"))
     for (const row of regionThemes) {
-        for (const run of rows(IMPORT, {regionId, themeId: row.themeId})) {
+        for (const run of rows(IMPORT, {regionId, overtureThemeId: row.overtureThemeId})) {
             deleteRunData(run)
             if (!["OviFailed", "OviCancelled", "OviRemoved"].includes(run.statusId))
-                setRun(run.importId, {statusId: "OviRemoved"})
+                setRun(run.overtureImportId, {statusId: "OviRemoved"})
         }
         asSystem(() => {
             const layerId = text(row.layerId)
             if (layerId) {
                 ec.entity.find(PROFILE_LAYER).condition({layerId}).disableAuthz().deleteAll()
+                ec.entity.find("moqui.maps.MapLayerSource").condition({layerId}).disableAuthz().deleteAll()
                 ec.entity.find(LAYER).condition({layerId}).disableAuthz().deleteAll()
             }
-            ec.entity.makeValue(REGION_THEME).setAll({regionId, themeId: row.themeId}).delete()
+            ec.entity.makeValue(REGION_THEME).setAll({regionId, overtureThemeId: row.overtureThemeId}).delete()
         })
     }
     if (!themeId) asSystem(() => ec.entity.makeValue(REGION).setAll({regionId}).delete())
@@ -843,11 +844,11 @@ function readiness(p) {
     const failed = []
     const active = []
     for (const row of regionThemes) {
-        const last = find(IMPORT, {regionId: row.regionId, themeId: row.themeId}).orderBy("-importId").limit(1).one()
-        const name = (regions[row.regionId] || row.regionId) + " (" + row.themeId + ")"
+        const last = find(IMPORT, {regionId: row.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-overtureImportId").limit(1).one()
+        const name = (regions[row.regionId] || row.regionId) + " (" + row.overtureThemeId + ")"
         if (last?.statusId === "OviReview") review.push(name)
         if (last?.statusId === "OviFailed") failed.push(name)
-        const current = row.activeImportId ? one(IMPORT, {importId: row.activeImportId}) : null
+        const current = row.activeImportId ? one(IMPORT, {overtureImportId: row.activeImportId}) : null
         if (current) active.push(name + " " + text(current.releaseVersion))
     }
     checks.push(
@@ -894,18 +895,18 @@ function searchPlaces(p) {
         .trim()
     const out = {results: [], attribution: null}
     if (term.length < 2) return out
-    const activeIds = rows(REGION_THEME, {themeId: "PLACES"})
+    const activeIds = rows(REGION_THEME, {overtureThemeId: "PLACES"})
         .map(row => text(row.activeImportId))
         .filter(Boolean)
     if (!activeIds.length) return out
-    const theme = one(THEME, {themeId: "PLACES"})
+    const theme = one(THEME, {overtureThemeId: "PLACES"})
     const cf = ec.entity.conditionFactory
     // the view's box (west, south, east, north), when given and not across the antimeridian, bounds the search
     const extent = text(p.extent).split(",").map(Number)
     const box =
         extent.length === 4 && extent.every(Number.isFinite) && extent[0] < extent[2] && extent[1] < extent[3] ? extent : null
     const query = (condition, limit) => {
-        let find = ec.entity.find(PLACE).condition("importId", "in", activeIds).condition(condition)
+        let find = ec.entity.find(PLACE).condition("overtureImportId", "in", activeIds).condition(condition)
         if (box)
             find = find.condition("longitude", "between", [box[0], box[2]]).condition("latitude", "between", [box[1], box[3]])
         return Array.from(find.orderBy("nameSearch").limit(limit).disableAuthz().list())
@@ -922,7 +923,7 @@ function searchPlaces(p) {
         150
     )
     const seen = new Set()
-    const found = prefixed.concat(containing).filter(row => !seen.has(row.placeId) && seen.add(row.placeId))
+    const found = prefixed.concat(containing).filter(row => !seen.has(row.overturePlaceId) && seen.add(row.overturePlaceId))
     const middle = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : null
     const distance = row => (middle ? Math.hypot(num(row.longitude) - middle[0], num(row.latitude) - middle[1]) : 0)
     found.sort((a, b) => {
@@ -931,7 +932,7 @@ function searchPlaces(p) {
         return startsA - startsB || distance(a) - distance(b) || text(a.placeName).localeCompare(text(b.placeName))
     })
     const releases = {}
-    for (const importId of activeIds) releases[importId] = text(one(IMPORT, {importId})?.releaseVersion)
+    for (const importId of activeIds) releases[importId] = text(one(IMPORT, {overtureImportId: importId})?.releaseVersion)
     const limit = Math.min(Number(p.limit) || SEARCH_LIMIT, 50)
     out.results = found.slice(0, limit).map(row => {
         const category = text(row.basicCategory).replace(/_/g, " ")
@@ -940,7 +941,7 @@ function searchPlaces(p) {
             .join(" ")
         return {
             kind: "overture",
-            id: "overture:" + row.placeId,
+            id: "overture:" + row.overturePlaceId,
             label: text(row.placeName),
             lon: num(row.longitude),
             lat: num(row.latitude),
@@ -950,7 +951,7 @@ function searchPlaces(p) {
                 .join(" · "),
             precisionText: L("The place's own point (Overture)"),
             gersId: text(row.gersId),
-            release: releases[row.importId] || ""
+            release: releases[row.overtureImportId] || ""
         }
     })
     out.attribution = theme ? text(theme.attribution) : null

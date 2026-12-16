@@ -338,6 +338,13 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok()?.tool_format(model, request, call)
     }
 
+    fn blind(&self, model: &ModelConf) -> Option<String> {
+        match Self::engine(model) {
+            Ok(engine) => engine.blind(model),
+            Err(error) => Some(error.message().to_string()),
+        }
+    }
+
     fn resolved(&self, name: &str) -> Option<String> {
         active().ok()?.resolution(name).map(|resolved| resolved.model)
     }
@@ -876,9 +883,34 @@ impl BuiltIn {
     ///
     /// A model in no catalog, or `ml@download` `never`.
     pub fn start_download(&self, id: &str) -> Result<String, String> {
-        let entry = self.catalog.get(id).ok_or_else(|| {
+        self.download_asked(id, false)
+    }
+
+    /// [`Self::start_download`] of the model's vision tower alone, which no other download takes along: its progress
+    /// under [`vision_key`].
+    ///
+    /// # Errors
+    ///
+    /// As the model's; or it has no tower.
+    pub fn start_vision_download(&self, id: &str) -> Result<String, String> {
+        self.download_asked(id, true)
+    }
+
+    fn download_asked(&self, id: &str, vision: bool) -> Result<String, String> {
+        let model = self.catalog.get(id).ok_or_else(|| {
             format!("{id} is in no model catalog (a component's ml/catalog.json), so there is nothing to download")
         })?;
+        let tower = if vision {
+            Some(
+                model
+                    .of_vision()
+                    .ok_or_else(|| format!("{id} has no vision file: it reads text only"))?,
+            )
+        } else {
+            None
+        };
+        let entry = tower.as_ref().unwrap_or(model);
+        let key = if vision { vision_key(id) } else { id.to_string() };
         // its row's files location taken (checked again when it was refused)
         let row = self.row(id).filter(|row| !row.is_hand());
         self.apply_files_location(id, row.as_ref());
@@ -894,10 +926,10 @@ impl BuiltIn {
             ));
         }
         if self.store.status(entry) == Status::Present {
-            return Ok(format!("{id} is downloaded"));
+            return Ok(format!("{} is downloaded", entry.name));
         }
-        self.retry_fetch(id);
-        Ok(self.fetch_in_background(entry))
+        self.retry_fetch(&key);
+        Ok(self.fetch_in_background(entry, &key))
     }
 
     /// The mode of the model `name` names: its catalog entry's, or its row's for a model added by hand.
@@ -1056,13 +1088,25 @@ impl BuiltIn {
             Status::Present => {}
             status => return Err(self.not_downloaded(model, entry, status)),
         }
-        let fingerprint = row.as_ref().map(LocalModelRow::fingerprint).unwrap_or_default();
-        let mut specs = lock(&self.specs);
-        if let Some((made_with, spec)) = specs.get(&entry.id) {
-            if *made_with == fingerprint {
-                return Ok(spec.clone());
+        let mut fingerprint = row.as_ref().map(LocalModelRow::fingerprint).unwrap_or_default();
+        if entry.vision.is_some() && self.store.has_vision(entry) {
+            // its tower came, or went, since
+            fingerprint.push_str(TOWER_HERE);
+        }
+        let made = lock(&self.specs).get(&entry.id).cloned();
+        if let Some((made_with, spec)) = made {
+            // its tower came while calls run on the loaded model: they and those that join them go on without it, and
+            // the first call that finds the model free loads it again with it
+            let only_the_tower = made_with != fingerprint
+                && made_with.trim_end_matches(TOWER_HERE) == fingerprint.trim_end_matches(TOWER_HERE);
+            let in_use = || {
+                self.engine.unload(&entry.id) == 0 && self.engine.loaded().iter().any(|loaded| loaded.id == entry.id)
+            };
+            if made_with == fingerprint || (only_the_tower && in_use()) {
+                return Ok(spec);
             }
         }
+        let mut specs = lock(&self.specs);
         let spec = self
             .catalog_spec(entry, row.as_ref())
             .map_err(|why| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id)))?;
@@ -1226,16 +1270,16 @@ impl BuiltIn {
                     .unwrap_or_else(|_| self.store.location().join(&entry.id))
                     .display()
             ),
-            DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry)),
+            DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry, &entry.id)),
         })
     }
 
     /// Starts fetching `entry` unless a fetch runs, or failed and is not due again ([`retry_after`], [`retried`]);
-    /// answers how it stands.
-    fn fetch_in_background(&self, entry: &CatalogEntry) -> String {
+    /// answers how it stands. `key` is what its state is kept under.
+    fn fetch_in_background(&self, entry: &CatalogEntry, key: &str) -> String {
         let mut fetches = lock(&self.fetches);
         let mut failures = 0;
-        match fetches.get(&entry.id) {
+        match fetches.get(key) {
             Some(Fetching::Running(progress)) => return describe(progress.as_ref(), entry),
             Some(Fetching::Failed {
                 message, retry: None, ..
@@ -1262,7 +1306,7 @@ impl BuiltIn {
             }
             None => {}
         }
-        fetches.insert(entry.id.clone(), Fetching::Running(None));
+        fetches.insert(key.to_string(), Fetching::Running(None));
         drop(fetches);
         let (store, fetch, fetches, stopping) = (
             self.store.clone(),
@@ -1270,14 +1314,14 @@ impl BuiltIn {
             Arc::clone(&self.fetches),
             Arc::clone(&self.stopping),
         );
-        let job = entry.clone();
+        let (job, job_key) = (entry.clone(), key.to_string());
         let started = std::thread::Builder::new()
             .name(format!("ml-fetch-{}", entry.id))
             .spawn(move || {
                 tracing::info!(model = %job.id, bytes = job.download_bytes(), "downloading a built-in model (ml@download auto)");
                 let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     store.fetch(&job, &*fetch, &mut |progress: &Progress| {
-                        lock(&fetches).insert(job.id.clone(), Fetching::Running(Some(progress.clone())));
+                        lock(&fetches).insert(job_key.clone(), Fetching::Running(Some(progress.clone())));
                         !stopping.load(Ordering::SeqCst)
                     })
                 }));
@@ -1294,15 +1338,15 @@ impl BuiltIn {
                 match fetched {
                     Ok(Ok(())) => {
                         tracing::info!(model = %job.id, "the built-in model is downloaded");
-                        fetches.remove(&job.id);
+                        fetches.remove(&job_key);
                     }
                     Ok(Err(error)) => {
                         tracing::error!(model = %job.id, "the built-in model's download failed: {error}");
-                        fetches.insert(job.id.clone(), failed(error.to_string(), retried(&error)));
+                        fetches.insert(job_key.clone(), failed(error.to_string(), retried(&error)));
                     }
                     Err(_) => {
                         tracing::error!(model = %job.id, "the built-in model's download panicked");
-                        fetches.insert(job.id.clone(), failed("the download panicked".to_string(), true));
+                        fetches.insert(job_key.clone(), failed("the download panicked".to_string(), true));
                     }
                 }
             });
@@ -1314,7 +1358,7 @@ impl BuiltIn {
             Err(error) => {
                 let message = format!("the download thread did not start: {error}");
                 lock(&self.fetches).insert(
-                    entry.id.clone(),
+                    key.to_string(),
                     Fetching::Failed {
                         message: message.clone(),
                         at: Instant::now(),
@@ -1778,6 +1822,10 @@ impl LocalEngine for BuiltIn {
         self.chat_on(model, request, on_text, call)
     }
 
+    fn blind(&self, model: &ModelConf) -> Option<String> {
+        self.blind_to_images(model)
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         self.mode_of(&model.name).map(|mode| mode.name().to_string())
     }
@@ -1809,6 +1857,16 @@ impl LocalEngine for BuiltIn {
 struct ChatInfo {
     tool_format: Option<String>,
     context: Option<u64>,
+    /// Whether its vision tower loaded, where the script says.
+    vision: Option<bool>,
+}
+
+/// What a spec's fingerprint ends in where the model's vision tower is in the store.
+const TOWER_HERE: &str = "\nvision";
+
+/// The name a download of model `id`'s vision tower goes by ([`BuiltIn::fetch_state`]).
+pub fn vision_key(id: &str) -> String {
+    format!("{id} (vision)")
 }
 
 /// What a chat session's info depends on: its model, script, settings and files.
@@ -1824,6 +1882,69 @@ fn format_key(spec: &ModelSpec) -> String {
 }
 
 impl BuiltIn {
+    /// Why chat model `model` sees no images: it has no vision tower, its tower is not downloaded or is turned off, or
+    /// the helper that runs is of a build that takes none. Read from the store and the model's row: nothing loads, and
+    /// nothing is downloaded.
+    fn blind_to_images(&self, model: &ModelConf) -> Option<String> {
+        const OFF: &str = "its vision setting is off";
+        let spec = match self.named(&model.name) {
+            None => return Some(self.unknown(model).message().to_string()),
+            Some(Named::Catalog(entry, row)) => {
+                if entry.vision.is_none() {
+                    return Some("it reads text only".to_string());
+                }
+                if !self.store.has_vision(entry) {
+                    return Some(format!(
+                        "its vision file is not downloaded: an administrator downloads it on System's Built-in page or \
+                         with `moqui models fetch {} --vision`",
+                        entry.id
+                    ));
+                }
+                let settings = row.map_or_else(|| entry.settings.clone(), |row| merged_settings(&entry.settings, &row));
+                if settings.get("vision").and_then(Json::as_bool) == Some(false) {
+                    return Some(OFF.to_string());
+                }
+                lock(&self.specs).get(&entry.id).map(|(_, spec)| spec.clone())
+            }
+            Some(Named::Hand(row)) => match self.cached_hand_spec(model, &row, Mode::Chat) {
+                Err(error) => return Some(error.message().to_string()),
+                Ok(spec) if spec.settings.get("vision").and_then(Json::as_bool) == Some(false) => {
+                    return Some(OFF.to_string())
+                }
+                Ok(spec) if !spec.sees() => return Some("it has no vision file (mmproj-*.gguf)".to_string()),
+                Ok(spec) => Some(spec),
+            },
+        };
+        if let Some(why) = self.engine.hello().as_ref().and_then(takes_no_images) {
+            return Some(why);
+        }
+        self.loaded_blind(&spec?)
+    }
+
+    /// Why the model as it is loaded with `spec` sees no images, though its tower is here and on: the tower came since, or
+    /// did not load. `None` where it sees, or is not loaded (or is free to load again with the tower).
+    fn loaded_blind(&self, spec: &ModelSpec) -> Option<String> {
+        let key = format_key(spec);
+        let failed = lock(&self.infos)
+            .get(&key)
+            .is_some_and(|info| info.vision == Some(false));
+        if spec.sees() && !failed {
+            return None;
+        }
+        let loaded = self.engine.loaded().into_iter().find(|loaded| loaded.id == spec.id);
+        if !spec.sees() {
+            return loaded
+                .filter(|loaded| loaded.busy > 0)
+                .map(|_| "its vision file came while the model is in use: it is used once no call runs".to_string());
+        }
+        if loaded.is_none() {
+            // asked again of what loads next
+            lock(&self.infos).remove(&key);
+            return None;
+        }
+        Some("its vision tower did not load (the log says why): it reads text only until it loads again".to_string())
+    }
+
     /// The script's `info(model)` (its tool format and context), asked once of a session of the model (on the request's
     /// affinity, so the call goes on to the same one) and kept while the model's spec is the same. A session that did not
     /// open (other than for the call's own cancel or deadline) or answer is not tried again for [`INFO_RETRY`].
@@ -1861,6 +1982,7 @@ impl BuiltIn {
         let info = ChatInfo {
             tool_format: info.get("tool_format").and_then(Json::as_str).map(str::to_string),
             context: info.get("context").and_then(Json::as_u64).filter(|tokens| *tokens > 0),
+            vision: info.get("vision").map(|place| !place.is_null()),
         };
         lock(&self.info_failed).remove(&key);
         lock(&self.infos).insert(key, info.clone());
@@ -1884,9 +2006,17 @@ impl BuiltIn {
             request.caller.as_deref(),
             request.affinity.as_deref(),
         )?;
+        if !request.images.is_empty() {
+            // an older helper would drop them unsaid; the session's open had its hello
+            if let Some(why) = self.engine.hello().as_ref().and_then(takes_no_images) {
+                return Err(LocalError::Invalid(format!("model {} gets no images: {why}", model.id)));
+            }
+            moqui_ml_proto::image::check(request.images.iter().map(Vec::len)).map_err(LocalError::Invalid)?;
+        }
         let generate = Request::Generate {
             messages: request.messages.clone(),
             options: request.options.clone(),
+            images: request.images.clone(),
         };
         let mut refused = false;
         let mut bound: Option<LocalError> = None;
@@ -1935,9 +2065,27 @@ impl BuiltIn {
                     ..ChatReply::default()
                 })
             }
-            Err(error) => Err(error),
+            // an image that does not read is the request's fault: no other call is affected, and none is tried again
+            Err(error) => Err(match moqui_ml_proto::image::refusal(error.message()) {
+                Some(why) if matches!(error, LocalError::Failed(_)) => {
+                    LocalError::Invalid(format!("model {} was given an image it cannot read: {why}", model.id))
+                }
+                _ => error,
+            }),
         }
     }
+}
+
+/// Why the helper that said `hello` takes no images: it is of a build before they were in the protocol.
+fn takes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
+    (!moqui_ml_proto::message::takes_images(hello.protocol.1)).then(|| {
+        format!(
+            "the ML helper (version {}, revision {}) is of an older build that takes no images: build it again with this \
+             server (./moq build)",
+            hello.version,
+            hello.revision.as_deref().unwrap_or("unknown")
+        )
+    })
 }
 
 /// The directories of the catalog's model scripts (which the helper may read), each once.
@@ -2316,10 +2464,12 @@ fn run(
             });
         }
         let mut result = None;
+        let mut asked = false;
         for event in session.send(request) {
             match event {
                 Event::Chunk(chunk) => {
-                    if !on_chunk(chunk) {
+                    // said once: one for each piece still coming would fill the queue to the helper
+                    if !on_chunk(chunk) && !std::mem::replace(&mut asked, true) {
                         if ask {
                             session.ask_stop();
                         } else {

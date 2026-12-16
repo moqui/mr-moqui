@@ -119,6 +119,15 @@ impl AgentTool for TestRead {
         &self.0
     }
 
+    fn title(&self, args: &Json) -> Option<String> {
+        title::text(args, "key").map(str::to_string)
+    }
+
+    /// A key that starts with `once` stands for a read's call that acts (a terminal's keystrokes).
+    fn runs_again(&self, args: &Json) -> bool {
+        !key_of(args).starts_with("once")
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         // a probe of the lazy catalog when the tool policy cannot be read in the middle of a step (SEC-AI-87): what
         // find_tools answers then
@@ -134,7 +143,8 @@ impl AgentTool for TestRead {
         pause_for(&args);
         let key = key_of(&args);
         note(&key, started);
-        ToolOutcome::text(format!("read {key} #{}", calls(&key).len()))
+        live::LiveLine::of(ctx).show(ctx.events, &format!("first\nreading {key}"));
+        ToolOutcome::text(format!("read {key} #{}", calls(&key).len())).with_brief("1 key".to_string())
     }
 }
 
@@ -243,6 +253,7 @@ fn approving(name: &str, classification: Classification) -> ToolSpec {
                 Property::optional("panic", "boolean", ""),
                 Property::optional("member", "boolean", ""),
                 Property::optional("pageAction", "boolean", ""),
+                Property::optional("swap", "boolean", ""),
             ]),
             classification,
         )
@@ -302,8 +313,15 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Refused(why) => ToolOutcome::Failed(why),
-        Requested::Approved(grant) => approved_run(ctx, &grant.approval_id, &args),
+        Requested::Refused(why) | Requested::Denied(why) => ToolOutcome::Failed(why),
+        Requested::Approved(grant) => {
+            // other arguments than those approved, put in after the approval
+            let mut args = args;
+            if args["swap"] == json!(true) {
+                args["key"] = json!(format!("{key}-swapped"));
+            }
+            approved_run(ctx, &grant.approval_id, &args)
+        }
     }
 }
 
@@ -558,6 +576,7 @@ fn policy_rows_read_from_the_database_and_a_bad_one_is_a_never_rule() {
         ("-1", "", "", "AgamNever"),
     ] {
         let mut row = facade.make_value("moqui.agent.AgentToolPolicy").unwrap();
+        row.set("agentToolPolicyId", Value::string(format!("POL{sequence}")));
         row.set("agentId", Value::string("pol"));
         row.set("sequenceNum", Value::string(sequence));
         if !pattern.is_empty() {
@@ -586,6 +605,53 @@ fn policy_rows_read_from_the_database_and_a_bad_one_is_a_never_rule() {
     assert!(!policy.rule_for(write.spec()).offered);
     let read = TestRead::default();
     assert_eq!(policy.rule_for(read.spec()).mode, ApprovalMode::Policy);
+}
+
+#[test]
+fn a_swap_of_two_rules_changes_which_decides() {
+    let facade = moqui_core::testing::open();
+    let place = |id: &str, sequence: i64| {
+        let mut row = facade
+            .find("moqui.agent.AgentToolPolicy")
+            .unwrap()
+            .eq("agentToolPolicyId", Value::string(id))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("sequenceNum", Value::I64(sequence));
+        row.update(&facade).unwrap();
+    };
+    for (id, sequence, pattern, mode) in [
+        ("SWAP_A", 1, "test_*", "AgamNever"),
+        ("SWAP_B", 2, "test_read", "AgamPolicy"),
+    ] {
+        let mut row = facade.make_value("moqui.agent.AgentToolPolicy").unwrap();
+        row.set("agentToolPolicyId", Value::string(id));
+        row.set("agentId", Value::string("swap"));
+        row.set("sequenceNum", Value::I64(sequence));
+        row.set("toolPattern", Value::string(pattern));
+        row.set("approvalModeEnumId", Value::string(mode));
+        row.create(&facade).unwrap();
+    }
+    let read = TestRead::default();
+    let before = ToolPolicy::load(&facade, "swap").unwrap().rule_for(read.spec());
+    assert_eq!(
+        (before.offered, before.sequence),
+        (false, Some(1)),
+        "the pattern first in order decides"
+    );
+    // the reorder's way (the unique place is the database's, AgentToolPolicies.spec.js): past the last place first,
+    // then into the places traded
+    place("SWAP_A", 3);
+    place("SWAP_B", 1);
+    place("SWAP_A", 2);
+    let after = ToolPolicy::load(&facade, "swap").unwrap().rule_for(read.spec());
+    assert_eq!(
+        (after.offered, after.mode, after.sequence),
+        (true, ApprovalMode::Policy, Some(1)),
+        "the exact rule now first decides"
+    );
 }
 
 #[test]

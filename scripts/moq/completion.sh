@@ -362,9 +362,32 @@ complete_task() {
         release-test)
             case $prev in
                 --dir) echo @dirs; return ;;
+                --prior-binary) echo @files; return ;;
                 --skip) filter_prefix "$cur" $RELEASE_TEST_STEPS; return ;;
             esac
-            filter_prefix "$cur" --version --skip --dir --lite --debug --release --enterprise --nobuild
+            filter_prefix "$cur" --version --skip --dir --prior-binary --prior-ref --lite --debug --release \
+                --enterprise --nobuild
+            ;;
+        compat-check)
+            case $prev in
+                --dir) echo @dirs; return ;;
+                --set) filter_prefix "$cur" $COMPAT_SETS; return ;;
+            esac
+            filter_prefix "$cur" --set --dir --freeze --lite --debug --release --enterprise --nobuild
+            ;;
+        old-writers)
+            case $prev in
+                --prior) echo @files; return ;;
+            esac
+            filter_prefix "$cur" --prior --prior-ref --lite --debug --release --enterprise --nobuild
+            ;;
+        import-rehearsal)
+            case $prev in
+                --settings | --dump | --load | --fixture) echo @files; return ;;
+                --empty-schema | --dir | --maps) echo @dirs; return ;;
+            esac
+            filter_prefix "$cur" --settings --empty-schema --dump --components --sets --dir --maps --page-size \
+                --reseed --load --fixture --keep --lite --debug --release --enterprise --nobuild
             ;;
         release-version) filter_prefix "$cur" --check $(component_names_local) ;;
         release-tag) filter_prefix "$cur" --version --push --sign ;;

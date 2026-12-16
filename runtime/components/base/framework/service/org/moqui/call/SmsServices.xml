@@ -133,7 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="note" noun="SmsSent" allow-remote="false">
         <description>Internal: a text went to the provider (taken, or not known): it counts for the day of userId (empty: the
-            system's) and of the deployment (SmsSendCount).</description>
+            system's) and of the deployment (BucketCounter).</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="fromNumber"><description>With isPromotional, the number whose promotional count it is</description></parameter>

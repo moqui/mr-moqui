@@ -79,9 +79,9 @@ fn seed(facade: &EntityFacade) {
     group_preference(facade, "FORMER", "page.size", "99", 0);
 }
 
-/// As Java's `filterByDate`, both ends are inclusive: a row from or thru now is in date.
+/// A membership starts at its first instant and is already closed at its end.
 #[test]
-fn a_row_from_or_thru_now_is_in_date() {
+fn a_member_is_active_from_the_start_until_the_end() {
     let facade = crate::testing::open();
     let now = crate::user::stamp_value(5);
     let member = |from: i64, thru: Option<i64>| {
@@ -92,10 +92,10 @@ fn a_row_from_or_thru_now_is_in_date() {
         }
         value
     };
-    assert!(date_open(&member(5, None), "fromDate", "thruDate", &now));
-    assert!(date_open(&member(1, Some(5)), "fromDate", "thruDate", &now));
-    assert!(!date_open(&member(1, Some(4)), "fromDate", "thruDate", &now));
-    assert!(!date_open(&member(6, None), "fromDate", "thruDate", &now));
+    assert!(membership_open(&member(5, None), &now));
+    assert!(!membership_open(&member(1, Some(5)), &now));
+    assert!(!membership_open(&member(1, Some(4)), &now));
+    assert!(!membership_open(&member(6, None), &now));
 }
 
 #[test]
@@ -250,6 +250,10 @@ fn has_permission_and_is_in_group_read_the_dates_at_the_effective_time() {
         !user_group_ids(Some("ada")).unwrap().contains("DATED"),
         "authorization reads the clock"
     );
+    ctx.set_effective_time(Some(2_000_000));
+    assert!(!has_permission("DATED_PERM").unwrap(), "exclusive grant end");
+    ctx.set_effective_time(Some(3_000_000));
+    assert!(!is_in_group("DATED").unwrap(), "exclusive membership end");
     ctx.set_effective_time(Some(2_500_000));
     assert!(
         !has_permission("DATED_PERM").unwrap(),

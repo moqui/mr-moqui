@@ -498,14 +498,16 @@ function runningRun(set, countryGeoId) {
 }
 
 // A removal under way of the source key's rows for the country (or of either for every country), as remove#GeoData
-// marks it on its data set's row (removingStamp, touched before each batch; one not changed for STALE_MS is abandoned):
-// the data set and country, if any
+// marks it on its data set's state row (GeoDataSetState: removingDate, touched before each batch; one not changed for
+// STALE_MS is abandoned): the data set and country, if any
 function removalRunning(set, countryGeoId) {
-    const sets = Array.from(find(DATA_SET).condition("dataSetId", "in", setIdsOf(set.sourceKey)).useCache(false).list())
+    const sets = Array.from(
+        find("moqui.maps.GeoDataSetState").condition("dataSetId", "in", setIdsOf(set.sourceKey)).useCache(false).list()
+    )
     return sets.find(
         row =>
-            row.removingStamp &&
-            Number(row.removingStamp) >= Date.now() - STALE_MS &&
+            row.removingDate &&
+            Number(row.removingDate) >= Date.now() - STALE_MS &&
             (!countryGeoId || !row.removingCountryGeoId || row.removingCountryGeoId === countryGeoId)
     )
 }

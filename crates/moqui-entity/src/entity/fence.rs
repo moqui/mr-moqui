@@ -29,6 +29,10 @@
 //! the notification message's send; so are an SFTP connection (system messages, backups, scripts), a mail server
 //! connection, the embedded database's backup and a program a script runs ([`Effect::Process`]).
 //!
+//! A service that acts outside the database says so in its definition (`outside-effect`), and is refused whole before it
+//! runs (`moqui_core::service::call`). `moqui-host`'s `fence_services` test reads every Rust service's definition, so one
+//! that says nothing must be in its list of those with no such effect or with a check of their own.
+//!
 //! A refusal is an error whose message starts with [`FENCE_ERROR`], and it is kept on the fence
 //! ([`FenceGuard::violations`]), so a caller learns of it even when the code under the fence caught the error. A fence
 //! is entered with [`enter`] and lifted for a stretch with [`lift`] (an approved write inside a fenced render); both
@@ -44,6 +48,11 @@
 //! it runs under the read fence with a permit for its own server's origin ([`enter_remote`], [`check_remote`]), so its
 //! one call goes out while every write and every other effect is still refused. A permit is no lift: it lets through
 //! nothing but a remote call to that origin, and a sim preview refuses that too.
+//!
+//! A firm fence ([`enter_firm`]: a request marked as an act of Assist's in the user's page) is one that no lift or permit
+//! under it lets anything through, for what must write nothing whatever it calls: the lifts are there for an agent's own
+//! run, which keeps its records, and such a request is no run. Work it hands to a context of its own on another thread
+//! takes it along ([`firm_label`]).
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -76,8 +85,13 @@ pub const ALLOWED_ENTITIES: &[&str] = &[
     "moqui.llm.LlmCall",
     "moqui.llm.LlmUsageDaily",
     "moqui.llm.LlmQuotaReservation",
-    "moqui.llm.LlmQuotaLock",
 ];
+
+/// The scopes of `moqui.server.NamedLock` a transaction row lock may take under the fence
+/// ([`check_lock`]): the quota lock of a provider call a tool makes (`LlmQuota`, one row per user and per API client).
+/// The entity itself is not allowed, so a read tool under the fence takes no other lock, and writes no lock row
+/// through the entity facade.
+pub const ALLOWED_LOCK_SCOPES: &[&str] = &["LlmQuota"];
 
 /// A side effect sim mode also stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +110,8 @@ pub enum Effect {
     Resource,
     /// Publishing a notification (to sockets, the cluster, alerts).
     Notify,
-    /// Running a program of the host.
+    /// Running a program of the host, or changing what this server runs: its conf, a listener, a loaded component, a
+    /// model in memory.
     Process,
 }
 
@@ -110,8 +125,36 @@ impl Effect {
             Effect::Sql => "SQL that may write",
             Effect::Resource => "a resource write",
             Effect::Notify => "a notification",
-            Effect::Process => "running a program",
+            Effect::Process => "running a program or changing what the server runs",
         }
+    }
+
+    /// Its name as a service's `outside-effect` gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::AsyncCall => "async-call",
+            Effect::RemoteCall => "remote-call",
+            Effect::Print => "print",
+            Effect::Mail => "mail",
+            Effect::Sql => "sql",
+            Effect::Resource => "resource",
+            Effect::Notify => "notify",
+            Effect::Process => "process",
+        }
+    }
+
+    /// The effect a service's `outside-effect` names.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Effect::RemoteCall,
+            Effect::Print,
+            Effect::Mail,
+            Effect::Sql,
+            Effect::Resource,
+            Effect::Process,
+        ]
+        .into_iter()
+        .find(|effect| effect.name() == name)
     }
 }
 
@@ -140,6 +183,8 @@ impl Violation {
 enum Kind {
     /// The read fence: no write, no side effect.
     Read,
+    /// A read fence that nothing above it lifts.
+    Firm,
     /// A lifted stretch of the read fence.
     Lifted,
     /// A sim preview: writes go to the overlay, no side effect; never lifted.
@@ -234,6 +279,24 @@ pub fn enter(label: impl Into<String>) -> FenceGuard {
     }
 }
 
+/// Fence this thread until the guard drops, as [`enter`] does, but with no lift, no remote permit and none of the agent
+/// runtime's records let through.
+pub fn enter_firm(label: impl Into<String>) -> FenceGuard {
+    FenceGuard {
+        depth: push(Kind::Firm, Some(label.into())),
+        _thread: PhantomData,
+    }
+}
+
+/// The label of the firm fence of this thread, for a thread that goes on with its work to enter.
+pub fn firm_label() -> Option<String> {
+    FENCE.with(|stack| {
+        let stack = stack.borrow();
+        let firm = stack.iter().find(|frame| frame.kind == Kind::Firm)?;
+        Some(firm.label.clone().unwrap_or_default())
+    })
+}
+
 /// Fence this thread for a sim preview until the guard drops: entity writes go on (into the sim overlay the caller
 /// entered), the agent's own records and every side effect but an async call (which sim skips) are refused, and no
 /// [`lift`] lifts it.
@@ -261,11 +324,14 @@ pub fn enter_remote(label: impl Into<String>, origin: &str) -> LiftGuard {
     }
 }
 
-/// The frame that decides now: the read fence on top (a remote permit above it aside), else a sim preview anywhere
+/// The frame that decides now: a firm fence anywhere, else the read fence on top (a remote permit above it aside), else a sim preview anywhere
 /// below, with its index.
 fn in_force() -> Option<(usize, Kind)> {
     FENCE.with(|stack| {
         let stack = stack.borrow();
+        if let Some(firm) = stack.iter().position(|frame| frame.kind == Kind::Firm) {
+            return Some((firm, Kind::Firm));
+        }
         let last = stack.iter().rposition(|frame| frame.kind != Kind::Remote)?;
         if stack[last].kind == Kind::Read {
             return Some((last, Kind::Read));
@@ -299,6 +365,34 @@ pub fn allows_entity(full_name: &str) -> bool {
     ALLOWED_ENTITIES.contains(&full_name)
 }
 
+/// Whether a `NamedLock` row lock of `scope` is taken under the read fence.
+pub fn allows_lock_scope(scope: &str) -> bool {
+    ALLOWED_LOCK_SCOPES.contains(&scope)
+}
+
+/// Refuse a transaction row lock of `NamedLock` `scope` when fenced: under the read fence unless the scope is allowed
+/// ([`ALLOWED_LOCK_SCOPES`]); under a preview when the sim leaves the scope on production
+/// ([`super::cache::SIM_PRODUCTION_LOCK_SCOPES`]), as it refuses a write of the agent's own records.
+///
+/// # Errors
+///
+/// Returns the refusal, which is also kept on the fence.
+pub fn check_lock(scope: &str) -> Result<(), Error> {
+    let allowed = match in_force() {
+        None => true,
+        Some((_, Kind::Read)) => allows_lock_scope(scope),
+        Some((_, Kind::Firm)) => false,
+        Some((_, _)) => !super::cache::SIM_PRODUCTION_LOCK_SCOPES.contains(&scope),
+    };
+    if allowed {
+        return Ok(());
+    }
+    refuse(Violation::Write {
+        entity: "moqui.server.NamedLock".to_string(),
+        operation: format!("lock {scope}"),
+    })
+}
+
 /// Whether `error` is a fence refusal.
 pub fn is_fence_error(error: &Error) -> bool {
     error.message().contains(FENCE_ERROR)
@@ -313,6 +407,9 @@ pub fn check_write(full_name: &str, operation: &str) -> Result<(), Error> {
     let allowed = match in_force() {
         None => true,
         Some((_, Kind::Read)) => allows_entity(full_name),
+        Some((_, Kind::Firm)) => {
+            allows_entity(full_name) && !full_name.starts_with("moqui.agent.") && !full_name.starts_with("moqui.llm.")
+        }
         // the overlay takes the write, but the agent's records and the sequence banks stay on production in a sim: a
         // preview leaves them (a bank refill is not an entity write, so it is not refused here)
         Some((_, _)) => {

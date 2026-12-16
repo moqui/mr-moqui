@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sealBundleDate"/>
             <parameter name="serving" type="Boolean"/><parameter name="remote"/><parameter name="sealState"/>
             <parameter name="health"/><parameter name="binaryVersion"/><parameter name="schemaHash"/>
-            <parameter name="clusterMembers"/><parameter name="linkState"/><parameter name="linkKeyFingerprint"/>
+            <parameter name="clusterMembers"/><parameter name="linkState"/><parameter name="linkKeyHash"/>
             <parameter name="managerFingerprint"/><parameter name="managerUrl"/>
         </out-parameters>
     </service>
@@ -50,7 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="call" noun="InstanceCommand" type="rust"
-            location="moqui_host::manage_link::services::call_instance_command" allow-remote="false" transaction="ignore">
+            location="moqui_host::manage_link::services::call_instance_command" allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>One of the link's commands on an instance (status, seal, restart, drain, undrain, put-secret,
             deploy-component, export-seal, surface-report) over its environment's transport: the link, SSH (status, seal
             and put-secret as moqui operator, the SSH key under leaseId or machine access), or both (the link, SSH when it
@@ -112,7 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="appInstanceId"/></out-parameters>
     </service>
     <service verb="store" noun="InstanceSealBundle" type="rust"
-            location="moqui_host::manage_link::services::store_instance_seal_bundle" allow-remote="false" transaction="ignore">
+            location="moqui_host::manage_link::services::store_instance_seal_bundle" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>The instance's recovery bundle (export-seal: wrapped values only) over its link, deposited as an
             operational item of its environment's vault; the manager does so by itself the first time a link serves.
             Again after a rekey or rotate-root.</description>
@@ -152,7 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="send" noun="InstanceSealedShare" type="rust"
-            location="moqui_host::manage_link::services::send_instance_sealed_share" transaction="ignore">
+            location="moqui_host::manage_link::services::send_instance_sealed_share" transaction="ignore" outside-effect="remote-call">
         <description>A holder's share sealed to the instance's unseal key (hex): relayed to the instance as ciphertext,
             never opened here.</description>
         <in-parameters>
@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- on a managed instance -->
     <service verb="pair" noun="Manager" type="rust" location="moqui_host::manage_link::services::pair_manager"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Pair this server with a manager by a code made in its System › Instances, pinning the manager's link
             key fingerprint (pin), then dial it. INSTANCE_ADMIN.</description>
         <in-parameters>

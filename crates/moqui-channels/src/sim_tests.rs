@@ -286,7 +286,7 @@ fn a_wait_past_two_minutes_marks_the_bridge_not_connected() {
     let old = bed.delivery("D2", "+18015550142", 3 * MINUTE);
     bed.deliver(&old);
     assert_eq!(bed.bridge("statusId"), "CbsNotConnected");
-    assert_eq!(bed.bridge("lastErrorText"), WAITING);
+    assert_eq!(bed.bridge("lastError"), WAITING);
     assert_eq!(bed.bridge("lastStatusDate"), "");
 }
 
@@ -308,7 +308,7 @@ fn a_signed_out_phone_is_pushed_nothing() {
     assert!(waits_with(&bed.deliver(&request), SIGNED_OUT));
     assert_eq!(bed.pushed(), 0);
     assert_eq!(bed.bridge("statusId"), "CbsNotConnected");
-    assert_eq!(bed.bridge("lastErrorText"), SIGNED_OUT);
+    assert_eq!(bed.bridge("lastError"), SIGNED_OUT);
 }
 
 /// Past chat@sim-send-wait-hours a send fails phoneUnreachable, with no push; a sender that takes no reply and a

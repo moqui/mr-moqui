@@ -103,8 +103,8 @@ version; the hello and `server.getConfig` carry those to a signed-in user.
 | `kind` | Stored in | Needs |
 |---|---|---|
 | `client` | `UserPreference` `code.<name>` (device settings stay on the device) | `AgentCodeUse` |
-| `server` | `AgentCodeSetting` | `AgentCodeAdmin` to change |
-| `policy` | `AgentCodePolicy` | `AgentCodeAdmin` |
+| `server` | `InstancePreference` rows `code.server.<name>` (registered by `InstanceSetting`) | `AgentCodeAdmin` to change |
+| `policy` | `InstancePreference` rows `code.policy.<name>` | `AgentCodeAdmin` |
 | `schema` (read only) | `settings-schema.json` | `AgentCodeUse` |
 
 An unknown name or a value of the wrong type is refused before anything is stored. A null value restores the default.

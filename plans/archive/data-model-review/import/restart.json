@@ -1,0 +1,70 @@
+{
+  "snapshot": "aed82de759dafeacf096c7846a82dd9d2a28bcc4bf35a3fb848863b7ce9cc4a4",
+  "seconds": {
+    "resumed/seed": 6.557,
+    "resumed/operator": 0.766,
+    "resumed/interrupt": 3.386,
+    "resumed/continue": 7.302,
+    "resumed/repair": 0.756,
+    "resumed/retry": 0.59,
+    "uninterrupted/seed": 3.619,
+    "uninterrupted/operator": 0.863,
+    "uninterrupted/group": 0.748,
+    "uninterrupted/complete": 7.673,
+    "resumed/reseed1": 0.777,
+    "resumed/reseed2": 0.738,
+    "resumed/verify": 0.638,
+    "uninterrupted/reseed1": 0.739,
+    "uninterrupted/reseed2": 0.76,
+    "uninterrupted/verify": 0.63
+  },
+  "journal_bytes": 133619712,
+  "history_digest": "3bf3f7a3ef3af419660c82ab3ef7efd0",
+  "outcomes": [
+    [
+      "entity_audit_log",
+      "excluded",
+      12
+    ],
+    [
+      "entity_audit_log",
+      "written",
+      2
+    ],
+    [
+      "user_authc_factor",
+      "excluded",
+      1
+    ],
+    [
+      "user_authc_factor",
+      "written",
+      1
+    ],
+    [
+      "user_group_member",
+      "excluded",
+      2
+    ],
+    [
+      "user_group_member",
+      "written",
+      2
+    ],
+    [
+      "user_group_permission",
+      "excluded",
+      26
+    ],
+    [
+      "user_group_permission",
+      "written",
+      2
+    ],
+    [
+      "user_login_history",
+      "written",
+      200017
+    ]
+  ]
+}

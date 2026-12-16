@@ -165,7 +165,7 @@ feature("the mail line: a person's latest thread by their account's address in m
         account("DESKTOP_SPEC_MINE", A)
         account("DESKTOP_SPEC_SHARED", X)
         account("DESKTOP_SPEC_OTHER", X)
-        store("moqui.basic.email.EmailAccountUser", {emailAccountId: "DESKTOP_SPEC_SHARED", userId: A, permissionEnumId: "EapRead",
+        store("moqui.basic.email.EmailAccountUser", {emailAccountUserId: "SPEC_DESKTOP_SHARED", emailAccountId: "DESKTOP_SPEC_SHARED", userId: A, permissionEnumId: "EapRead",
             fromDate: new Date(Date.now() - 86400000)})
         mail("DESKTOP_SPEC_M_OLD", "DESKTOP_SPEC_MINE", "IN", {fromAddress: address(B), subject: "Older from B"}, 5)
         mail("DESKTOP_SPEC_M_SHARED", "DESKTOP_SPEC_SHARED", "IN", {fromAddress: "pat@elsewhere.example",

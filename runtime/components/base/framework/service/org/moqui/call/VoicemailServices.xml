@@ -301,7 +301,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="store" noun="Voicemail" authenticate="false" allow-remote="false">
         <description>Internal (the SIP engine): the message a caller left, spooled at tempPath (runtime/tmp/voicemail), as
             a Voicemail in the box's inbox with its audio at dbresource://moqui/call/voicemail/(box)/(voicemail).ogg. Audio that
-            does not store leaves the message without it (status audioFailed, lastErrorText). Then the owner is told (a
+            does not store leaves the message without it (status audioFailed, lastError). Then the owner is told (a
             chatUser push and Web Push "New voicemail from ..."), the transcription is queued when voicemail@transcribe is on,
             and the email notice when the box has notifyEmail.</description>
         <in-parameters>
@@ -323,7 +323,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="VoicemailFile" type="rust" location="moqui_core::service::call_media::store_voicemail_file"
-            authenticate="false" allow-remote="false" transaction="ignore">
+            authenticate="false" allow-remote="false" transaction="ignore" outside-effect="resource">
         <description>Internal: moves the SIP engine's spooled message (tempPath, which must be under the runtime's
             tmp/voicemail) to contentLocation (under dbresource://moqui/call/voicemail/) and deletes the spooled file; an empty
             contentLocation only deletes it. byteSize is what was stored. A path outside the spool, or a location outside the

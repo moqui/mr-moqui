@@ -37,8 +37,12 @@ fn quant() -> String {
     })
 }
 
-/// A shard of `quant`'s file, in the directory itself or, as the publisher and our store have them, in one by its name.
+/// A shard of `quant`'s file, in the directory itself or, as the publisher and our store have them, in one by its name;
+/// ISTA-DASLab's GSQ-RCO files share one engram, at Q8_0 here, in `ngram`.
 fn shard(quant: &str, n: u32) -> PathBuf {
+    if n == 2 && quant.starts_with("GSQ-RCO") {
+        return dir().join("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf");
+    }
     let name = format!("Qwen4-35B-A3B-{quant}-0000{n}-of-00002.gguf");
     let by_quant = dir().join(quant).join(&name);
     if by_quant.is_file() {
@@ -55,6 +59,30 @@ fn body() -> PathBuf {
 
 fn engram() -> PathBuf {
     shard(&quant(), 2)
+}
+
+/// A figure of this process's `/proc/self/status` in GiB (`VmRSS:`, `RssAnon:`, `RssFile:`): mapped CPU experts are
+/// file pages, copied ones anonymous memory.
+#[allow(dead_code)]
+fn status_gib(key: &str) -> f64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1).and_then(|kb| kb.parse::<f64>().ok()))
+        })
+        .map_or(0.0, |kb| kb / (1u64 << 20) as f64)
+}
+
+#[allow(dead_code)]
+fn rss() -> String {
+    format!(
+        "RSS {:.2} GiB (anonymous {:.2}, file {:.2})",
+        status_gib("VmRSS:"),
+        status_gib("RssAnon:"),
+        status_gib("RssFile:")
+    )
 }
 
 #[allow(dead_code)]
@@ -118,6 +146,7 @@ fn placed(cpu_layers: usize, mtp: bool) -> Placement {
         mtp: mtp || std::env::var_os("MOQUI_QWEN4_MTP").is_some(),
         kv_cache: kv_cache_from_env(),
         qsa: std::env::var_os("MOQUI_QWEN4_DENSE").is_none(),
+        map_weights: true,
     }
 }
 
@@ -151,15 +180,27 @@ fn long_reference(tokens: usize) -> serde_json::Value {
     reference
 }
 
-/// The directory of the two shards and their names in it, for a [`ModelSpec`](moqui_ml::session::ModelSpec).
+/// A model's settings with the engram named as its catalog entry names it (`engram`), where its file is not the second
+/// shard by name (GSQ-RCO's, in `ngram`), as `ml/qwen4.js` finds it.
+#[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
+fn with_engram(mut settings: serde_json::Value, files: &[String]) -> serde_json::Value {
+    if !files[1].ends_with("-00002-of-00002.gguf") {
+        settings["engram"] = serde_json::Value::String(files[1].clone());
+    }
+    settings
+}
+
+/// The directory of the two shards and their paths in it (GSQ-RCO's engram is in `ngram`), for a
+/// [`ModelSpec`](moqui_ml::session::ModelSpec).
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
 fn model_files() -> (PathBuf, Vec<String>) {
     let shards = [body(), engram()];
+    let dir = shards[0].parent().unwrap().to_path_buf();
     let names = shards
         .iter()
-        .map(|s| s.file_name().unwrap().to_string_lossy().into_owned())
+        .map(|s| s.strip_prefix(&dir).unwrap().to_string_lossy().into_owned())
         .collect();
-    (shards[0].parent().unwrap().to_path_buf(), names)
+    (dir, names)
 }
 
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
@@ -198,23 +239,44 @@ fn hash(content: &Content) -> NgramHash {
     }
 }
 
-/// Both bodies read (the IQ4_NL one has IQ4_XS experts), and the engram's rows for a few tokens are finite and differ
+/// The bodies read (the IQ4_NL one has IQ4_XS experts), and the engram's rows for a few tokens are finite and differ
 /// by token; prints rows for a cross-check against gguf-py's dequantization.
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB)"]
 fn reads_the_files_and_the_engram() {
     let mut hashes = Vec::new();
-    for quant in ["UD-Q4_K_XL", "UD-IQ4_NL"] {
-        let path = shard(quant, 1);
+    // quant()'s, and Unsloth's two where the directory has them
+    let mut quants = vec![quant()];
+    quants.extend(
+        ["UD-Q4_K_XL", "UD-IQ4_NL"]
+            .map(String::from)
+            .into_iter()
+            .filter(|q| *q != quant() && shard(q, 1).is_file()),
+    );
+    for quant in quants {
+        let path = shard(&quant, 1);
         let content = Content::read(&mut std::fs::File::open(&path).unwrap()).unwrap();
         let mut types = std::collections::BTreeMap::new();
         for info in content.tensor_infos.values() {
             *types.entry(format!("{:?}", info.ggml_dtype)).or_insert(0) += 1;
         }
         println!("{quant}: {} tensors {types:?}", content.tensor_infos.len());
+        // the store's lean reader of the tensor table (what admission counts mapped) agrees with candle's sizes
+        use candle_core::quantized::GgmlDType;
+        let quantized: u64 = content
+            .tensor_infos
+            .values()
+            .filter(|i| !matches!(i.ggml_dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16))
+            .map(|i| (i.shape.elem_count() / i.ggml_dtype.block_size() * i.ggml_dtype.type_size()) as u64)
+            .sum();
+        assert_eq!(
+            moqui_ml::store::gguf::quantized_bytes(&path),
+            Some(quantized),
+            "{quant}"
+        );
         hashes.push(hash(&content));
     }
-    assert_eq!(hashes[0], hashes[1]);
+    assert!(hashes.windows(2).all(|h| h[0] == h[1]));
     let hash = &hashes[0];
     hash.validate().unwrap();
 
@@ -316,11 +378,78 @@ const UD_IQ4_NL: [Reference; 2] = [
     },
 ];
 
+/// The same on UD-Q3_K_XL, on the same Metal and llama.cpp.
+const UD_Q3_K_XL: [Reference; 2] = [
+    Reference {
+        name: "The capital of France is",
+        prompt: &[760, 6511, 314, 9338, 369],
+        generated: &[11751, 13, 561, 6511, 314, 9338, 369, 524, 53347, 13, 14833, 11],
+        top: [
+            (11751, -1.2826),
+            (1259, -2.2183),
+            (3750, -2.5307),
+            (31586, -2.891),
+            (7172, -3.0844),
+        ],
+        ties: &[],
+    },
+    Reference {
+        name: "def fibonacci(n): ...",
+        prompt: &[
+            727, 73111, 1393, 1590, 198, 262, 4071, 5423, 279, 307, 7324, 76938, 1324, 71483, 198,
+        ],
+        generated: &[262, 413, 307, 2564, 220, 16, 25, 198, 285, 460, 307, 198],
+        top: [
+            (262, -0.0067),
+            (1031, -5.1844),
+            (695, -8.4373),
+            (5690, -8.5408),
+            (256, -9.0857),
+        ],
+        ties: &[],
+    },
+];
+
+/// The same on ISTA-DASLab's GSQ-RCO IQ3_S with its Q8_0 engram, on the same Metal and llama.cpp.
+const GSQ_RCO_IQ3_S: [Reference; 2] = [
+    Reference {
+        name: "The capital of France is",
+        prompt: &[760, 6511, 314, 9338, 369],
+        generated: &[11751, 13, 561, 6511, 314, 17163, 369, 23327, 13, 561, 6511, 314],
+        top: [
+            (11751, -1.4643),
+            (31586, -2.1837),
+            (3750, -2.3984),
+            (1259, -2.692),
+            (264, -3.0808),
+        ],
+        // Its first two 0.129 apart.
+        ties: &[5],
+    },
+    Reference {
+        name: "def fibonacci(n): ...",
+        prompt: &[
+            727, 73111, 1393, 1590, 198, 262, 4071, 5423, 279, 307, 7324, 76938, 1324, 71483, 198,
+        ],
+        generated: &[262, 413, 307, 2564, 220, 15, 25, 198, 285, 460, 220, 15],
+        top: [
+            (262, -0.0039),
+            (1031, -5.844),
+            (695, -8.5702),
+            (256, -8.899),
+            (5690, -8.9986),
+        ],
+        ties: &[],
+    },
+];
+
 /// The references of [`quant`]'s file: each quantization's weights are their own model, whose near ties go their own way.
 fn references() -> &'static [Reference; 2] {
     match quant().as_str() {
         "UD-Q4_K_XL" => &UD_Q4_K_XL,
         "UD-IQ4_NL" => &UD_IQ4_NL,
+        "UD-Q3_K_XL" => &UD_Q3_K_XL,
+        "GSQ-RCO-IQ3_S" => &GSQ_RCO_IQ3_S,
         other => panic!("no llama.cpp reference for {other}"),
     }
 }
@@ -546,7 +675,14 @@ fn agrees_on_gpu() {
 fn decode_on_gpu() {
     let placement = placed(ONE_GPU_CPU_LAYERS, false);
     let device = placement.device.clone();
+    let loading = std::time::Instant::now();
     let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    println!(
+        "load {:.2}s, {:.2} GiB mapped; {}",
+        loading.elapsed().as_secs_f32(),
+        model.mapped_bytes as f64 / (1u64 << 30) as f64,
+        rss()
+    );
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {
         // The engram out of the page cache, as on a machine whose RAM went to other things.
         let code = format!(
@@ -581,7 +717,14 @@ fn decode_on_gpu() {
         );
     }
     let mut state = model.state(4096).unwrap();
+    let first = std::time::Instant::now();
     let mut logits = model.forward(references()[1].prompt, &mut state).unwrap();
+    println!(
+        "the code prompt ({} tokens) {:.2}s; {}",
+        references()[1].prompt.len(),
+        first.elapsed().as_secs_f32(),
+        rss()
+    );
     let argmax = |l: &[f32]| {
         l.iter()
             .enumerate()
@@ -598,7 +741,11 @@ fn decode_on_gpu() {
         logits = model.forward(&[argmax(&logits)], &mut state).unwrap();
     }
     let decode = started.elapsed().as_secs_f32();
-    println!("decode {n} tokens {decode:.2}s ({:.1} tok/s)", n as f32 / decode);
+    println!(
+        "decode {n} tokens {decode:.2}s ({:.1} tok/s); {}",
+        n as f32 / decode,
+        rss()
+    );
     if on_vulkan() {
         println!(
             "Vulkan fallbacks since the load: {:?}",
@@ -898,7 +1045,7 @@ fn default_placement_on_gpu() {
     let device = gpu();
     let free = || free_gib(&device);
     let before = free();
-    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config).unwrap();
+    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config, true).unwrap();
     println!("plan: {}", plan.describe());
     let loaded = free();
     let prompt: Vec<u32> = references()
@@ -1737,7 +1884,10 @@ fn chat_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": context, "kv_cache": kv, "mtp_drafts": 2}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": context, "kv_cache": kv, "mtp_drafts": 2}),
+            &files,
+        ),
         dir: model_dir,
         files: files.clone(),
         file_sha256: Vec::new(),
@@ -1751,6 +1901,9 @@ fn chat_on_gpu() {
         device: None,
         lib_roots: vec![ml_dir],
     };
+    // the mapped bytes admission reads the host's memory with: once loaded, what the model says its plan mapped
+    let mapped = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = std::sync::Arc::clone(&mapped);
     let engine = Engine::new(
         EngineConfig {
             max_concurrent: 1,
@@ -1758,7 +1911,13 @@ fn chat_on_gpu() {
             call_timeout: Duration::from_secs(600),
             ..EngineConfig::default()
         },
-        EngineHooks::default(),
+        EngineHooks {
+            memory: std::sync::Arc::new(move |bytes| {
+                seen.store(bytes, std::sync::atomic::Ordering::SeqCst);
+                moqui_ml::hardware::memory_less_mapped(bytes)
+            }),
+            ..EngineHooks::default()
+        },
     );
     let started = Instant::now();
     let session = engine.open(&spec, "test", json!({})).expect("open");
@@ -1766,13 +1925,36 @@ fn chat_on_gpu() {
         panic!("info")
     };
     println!("loaded in {:?}: {info}", started.elapsed());
+    let _ = engine.host_memory();
+    let held = mapped.load(std::sync::atomic::Ordering::SeqCst);
+    println!(
+        "mapped, as admission counts it: {:.2} GiB",
+        held as f64 / (1u64 << 30) as f64
+    );
+    // experts the plan left in RAM are counted held (mapped from the body); a plan with none there maps nothing
+    let plan = info["plan"].as_str().unwrap_or("");
+    let in_ram = plan.contains(" layers on the CPU") && !plan.contains("(0 layers on the CPU");
+    if cfg!(unix) {
+        if in_ram {
+            assert!(
+                held > 1 << 30,
+                "the experts left in RAM are counted held: {held}; {plan}"
+            );
+        } else {
+            assert_eq!(held, 0, "{plan}");
+        }
+    }
     assert_eq!(info["context"], context);
     assert_eq!(info["tool_format"], "qwen_xml");
 
     let generate = |messages: Value, options: Value| -> (String, Value) {
         let started = Instant::now();
         let mut pieces = String::new();
-        for event in session.send(Request::Generate { messages, options }) {
+        for event in session.send(Request::Generate {
+            messages,
+            options,
+            images: Vec::new(),
+        }) {
             match event {
                 Event::Chunk(Chunk::Token { token }) => pieces.push_str(token.as_str().expect("a text piece")),
                 Event::Chunk(other) => panic!("a chunk {other:?}"),
@@ -1986,7 +2168,7 @@ return {{load, info, generate, reset}}
         mode: Mode::Chat,
         script,
         script_sha256: None,
-        settings: json!({"places_itself": true}),
+        settings: with_engram(json!({"places_itself": true}), &files),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
@@ -2018,6 +2200,7 @@ return {{load, info, generate, reset}}
     for event in session.send(Request::Generate {
         messages: json!([]),
         options: json!({}),
+        images: Vec::new(),
     }) {
         match event {
             Event::Done(Ok(Response::Generated { result, .. })) => text = result["text"].as_str().map(String::from),
@@ -2069,7 +2252,10 @@ fn serves_sessions_together_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": 8192, "batches": true, "contexts": b, "mtp_drafts": 2}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": 8192, "batches": true, "contexts": b, "mtp_drafts": 2}),
+            &files,
+        ),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
@@ -2105,6 +2291,7 @@ fn serves_sessions_together_on_gpu() {
     let ask = |i: usize| Request::Generate {
         messages: json!([{"role": "user", "content": format!("Write a paragraph about {}.", topics[i % 8].0)}]),
         options: json!({"temperature": 0, "max_tokens": 160, "cache": format!("topic-{i}")}),
+        images: Vec::new(),
     };
     let reply = |r: Result<Response, _>| -> Value {
         match r {
@@ -2184,8 +2371,11 @@ fn long_prompt_beside_a_reply_on_gpu() {
         mode: Mode::Chat,
         script: ml_dir.join("qwen4.js"),
         script_sha256: None,
-        settings: json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
-            "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+        settings: with_engram(
+            json!({"places_itself": true, "max_tokens": len + 4096, "batches": true, "contexts": 2,
+                "mtp_drafts": 2, "kv_cache": std::env::var("MOQUI_QWEN4_KV").unwrap_or_else(|_| "auto".to_string())}),
+            &files,
+        ),
         dir: model_dir,
         files,
         file_sha256: Vec::new(),
@@ -2211,6 +2401,7 @@ fn long_prompt_beside_a_reply_on_gpu() {
     let ask = |content: String, max_tokens: usize, cache: Option<&str>| Request::Generate {
         messages: json!([{"role": "user", "content": content}]),
         options: json!({"temperature": 0, "max_tokens": max_tokens, "cache": cache}),
+        images: Vec::new(),
     };
     let long_ask = || {
         ask(

@@ -563,6 +563,15 @@ task_accept_all() {
     suite_summary accept-all
 }
 
+# The package of the suites' package option (SUITE_MOQ_OPTS): release unless --lite, --debug or --enterprise.
+suite_package() {
+    local opt package=release
+    for opt in ${SUITE_MOQ_OPTS[@]+"${SUITE_MOQ_OPTS[@]}"}; do
+        case $opt in --lite) package=lite ;; --debug) package=debug ;; --enterprise) package=enterprise ;; esac
+    done
+    printf '%s\n' "$package"
+}
+
 # The Rust acceptance tests of accept-all (and release-test): the opt-in and ignored tests.
 accept_cargo_suites() {
     need_cargo
@@ -570,6 +579,11 @@ accept_cargo_suites() {
     suite "gate3_browser" cargo test -p moqui-host --test gate3_browser
     suite "cargo test-slow" cargo test-slow
     suite "moqui cli ignored tests" cargo test -p moqui --test cli -- --ignored
+    # the import evidence of plans/archive/Data-Model-Review.md §9 (steps 3 to 9): each says what it lacks and passes without its
+    # Java checkout, Java source or prior release
+    # with the binary the suites above built (MOQUI_TEST_BINARY), which the tests check against this checkout
+    suite "the import evidence" env MOQUI_TEST_BINARY="$(binary_path "$(suite_package)")" \
+        cargo test -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::
     suite "generation on both script engines" cargo test -p moqui-core --lib -- --ignored \
         screen::generate::tests::every_screens_widgets_generate_the_same_on_both_engines
     # the voice agent on local: with the real speech models (plans/archive/Machine-Learning.md M6), and the assistant's
@@ -1052,6 +1066,10 @@ tests, which no regression command runs:
   cargo test -p moqui-host --test gate3_browser
   cargo test-slow                   the host's #[ignore] tests
   cargo test -p moqui --test cli -- --ignored
+  cargo test -p moqui-host --test it -- --ignored clean_import_restart import_evidence::
+                                    the import evidence of plans/archive/Data-Model-Review.md §9, steps 3 to 9
+                                    (each passes, saying what it lacks, without its Java checkout,
+                                    Java source or prior release)
   cargo test -p moqui-drivers --features mysql --lib -- --ignored mysql::
                                     only with MOQUI_TEST_MYSQL=user:pass@host:port/database: the network
                                     bounds of the MySQL driver against that MySQL or MariaDB server

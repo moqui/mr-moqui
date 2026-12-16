@@ -69,10 +69,12 @@ along with this software (see the LICENSE.md file). If not, see
             const now = Date.now()
 
             const say = (template, values) => String(ec.l10n.localize(template)).replace(/\$\{(\w+)\}/g, (all, name) => String((values || {})[name] ?? ''))
-            const whole = (number) => String(Math.round(Number(number)))
+            // a decimal, a number or numeric text as a JavaScript number (Number() of a decimal throws: its valueOf is refused)
+            const num = (value) => value === undefined ? NaN : toNumber(value)
+            const whole = (number) => String(Math.round(num(number)))
             const size = (bytes) => {
                 const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
-                let value = Number(bytes), unit = 0
+                let value = num(bytes), unit = 0
                 while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
                 return (value >= 10 || unit === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + units[unit]
             }
@@ -318,19 +320,19 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!mayView('moqui.report.AlertInstance') || !mayCall('org.moqui.report.ReportServices.list#Definitions', 'all')) return
                 const rules = Array.from(call('org.moqui.report.ReportServices.list#Definitions', {definitionType: 'alert'}).definitions || [])
                 if (!rules.length) return
-                const firing = count(ec.entity.find('moqui.report.AlertInstance').condition('definitionId', 'in', rules.map((rule) => rule.id)).condition('state', 'Firing'))
+                const firing = count(ec.entity.find('moqui.report.AlertInstance').condition('definitionId', 'in', rules.map((rule) => rule.id)).condition('stateCode', 'Firing'))
                 if (firing > 0) item(others, {key: 'alerts', severity: 'warning', count: firing, link: '/apps/dashboards/Alerts',
                     text: firing === 1 ? say('1 alert firing') : say('${count} alerts firing', {count: counted(firing)})})
             })
             check('checks', () => {
                 if (!mayView('moqui.monitor.SyntheticCheck')) return
-                const failing = count(ec.entity.find('moqui.monitor.SyntheticCheck').condition('lastStatus', 'failed').condition('enabled', 'Y'))
+                const failing = count(ec.entity.find('moqui.monitor.SyntheticCheck').condition('lastStatus', 'failed').condition(ec.entity.conditionFactory.makeCondition('disabled', 'not-equals', 'Y', true)))
                 if (failing > 0) item(others, {key: 'checks', severity: 'warning', count: failing, link: '/apps/system/Monitor/Checks',
                     text: failing === 1 ? say('1 check failing') : say('${count} checks failing', {count: counted(failing)})})
             })
             check('scrapeTargets', () => {
                 if (!mayView('moqui.monitor.ScrapeTarget')) return
-                const down = count(ec.entity.find('moqui.monitor.ScrapeTarget').condition('lastStatus', 'failed').condition('enabled', 'Y'))
+                const down = count(ec.entity.find('moqui.monitor.ScrapeTarget').condition('lastStatus', 'failed').condition(ec.entity.conditionFactory.makeCondition('disabled', 'not-equals', 'Y', true)))
                 if (down > 0) item(others, {key: 'scrapeTargets', severity: 'warning', count: down, link: '/apps/system/Monitor/Checks',
                     text: down === 1 ? say('1 scrape target down') : say('${count} scrape targets down', {count: counted(down)})})
             })
@@ -396,7 +398,9 @@ along with this software (see the LICENSE.md file). If not, see
                     const output = ec.service.sync().name('org.moqui.report.ReportServices.run#Query').parameters({query}).call() || {}
                     if (ec.message.hasError()) { ec.logger.error('System home: the series of ' + metric + ' failed: ' + ec.message.errorsString); ec.message.clearErrors(); continue }
                     const field = Array.from(((output.frames || [])[0] || {}).fields || []).find((candidate) => candidate.name === 'value')
-                    const values = Array.from((field && field.values) || []).map((value) => value === null || value === undefined || value === '' ? null : Number(value))
+                    // a gauge's values are decimals (utilization) or numbers (counts): toNumber takes both, and Number() of a
+                    // decimal throws
+                    const values = Array.from((field && field.values) || []).map((value) => value === null || value === undefined || value === '' ? null : toNumber(value))
                     if (values.some((value) => value !== null)) series[key] = values
                 } catch (error) {
                     ec.logger.error('System home: the series of ' + metric + ' failed: ' + String(error))

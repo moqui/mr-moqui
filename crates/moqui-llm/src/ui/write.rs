@@ -539,8 +539,8 @@ pub fn record_click(
     let now = crate::run::now_millis();
     let snapshot = json!({"summary": held.summary(&canvas.title), "changes": held.changes(), "record": Map::new()});
     let mut row = facade.make_value("moqui.agent.AgentApproval")?;
-    row.set("approvalId", Value::string(&approval_id));
-    row.set("runId", Value::string(&canvas.run_id));
+    row.set("agentApprovalId", Value::string(&approval_id));
+    row.set("agentRunId", Value::string(&canvas.run_id));
     row.set("userId", Value::string(user_id));
     row.set("agentId", Value::string(agent_id));
     row.set(
@@ -585,7 +585,7 @@ pub fn settle(
     };
     facade
         .find("moqui.agent.AgentApproval")?
-        .eq("approvalId", Value::string(approval_id))
+        .eq("agentApprovalId", Value::string(approval_id))
         .for_update(true)
         .disable_authz()
         .update_all([

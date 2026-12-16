@@ -424,7 +424,7 @@ feature("PEP bytes, blocked JIDs and push registrations stop at their caps; an u
 })
 
 // one block list for chat and XMPP: a JID of this server's user blocks that person in chat, a chat block is in the XMPP
-// list, and unblocking all clears both (plans/Data-Model-Review.md, fault S9)
+// list, and unblocking all clears both (plans/archive/Data-Model-Review.md, fault S9)
 feature("a block of a local JID is a chat block, a chat block is on the XMPP list, and unblocking all clears both", {
     when() {
         return withConf("xmpp-server@domain", "moqui.test", () => {

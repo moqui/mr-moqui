@@ -503,7 +503,13 @@ fn chat_spec(dir: &Path, settings: Value) -> ModelSpec {
 
 /// One `generate`: the pieces streamed and the result.
 fn generate(session: &Session, messages: Value, options: Value) -> (Vec<String>, Value) {
-    let events: Vec<Event> = session.send(Request::Generate { messages, options }).collect();
+    let events: Vec<Event> = session
+        .send(Request::Generate {
+            messages,
+            options,
+            images: Vec::new(),
+        })
+        .collect();
     let mut pieces = Vec::new();
     for event in events {
         match event {
@@ -761,7 +767,13 @@ function context(tokens, pending, queue) {
         get queued() { return c.q.length },
         drop_queued() { c.q = [] },
         snapshot: () => context(c.tokens.slice(), c.pending, c.q.slice()),
+        get length() { return c.tokens.length + (c.pending === null ? 0 : 1) },
+        common(ids) {
+            const parts = c.tokens.findIndex((t, i) => t !== ids[i])
+            return parts < 0 ? c.tokens.length : parts
+        },
         run() { if (c.pending !== null) c.tokens.push(c.pending); c.pending = null },
+        check() {},
         prefill(ids) { c.run(); c.tokens.push(...ids); c.made = 0 },
         next(end) {
             c.run()
@@ -773,7 +785,7 @@ function context(tokens, pending, queue) {
         park() {
             const kept = c.snapshot()
             return {
-                tokens: kept.tokens, pending: kept.pending, bytes: MIB, cache_bytes: 0,
+                tokens: kept.tokens, length: kept.length, common: kept.common, pending: kept.pending, bytes: MIB, cache_bytes: 0,
                 shares_caches: () => true, resume: () => kept.snapshot()
             }
         }
@@ -784,7 +796,7 @@ ec.ml.Qwen4 = function (body) {
     const sd = ec.ml.load(body)
     const end = sd.meta("tokenizer.ggml.eos_token_id")
     return {
-        mtp: false, plan: "fake", contexts: 1,
+        mtp: false, plan: "fake", contexts: 1, image_token: null, is_image: () => false,
         tokenizer: () => ec.ml.tokenizer(sd),
         meta: name => sd.meta(name),
         context: () => context([], null),
@@ -799,14 +811,30 @@ return ec.ml.require("qwen4.js")
 /// `cache_whole` caller's are never used, and the ones kept are held to a count and to `parked_mb`.
 #[test]
 fn a_conversation_starts_from_the_opening_another_of_its_scope_ran() {
-    let dir = scratch("opening");
+    openings("opening", FAKE_QWEN4);
+}
+
+/// The same, and so all that text needs, on a helper of protocol 4, whose `ec.ml.Qwen4` has nothing of images; one is
+/// refused with the reason.
+#[test]
+fn the_script_runs_text_on_a_helper_from_before_images() {
+    let mut old = FAKE_QWEN4.to_string();
+    for new in ["common:", "common(", "check()", "image_token:", "is_image:"] {
+        assert!(old.contains(new), "{new}");
+        old = old.replace(new, &format!("not_yet_{new}"));
+    }
+    openings("older", &old);
+}
+
+fn openings(name: &str, fake: &str) {
+    let dir = scratch(name);
     let gguf = chat_model(&dir, false);
     let files = ["tiny-00001-of-00002.gguf", "tiny-00002-of-00002.gguf"];
     for file in files {
         std::fs::copy(&gguf, dir.join(file)).unwrap();
     }
     let script = dir.join("fake_qwen4.js");
-    std::fs::write(&script, FAKE_QWEN4).unwrap();
+    std::fs::write(&script, fake).unwrap();
     let engine = engine(common::tiny_device());
     let open = |settings: Value| {
         let mut spec = spec("tiny-qwen4", Mode::Chat, script.clone(), &dir, &files, settings);
@@ -1179,11 +1207,17 @@ fn real_spec(dir: &Path, file: &str, settings: Value) -> ModelSpec {
 
 /// The resident memory of this process, in MiB (Linux), else 0.
 fn resident_mib() -> f64 {
+    status_mib("VmRSS:")
+}
+
+/// A figure of this process's `/proc/self/status` in MiB (`VmRSS:`, `RssAnon:`, `RssFile:`): a mapped GGUF's blocks
+/// are file pages, a copy of them anonymous memory.
+fn status_mib(key: &str) -> f64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {
             s.lines()
-                .find(|l| l.starts_with("VmRSS:"))
+                .find(|l| l.starts_with(key))
                 .and_then(|l| l.split_whitespace().nth(1).and_then(|kb| kb.parse::<f64>().ok()))
         })
         .map_or(0.0, |kb| kb / 1024.0)
@@ -1385,7 +1419,10 @@ fn timings_of_the_real_ggufs() {
         .and_then(|d| DeviceKind::parse(&d).ok())
         .unwrap_or(DeviceKind::Cpu);
     let prompt = "The quick brown fox jumps over the lazy dog. ".repeat(50);
-    println!("model | device | load s | first token ms (500-token prompt) | prefill tok/s | decode tok/s | RSS MiB");
+    println!(
+        "model | device | load s | first call ms | first token ms (500-token prompt) | prefill tok/s | decode tok/s | \
+         RSS MiB (anonymous, file)"
+    );
     for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
         let Some((dir, file)) = entry.split_once('/') else {
             continue;
@@ -1404,12 +1441,14 @@ fn timings_of_the_real_ggufs() {
             panic!("info")
         };
         let load_s = loaded.elapsed().as_secs_f64();
-        // a warm-up, then the measured call
-        let _ = generate(
+        // a warm-up, whose first token is the first call's after the load (weights read at their first use), then
+        // the measured call
+        let (_, warm) = generate(
             &session,
             json!([user("Hi")]),
             json!({"temperature": 0, "max_tokens": 4}),
         );
+        let first_call_ms = warm["timings"]["first_token_ms"].as_f64().unwrap_or(0.0);
         common::print_vulkan_fallbacks("warm-up", device);
         common::print_vulkan_profile("warm-up", device);
         let (_, result) = generate(
@@ -1427,11 +1466,13 @@ fn timings_of_the_real_ggufs() {
         let prefill_ms = t["prefill_ms"].as_f64().unwrap().max(1.0);
         let decode_ms = t["decode_ms"].as_f64().unwrap().max(1.0);
         println!(
-            "{entry} | {device:?} | {load_s:.1} | {:.0} | {:.1} | {:.1} | {:.0}",
+            "{entry} | {device:?} | {load_s:.2} | {first_call_ms:.0} | {:.0} | {:.1} | {:.1} | {:.0} ({:.0}, {:.0})",
             t["first_token_ms"].as_f64().unwrap_or(0.0),
             input / prefill_ms * 1000.0,
             (output - 1.0).max(1.0) / decode_ms * 1000.0,
-            resident_mib()
+            resident_mib(),
+            status_mib("RssAnon:"),
+            status_mib("RssFile:")
         );
         // As llama-bench measures (pp512, tg128), best of three: a prompt of about 500 tokens alone (one token out,
         // each round's text new to the cache), and 128 tokens decoded after a short prompt. With

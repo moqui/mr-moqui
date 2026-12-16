@@ -89,18 +89,51 @@ pub(super) fn sys<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+const APP_INSTANCE: &str = "moqui.server.instance.AppInstance";
+
 pub(super) fn create(facade: &EntityFacade, entity: &str, fields: Json) {
     sys(|| {
         let mut row = facade.make_value(entity).unwrap();
+        // an instance's observed, pairing and seal fields are on its extensions (K5)
+        let mut parts = (entity == APP_INSTANCE)
+            .then(|| crate::common::Parts::new(fields["appInstanceId"].as_str().unwrap_or_default()));
         for (name, given) in fields.as_object().unwrap() {
-            row.set(name.as_str(), moqui_lib::json::from_json(given));
+            match (parts.as_mut(), crate::common::part_of(name)) {
+                (Some(parts), Some(_)) => parts.set(name, moqui_lib::json::from_json(given)),
+                _ => row.set(name.as_str(), moqui_lib::json::from_json(given)),
+            }
         }
         row.create(facade).unwrap();
+        if let Some(parts) = parts {
+            parts.store(facade).unwrap();
+        }
+    });
+}
+
+/// Set fields of an instance, each on the row that holds it (K5).
+pub(super) fn set_instance(facade: &EntityFacade, id: &str, fields: &[(&str, Value)]) {
+    sys(|| {
+        let mut own = crate::plan::own(facade, id).unwrap();
+        let mut parts = crate::common::Parts::new(id);
+        for (name, value) in fields {
+            match crate::common::part_of(name) {
+                Some(_) => parts.set(name, value.clone()),
+                None => own.set(*name, value.clone()),
+            }
+        }
+        own.update(facade).unwrap();
+        parts.store(facade).unwrap();
     });
 }
 
 /// A field of the row of `entity` whose key `key` is `id`, as text; empty when there is no row or no value.
 pub(super) fn field_of(facade: &EntityFacade, entity: &str, key: &str, id: &str, name: &str) -> String {
+    // an instance is read with its extensions (K5)
+    let entity = if entity == APP_INSTANCE {
+        "moqui.server.instance.AppInstanceDetail"
+    } else {
+        entity
+    };
     sys(|| {
         facade
             .find(entity)

@@ -36,7 +36,7 @@ const TIMEOUT_MINUTES: u64 = 10;
 
 /// Request headers the page may send on; others are dropped. The `x-moqui-` ones are those the client sends; the edge
 /// link's (`x-moqui-edge-*`, `x-moqui-tunnel`) are not among them.
-const REQUEST_HEADERS: [&str; 15] = [
+const REQUEST_HEADERS: [&str; 16] = [
     "accept",
     "accept-language",
     "content-type",
@@ -52,6 +52,8 @@ const REQUEST_HEADERS: [&str; 15] = [
     "x-moqui-preferences",
     "x-moqui-preview",
     "x-moqui-aide",
+    // the mark of what an act of Assist's makes the page ask, which may only read: never dropped
+    "x-moqui-assist-act",
 ];
 
 /// The methods a page may send.

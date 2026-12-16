@@ -578,7 +578,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="hostNameList" type="List"/></out-parameters>
     </service>
     <service verb="probe" noun="ProtocolTarget" type="rust" location="moqui_core::service::protocol_admin::probe_protocol_target"
-            allow-remote="false" transaction="ignore">
+            allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>One TCP connection, closed as soon as it is made, to a target of the server's fixed list by its key
             (smtp.listener, ssh.listener, xmpp.listener, sip.listener, turn.listener: the address the conf binds;
             web.public, ssh.public, turn.public, xmpp.public: the public name and port the conf gives clients), whose

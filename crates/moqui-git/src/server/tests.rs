@@ -1624,7 +1624,7 @@ fn a_drive_repository_takes_the_drive_members() {
         for (id, member, permission) in [("M1", "drive.viewer", "RdpView"), ("M2", "drive.editor", "RdpEdit")] {
             let mut row = EntityValue::make(&fixture.entity, "moqui.resource.ResourceDriveMember").unwrap();
             for (field, value) in [
-                ("driveMemberId", id),
+                ("resourceDriveMemberId", id),
                 ("driveId", "D1"),
                 ("userId", member),
                 ("permissionEnumId", permission),
@@ -2147,7 +2147,18 @@ fn git_eca_rules_check_pushes_and_see_their_commits_and_tags() {
     let field = |row: &EntityValue, name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
     let statuses: Vec<String> = updates.iter().map(|row| field(row, "ecaStatus")).collect();
     assert_eq!(statuses, ["none", "failed", "failed"], "{updates:?}");
-    assert!(field(&updates[1], "ecaError").contains("post rule failed on purpose"));
+    assert!(field(&updates[1], "lastError").contains("post rule failed on purpose"));
+    // the run of its rules counted as an attempt (M7's attemptCount); none for a push that changed nothing
+    let attempts = |row: &EntityValue| {
+        row.get("attemptCount")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        (attempts(&updates[0]), attempts(&updates[1])),
+        (String::new(), "1".to_string()),
+        "{updates:?}"
+    );
     let main = rows
         .get(&format!("R{}", field(&updates[1], "updateId")))
         .expect("the ref-update row of main");
@@ -2361,7 +2372,7 @@ fn a_tag_that_cannot_be_read_fails_alone_and_the_other_events_run() {
         .iter()
         .find(|row| row.get("updateId").and_then(Value::as_str) == Some("TOLERANT"))
         .unwrap();
-    let error = failed.get("ecaError").and_then(Value::as_str).unwrap_or_default();
+    let error = failed.get("lastError").and_then(Value::as_str).unwrap_or_default();
     assert!(error.contains("refs/tags/bad"), "{error}");
 }
 

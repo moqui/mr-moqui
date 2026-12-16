@@ -285,7 +285,7 @@ fn device(facade: &EntityFacade, id: &str, user: &str, provider: &str, keyed: bo
         );
     }
     let mut fields = vec![
-        ("subscriptionId", text(id)),
+        ("webPushSubscriptionId", text(id)),
         ("userId", text(user)),
         ("pushProviderEnumId", text(provider)),
         (
@@ -401,7 +401,7 @@ fn run(at: i64) -> BTreeMap<String, Value> {
 }
 
 fn outbox(facade: &EntityFacade, device: &str) -> Vec<EntityValue> {
-    let mut found = rows(facade, OUTBOX, &[("subscriptionId", device)]);
+    let mut found = rows(facade, OUTBOX, &[("webPushSubscriptionId", device)]);
     found.sort_by_key(|row| count_of(row, "eventSeq"));
     found
 }
@@ -967,7 +967,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         &[("pushOutboxId", &first)],
         &[
             ("leaseOwner", text("other-node")),
-            ("leaseExpiresDate", stamp(lease_end)),
+            ("leaseExpireDate", stamp(lease_end)),
         ],
     );
     send(&bed.room, "<p>two</p>", &[]);
@@ -998,7 +998,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         &[
             ("statusEnumId", text("PosSent")),
             ("leaseOwner", Value::Null),
-            ("leaseExpiresDate", Value::Null),
+            ("leaseExpireDate", Value::Null),
         ],
     );
     run(bed.now + 5_000);
@@ -1035,6 +1035,10 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let next = millis_of(&push, "nextAttemptDate").unwrap() - bed.now;
     assert!((8_000..=12_000).contains(&next), "{next}");
     assert_eq!(field(&push, "statusEnumId"), "PosPending");
+    // the one field set of a retried row (M7): the try's time and error, the lease given back
+    assert_eq!(millis_of(&push, "lastAttemptDate"), Some(bed.now));
+    assert!(field(&push, "lastError").contains("503"), "{push:?}");
+    assert!(millis_of(&push, "leaseExpireDate").is_none());
     run(bed.now + 5_000);
     assert!(bed.net.take().is_empty(), "not due yet");
     let second = bed.now + 13_000;
@@ -1051,7 +1055,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let push = outbox(&bed.facade, "BOB-PHONE").remove(0);
     assert_eq!(field(&push, "statusEnumId"), "PosSent");
     assert_eq!(count_of(&push, "attemptCount"), 3);
-    let phone = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-PHONE")]).remove(0);
+    let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "sentCount"), 1);
     assert!(millis_of(&phone, "lastPushDate").is_some());
 
@@ -1073,7 +1077,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let last = pushes.last().unwrap();
     assert_eq!(field(last, "statusEnumId"), "PosFailed");
     assert_eq!(field(last, "reasonCode"), "attempts");
-    let phone = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-PHONE")]).remove(0);
+    let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "failedCount"), 1);
 }
 
@@ -1106,9 +1110,9 @@ fn a_gone_device_is_deleted_or_disabled() {
     send(&bed.room, "<p>Hello</p>", &[]);
     run(bed.now);
     bed.net.take();
-    assert!(rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-PHONE")]).is_empty());
+    assert!(rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).is_empty());
     for device in ["BOB-WEB", "DAVE-UP"] {
-        let row = rows(&bed.facade, DEVICE, &[("subscriptionId", device)]).remove(0);
+        let row = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", device)]).remove(0);
         assert!(millis_of(&row, "disabledDate").is_some(), "{device}");
     }
     send(&bed.room, "<p>Again</p>", &[]);
@@ -1133,10 +1137,10 @@ fn a_web_endpoint_that_answers_late_is_disabled_as_failing() {
         run(bed.now + round * 1_000);
     }
     assert!(devices(&bed.net.take()).contains("BOB-WEB"));
-    let web = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-WEB")]).remove(0);
+    let web = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-WEB")]).remove(0);
     assert!(millis_of(&web, "disabledDate").is_some());
     assert_eq!(count_of(&web, "sentCount"), 0);
-    let phone = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-PHONE")]).remove(0);
+    let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert!(millis_of(&phone, "disabledDate").is_none());
 }
 
@@ -1327,7 +1331,7 @@ fn a_message_has_its_ttl_collapse_key_and_priority() {
     let out = run(bed.now + 29 * DAY);
     assert!(bed.net.take().is_empty());
     assert_eq!(number(&out, "failedCount"), 1);
-    let erin = rows(&bed.facade, DEVICE, &[("subscriptionId", "ERIN-PHONE")]).remove(0);
+    let erin = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "ERIN-PHONE")]).remove(0);
     assert_eq!(count_of(&erin, "failedCount"), 1);
     assert!(outbox(&bed.facade, "ERIN-PHONE").is_empty());
 }
@@ -1646,7 +1650,7 @@ fn a_disappearing_message_pushes_no_text_and_ends_with_it() {
     assert!(said["snippet"].is_null(), "{said}");
     assert_eq!(said["senderName"], "Alice");
     // a push that waits is not sent past the message's time
-    let ends = rows(&bed.facade, OUTBOX, &[("subscriptionId", "BOB-PHONE")])
+    let ends = rows(&bed.facade, OUTBOX, &[("webPushSubscriptionId", "BOB-PHONE")])
         .iter()
         .filter_map(|row| millis_of(row, "expireDate"))
         .max()
@@ -1835,13 +1839,13 @@ fn an_acknowledgement_is_counted_on_its_device() {
     login("bob");
     assert_eq!(ack(&ack_id), "true");
     assert_eq!(ack(&ack_id), "true");
-    let phone = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-PHONE")]).remove(0);
+    let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "ackedCount"), 1, "once a push");
     assert!(millis_of(&phone, "lastAckDate").is_some());
     assert!(millis_of(&outbox(&bed.facade, "BOB-PHONE").remove(0), "ackedDate").is_some());
     // a notification of send#WebPush names its registration
     assert_eq!(ack("BOB-WEB"), "true");
-    let web = rows(&bed.facade, DEVICE, &[("subscriptionId", "BOB-WEB")]).remove(0);
+    let web = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-WEB")]).remove(0);
     assert_eq!(count_of(&web, "ackedCount"), 1);
 }
 
@@ -1922,14 +1926,14 @@ fn a_moved_device_gets_nothing_of_the_earlier_user() {
     update(
         &bed.facade,
         DEVICE,
-        &[("subscriptionId", "BOB-PHONE")],
+        &[("webPushSubscriptionId", "BOB-PHONE")],
         &[("userId", text("carol"))],
     );
     // the browser moves through its registration: its waiting pushes are dropped then
     update(
         &bed.facade,
         DEVICE,
-        &[("subscriptionId", "BOB-WEB")],
+        &[("webPushSubscriptionId", "BOB-WEB")],
         &[("userId", text("carol"))],
     );
     forget_device_pushes(&bed.facade, "BOB-WEB");

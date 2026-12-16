@@ -113,7 +113,12 @@ feature("Ann shares her location with Walk family from Browse's Share my locatio
             if (group) vm.shareForm.groups = [group.userGroupId]
             return group ? group.label : null })()`)
         offered == "Walk family"
+        ann.click("#MapsMoreRecipients .q-item")
         ann.locator("#MapsShareDialog").getByText("A group is seen by its members now").waitFor({timeout: 5})
+        ann.click("#MapsShareNext")
+        ann.locator("#MapsShareUntil").waitFor({timeout: 5})
+        ann.click("#MapsShareNext")
+        ann.locator("#MapsShareReview").waitFor({timeout: 5})
         ann.click("#MapsShareCreate")
         // no link: the dialog closes once the share is made, and the page sends it
         const made = ann.waitFor(`(() => { const vm = ${BROWSE}
@@ -189,7 +194,7 @@ feature("Cy, taken out of Walk family by an administrator, gets no more position
         // System › Access, the user's groups: Cy's membership of the group ended now, as its form posts it
         const admin = session({user: "john.doe"})
         const ended = admin.post("/apps/system/Security/UserAccount/UserAccountDetail/updateUserGroupMember", {
-            form: {userId: "LOC_WALK_CY", userGroupId: GROUP, fromDate: String(SINCE), thruDate: String(Date.now() - 1000)},
+            form: {userGroupMemberId: GROUP + "_LOC_WALK_CY", userId: "LOC_WALK_CY", userGroupId: GROUP, fromDate: String(SINCE), thruDate: String(Date.now() - 1000)},
             accept: "json"
         })
         ended.status == 200

@@ -130,6 +130,16 @@ fn the_pools_are_an_operators_and_a_registered_pool_is_one_owners() {
     let registered_runner = {
         let _entered = fixture.context.enter();
         assert_eq!(token::pool_of(&entity, &pool_token).unwrap().as_deref(), Some("P1"));
+        // a pool with disabled Y registers nothing; empty again (the default) is enabled
+        let _authz = fixture.context.disable_authz();
+        let mut pool = super::one(&entity, RUNNER_POOL, "runnerPoolId", "P1").unwrap().unwrap();
+        pool.set("disabled", s("Y"));
+        pool.update(&entity).unwrap();
+        assert_eq!(token::pool_of(&entity, &pool_token).unwrap(), None, "disabled");
+        pool.set("disabled", Value::Null);
+        pool.update(&entity).unwrap();
+        drop(_authz);
+        assert_eq!(token::pool_of(&entity, &pool_token).unwrap().as_deref(), Some("P1"));
         registered::register(&entity, &pool_token, "mini", None)
             .unwrap()
             .unwrap()
@@ -181,7 +191,7 @@ fn queued_run(fixture: &Fixture, owner: Option<&str>) {
         fixture,
         JOB_RUN,
         &[
-            ("jobRunId", s("J1")),
+            ("gitJobRunId", s("J1")),
             ("pipelineRunId", s("R1")),
             ("repositoryId", s("app")),
             ("jobName", s("build")),
@@ -215,7 +225,6 @@ fn registered_pool(fixture: &Fixture, id: &str, owner: Option<&str>) {
         ("poolName", s("mac")),
         ("poolKind", s("registered")),
         ("trusted", s("Y")),
-        ("enabled", s("Y")),
         ("maxConcurrent", Value::I64(2)),
         ("allowedImages", s("*")),
     ];
@@ -248,7 +257,7 @@ fn a_shared_pool_takes_no_job_of_an_owner_with_its_own_and_a_revoked_runner_lose
     // revoked: its token is refused and its job ends
     assert!(registered::revoke(&entity, "RO").unwrap());
     assert!(registered::claim(&entity, &own, false).is_err());
-    let job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     assert_eq!(
         (text(&job, "statusId"), text(&job, "statusMessage")),
         ("error".into(), "The runner was revoked".into())
@@ -263,7 +272,7 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
     let entity = fixture.entity.clone();
     let _entered = fixture.context.enter();
     let _authz = fixture.context.disable_authz();
-    let mut job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let mut job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     job.set("statusId", s("error"));
     job.set("runnerPoolId", s("OWN"));
     job.update(&entity).unwrap();
@@ -289,7 +298,7 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
     run.update(&entity).unwrap();
     assert!(super::queue::check_again(&run).is_ok());
     let next = engine::retry_job(&entity, "J1").unwrap();
-    let next = super::one(&entity, JOB_RUN, "jobRunId", &next).unwrap().unwrap();
+    let next = super::one(&entity, JOB_RUN, "gitJobRunId", &next).unwrap().unwrap();
     assert_eq!(
         (text(&next, "statusId"), text(&next, "runnerPoolId")),
         ("queued".into(), "OWN".into())
@@ -311,7 +320,7 @@ fn what_a_repository_keeps_is_capped_and_its_caches_count() {
         .unwrap();
     run.set("protectedRef", s("Y"));
     run.update(&entity).unwrap();
-    let job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     let upload = |kind: Kind, name: &str, bytes: &[u8]| {
         let key = format!("key-{name}");
         let upload = Upload {
@@ -339,9 +348,9 @@ fn what_a_repository_keeps_is_capped_and_its_caches_count() {
     // every upload of a job counts toward max-artifacts, its cache too
     for id in ["A-OTHER", "A-OTHER-2"] {
         let mut capped = EntityValue::make(&entity, "moqui.resource.GitRunArtifact").unwrap();
-        capped.set("artifactId", s(id));
+        capped.set("gitRunArtifactId", s(id));
         capped.set("repositoryId", s("elsewhere"));
-        capped.set("jobRunId", s("J1"));
+        capped.set("gitJobRunId", s("J1"));
         capped.set("sizeBytes", Value::I64(0));
         capped.create(&entity).unwrap();
     }
@@ -365,9 +374,9 @@ impl std::io::Read for Beside<'_> {
         if !self.stored {
             self.stored = true;
             let mut beside = EntityValue::make(self.entity, "moqui.resource.GitRunArtifact").unwrap();
-            beside.set("artifactId", s("A-BESIDE"));
+            beside.set("gitRunArtifactId", s("A-BESIDE"));
             beside.set("repositoryId", s("app"));
-            beside.set("jobRunId", s("J1"));
+            beside.set("gitJobRunId", s("J1"));
             beside.set("sizeBytes", Value::I64(0));
             beside.create(self.entity).unwrap();
         }
@@ -387,7 +396,7 @@ fn a_jobs_uploads_are_counted_again_once_one_is_stored() {
     let run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
         .unwrap()
         .unwrap();
-    let job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     let upload = Upload {
         kind: Kind::Artifact,
         name: "a",
@@ -406,11 +415,11 @@ fn a_jobs_uploads_are_counted_again_once_one_is_stored() {
     let kept: Vec<String> = entity
         .find("moqui.resource.GitRunArtifact")
         .unwrap()
-        .eq("jobRunId", s("J1"))
+        .eq("gitJobRunId", s("J1"))
         .list()
         .unwrap()
         .iter()
-        .map(|row| text(row, "artifactId"))
+        .map(|row| text(row, "gitRunArtifactId"))
         .collect();
     assert_eq!(kept, ["A-BESIDE"], "the one past the count was taken back");
 }
@@ -432,7 +441,7 @@ fn only_a_trusted_upload_evicts_caches_and_by_what_it_stored() {
         .unwrap();
     run.set("trusted", s("Y"));
     run.update(&entity).unwrap();
-    let job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     let upload = |run: &EntityValue, kind: Kind, name: &str, bytes: &[u8], size: Option<u64>| {
         let key = format!("key-{name}");
         let upload = Upload {
@@ -477,7 +486,7 @@ fn an_untrusted_run_keeps_less_than_the_repository_may() {
         .unwrap();
     run.set("trusted", s("N"));
     run.update(&entity).unwrap();
-    let job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     let upload = |run: &EntityValue, name: &str, bytes: &[u8]| {
         let upload = Upload {
             kind: Kind::Artifact,
@@ -604,7 +613,7 @@ fn old_tokens_ownerless_pools_double_retries_and_ended_runs_get_nothing() {
         &fixture,
         JOB_RUN,
         &[
-            ("jobRunId", s("J-ELSEWHERE")),
+            ("gitJobRunId", s("J-ELSEWHERE")),
             ("pipelineRunId", s("R-OTHER")),
             ("statusId", s("queued")),
         ],
@@ -644,7 +653,7 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
         &fixture,
         super::CI_ENVIRONMENT,
         &[
-            ("environmentId", s("E1")),
+            ("gitCiEnvironmentId", s("E1")),
             ("repositoryId", s("app")),
             ("name", s("staging")),
             ("allowedRefs", s("feature-*")),
@@ -659,7 +668,7 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
             ("name", s("DEPLOY_KEY")),
             ("secretValue", s("k")),
             ("scope", s("environment")),
-            ("environmentId", s("E1")),
+            ("gitCiEnvironmentId", s("E1")),
         ],
     );
     let entity = fixture.entity.clone();
@@ -671,9 +680,9 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     run.set("refName", s("refs/heads/feature-x"));
     run.set("event", s("push"));
     run.update(&entity).unwrap();
-    let mut job = super::one(&entity, JOB_RUN, "jobRunId", "J1").unwrap().unwrap();
+    let mut job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     job.set(
-        "jobSpec",
+        "jobSpecJson",
         s(r#"{"environment":"staging","secrets":[{"name":"DEPLOY_KEY","env":"DEPLOY_KEY"}]}"#),
     );
     job.update(&entity).unwrap();
@@ -688,7 +697,7 @@ fn a_cache_of_a_job_given_secrets_is_protected() {
     let id = artifact::store(&entity, &run, &job, &upload, &mut &b"cached"[..])
         .unwrap()
         .expect("stored");
-    let stored = super::one(&entity, super::RUN_ARTIFACT, "artifactId", &id)
+    let stored = super::one(&entity, super::RUN_ARTIFACT, "gitRunArtifactId", &id)
         .unwrap()
         .unwrap();
     assert_eq!(text(&stored, "protectedRef"), "Y", "the class of a run given secrets");

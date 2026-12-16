@@ -152,6 +152,7 @@ impl BrowserSessions for FakeBrowser {
             stage.url = format!("https://localhost:8443{url}");
         }
         Ok(BrowserAnswer {
+            picture: None,
             text: format!("[e1] button \"Save\"\n{}", stage.url),
             url: stage.url.clone(),
             title: "Thing".to_string(),
@@ -596,6 +597,7 @@ fn a_press_is_refused_when_the_policy_does_not_offer_screen() {
         &bed.factory.entity().unwrap(),
         "moqui.agent.AgentToolPolicy",
         &[
+            ("agentToolPolicyId", "MCP_1"),
             ("agentId", "mcp"),
             ("sequenceNum", "1"),
             ("toolPattern", "screen"),

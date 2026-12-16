@@ -67,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
             <text type="tui" template="false">[]</text></render-mode>
         <form-single name="UpdateEntityValue" map="entityValue" transition="update" dynamic="true">
             <auto-fields-entity entity-name="${selectedEntity}" include="pk" field-type="display"/>
-            <auto-fields-entity entity-name="${selectedEntity}" include="nonpk" field-type="edit"/>
+            <auto-fields-entity exclude-deprecated="true" entity-name="${selectedEntity}" include="nonpk" field-type="edit"/>
             <field name="selectedEntity" from="selectedEntity"><default-field title="Entity Name"><hidden/></default-field></field>
             <field name="gridFilters" from="gridFilters"><default-field><hidden/></default-field></field>
             <field name="submitButton"><default-field title="Update"><submit/></default-field></field>

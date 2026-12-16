@@ -451,7 +451,7 @@ fn spanish_catalog_files_match_the_message_keys() {
             if original == "UserAuthcOtpMessage" {
                 assert!(localized.contains("${code}"), "{localized}");
             } else if !original_placeholders.is_empty() {
-                assert_eq!(original_placeholders, dollar_placeholders(&localized), "{original}");
+                assert_same_placeholders(&original, &localized);
             }
             if let Some(code) = reason_code(&original) {
                 assert!(
@@ -577,6 +577,21 @@ fn frozen_literal(literal: &str) -> bool {
         || text.contains("MMM")
 }
 
+/// A translation has the placeholders of its original in their order. Only the words quoted in one may be translated, and
+/// not a format.
+fn assert_same_placeholders(original: &str, localized: &str) {
+    let (from, to) = (dollar_placeholders(original), dollar_placeholders(localized));
+    assert_eq!(from.len(), to.len(), "{original}");
+    for (src, dst) in from.iter().zip(&to) {
+        assert_eq!(mask_quotes(src), mask_quotes(dst), "{original}");
+        for literal in quoted_literals(src) {
+            if frozen_literal(literal) {
+                assert!(dst.contains(literal), "{original} lost {literal}");
+            }
+        }
+    }
+}
+
 /// The reason code a message starts with (`RECORD_UNAVAILABLE: `), which code reads back with `/^([A-Z][A-Z0-9_]+):/`, so a
 /// translation keeps it as written, with the ASCII colon and space. A prose word (`NOTE: `, `HR: `) has no `_` and is not one.
 fn reason_code(text: &str) -> Option<&str> {
@@ -689,16 +704,7 @@ fn chinese_catalog_files_match_the_message_keys() {
             if original == "UserAuthcOtpMessage" {
                 assert!(localized.contains("${code}"), "{localized}");
             } else if !original_placeholders.is_empty() {
-                let localized_placeholders = dollar_placeholders(&localized);
-                assert_eq!(original_placeholders.len(), localized_placeholders.len(), "{original}");
-                for (src, dst) in original_placeholders.iter().zip(&localized_placeholders) {
-                    assert_eq!(mask_quotes(src), mask_quotes(dst), "{original}");
-                    for literal in quoted_literals(src) {
-                        if frozen_literal(literal) {
-                            assert!(dst.contains(literal), "{original} lost {literal}");
-                        }
-                    }
-                }
+                assert_same_placeholders(&original, &localized);
             }
             assert_eq!(brace_marks(&original), brace_marks(&localized), "{original}");
             if let Some(code) = reason_code(&original) {
@@ -718,7 +724,7 @@ fn chinese_catalog_files_match_the_message_keys() {
             );
         }
     }
-    assert_eq!(files, 117, "catalog files {files}");
+    assert_eq!(files, 118, "catalog files {files}");
 
     for original in &es_originals {
         if !seen.contains_key(original) {

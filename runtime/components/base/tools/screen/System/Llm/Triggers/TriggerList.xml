@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
         <form-list name="TriggerList" list="triggerList" skip-form="true" header-dialog="true">
-            <entity-find entity-name="moqui.agent.AgentTrigger" list="triggerList">
+            <entity-find entity-name="moqui.agent.AgentTriggerAndState" list="triggerList">
                 <search-form-inputs default-order-by="triggerId"/></entity-find>
             <field name="triggerId"><header-field title="Trigger" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="triggerDetail" text="${triggerId}" link-type="anchor"/></default-field></field>
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="runAsUserId"><header-field title="Runs As"/><default-field>
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
             <field name="paused"><header-field title="Paused"/><default-field><display/></default-field></field>
-            <field name="breakerState"><header-field title="Breaker"/><default-field><display/></default-field></field>
+            <field name="breakerStateCode"><header-field title="Breaker"/><default-field><display/></default-field></field>
             <field name="failureCount"><header-field title="Failures"/><default-field><display/></default-field></field>
             <field name="lastRunId"><header-field title="Last Run"/><default-field>
                 <link url="runDetail" text="${lastRunId}" parameter-map="{runId:lastRunId}" link-type="anchor" condition="lastRunId"/></default-field></field>

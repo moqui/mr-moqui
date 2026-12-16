@@ -1701,7 +1701,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The model endpoints, models and feature bindings of the agents and the LLM
             services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6). LlmEndpoint, LlmModel and
             LlmFeatureBinding rows override the entries here with the same id. A component or runtime conf merges by
-            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, content-log, retention, screen-sessions, a2a, mcp and gateway merge
+            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, auto-approve, content-log, retention, screen-sessions, a2a, mcp and gateway merge
             their attributes.</xs:documentation></xs:annotation>
         <xs:sequence>
             <xs:element name="endpoint" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
@@ -1807,6 +1807,9 @@ along with this software (see the LICENSE.md file). If not, see
                     true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
                     by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
                     it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="image-max-side" type="xs:string" default="1568"><xs:annotation><xs:documentation>The
+                    long side of an image sent to the model, in pixels: a larger image is scaled down to it. 256 to
+                    2576, what Claude 4.7 and later take.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="chars-per-token" type="xs:string"/>
                 <xs:attribute name="disabled" type="boolean-expandable" default="false"/>
             </xs:complexType></xs:element>
@@ -1819,6 +1822,9 @@ along with this software (see the LICENSE.md file). If not, see
                     default-model.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="fallback" type="xs:string"/>
                 <xs:attribute name="reasoning" type="xs:string" default="low"/>
+                <xs:attribute name="local-only" type="xs:string" default="false"><xs:annotation><xs:documentation>true:
+                    only an endpoint marked local takes the feature's calls, its fallbacks and a tier the user picks
+                    included; with none usable the call fails.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="limits" minOccurs="0"><xs:complexType>
                 <xs:attribute name="max-concurrent-runs" type="xs:string" default="8"/>
@@ -1834,12 +1840,35 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="user-daily-tokens" type="xs:string" default="10000000"/>
                 <xs:attribute name="user-daily-cost" type="xs:string" default="20"/>
                 <xs:attribute name="approval-ttl-minutes" type="xs:string" default="30"/>
+                <xs:attribute name="plan-ttl-minutes" type="xs:string" default="240">
+                    <xs:annotation><xs:documentation>The minutes a plan of an agent in Plan mode waits for its user's
+                        approval. The plan is kept when the wait runs out.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="lease-seconds" type="xs:string" default="60"/>
                 <xs:attribute name="heartbeat-seconds" type="xs:string" default="15"/>
                 <xs:attribute name="event-text-flush-ms" type="xs:string" default="300"/>
                 <xs:attribute name="user-open-runs" type="xs:string" default="4">
                     <xs:annotation><xs:documentation>The most agent runs of one user waiting or working at once, so one user
                         does not fill the node's agent workers; a start past it is refused (429). 0 is no limit.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="long-wait-seconds" type="xs:string" default="1800">
+                    <xs:annotation><xs:documentation>The longest a drawer or terminal run waits for a command that is still
+                        going when the agent's own wait is over: the run is paused and holds no worker until the command
+                        ends. 0 is not at all.</xs:documentation></xs:annotation></xs:attribute>
+            </xs:complexType></xs:element>
+            <xs:element name="auto-approve" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>Auto-approve: the mode in which a classifier approves, asks or denies each
+                    write of an agent whose modes have auto (docs/ai/Assist.md). A convenience, not a security
+                    boundary. The classifier's model is the one bound to the feature auto-approve, else the agent's
+                    own.</xs:documentation></xs:annotation>
+                <xs:attribute name="enabled" type="boolean-expandable" default="false"/>
+                <xs:attribute name="max-denials-in-row" type="xs:string" default="3">
+                    <xs:annotation><xs:documentation>Denials in a row that put a conversation back in Manual; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="max-denials" type="xs:string" default="10">
+                    <xs:annotation><xs:documentation>Denials in a conversation that put it back in Manual; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="timeout-seconds" type="xs:string" default="20">
+                    <xs:annotation><xs:documentation>How long the classifier has; past it the user is asked.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="environment" type="xs:string">
+                    <xs:annotation><xs:documentation>What the classifier is told of this server, in the administrator's words:
+                        what it is for, which accounts and remotes are yours.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="content-log" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>Keep the request and response of each call in LlmCall. Off by default;
@@ -2160,6 +2189,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
                 long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
                 started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="map-weights" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
+                a GGUF's tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page
+                cache, read at their first use) rather than copied into the helper's memory; Unix only. false for model
+                files on a network filesystem, where a mapped page may fault when the server goes away. A mapped file
+                must be replaced by writing beside it and renaming, never by copying over it.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2358,7 +2392,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:attribute name="http-enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Serve git over HTTP and Git LFS at /git/; when false they answer as a path the server does not know (404) and a transfer in progress is cut. Read on each request, so it switches while the server runs (plans/archive/Runtime-Config.md 3.8). Git over SSH is the SSH server's git-enabled; the CI runner REST under /ci/runner/ is git-ci's runner-enabled.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-url" type="xs:string"><xs:annotation><xs:documentation>The base URL clone URLs show; from the webapp host and port when empty.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="shared-storage" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>runtime/git (and every localPath) is on storage every cluster member mounts. A local or remote repository is one directory, so on a cluster member without this a new one is refused (GitNeedsSharedStorage) and the ones there are named in a warning at start; with it the writers of one take its lease (moqui.resource.GitLease) as well as this process's lock, and the pass of mirror fetches runs on one member at a time. db repositories need nothing (docs/interfaces/Git-Hosting.md, Shared storage in a cluster).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="shared-storage" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>runtime/git (and every localPath) is on storage every cluster member mounts. A local or remote repository is one directory, so on a cluster member without this a new one is refused (GitNeedsSharedStorage) and the ones there are named in a warning at start; with it the writers of one take its lease (moqui.server.NamedLock, GitLease scope) as well as this process's lock, and the pass of mirror fetches runs on one member at a time. db repositories need nothing (docs/interfaces/Git-Hosting.md, Shared storage in a cluster).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="repository-roots" type="xs:string" default=""><xs:annotation><xs:documentation>The absolute directories, comma separated, a GitRepository.localPath may be under besides runtime/git (plans/archive/Sealed-Secrets.md §3.7). A row's localPath is a name under runtime/git or an absolute path under one of these; anything else is refused, so no row names a place the server writes. None by default.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared-lock-wait-seconds" type="non-neg-int-expandable" default="120"><xs:annotation><xs:documentation>With shared-storage, how long a push or write waits for another member's write to the same repository before it is refused (GitLeaseBusy).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-token-key" type="xs:string"><xs:annotation><xs:documentation>The key Git LFS action tokens are signed with.</xs:documentation></xs:annotation></xs:attribute>
@@ -2408,7 +2442,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="review-max-request-bytes" type="non-neg-int-expandable" default="65536"><xs:annotation><xs:documentation>The most bytes of the commands, shallow lines and push options of one push from a user with no push right.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="review-max-built-on" type="non-neg-int-expandable" default="8"><xs:annotation><xs:documentation>The most commits of the repository one push for review from a user with no push right builds on (the parents of its commits that it does not bring); more is refused (GitReviewPushTooWide).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="review-max-trees" type="non-neg-int-expandable" default="20000"><xs:annotation><xs:documentation>The most trees the server reads to check that what a push for review from a user with no push right names without bringing it (unchanged files and directories, delta bases) are files of the branch it is for; a user who may push gets 1,000,000. In a repository with more directories than this such a push may be refused as missing objects.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="review-max-refused" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>After this many pushes for review and proposals of one account with no push right were refused in an hour, on this node, the account's next ones that hour are refused before anything is read (GitReviewRefusals); 0 for no cap.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="review-max-refused" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>After this many pushes for review and proposals of one account with no push right were refused in one UTC hour across the cluster, the account's next ones that hour are refused before anything is read (GitReviewRefusals); 0 for no cap.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="push-max-commands" type="non-neg-int-expandable" default="100000"><xs:annotation><xs:documentation>The most commands (refs), the most shallow lines and the most push options (each) of one push from a user who may push.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="push-max-request-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>The most bytes of the commands, shallow lines and push options of one push from a user who may push; the pack is not counted (max-push-size).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="merge-request-url" type="xs:string"><xs:annotation><xs:documentation>The page of a merge request, told to the client of a push for review: {repositoryPath}, {repositoryId}, {mergeRequestNum} and {mergeRequestId} are filled in. A full URL (http:// or https://) is taken as given, so it may name an application's pages on another host or under a mount; anything else is a path that follows public-url. None when empty.</xs:documentation></xs:annotation></xs:attribute>
@@ -2870,6 +2904,14 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="link-max-failed-tries" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
                 The wrong secrets given with a guest link's selector after which the link is refused (plans/archive/Location-Sharing.md
                 §3.7); its owner adds a new link.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-ongoing" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                true: create#Share takes ongoing=true, a share that runs until its owner stops it. It keeps a real end,
+                never more than max-share-hours ahead, which the server moves forward in the answer to a report when less
+                than half of the window is left, and in the hourly clean when no report came. Turned off, no end moves, so
+                each ongoing share ends at its current end.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="ongoing-reminder-days" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>
+                How often, in days, the owner of an ongoing share gets a notice that lists each of their ongoing shares and
+                its audience (the daily remind#OngoingShares); 0 sends none.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="cluster-member">
@@ -3021,7 +3063,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="worker-urls" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of browser workers' ws:// URLs this node dials. Empty: a child worker on this machine, for development.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token" type="xs:string"><xs:annotation><xs:documentation>The bearer token sent to the workers (a secret).</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
-                    <xs:attribute name="server-url" type="xs:string" default=""><xs:annotation><xs:documentation>The origin the worker's browser opens this server at. Empty: https://localhost and the HTTPS port.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="server-url" type="xs:string" default=""><xs:annotation><xs:documentation>The origin the worker's browser opens this server at, and the browser of Assist's screenshots. Empty: this server's own port on localhost, HTTPS unless that listener is off.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-sessions" type="xs:string" default="2"><xs:annotation><xs:documentation>Sessions a child worker runs at once.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="act-preview-ms" type="xs:string" default="600"><xs:annotation><xs:documentation>How long the pointer shows a click's or a typed value's target before the act.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="no-host-minutes" type="xs:string" default="5"><xs:annotation><xs:documentation>A presenter with no host in the call pauses, and ends after this.</xs:documentation></xs:annotation></xs:attribute>
