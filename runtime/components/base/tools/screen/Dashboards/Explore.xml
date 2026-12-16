@@ -172,7 +172,7 @@
         for (const row of documentList) {
             const parts=String(row.highlightsText || '').split(/(<\/?em>)/)
             row.highlightsHtml=parts.map(part=>part==='<em>'?'<mark>':part==='</em>'?'</mark>':part.replace(/</g,'&lt;').replace(/>/g,'&gt;')).join('')
-            row.highlightsPlain=parts.filter(part=>part!=='<em>' && part!=='</em>').join('').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&')
+            row.highlightsPlain=parts.filter(part=>part!=='<em>' && part!=='</em>').join('').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&#123;/g,'{').replace(/&amp;/g,'&')
         }
         if (order === 'oldest') documentList.reverse()
         nextCursor = result.nextCursor
