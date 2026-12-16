@@ -138,7 +138,7 @@ pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
 
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
-const VISIT: &str = "moqui.server.Visit";
+pub(super) const VISIT: &str = "moqui.server.Visit";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const SAVED: &str = "moqui.saved.parameters";
 const ERROR_PARAMETERS: &str = "moqui.error.parameters";

@@ -541,12 +541,36 @@ fn save_history_as(user_id: &str, successful: bool, made_for: Option<&str>) {
     ) else {
         return;
     };
-    factory.service_pools().spawn("UserLoginHistory create", move || {
-        let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
-        // a failure releases the minute (the claim's drop), so a later login is recorded
-        claim.keep(stored.is_ok());
-        stored
-    });
+    let pools = Arc::clone(&factory);
+    let write = move || {
+        pools.service_pools().spawn("UserLoginHistory create", move || {
+            let stored = store_history(&claim.user_id, &kind, claim.from_date, fields);
+            // a failure releases the minute (the claim's drop), so a later login is recorded
+            claim.keep(stored.is_ok());
+            stored
+        });
+    };
+    // the row names the Visit, which a sign-in may have started in the transaction it runs in: written once that ended,
+    // however it did (a failed login is recorded all the same)
+    let tx = entity_facade()
+        .and_then(|facade| facade.transactions_for(session::VISIT).map_err(Error::from))
+        .ok()
+        .filter(crate::transaction::TransactionManager::in_transaction);
+    let Some(tx) = tx else {
+        return write();
+    };
+    let write = Arc::new(Mutex::new(Some(write)));
+    let after = || {
+        let write = Arc::clone(&write);
+        move || {
+            if let Some(write) = moqui_lib::sync::lock(&write).take() {
+                write();
+            }
+        }
+    };
+    if let Err(err) = tx.on_commit(after()).and_then(|()| tx.on_rollback(after())) {
+        tracing::error!("UserLoginHistory not scheduled after the sign-in: {err}");
+    }
 }
 
 /// Above this many users the claims older than a minute are pruned.
@@ -655,6 +679,17 @@ fn store_history(
         return Ok(());
     }
     fields.insert("fromDate".to_string(), stamp_value(from_date));
+    // a Visit whose transaction was rolled back is none
+    if let Some(visit_id) = fields.get("visitId").cloned() {
+        let visit = entity_facade()?
+            .find(session::VISIT)?
+            .eq("visitId", visit_id)
+            .use_cache(false)
+            .one()?;
+        if visit.is_none() {
+            fields.remove("visitId");
+        }
+    }
     create_history(&fields)
 }
 

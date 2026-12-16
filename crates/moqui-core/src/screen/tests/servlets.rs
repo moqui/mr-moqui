@@ -686,6 +686,29 @@ fn a_session_that_takes_a_picture_reads_as_the_agent_may_and_ends() {
         let made_for = rows.iter().next().and_then(|row| row.get("madeFor").cloned());
         assert_eq!(made_for, Some(text("A screenshot for Assist")));
     });
+    // in a transaction that starts the Visit too, as the sign-in's own request is, the row waits for the commit
+    in_context(&|| {
+        let rows = || {
+            let find = world.facade.find("moqui.security.UserLoginHistory").unwrap();
+            let list = find.eq("userId", text("pic.user")).disable_authz().list().unwrap();
+            list.values().to_vec()
+        };
+        let before = rows().len();
+        let tx = world.facade.transactions_for("moqui.server.Visit").unwrap();
+        let visit = tx
+            .run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+                let _request = crate::user::session::RequestSessionScope::begin();
+                let _guard = crate::user::bind(&world.factory, None, None, false).unwrap();
+                let key = crate::user::make_presenter_key("pic.user", &crate::user::picture_mark("P4")).unwrap();
+                crate::user::sign_in_presenter_key(&key).unwrap();
+                assert_eq!(rows().len(), before, "not before the Visit is there");
+                Ok(crate::user::visit_id().unwrap().unwrap())
+            })
+            .unwrap();
+        let kept = rows();
+        assert_eq!(kept.len(), before + 1);
+        assert!(kept.iter().any(|row| row.get("visitId") == Some(&text(&visit))));
+    });
     // another picture's end leaves it, and takes the key that was not used
     in_context(&|| {
         let other = crate::user::picture_mark("P2");
