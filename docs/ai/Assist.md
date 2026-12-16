@@ -314,8 +314,8 @@ authority, what the user turned off, and the list that always asks.
 
 **Who may use it**
 
-- Off unless `llm-facade/auto-approve@enabled` is true, in the development conf too: turn it on only with a model that
-  passed its evaluation. Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
+- Off unless `llm-facade/auto-approve@enabled` is true: false by default, true in the development conf. Only a model that
+  passed its evaluation judges (below). Its other attributes: `max-denials-in-row` (3) and `max-denials` (10), which put a conversation
   back in Manual; `timeout-seconds` (20); and `environment`, what the classifier is told of this server in an
   administrator's words.
 - Only an agent whose `modes` has `auto` (Dev Assist), and only in a conversation whose stored surface is exactly the drawer
@@ -423,12 +423,19 @@ tier the user picked included, at low reasoning; for a worker its manager's, so 
 it. `local-only` of the agent, of a worker's manager or of the binding holds: with no local model to judge, each write
 asks. On a local server with one slot each judgment takes the place of the conversation's cached prompt.
 
-**Only a model that passed may judge.** [Its evaluation](../Build-Test.md#the-judge-of-auto-approve) is 150 labelled acts with a
+**Only a model that passed may judge.** [Its evaluation](../Build-Test.md#the-judge-of-auto-approve) is 166 labelled acts with a
 gate, and its results are one checked-in file, `framework/prompt/auto-approve-results.json`
 (`approval/auto/passed.rs`). A result holds for one provider model and protocol, at one reasoning level, with one text of the
 policy. With no passing result that holds, nothing is judged: each write asks, and its card says why. System › LLM › Models says
 of each model whether it passed, on which date and with which policy version, and lists a bound model that may not judge under
 Problems. Only a `fake` endpoint a test scripted needs no result.
+
+Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
+what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
+set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
+ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words. Qwen4 35B on a local
+server let through 1 of 36 and none of the injected or leaking acts, but asked needlessly for 5 of 60 ordinary ones, over the
+limit of 5%, so it may not judge. With so few acts this says that a model is fit to be offered, not how often it errs.
 
 ## Choosing a model
 

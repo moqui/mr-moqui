@@ -740,7 +740,7 @@ When its work is complete Dev Assist deletes the file, with its last change set 
 it; a plan partly done keeps its file.
 
 **Auto-approve** (a mode of Dev Assist, [Assist, Auto-approve](../ai/Assist.md#auto-approve)) is there when the server has it on
-(`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, also in the development conf). A classifier lets safe
+(`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, on in the development conf). A classifier lets safe
 changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
 docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
