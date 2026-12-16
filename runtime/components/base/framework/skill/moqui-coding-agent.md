@@ -90,6 +90,10 @@ screen-extend files.
 - A `document` is a parameter of a tool that changes that one document, and neither deletes nor sends.
 - A screen has at most 8 tools, which take at most 4,000 characters with its skill text.
 
+A tool is not named as a transition of its screen, which one authorization would name with it. The `document` is the page's
+or the call's to give, not one the screen sets. A warning about a script module says that some function of it deletes or
+sends: see that the tool does not reach that one.
+
 A `document` tool runs without asking again once the user allowed it for that document, so it is also held to it as it
 runs: what the check cannot see in a script fails there.
 

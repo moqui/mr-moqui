@@ -485,6 +485,10 @@ fn a_screens_agent_tools_are_checked() {
         "screen/Shared.xml",
         &format!("<screen>{}<widgets/></screen>", tool("shared_tool", "", actions)),
     );
+    bed.write(
+        "service/Board.js",
+        "({ draw: (c) => c, tell: () => ec.service.sync().name('devtest.Acts.send#Note').call() })",
+    );
     let path = bed.write("screen/Board.xml", "<screen><widgets/></screen>");
     let rules = |tools: &str| {
         let text = format!("<screen>{tools}<widgets/></screen>");
@@ -564,6 +568,22 @@ fn a_screens_agent_tools_are_checked() {
             "which calls devtest.Acts.send#Note",
         ),
         (
+            format!(r#"<always-actions><set field="wikiPageId" value="P1"/></always-actions>{}"#, on_page(actions)),
+            "agent-tool.document",
+            "set by the screen",
+        ),
+        (
+            format!(r#"<parameter name="wikiPageId" from="x"/>{}"#, on_page(actions)),
+            "agent-tool.document",
+            "set by the screen",
+        ),
+        (
+            on_page("<actions><script>return ec.resource.script('component://devtest/service/Board.js').draw(context)</script></actions>"),
+            "agent-tool.document",
+            "where it calls devtest.Acts.send#Note",
+        ),
+        (tool("formSaveFind", "", actions), "agent-tool.definition", "a transition is named formSaveFind"),
+        (
             on_page("<preview><script>return (</script></preview><actions/>"),
             "expression",
             "return (",
@@ -605,6 +625,19 @@ fn a_screens_agent_tools_are_checked() {
     };
     assert_eq!(schema(text), Vec::<String>::new());
     assert_eq!(schema(&text.replace("title=", "titel=")).len(), 1);
+
+    // an extension's tool named as a transition of the screen it extends
+    bed.write(
+        "screen/Based.xml",
+        r#"<screen><transition name="save"><default-response type="none"/></transition><widgets/></screen>"#,
+    );
+    let clash = format!("<screen-extend>{}</screen-extend>", tool("save", "", actions));
+    let clash_path = bed.write("screen-extend/devtest/screen/Based.xml", &clash);
+    let found = crate::check::check_text(bed.factory(), &clash_path, &clash);
+    assert!(
+        found.len() == 1 && found[0].message.contains("a transition is named save"),
+        "{found:?}"
+    );
 
     // five tools of the screen and five of an extension are each within it, and ten on the page are not
     let tools = |prefix: &str| {
@@ -688,7 +721,7 @@ fn the_base_components_agent_tools_are_sound() {
         wrong.extend(
             crate::check::check_text(ctx.factory(), path, text)
                 .into_iter()
-                .filter(|problem| problem.rule.starts_with("agent-tool."))
+                .filter(|problem| problem.rule.starts_with("agent-tool.") && problem.severity == crate::Severity::Error)
                 .map(|problem| format!("{}:{} {}", problem.path, problem.line, problem.message)),
         );
         // with every extension merged

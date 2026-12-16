@@ -187,14 +187,19 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
     }
     check_references(factory, &root, &display, &lines, &mut problems);
     if matches!(root.name().as_str(), "screen" | "screen-extend") {
-        for (node, rule, detail) in crate::agent_tool_check::problems(factory, &root) {
+        let base = extended_screen(factory, path).filter(|_| root.has_name("screen-extend"));
+        for found in crate::agent_tool_check::problems(factory, &root, base.as_deref()) {
             problems.push(problem(
                 &display,
-                node.line(),
-                node.column(),
-                Severity::Error,
-                rule,
-                &detail,
+                found.node.line(),
+                found.node.column(),
+                if found.maybe {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                },
+                found.rule,
+                &found.detail,
             ));
         }
     }
@@ -202,6 +207,19 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
     problems.sort_by_key(|problem| (problem.line, problem.column));
     problems.dedup();
     problems
+}
+
+/// The location of the screen a `screen-extend` file at `path` extends.
+fn extended_screen(factory: &ExecutionContextFactory, path: &Path) -> Option<String> {
+    factory.components().iter().find_map(|component| {
+        let rest = path.strip_prefix(&component.location).ok()?;
+        let location = format!(
+            "component://{}/{}",
+            component.name,
+            rest.to_string_lossy().replace('\\', "/")
+        );
+        Some(crate::index::extract::extended_location(&location)).filter(|base| !base.is_empty())
+    })
 }
 
 /// The schema problems of `root`, a parsed Moqui XML file or a merged conf, against the XSDs in `xsd_dir`: those

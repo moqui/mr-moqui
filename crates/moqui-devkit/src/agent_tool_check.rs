@@ -19,7 +19,9 @@
 //!
 //! What a script does is not known from its text, so a `document` tool is also held to its document as it runs
 //! (`moqui_core::entity::fence::enter_document`). Here it is refused for what can be seen: the services it calls by a
-//! literal name, those that a service written in XML calls in turn, and its own deletes.
+//! literal name, those that a service written in XML calls in turn, and its own deletes. A script module it names by a
+//! literal location is read too, but which of its functions the tool reaches is not known, so what is found there is a
+//! warning.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
@@ -52,18 +54,60 @@ static CALL: LazyLock<Regex> = LazyLock::new(|| {
 static DELETE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\.\s*(?:(?:delete|deleteAll)\(\s*\)|deleteRelated\()").expect("a regex"));
 
-/// A problem of `node`: its rule and its detail.
-pub(crate) type Found = (MNode, &'static str, String);
+/// A script module by a literal location.
+static MODULE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\.\s*resource\s*\.\s*script\(\s*["'](component://[\w./-]+\.js)["']\s*\)"#).expect("a regex")
+});
 
-/// The problems of the tools of `root`, a `screen` or a `screen-extend` as it is written.
-pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode) -> Vec<Found> {
+/// The transitions every screen has, as `moqui_core::screen::Implicit`.
+const IMPLICIT: [&str; 5] = [
+    "actions",
+    "formSelectColumns",
+    "formSaveFind",
+    "screenDoc",
+    "scanResolve",
+];
+
+/// A problem of `node`: its rule and its detail, and whether it may be none (a warning).
+pub(crate) struct Found {
+    pub node: MNode,
+    pub rule: &'static str,
+    pub detail: String,
+    pub maybe: bool,
+}
+
+impl Found {
+    fn new(node: &MNode, rule: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            node: node.clone(),
+            rule,
+            detail: detail.into(),
+            maybe: false,
+        }
+    }
+}
+
+/// The problems of the tools of `root`, a `screen` or a `screen-extend` as it is written. `base` is the location of the
+/// screen a `screen-extend` extends.
+pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode, base: Option<&str>) -> Vec<Found> {
     let mut found = Vec::new();
     let mut tools: Vec<AgentTool> = Vec::new();
-    let transitions: BTreeSet<String> = root
+    let mut transitions: BTreeSet<String> = root
         .child_iter()
         .filter(|node| matches!(node.name().as_str(), "transition" | "transition-include"))
         .filter_map(|node| node.attribute("name"))
+        .chain(IMPLICIT.map(str::to_string))
         .collect();
+    let mut set_by_screen = names_set(root);
+    // a base screen that does not load is the extension's own problem (`--extensions`)
+    let has_tools = root.child_iter().any(|node| node.name().starts_with("agent-tool"));
+    let base = base
+        .filter(|_| has_tools)
+        .and_then(|base| ScreenFacade::of(factory).screen_def(factory, base).ok());
+    if let Some(base) = &base {
+        transitions.extend(base.transitions.iter().map(|transition| transition.name.clone()));
+        set_by_screen.extend(base.pinned_names.iter().cloned());
+    }
     let mut skills = 0;
     let mut first = None;
     for node in root.child_iter() {
@@ -71,27 +115,31 @@ pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode) -> 
             "agent-skill" => {
                 skills += 1;
                 if skills > 1 {
-                    found.push((node.clone(), DEFINITION, "a screen has one agent-skill".to_string()));
+                    found.push(Found::new(&node, DEFINITION, "a screen has one agent-skill"));
                 }
                 first.get_or_insert_with(|| node.clone());
                 continue;
             }
             "agent-tool" => match AgentTool::read(&node, "") {
                 Ok(tool) => {
-                    if let Some(why) = document_fault(&tool, &node) {
-                        found.push((node.clone(), DOCUMENT, format!("agent-tool {}: {why}", tool.name)));
+                    if let Some(fault) = document_fault(factory, &tool, &node, &set_by_screen) {
+                        let (Fault::Is(why) | Fault::MayBe(why)) = &fault;
+                        found.push(Found {
+                            maybe: matches!(fault, Fault::MayBe(_)),
+                            ..Found::new(&node, DOCUMENT, format!("agent-tool {}: {why}", tool.name))
+                        });
                     }
                     tool
                 }
                 Err(message) => {
-                    found.push((node.clone(), DEFINITION, message));
+                    found.push(Found::new(&node, DEFINITION, message));
                     continue;
                 }
             },
             "agent-tool-include" => match included(factory, &node) {
                 Ok(tool) => tool,
                 Err(message) => {
-                    found.push((node.clone(), INCLUDE, message));
+                    found.push(Found::new(&node, INCLUDE, message));
                     continue;
                 }
             },
@@ -100,13 +148,13 @@ pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode) -> 
         first.get_or_insert_with(|| node.clone());
         let name = &tool.name;
         if tools.iter().any(|had| had.name == *name) {
-            found.push((node.clone(), DEFINITION, format!("another tool is named {name}")));
+            found.push(Found::new(&node, DEFINITION, format!("another tool is named {name}")));
             continue;
         }
         // one name in the artifact group would grant both
         if transitions.contains(name) {
-            found.push((
-                node.clone(),
+            found.push(Found::new(
+                &node,
                 DEFINITION,
                 format!("a transition is named {name} too, and one authorization names both"),
             ));
@@ -116,7 +164,7 @@ pub(crate) fn problems(factory: &Arc<ExecutionContextFactory>, root: &MNode) -> 
     if let Some(first) = first {
         let skill = root.first_named("agent-skill").and_then(|node| AgentSkill::read(&node));
         if let Some(why) = over_budget(skill.as_ref(), &tools) {
-            found.push((first, BUDGET, why));
+            found.push(Found::new(&first, BUDGET, why));
         }
     }
     found
@@ -139,32 +187,66 @@ fn over_budget(skill: Option<&AgentSkill>, tools: &[AgentTool]) -> Option<String
 fn included(factory: &Arc<ExecutionContextFactory>, node: &MNode) -> Result<AgentTool, String> {
     let name = node.attribute("name").unwrap_or_default();
     let location = node.attribute("location").unwrap_or_default();
-    let failed = |why: &str| format!("agent-tool-include {name} of {location}: {why}");
-    if !location.starts_with("component://") {
-        return Err(failed("not a component:// location"));
+    agent_tools::included(factory, &location, &name)
+        .map_err(|why| format!("agent-tool-include {name} of {location}: {why}"))
+}
+
+/// The names a screen sets itself, which a call cannot give: its always-actions' `set` fields and its parameters with a
+/// `from` or a `value`.
+fn names_set(screen: &MNode) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = screen
+        .child_iter()
+        .filter(|node| node.has_name("parameter"))
+        .filter(|node| {
+            ["from", "value"]
+                .iter()
+                .any(|name| node.attribute(name).is_some_and(|text| !text.is_empty()))
+        })
+        .filter_map(|node| node.attribute("name"))
+        .collect();
+    let mut nodes: Vec<MNode> = screen.first_named("always-actions").into_iter().collect();
+    while let Some(node) = nodes.pop() {
+        if node.has_name("set") {
+            names.extend(node.attribute("field"));
+        }
+        nodes.extend(node.child_iter());
     }
-    let def = ScreenFacade::of(factory)
-        .screen_def(factory, &location)
-        .map_err(|err| failed(err.message()))?;
-    def.agent_tools
-        .iter()
-        .find(|tool| tool.name == name)
-        .cloned()
-        .ok_or_else(|| failed("no such tool"))
+    names
+}
+
+/// What is wrong with a `document` tool, or may be.
+enum Fault {
+    Is(String),
+    MayBe(String),
 }
 
 /// Why `tool` may not be a `document` one; None for one that may, or that has no `document`.
-fn document_fault(tool: &AgentTool, node: &MNode) -> Option<String> {
+fn document_fault(
+    factory: &Arc<ExecutionContextFactory>,
+    tool: &AgentTool,
+    node: &MNode,
+    set_by_screen: &BTreeSet<String>,
+) -> Option<Fault> {
     let document = tool.document.as_deref()?;
     if tool.read_only() {
-        return Some("a tool that only reads (authz-action view) has no document to change".to_string());
+        return Some(Fault::Is(
+            "a tool that only reads (authz-action view) has no document to change".to_string(),
+        ));
+    }
+    if set_by_screen.contains(document) {
+        return Some(Fault::Is(format!(
+            "its document {document} is set by the screen as it runs, so nobody could be asked about it: take it from the \
+             page or from the call"
+        )));
     }
     // a service that is not there is the reference check's
     if tool
         .parameter_names()
         .is_ok_and(|names| !names.iter().any(|name| name == document))
     {
-        return Some(format!("its document {document} is not one of its parameters"));
+        return Some(Fault::Is(format!(
+            "its document {document} is not one of its parameters"
+        )));
     }
     // the preview changes nothing wherever it reaches
     let body = node
@@ -172,14 +254,18 @@ fn document_fault(tool: &AgentTool, node: &MNode) -> Option<String> {
         .or_else(|| node.first_named("service-call"))?;
     let mut acts = Acts::default();
     acts.read(&body);
-    if let Some(delete) = acts.deletes {
-        return Some(format!("it deletes ({delete})"));
+    if let Some(why) = acts.acting() {
+        return Some(Fault::Is(why));
     }
-    let mut seen = BTreeSet::new();
-    acts.services
-        .iter()
-        .find_map(|service| acting(service, DEPTH, &mut seen))
-        .map(|why| format!("it calls {why}"))
+    acts.modules.iter().find_map(|location| {
+        let text = factory.resource().get(location).ok()?.read_text().ok()?;
+        let mut module = Acts::default();
+        module.script(&text);
+        let why = module.acting()?;
+        Some(Fault::MayBe(format!(
+            "it calls {location}, where {why}: see that the tool does not reach that"
+        )))
+    })
 }
 
 /// What a body does that its text shows.
@@ -187,9 +273,22 @@ fn document_fault(tool: &AgentTool, node: &MNode) -> Option<String> {
 struct Acts {
     services: Vec<String>,
     deletes: Option<String>,
+    modules: BTreeSet<String>,
 }
 
 impl Acts {
+    /// That it deletes, sends or reaches another system, when it does.
+    fn acting(&self) -> Option<String> {
+        if let Some(delete) = &self.deletes {
+            return Some(format!("it deletes ({delete})"));
+        }
+        let mut seen = BTreeSet::new();
+        self.services
+            .iter()
+            .find_map(|service| acting(service, DEPTH, &mut seen))
+            .map(|why| format!("it calls {why}"))
+    }
+
     fn read(&mut self, node: &MNode) {
         let name = node.name();
         if name.starts_with("entity-delete") {
@@ -218,6 +317,8 @@ impl Acts {
                 None => call[1].to_string(),
             });
         }
+        self.modules
+            .extend(MODULE.captures_iter(text).map(|module| module[1].to_string()));
         if let Some(found) = DELETE.find(text) {
             self.deletes.get_or_insert(found.as_str().to_string());
         }
