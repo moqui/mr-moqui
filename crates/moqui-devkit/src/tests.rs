@@ -588,6 +588,24 @@ fn a_screens_agent_tools_are_checked() {
         );
     }
 
+    // the schema knows a tool's own parameters, which are a service's and not the screen's of that element name
+    let text = r#"<screen><parameter name="wikiPageId" from="x"/><agent-skill skill="s">Read it.</agent-skill>
+        <agent-tool name="t" title="T" authz-action="update" document="wikiPageId"><description>Draws.</description>
+        <in-parameters><parameter name="wikiPageId" required="true"/><parameter name="items" type="List"><description>Shapes.</description>
+        <parameter name="item" type="Map"/></parameter><parameter name="n" type="Integer" default-value="1"><number-range min="1"/></parameter></in-parameters>
+        <preview><script>return 1</script></preview><actions><script>return 1</script></actions></agent-tool>
+        <agent-tool-include name="a" location="component://a/screen/B.xml"/><widgets><label text="b"/></widgets></screen>"#;
+    let xsd = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/xsd");
+    let schema = |text: &str| {
+        let root = moqui_lib::node::MNode::parse_text("Board.xml", text).unwrap();
+        crate::check::schema_problems(&xsd, &root, "Board.xml", text)
+            .into_iter()
+            .map(|problem| problem.message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(schema(text), Vec::<String>::new());
+    assert_eq!(schema(&text.replace("title=", "titel=")).len(), 1);
+
     // five tools of the screen and five of an extension are each within it, and ten on the page are not
     let tools = |prefix: &str| {
         (0..5)
