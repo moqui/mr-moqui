@@ -915,6 +915,46 @@ fn a_card_security_code_is_never_kept_and_an_unknown_artifact_group_is_for_revie
         .contains("1 entity sync artifacts name an artifact group"));
 }
 
+/// MR's `LocalizedEntityField.pkValue` is 63 characters (its key fits a MySQL index): a Java row naming a longer record
+/// key fails with its reason and is counted, and one of an id is copied.
+#[test]
+fn a_localized_field_of_a_record_key_past_mrs_width_is_reported_not_cut() {
+    let installed = Held(Vec::new());
+    let (set, mut mapper) = copy_set(&installed, None);
+    let long = "K".repeat(64);
+    let mut src = source(&[rows(
+        "localized_entity_field",
+        &[
+            // in key order, as a source reads them
+            "entity_name=moqui.basic.Enumeration field_name=description pk_value=GEOT_COUNTRY locale=fr localized=Pays",
+            &format!(
+                "entity_name=moqui.basic.Enumeration field_name=description pk_value={long} locale=fr localized=L"
+            ),
+        ],
+    )]);
+    let file = File::new();
+    let mut j = file.open(&set, "localized", true);
+    run(&set, &mut src, &mut j, &mut mapper, &mut Filled::default(), 8, |_| {
+        Ok(())
+    })
+    .unwrap();
+    let key = |pk: &str| ["moqui.basic.Enumeration", "description", pk, "fr"].map(String::from);
+    let reason_of = |pk: &str| {
+        let key = key(pk);
+        reason(
+            &j,
+            "localized_entity_field",
+            &key.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(reason_of(&long), "pk-value-too-long");
+    assert_eq!(reason_of("GEOT_COUNTRY"), "written");
+    assert!(mapper
+        .remarks()
+        .join("\n")
+        .contains("1 localized entity fields name a record key over 63 characters"));
+}
+
 /// The list against MR's entity definitions as they are now (with Mantle's when its checkout is beside the framework):
 /// each table's entity has Java's key and a field for every Java column, and each foreign key of a copied row names a
 /// row written before it, or is one its passes fill. Drift shows here, not in a run.

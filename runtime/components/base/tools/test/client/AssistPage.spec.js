@@ -50,7 +50,8 @@ feature("the outline has what the screen shows, by role and name, and nothing th
         const found = page.evaluate(() => read())
         const text = found.text
         found.ok
-        // the screen's own: a titled box, a heading, fields of Quasar, the list with its header and a row with its link
+        // the screen's own: a titled box, a heading, fields of Quasar, the list with its header and a row with its link (the
+        // first row is whichever enumeration sorts first in the components loaded, so the row's ID is read, not named)
         /\* \[e\d+\] group "Archetype 3\.2 List"/.test(text)
         /\* \[e\d+\] heading "Enumerations" level=5/.test(text)
         /\[e\d+\] combobox "Type" collapsed/.test(text)

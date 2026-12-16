@@ -262,6 +262,24 @@ labels, method transfer and price notices are not catalog operations; the public
 becomes a `*Code`; `state` a `stateCode` the owning service defines; `result` on the item a `resultCode` (`ready`,
 `valid`, `invalid`, `staged`, `applied`, `created`, `failed`, `stale`, `unavailable`).
 
+Built (December 16, 4E): a batch is an extension of the receipt that made it (#45, `EntityLib.claimBatch`): an
+`OperationReceipt` of kind `catalog` (the batch's `operationType`, the caller's key, the owner or none as scope, the
+request's hash), completed with the batch's creation, and the batch's `operationKey` (`id-long`, `one-nofk` to the
+receipt) is the receipt's scoped key, the handle the later steps and screens name. A retry of the same request answers
+the same batch; another under the caller's key is refused with the API's own words. Import stage (the derived
+`import-` key; the same file again is the same import), labels (a random key), price-change preview (the caller's key;
+the same review again now answers the first, where it was refused, and replaces `FindProduct.xml`'s own lookup; another
+review under the key is "Use a new operation key"; a caller's key waits on the organization before the claim, and the
+review's date is checked after the replay, so a repeat of a review dated now answers the first once that moment passes)
+and BOSS's variant batch (the caller's key; the start answers the
+handle, which the builder screens carry; a handle given again is the same batch). Stored files use the key without its
+`@scoped:` namespace in their path. Not built: the notice and BOM-import markers (`price-notice`,
+`price-import-notice`, `import-notice`, `bom-import`) keep keys of their own on the entity, as they are not a user's
+operation (written by jobs, deduplicated across users); `submittedByUserId` and `submittedDate` stay on the batch, read by
+its access checks and lists; the `OperationBatch` names and the `*Code` fields are not made (a rename across Product and
+BOSS left for its own change). Evidence: `ProductPricePolicy.spec.js`, `ProductCatalogImport`, `ProductLabels`, BOSS
+`ProductsVariants`, `ProductsPricing`, `ProductsTools`, mr-marble `CatalogPrices`.
+
 ### Queues, deliveries and reuse (M7, M9)
 
 | Entity | Has | Proposal |

@@ -397,9 +397,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="localized" type="text-long"/>
     </entity>
     <entity entity-name="LocalizedEntityField" package="moqui.basic" use="configuration" authorize-skip="view" cache="true">
+        <description>A field's value in a locale for one record, named by its single primary key value. pkValue is text-short
+            (63 characters; text-medium in Moqui Java), which holds any id: with three text-medium parts and the locale the key
+            was 828 characters, past the 768 a MySQL utf8mb4 index takes (3,072 bytes), so the table was refused there.</description>
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="fieldName" type="text-medium" is-pk="true"/>
-        <field name="pkValue" type="text-medium" is-pk="true"/>
+        <field name="pkValue" type="text-short" is-pk="true"/>
         <field name="locale" type="text-short" is-pk="true"/>
         <field name="localized" type="text-long"/>
     </entity>

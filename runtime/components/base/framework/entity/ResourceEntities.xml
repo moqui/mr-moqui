@@ -957,19 +957,32 @@ along with this software (see the LICENSE.md file). If not, see
             or two after an edit and merged when several servers write it), its searchable text (markdown or board labels, snapshotText), and
             what it was last saved as. documentKey names the record, such as WikiPage:100023. The record's own text (the
             wiki page) is written only as a version: when the user saves, after a while without edits on database files,
-            and when the last editor closes it. editorUserIds are the users whose changes are not in a version yet.</description>
+            and when the last editor closes it. Its CollabDocumentEditor rows are the users whose changes are not in a version
+            yet.</description>
         <field name="documentKey" type="id-long" is-pk="true"/>
         <field name="stateData" type="binary-very-long"/>
         <field name="snapshotText" type="text-very-long"/>
         <field name="baseTextHash" type="text-medium"><description>The SHA-256 of the record's text the state was made from
             or last saved as; a text that no longer has it was changed outside co-editing</description></field>
         <field name="baseVersionName" type="text-medium"/>
-        <field name="editorUserIds" type="text-medium"/>
         <field name="meetingEditorNames" type="text-medium"/>
         <field name="lastChangeDate" type="date-time"/>
         <field name="lastChangeUserId" type="id"/>
         <field name="lastSaveDate" type="date-time"/>
         <field name="createdDate" type="date-time"/>
+        <relationship type="many" related="moqui.resource.CollabDocumentEditor" short-alias="editors">
+            <key-map field-name="documentKey"/></relationship>
+    </entity>
+    <entity entity-name="CollabDocumentEditor" package="moqui.resource" use="transactional" cache="never">
+        <description>A user whose changes to a co-edited document are not in a version yet: whom its next save is credited to
+            (moqui_collab; Data-Model-Review D2, it was the comma list CollabDocument.editorUserIds). Written with the
+            document's state, in its transaction; get#CollabDocument answers them as unsavedUserIdList.</description>
+        <field name="documentKey" type="id-long" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document">
+            <description>No FK: a wiki page's removal deletes its document (WikiServices), and a member on an older version
+                deletes it without these rows.</description></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="WikiPageReview" package="moqui.resource.wiki" use="nontransactional" cache="never">
         <description>A request that a user review a version of a page before it is published, and the decision: requested,

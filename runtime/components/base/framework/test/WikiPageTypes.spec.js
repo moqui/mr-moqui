@@ -270,17 +270,19 @@ feature("deleting a board page takes its co-editing, meeting boards and recurrin
             make("moqui.call.CallBoard", {callSessionId:"SPWT_CALL", wikiPageId, openedByUserId:writerId})
             make("moqui.call.CallLink", {callLinkId:"SPWT_LINK", name:"Weekly", ownerUserId:writerId, wikiPageId})
             make("moqui.resource.CollabDocument", {documentKey:"WikiPage:" + wikiPageId})
+            make("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId, userId:writerId})
         } finally { if (!wasDisabled) ec.artifactExecution.enableAuthz() }
         const deleted = invokeAs("spec.wt.user", "delete#WikiPage", {wikiPageId, deleteAttachments:true})
         const count = (entity, keys) => ec.entity.find(entity).condition(keys).disableAuthz().count()
         return {page, deleted, boards:count("moqui.call.CallBoard", {wikiPageId}),
             documents:count("moqui.resource.CollabDocument", {documentKey:"WikiPage:" + wikiPageId}),
+            editors:count("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId}),
             link:ec.entity.find("moqui.call.CallLink").condition({callLinkId:"SPWT_LINK"}).disableAuthz().one(),
             pages:count("moqui.resource.wiki.WikiPage", {wikiPageId})}
     },
     then(r) {
         r.page.error === "" && r.deleted.error === ""
-        r.boards === 0 && r.documents === 0 && r.pages === 0
+        r.boards === 0 && r.documents === 0 && r.editors === 0 && r.pages === 0
         r.link != null && r.link.wikiPageId == null
     }
 })

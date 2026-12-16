@@ -107,7 +107,11 @@ compatibility and compute the bytes' hash separately. Keep rendered HTML hashes 
 
 ## The `Flag` and `Indicator` suffixes (15)
 
-Proposed as `isX`; a bare word is also allowed where it reads better.
+Proposed as `isX`; a bare word is also allowed where it reads better. Outside this list, the lint's other Mantle
+suffixes are legacy Java fields and keep their names (`InvoiceItem.taxableFlag`, `Payment.presentFlag`, `swipedFlag`, the
+four `EmplPosition` flags, `AcctgTransEntry.debitCreditFlag`, `BudgetRevisionImpact.addDeleteFlag`), except the port's
+`AcctgTransTemplateEntry.debitCreditFlag`, built (December 16) as `debitCredit` (D or C), which the journal services still
+take and answer as `debitCreditFlag`, the journal line's name.
 
 | Domain | Entity and field, with the new name or type |
 |---|---|
@@ -120,7 +124,8 @@ Proposed as `isX`; a bare word is also allowed where it reads better.
 
 ## JSON fields in a bounded column (82)
 
-A field named `*Json` that is not `text-very-long`.
+A field named `*Json` that is not `text-very-long`. Built (December 16) for the Mantle rows of the table, the 23 and
+Mantle's `SystemMessageRemote.storeMappingJson`, the type alone (each already had the suffix, so no reader changed).
 
 | Domain | Entity and field, with the new name or type |
 |---|---|
@@ -139,7 +144,10 @@ A field named `*Json` that is not `text-very-long`.
 The original scan found columns limited to 255 characters on some databases. S4 has since widened the two
 `BusinessDataset` fields. Where these select records, use the domain's join rows with ordering and uniqueness as required. Reserve
 wider text for a documented opaque value or snapshot. Check for source truncation before conversion and report
-unresolved ids. A wider column cannot recover a truncated list.
+unresolved ids. A wider column cannot recover a truncated list. Built (December 16) for Party, Order, Request, People's
+`electedComponentIds` and Marketing-Public as their domain files decide: six joins and eight `text-long` lists; and for
+the framework (December 16): two joins, `CapabilityBundleArtifactFilter` and `CollabDocumentEditor`, and two `text-long`
+lists, `offerUserIds` and `basemapLayerIds`.
 
 | Domain | Entity and field, with the new name or type |
 |---|---|

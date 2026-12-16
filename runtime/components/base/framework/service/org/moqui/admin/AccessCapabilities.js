@@ -28,6 +28,7 @@ const FILTER_SET = "moqui.security.EntityFilterSet"
 const FILTER = "moqui.security.EntityFilter"
 const BUNDLE_PERMISSION = "moqui.security.CapabilityBundlePermission"
 const BUNDLE_ARTIFACT = "moqui.security.CapabilityBundleArtifact"
+const BUNDLE_ARTIFACT_FILTER = "moqui.security.CapabilityBundleArtifactFilter"
 const MANAGE = "ADMIN_ACCESS_MANAGE"
 // the groups a matrix compares at once, and those shown when only an app is chosen
 const maxGroups = 8
@@ -68,9 +69,15 @@ function registryIndex(context) {
         const bundle = context.registry.get(row.userGroupId)
         if (bundle) pushTo(permissions, row.userPermissionId, {bundle, row, delegable: delegable.get(bundle.userGroupId)})
     }
+    // each binding's filter sets (CapabilityBundleArtifactFilter), read once for the index
+    const filterSets = new Map()
+    for (const row of lib.rows(BUNDLE_ARTIFACT_FILTER))
+        pushTo(filterSets, row.userGroupId + "|" + row.artifactGroupId, row.entityFilterSetId)
     for (const row of lib.rows(BUNDLE_ARTIFACT).map(lib.map)) {
         const bundle = context.registry.get(row.userGroupId)
-        if (bundle) pushTo(artifacts, row.artifactGroupId, {bundle, row, delegable: delegable.get(bundle.userGroupId)})
+        const filterSetIds = (filterSets.get(row.userGroupId + "|" + row.artifactGroupId) || []).sort()
+        if (bundle)
+            pushTo(artifacts, row.artifactGroupId, {bundle, row, filterSetIds, delegable: delegable.get(bundle.userGroupId)})
     }
     return {
         permissions,
@@ -123,7 +130,7 @@ function capabilityRows(p, context, index) {
                 label: entry.row.description || index.artifactDescriptions.get(artifactGroupId) || artifactGroupId,
                 sealed: false,
                 authzTypeEnumId: entry.row.authzTypeEnumId || "AUTHZT_ALLOW",
-                registeredFilterSetIds: lib.idList(entry.row.entityFilterSetIds),
+                registeredFilterSetIds: entry.filterSetIds,
                 // any registered bundle the actor may assign offers it, in whatever app (as preview#Grants decides)
                 offered: entries.some(other => other.delegable)
             })
@@ -316,8 +323,7 @@ function getCapabilities(p) {
 // deployed configuration (seed data or Tools).
 function ruleSource(authz, filterSetId, entries) {
     const naming = entries.filter(
-        entry =>
-            entry.row.authzTypeEnumId === authz.authzTypeEnumId && lib.idList(entry.row.entityFilterSetIds).includes(filterSetId)
+        entry => entry.row.authzTypeEnumId === authz.authzTypeEnumId && entry.filterSetIds.includes(filterSetId)
     )
     if (naming.some(entry => entry.bundle.userGroupId === authz.userGroupId))
         return {
@@ -354,7 +360,7 @@ function getScopeRules(p) {
     const rules = []
     const registeredSetIds = new Set()
     for (const entries of index.artifacts.values())
-        for (const entry of entries) for (const id of lib.idList(entry.row.entityFilterSetIds)) registeredSetIds.add(id)
+        for (const entry of entries) for (const id of entry.filterSetIds) registeredSetIds.add(id)
     for (const authz of lib.rows(AUTHZ).map(lib.map)) {
         const entries = index.artifacts.get(authz.artifactGroupId) || []
         const bound = boundByAuthz.get(authz.artifactAuthzId) || []
@@ -392,14 +398,12 @@ function getScopeRules(p) {
         // a registered binding without a filter set its bundle registers: what apply#Grants may bind. One that carries a
         // filter set the registry does not name for this artifact group was scoped on purpose and is left as it is.
         const typed = entries.filter(entry => entry.row.authzTypeEnumId === authz.authzTypeEnumId)
-        const registered = distinct(typed.flatMap(entry => lib.idList(entry.row.entityFilterSetIds)))
+        const registered = distinct(typed.flatMap(entry => entry.filterSetIds))
         const missing = bound.some(filter => !registered.includes(filter.entityFilterSetId))
             ? []
             : registered.filter(id => sets.has(id) && !bound.some(filter => filter.entityFilterSetId === id))
         for (const filterSetId of missing) {
-            const offering = typed.find(
-                entry => entry.delegable && lib.idList(entry.row.entityFilterSetIds).includes(filterSetId)
-            )
+            const offering = typed.find(entry => entry.delegable && entry.filterSetIds.includes(filterSetId))
             rules.push(
                 rule(filterSetId, {
                     state: "missing",

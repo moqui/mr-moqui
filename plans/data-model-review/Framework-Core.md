@@ -126,7 +126,7 @@ None is the target of a relationship, so the ETL makes the legacy ids freely. `A
 | `ArtifactGroupMember` (legacy) | `[artifactGroupId, artifactName, artifactTypeEnumId]` | Yes: the type is part of what is named (a screen and a service may share a name). | Keep. |
 | `UserGroupScreenTheme`, `UserScreenTheme` (legacy) | `[owner, screenThemeTypeEnumId]` | Yes: one theme of a type. | Keep. |
 | `UserPreference`, `UserGroupPreference` (legacy) | `[owner, preferenceKey]` | Yes. | Keep ([M4](#policies-and-settings-m4)). |
-| `LocalizedEntityField` (legacy) | `[entityName, fieldName, pkValue, locale]` | Yes. | Keep; it is one of the record references of [M3](#references-to-any-record-m3). |
+| `LocalizedEntityField` (legacy) | `[entityName, fieldName, pkValue, locale]` | Yes. | Keep; it is one of the record references of [M3](#references-to-any-record-m3). Built (December 16): the key is kept and `pkValue` is `text-short` (63 characters, any id; Java's is `text-medium`), so the key is 636 characters and fits MySQL's utf8mb4 index (768; it was 828 and the table was refused there). `fieldName` stays `text-medium`, as in Java (the `LocalizedEntityField` spec). The Java copy set is unchanged: a Java row whose `pkValue` is over 63 characters is not copied. A database made before this change is cleaned and loaded again (R28). |
 | `GeoPostalCodePlace` (new) | `[geoId, sourceKey, placeName]`, the name `text-medium` | A display name in a key (K4). | `geoPostalCodePlaceId`, the three indexed. Not read: its writer (the importer). |
 | `TransferItem` (new) | `[transferId, itemSeqId]`, an integer | A line of a batch. | Keep; the integer is `itemSeq` by the naming rule. |
 | `VaultKeyVersion`, `VaultMember`, `VaultItemHistory`, `InstanceRecoveryShare`, `EdgeReplicaValue` (new) | a version, an index or a hash as the last part | The version is the identity. | Keep. Not read in code. |
@@ -595,7 +595,7 @@ Mantle extension carry it for a receipt.
 
 | Field | Read by | Proposal |
 |---|---|---|
-| `CapabilityBundleArtifact.entityFilterSetIds`, `text-medium`: filter set ids, comma separated (`entity/SecurityEntities.xml:708`) | Split in `fw/admin/AccessCapabilities.js:126`, `:320`, `:357`, `:395`, `:401` and `Access.js:178`, `:836` | A join `CapabilityBundleArtifactFilter [userGroupId, artifactGroupId, entityFilterSetId]`: record ids, cut at 255 characters, six ids of forty. Seed data (46 rows) changes with it. |
+| `CapabilityBundleArtifact.entityFilterSetIds`, `text-medium`: filter set ids, comma separated (`entity/SecurityEntities.xml:708`) | Split in `fw/admin/AccessCapabilities.js:126`, `:320`, `:357`, `:395`, `:401` and `Access.js:178`, `:836` | A join `CapabilityBundleArtifactFilter [userGroupId, artifactGroupId, entityFilterSetId]`: record ids, cut at 255 characters, six ids of forty. Seed data (46 rows) changes with it. Built (December 16): the join (`one` to the binding, which no service deletes; `one-nofk` to the filter set), guarded with its binding (`mesh_admin.rs`, the lint's lineage); `Access.js` and `AccessCapabilities.js` read it, and the services still answer `registeredFilterSetIds` (`AdminAccessCapabilities`). The bundles' seed rows are the applications' (mr-boss, mr-marble). A database made before this change is cleaned and loaded again (R28). |
 | `AppInstance.clusterMembers`, `unsealAddresses`, `componentCommits`, `approverSet` (`text-long`) | `crates/moqui-instance` | Observed values and address lists read whole; stay, in the extensions of [2](#extensions-k5). `approverSet` holds user ids: not checked whether it is a list of record ids. |
 | `InstanceSetting.allowedValues`, `AuditProjection.viewPermission` | Read whole | Stay: values and permission names, not record ids. |
 
@@ -656,7 +656,7 @@ Rows for the legacy entities this read changes, and for those the port already c
 |---|---|---|
 | `UserGroupMember [userGroupId, userId, fromDate]` | `userGroupMemberId` | Map each interval. Reconcile stable seed ids and preserve ended and future memberships. |
 | `UserGroupPermission [userGroupId, userPermissionId, fromDate]` | `userGroupPermissionId` | Same. Check effective access before, within and after a gap. |
-| `UserLoginHistory [userId, fromDate]`, with `passwordUsed` | `[userLoginHistoryId]` | An id made by the ETL in `fromDate` order; `passwordUsed` dropped (the conf attribute that filled it is kept so a Java conf still loads, and does nothing: `runtime/components/base/framework/xsd/mr-moqui-conf.xsd:1246`). |
+| `UserLoginHistory [userId, fromDate]`, with `passwordUsed` | `[userLoginHistoryId]` | An id made from the Java key by `java-logins` (every reader orders by `fromDate`, none by id); `passwordUsed` dropped (the conf attribute that filled it is kept so a Java conf still loads, and does nothing: `runtime/components/base/framework/xsd/mr-moqui-conf.xsd:1246`). |
 | `UserPasswordHistory [userId, fromDate]` | `[userPasswordHistoryId]` | An id made by the ETL. |
 | `SystemMessageError [systemMessageId, errorDate]` | `[systemMessageErrorId]` | An id made by the ETL. |
 | `EntitySyncHistory [entitySyncId, startDate]` | `[entitySyncHistoryId]` | An id made by the ETL. |

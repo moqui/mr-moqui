@@ -422,8 +422,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="maxZoom" type="number-integer"/>
         <field name="mapProfileId" type="id"><description>The map profile its basemaps and configuration are read
             through, as the owner's map would read it; empty for the owner's own</description></field>
-        <field name="basemapLayerIds" type="text-medium"><description>The basemap layers asked for, comma separated
-            (registered PMTiles archives); empty for every archive basemap the profile offers the owner</description></field>
+        <field name="basemapLayerIds" type="text-long"><description>The basemap layers asked for, comma separated
+            (registered PMTiles archives); empty for every archive basemap the profile offers the owner. The build's record,
+            read whole (Data-Model-Review D2: no join)</description></field>
         <field name="includePlaces" type="text-indicator"/>
         <field name="includeOverlays" type="text-indicator"/>
         <field name="includePostal" type="text-indicator"/>

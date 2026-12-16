@@ -35,6 +35,7 @@ const PREFERENCE = "moqui.security.UserGroupPreference"
 const BUNDLE = "moqui.security.CapabilityBundle"
 const BUNDLE_PERMISSION = "moqui.security.CapabilityBundlePermission"
 const BUNDLE_ARTIFACT = "moqui.security.CapabilityBundleArtifact"
+const BUNDLE_ARTIFACT_FILTER = "moqui.security.CapabilityBundleArtifactFilter"
 const VIEW = "ADMIN_ACCESS_VIEW"
 const MANAGE = "ADMIN_ACCESS_MANAGE"
 // a group a custom group may not be named: the framework's own and the automatic group
@@ -175,7 +176,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         reachesAs(
             registration.authzTypeEnumId || "AUTHZT_ALLOW",
             registration.authzActionEnumId || "AUTHZA_ALL",
-            idList(registration.entityFilterSetIds),
+            registeredFilterSetIds(registration),
             row
         )
     const sensitiveBinding = row => {
@@ -330,16 +331,16 @@ function findGroups(p) {
     }
 }
 
-// The filter sets bound to an artifact binding, and the ids a comma separated list names.
+// The filter sets bound to an artifact binding, and the filter sets a bundle's registered binding carries
+// (CapabilityBundleArtifactFilter rows).
 const filterSetIds = artifactAuthzId =>
     rows(AUTHZ_FILTER, {artifactAuthzId})
         .map(filter => filter.entityFilterSetId)
         .sort()
-const idList = value =>
-    text(value)
-        .split(",")
-        .map(id => id.trim())
-        .filter(Boolean)
+const registeredFilterSetIds = registration =>
+    rows(BUNDLE_ARTIFACT_FILTER, {userGroupId: registration.userGroupId, artifactGroupId: registration.artifactGroupId})
+        .map(filter => filter.entityFilterSetId)
+        .sort()
 // The revision of a group's grants: its permission and artifact rows as they are, with each binding's filter sets, so a preview
 // and its apply see the same set.
 function grantRevision(groupId) {
@@ -846,7 +847,7 @@ function evaluateScope(change, result, refuse, context) {
                 context.registry.has(row.userGroupId) &&
                 (!change.bundleGroupId || row.userGroupId === change.bundleGroupId) &&
                 context.delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId) &&
-                idList(row.entityFilterSetIds).includes(change.filterSetId)
+                registeredFilterSetIds(row).includes(change.filterSetId)
         ) || null
     if (!definition || !set)
         return refuse(
@@ -874,7 +875,7 @@ function evaluateScope(change, result, refuse, context) {
     const registeredSets = new Set(
         rows(BUNDLE_ARTIFACT, {artifactGroupId: change.id})
             .filter(row => context.registry.has(row.userGroupId) && row.authzTypeEnumId === definition.authzTypeEnumId)
-            .flatMap(row => idList(row.entityFilterSetIds))
+            .flatMap(row => registeredFilterSetIds(row))
     )
     const configured = Array.from(
         new Set(bindings.flatMap(row => filterSetIds(row.artifactAuthzId)).filter(id => !registeredSets.has(id)))
@@ -1038,7 +1039,7 @@ function applyGrants(p) {
             )
             value.setSequencedIdPrimary()
             value.create()
-            for (const filterSetId of idList(definition.entityFilterSetIds)) {
+            for (const filterSetId of registeredFilterSetIds(definition)) {
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
                 filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId: filterSetId}, true, null, null)
                 filter.create()
@@ -1284,7 +1285,7 @@ const lib = {
     groupSummary,
     grantRevision,
     filterSetIds,
-    idList,
+    registeredFilterSetIds,
     userLabel
 }
 ;({

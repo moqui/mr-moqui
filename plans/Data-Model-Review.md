@@ -79,7 +79,7 @@ Done after that review (the rest of December 14), each batch reviewed again befo
   set's payees and rounding as Java has them. A load reports the data files it could not load, and `moqui test` then fails.
   Sets for prices, for the files Java kept in its database and for the audit history (run last, with the records' new
   keys; history of a record that is gone keeps its old key apart). A file's owner comes from the frozen source. The source's
-  time zones must be named, and only UTC is taken.
+  time zones must be named (any zone since December 16: a converting reader).
 - **Money and shipping.** A `PaymentLeg` per captured movement, so captures reconcile one by one; a capture answered late
   is recorded at its own amount; a discounted group's one capture takes the net total. One net payment settles what two
   organizations owe each other, with its reversal and a report (R41). `ShipmentPackageLabel` keeps every label issued. The
@@ -88,39 +88,78 @@ Done after that review (the rest of December 14), each batch reviewed again befo
   a setting it is not given. A facility belongs to one plan schedule: the one that names it, else its nearest parent's,
   else the one for the rest. `EventRegistrationOffer`, and `ProjectProfile` for a project's lists and record ids.
 
-Left for the next work:
+The final run of December 14 (`./moq test-framework`, `./moq test-apps`) found seven failures, all corrected and run
+again. Budgets: mr-mantle's regression time was 862.8 s (budget raised from 745) and mr-boss's 445.8 s (from 415), with
+the user's agreement. What that review left for the next work was done on December 15 and 16 (below).
 
-- Import: gateway responses (so an imported shared payment has its captures), shipments with their labels, and ledger
-  postings outside settlements; converting a source that is not in UTC, which the
-  [import README](data-model-review/import/README.md) describes; a run on a real Java database.
-- M4, part 2: the moved switches of R42 (`AccountingPolicy`, `DocumentPolicy`, `SalesPolicy`, `WarehousePolicy`), the one
-  form on the accounting policies (CustomerCreditPolicy, InvoiceMatchPolicy, BudgetControlPolicy, DunningLevel,
-  SettlementTermLine, BankMatchRule, MaintenanceCostPolicy, TaxAuthorityRate, FixedAssetClass), and
-  `InstancePreference` in place of the three settings tables.
-- M5, all of it: `mantle.approval` and its engine with People's kinds first, then the purchase, sales, finance, order
-  change, return, warranty, marketing, production and work forms, with R39, R40 and R43. A return's credit is approved
-  without regard to `invoiceApprovalRequired` until then.
-- Step 6: retention dates and the release of protected uses (R38); a verification of imported evidence that makes a file
-  reusable; a test that a client sees the same messages before and after; one review vocabulary for
-  `audience-backfill.sql` and the notes importer; a check of access at a protected read; edit rights on a record for
-  tagging it.
-- Security: `PartyContactMech.verifyCode` is written to the audit log in plain text.
-- Smaller: Spanish and Chinese for the labels of the settlement, the label history and the payment dialogs;
-  `InvoiceMatch`'s organization when a bill moves to another buyer; rows for the new children in the BOSS project client
-  filter; a plan run by a user without METHOD_VIEW turns another plan's make suggestions into exceptions until that plan
-  runs; a closed facility is still planned; older writers replace a row's starting reason when it ends (price lists,
-  boms, costs, quality, store feeds, page redirects, routings, work centers, supplier risk, credit, collections).
-- Throughout: the evidence lists of §9 as named acceptance tests in place of the manual `import/AssignmentRestart.py`
-  rehearsal.
-- Known limits: a support case moved to a queue whose rules choose the assignee locks the case before the party, so it can
-  deadlock with a merge of that party. Two captures of bills in one transaction lose the first charge's record when the
-  second is refused; no shipped caller does it.
-- `lint/apps.json` names the component `mr-three`, so `moqui lint --entities --baseline` refuses to run in a checkout
-  without it.
-- The final run of December 14 (`./moq test-framework`, `./moq test-apps`) found seven failures, all corrected and run
-  again. Budgets: mr-mantle's regression time is 862.8 s (budget raised from 745) and mr-boss's 445.8 s (from 415), with
-  the user's agreement; a review of the regression suites against acceptance is due. mr-pass (25.6 s of 24) and the
-  framework, basic-comms, tools and webroot suites also measured a little over theirs, which were left as they are.
+## Status of Steps 6 to 9 (December 16)
+
+The remaining items through Step 9 were built in batches, each reviewed by an independent reader and its findings fixed
+before it was committed, the domain files' "Built" notes saying what each built and where it differs from the text.
+
+- **Framework (batches 1A, 2C, 4A).** `InstancePreference` holds the agent-code and Dev AIDE settings (#23), policies
+  fail closed; `EmailMessageRemote`, `ReportSchedule`, `ReportDefinition` (#14), path-hash ids for favorites and tags
+  (K4), one `CallNoticeConsent` (#19), `AgentToolPolicy` ids, `ChatEventRecord` and a hashed direct key (#17), email rule
+  rows (#33), `LlmQuotaLock` as a `NamedLock` scope; agent-code's unbuilt entities in the design (M11). D4 running state
+  on companions keyed by their owner and the other K5 extensions; one retried-row field set (M7, #34); token and share
+  names (M8); `disabled` in place of `enabled` with every reader inverted, `*Date`, `*Hash`, `isX` (§6); JSON as
+  `text-very-long` with its suffix (D3). K3: every shared framework key named for its entity, public names kept.
+- **Accounting and policies (1B).** `AccountingPolicy` and `DocumentPolicy` with R42's moved switches, the one dated form
+  on the accounting policies, K2's ledger configuration ids and ranking, `NUMERIC(28,12)` rates (D5), invoice id lists as
+  joins (D2), `verifyCode` out of the audit log.
+- **Approvals (1C, 2A, 3A).** `mantle.approval` and its engine (People §3.5), with People's thirteen kinds, purchase,
+  sales, budget, invoice and payable (each book's own, R27), payment run, credit hold, standard cost, order change, return
+  exception, production (R40), work, method release, allocation, marketing and warranty exception forms; R39 on every
+  payment path; S3 and #39 closed by contributors.
+- **Delivery (2B).** One `MessageDelivery` ledger: claim, fenced hand-off and outcome; invoice delivery committed with its
+  issue and queued per destination (`InvoiceSent` on the first); forum mail, invitations and consent by site (R11, #26,
+  #41, #47).
+- **Mantle model (3B, 3C, 4B, 4D).** Identifiers by id (#1), the K5 extensions (`OrderRecurrence`, `InventoryCount`,
+  `EmploymentChangePay`, `MarketingCampaignSummary`), the EDI sequence id, the campaign organization as its field (#48);
+  forum, public and Smithy classes as statuses, enumerations or codes (#31, #32), `*Date` and `payDay` names, the case
+  workflow as a `StatusFlow` (M9, F9); Unwritten-Legacy groups A, B, C and E retired (R2, R25), product dimensions as unit
+  dimensions (#43); every Mantle key named for its entity (K3).
+- **Step 6 (4C).** Evidence retention by kind and organization with release by `EVIDENCE_ADMIN` (R38), verification of
+  imported evidence (R43), the host's check at a protected read, tagging through the record type's edit service, one
+  review vocabulary and a before-and-after audience spec, and the smaller list (the bill's matches follow it, planning
+  reads its own methods and skips closed facilities, ends keep the starting reason, the case lock order, a second capture
+  answering `BILL_BUSY`).
+- **Import and Step 9 (5A, 5B, 5D).** Sets for gateway captures, shipments and labels, postings outside settlements,
+  gateways, preferences, BOMs, dimensions, login history, agent skills and the 288 tables that kept their shape; a reader
+  for any time zone. `./moq import-rehearsal` with the §9 evidence as acceptance tests, `./moq compat-check` (F2) in
+  release-test, the release audit and CI, `./moq old-writers`, and the migration guide's cutover. The whole rehearsal
+  passed on a real Java database ([verification](data-model-review/import/verification.md#the-whole-rehearsal-on-a-real-java-database-december-16)).
+
+Left, with the reason:
+
+- **The 0.1.0 compatibility snapshot** is frozen at the release (`./moq compat-check --freeze`, the pre-production skill);
+  until then compat-check reports no snapshot.
+- **Keys not renamed because nothing shares them:** the moqui.llm and maps keys the files list as "free to fix", the
+  content keys "free to fix now", and Framework-Core's instance, session, edge queue, app password, SSH key and vault keys
+  (their collisions went with the renames). People's `rowSeqId` and the forum and marketing token and watermark keys the
+  domain files leave undecided.
+- **Framework proposals not built:** the `*Use` companions of app passwords, device credentials, ingest keys and the
+  vault, WebPushSubscription's counters, the last-result companions of scrape targets, synthetic checks and edge clients.
+- **Import:** a shipment label's image as `RecordContent` evidence; an order item's reference to a financial account
+  transaction is not deferred (the real data has none); volume past 200,000 rows on real data was not rehearsed (the demo
+  source has 37,376 rows).
+- **Known limits:** a case moved to a queue whose rules pick the agent locks the parties first, but a concurrent turn of
+  the round-robin can still pick an agent locked after the case; a caller that captures two bills in one transaction must
+  read `BILL_BUSY` (only the group payment does, and it checks the status after).
+- **M6's trim of `PostingOperation`** to posting's own facts waits for a receipt that a guest, bearer or job posting can
+  hold (`OperationReceipt.userId` is not-null): the cart, checkout and capability postings and the project cost lines
+  still keep their facts there.
+
+The final run (December 16, after every batch): `cargo lint`, `cargo lint-min`, the entity lint (0 errors, 37 known:
+Java's legacy names and F3's deprecated references) and the screen lint pass; every workspace test passes (the cluster
+notify test's raw SQL and Auto-approve's table of `moq` tasks were brought up to the renames); `./moq test-framework`:
+1,418 framework specs, 191 client specs and the proofs pass; `./moq test-apps`: 5,854 features and the client specs and
+proofs pass, with one spec setup (mr-pass MarketingPages) failing in the full run: the party merge spec's `PMP_ORG` was the
+Marketing fixture's organization, so the fixture skipped its site; the merge spec's ids are now `PMRG_`. Regression time
+against the budgets: mr-mantle 891.8 s of 863, mr-boss 452.1 s of 446, mr-pass 26.9 s of 24, framework 40.6 s of 34,
+basic-comms 11.9 s of 11, tools 12.4 s of 9, webroot 77.4 s of 73, framework client 7.4 s of 6, mr-boss client 105.3 s
+of 105; each within 1.5 times its budget, and each raised with the user's agreement to the higher of the day's
+two runs, rounded up.
 
 ## 1. Where the model is
 

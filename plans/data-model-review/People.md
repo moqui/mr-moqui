@@ -704,6 +704,17 @@ T1 and T6 added protection for the known expense and employment change races. Pr
 Check the remaining paths and route keyed creates through F7. Keep durable business uniqueness on the
 source where applicable. A receipt's expiry must never recreate a claim or payroll obligation.
 
+Built (December 16, 4E): `EmploymentChange`, `EmploymentDraft` and `PayrollAssignment` keys are `text-medium`. `hire#Employee`,
+`apply#EmploymentChange` and the schedule assignment claim a scoped `OperationReceipt` (kind `people`; `EmploymentHire` by the
+user, `EmploymentChangeApply` and `EmploymentScheduleAssign` scoped by the employment) after their locks, through
+`mantle/ledger/KeyedCreates.js`; `assign#PayStructure` claims one per row (`PayrollAssignmentAssign`, scoped by the employment
+and structure) under the employment's lock. The rows keep their key and T6's lock-and-reread, so a replay answers the first
+change as before, whatever its other terms (the API's replay is by key: no request hash). A keyed hire locks the employer and a keyed schedule assignment the employment before reading the key
+again and claiming, so of two first calls under one key the second waits and answers the first's change, never a second
+employment or a duplicate claim; a claim found completed is answered from its change when that is in the caller's scope.
+Receipts are kept (no expiry). `EmploymentDraft.operationKey` is a value carried to the hire, not a guard. Evidence:
+`PeopleEmployment.spec.js` (the receipt, a replay with other terms, two first hires at once).
+
 ### 3.7 Queues, mechanisms and reuse (M7, M8, M9)
 
 - **Deliveries (M7).** `EmploymentOffer` holds a delivery in five columns: `letterSendStatus` (text: sent, queued,
@@ -887,7 +898,7 @@ the department is the row's own fact, not a copy.
 | `PayrollInput.changedByUserIds` | `text-medium`: the list is cut at 255 characters | `hr/Approvals.js:536-548`; appended at `hr/PayInputs.js:1452-1454` | `ApprovalContributor` |
 | `PayrollComponentTerm.draftedByUserIds`, `PayrollStructure.draftedByUserIds` | `text-long` | `hr/Approvals.js:464-479`; appended at `hr/PayrollConfiguration.js:115-116`, `:546`, `:702`, `:1353` | `ApprovalContributor` |
 | `PayrollRun.preparedByUserIds` | `text-long` | `hr/Approvals.js:582-592`; appended at `hr/PayrollRuns.js:177-181`, `:403` | `ApprovalContributor` |
-| `PayrollAssignment.electedComponentIds` | `text-medium`: six ids of forty | Split in the run and on the assignment screens (`hr/PayrollRuns.js:645`, `hr/PayrollAssignments.js:490`, `:614`, `:677`, `:1278`); written at `:836` | `PayrollAssignmentComponent [payrollAssignmentId, payrollComponentId]`. A component id in text is invisible to "which assignments elect this component", which ending a component has to ask. |
+| `PayrollAssignment.electedComponentIds` | `text-medium`: six ids of forty | Split in the run and on the assignment screens (`hr/PayrollRuns.js:645`, `hr/PayrollAssignments.js:490`, `:614`, `:677`, `:1278`); written at `:836` | `PayrollAssignmentComponent [payrollAssignmentId, payrollComponentId]`. A component id in text is invisible to "which assignments elect this component", which ending a component has to ask. Built (December 16): written by `assign#PayStructure` with the assignment (which is ended, never changed), read by the run's lines (`hr/PayrollRuns.js` `linesIn`) and the assignment views; the service parameter `electedComponentIds` is unchanged. |
 | `PayrollComponentTerm.dependencyCodes` | `text-medium` | The codes of the components the formula reads, computed when the term is stored; split in the run (`hr/PayrollRuns.js:884`, `:916`) | Codes, not ids, and derived from the formula: may stay, as `text-long` (a formula that reads twenty components passes 255). |
 | `PayrollComponentTerm.inputNames` | `text-medium` | The declared inputs (`hr/PayrollRuns.js:915`, `:1096`) | Names the code owns; may stay, as `text-long`. |
 | `AttendanceDay.flagsText` | `text-medium` | `MISSING_OUT`, `MISSING_IN`, `REPEATED` (`ent/AttendanceEntities.xml:105`) | A closed set of codes on a derived row: stays. |

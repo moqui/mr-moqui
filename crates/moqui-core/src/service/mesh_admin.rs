@@ -1716,6 +1716,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "UserPermission",
     "CapabilityBundle",
     "CapabilityBundleArtifact",
+    // its filter sets (D2), guarded with it
+    "CapabilityBundleArtifactFilter",
     "CapabilityBundlePermission",
     "ArtifactAuthz",
     "ArtifactAuthzFilter",

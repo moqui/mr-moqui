@@ -746,20 +746,36 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="CapabilityBundleArtifact" package="moqui.security" use="configuration" cache="true">
         <description>An artifact binding a registered bundle offers (an app's launcher or area): granting it to a group writes an
-            ArtifactAuthz of this type and action on the artifact group, with an ArtifactAuthzFilter for each of the filter sets,
-            so a grant never drops the organization filters the bundle's own rows carry.</description>
+            ArtifactAuthz of this type and action on the artifact group, with an ArtifactAuthzFilter for each of its filter sets
+            (CapabilityBundleArtifactFilter), so a grant never drops the organization filters the bundle's own rows carry.</description>
         <field name="userGroupId" type="id" is-pk="true"/>
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="authzTypeEnumId" type="id"/>
         <field name="authzActionEnumId" type="id"/>
-        <field name="entityFilterSetIds" type="text-medium"><description>Comma separated EntityFilterSet ids</description></field>
         <relationship type="one" related="moqui.security.CapabilityBundle"/>
         <relationship type="one" related="moqui.security.ArtifactGroup"/>
         <relationship type="one" title="AuthzType" related="moqui.basic.Enumeration">
             <key-map field-name="authzTypeEnumId"/></relationship>
         <relationship type="one" title="AuthzAction" related="moqui.basic.Enumeration">
             <key-map field-name="authzActionEnumId"/></relationship>
+        <relationship type="many" related="moqui.security.CapabilityBundleArtifactFilter" short-alias="filters">
+            <key-map field-name="userGroupId"/><key-map field-name="artifactGroupId"/></relationship>
+    </entity>
+    <entity entity-name="CapabilityBundleArtifactFilter" package="moqui.security" use="configuration" cache="true">
+        <description>A filter set (row rule) a bundle's artifact binding carries: a grant from the binding writes an
+            ArtifactAuthzFilter of it, and a row rule bound later must be one of these (Data-Model-Review D2, S4's kind; it
+            was the comma list CapabilityBundleArtifact.entityFilterSetIds). The services answer the list as
+            registeredFilterSetIds.</description>
+        <field name="userGroupId" type="id" is-pk="true"/>
+        <field name="artifactGroupId" type="id" is-pk="true"/>
+        <field name="entityFilterSetId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.security.CapabilityBundleArtifact" short-alias="artifact"/>
+        <relationship type="one-nofk" related="moqui.security.EntityFilterSet" short-alias="filterSet">
+            <description>No FK: a component seeds a bundle's binding before or after the filter set it names. A binding naming
+                a missing set is still read; a grant from it fails on ArtifactAuthzFilter's own key to the set, and the scope
+                rules list only sets that exist. A reloaded seed only adds rows: removing a set from a binding is a delete,
+                which an upgrade after 0.1.0 states.</description></relationship>
     </entity>
     <entity entity-name="UserScreenTheme" package="moqui.security" use="configuration" cache="true">
         <field name="userId" type="id" is-pk="true"/>

@@ -524,6 +524,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-lib/src/geo/overlay/wkt.rs", 1),
         ("crates/moqui-report/src/patterns.rs", 2),
         ("crates/moqui-tui/src/components/code.rs", 1),
+        // the id of the image placeholder token in a prompt (Qwen4 vision), not a secret
+        ("crates/moqui-ml/src/ops/qwen4/vision/mod.rs", 2),
         // a content digest that tells a changed script or form row apart (dev-aide)
         ("runtime/components/dev/dev-aide/src/dbform.rs", 1),
         ("runtime/components/dev/dev-aide/src/local_run.rs", 1),

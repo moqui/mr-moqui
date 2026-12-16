@@ -479,6 +479,10 @@ event and keep their names. The receipt used by `AgreementRelease` and `Supplier
 `PostingOperation`, used here for operations that post nothing; when the receipts merge into the framework's
 `OperationResult` (M6), these two are among its callers.
 
+Built (December 16, 4E): `AgreementRelease` and `SupplierScorecard` keys are `text-medium`; both already claim the receipt
+through `lib.operation` (`PurchaseAgreements.js:801`, `SupplierScorecards.js:869`), now the framework's scoped
+`OperationReceipt` beside `PostingOperation`. Evidence of a replay and a changed-input refusal: `SupplierScorecards.spec.js`.
+
 ### Queues and deliveries (M7)
 
 `MessageDelivery` is the ledger: one row per event, recipient, channel and template, its attempts
@@ -622,8 +626,8 @@ The five added candidates join the two original retirements under R2. Report exc
 
 | Field | Holds | Read how | Proposed |
 |---|---|---|---|
-| `UserInvitation.bundleGroupIds` (`text-medium`) | `UserGroup` ids, a grant proposal | Split and checked when sent and when accepted (`PartyEnt:322-323`) | A join `UserInvitationGroup [userInvitationId, userGroupId]`: record ids, cut at 255 today. |
-| `FormPurpose.accessEnumIds` (`text-medium`) | enumeration ids | As a whole, by the form services | Stays; `text-long`. |
+| `UserInvitation.bundleGroupIds` (`text-medium`) | `UserGroup` ids, a grant proposal | Split and checked when sent and when accepted (`PartyEnt:322-323`) | A join `UserInvitationGroup [userInvitationId, userGroupId]`: record ids, cut at 255 today. Built (December 16): the rows with a `sequenceNum` (the app's order, its root group first), written by `invite#User` and read at send and acceptance (`party/Invitations.js` `bundleIds`); the import's `bundleGroupIds` column and `bundleGroupIdList` parameter are unchanged; at most 50 bundles (`BUNDLES_TOO_MANY`). |
+| `FormPurpose.accessEnumIds` (`text-medium`) | enumeration ids | As a whole, by the form services | Stays; `text-long`. Built (December 16). |
 | `FormPurpose.editPermission`, `viewPermission` | permission names, any one admits | As a whole | Stay. |
 | `ExternalAccessCapability.scopes` (`text-medium`) | scope codes the code owns | Split on each use | Stays; codes, not record ids. |
 | `EmailMessageRecord.accessScreenLocation` (`text-long`) | screen locations | As a whole | Stays. |
@@ -662,6 +666,10 @@ The five added candidates join the two original retirements under R2. Report exc
 | `ExternalAccessCapability.issuerKind` (`id`), `ExternalAccessContact.app` (`id`) | organization or contact; billing, supplier, support | Closed sets the code owns | `issuerKindCode`, `appCode`. |
 | `UserLifecycleOperationStep.stepKind`, `resourceKind`, `ownerApp`, `reasonCode` | codes of the identity module and its providers | Code-owned | `stepKindCode`, `resourceKindCode`, `ownerAppCode`; `reasonCode` is right. |
 | `UserLifecycleOperation.kindEnumId` | disable, removal, restore, provision | Classification | Stays. |
+
+Built (December 16, 4E): `UserInvitation`'s relationship to its organization is titled `Organization` (short alias
+`organization` kept), so its foreign key no longer shares a name with the one of `partyId` on MySQL; `MessageDelivery`'s
+`consentJson` and `parametersJson` and `MessageTemplateContent.variablesJson` are `text-very-long` (type only).
 
 ## 7. The migration map
 

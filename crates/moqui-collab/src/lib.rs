@@ -73,6 +73,8 @@ use moqui_core::entity::Condition;
 use moqui_core::service::call::{sync_checked, CallOptions};
 
 const COLLAB_DOCUMENT: &str = "moqui.resource.CollabDocument";
+/// The users whose changes to a document are not in a version yet, a row each (Data-Model-Review D2).
+const COLLAB_EDITOR: &str = "moqui.resource.CollabDocumentEditor";
 /// The state is written this long after the last edit.
 const FLUSH_AFTER: Duration = Duration::from_millis(1500);
 /// A document on database files is saved as a version after this long without an edit.
@@ -410,6 +412,52 @@ fn stored(key: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
         .one()?)
 }
 
+/// The users whose changes to the document are in no version yet: its `CollabDocumentEditor` rows.
+fn editors_of(facade: &moqui_core::entity::EntityFacade, key: &str) -> Result<BTreeSet<String>, Error> {
+    Ok(facade
+        .find(COLLAB_EDITOR)?
+        .eq("documentKey", Value::string(key))
+        .list()?
+        .iter()
+        .filter_map(|row| row.get("userId").map(to_plain_string))
+        .filter(|id| !id.is_empty())
+        .collect())
+}
+
+/// [`editors_of`] the stored document, as the framework reads it.
+fn stored_editors(key: &str) -> Result<BTreeSet<String>, Error> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    editors_of(&entity()?, key)
+}
+
+/// Make the document's editor rows `unsaved`: the ones no longer in it deleted, the new ones created.
+fn write_editors(
+    facade: &moqui_core::entity::EntityFacade,
+    key: &str,
+    unsaved: &BTreeSet<String>,
+) -> Result<(), Error> {
+    let rows = facade
+        .find(COLLAB_EDITOR)?
+        .eq("documentKey", Value::string(key))
+        .list()?;
+    let mut present = BTreeSet::new();
+    for row in rows.iter() {
+        let user_id = row.get("userId").map(to_plain_string).unwrap_or_default();
+        if unsaved.contains(&user_id) {
+            present.insert(user_id);
+        } else {
+            row.delete(facade)?;
+        }
+    }
+    for user_id in unsaved.difference(&present) {
+        let mut row = facade.make_value(COLLAB_EDITOR)?;
+        row.set("documentKey", Value::string(key));
+        row.set("userId", Value::string(user_id));
+        row.create(facade)?;
+    }
+    Ok(())
+}
+
 fn bytes_of(row: &moqui_core::entity::EntityValue, field: &str) -> Vec<u8> {
     match row.get(field) {
         Some(Value::Bytes(bytes)) => bytes.clone(),
@@ -578,15 +626,7 @@ fn load(key: &str, page_id: &str, on_database: bool) -> Result<Arc<Mutex<Room>>,
     let mut seed = true;
     let mut stamp = row.as_ref().and_then(stamp_of);
     if let Some(row) = &row {
-        let editors: BTreeSet<String> = row
-            .get("editorUserIds")
-            .map(to_plain_string)
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .collect();
+        let editors = stored_editors(key)?;
         let same_text = row.get("baseTextHash").map(to_plain_string).as_deref() == Some(hash.as_str());
         if same_text || !editors.is_empty() {
             if !same_text {
@@ -771,14 +811,6 @@ fn write_row(
             row.set("baseVersionName", Value::string(version));
         }
         row.set(
-            "editorUserIds",
-            if unsaved.is_empty() {
-                Value::Null
-            } else {
-                Value::string(unsaved.iter().cloned().collect::<Vec<_>>().join(","))
-            },
-        );
-        row.set(
             "meetingEditorNames",
             if meeting_names.is_empty() {
                 Value::Null
@@ -795,6 +827,7 @@ fn write_row(
         } else {
             row.update(&facade)?;
         }
+        write_editors(&facade, key, unsaved)?;
         Ok(Written {
             adopt_existing: false,
             stamp,
@@ -1409,7 +1442,7 @@ fn compact_row(key: &str, stamp: Option<i64>) -> Result<(), Error> {
         else {
             return Ok(());
         };
-        let unsaved = row.get("editorUserIds").is_some_and(|ids| !is_empty(ids));
+        let unsaved = !editors_of(&facade, key)?.is_empty();
         if unsaved || stamp.is_none() || stamp_of(&row) != stamp {
             return Ok(());
         }
