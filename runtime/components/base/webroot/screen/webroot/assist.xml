@@ -144,6 +144,19 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'allowOnce').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- the documents the agent may change in a conversation without asking, and their end; a call of a screen's tool undone -->
+    <transition name="grants" method="get" read-only="true" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'grants').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="grants" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'grants').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="takeBack" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'takeBack').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="preview" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'preview').disableAuthz().call()</script></actions>
         <default-response type="none"/>

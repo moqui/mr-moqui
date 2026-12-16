@@ -758,12 +758,14 @@ impl AgentTool for SaveSkillTool {
                     label: "Skill".to_string(),
                     current: String::new(),
                     proposed: format!("{}: {}", skill.name, skill.description),
+                    ..crate::approval::ChangeRow::default()
                 },
                 crate::approval::ChangeRow {
                     field: "markdown".to_string(),
                     label: "Text".to_string(),
                     current: String::new(),
                     proposed: card_text(markdown),
+                    ..crate::approval::ChangeRow::default()
                 },
             ],
             preview: crate::approval::PreviewMode::None,

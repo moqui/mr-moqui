@@ -293,6 +293,7 @@ pub(crate) fn approval_call(ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcom
             label: "Value".to_string(),
             current: "old".to_string(),
             proposed: key.clone(),
+            ..ChangeRow::default()
         }],
         preview: PreviewMode::None,
         // a card whose Approve acts in the page first (the dev tools' terminal open)

@@ -25,7 +25,8 @@
 //! for an entity-auto service, the record, its key and `lastUpdatedStamp` as the snapshot; the run pauses. When the
 //! user approves (the arguments maybe edited), the record is compared again (a change is a conflict and nothing runs),
 //! the arguments are checked again, the hash is checked by [`crate::approval::begin`], and the service runs
-//! unfenced as the user. An add-on tool of the catalog is called as itself, with its own approvals.
+//! unfenced as the user. An add-on tool of the catalog is called as itself, with its own approvals, and a tool of a screen
+//! by [`super::screen_tool`].
 
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ use serde_json::{json, Map, Value as Json};
 use super::catalog::{self, Catalog, Entry, Target};
 use super::format::ToolError;
 use super::schema::{object, Property};
-use super::{AgentTool, Classification, ToolInput, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
+use super::{screen_tool, AgentTool, Classification, ToolInput, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use crate::run::context::TurnContext;
 use moqui_core::context::ExecutionContext;
@@ -71,20 +72,36 @@ pub(crate) fn policy_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<
     })
 }
 
-/// The catalog of the run the call belongs to.
+/// The catalog of the run the call belongs to, with the tools of the pages its agent was told of.
 pub(crate) fn catalog_of(ctx: &TurnContext<'_>, facade: &EntityFacade) -> Result<Catalog, ToolError> {
     let policy = policy_of(ctx, facade)?;
+    let catalog = without_screens(ctx, facade, &policy);
+    let pages = screen_tool::pages_of(ctx, facade);
+    if pages.is_empty() {
+        return Ok(catalog);
+    }
+    let factory = super::apps::factory().map_err(|error| ToolError::new("unavailable", error.to_string()))?;
+    Ok(catalog.with_screens(&factory, &pages, &policy, &ctx.agent.role_groups()))
+}
+
+/// [`catalog_of`] without the tools of any screen.
+pub(super) fn without_screens(ctx: &TurnContext<'_>, facade: &EntityFacade, policy: &ToolPolicy) -> Catalog {
     // the MCP server offers its own exposures (`exposeMcp`), the other surfaces the assistant's
-    Ok(if ctx.surface == crate::prompt::Surface::Mcp {
-        Catalog::for_mcp(facade, ctx.caps, &policy, &ctx.agent.role_groups())
+    if ctx.surface == crate::prompt::Surface::Mcp {
+        Catalog::for_mcp(facade, ctx.caps, policy, &ctx.agent.role_groups())
     } else {
-        Catalog::for_run(facade, ctx.caps, &policy, &ctx.agent.role_groups()).with_remotes(
+        Catalog::for_run(facade, ctx.caps, policy, &ctx.agent.role_groups()).with_remotes(
             facade,
             &ctx.agent.agent_id,
             &ctx.user.user_id,
-            &policy,
+            policy,
         )
-    })
+    }
+}
+
+/// The page a call names for a screen's tool.
+fn screen_of(args: &Json) -> Option<&str> {
+    args.get("screen").and_then(Json::as_str)
 }
 
 /// What a name that is not in the catalog gets: a tool of its own is called directly; else the nearest names.
@@ -196,11 +213,7 @@ impl Default for DescribeTools {
         Self(ToolSpec::new(
             DESCRIBE,
             "Parameters and results of tools; pass every name in one call.",
-            object(&[Property::required(
-                "names",
-                "array",
-                "Tool names from find_tools or a skill",
-            )]),
+            object(&[Property::required("names", "array", "From find_tools or a skill")]),
             Classification::Read,
         ))
     }
@@ -409,11 +422,12 @@ impl Default for RunTool {
     fn default() -> Self {
         let mut spec = ToolSpec::new(
             RUN,
-            "Run a tool as the user: a read runs now, a write waits for approval. Names come from find_tools or a \
-             skill. Read result, not just ok.",
+            "Run a tool as the user: a read runs now, a write waits for approval. Names come from find_tools, a skill or, \
+             with screen, its page. Read result, not just ok.",
             object(&[
-                Property::required("name", "string", "The tool name"),
-                Property::optional("parameters", "object", "Its parameters, as describe_tools lists them"),
+                Property::required("name", "string", ""),
+                Property::optional("parameters", "object", "As describe_tools lists them"),
+                Property::optional("screen", "string", ""),
             ]),
             // a read runs fenced; a write runs only through its approval, with the fence lifted for it
             Classification::Read,
@@ -449,6 +463,10 @@ impl AgentTool for RunTool {
                 let outcome = run_service(ctx, &entry, &exposure, &parameters);
                 with_service_lessons(ctx, &entry, outcome)
             }
+            Target::ScreenTool(target) => {
+                ctx.approvals.inner_tool = Some(entry.name.clone());
+                screen_tool::run(ctx, &entry, target, &parameters)
+            }
         }
     }
 
@@ -470,6 +488,13 @@ impl AgentTool for RunTool {
             Err(error) => return error.outcome(),
         };
         let name = args.get("name").and_then(Json::as_str).unwrap_or_default().to_string();
+        if let Some(view) = approval::for_call(ctx)
+            .ok()
+            .flatten()
+            .filter(|view| view.target_kind == TargetKind::ScreenTool)
+        {
+            return screen_tool::resume(ctx, &view);
+        }
         let catalog = match catalog_of(ctx, &facade) {
             Ok(catalog) => catalog,
             Err(error) => return error.outcome(),
@@ -549,7 +574,7 @@ impl AgentTool for RunTool {
 /// The agent's policy rule for a call of the catalog entry in its class.
 /// Set the call's write rule and approval mode from the agent's policy rule for the entry; refused when the policy
 /// cannot be read.
-fn set_write_rule(ctx: &mut TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
+pub(super) fn set_write_rule(ctx: &mut TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
     let rule = rule_for(ctx, entry)?;
     ctx.approvals.write_rule = rule;
     ctx.approvals.mode = rule.mode;
@@ -563,7 +588,7 @@ fn rule_for(ctx: &TurnContext<'_>, entry: &Entry) -> Result<super::ToolRule, Too
 /// Count this call against the entry's calls-per-run limit (the policy's `callsPerRun` for the entry's name; `run_tool`
 /// itself counts against the run's tool calls), and note the entry on the call's row so later calls count it. A call of
 /// no run is not counted.
-fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
+pub(super) fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
     let Some(run) = ctx.run else {
         return Ok(());
     };
@@ -651,7 +676,7 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
             "parameters must be a JSON object of parameter names and values.",
         )
     })?;
-    let catalog = catalog_of(ctx, &facade)?;
+    let catalog = screen_tool::catalog_at(ctx, &facade, screen_of(args), &[name.to_string()])?;
     let Some(entry) = catalog.get(name) else {
         return Err(unknown(name, &catalog));
     };
@@ -916,7 +941,7 @@ fn entity_target(
 
 /// Date phrases (`today`, `start of last week`) in a date parameter (by its format or its name), resolved in the user's
 /// time zone; what was used, by name.
-fn resolve_dates(ctx: &TurnContext<'_>, args: &mut Json, schema: &Json) -> BTreeMap<String, String> {
+pub(super) fn resolve_dates(ctx: &TurnContext<'_>, args: &mut Json, schema: &Json) -> BTreeMap<String, String> {
     let mut resolved = BTreeMap::new();
     let Some(map) = args.as_object_mut() else {
         return resolved;
@@ -1068,6 +1093,7 @@ fn approval_request(
                 label: name.clone(),
                 current: plain(value),
                 proposed: String::new(),
+                ..ChangeRow::default()
             })
             .collect(),
         Some(record) => args
@@ -1083,6 +1109,7 @@ fn approval_request(
                     label: name.clone(),
                     current,
                     proposed,
+                    ..ChangeRow::default()
                 })
             })
             .collect(),
@@ -1096,6 +1123,7 @@ fn approval_request(
                 label: name.clone(),
                 current: String::new(),
                 proposed: plain(value),
+                ..ChangeRow::default()
             })
             .collect(),
     };
@@ -1138,10 +1166,11 @@ fn approval_request(
         plan_allows: None,
         asks: None,
         facts,
+        document: None,
     }
 }
 
-fn plain(value: &Json) -> String {
+pub(super) fn plain(value: &Json) -> String {
     match value {
         Json::Null => String::new(),
         Json::String(text) => text.clone(),
@@ -1345,7 +1374,12 @@ fn execute(
 
 /// An approved call that may not run now: the approval fails with why (through Executing, as a call that began), and
 /// nothing runs.
-fn refuse_approved(ctx: &mut TurnContext<'_>, view: &approval::ApprovalView, name: &str, why: &str) -> ToolOutcome {
+pub(super) fn refuse_approved(
+    ctx: &mut TurnContext<'_>,
+    view: &approval::ApprovalView,
+    name: &str,
+    why: &str,
+) -> ToolOutcome {
     if let Ok(grant) = approval::begin(ctx, &view.approval_id, &view.args) {
         approval::finish(ctx, &grant.approval_id, false, &json!({"error": why}));
     }
@@ -1381,7 +1415,7 @@ fn result_json(result: &BTreeMap<String, Value>) -> Json {
 }
 
 /// A result value as JSON, the entity values and lists a service hands back as script objects read as maps and lists.
-fn plain_json(value: &Value, depth: usize) -> Json {
+pub(super) fn plain_json(value: &Value, depth: usize) -> Json {
     if depth > 16 {
         return Json::Null;
     }
@@ -1410,7 +1444,7 @@ fn plain_json(value: &Value, depth: usize) -> Json {
 }
 
 /// A JSON value with its nulls (and the maps and lists they empty) left out.
-fn strip_nulls(value: &Json) -> Json {
+pub(super) fn strip_nulls(value: &Json) -> Json {
     match value {
         Json::Object(map) => Json::Object(
             map.iter()

@@ -54,6 +54,7 @@ pub mod repair;
 pub mod rule;
 pub mod schema;
 pub mod screen;
+pub mod screen_tool;
 pub mod search;
 pub mod skill;
 pub mod spill;
