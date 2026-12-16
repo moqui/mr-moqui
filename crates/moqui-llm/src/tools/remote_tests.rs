@@ -332,6 +332,7 @@ fn mcp_fixture() -> Fixture {
                     "properties": {"text": {"type": "string"}}, "required": ["text"]}},
                 {"name": "approve_me", "description": "Needs an approval", "inputSchema": {"type": "object"}},
                 {"name": "big", "description": "Answers a lot", "inputSchema": {"type": "object"}},
+                {"name": "shot", "description": "Takes a picture", "inputSchema": {"type": "object"}},
                 {"name": "not_allowed", "description": "No row allows it", "inputSchema": {"type": "object"}}]}),
             "tools/call" => {
                 let name = request["params"]["name"].as_str().unwrap_or_default();
@@ -357,6 +358,10 @@ fn mcp_fixture() -> Fixture {
                     "approve_me" => json!({"resultType": "input_required", "requestState": "S1", "inputRequests":
                         {"approval": {"method": "elicitation/create", "params": {"mode": "url",
                             "url": "https://approve.example.com/a1", "message": "Approve it there."}}}}),
+                    "shot" => json!({"resultType": "complete", "content": [{"type": "text", "text": "The page"},
+                        {"type": "image", "mimeType": "image/png", "data": base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD, include_bytes!("../images/probe.png"))},
+                        {"type": "image", "mimeType": "image/svg+xml", "data": "PHN2Zy8+"}]}),
                     "big" => {
                         json!({"resultType": "complete", "content": [{"type": "text", "text": "x".repeat(150_000)}]})
                     }
@@ -440,6 +445,7 @@ fn bed(name: &str, rows: &[(&str, Vec<(&str, String)>)]) -> Bed {
         moqui_core::context::framework_dir(),
     );
     let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
     fake::clear(&endpoint);
     crate::mcp::client::forget_lists();
@@ -934,6 +940,7 @@ fn mcp_tools_read_at_once_fenced_or_ask_and_a_url_elicitation_waits_for_done() {
             tool_row("files", "read_file", "AgclRead"),
             tool_row("files", "approve_me", ""),
             tool_row("files", "big", "AgclRead"),
+            tool_row("files", "shot", "AgclRead"),
         ],
     );
     let _entered = bed.ctx.enter();
@@ -947,6 +954,7 @@ fn mcp_tools_read_at_once_fenced_or_ask_and_a_url_elicitation_waits_for_done() {
                 json!({"name": "mcp__files__read_file", "parameters": {"path": "a.txt"}}),
             ),
             tool_step("r2", "run_tool", json!({"name": "mcp__files__big", "parameters": {}})),
+            tool_step("r2b", "run_tool", json!({"name": "mcp__files__shot", "parameters": {}})),
             fake::Reply::text("Done."),
         ],
     );
@@ -957,6 +965,12 @@ fn mcp_tools_read_at_once_fenced_or_ask_and_a_url_elicitation_waits_for_done() {
         "{texts:?}"
     );
     assert!(texts[1].contains("larger than 100000 bytes"), "the cap: {texts:?}");
+    // an image is kept as the server's own and named by the admin's names; one it cannot decode says so
+    assert!(
+        texts[2].contains(": shot of files, image 1, 320 x 120")
+            && texts[2].contains("[image shot of files, image 2: not kept"),
+        "{texts:?}"
+    );
     let call = mcp
         .seen()
         .into_iter()
@@ -1651,7 +1665,13 @@ fn worker_bed(name: &str, helper_workers: &str) -> Bed {
         helper.push(("allowedWorkers", helper_workers.to_string()));
     }
     let bed = bed(name, &[("moqui.agent.AgentDefinition", helper)]);
-    set_field(&bed, "moqui.agent.AgentDefinition", ("agentId", "assist"), "allowedWorkers", "helper");
+    set_field(
+        &bed,
+        "moqui.agent.AgentDefinition",
+        ("agentId", "assist"),
+        "allowedWorkers",
+        "helper",
+    );
     bed
 }
 
@@ -1692,9 +1712,15 @@ fn a_worker_answers_its_manager_in_a_conversation_of_its_own_and_its_spend_is_th
     {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(run::load_run(&bed.facade, &manager).unwrap().unwrap().state, RunState::Completed);
+    assert_eq!(
+        run::load_run(&bed.facade, &manager).unwrap().unwrap().state,
+        RunState::Completed
+    );
     let worker = worker_of(&bed, &manager);
-    assert_eq!((worker.agent_id.as_str(), worker.state), ("helper", RunState::Completed));
+    assert_eq!(
+        (worker.agent_id.as_str(), worker.state),
+        ("helper", RunState::Completed)
+    );
     assert_eq!(worker.user_id, USER, "the requesting user's run");
     let conversation = bed
         .facade
@@ -1728,7 +1754,10 @@ fn a_worker_answers_its_manager_in_a_conversation_of_its_own_and_its_spend_is_th
     // the worker saw only the manager's message, not the manager's conversation
     let sent = fake::requests(&bed.endpoint);
     let worker_request = sent[1].to_string();
-    assert!(worker_request.contains("Count the open orders") && !worker_request.contains("Do it"), "{worker_request}");
+    assert!(
+        worker_request.contains("Count the open orders") && !worker_request.contains("Do it"),
+        "{worker_request}"
+    );
 }
 
 #[test]
@@ -1748,12 +1777,19 @@ fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_man
                 "run_tool",
                 json!({"name": "agent__assist", "parameters": {"message": "go deeper"}}),
             ),
-            tool_step("w3", "ask", json!({"question": "Which color?", "options": ["Red", "Blue"]})),
+            tool_step(
+                "w3",
+                "ask",
+                json!({"question": "Which color?", "options": ["Red", "Blue"]}),
+            ),
             fake::Reply::text("Blue."),
             fake::Reply::text("The worker said blue."),
         ],
     );
-    assert_eq!(run::wait_for(&bed.factory, &manager, WAIT).unwrap(), RunState::InputRequired);
+    assert_eq!(
+        run::wait_for(&bed.factory, &manager, WAIT).unwrap(),
+        RunState::InputRequired
+    );
     let deadline = std::time::Instant::now() + WAIT;
     let worker = loop {
         let worker = worker_of(&bed, &manager);
@@ -1774,7 +1810,9 @@ fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_man
         .unwrap()
         .unwrap();
     assert!(
-        text_of(&deeper, "resultSummary").unwrap_or_default().contains("calls no workers"),
+        text_of(&deeper, "resultSummary")
+            .unwrap_or_default()
+            .contains("calls no workers"),
         "{deeper:?}"
     );
     assert!(bed
@@ -1791,16 +1829,25 @@ fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_man
     while events(&bed, &manager, "worker.waiting").is_empty() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(events(&bed, &manager, "worker.waiting")[0]["workerRunId"], worker.run_id.as_str());
+    assert_eq!(
+        events(&bed, &manager, "worker.waiting")[0]["workerRunId"],
+        worker.run_id.as_str()
+    );
     run::submit_input(&bed.factory, &worker.run_id, USER, "answer", "Blue", None).unwrap();
-    assert_eq!(run::wait_for(&bed.factory, &worker.run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(
+        run::wait_for(&bed.factory, &worker.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
     let deadline = std::time::Instant::now() + WAIT;
     while run::load_run(&bed.facade, &manager).unwrap().unwrap().state != RunState::Completed
         && std::time::Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(run::load_run(&bed.facade, &manager).unwrap().unwrap().state, RunState::Completed);
+    assert_eq!(
+        run::load_run(&bed.facade, &manager).unwrap().unwrap().state,
+        RunState::Completed
+    );
 }
 
 #[test]
@@ -1815,10 +1862,17 @@ fn a_manager_canceled_cancels_its_worker() {
                 "run_tool",
                 json!({"name": "agent__helper", "parameters": {"message": "Ask the user"}}),
             ),
-            tool_step("w2", "ask", json!({"question": "Which color?", "options": ["Red", "Blue"]})),
+            tool_step(
+                "w2",
+                "ask",
+                json!({"question": "Which color?", "options": ["Red", "Blue"]}),
+            ),
         ],
     );
-    assert_eq!(run::wait_for(&bed.factory, &manager, WAIT).unwrap(), RunState::InputRequired);
+    assert_eq!(
+        run::wait_for(&bed.factory, &manager, WAIT).unwrap(),
+        RunState::InputRequired
+    );
     let deadline = std::time::Instant::now() + WAIT;
     while !worker_of(&bed, &manager).state.is_paused() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
@@ -1829,4 +1883,64 @@ fn a_manager_canceled_cancels_its_worker() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(worker_of(&bed, &manager).state, RunState::Canceled);
+}
+
+/// In Plan nothing is sent to a remote agent and no tool of an MCP server that writes is called, nor asked for; one an
+/// administrator classed as a read runs.
+#[test]
+fn in_plan_nothing_is_asked_of_another_system_but_a_read() {
+    let (mcp, a2a) = (mcp_fixture(), a2a_fixture(false));
+    let bed = bed(
+        "in-plan",
+        &[
+            server_row("files", &mcp.url("/mcp")),
+            tool_row("files", "read_file", "AgclRead"),
+            tool_row("files", "approve_me", ""),
+            remote_row("helper", &a2a.url("/card")),
+        ],
+    );
+    let _entered = bed.ctx.enter();
+    let call = |id: &str, name: &str, parameters: Json| {
+        tool_step(id, "run_tool", json!({"name": name, "parameters": parameters}))
+    };
+    fake::script(
+        &bed.endpoint,
+        vec![
+            call("r1", "a2a__helper", json!({"message": "Do it"})),
+            call("r2", "mcp__files__approve_me", json!({})),
+            call("r3", "mcp__files__read_file", json!({"path": "a.txt"})),
+            fake::Reply::text("Planned."),
+        ],
+    );
+    let run_id = run::start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: USER.to_string(),
+            text: "Do it".to_string(),
+            mode: Some(approval::mode::Mode::Plan),
+            ..StartRequest::default()
+        },
+    )
+    .unwrap()
+    .run_id;
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let texts = results(&bed);
+    assert!(
+        texts[0].contains("\"plan_mode\"")
+            && texts[1].contains("\"plan_mode\"")
+            && texts[2].contains("contents of a.txt"),
+        "{texts:?}"
+    );
+    let called: Vec<Json> = mcp
+        .seen()
+        .iter()
+        .map(Seen::json)
+        .filter(|body| body["method"] == "tools/call")
+        .map(|body| body["params"]["name"].clone())
+        .collect();
+    assert_eq!(called, [json!("read_file")]);
+    assert!(a2a
+        .seen()
+        .iter()
+        .all(|seen| !seen.path.contains("rpc") && seen.json()["method"].is_null()));
 }

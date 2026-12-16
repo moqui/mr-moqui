@@ -1964,12 +1964,19 @@ fn approvals_of(factory: &moqui_core::context::ExecutionContextFactory, run_id: 
 impl Page {
     /// A decision on an approval card from this page, as the drawer posts it.
     fn decide(&self, approval_id: &str, decision: &str) {
-        let body = serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"});
+        self.assist(
+            "decide",
+            &serde_json::json!({"approvalId": approval_id, "decision": decision, "feedback": "not that one"}),
+        );
+    }
+
+    /// A call of the drawer's from this page.
+    fn assist(&self, call: &str, body: &serde_json::Value) {
         let (status, _, text) = crate::common::exchange(
             self.address,
             &crate::common::http_request(
                 "POST",
-                "/assist/decide",
+                &format!("/assist/{call}"),
                 &[
                     ("Cookie", self.cookie.as_str()),
                     ("Accept", "application/json"),
@@ -1979,7 +1986,7 @@ impl Page {
                 &body.to_string(),
             ),
         );
-        assert_eq!(status, 200, "{decision} {approval_id}: {text}");
+        assert_eq!(status, 200, "{call} {body}: {text}");
     }
 }
 
@@ -2123,6 +2130,13 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
         &factory,
         vec![
             terminal_call("n1", json!({"action": "read", "sessionId": second})),
+            terminal_call(
+                "n2",
+                json!({"action": "send", "sessionId": second, "text": "echo typed-$((6+7))"}),
+            ),
+            terminal_call("n3", json!({"action": "end", "sessionId": second})),
+            terminal_call("n4", json!({"action": "open", "profileName": "plain"})),
+            terminal_call("n5", json!({"action": "read", "sessionId": second})),
             moqui_llm::provider::fake::Reply::text("Read it."),
         ],
     );
@@ -2130,6 +2144,50 @@ fn the_terminal_tool_asks_once_per_session_in_a_run() {
     assert_eq!(
         waiting_on(&factory, &next_run).target_name,
         format!("terminal:{second}")
+    );
+
+    // Plan turned on meanwhile: the card that waited is still the user's to approve, then the approved session is only
+    // read, with no typing, end or open though its approval covered typing
+    let conversation_id = moqui_llm::run::load_run(&factory.entity().unwrap(), &next_run)
+        .unwrap()
+        .unwrap()
+        .conversation_id;
+    page.assist("mode", &json!({"conversationId": conversation_id, "mode": "plan"}));
+    page.decide(&waiting_on(&factory, &next_run).approval_id, "approve");
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &next_run, Duration::from_secs(30)).unwrap(),
+        RunState::Completed
+    );
+    let results = tool_results();
+    assert_eq!(results.len(), 5, "{results:?}");
+    for (at, refused) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
+        assert_eq!(results[at].contains("plan_mode"), refused, "{at}: {results:?}");
+    }
+    assert!(!results[4].contains("typed-13"), "{results:?}");
+    assert_eq!(approvals_of(&factory, &next_run), 1, "nothing more was asked");
+    // begun in Plan, a first read asks for reading alone
+    moqui_llm::provider::fake::script(
+        TOOL_ENDPOINT,
+        vec![terminal_call("p1", json!({"action": "read", "sessionId": second}))],
+    );
+    let planned = moqui_llm::run::start_run(
+        &factory,
+        &moqui_llm::run::StartRequest {
+            user_id: "EX_JOHN_DOE".to_string(),
+            agent_id: "dev".to_string(),
+            text: "Look at my terminal".to_string(),
+            mode: Some(moqui_llm::approval::mode::Mode::Plan),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        moqui_llm::run::wait_for(&factory, &planned.run_id, Duration::from_secs(30)).unwrap(),
+        RunState::InputRequired
+    );
+    assert_eq!(
+        waiting_on(&factory, &planned.run_id).target_name,
+        format!("terminal-read:{second}")
     );
     page.call("close", Some(json!({"sessionId": second})));
 

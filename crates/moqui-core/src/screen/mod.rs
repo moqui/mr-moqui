@@ -96,8 +96,8 @@ pub use gate::{
 pub use pdf::pdf_test_lock;
 pub use pdf::{
     clear_pdf_engine, install_pdf_engine, install_pdf_unavailable, pdf_engine_installed, remove_pdf_engine, PdfEngine,
-    PdfLibrary, PdfPreview, PdfPreviewRequest, PdfRenderer, PDFJS_LOCATION, PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE,
-    PREVIEW_UNSUPPORTED,
+    PdfLibrary, PdfPage, PdfPageRange, PdfPreview, PdfPreviewRequest, PdfRenderer, PdfStop,
+    PDFJS_LOCATION, PDFJS_WORKER_LOCATION, PDF_UNAVAILABLE, PREVIEW_UNSUPPORTED,
 };
 pub(crate) use render::{active_depth, proposed_running};
 pub use render::{

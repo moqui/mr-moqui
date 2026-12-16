@@ -27,7 +27,7 @@ use moqui_devkit::index::{self, extract};
 use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
 use moqui_llm::approval::{
-    self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
+    self, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -37,9 +37,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::check::{problems_of, upstream_problem};
+use super::plan_files;
 use super::{file, session_context, NamedFile};
 use crate::tier::Tier;
-use crate::workspace::{save_text, sha256, Context};
+use crate::workspace::{remove_path, save_text, sha256, Context};
 
 /// The skill that unlocks the tool, as `openui-lang` unlocks `write_ui`.
 pub const SKILL: &str = "moqui-dev";
@@ -75,6 +76,9 @@ pub struct FileChange {
     /// The whole text: a new file, or the file replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// The file is deleted: one file, never a folder, and with no other change of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -150,7 +154,7 @@ impl Default for ProposeEditTool {
             "propose_edit",
             "Propose a change set of Moqui component files for the user to accept: each file by XML operations (ops: \
              set-attribute, insert, remove, move, replace, set-text, wrap, unwrap, each element by a path or selector), \
-             by exact replacements (edits: old and new text, old there once), or by its whole text (a new file). Extend \
+             by exact replacements (edits: old and new text, old there once), or by its whole text (a new file), or delete: true to delete it. Extend \
              upstream components from the site component (extend-entity, screen-extend, seed data, ECA rules); every \
              file is checked first, and a problem comes back instead of a proposal. Needs the moqui-dev skill.",
             object(&[
@@ -158,7 +162,7 @@ impl Default for ProposeEditTool {
                 Property::required(
                     "files",
                     "array",
-                    "[{file: component://<component>/<path>, ops?: [...], edits?: [{old, new}], text?: whole text}]",
+                    "[{file: component://<component>/<path>, ops?: [...], edits?: [{old, new}], text?: whole text, delete?: true}]",
                 ),
                 Property::optional("target", "string", "extend (the default) or in-place"),
             ]),
@@ -186,6 +190,11 @@ impl AgentTool for ProposeEditTool {
         (!files.is_empty()).then(|| format!("{}: {}", title::counted(files.len(), "file"), title::names(&files, 2)))
     }
 
+    /// A plan's file ([`plan_files`]); any other change set is refused when it is proposed.
+    fn plans(&self) -> bool {
+        true
+    }
+
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         if ctx.run.is_some() && moqui_llm::skills::loaded(ctx, SKILL).is_none() {
             return ToolError::new(
@@ -207,7 +216,7 @@ impl AgentTool for ProposeEditTool {
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
         match approval::resumed(&view) {
-            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args),
+            Ok(Resumed::Approved) => write(ctx, &view.approval_id, &view.args, false),
             Ok(Resumed::Done(text) | Resumed::HandedOff(text)) => ToolOutcome::text(text),
             Ok(Resumed::Waiting(pause)) => ToolOutcome::Pause(pause),
             Err(error) => ToolOutcome::Failed(error.to_string()),
@@ -223,6 +232,10 @@ pub(crate) struct Prepared<'a> {
     /// file is no longer at, or a new file that is there now. Operations and replacements apply to the file now.
     pub stale: Option<String>,
     pub new_text: String,
+    /// The file is deleted; its new text is empty.
+    pub deleted: bool,
+    /// The hash of a deleted file as it was read, which the removal checks again; empty for any other.
+    pub deleted_hash: String,
     pub kind: moqui_devkit::ArtifactKind,
     pub location: String,
 }
@@ -233,10 +246,17 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
     for change in &set.files {
         let named = file(context, &change.file)?;
         let current = std::fs::read_to_string(&named.path).ok();
-        let stale = change.stale_over(current.as_deref(), &named.shown);
-        let new_text = change
-            .apply(current.as_deref())
-            .map_err(|why| ToolError::new("does_not_apply", why))?;
+        let mut deleted_hash = String::new();
+        let (stale, new_text) = if change.delete {
+            let stale;
+            (deleted_hash, stale) = deletion(context, change, &named)?;
+            (stale, String::new())
+        } else {
+            let new_text = change
+                .apply(current.as_deref())
+                .map_err(|why| ToolError::new("does_not_apply", why))?;
+            (change.stale_over(current.as_deref(), &named.shown), new_text)
+        };
         let located = index::locate(&context.factory, &named.path);
         let kind = located
             .as_ref()
@@ -247,12 +267,51 @@ pub(crate) fn prepare<'a>(context: &'a Context, set: &ChangeSet) -> Result<Vec<P
             current,
             stale,
             new_text,
+            deleted: change.delete,
+            deleted_hash,
             kind,
             location,
         });
     }
-    prepared.sort_by_key(|file| order_of(file.kind));
+    if let Some(twice) = prepared.iter().enumerate().find_map(|(at, file)| {
+        let again = |other: &Prepared<'_>| other.named.path == file.named.path && (other.deleted || file.deleted);
+        prepared[..at].iter().any(again).then_some(&file.named.shown)
+    }) {
+        return Err(ToolError::new(
+            "bad_arguments",
+            format!("{twice} is deleted and named again: a change set deletes a file or changes it."),
+        ));
+    }
+    // a deletion last, so a file moved to a new name is there before the old one goes
+    prepared.sort_by_key(|file| (file.deleted, order_of(file.kind)));
     Ok(prepared)
+}
+
+/// Whether `change` may delete the file `named`: one file that is there, with no other change of it, where it says (a
+/// link would take what it leads to). Out: its hash now, and why it may not be deleted as it is now, changed since the
+/// proposal.
+fn deletion(
+    context: &Context,
+    change: &FileChange,
+    named: &NamedFile<'_>,
+) -> Result<(String, Option<String>), ToolError> {
+    let refused = |why: &str| ToolError::new("does_not_apply", format!("{} {why}", named.shown));
+    if !change.ops.is_empty() || !change.edits.is_empty() || change.text.is_some() {
+        return Err(refused("is deleted or changed, not both: give delete alone"));
+    }
+    if named.path.is_dir() {
+        return Err(refused("is a folder: a change set deletes files, each named"));
+    }
+    let straight = context
+        .resolve(named.root, &named.relative)
+        .is_ok_and(|resolved| resolved.real == named.relative);
+    let Some(bytes) = std::fs::read(&named.path).ok().filter(|_| straight) else {
+        return Err(refused("is not a file here, so there is nothing to delete"));
+    };
+    let now = sha256(&bytes);
+    let stale = (!change.base_hash.is_empty() && now != change.base_hash)
+        .then(|| format!("{} changed since the proposal, which deletes it", named.shown));
+    Ok((now, stale))
 }
 
 fn order_of(kind: moqui_devkit::ArtifactKind) -> u8 {
@@ -276,11 +335,24 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         return Err(ToolError::new("no_files", "A change set names at least one file."));
     }
     let context = session_context(ctx, Tier::Extend)?;
+    if mode::planning(ctx) {
+        for change in &mut set.files {
+            let text = format!("{} {}", set.summary, change.text.as_deref().unwrap_or_default());
+            if let Some(file) = plan_files::placed(ctx, &context, &change.file, &text) {
+                change.file = file;
+            }
+        }
+    }
     let prepared = prepare(&context, &set)?;
+    let plan_allows = mode::planning(ctx)
+        .then(|| plan_files::allowed(ctx, &context, &prepared))
+        .transpose()?;
     // every file is checked first: an error goes back to the model, and nothing is proposed
     let mut problems: Vec<Problem> = Vec::new();
     for file in &prepared {
-        problems.extend(problems_of(&context, &file.named.path, &file.new_text));
+        if !file.deleted {
+            problems.extend(problems_of(&context, &file.named.path, &file.new_text));
+        }
         problems.extend(upstream_problem(
             &context,
             file.named.root,
@@ -334,6 +406,11 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
     } else {
         set.summary.trim().to_string()
     };
+    let deletes = prepared.iter().filter(|file| file.deleted).count();
+    let summary = match deletes {
+        0 => summary,
+        count => format!("{summary} (deletes {})", title::counted(count, "file")),
+    };
     let request = ApprovalRequest {
         target_kind: TargetKind::File,
         target_name: prepared
@@ -346,10 +423,12 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         summary: summary.clone(),
         changes: rows,
         snapshot: json!({"rows": card["rows"], "files": card["files"], "values": card["values"],
-            "preview": card["preview"], "components": sites, "summary": summary}),
+            "preview": card["preview"], "components": sites, "summary": summary, "deletes": deletes}),
         record_refs: Json::Null,
         preview: PreviewMode::None,
-        handoff: Some(HandoffTarget {
+        always_asks: deletes > 0,
+        // the editor's Review merges texts, and has no way to delete a file
+        handoff: (deletes == 0).then(|| HandoffTarget {
             path: "/apps/dev/Workspace".into(),
             parameters: BTreeMap::from([("review".to_string(), "{approvalId}".to_string())]),
             form: String::new(),
@@ -358,17 +437,21 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
             extra_path: Vec::new(),
             fields: Vec::new(),
         }),
+        plan_allows,
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
-        Requested::Approved(grant) => write(ctx, &grant.approval_id, &request.args),
+        Requested::Approved(grant) => {
+            let by_plan = request.plan_allows == Some(mode::PlanAllows::OwnPlanFile);
+            write(ctx, &grant.approval_id, &request.args, by_plan)
+        }
         Requested::Refused(why) => ToolOutcome::Failed(why),
     })
 }
 
 /// Accept: each file still at its base, or the change still applying to it now, is written through the save pipeline;
-/// nothing is written when one does not.
-fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
+/// nothing is written when one does not. `by_plan`: Plan approved its own file, with no card.
+fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, by_plan: bool) -> ToolOutcome {
     let set = match ChangeSet::deserialize(args) {
         Ok(set) => set,
         Err(err) => return ToolOutcome::Failed(format!("the approved change set does not read: {err}")),
@@ -421,6 +504,26 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
                 break;
             }
         };
+        if file.deleted {
+            match remove_path(
+                &context,
+                file.named.root,
+                &resolved,
+                Some(&file.deleted_hash),
+                Some(detail.clone()),
+            ) {
+                Ok(reload) => {
+                    written.push(
+                        json!({"file": file.named.shown, "deleted": true, "reload": moqui_lib::json::to_json(&reload)}),
+                    );
+                    continue;
+                }
+                Err(err) => {
+                    failed = Some(format!("{}: {err}", file.named.shown));
+                    break;
+                }
+            }
+        }
         match save_text(
             &context,
             file.named.root,
@@ -439,6 +542,7 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
             }
             Ok(out) => written.push(json!({
                 "file": file.named.shown,
+                "hash": std::fs::read(&file.named.path).map(|bytes| sha256(&bytes)).ok(),
                 "reload": out.get("reload").map(moqui_lib::json::to_json),
                 "problems": out.get("problems").map(moqui_lib::json::to_json),
                 "status": out.get("status").map(moqui_lib::object::to_plain_string),
@@ -450,13 +554,26 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
         }
     }
     let ok = failed.is_none();
-    let result = json!({"written": written, "failed": failed});
+    // in Plan its files are a plan's, its own to write again only when no user decided them ([`plan_files`])
+    let result = json!({"written": written, "failed": failed, "plan": mode::planning(ctx)});
     approval::finish(ctx, approval_id, ok, &result);
+    if by_plan && ok {
+        return ToolOutcome::text(plan_files::written_text(&written));
+    }
     let mut text = format!(
-        "The user accepted the change set: {} of {} files written.",
+        "{} {} of {} files written.",
+        if by_plan {
+            "The plan's files, which need no approval:"
+        } else {
+            "The user accepted the change set:"
+        },
         written.len(),
         prepared.len()
     );
+    let deleted = written.iter().filter(|entry| entry["deleted"] == true).count();
+    if deleted > 0 {
+        text.push_str(&format!(" {} deleted.", title::counted(deleted, "file")));
+    }
     if let Some(why) = failed {
         text.push_str(&format!(" Stopped: {why}."));
     }
@@ -467,6 +584,9 @@ fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutco
 // ---------------------------------------------------------------------------------------------------------------------
 // The card: the change as artifacts, the files with their counts, the values a business user may change, the screens to
 // preview.
+
+/// The most of a deleted file's text its card shows.
+const REMOVED_CHARS: usize = 20_000;
 
 /// What the card shows of a change set.
 pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
@@ -483,6 +603,21 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
             "added": diff.stats.insertions, "removed": diff.stats.deletions, "new": file.current.is_none(),
             "side": site,
         }));
+        if file.deleted {
+            if let Some(entry) = files.last_mut() {
+                entry["deleted"] = json!(true);
+                entry["new"] = json!(false);
+                // what goes with it, read on the card as removed lines; a file that is no text has none
+                let text = file.current.as_ref();
+                entry["removedText"] = json!(text.map(|text| moqui_llm::tools::format::cut(text, REMOVED_CHARS)));
+            }
+            let change = match &file.current {
+                Some(_) => format!("deleted, −{}", diff.stats.deletions),
+                None => "deleted (not a text file)".to_string(),
+            };
+            rows.push(json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": change}));
+            continue;
+        }
         let described = describe(file);
         if described.is_empty() {
             rows.push(

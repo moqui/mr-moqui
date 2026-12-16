@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <entity-facade-xml type="seed">
     <moqui.agent.AgentDefinition agentId="dev" agentName="Dev Assist" featureId="assist" reasoningLevel="medium"
             maxSteps="200" maxRunSeconds="3600" minContextWindow="131072" surfaces="drawer,chat,tui" startPath="/apps/dev" canvasDialects="openui,screen-xml,qvue-screen"
-            constitutionDomains="dev" instructionsLocation="component://dev-aide/prompt/dev.md"
+            constitutionDomains="dev" modes="manual,plan,auto" instructionsLocation="component://dev-aide/prompt/dev.md"
+            planInstructionsLocation="component://dev-aide/prompt/dev-plan.md"
             description="Changes and extends Moqui components on this dev instance: finds artifacts, reads and checks files, proposes change sets you accept or review, tries services in the sim."/>
 </entity-facade-xml>

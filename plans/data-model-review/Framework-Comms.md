@@ -121,7 +121,8 @@ So 49 definitions leave (48 and `AgentProject`, whose one check goes with it or 
 `ClientPairingCode` moved into the framework's `EdgeEntities.xml` beside `EdgePairingCode`. `AgentCodeSetting` and
 `AgentCodePolicy` became `InstancePreference` rows (3.4). `AgentCodeEntities.xml` keeps the five with code
 (`AgentConversationUser`, `AgentCodeCommand`, `AgentCodeChange`, `AgentCodeEffect`, `AgentConversationTag`), and
-`AgentCodeExtensions.xml` the 16 fields of `AgentConversation`; the 82 other extension fields are in the design file,
+`AgentCodeExtensions.xml` the fields of `AgentConversation` with code; the 78 other extension fields are in the design file
+(82 at the move; the four mode fields of `AgentRun` and `AgentTrigger` are the framework's since Assist's modes),
 and so are `AgentApproval`'s nine skill-change fields, as the extension `AgentSkillChangeApproval [approvalId]` they
 return as. `AgentGuestShare`, `AgentProjectScript` and `AgentWebhook` left the mesh guard list with them (the lint refuses a
 guarded name with no entity); the design file says they go back on it when they return. The enumerations of `data/AgentCodeTypeData.xml` were not sorted.

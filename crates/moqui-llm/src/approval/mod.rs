@@ -31,10 +31,13 @@
 
 pub mod handoff;
 pub(crate) mod learn;
+pub mod mode;
 pub mod preview;
 pub mod steps;
 pub mod ticket;
 
+#[cfg(test)]
+pub(crate) mod plan_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +50,7 @@ use moqui_lib::object::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use self::mode::Mode;
 use crate::prompt::Surface;
 use crate::run::context::TurnContext;
 use crate::run::{self, in_tx, quietly, EventSink, Hold};
@@ -173,6 +177,9 @@ pub enum TargetKind {
     /// A change set of files (plans/archive/design-dev-aide.md 13.3): the arguments are the files with their base hashes and
     /// texts; the snapshot's `changeSet` is what the card shows. Review hands it to the editor.
     File,
+    /// A plan ([`crate::tools::plan`]): the arguments are its title, summary, steps and text. Approving it ends Plan and
+    /// runs nothing.
+    Plan,
 }
 
 impl TargetKind {
@@ -182,7 +189,13 @@ impl TargetKind {
             TargetKind::Service => "service",
             TargetKind::Tool => "tool",
             TargetKind::File => "file",
+            TargetKind::Plan => "plan",
         }
+    }
+
+    /// Whether the sim can run it.
+    pub fn in_sim(self) -> bool {
+        matches!(self, TargetKind::Screen | TargetKind::Service)
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -191,6 +204,7 @@ impl TargetKind {
             TargetKind::Service,
             TargetKind::Tool,
             TargetKind::File,
+            TargetKind::Plan,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text.trim())
@@ -275,6 +289,10 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
+    /// Only a person decides it: no policy approves it (a file's deletion).
+    pub always_asks: bool,
+    /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
+    pub plan_allows: Option<mode::PlanAllows>,
 }
 
 /// What [`request`] came to.
@@ -282,7 +300,7 @@ pub struct ApprovalRequest {
 pub enum Requested {
     /// The run pauses for the user's decision: the tool returns it as [`crate::tools::ToolOutcome::Pause`].
     Pause(Pause),
-    /// A background agent's policy approved it: the tool runs it now, through [`begin`] with the grant's id.
+    /// A background agent's policy approved it, or Plan its own file: the tool runs it now, through [`begin`] with the grant's id.
     Approved(Grant),
     /// It cannot be approved here (the agent may not write, nobody can be asked, the row could not be written): the
     /// model reads why, and nothing was changed.
@@ -381,6 +399,18 @@ impl ApprovalView {
             .and_then(|target| serde_json::from_value(target.clone()).ok())
     }
 
+    /// A plan's card: the plan as it would be approved, its artifact, and the modes it may be approved with (`next`).
+    fn plan(&self) -> Json {
+        if self.target_kind != TargetKind::Plan {
+            return Json::Null;
+        }
+        let mut plan = self.args.clone();
+        for key in ["artifactId", "next"] {
+            plan[key] = self.snapshot["plan"][key].clone();
+        }
+        plan
+    }
+
     /// What a card shows: never the hash.
     pub fn to_json(&self) -> Json {
         json!({
@@ -403,6 +433,7 @@ impl ApprovalView {
             "result": self.result,
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
+            "plan": self.plan(),
             // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
             // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
             "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
@@ -491,11 +522,15 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// (its write rule, or a DESTRUCTIVE call without `allowDestructive`), when the call has no run, or when nobody can be
 /// asked and no policy decides; approved at once by a policy rule of a background agent; else a Pending row, the
 /// `approval.requested` event and a pause. A tool with `previewMode` always (or a DESTRUCTIVE one that has not turned
-/// it off) is previewed first when the sim is available.
+/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    if let Some(why) = mode::check(ctx, request) {
+        return Requested::Refused(why);
+    }
     let rule = ctx.approvals.write_rule;
     let class = request.classification;
-    if !rule.offered || (class == Classification::Destructive && !rule.allow_destructive) {
+    let is_plan = request.target_kind == TargetKind::Plan;
+    if !is_plan && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive)) {
         return Requested::Refused(format!(
             "this agent may not make {} calls with {}, so nothing was changed",
             class.as_str(),
@@ -507,8 +542,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             "a write needs a run that can wait for the user's approval, so nothing was changed".to_string(),
         );
     };
-    let policy =
+    let by_mode = mode::approves(ctx, request);
+    let by_policy =
         (ctx.approvals.mode == ApprovalMode::Policy && is_background(ctx)) || ctx.approvals.mcp_policy.is_some();
+    let policy = by_mode || (by_policy && !request.always_asks);
     let what = if request.summary.is_empty() {
         request.target_name.clone()
     } else {
@@ -530,7 +567,12 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
     };
     let now = run::now_millis();
-    let expires = now + i64::from(ctx.approvals.ttl_minutes.max(1)) * 60_000;
+    let ttl_minutes = if is_plan {
+        crate::facade(&factory).conf().limits.plan_ttl_minutes
+    } else {
+        ctx.approvals.ttl_minutes
+    };
+    let expires = now + i64::from(ttl_minutes.max(1)) * 60_000;
     let hash = approval_hash(
         &ctx.user.user_id,
         &ctx.agent.agent_id,
@@ -542,6 +584,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     // a change set's snapshot is what its card shows: the artifacts, the files and their counts
     let mut snapshot = if request.target_kind == TargetKind::File {
         json!({"summary": what, "changes": request.changes, "changeSet": request.snapshot})
+    } else if is_plan {
+        json!({"summary": what, "changes": request.changes, "plan": request.snapshot})
     } else {
         // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
         let mut record = request.snapshot.clone();
@@ -579,7 +623,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
             },
         )
     });
+    let channel = if by_mode { Channel::Mode } else { Channel::Policy };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
+        _ if by_mode => Mode::Plan.as_str().to_string(),
         (Some(exposure), _) => exposure.clone(),
         (None, Some(sequence)) => format!("AgentToolPolicy {}#{sequence}", ctx.agent.agent_id),
         (None, None) => format!("AgentToolPolicy {}", ctx.agent.agent_id),
@@ -617,7 +663,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                         row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
                         row.set("decisionUserId", Value::string(&ctx.user.user_id));
                         row.set("decisionDate", run::stamp(now));
-                        row.set("decisionChannel", Value::string(Channel::Policy.as_str()));
+                        row.set("decisionChannel", Value::string(channel.as_str()));
                         row.set("policy", Value::string(name));
                     }
                     None => row.set("statusId", Value::string(ApprovalStatus::Pending.status_id())),
@@ -644,7 +690,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         ctx.events.emit(
             "approval.decided",
             json!({"approvalId": approval_id, "toolCallId": tool_call_id, "decision": "approve",
-                "status": ApprovalStatus::Approved.as_str(), "channel": Channel::Policy.as_str(), "policy": name}),
+                "status": ApprovalStatus::Approved.as_str(), "channel": channel.as_str(), "policy": name,
+                "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
         );
         return Requested::Approved(Grant {
             approval_id,
@@ -667,8 +714,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     }
     // a tool call's write (another system's, a canvas Mutation) has no sim preview
     // a change set previews on the canvas, not in the sim
-    card["canPreview"] =
-        json!(!matches!(request.target_kind, TargetKind::Tool | TargetKind::File) && preview::available(&facade));
+    // a plan has its services tried while it is made
+    card["canPreview"] = json!(request.target_kind.in_sim() && preview::available(&facade));
     ctx.events
         .signal(json!({"runId": run.run_id, "conversationId": run.conversation_id,
         "approvalId": approval_id, "event": "approval.requested", "summary": what}));
@@ -828,6 +875,9 @@ pub fn resumed(view: &ApprovalView) -> Result<Resumed, Error> {
             Some(member) => Resumed::Done(rejected_by_member_text(member)),
             None => Resumed::Done(rejected_text(view.feedback.as_deref())),
         },
+        ApprovalStatus::Expired if view.target_kind == TargetKind::Plan => {
+            Resumed::Done(crate::tools::plan::EXPIRED.to_string())
+        }
         ApprovalStatus::Expired => {
             Resumed::Done("The approval expired before the user decided, so nothing was saved.".to_string())
         }
@@ -1118,6 +1168,8 @@ pub enum Channel {
     Link,
     /// A background agent's policy rule.
     Policy,
+    /// The conversation's mode ([`mode`]): a plan's file written in Plan.
+    Mode,
     /// The user's click on a Button a canvas drew (open question 13: the click is the approval).
     Canvas,
     /// A confirmation number from a registered mesh address inside its unlocked admin session
@@ -1133,6 +1185,7 @@ impl Channel {
             Channel::Tui => "tui",
             Channel::Link => "link",
             Channel::Policy => "policy",
+            Channel::Mode => "mode",
             Channel::Canvas => "canvas",
             Channel::Mesh => "mesh",
         }
@@ -1287,6 +1340,9 @@ pub enum Decision {
     /// they replace the proposed ones, and the hash is bound to them; the tool checks them again before it runs them.
     /// A screen write is edited in the screen instead.
     Approve { arguments: Option<Json> },
+    /// Approve a plan, and work in `mode` from here on ([`mode`]); [`Decision::Approve`] of a plan is Manual. Its
+    /// rejection keeps planning, with the feedback. `arguments` are the user's edits of the plan.
+    ApprovePlan { mode: Mode, arguments: Option<Json> },
     /// Do not run it; the feedback is the agent's next task.
     Reject { feedback: String },
     /// Edit in screen: the user's page gets the proposed values and the user saves it themselves.
@@ -1296,7 +1352,7 @@ pub enum Decision {
 impl Decision {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Decision::Approve { .. } => "approve",
+            Decision::Approve { .. } | Decision::ApprovePlan { .. } => "approve",
             Decision::Reject { .. } => "reject",
             Decision::Edit => "edit",
         }
@@ -1423,7 +1479,7 @@ pub(crate) fn decider_may_write(
         TargetKind::Service => moqui_core::service::call::ToolService::of(target_name)
             .map_err(|_| refused(target_name))
             .and_then(|service| crate::tools::catalog::user_permitted(&service).map_err(|_| refused(target_name))),
-        TargetKind::Tool | TargetKind::File => Err(refused(target_name)),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(refused(target_name)),
     }
 }
 
@@ -1464,11 +1520,16 @@ fn decide_in(
     let expired = view.expires.is_some_and(|at| at <= now);
     let (false, Some(run)) = (expired, waiting) else {
         expire_one(factory, facade, &view)?;
-        return Err(DecideError::Refused(if expired {
-            "this approval expired, so nothing was saved".to_string()
-        } else {
-            "the agent no longer waits for this approval, so nothing was saved".to_string()
-        }));
+        return Err(DecideError::Refused(
+            if expired && view.target_kind == TargetKind::Plan {
+                "this plan waited too long for an approval; it is kept, so ask the agent to present it again"
+                    .to_string()
+            } else if expired {
+                "this approval expired, so nothing was saved".to_string()
+            } else {
+                "the agent no longer waits for this approval, so nothing was saved".to_string()
+            },
+        ));
     };
     let mut fields: Vec<(&str, Value)> = vec![
         ("decisionUserId", Value::string(&decider.user_id)),
@@ -1481,7 +1542,9 @@ fn decide_in(
     let member = view.user_id != decider.user_id;
     if member {
         let edits = match decision {
-            Decision::Approve { arguments } => arguments.as_ref().is_some_and(|edited| *edited != view.args),
+            Decision::Approve { arguments } | Decision::ApprovePlan { arguments, .. } => {
+                arguments.as_ref().is_some_and(|edited| *edited != view.args)
+            }
             Decision::Edit => true,
             Decision::Reject { .. } => false,
         };
@@ -1492,7 +1555,7 @@ fn decide_in(
             ));
         }
         // SEC-AI-01 (the user's decision): a member approves only a write they may make themselves
-        if matches!(decision, Decision::Approve { .. }) {
+        if decision.as_str() == "approve" {
             let permitted = moqui_core::user::as_user(&decider.user_id, || {
                 decider_may_write(factory, view.target_kind, &view.target_name, &view.args)
             });
@@ -1501,14 +1564,24 @@ fn decide_in(
             }
         }
     }
+    let next = next_mode(facade, &view, decision)?;
     let (to, text) = match decision {
+        Decision::Edit if view.target_kind == TargetKind::Plan => {
+            return Err(DecideError::Refused(
+                "a plan is not edited in a screen: change its file, or send it back with what to change".to_string(),
+            ));
+        }
         Decision::Edit => return handoff::start(factory, facade, &view, &run, decider),
-        Decision::Approve { arguments } => {
+        Decision::Approve { arguments } | Decision::ApprovePlan { arguments, .. } => {
             if let Some(edited) = arguments.as_ref().filter(|edited| **edited != view.args) {
                 if view.target_kind == TargetKind::Screen {
                     return Err(DecideError::Refused(
                         "a screen write is edited in the screen: use Edit in screen".to_string(),
                     ));
+                }
+                // a plan that does not read is refused while it still waits: approving it would end Plan
+                if view.target_kind == TargetKind::Plan {
+                    crate::tools::plan::check_edit(&view.args, edited).map_err(DecideError::Refused)?;
                 }
                 let tool_name = tool_name_of(facade, &view.tool_call_id)?;
                 let hash = approval_hash(
@@ -1545,6 +1618,9 @@ fn decide_in(
         if move_status(facade, approval_id, &[ApprovalStatus::Pending], to, fields)?.is_none() {
             return Ok(false);
         }
+        if let Some(next) = next {
+            mode::choose(facade, &run.conversation_id, next)?;
+        }
         run::add_input(
             facade,
             &view.run_id,
@@ -1557,7 +1633,8 @@ fn decide_in(
         sink.emit(
             "approval.decided",
             json!({"approvalId": approval_id, "toolCallId": view.tool_call_id, "decision": decision.as_str(),
-                "status": to.as_str(), "channel": decider.channel.as_str(), "feedback": feedback}),
+                "status": to.as_str(), "channel": decider.channel.as_str(), "feedback": feedback,
+                "mode": next.map(Mode::as_str)}),
         );
         sink.signal(
             json!({"runId": view.run_id, "approvalId": approval_id, "event": "approval.decided",
@@ -1583,6 +1660,26 @@ fn decide_in(
         status: to,
         handoff_id: None,
     })
+}
+
+/// The mode an approved plan goes on in; `None` for any other decision. Approving it approves no write.
+fn next_mode(facade: &EntityFacade, view: &ApprovalView, decision: &Decision) -> Result<Option<Mode>, DecideError> {
+    let next = match (view.target_kind, decision) {
+        (TargetKind::Plan, Decision::Approve { .. }) => Mode::Manual,
+        (TargetKind::Plan, Decision::ApprovePlan { mode, .. }) => *mode,
+        (_, Decision::ApprovePlan { .. }) => {
+            return Err(DecideError::Refused("only a plan is approved with a mode".to_string()));
+        }
+        _ => return Ok(None),
+    };
+    if next == Mode::Plan {
+        return Err(DecideError::Refused(
+            "an approved plan is done, not planned: choose manual, or send it back with what to change".to_string(),
+        ));
+    }
+    let agent = run::AgentDef::load(facade, &view.agent_id)?.unwrap_or_default();
+    mode::choosable(&agent, next).map_err(DecideError::Refused)?;
+    Ok(Some(next))
 }
 
 /// The requester rejected a write with feedback (plan 7.5): the feedback becomes a lesson of theirs on the write's screen
@@ -1632,6 +1729,19 @@ fn tool_name_of(facade: &EntityFacade, tool_call_id: &str) -> Result<String, Err
         .one()?
         .and_then(|row| text_of(&row, "toolName"))
         .unwrap_or_default())
+}
+
+/// Expire the approval of a plan whose wait ran out, with its event, in the transaction in place.
+pub(crate) fn expire_plan(facade: &EntityFacade, sink: &mut EventSink, view: &ApprovalView) -> Result<(), Error> {
+    let to = ApprovalStatus::Expired;
+    if move_status(facade, &view.approval_id, &[ApprovalStatus::Pending], to, Vec::new())?.is_some() {
+        sink.emit(
+            "approval.decided",
+            json!({"approvalId": view.approval_id, "toolCallId": view.tool_call_id, "decision": "expire",
+                "status": to.as_str()}),
+        );
+    }
+    Ok(())
 }
 
 /// Expire one Pending approval that can no longer be decided, with its event.

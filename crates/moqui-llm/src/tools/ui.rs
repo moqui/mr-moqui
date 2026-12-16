@@ -105,6 +105,9 @@ impl AgentTool for WriteUi {
                 .map(str::to_string)
                 .filter(|text| !text.trim().is_empty())
         };
+        if let Some(refused) = text("run").and_then(|_| approval::mode::refuse(ctx)) {
+            return refused;
+        }
         let kind = text("kind").unwrap_or_else(|| "openui".to_string());
         let Some(dialect) = ui::dialect(&kind) else {
             return ToolError::new(
@@ -360,6 +363,8 @@ fn propose_run(
         record_refs: Json::Null,
         preview: PreviewMode::None,
         handoff: None,
+        always_asks: false,
+        plan_allows: None,
     };
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),

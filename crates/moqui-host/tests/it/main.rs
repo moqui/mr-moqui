@@ -121,6 +121,8 @@ mod notws;
 mod opensearch_start;
 mod pdf;
 mod pg_external;
+#[cfg(feature = "devtools")]
+mod plan_mode;
 mod presenter_worker;
 mod query_rest;
 mod qvt_report;

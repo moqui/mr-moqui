@@ -42,6 +42,8 @@ pub(crate) const FIELDS: &[&str] = &[
     "description",
     "instructions",
     "instructionsLocation",
+    "modes",
+    "planInstructionsLocation",
     "roleGroupId",
     "runAsUserId",
     "chatUserId",
@@ -225,6 +227,16 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             names.join(",")
         }
+        "modes" => {
+            let names = list_of(text);
+            if let Some(unknown) = names
+                .iter()
+                .find(|name| crate::approval::mode::Mode::parse(name).is_none())
+            {
+                return Err(format!("{unknown} is not a mode: manual, plan or auto"));
+            }
+            names.join(",").to_lowercase()
+        }
         "constitutionDomains" => {
             let names = list_of(text);
             if let Some(bad) = names
@@ -284,7 +296,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             text.to_string()
         }
-        "instructionsLocation" => {
+        "instructionsLocation" | "planInstructionsLocation" => {
             // read into every prompt of the agent: a component's Markdown file, never a file or database location
             let plain = text.starts_with("component://")
                 && text.ends_with(".md")
@@ -292,7 +304,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
                 && !text.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\');
             if !plain {
                 return Err(format!(
-                    "instructionsLocation is a component's Markdown file (component://name/prompt/file.md), not {text}"
+                    "{field} is a component's Markdown file (component://name/prompt/file.md), not {text}"
                 ));
             }
             text.to_string()

@@ -454,11 +454,14 @@ impl AgentTool for RunTool {
 
     /// As the tool it names says.
     fn runs_again(&self, args: &Json) -> bool {
-        let empty = json!({});
+        let (Some(name), Some(parameters)) = (args["name"].as_str().map(str::trim), parameters_of(args)) else {
+            return false;
+        };
+        // a service's write has its approval, which keeps it from running again
         super::registered()
             .iter()
-            .find(|tool| args["name"].as_str() == Some(tool.spec().name.as_str()))
-            .is_none_or(|tool| tool.runs_again(args.get("parameters").unwrap_or(&empty)))
+            .find(|tool| tool.spec().name == name)
+            .is_none_or(|tool| super::runs_again(tool.as_ref(), &parameters))
     }
 
     fn resume(&self, ctx: &mut TurnContext<'_>, args: Json, input: &ToolInput) -> ToolOutcome {
@@ -616,6 +619,16 @@ fn claim(ctx: &TurnContext<'_>, entry: &Entry) -> Result<(), ToolError> {
     }
 }
 
+/// The parameters of a call of run_tool: an object, given as one or as its JSON text; none for neither.
+fn parameters_of(args: &Json) -> Option<Json> {
+    match args.get("parameters") {
+        None | Some(Json::Null) => Some(json!({})),
+        Some(Json::Object(map)) => Some(Json::Object(map.clone())),
+        Some(Json::String(text)) => serde_json::from_str::<Json>(text).ok().filter(Json::is_object),
+        Some(_) => None,
+    }
+}
+
 /// The entry `args` name and its parameters as an object, or the error the model reads: no name, not in the catalog,
 /// not one this agent may run.
 fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolError> {
@@ -626,25 +639,12 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ToolError::new("no_name", "Call run_tool with name, a tool name from find_tools."))?;
-    let parameters = match args.get("parameters") {
-        None | Some(Json::Null) => json!({}),
-        Some(Json::Object(map)) => Json::Object(map.clone()),
-        Some(Json::String(text)) => match serde_json::from_str::<Json>(text) {
-            Ok(Json::Object(map)) => Json::Object(map),
-            _ => {
-                return Err(ToolError::new(
-                    "arguments",
-                    "parameters must be a JSON object of parameter names and values.",
-                ))
-            }
-        },
-        Some(_) => {
-            return Err(ToolError::new(
-                "arguments",
-                "parameters must be a JSON object of parameter names and values.",
-            ))
-        }
-    };
+    let parameters = parameters_of(args).ok_or_else(|| {
+        ToolError::new(
+            "arguments",
+            "parameters must be a JSON object of parameter names and values.",
+        )
+    })?;
     let catalog = catalog_of(ctx, &facade)?;
     let Some(entry) = catalog.get(name) else {
         return Err(unknown(name, &catalog));
@@ -663,6 +663,27 @@ fn prepare(ctx: &TurnContext<'_>, args: &Json) -> Result<(Entry, Json), ToolErro
         ));
     }
     Ok((entry.clone(), parameters))
+}
+
+/// The service tool `call` (`{name, parameters}`) would run, checked as `run_tool` checks it, for a sim run
+/// ([`super::plan_try`]): its name in the catalog, its service and the parameters the service gets.
+pub(super) fn sim_call(
+    ctx: &TurnContext<'_>,
+    call: &Json,
+) -> Result<(String, String, BTreeMap<String, Value>), ToolError> {
+    let (entry, parameters) = prepare(ctx, call)?;
+    let Target::Service(exposure) = &entry.target else {
+        return Err(ToolError::new(
+            "not_in_sim",
+            format!("{} is not a service tool, so it cannot be tried.", entry.name),
+        ));
+    };
+    let checked = check_call(ctx, &entry, exposure, &parameters)?;
+    // a record that is not there may be one an earlier call makes: the sim says
+    entity_target(&facade()?, &checked.service, &entry.name, &checked.cleaned)
+        .map(|_| ())
+        .or_else(|error| if error.code == "not_found" { Ok(()) } else { Err(error) })?;
+    Ok((entry.name.clone(), exposure.service_name.clone(), checked.cleaned))
 }
 
 /// Call an add-on tool of the catalog as itself: a READ under a fence of its own, a write with the fence lifted (it asks
@@ -685,6 +706,9 @@ fn run_add_on(
         )
         .ignored(repaired.ignored)
         .outcome();
+    }
+    if let Some(refused) = input.is_none().then(|| approval::mode::before(ctx, tool)).flatten() {
+        return refused;
     }
     let call = |ctx: &mut TurnContext<'_>| match input {
         Some(input) => tool.resume(ctx, repaired.args.clone(), input),
@@ -735,8 +759,22 @@ struct Checked {
 }
 
 /// The precheck of a service call: the parameters repaired against the tool's schema, date phrases resolved in the
-/// user's time zone, then validated and converted as the service does; the user's permission.
+/// user's time zone, then validated and converted as the service does; the user's permission; and the record an
+/// entity-auto write names.
 fn check_service(
+    ctx: &TurnContext<'_>,
+    entry: &Entry,
+    exposure: &catalog::Exposure,
+    parameters: &Json,
+) -> Result<Checked, ToolError> {
+    let mut checked = check_call(ctx, entry, exposure, parameters)?;
+    // Check permission before the row lookup, so a refused tool is not an existence oracle.
+    checked.record = entity_target(&facade()?, &checked.service, &entry.name, &checked.cleaned)?;
+    Ok(checked)
+}
+
+/// [`check_service`] but for the record.
+fn check_call(
     ctx: &TurnContext<'_>,
     entry: &Entry,
     exposure: &catalog::Exposure,
@@ -790,12 +828,10 @@ fn check_service(
             ));
         }
     }
-    // Check permission before the row lookup, so a refused tool is not an existence oracle.
-    let record = entity_target(&facade, &service, &entry.name, &cleaned)?;
     Ok(Checked {
         service,
         cleaned,
-        record,
+        record: None,
         ignored: repaired.ignored,
         resolved,
     })
@@ -925,6 +961,12 @@ fn run_service(
     exposure: &catalog::Exposure,
     parameters: &Json,
 ) -> ToolOutcome {
+    if let Some(refused) = (!entry.classification.is_read())
+        .then(|| approval::mode::refuse(ctx))
+        .flatten()
+    {
+        return refused;
+    }
     let checked = match check_service(ctx, entry, exposure, parameters) {
         Ok(checked) => checked,
         Err(error) => return error.outcome(),
@@ -1083,6 +1125,8 @@ fn approval_request(
         snapshot,
         preview: exposure.preview,
         handoff: None,
+        always_asks: false,
+        plan_allows: None,
     }
 }
 

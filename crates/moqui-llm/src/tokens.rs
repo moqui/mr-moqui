@@ -21,7 +21,8 @@
 //! ([`super::window`]) works between its high and low watermarks. Counting a request is the last reported prompt tokens
 //! plus the characters added since, divided by `k` ([`Estimator::since`]), so the estimate is only ever off by the new
 //! part. The characters of a request ([`RequestChars::sent`]) are what is sent: message text, tool-call arguments and
-//! names, the reasoning replayed to the model, the tools, the system text and the tail.
+//! names, the reasoning replayed to the model, the tools, the system text and the tail. The tokens of images are not
+//! characters and are counted apart ([`crate::images::tokens`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;

@@ -43,7 +43,7 @@ use super::format::{self, ToolError};
 use super::schema::{object, Property};
 use super::spill;
 use super::suggest;
-use super::{AgentTool, Classification, ToolOutcome, ToolSpec};
+use super::{AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
 
@@ -70,8 +70,8 @@ impl Default for Data {
             Property::optional("order", "string", "Sort field, -field descending"),
             Property::optional("limit", "integer", "Rows, 25 default, 100 max"),
             Property::optional("offset", "integer", "Rows to skip"),
-            Property::optional("artifact", "string", "An earlier large result"),
-            Property::optional("grep", "string", "Artifact lines with this text"),
+            Property::optional("artifact", "string", "A large result, or a file F12"),
+            Property::optional("grep", "string", "Its lines with this text"),
         ]);
         schema["properties"]["fields"]["items"] = serde_json::json!({"type": "string"});
         Self(ToolSpec::new(
@@ -167,7 +167,11 @@ impl AgentTool for Data {
                 grep: grep.as_deref(),
                 budget: ctx.spill.result_cap,
             };
-            read_artifact(ctx, &artifact, &page)
+            match read_attached(ctx, &artifact, &page) {
+                Ok(Some(result)) => return ToolOutcome::Done(result),
+                Ok(None) => read_artifact(ctx, &artifact, &page),
+                Err(error) => Err(error),
+            }
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {
@@ -221,6 +225,30 @@ struct Read<'a> {
 }
 
 // ---- artifacts ----
+
+/// An image or a PDF of the conversation (`F12`, some pages `F12:3-5`): shown, or read by its pages. `None` for what is
+/// read as text.
+fn read_attached(
+    ctx: &TurnContext<'_>,
+    artifact: &str,
+    page: &spill::Page<'_>,
+) -> Result<Option<ToolResult>, ToolError> {
+    let Some(run) = ctx.run.filter(|_| artifact.trim().starts_with(['F', 'f'])) else {
+        return Ok(None);
+    };
+    let factory = apps::factory()
+        .map_err(|_| ToolError::new("unavailable", "The database is not available now. Tell the user."))?;
+    let (resources, user_id) = (factory.resource(), &ctx.user.user_id);
+    crate::assist::pictures::read_attached(
+        resources,
+        &facade()?,
+        user_id,
+        &run.conversation_id,
+        artifact,
+        page,
+        ctx.cancel,
+    )
+}
 
 fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) -> Result<String, ToolError> {
     let missing = || {

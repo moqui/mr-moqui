@@ -130,10 +130,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let agent_list: Vec<Json> = agents
         .iter()
         .map(|(agent, row)| {
-            let tiers: Vec<&str> = registry
-                .usable_tiers(crate::run::step::keeps_local(&registry, agent))
-                .into_iter()
-                .map(|tier| tier.as_str())
+            let usable = registry.usable_tiers(crate::run::step::keeps_local(&registry, agent));
+            let tiers: Vec<&str> = usable.iter().map(|tier| tier.as_str()).collect();
+            // whether the agent's model is sent images, so the composer says so before one is sent to a model that is not
+            let sees = |tier| {
+                crate::run::step::target_of_agent(&registry, agent, tier).map_or(true, |target| target.sees_images())
+            };
+            let sees_by_tier: serde_json::Map<String, Json> = usable
+                .iter()
+                .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))
                 .collect();
             // the user's own name for Assist (crate::name), else the agent's
             let user_name = (agent.agent_id == crate::name::AGENT_ID)
@@ -151,9 +156,13 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 "tier": agent.tier.map(|tier| tier.as_str()),
                 "tierFixed": agent.tier.is_some(),
                 "tiers": tiers,
+                "sees": sees(None),
+                "seesByTier": sees_by_tier,
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
+                // the modes the user may choose; empty is Manual only, with no chip
+                "modes": super::mode::names(agent),
             })
         })
         .collect();
@@ -211,6 +220,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "maxFormValues": super::state::MAX_FORM_VALUES,
             "maxValueChars": super::state::MAX_VALUE_CHARS,
             "approvalTtlMinutes": conf.limits.approval_ttl_minutes,
+            "planTtlMinutes": conf.limits.plan_ttl_minutes,
             // the user's Turns allowed, else the conf's (an agent may set its own)
             "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
@@ -436,6 +446,8 @@ fn run_json(run: &RunRow, row: Option<&EntityValue>, admin: bool) -> Json {
         "outputTokens": run.output_tokens,
         "activeSeconds": run.active_seconds,
         "tier": run.tier.map(|tier| tier.as_str()),
+        // the mode it started with
+        "mode": run.mode.as_str(),
         "errorCode": field("errorCode"),
         "errorText": field("errorText"),
         "cost": if admin { json!(run.cost.to_string()) } else { Json::Null },
@@ -448,13 +460,7 @@ pub(super) fn approval_card(row: &EntityValue, tool: Option<&str>, can_preview: 
     let mut card = view.to_json();
     card["tool"] = json!(tool);
     // a tool call's write (another system's, a canvas Mutation) has no sim preview
-    card["canPreview"] = json!(
-        can_preview
-            && !matches!(
-                view.target_kind,
-                approval::TargetKind::Tool | approval::TargetKind::File
-            )
-    );
+    card["canPreview"] = json!(can_preview && view.target_kind.in_sim());
     card
 }
 
@@ -545,6 +551,14 @@ fn json_field(row: &EntityValue, field: &str) -> Json {
         .unwrap_or(Json::Null)
 }
 
+/// The images a part's data names, as `of` reads them.
+fn data_images(
+    part: &EntityValue,
+    of: impl Fn(&serde_json::Map<String, Json>) -> Vec<crate::images::ImageRef>,
+) -> Vec<crate::images::ImageRef> {
+    json_field(part, "dataJson").as_object().map(of).unwrap_or_default()
+}
+
 /// The part of a message as the thread shows it. A tool call with an approval carries the approval as it stands
 /// (`decided`: id, status, summary), so a decided card is drawn collapsed after a reload or in another tab.
 pub(crate) fn part_json(
@@ -599,6 +613,7 @@ pub(crate) fn part_json(
                 "isError": meta.get("isError").and_then(Json::as_bool).unwrap_or(false),
                 "brief": meta.get("brief"),
                 "text": cut(&crate::usage::redact(&text, extra_keys), STEP_TEXT_CHARS),
+                "images": super::pictures::shown(&data_images(part, crate::images::of_result)),
             })
         }
         "AgpkFile" => {
@@ -612,6 +627,8 @@ pub(crate) fn part_json(
                 "mediaType": text_of(part, "mediaType"),
                 "size": data.get("size"),
                 "fileUrl": text_of(part, "fileUrl"),
+                "image": super::pictures::shown(&data_images(part, |data| crate::images::of_file(data).into_iter().collect()))
+                    .get(0),
             })
         }
         _ => json!({"part": seq, "kind": "data", "data": json_field(part, "dataJson")}),
@@ -677,6 +694,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
     // the messages: the newest `limit` (before `beforeSeq`), in order
     let mut find = quietly(|| facade.find(run::MESSAGE))?
         .eq("conversationId", Value::string(&conversation_id))
+        // the notes that tell the model its mode are not the user's nor the agent's words
+        .condition(Condition::not_equals("role", Value::string(run::mode_note::ROLE)))
         .disable_authz();
     if let Some(before) = before {
         find = find.condition(Condition::less("messageSeq", Value::I64(before)));
@@ -749,7 +768,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 approvals.push(card);
             } else if let Some(id) = text_of(approval_row, "approvalId") {
                 let compact = json!({"approvalId": card["approvalId"], "runId": card["runId"], "toolCallId": card["toolCallId"],
-                    "classification": card["classification"], "targetName": card["targetName"], "summary": card["summary"],
+                    "classification": card["classification"], "targetKind": card["targetKind"], "targetName": card["targetName"],
+                    "summary": card["summary"],
                     "status": card["status"], "decisionChannel": card["decisionChannel"]});
                 decided.insert(id, compact);
             }
@@ -869,6 +889,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "memoryCreate": text_of(&row, "memoryCreate").map(|flag| flag == "Y"),
             // the user asked for its earlier messages to be summarized by the next run (POST summarize)
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
+            "mode": approval::mode::Mode::of(&row).as_str(),
+            "modes": super::mode::of_conversation(caller, &row),
         },
         "activeRun": active,
         "runs": runs,
@@ -881,6 +903,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "queued": queued,
         },
         "canvas": super::canvas::conversation_canvas(caller, &conversation_id),
+        "plan": crate::tools::plan::of_conversation(facade, &conversation_id),
         "context": context_meter(caller, &run_ids, text_of(&row, "agentId").as_deref()),
         "memory": memory_gate(caller, &conversation_id),
         "follow": {

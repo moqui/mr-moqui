@@ -279,16 +279,18 @@ apps session cannot be driven.
   them and nothing else).
 - **What a wait matches.** Only what came after the last input a program sent: a pattern on the output since then, a
   prompt marked since then, so a quick command that ended before its wait counts, and the end marker of the command
-  before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. With
-  no such input yet the whole screen is matched, and in a full-screen program its screen. The answer's `from` is the
-  count it looked from; given as `fromCount`, another call goes on with the same wait and misses nothing between them.
+  before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. A
+  status counts when it was said after that input, or when none is said for 5 s. With no such input yet the whole screen
+  is matched, and in a full-screen program its screen. The answer's `from` is the count it looked from; given as
+  `fromCount`, another call goes on with the same wait and misses nothing between them.
 - **Running a command.** `run#TerminalCommand` types one line at the shell's prompt, waits for its end and answers its
   exit status and its own output as text (`maxChars`, 20,000 by default, with the middle left out). It reads the
   shell's marks (OSC 133), so it needs the shell integration or a shell that writes them, and it refuses a shell without
   them (`noMarks`: send and wait instead), one that is not at its prompt (`busy`: a command or another shell is open in
-  it), and several lines. When its time runs out the command goes on; called again with no text it waits for the same
-  line. A comment has no exit status, nor may a line that does not parse. The marks are output like any other, so a
-  program can write false ones: take the status as what the terminal showed, not as proof.
+  it) or where you have typed since the prompt was shown (`busy` too: it would join your line), and several lines. When
+  its time runs out the command goes on; called again with no text it waits for the same line. A comment has no exit
+  status, nor may a line that does not parse. The marks are output like any other, so a program can write false ones:
+  take the status as what the terminal showed, not as proof.
 - **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
   `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
   `terminal@token-key` (generated into `runtime/.env`), reaches your command lines and shells, only from the server's

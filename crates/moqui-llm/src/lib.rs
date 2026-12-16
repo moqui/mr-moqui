@@ -40,6 +40,7 @@ pub mod conversation;
 pub mod embed;
 pub mod facts;
 pub mod gateway;
+pub mod images;
 pub mod json_mode;
 pub mod local;
 pub mod mcp;

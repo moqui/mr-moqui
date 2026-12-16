@@ -51,6 +51,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   Assist, tool lines that name their files and commands, a watched terminal that keeps its output, image input and
   Qwen4's vision, the page view in place of the TUI, screenshots; with the overlap with PR #287. Plan of 2026-12-15,
   nothing built.
+- [Assist-Upgrades2.md](Assist-Upgrades2.md): for after it: Dev Assist's commands and specs in a container on the
+  session's worktree, fewer approvals there with landing always asked, then workers at the same time, read-only ones
+  first. Plan of 2026-12-15, nothing built.
 - [agent-code/](agent-code/README.md): the features and UI of T3 Code (a coding-agent workbench) on the agent runtime
   (design, Nov 22, 2026, not built): T3's threads, runs, turn items, projects, worktrees, checkpoints, providers and
   scheduled tasks mapped onto `AgentConversation`, `AgentRun` and the other agent entities; provider adapters for

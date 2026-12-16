@@ -167,6 +167,7 @@ fn the_tools_of_every_surface_and_variant_fit_their_budget() {
 fn full_tail(headless: bool) -> TailSpec {
     let long = "x".repeat(500);
     TailSpec {
+        plans: Vec::new(),
         now: Some(
             jiff::civil::date(2026, 10, 21)
                 .at(15, 4, 0, 0)

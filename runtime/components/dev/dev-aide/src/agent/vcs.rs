@@ -85,6 +85,11 @@ impl AgentTool for VcsTool {
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+        if matches!(arg(&args, "action"), Some("commit" | "push")) {
+            if let Some(refused) = approval::mode::refuse(ctx) {
+                return refused;
+            }
+        }
         match run(ctx, &args) {
             Ok(outcome) => outcome,
             Err(error) => error.outcome(),

@@ -23,7 +23,8 @@
 //! `unicode-range` contains a character of the document or of a page margin `content`.
 //!
 //! The same engine previews a PDF ([`PdfRenderer::preview`]): the vendored pdf.js (`webroot/libs/pdfjs`) runs in the
-//! engine's page, draws page 1 to a PNG and reads the text of the first pages. An engine that has no page to run it in
+//! engine's page, draws page 1 to a PNG and reads the text of the first pages, or reads a range of pages one by one and
+//! draws those with no text ([`PdfRenderer::pages`]). An engine that has no page to run it in
 //! keeps the default [`PdfEngine::preview`], which reports that previews are not supported.
 
 use std::borrow::Cow;
@@ -73,6 +74,9 @@ pub const PREVIEW_UNSUPPORTED: &str = "PDF preview is not supported by the insta
 pub const PDFJS_LOCATION: &str = "component://webroot/screen/webroot/libs/pdfjs/pdf.min.mjs";
 /// The pdf.js worker module, run on the page's main thread.
 pub const PDFJS_WORKER_LOCATION: &str = "component://webroot/screen/webroot/libs/pdfjs/pdf.worker.min.mjs";
+/// pdf.js's decoder of JPEG 2000 pictures, and the one of JBIG2: what many scanners write.
+const OPENJPEG_LOCATION: &str = "component://webroot/screen/webroot/libs/pdfjs/openjpeg.wasm";
+const JBIG2_LOCATION: &str = "component://webroot/screen/webroot/libs/pdfjs/jbig2.wasm";
 
 /// The source text of the pdf.js modules, given to the engine's page.
 #[derive(Debug)]
@@ -81,7 +85,14 @@ pub struct PdfLibrary {
     pub main: String,
     /// `pdf.worker.min.mjs`.
     pub worker: String,
+    /// `openjpeg.wasm` and `jbig2.wasm`; empty when one is not there, so its pictures are not drawn
+    /// ([`PdfPage::undrawn`]).
+    pub openjpeg: Vec<u8>,
+    pub jbig2: Vec<u8>,
 }
+
+/// Whether the work a read of a PDF is for was stopped, asked while it waits and works.
+pub type PdfStop = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// What to preview, and how much.
 pub struct PdfPreviewRequest<'a> {
@@ -97,6 +108,21 @@ pub struct PdfPreviewRequest<'a> {
     pub text_pages: u32,
     /// The most characters of text returned.
     pub max_chars: usize,
+    /// Read these pages one by one into [`PdfPreview::list`], in place of page 1 and the text of the first pages.
+    pub range: Option<PdfPageRange>,
+    /// Stops the read when it says so.
+    pub stop: Option<&'a PdfStop>,
+}
+
+/// The pages of a PDF to read one by one, from 1 and both included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PdfPageRange {
+    pub from: u32,
+    pub to: u32,
+    /// The most pages drawn, the first of those that are to be.
+    pub images: u32,
+    /// Draw every page; else only one with no text of its own (a scan).
+    pub draw_all: bool,
 }
 
 /// A preview: page 1 as a PNG (empty when no image was asked for), its size, the page count, and the text.
@@ -107,6 +133,22 @@ pub struct PdfPreview {
     pub height: u32,
     pub pages: u32,
     pub text: String,
+    /// The pages of the request's `range`, when it has one.
+    pub list: Vec<PdfPage>,
+}
+
+/// One page of a PDF.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PdfPage {
+    pub number: u32,
+    /// Its text layer; empty or a few characters for a scan.
+    pub text: String,
+    /// Whether it has (nearly) no text, so only its picture says what is on it.
+    pub scan: bool,
+    /// Its picture as a PNG, when it was drawn.
+    pub png: Vec<u8>,
+    /// Some of it could not be drawn (a picture in a format with no decoder, or a broken one), so `png` lacks it.
+    pub undrawn: bool,
 }
 
 enum Installed {
@@ -205,6 +247,35 @@ impl PdfRenderer {
         text_pages: u32,
         max_chars: usize,
     ) -> Result<PdfPreview, Error> {
+        Self::read(pdf, image, max_size, text_pages, max_chars, None, None)
+    }
+
+    /// The pages of `pdf` in `range`, each with its text and those to be drawn as a PNG that fits `max_size` pixels
+    /// ([`PdfPreview::list`]), up to `max_chars` of text in all; and the page count. `stop` ends it early, and it waits
+    /// only so long for a free page of the engine.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::preview`].
+    pub fn pages(
+        pdf: &[u8],
+        range: PdfPageRange,
+        max_size: u32,
+        max_chars: usize,
+        stop: &PdfStop,
+    ) -> Result<PdfPreview, Error> {
+        Self::read(pdf, false, max_size, 0, max_chars, Some(range), Some(stop))
+    }
+
+    fn read(
+        pdf: &[u8],
+        image: bool,
+        max_size: u32,
+        text_pages: u32,
+        max_chars: usize,
+        range: Option<PdfPageRange>,
+        stop: Option<&PdfStop>,
+    ) -> Result<PdfPreview, Error> {
         let engine = match &*read(slot()) {
             Some(Installed::Engine(engine)) => Arc::clone(engine),
             Some(Installed::Unavailable(reason)) => return Err(Error::new(reason.clone())),
@@ -218,6 +289,8 @@ impl PdfRenderer {
             max_size,
             text_pages,
             max_chars,
+            range,
+            stop,
         })
     }
 }
@@ -246,9 +319,18 @@ fn pdf_library() -> Result<Arc<PdfLibrary>, Error> {
         });
         text.map_err(|err| Error::new(format!("pdf.js is not available at {location}: {}", err.message())))
     };
+    let decoder = |location: &str| {
+        let bytes = ExecutionContext::with_current(|ctx| ctx.factory().resource().location_bytes(location));
+        bytes.and_then(Result::ok).flatten().unwrap_or_else(|| {
+            tracing::error!("{location} is missing (./moq build-js): its pictures in a PDF are not drawn");
+            Vec::new()
+        })
+    };
     let library = Arc::new(PdfLibrary {
         main: read(PDFJS_LOCATION)?,
         worker: read(PDFJS_WORKER_LOCATION)?,
+        openjpeg: decoder(OPENJPEG_LOCATION),
+        jbig2: decoder(JBIG2_LOCATION),
     });
     Ok(Arc::clone(LIBRARY.get_or_init(|| library)))
 }

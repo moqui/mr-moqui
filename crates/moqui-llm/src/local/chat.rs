@@ -66,6 +66,7 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
     for (index, message) in request.history.iter().enumerate() {
         let text = request.text_of(index);
         let item = match message.role {
+            Role::User if message.note && crate::provider::join_note(&mut messages, &text) => continue,
             Role::User => json!({"role": "user", "content": text}),
             Role::Assistant => {
                 let content = message.raw.as_deref().unwrap_or(&text);

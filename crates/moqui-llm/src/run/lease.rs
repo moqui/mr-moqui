@@ -370,7 +370,8 @@ fn take_over(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run:
 
 /// End every paused run whose `pauseExpireDate` has passed: Failed `pause_expired`, as the state table has it, the
 /// question it waited on expired, and its approval expired (in the transition, [`crate::approval::expire_for_run`]);
-/// a hand-off that expired is abandoned instead and the run resumes with that. At most [`SWEEP_MAX`] a call, the
+/// a hand-off that expired is abandoned instead and the run resumes with that, and a plan that was not decided is kept
+/// and its run Completed ([`crate::tools::plan::wait_ended`]). At most [`SWEEP_MAX`] a call, the
 /// longest expired first. Each run is handled on its own. Out: the runs handled.
 ///
 /// # Errors
@@ -417,6 +418,21 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
                     );
                     continue;
                 }
+            }
+        }
+        // a plan outlives its wait: it is kept, and the run ends by saying so
+        match quietly(|| crate::tools::plan::wait_ended(factory, &facade, &run)) {
+            Ok(true) => {
+                ended += 1;
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(
+                    "the plan of agent run {} could not be kept at its expiry: {error}",
+                    run.run_id
+                );
+                continue;
             }
         }
         let expired = quietly(|| -> Result<(), Error> {

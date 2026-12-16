@@ -1,0 +1,252 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! How the model learns the mode of its conversation ([`crate::approval::mode`]): a note at the end of the history, when
+//! the mode it was last told is not the one the step works in. It is a stored message of role `system` whose metadata
+//! `mode` names it, sent as a user message ([`crate::provider::Message::note`]) since a system message in the history is
+//! not every provider's; no message, system text or tool list sent before is changed, so the prefix caches and the
+//! reasoning bound to it stay good. The drawer, the terminal and an export leave it out.
+//!
+//! The note of Plan has the rules every agent shares (`prompt/plan-rules.md`), what the agent's plans give
+//! (`AgentDefinition.planInstructionsLocation`) and the skills of kind `plan` it may load. A compaction that summarizes
+//! the turn with the note adds it again at the end ([`ModeNotes::after_compaction`]). The note that ends Plan says what to
+//! do with the approved plan's file when the work is complete, which may be long after.
+
+use std::sync::Arc;
+
+use moqui_core::context::ExecutionContextFactory;
+use moqui_core::entity::EntityFacade;
+use moqui_lib::error::Error;
+use moqui_lib::object::Value;
+use serde_json::{json, Map, Value as Json};
+
+use super::step::{append_message, Part};
+use super::{held, in_tx, quietly, Hold, Holder, RunRow, MESSAGE};
+use crate::approval::mode::{self, Mode};
+use crate::provider::Message;
+use crate::run::AgentDef;
+use crate::skills::{Audience, SkillIndex};
+use crate::window::{self, Entry, History};
+use crate::{int_of, prompt, text_of};
+
+/// The role a note is stored with.
+pub(crate) const ROLE: &str = "system";
+/// The metadata key of its mode.
+pub(crate) const MODE: &str = "mode";
+/// The rules of Plan in the framework's `prompt/`.
+const RULES: &str = "plan-rules.md";
+/// The skills of kind `plan` a note lists.
+const SKILLS: usize = 8;
+
+const MANUAL: &str =
+    "Plan mode is off: the user chose Manual. You may make changes again, and each write asks the user.";
+const WORKER: &str =
+    "The agent that called you is planning. Change nothing: writes are refused (plan_mode), and only the \
+user can end that. Look, and answer with what you found and what you would change, as steps for its plan.";
+
+/// The notes of one step: whose run, its agent and the mode it works in.
+pub(crate) struct ModeNotes<'a> {
+    pub factory: &'a Arc<ExecutionContextFactory>,
+    pub facade: &'a EntityFacade,
+    pub run: &'a RunRow,
+    pub agent: &'a AgentDef,
+    pub mode: Mode,
+    pub holder: &'a Holder,
+}
+
+/// Whether the model must be told it works in `now`, when the last note it can still see said `told`.
+fn needed(told: Option<Mode>, now: Mode) -> bool {
+    told.unwrap_or_default() != now
+}
+
+/// The mode a message's or an entry's metadata names.
+fn mode_of(metadata: &Map<String, Json>) -> Option<Mode> {
+    metadata.get(MODE).and_then(Json::as_str).and_then(Mode::parse)
+}
+
+/// The entry of a stored note, as [`window::load`] makes it.
+pub(crate) fn entry(text: String, metadata: Map<String, Json>, message_id: &str, seq: i64) -> Entry {
+    let mut message = Message::user(text);
+    message.note = true;
+    let mut entry = Entry::new(message, message_id, seq);
+    entry.metadata = metadata;
+    entry
+}
+
+impl ModeNotes<'_> {
+    /// Tell the model the mode the step works in, when it was last told another. Out: whether it was told now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the rows cannot be read or written.
+    pub(crate) fn tell(&self) -> Result<bool, Error> {
+        // an agent of one mode is never told: no read for most runs
+        if self.mode == Mode::Manual && mode::offered(self.agent).is_empty() && self.run.parent_run_id.is_none() {
+            return Ok(false);
+        }
+        if !needed(quietly(|| self.told())?, self.mode) {
+            return Ok(false);
+        }
+        self.append()?;
+        Ok(true)
+    }
+
+    /// The mode the newest note still sent says.
+    fn told(&self) -> Result<Option<Mode>, Error> {
+        let rows = self
+            .facade
+            .find(MESSAGE)?
+            .condition(window::active_messages(&self.run.conversation_id, None))
+            .eq("role", Value::string(ROLE))
+            .order_by("messageSeq", true)
+            .limit(1)
+            .disable_authz()
+            .list()?;
+        Ok(rows
+            .values()
+            .first()
+            .and_then(|row| text_of(row, "metadataJson"))
+            .and_then(|text| serde_json::from_str::<Map<String, Json>>(&text).ok())
+            .and_then(|metadata| mode_of(&metadata)))
+    }
+
+    /// A compaction summarized the turn with the note: the mode the step works in is said again at the end of
+    /// `history`, stored too.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when it cannot be stored.
+    pub(crate) fn after_compaction(&self, history: &mut History) -> Result<(), Error> {
+        let told = history
+            .entries
+            .iter()
+            .rev()
+            .filter(|entry| entry.message.note && !entry.compacted)
+            .find_map(|entry| mode_of(&entry.metadata));
+        // what is left to do with an approved plan's file is in the note that ended Plan, so it is said again too
+        let lost = || told.is_none() && self.closing().is_some();
+        if !needed(told, self.mode) && !lost() {
+            return Ok(());
+        }
+        let (message_id, text) = self.append()?;
+        let seq = history.entries.last().map_or(0, |entry| entry.seq);
+        let seq = quietly(|| {
+            self.facade
+                .find(MESSAGE)?
+                .eq("messageId", Value::string(&message_id))
+                .disable_authz()
+                .one()
+        })?
+        .and_then(|row| int_of(&row, "messageSeq"))
+        .unwrap_or(seq + 1);
+        history.entries.push(entry(text, self.metadata(), &message_id, seq));
+        Ok(())
+    }
+
+    fn metadata(&self) -> Map<String, Json> {
+        Map::from_iter([(MODE.to_string(), json!(self.mode.as_str()))])
+    }
+
+    fn append(&self) -> Result<(String, String), Error> {
+        let text = format!(
+            "<mode name=\"{}\">\n{}\n</mode>",
+            self.mode.as_str(),
+            match self.mode {
+                Mode::Plan if self.run.parent_run_id.is_some() => WORKER.to_string(),
+                Mode::Plan => self.plan_text(),
+                Mode::Manual | Mode::Auto => match self.closing() {
+                    Some(closing) => format!("{MANUAL}\n{closing}"),
+                    None => MANUAL.to_string(),
+                },
+            }
+        );
+        let message_id = quietly(|| {
+            in_tx(self.facade, || {
+                held(self.facade, &self.run.run_id, self.holder, Hold::Lease)?;
+                append_message(
+                    self.facade,
+                    &self.run.conversation_id,
+                    Some(&self.run.run_id),
+                    ROLE,
+                    None,
+                    None,
+                    &[Part::text(&text)],
+                    Some(&Json::Object(self.metadata())),
+                    None,
+                )
+            })
+        })?;
+        Ok((message_id, text))
+    }
+
+    /// What is left to do with the file of the plan the user approved ([`crate::tools::plan::closing`]).
+    fn closing(&self) -> Option<String> {
+        (self.mode != Mode::Plan)
+            .then(|| crate::tools::plan::closing(self.factory, self.facade, &self.run.conversation_id))
+            .flatten()
+    }
+
+    /// The rules of Plan, then the agent's own, then the skills of kind `plan`.
+    fn plan_text(&self) -> String {
+        let path = self.factory.framework_dir().join("prompt").join(RULES);
+        let rules = moqui_lib::vfs::read_to_string(&path).unwrap_or_else(|error| {
+            tracing::error!("the rules of Plan at {} could not be read: {error}", path.display());
+            String::new()
+        });
+        let mut parts = vec![prompt::prompt_text(&rules)];
+        if let Some(own) = self
+            .agent
+            .row
+            .as_ref()
+            .and_then(|row| prompt::plan_instructions(self.factory, row))
+        {
+            parts.push(own);
+        }
+        let index = SkillIndex::for_audience(
+            self.factory,
+            self.facade,
+            &Audience {
+                user_id: Some(&self.run.user_id),
+                agent_id: Some(&self.agent.agent_id),
+                surface: Some(self.run.surface),
+            },
+        );
+        let skills: Vec<String> = index
+            .of_kind(crate::skills::PLAN_KIND)
+            .take(SKILLS)
+            .map(|skill| format!("- {}: {}", skill.name, skill.description.trim()))
+            .collect();
+        if !skills.is_empty() {
+            parts.push(format!(
+                "Load the skill that fits before you write the plan:\n{}",
+                skills.join("\n")
+            ));
+        }
+        parts.join("\n\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{needed, Mode};
+
+    /// A conversation that was never told a mode works in Manual, which needs no note; a change does, both ways.
+    #[test]
+    fn a_note_is_needed_only_when_the_mode_is_not_the_one_last_told() {
+        assert!(!needed(None, Mode::Manual));
+        assert!(needed(None, Mode::Plan));
+        assert!(!needed(Some(Mode::Plan), Mode::Plan));
+        assert!(needed(Some(Mode::Plan), Mode::Manual));
+        assert!(!needed(Some(Mode::Manual), Mode::Manual));
+    }
+}

@@ -143,7 +143,7 @@ fn approval_line(approval: &EntityValue) -> String {
 }
 
 /// The Markdown transcript of a conversation: its title, then each message's text in order (the user's turns and the
-/// agent's answers, no reasoning, tool calls or tool results), each run's approvals after its last message.
+/// agent's answers and the names of attached files, no reasoning, tool calls or tool results), each run's approvals after its last message.
 pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> Result<String, DrawerError> {
     let conversation_id = text_of(conversation, "conversationId").unwrap_or_default();
     let messages = quietly(|| {
@@ -199,14 +199,22 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
                 .disable_authz()
                 .list()
         })?;
-        let text: Vec<String> = parts
+        let mut text: Vec<String> = parts
             .values()
             .iter()
             .filter(|part| text_of(part, "partKindEnumId").as_deref() == Some("AgpkText"))
             .filter_map(|part| text_of(part, "textValue"))
             .filter(|text| !text.trim().is_empty())
             .collect();
-        if !text.is_empty() {
+        // an attached file, an image too, is named: the transcript is text
+        let files = parts
+            .values()
+            .iter()
+            .filter(|part| text_of(part, "partKindEnumId").as_deref() == Some("AgpkFile"))
+            .filter_map(|part| text_of(part, "fileName"))
+            .map(|name| format!("> **Attached** · {}", crate::prompt::one_line(&name, 200)));
+        text.extend(files);
+        if !text.is_empty() && text_of(message, "role").as_deref() != Some(run::mode_note::ROLE) {
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {
@@ -251,7 +259,14 @@ pub(super) fn export(caller: &Caller, params: &Params) -> Answer {
         .collect::<Vec<_>>()
         .join("-");
     let stem: String = stem.chars().take(60).collect();
-    let file_name = format!("{}.md", if stem.is_empty() { "conversation".to_string() } else { stem });
+    let file_name = format!(
+        "{}.md",
+        if stem.is_empty() {
+            "conversation".to_string()
+        } else {
+            stem
+        }
+    );
     Ok(json!({"conversationId": conversation_id, "fileName": file_name, "markdown": markdown}))
 }
 

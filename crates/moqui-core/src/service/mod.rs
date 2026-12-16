@@ -72,6 +72,7 @@ pub mod keys;
 mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
+pub mod model_image;
 mod outbox;
 pub mod overlay;
 pub mod pool;

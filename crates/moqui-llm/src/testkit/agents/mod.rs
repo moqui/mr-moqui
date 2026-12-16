@@ -257,6 +257,7 @@ fn run_spec(
             return Ok(());
         }
     }
+    let blind = target.is_some_and(|target| !target.sees);
     for (index, task) in plan.tasks.iter().enumerate() {
         if let Some(filter) = &options.task_filter {
             if !task.name.contains(filter.as_str()) {
@@ -279,6 +280,13 @@ fn run_spec(
                 result.outcome = TaskOutcome::Skipped(reason.clone());
             } else if let Some(reason) = &task.ignore {
                 result.outcome = TaskOutcome::Ignored(reason.clone());
+            } else if blind
+                && task
+                    .turns
+                    .iter()
+                    .any(|turn| turn.attach.iter().any(|file| is_image(file)))
+            {
+                result.outcome = TaskOutcome::Skipped("the model is not known to see images".to_string());
             } else {
                 let job = TaskJob {
                     factory,
@@ -308,6 +316,11 @@ fn run_spec(
     }
     reset_context();
     Ok(())
+}
+
+/// Whether the file at `location` is an image, by its name.
+fn is_image(location: &str) -> bool {
+    moqui_lib::resource::content_type_for_name(location).is_some_and(|media_type| media_type.starts_with("image/"))
 }
 
 /// The model feature of the agent: its `featureId`, else `assist`.
@@ -496,6 +509,13 @@ impl TaskJob<'_> {
         for (at, turn) in self.task.turns.iter().enumerate() {
             let turn_started = Instant::now();
             let state = crate::screen::load_state(self.facade, &conversation_id).ok().flatten();
+            let attachments = match self.attach(&user_id, &conversation_id, &turn.attach) {
+                Ok(attachments) => attachments,
+                Err(error) => {
+                    failures.push(format!("turn {}: {error}", at + 1));
+                    break;
+                }
+            };
             let request = StartRequest {
                 user_id: user_id.clone(),
                 agent_id: self.spec.agent.clone(),
@@ -503,6 +523,7 @@ impl TaskJob<'_> {
                 surface: self.surface,
                 text: turn.say.clone(),
                 tail: Some(self.tail(state.as_ref())),
+                attachments,
                 ..StartRequest::default()
             };
             // the AT_LLM tarpit (30 runs a minute) is for people: a suite of 24 tasks, or --runs 3, starts more
@@ -630,6 +651,36 @@ impl TaskJob<'_> {
         }
     }
 
+    /// The files at `locations`, stored as the drawer stores what its user attaches. Out: their parts of the message.
+    fn attach(&self, user_id: &str, conversation_id: &str, locations: &[String]) -> Result<Vec<Json>, Error> {
+        let resources = self.factory.resource();
+        let mut parts = Vec::new();
+        for location in locations {
+            let name = location.rsplit('/').next().unwrap_or_default();
+            let media_type = moqui_lib::resource::content_type_for_name(name).unwrap_or("application/octet-stream");
+            let bytes = resources
+                .location_bytes(location)?
+                .ok_or_else(|| Error::new(format!("there is no file {location} to attach")))?;
+            let data = crate::assist::files::attach(
+                resources,
+                self.facade,
+                user_id,
+                Some(conversation_id),
+                name,
+                media_type,
+                &bytes,
+            )?;
+            let artifact_id = data["attachmentId"].as_str().unwrap_or_default().to_string();
+            parts.push(crate::assist::files::part_of(
+                resources,
+                self.facade,
+                &artifact_id,
+                data,
+            ));
+        }
+        Ok(parts)
+    }
+
     /// A conversation of the user with the agent, its screen state the start page.
     fn conversation(&self, user_id: &str) -> Result<String, Error> {
         let id = quietly(|| {
@@ -642,6 +693,9 @@ impl TaskJob<'_> {
                 row.set("statusId", Value::string("AgcActive"));
                 row.set("title", Value::string(format!("Agent evaluation: {}", self.task.name)));
                 row.set("lastMessageSeq", Value::I64(0));
+                if let Some(mode) = self.task.mode.as_deref().and_then(crate::approval::mode::Mode::parse) {
+                    mode.set_on(&mut row);
+                }
                 row.set("createdDate", run::stamp(run::now_millis()));
                 row.create(self.facade)?;
                 Ok(text_of(&row, "conversationId").unwrap_or_default())

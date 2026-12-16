@@ -201,6 +201,19 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="AgsfTui" enumTypeId="AgentSurface" enumCode="tui" sequenceNum="6" description="Terminal"/>
     <moqui.basic.Enumeration enumId="AgsfPresenter" enumTypeId="AgentSurface" enumCode="presenter" sequenceNum="7" description="Call Presenter"/>
 
+    <!-- How an agent works: what runs without asking, and whether it plans or does (docs/ai/Assist.md, docs/tools/Dev-AIDE.md).
+        Assist, Dev Assist and Agent Code share them -->
+    <moqui.basic.EnumerationType enumTypeId="AgentRuntimeMode" description="Agent Runtime Mode"/>
+    <moqui.basic.Enumeration enumId="AgrmReadOnly" enumTypeId="AgentRuntimeMode" enumCode="read-only" sequenceNum="1" description="Read only"/>
+    <moqui.basic.Enumeration enumId="AgrmApproval" enumTypeId="AgentRuntimeMode" enumCode="approval-required" sequenceNum="2" description="Approval required"/>
+    <moqui.basic.Enumeration enumId="AgrmAutoEdits" enumTypeId="AgentRuntimeMode" enumCode="auto-accept-edits" sequenceNum="3" description="Auto-accept edits"/>
+    <moqui.basic.Enumeration enumId="AgrmAuto" enumTypeId="AgentRuntimeMode" enumCode="auto" sequenceNum="4" description="Auto"/>
+    <moqui.basic.Enumeration enumId="AgrmFull" enumTypeId="AgentRuntimeMode" enumCode="full-access" sequenceNum="5" description="Full access"/>
+
+    <moqui.basic.EnumerationType enumTypeId="AgentInteractionMode" description="Agent Interaction Mode"/>
+    <moqui.basic.Enumeration enumId="AgimDefault" enumTypeId="AgentInteractionMode" enumCode="default" sequenceNum="1" description="Default"/>
+    <moqui.basic.Enumeration enumId="AgimPlan" enumTypeId="AgentInteractionMode" enumCode="plan" sequenceNum="2" description="Plan"/>
+
     <moqui.basic.EnumerationType enumTypeId="AgentTriggerType" description="Agent Trigger Type"/>
     <moqui.basic.Enumeration enumId="AgttCron" enumTypeId="AgentTriggerType" enumCode="cron" sequenceNum="1" description="Schedule"/>
     <moqui.basic.Enumeration enumId="AgttDocument" enumTypeId="AgentTriggerType" enumCode="document" sequenceNum="2" description="Record Change"/>
@@ -410,7 +423,8 @@ along with this software (see the LICENSE.md file). If not, see
         org.moqui.agent.AgentServices.handle#ChatMessage); it has no password, so nobody logs in as it -->
     <moqui.security.UserAccount userId="_AGENT_ASSIST_" username="_agent_assist_" userFullName="Assist"/>
     <moqui.agent.AgentDefinition agentId="assist" agentName="Assist" isSystem="Y" featureId="assist" reasoningLevel="low"
-            minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" chatUserId="_AGENT_ASSIST_"
+            minContextWindow="65536" surfaces="drawer,chat,tui" startPath="/apps" modes="manual,plan" chatUserId="_AGENT_ASSIST_"
+            planInstructionsLocation="component://framework/prompt/plan.md"
             description="The assistant of the Assist drawer: finds and opens screens, answers from data, proposes changes"
             instructions="Scope: this site's apps and the user's work in them. Decline anything else in one friendly sentence and offer something you can do here."/>
     <!-- A user's own name for Assist: shown in the drawer and the terminal, the agent's name in their prompt, and the

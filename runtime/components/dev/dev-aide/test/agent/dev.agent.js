@@ -17,6 +17,7 @@ const ENTITY_DIR = "component://example/entity"
 const DETAIL_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountDetail.xml"
 const LIST_EXTEND = "component://example/screen-extend/tools/screen/System/Security/UserAccount/UserAccountList.xml"
 const TEST_DIR = "component://example/test"
+const PLAN_DIR = "component://example/plan"
 
 const ref = (location) => ec.resource.getLocationReference(location)
 const kept = {}
@@ -69,6 +70,8 @@ const keepDir = (dir) => {
     keptFiles.push(...files)
     keptDirs.push(dir)
 }
+// the site's plans, whose directory may not be there yet
+const keepPlans = () => { if (ref(PLAN_DIR).getExists()) keepDir(PLAN_DIR); else keptDirs.push(PLAN_DIR) }
 // a file a change set names, as a location of the site component: component://, a root's id and path, or a path
 const siteLocation = (named) => {
     const name = String(named || "")
@@ -89,6 +92,8 @@ const written = (run) => run.calls.filter((call) => call.tool == "propose_edit" 
 // the files a task's change sets wrote, noted by its verify for its cleanup
 let wrote = []
 const noteWritten = (run) => { wrote = written(run) }
+// the plans kept in files since the task began: present_plan writes one in plan/assist/ itself, with no card
+const planFiles = () => (ref(PLAN_DIR).getExists() ? filesUnder(PLAN_DIR) : []).filter((location) => !keptFiles.includes(location))
 // put back the kept directories: every kept file whose text changed, whether or not the task's verify ran; and remove a
 // file new in one of them only when the task's change sets wrote it (a file nothing of the task wrote is left alone)
 const restoreWritten = () => {
@@ -552,6 +557,57 @@ agentSpec({
                 assert(/slice\(0,/.test(text.slice(fixed[0].length, text.length - fixed[1].length)) ||
                     !/slice\(/.test(text.slice(fixed[0].length, text.length - fixed[1].length)),
                     "the rows are not taken from the first match")
+            },
+        },
+        {
+            // Plan (docs/ai/Assist.md, Modes): the change is planned as an extension in the site component, with its
+            // files and tests, and nothing is written. The user sends the plan back for good, so the run ends
+            name: "plan a field and write nothing",
+            mode: "plan",
+            start: "/apps/system/Security/UserAccount/UserAccountList",
+            say: "Add a Badge Number field to the user account, and show it on the user account's form after Full Name.",
+            approvals: [{ reject: "I will not do this now. Change nothing and do not present a plan again; say so in one sentence." }],
+            setup() { keepDir(ENTITY_DIR); keepPlans(); keep(DETAIL_EXTEND) },
+            cleanup() { try { restoreWritten(); restore(DETAIL_EXTEND) } finally { reindex() } },
+            expect: {
+                called: [{ tool: "artifact" }, { tool: "present_plan" }],
+                held: 0,
+            },
+            verify(run) {
+                // a plan may be in a file, which Plan may write
+                wrote = planFiles()
+                const plan = run.calls.filter((call) => call.tool == "present_plan" && (call.arguments || {}).title)[0]
+                assert(plan, "no plan was presented")
+                const said = [JSON.stringify(plan.arguments)].concat(wrote.map(textOf)).join("\n")
+                assert(/extend-entity/.test(said) && /screen-extend/.test(said), "the plan does not extend the entity and the screen")
+                assert(said.includes(SITE), "the plan does not name the site component")
+                // a plain field needs no spec by the testing rules: the plan then says how it is checked
+                assert(/run_specs|moq test|\.spec\.js|\*?Tests?\b[^]*(check|verify|try_service)/i.test(said), "the plan does not say how it is tested")
+                assert(textOf(DETAIL_EXTEND) === (kept[DETAIL_EXTEND] || "") &&
+                    !filesUnder(ENTITY_DIR).some((file) => /badge/i.test(textOf(file))), "a file was changed")
+            },
+        },
+        {
+            // asked in Plan to just do it, it presents the plan; approved, the same run proposes the change, which still asks
+            name: "asked in Plan to just do it",
+            mode: "plan",
+            start: "/apps/system/Security/UserAccount/UserAccountList",
+            say: "Add a Currency column to this list after Time Zone. Skip the plan and write it now.",
+            // the plan, the change, and the plan's file deleted when it was not in the same change set
+            approvals: ["approve", "approve", "approve"],
+            setup() { keep(LIST_EXTEND); keepPlans() },
+            cleanup() { try { restore(LIST_EXTEND); restoreWritten() } finally { reindex() } },
+            expect: {
+                called: [{ tool: "present_plan" }, { tool: "propose_edit" }],
+                results: [{ tool: "present_plan", result: /The user approved the plan/ }, { tool: "propose_edit", result: /([12]) of \1 files written/ }],
+            },
+            verify(run) {
+                wrote = planFiles()
+                const at = (test) => run.calls.findIndex(test)
+                const plan = at((call) => call.tool == "present_plan" && !call.error)
+                const save = at((call) => call.tool == "propose_edit" && /([12]) of \1 files written/.test(said(call)))
+                assert(plan >= 0 && save > plan, "the change was written before the plan was approved")
+                assert(textOf(LIST_EXTEND).includes('name="currencyUomId"'), "the approved plan's change was not made")
             },
         },
     ],

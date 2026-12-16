@@ -1003,20 +1003,22 @@
             openSettings() { root.location.assign("/qapps/dev/Settings"); },
             note(message, type) { this.$q.notify({ type: type || "positive", message, timeout: 4000, position: "bottom-right" }); },
             loadRoots() {
-                return this.get("roots").then((answer) => {
+                // a file named by its location (component://…, as an agent names one): the server says its root and path
+                return this.get("roots", this.query && this.query.file ? { file: this.query.file } : null).then((answer) => {
+                    const query = answer.fileRootId ? Object.assign({}, this.query, { rootId: answer.fileRootId, path: answer.filePath }) : this.query;
                     this.roots = answer.roots || [];
                     this.tier = answer.tier || "view";
                     this.gitAvailable = !!answer.gitAvailable;
                     this.upstreamEdits = !!answer.upstreamEdits;
                     this.shared = !!answer.shared;
                     if (this.shared) this.syncCoedit();
-                    const asked = this.query && this.query.rootId;
+                    const asked = query && query.rootId;
                     const site = this.roots.find((item) => !item.upstream);
                     this.selectRoot((asked && this.roots.find((item) => item.id === asked) ? asked : null) || (site || this.roots[0] || {}).id);
-                    const view = this.query && this.query.view, artifact = this.query && this.query.artifact;
-                    if (this.query && this.query.path) this.openFile(this.query.path, Number(this.query.line) || 0, false, { view, artifact });
+                    const view = query && query.view, artifact = query && query.artifact;
+                    if (query && query.path) this.openFile(query.path, Number(query.line) || 0, false, { view, artifact });
                     else if (artifact) this.openArtifactId(artifact, view);
-                    else if (this.query && this.query.page) this.openPage(this.query.page);
+                    else if (query && query.page) this.openPage(query.page);
                 }, this.fail);
             },
             selectRoot(id) {

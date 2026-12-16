@@ -69,6 +69,9 @@ pub const WHOLE_BODY: usize = 6_000;
 pub const DESCRIPTION_CHARS: usize = 160;
 /// The longest name.
 pub const NAME_CHARS: usize = 64;
+/// The kind of a skill that says what a plan for some work must give (a period close, a price change): named in the note
+/// that begins Plan ([`crate::run::mode_note`]), and in no catalog.
+pub const PLAN_KIND: &str = "plan";
 /// The published status; the others are draft and retired.
 pub const PUBLISHED: &str = "AgskPublished";
 pub const DRAFT: &str = "AgskDraft";
@@ -746,8 +749,11 @@ pub fn parse_skill(text: &str) -> Result<Skill, String> {
             problems.push("its description does not start \"Use when\"".to_string());
         }
     }
-    if !skill.kind.is_empty() && !["procedure", "reference", "guide"].contains(&skill.kind.as_str()) {
-        problems.push(format!("kind is {}, not procedure, reference or guide", skill.kind));
+    if !skill.kind.is_empty() && !["procedure", "reference", "guide", PLAN_KIND].contains(&skill.kind.as_str()) {
+        problems.push(format!(
+            "kind is {}, not procedure, reference, guide or plan",
+            skill.kind
+        ));
     }
     if !problems.is_empty() {
         return Err(problems.join("; "));
@@ -900,6 +906,13 @@ impl SkillIndex {
         self.skills.iter().find(|skill| skill.name == name.trim())
     }
 
+    /// The skills of `kind` a person wrote, by name.
+    pub fn of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Skill> {
+        self.skills
+            .iter()
+            .filter(move |skill| skill.kind == kind && skill.provenance != Provenance::Learned)
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.skills.iter().map(|skill| skill.name.as_str())
     }
@@ -1044,7 +1057,10 @@ pub fn catalog(index: &SkillIndex, input: &CatalogInput<'_>) -> prompt::Catalog 
 /// A learned skill (model-written, plan 11) never enters the frozen prefix: it is found through `skill find=` and the
 /// tail's `skills that may fit`, and its text comes wrapped as untrusted.
 fn push_name<'a>(index: &'a SkillIndex, name: &str, order: &mut Vec<&'a str>) {
-    if let Some(skill) = index.get(name).filter(|skill| skill.provenance != Provenance::Learned) {
+    if let Some(skill) = index
+        .get(name)
+        .filter(|skill| skill.provenance != Provenance::Learned && skill.kind != PLAN_KIND)
+    {
         if !order.contains(&skill.name.as_str()) {
             order.push(skill.name.as_str());
         }

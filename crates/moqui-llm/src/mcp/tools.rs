@@ -876,7 +876,7 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
     };
     match outcome {
         ToolOutcome::Done(result) => {
-            let mut answer = tool_result(&fit(&result.text), false);
+            let mut answer = tool_result(&(fit(&result.text) + &unsent(&result.images)), false);
             if let Some(structured) = structure.and_then(|name| structured(ctx, name, &result, &fit(&result.text))) {
                 answer["structuredContent"] = structured;
             }
@@ -888,6 +888,19 @@ fn direct(ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, structure: Option<&s
             true,
         ),
     }
+}
+
+/// The line that names the images of a result, which this server does not send yet.
+fn unsent(images: &[crate::images::ToolImage]) -> String {
+    use crate::images::ToolImage::{Stored, Taken};
+    images
+        .iter()
+        .map(|image| match image {
+            Stored(image) => &image.name,
+            Taken { name, .. } => name,
+        })
+        .map(|name| format!("\n[image {name}, not shown]"))
+        .collect()
 }
 
 /// How the writes of a call of `tool` are approved: by link (`can_ask`), its policy rule for a write of it (a READ
@@ -1204,7 +1217,7 @@ impl CallRun {
         };
         match outcome {
             ToolOutcome::Done(result) => {
-                let text = session_note(fit(&result.text));
+                let text = session_note(fit(&result.text)) + &unsent(&result.images);
                 let mut answer = tool_result(&text, false);
                 if meta.mcp_apps() && listed.ui_resource.is_some() {
                     if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {

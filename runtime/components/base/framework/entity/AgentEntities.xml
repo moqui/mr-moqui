@@ -49,6 +49,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-long"/>
         <field name="instructions" type="text-very-long"/>
         <field name="instructionsLocation" type="text-medium"/>
+        <field name="modes" type="text-medium"><description>The modes a user may choose for it, a comma list of manual,
+            plan and auto (docs/ai/Assist.md, Modes); empty is manual only</description></field>
+        <field name="planInstructionsLocation" type="text-medium"><description>What its plans say: a component's Markdown
+            file, sent after the rules of Plan when that mode begins</description></field>
         <field name="roleGroupId" type="id"/>
         <field name="runAsUserId" type="id"/>
         <field name="chatUserId" type="id"/>
@@ -218,6 +222,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
         <field name="contextVersion" type="number-integer"/>
+        <field name="runtimeModeEnumId" type="id"><description>The chosen mode (AgentRuntimeMode): what runs
+            without asking; empty is AgrmApproval, each write asks</description></field>
+        <field name="interactionModeEnumId" type="id"><description>The chosen mode (AgentInteractionMode):
+            AgimPlan looks and plans; empty is AgimDefault</description></field>
         <field name="memoryCreate" type="text-indicator"><description>The temporary memory gate of this conversation: Y
             or N lets or stops the agent making memories here whatever the user's ASSIST_MEMORY preference (the permanent
             gate) says; empty follows the preference. Existing memories are used either way.</description></field>
@@ -256,6 +264,9 @@ along with this software (see the LICENSE.md file). If not, see
             signed in with: the run's steps withhold every sealed permission but the scope's own, as that request did
             (plans/archive/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
+        <field name="runtimeModeEnumId" type="id"><description>The runtime mode the run started with</description></field>
+        <field name="interactionModeEnumId" type="id"><description>The interaction mode the run started
+            with</description></field>
         <field name="externalHarnessId" type="text-medium"><description>External executor owns this run; native claiming and lease recovery must not execute it.</description></field>
         <field name="triggerId" type="id"/>
         <field name="triggerRef" type="text-medium"/>
@@ -491,7 +502,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="statusId" type="id" enable-audit-log="true"/>
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
-        <field name="decisionChannel" type="text-short"><description>drawer, chat, tui or link</description></field>
+        <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
+            (a background agent's) or mode (a plan file written in Plan)</description></field>
         <field name="feedback" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
@@ -555,7 +567,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="artifactId" type="id" is-pk="true"/>
         <field name="runId" type="id"/>
         <field name="conversationId" type="id"/>
-        <field name="artifactKind" type="text-short"><description>response, canvas, file or report</description></field>
+        <field name="artifactKind" type="text-short"><description>response, canvas, file, image, report or plan (an
+            agent's plan: its text, then {summary, steps, status, file}; docs/ai/Assist.md, Plans)</description></field>
         <field name="artifactName" type="text-medium"/>
         <field name="description" type="text-long"/>
         <field name="dialect" type="text-short"/>
@@ -590,7 +603,7 @@ along with this software (see the LICENSE.md file). If not, see
             (sourceLocation, component://name/skill/..., with a contentHash to notice changes; synced at startup, its
             text never edited here) or written here; frontMatterJson keeps the front matter that has no column (unlocks,
             requires, screens, services, risk, agents, surfaces, version, overrides, section purposes); skillKind is
-            procedure, reference or guide. A personal skill has an owner and shadows a site skill of the same name
+            procedure, reference, guide or plan (what a plan for some work must give, docs/ai/Assist.md "Modes"). A personal skill has an owner and shadows a site skill of the same name
             unless that one is locked. Only published rows are in the index (versionNum counts changes); provenance
             says where it came from (framework, component, admin, user, learned), and only a skill a person wrote may
             lower a risk.</description>
@@ -748,6 +761,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="maxRunsPerDay" type="number-integer"/>
         <field name="maxConcurrent" type="number-integer"/>
         <field name="approvalHold" type="text-indicator"/>
+        <field name="runtimeModeEnumId" type="id"><description>For the threads of Agent Code's
+            triggers; a run of an agent of this runtime does not read it and works in Manual</description></field>
+        <field name="interactionModeEnumId" type="id"><description>As runtimeModeEnumId</description></field>
         <field name="failureLimit" type="number-integer"/>
         <field name="failureCount" type="number-integer"/>
         <field name="breakerState" type="text-short"/>

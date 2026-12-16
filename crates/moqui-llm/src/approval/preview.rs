@@ -334,7 +334,7 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
             .map(|_| ())
             .map_err(|error| Error::new(error.to_string()))
         }
-        TargetKind::Tool | TargetKind::File => Err(Error::new("this kind of write has no preview")),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(Error::new("this kind of write has no preview")),
     }
 }
 

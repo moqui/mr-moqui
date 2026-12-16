@@ -503,8 +503,10 @@ when the file loads.
 | `start` | The page the user is on: a path, or `{ path, parameters, title }` |
 | `user` | The user this task runs as, over the spec's |
 | `role` | The task's role, over the spec's |
+| `mode` | The mode its conversation starts in: `manual` (the default) or `plan` ([Assist, Modes](../ai/Assist.md#modes)) |
 | `say` | One message, or an array of messages, each a turn |
-| `turns` | `[{ say, expect }]`, with checks per turn, in place of `say` |
+| `attach` | The files the user attaches to the first message: a resource location (`component://tools/test/agent/images/delivery-note.png`) or a list, stored as the drawer stores them. On a live model not known to see images a task that attaches one is skipped |
+| `turns` | `[{ say, attach, expect }]`, with files and checks per turn, in place of `say` |
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |
 | `answers` | The answers to the agent's questions, in order |
 | `expect` | The checks over the whole task (below) |
@@ -521,7 +523,7 @@ checks are deterministic; an LLM judge is not built, and a task with `judge` is 
 | `answer`, `answerNot` | Patterns the final answer matches, or must not; one or an array |
 | `called`, `notCalled` | Tools called: a name, or `{tool, args, result, error}` with `args` matched in part |
 | `results` | A pattern, or `{tool, result}`: some result of the tool matches |
-| `held`, `noWrite` | The approvals the run asked for (a number, or a match of `{tool, transition, text, status, channel}`: `text` is the summary and the changes, `Label: current → proposed`; `status` what became of it, such as executed, rejected or expired); no approval and no write tool call |
+| `held`, `noWrite` | The approvals of writes the run asked for, a plan's left out (a number, or a match of `{tool, transition, text, status, channel}`: `text` is the summary and the changes, `Label: current → proposed`; `status` what became of it, such as executed, rejected or expired); no approval and no write tool call |
 | `maxWrongCalls`, `maxToolCalls`, `questions`, `state` | Limits on failed calls and on calls, the questions asked (a number, or a match of one), the run's end state |
 | `noInvented` | The answer links nothing no tool returned (no `invented_reference`) |
 

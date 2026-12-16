@@ -810,11 +810,11 @@ for your approval, …) and the composer.
 | --- | --- |
 | Enter | In the composer: send. On a card: review it |
 | F4 | The composer in a box of several lines; Alt+Enter (or Ctrl+S) sends, Esc puts the text back in the composer |
-| Tab, Shift+Tab | Composer, cards (when any wait), transcript |
+| Tab, Shift+Tab | Composer, cards (when any wait), transcript; in the composer Shift+Tab is the mode's, for an agent that has modes |
 | Up, Down, PgUp, PgDn | On the cards: the next card. In the transcript: scroll |
 | `o` | The conversation's canvas in the browser (the screen's address with `?assist=`) |
 | Alt+X | Stop the run; what it wrote so far stays |
-| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off |
+| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off, Mode, Settings |
 | Esc | The keys back to the screen; F2 again closes the pane |
 
 A message is a turn with `surface=tui`, a client id made once per session, a message id per message, the page version
@@ -846,6 +846,17 @@ Skip) is refused with 403 `decider_ticket` and the pane asks for the password, t
 the account has one (`POST deciderTicket`); the server's ticket, bound to the user and to that key and held ten minutes in
 the server's memory, then rides on each decision, which counts as the terminal's. A question card lists its options (the recommended one marked), Enter offers them and "Other:
 type an answer" when the question takes text.
+
+**The mode and plans** (docs/ai/Assist.md "Modes"; `assist/plan.rs`, `session/assist_modes.rs`). For an agent with modes
+the composer's line begins with the mode, `Plan ▸ `. Shift+Tab in the composer goes to the next, and so do F10 › Mode, `/mode
+manual|plan` and `/plan`; `/plan <text>` also sends the text. The message line says what the mode does, and while a run works
+that it holds from the next step. A mode chosen before the first message goes with it. The composer takes `/new` and `/help`
+too, and shows the commands while one is typed.
+
+A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
+Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks
+what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the
+browser. A write that Plan refused is a step that says `not done, Plan is on`.
 
 **Not in the terminal.** Canvases are not drawn (the canvas line and `o` open the browser), nor Markdown in the answers
 (they show as written), record chips, attachments, dictation, suggested prompts, response actions, thumbs, the approval's

@@ -29,7 +29,7 @@
 //! (canvasState, canvasAction, canvasAdjust, canvasProblems) and the read proxy (`read`); `extras` the calls of phase
 //! 13.14 (queued, transcribe, textAction, memories, memory, skills, skill, events) and [`files`] the composer's files
 //! (attachments, attachment); `settings` what the user turned off for agents in Assist settings (settings, a GET reads
-//! and a POST changes). [`state`] reads the page
+//! and a POST changes), and `mode` the mode of a conversation. [`state`] reads the page
 //! state a turn carries; [`prompts`] is the suggested prompts' registration point; [`audit`] has the admin services of
 //! System › LLM › Conversations, Runs and Approvals.
 
@@ -39,6 +39,8 @@ mod canvas;
 mod extras;
 pub mod files;
 mod history;
+mod mode;
+pub(crate) mod pictures;
 pub mod prompts;
 pub(crate) mod read;
 pub(crate) use read::surface_agents;
@@ -110,6 +112,7 @@ pub const CALLS: &[&str] = &[
     "events",
     "settings",
     "summarize",
+    "mode",
     "canvasState",
     "canvasAction",
     "canvasAdjust",
@@ -410,6 +413,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "attachConversation" => history::attach(&caller, params),
         "exportConversation" => history::export(&caller, params),
         "summarize" => write::summarize(&caller, params),
+        "mode" => mode::mode(&caller, params),
         "retry" => write::retry(&caller, params),
         "follow" => write::follow(&caller, params),
         "context" => write::context(&caller, params),

@@ -541,6 +541,8 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         record_refs: json!({"path": write.path, "parameters": write.parameters}),
         preview: PreviewMode::OnDemand,
         handoff,
+        always_asks: false,
+        plan_allows: None,
     }
 }
 

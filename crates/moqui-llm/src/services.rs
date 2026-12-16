@@ -26,6 +26,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_db::sql::Condition;
 
 use super::conf::{mask_secret, ReasoningLevel};
+use super::images;
 use super::provider::{self, CallOptions, Finish, Message, ModelRequest, Recorder, ToolSpec};
 use super::registry::{self, Verdict, VerdictSource};
 use super::run::RunState;
@@ -413,20 +414,37 @@ fn caching_prefix() -> String {
 /// One probe: its verdict and evidence, from the calls it made.
 struct Probe {
     capability: &'static str,
-    /// `None` when a call failed for a reason that says nothing of the capability (a timeout, a network error, a
-    /// rate limit, a cancel): nothing is stored, so an earlier verdict stands.
+    /// `None` when the calls tell nothing of the capability (an error that does not name it, a refusal, a cut reply):
+    /// nothing is stored, so an earlier verdict stands.
     verdict: Option<Verdict>,
     evidence: String,
 }
 
-/// Whether a reply failed for a reason that says nothing of what the model can do. A bad request does say: the server
-/// refused the feature.
-fn transient(finish: &Finish) -> bool {
-    match finish {
-        Finish::Canceled => true,
-        Finish::Error(error) => error.class != provider::ErrorClass::BadRequest,
-        _ => false,
+/// Whether the model ended its reply itself, so what it lacks says something: not cut, refused, filtered or failed.
+pub(crate) fn finished(finish: &Finish) -> bool {
+    matches!(finish, Finish::Stop | Finish::ToolCalls)
+}
+
+/// Whether the server refused what the request asked for: an error that names it (one of `words`, in lower case). The
+/// model's own name, which an error may quote, does not count; any other error (no such model, no credit, a server that
+/// is away) tells nothing.
+pub(crate) fn refused(reply: &provider::Reply, target: &registry::Target, words: &[&str]) -> bool {
+    let Some(error) = reply.finish.error() else {
+        return false;
+    };
+    // a failure of the server too: some answer 500 for what they do not take
+    if !matches!(
+        error.class,
+        provider::ErrorClass::BadRequest | provider::ErrorClass::Server
+    ) {
+        return false;
     }
+    let (why, name) = (
+        error.to_string().to_ascii_lowercase(),
+        target.model.name.to_ascii_lowercase(),
+    );
+    let why = if name.is_empty() { why } else { why.replace(&name, "") };
+    words.iter().any(|word| why.contains(word))
 }
 
 fn probe_one(
@@ -434,16 +452,10 @@ fn probe_one(
     target: &registry::Target,
     send: &mut dyn FnMut(&ModelRequest) -> provider::Reply,
 ) -> Probe {
-    let mut failure: Option<String> = None;
-    let mut call = |request: &ModelRequest| {
-        let reply = send(request);
-        if failure.is_none() && transient(&reply.finish) {
-            failure = Some(match reply.finish.error() {
-                Some(error) => error.to_string(),
-                None => reply.finish.as_str().to_string(),
-            });
-        }
-        reply
+    let mut call = |request: &ModelRequest| send(request);
+    // a no only when the model ended its reply without it, or the server refused it by name
+    let no = |reply: &provider::Reply, words: &[&str]| {
+        (finished(&reply.finish) || refused(reply, target, words)).then_some(Verdict::No)
     };
     let get_time = ToolSpec::new(
         "get_time",
@@ -470,14 +482,15 @@ fn probe_one(
             });
             let names: Vec<&str> = reply.tool_calls.iter().map(|call| call.name.as_str()).collect();
             if names.contains(&"get_time") {
-                (Verdict::Yes, format!("called {}", names.join(", ")))
+                (Some(Verdict::Yes), format!("called {}", names.join(", ")))
             } else if !reply.bad_tool_calls.is_empty() {
                 (
-                    Verdict::Partial,
+                    Some(Verdict::Partial),
                     format!("a tool call with bad arguments: {}", reply.bad_tool_calls[0].error),
                 )
             } else {
-                (Verdict::No, format!("no tool call; finish {}", failed(&reply)))
+                let verdict = no(&reply, &["tool", "function"]);
+                (verdict, format!("no tool call; finish {}", failed(&reply)))
             }
         }
         "parallel-tools" => {
@@ -491,12 +504,15 @@ fn probe_one(
                 ..ModelRequest::default()
             });
             match reply.tool_calls.len() {
-                0 => (Verdict::No, format!("no tool call; finish {}", failed(&reply))),
+                0 => (
+                    no(&reply, &["tool", "function"]),
+                    format!("no tool call; finish {}", failed(&reply)),
+                ),
                 1 => (
-                    Verdict::Partial,
+                    Some(Verdict::Partial),
                     format!("one call in the reply ({})", reply.tool_calls[0].name),
                 ),
-                count => (Verdict::Yes, format!("{count} calls in one reply")),
+                count => (Some(Verdict::Yes), format!("{count} calls in one reply")),
             }
         }
         "json-schema" => {
@@ -516,18 +532,21 @@ fn probe_one(
                 ..ModelRequest::default()
             });
             if !answered(&reply.finish) {
-                (Verdict::No, format!("the schema request failed: {}", failed(&reply)))
+                (
+                    no(&reply, &["schema", "response_format", "output_format", "output_config"]),
+                    format!("the schema request failed: {}", failed(&reply)),
+                )
             } else {
                 match provider::reply_json(&reply.text) {
                     Ok(value) => match provider::check_schema(&value, &schema) {
-                        Ok(()) => (Verdict::Yes, format!("the reply follows the schema: {value}")),
+                        Ok(()) => (Some(Verdict::Yes), format!("the reply follows the schema: {value}")),
                         Err(problem) => (
-                            Verdict::Partial,
+                            Some(Verdict::Partial),
                             format!("JSON that does not follow the schema: {problem}"),
                         ),
                     },
                     Err(_) => (
-                        Verdict::No,
+                        no(&reply, &[]),
                         format!(
                             "no JSON in the reply: {}",
                             reply.text.chars().take(120).collect::<String>()
@@ -544,12 +563,13 @@ fn probe_one(
                 ..ModelRequest::default()
             });
             match (answered(&reply.finish), reply.text_deltas) {
-                (false, _) => (Verdict::No, format!("the call failed: {}", failed(&reply))),
-                (true, 0 | 1) => (
-                    Verdict::Partial,
+                (false, _) => (no(&reply, &["stream"]), format!("the call failed: {}", failed(&reply))),
+                (true, 0) => (None, format!("the reply has no text; finish {}", failed(&reply))),
+                (true, 1) => (
+                    Some(Verdict::Partial),
                     format!("the reply came in {} piece", reply.text_deltas),
                 ),
-                (true, pieces) => (Verdict::Yes, format!("the reply came in {pieces} pieces")),
+                (true, pieces) => (Some(Verdict::Yes), format!("the reply came in {pieces} pieces")),
             }
         }
         "reasoning-replay" => {
@@ -569,18 +589,16 @@ fn probe_one(
             };
             let first = call(&request);
             match (&first.replay, first.tool_calls.first()) {
+                // a model that did not think has shown nothing, either way
                 (None, _) => (
-                    Verdict::No,
+                    None,
                     format!(
                         "nothing to replay at reasoning {}; finish {}",
                         level.as_str(),
                         failed(&first)
                     ),
                 ),
-                (Some(_), None) => (
-                    Verdict::Partial,
-                    "a replay but no tool call to continue from".to_string(),
-                ),
+                (Some(_), None) => (None, "a replay but no tool call to continue from".to_string()),
                 (Some(bag), Some(tool_call)) => {
                     let kinds: Vec<String> = bag
                         .items
@@ -599,12 +617,12 @@ fn probe_one(
                     let second = call(&request);
                     if answered(&second.finish) {
                         (
-                            Verdict::Yes,
+                            Some(Verdict::Yes),
                             format!("{} sent back and the next call answered", kinds.join(", ")),
                         )
                     } else {
                         (
-                            Verdict::No,
+                            no(&second, &["reason", "think", "signature", "encrypted"]),
                             format!(
                                 "the call with {} sent back failed: {}",
                                 kinds.join(", "),
@@ -628,10 +646,13 @@ fn probe_one(
             let second = call(&request);
             let cached = second.usage.cached_input.max(first.usage.cached_input);
             if !answered(&second.finish) {
-                (Verdict::No, format!("the second call failed: {}", failed(&second)))
+                (
+                    no(&second, &["cache"]),
+                    format!("the second call failed: {}", failed(&second)),
+                )
             } else if cached > 0 {
                 (
-                    Verdict::Yes,
+                    Some(Verdict::Yes),
                     format!(
                         "{cached} of {} input tokens cached on the second call",
                         second.usage.input
@@ -639,34 +660,35 @@ fn probe_one(
                 )
             } else if first.usage.cache_write > 0 {
                 (
-                    Verdict::Partial,
+                    Some(Verdict::Partial),
                     format!("{} tokens written to the cache, none read", first.usage.cache_write),
                 )
             } else {
+                // with no usage reported nothing is known
                 (
-                    Verdict::No,
+                    (second.usage.input > 0).then_some(Verdict::No),
                     format!("no cached tokens reported ({} input)", second.usage.input),
                 )
             }
         }
-        other => (Verdict::No, format!("no probe for {other}")),
-    };
-    match failure {
-        Some(failure) => Probe {
-            capability,
-            verdict: None,
-            evidence: format!("no verdict: a call failed ({failure})"),
+        "vision" => match images::probe::not_asked(target) {
+            Some(why) => (None, why.to_string()),
+            None => images::probe::judge(&call(&images::probe::request()), target),
         },
-        None => Probe {
-            capability,
-            verdict: Some(verdict),
-            evidence,
+        other => (None, format!("there is no probe for {other}")),
+    };
+    Probe {
+        capability,
+        verdict,
+        evidence: match verdict {
+            Some(_) => evidence,
+            None => format!("no verdict: {evidence}"),
         },
     }
 }
 
 /// `probe#Model`: tiny live requests for each capability, each verdict stored with its evidence unless an admin's is
-/// there; a probe that fails is a verdict of no, and the others go on. Out: `capabilityList`, each with `stored`.
+/// there; a probe whose call tells nothing has no verdict, and the others go on. Out: `capabilityList`, each with `stored`.
 fn probe_model(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !admin() {
         return Ok(BTreeMap::new());
@@ -1903,6 +1925,7 @@ mod tests {
     fn probe(capability: &'static str, target: &registry::Target) -> Probe {
         let mut options = CallOptions::new(usage::CallSource::Probe);
         options.max_attempts = 1;
+        options.length_retry = false;
         probe_one(capability, target, &mut |request| {
             provider::call(target, request, &mut options)
         })
@@ -1934,5 +1957,21 @@ mod tests {
             )],
         );
         assert_eq!(probe("json-schema", &target).verdict, Some(Verdict::No));
+        // an error that quotes the model's name, a cut reply and a model that did not think tell nothing
+        let mut named = target.clone();
+        named.model.name = "tool-caller-Vision-11b".to_string();
+        for capability in ["tools", "vision"] {
+            let gone = r#"{"error":{"message":"the model tool-caller-vision-11b does not exist"}}"#;
+            fake::script("probe-fails", vec![fake::Reply::status(404, gone)]);
+            assert_eq!(probe(capability, &named).verdict, None, "{capability}");
+            let cut = vec![
+                fake::Step::Text("Hm".to_string()),
+                fake::Step::Finish("length".to_string()),
+            ];
+            fake::script("probe-fails", vec![fake::Reply::steps(cut)]);
+            assert_eq!(probe(capability, &named).verdict, None, "{capability}");
+        }
+        fake::script("probe-fails", vec![fake::Reply::text("It is noon.")]);
+        assert_eq!(probe("reasoning-replay", &target).verdict, None);
     }
 }

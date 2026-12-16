@@ -42,6 +42,8 @@ pub mod format;
 pub mod lazy;
 pub mod live;
 pub mod mcp_client;
+pub mod plan;
+mod plan_try;
 pub mod present;
 pub mod remember;
 pub mod repair;
@@ -150,6 +152,9 @@ pub mod caps {
     /// An MCP client may start and direct a presenter itself (the `present` tool): the host's presenter hooks say this
     /// node can ([`crate::presenter::controls`]).
     pub const PRESENT: &str = "presenter.control";
+    /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
+    /// mode, so its tool list does not change with the mode.
+    pub const PLAN: &str = "plan";
 }
 
 /// The capabilities in effect for a run: the surface's, lowered by what the client says it can do. A client may lower
@@ -352,13 +357,14 @@ impl ToolOutcome {
     }
 }
 
-/// A tool's result: the text the model reads, data a client may show, and a few words for the end of the call's line
-/// ([`live::brief`]), which the model does not read.
+/// A tool's result: the text the model reads, data a client may show, a few words for the end of the call's line
+/// ([`live::brief`]), which the model does not read, and the images that go with the text ([`super::images`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolResult {
     pub text: String,
     pub data: Option<Json>,
     pub brief: Option<String>,
+    pub images: Vec<super::images::ToolImage>,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).
@@ -451,6 +457,12 @@ pub trait AgentTool: Send + Sync {
         self.spec().classification.is_read()
     }
 
+    /// Whether a tool classed as a write may be called in Plan, for what Plan allows ([`crate::approval::mode`]): a plan's
+    /// file. Any other write is refused there before it runs.
+    fn plans(&self) -> bool {
+        false
+    }
+
     /// The call paused and `input` came for it: what the model reads now. By default the input's text.
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
         ToolOutcome::text(if input.text.is_empty() {
@@ -485,6 +497,12 @@ macro_rules! submit_tool {
             $crate::tools::ToolRegistration { make: $crate::tools::make_default::<$tool> }
         }
     };
+}
+
+/// [`AgentTool::runs_again`] with `args` as they were stored: repaired as the call's are, and no for any that do not fit.
+pub fn runs_again(tool: &dyn AgentTool, args: &Json) -> bool {
+    let args = repair::repair(args, &tool.spec().parameters).args;
+    schema::check_arguments(&args, &tool.spec().parameters).is_ok() && tool.runs_again(&args)
 }
 
 /// Every registered Rust tool, sorted by name; a second tool of a name is logged and left out.

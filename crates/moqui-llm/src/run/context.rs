@@ -78,6 +78,8 @@ pub struct AgentDef {
     pub constitution_domains: Vec<String>,
     /// The agents it may call as workers (`allowedWorkers`, the tools `agent__<id>`; plans/archive/LLM-A2A-Assist2.md AS30).
     pub allowed_workers: Vec<String>,
+    /// The modes it has besides Manual (`modes`), which the user chooses among ([`crate::approval::mode::offered`]).
+    pub modes: Vec<crate::approval::mode::Mode>,
     /// The row, for what a later phase reads of it (instructions, requireSkill).
     pub row: Option<EntityValue>,
 }
@@ -140,6 +142,9 @@ impl AgentDef {
                         .map(str::to_string)
                         .collect()
                 })
+                .unwrap_or_default(),
+            modes: text_of(row, "modes")
+                .map(|list| list.split(',').filter_map(crate::approval::mode::Mode::parse).collect())
                 .unwrap_or_default(),
             row: Some(row.clone()),
         }
@@ -332,6 +337,10 @@ pub struct Approvals<'a> {
     pub turned_off: bool,
     /// The exposure that approves this MCP call by policy: its `mcpApprovalModeEnumId` is policy.
     pub mcp_policy: Option<String>,
+    /// The mode the run works in: in Plan a write is refused ([`crate::approval::mode`]).
+    pub run_mode: crate::approval::mode::Mode,
+    /// A write of this call was refused for Plan.
+    pub plan_refused: bool,
     _run: PhantomData<&'a ()>,
 }
 
@@ -347,8 +356,16 @@ impl Approvals<'_> {
             ttl_minutes: 30,
             turned_off: false,
             mcp_policy: None,
+            run_mode: crate::approval::mode::Mode::default(),
+            plan_refused: false,
             _run: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn with_run_mode(mut self, mode: crate::approval::mode::Mode) -> Self {
+        self.run_mode = mode;
+        self
     }
 
     #[must_use]

@@ -147,6 +147,8 @@ impl TurnSeen {
         });
         json!({
             "say": self.say,
+            "runId": self.run_id,
+            "compactions": self.compactions,
             "state": self.state,
             "answer": self.answer,
             "invented": self.invented,
@@ -398,6 +400,10 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
         .collect();
     for row in approvals.values() {
         let view = crate::approval::ApprovalView::of(row);
+        // a plan to approve is no write, and neither is a plan's file, which Plan writes with no card
+        if view.target_kind == crate::approval::TargetKind::Plan || view.decision_channel.as_deref() == Some("mode") {
+            continue;
+        }
         turn.held.push(HeldWrite {
             tool: tools_of.get(&view.tool_call_id).cloned().unwrap_or_default(),
             transition: view

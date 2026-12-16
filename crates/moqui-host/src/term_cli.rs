@@ -294,7 +294,8 @@ fn wait(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
 }
 
 /// `moqui term run <id> [--timeout S] line...`: the line run at the shell's prompt, its output printed, in waits of at
-/// most [`WAIT_SLICE`]; exits with its status, and 124 when the time ran out, as `timeout` does.
+/// most [`WAIT_SLICE`]; exits with its status, 2 for a line the shell refused, and 124 when the time ran
+/// out, as `timeout` does.
 fn run(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
     let id = id_of(args, "run")?;
     let total = take(args, "--timeout")
@@ -320,7 +321,9 @@ fn run(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
                 eprintln!("moqui term run: still running after {total} s");
                 return Ok(124);
             }
-            let status = json.get("exitStatus").and_then(Json::as_i64).unwrap_or(0);
+            // with no status the line started no command: a comment says nothing, one the shell refused says why
+            let refused = i64::from(!output.is_empty()) * 2;
+            let status = json.get("exitStatus").and_then(Json::as_i64).unwrap_or(refused);
             return Ok(i32::try_from(status).unwrap_or(1));
         }
         // no text goes on with the line typed there, and never types it again

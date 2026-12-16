@@ -201,6 +201,7 @@ pub(crate) fn tail_of(
     if let Some(id) = conversation_id {
         // the conversation's canvas as the server has it, whatever the page said
         spec.canvas = super::canvas::tail_canvas(caller, id);
+        spec.plans = crate::tools::plan::context_lines(&caller.facade, id);
     }
     // a first message's tail names only the learned skills that fit it (they never enter the catalog built from it)
     let index = skills::SkillIndex::for_audience(
@@ -369,6 +370,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         Some(other) => return Err(DrawerError::invalid(format!("surface {other} is not drawer or tui"))),
     };
     let agent = turn_agent(caller, conversation.as_ref(), params.text("agentId"), surface)?;
+    let mode = super::mode::of_turn(params, &agent)?;
     let state = state_of(caller, params);
     let attachment_ids: Vec<String> = match params.json("attachments") {
         Some(Json::Array(ids)) => ids
@@ -411,6 +413,7 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         screen_state: state.as_ref().and_then(DrawerState::screen_state),
         defer_submit: true,
         attachments: attachments.clone(),
+        mode,
         ..StartRequest::default()
     };
     // a turn refused (the tarpit, a bad conversation) moves neither follow nor the page; one taken makes the tab the follow
@@ -786,12 +789,17 @@ pub(super) fn return_handoff(caller: &Caller, params: &Params) -> Answer {
 }
 
 /// `POST decide`: the user's decision on an approval of theirs (approve, with edited arguments for a service or tool
-/// call; reject with feedback; edit, which hands the write to the page: the deciding tab becomes the follow owner).
+/// call, and for a plan with the `mode` it goes on in; reject with feedback; edit, which hands the write to the page: the deciding tab becomes the follow owner).
 /// Only from the browser session by its cookie with the session token: a header login is refused (403).
 pub(super) fn decide(caller: &Caller, params: &Params) -> Answer {
     let approval_id = params.required("approvalId")?;
     let decider = drawer_decider(params)?;
     let decision = match params.required("decision")?.as_str() {
+        // a plan, with the mode it goes on in
+        "approve" if params.text("mode").is_some() => Decision::ApprovePlan {
+            mode: super::mode::named(params)?,
+            arguments: params.json("arguments").filter(Json::is_object),
+        },
         "approve" => Decision::Approve {
             arguments: params.json("arguments").filter(Json::is_object),
         },

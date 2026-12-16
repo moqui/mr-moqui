@@ -699,8 +699,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   the roots and a folder's files, and `grep` finds lines in a file or in a folder's files (as Search in files does); a
   long answer comes in parts that fit the model's result cap. Plain Assist has none of these tools, and its `discover`
   names Dev Assist for them.
-- **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements or a whole text),
-  each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
+- **`propose_edit`** is the one write: a **change set** of files (XML operations, exact replacements, a whole text, or the
+  file deleted, whose text the card shows), each checked before it is shown. Its card in the drawer reads as artifacts ("Entity `Example`: + field `dueDate`"),
   with titles you may reword, and **Preview** (the app page rendered with the proposal in place, under a read fence),
   **Accept all**, **Review** and **Reject**. Review opens the change set in the Workspace, each file a merge of the
   disk's text and the proposal with Accept and Reject on each chunk; Save accepted saves them. An upstream edit while
@@ -724,6 +724,20 @@ in it. A worktree is not loaded: its files are checked and committed there, not 
 the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
 ends it.
+
+**Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
+specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
+each change still asking. `propose_edit`, a real `try_service` run, the git and group
+server writes and what `terminal` types are refused until then; `terminal` may read a session when you let it. Its
+plan is kept in a `.md` file, which it writes without asking: in `plans/assist/` of the site component or the project you
+develop that it is about (the framework's checkout too), or `plan/assist/` when that has no `plans/` folder, never over a
+file that was there before. Name another place in a `plan/` or `plans/` folder if you want it there. You can read it, edit
+it and commit it as any file, and a plan you did not decide on in time is there when you say "go on with the plan".
+The plan's card has the plan to read, edit and approve, and links to its file in the Workspace (`dev/Workspace?file=`
+with a `component://` location or a path opens any file). Shift+Tab in the message, `/plan` or the chip under it turn
+Plan on ([Assist, The drawer](../ai/Assist.md#the-drawer)).
+When its work is complete Dev Assist deletes the file, with its last change set where it can, unless you ask it to keep
+it; a plan partly done keeps its file.
 
 In the thread each call is a line that says what it works on: the file and lines `source` reads, what `terminal` types or
 waits for, the component and specs of `run_specs`, the files of a change set

@@ -27,8 +27,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="harnessModel" type="text-medium"/>
         <field name="reasoningLevel" type="text-medium"/>
         <field name="modelOptionsJson" type="text-very-long"/>
-        <field name="runtimeModeEnumId" type="id"/>
-        <field name="interactionModeEnumId" type="id"/>
         <field name="titleSourceEnumId" type="id"/>
         <field name="parentConversationId" type="id"/>
         <field name="creationSourceEnumId" type="id"/>

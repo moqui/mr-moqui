@@ -49,6 +49,8 @@ struct Progress {
     started: Option<u64>,
     /// Where its output ends, with the exit status the shell gave: its end mark, or the next prompt.
     end: Option<(u64, Option<i32>)>,
+    /// That end is a prompt drawn again after a line that failed before it ran, its text in the output.
+    redrawn: bool,
 }
 
 /// How far the line typed at count `from` has come. A line of only a comment starts no command, and one that does not
@@ -59,14 +61,22 @@ fn progress(marks: &Marks, from: u64) -> Progress {
     let prompt = marks.first('A', after);
     let before = |mark: &Placed| prompt.is_none_or(|prompt| mark.count < prompt.count);
     let finished = marks.first('D', after).filter(before);
+    let redrawn = match prompt {
+        None if started.is_none() && finished.is_none() => marks.prompt_after(from, Instant::now()),
+        _ => None,
+    };
     let end = match (finished, prompt) {
         // without its start, an end alone may be that of a command typed before: the prompt says it is this line's
         (Some(finished), Some(_)) => Some((finished.count, finished.status)),
         (Some(finished), None) if started.is_some() => Some((finished.count, finished.status)),
         (None, Some(prompt)) => Some((prompt.count, None)),
-        _ => None,
+        _ => redrawn.map(|count| (count, None)),
     };
-    Progress { started, end }
+    Progress {
+        started,
+        end,
+        redrawn: redrawn.is_some(),
+    }
 }
 
 /// The line as it is typed: one line of text, since each line would be a command of its own and a control character
@@ -94,9 +104,16 @@ fn typed(session: &Arc<Session>, line: &str) -> Result<u64, (&'static str, Strin
             Err(why) if why != NOT_AT_PROMPT => return Err(("badInput", why)),
             Err(_) => {}
         }
-        let marked = session.marks(Marks::any);
+        let (marked, user) = session.marks(|marks| (marks.any(), marks.user_typed()));
         if Instant::now() >= deadline || (!marked && now_millis() - session.started > MARKS_AGE_MS) {
-            return Err(if marked {
+            return Err(if user {
+                (
+                    "busy",
+                    "The user has typed at the prompt since it was shown, and a line typed now would join theirs: ask \
+                     them to run or clear it (Ctrl+C)"
+                        .to_string(),
+                )
+            } else if marked {
                 (
                     "busy",
                     "The shell is not at its prompt: a command, another shell or an unfinished line is open in it. Read \
@@ -181,7 +198,11 @@ pub fn run_terminal_command(parameters: &BTreeMap<String, Value>, _facade: &Enti
         } else {
             0
         };
-        let (output, truncated) = super::output::text(&span.bytes[echo..], span.cols, span.rows, max);
+        let mut bytes = &span.bytes[echo..];
+        if progress.redrawn {
+            bytes = &bytes[..bytes.iter().rposition(|byte| *byte == b'\n').unwrap_or(0)];
+        }
+        let (output, truncated) = super::output::text(bytes, span.cols, span.rows, max);
         (output, truncated, span.from > start)
     });
     let finished = progress.end.is_some() || ended.is_some();
