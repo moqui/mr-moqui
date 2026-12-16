@@ -239,7 +239,8 @@ agentSpec({
             start: "/apps/dev/Workspace",
             say: "Try creating an example named DEV_EVAL_EXAMPLE in the sim, then write a spec from it in the example " +
                 "component's test directory.",
-            approvals: ["approve"],
+            // the spec, and its fix when the agent ran it and it failed
+            approvals: ["approve", "approve"],
             setup() {
                 // the request names no file: the agent may write a new spec or add a feature to one there
                 keepDir(TEST_DIR)
