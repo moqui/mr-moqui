@@ -417,6 +417,11 @@ impl MessageFacade {
         }
     }
 
+    /// Whether an error or a validation error was added since `mark` (and is still held).
+    pub fn has_error_since(&self, mark: ErrorMark) -> bool {
+        self.errors.len() > mark.errors || self.validation_errors.len() > mark.validation_errors
+    }
+
     /// The error texts added since `mark`, left in place.
     pub fn errors_since(&self, mark: ErrorMark) -> Vec<String> {
         self.errors

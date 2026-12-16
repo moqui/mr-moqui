@@ -1285,6 +1285,9 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
         .map(|parameter| parameter.name.clone())
         .collect();
     super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
+    // what was held before the path's actions (a failed login of the request, which goes on anonymous) is not the
+    // path's refusal: only an error its always-actions or pre-actions add stops it
+    let mark = error_mark();
     {
         // always-actions for every screen in the path, each under the frames of the screens above it. Once one leaves an
         // error (a record-scope guard's `<return error="true">`), the screens below are still entered (and decided) but
@@ -1293,7 +1296,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
         for (index, def) in defs.iter().enumerate() {
             frames.enter_screen(def, index == last)?;
             state.screen_path_index.set(index);
-            if let Some(actions) = def.always_actions.as_ref().filter(|_| !screen_has_error()) {
+            if let Some(actions) = def.always_actions.as_ref().filter(|_| !path_error_since(mark)) {
                 let _required = require_if_proposed(def);
                 actions.run()?;
             }
@@ -1339,7 +1342,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             frames.enter_screen(def, index == last)?;
             if index >= first_pre {
                 state.screen_path_index.set(index);
-                if let Some(actions) = def.pre_actions.as_ref().filter(|_| !screen_has_error()) {
+                if let Some(actions) = def.pre_actions.as_ref().filter(|_| !path_error_since(mark)) {
                     let _required = require_if_proposed(def);
                     actions.run()?;
                 }
@@ -1352,7 +1355,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     // An error the always-actions or pre-actions of the path left is the request's refusal: the first screen rendered
     // writes it and no screen's `<actions>` run, so an `ignore-error` call or a `clearErrors()` in them cannot take it
     // back and show the widgets of a record the guard refused (NEW-1).
-    if screen_has_error() {
+    if path_error_since(mark) {
         state
             .stopped
             .borrow_mut()
@@ -2270,6 +2273,8 @@ fn run_transition_steps(
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
     let last = info.path_defs.len().saturating_sub(1);
+    // an error held before the path (a failed login of the request) is not the path's refusal, as for a render
+    let mark = error_mark();
     let mut frames = Frames::default();
     for (index, def) in info.path_defs.iter().enumerate() {
         let decided = screen_decides && index == last && def.authentication == Authentication::Required;
@@ -2277,7 +2282,7 @@ fn run_transition_steps(
         frames.apply_anonymous(def)?;
         state.screen_path_index.set(index);
         // once a screen's always-actions leave an error, the screens below run none of theirs (as for a render)
-        if let Some(actions) = def.always_actions.as_ref().filter(|_| !screen_has_error()) {
+        if let Some(actions) = def.always_actions.as_ref().filter(|_| !path_error_since(mark)) {
             let _required = require_if_proposed(def);
             actions.run()?;
         }
@@ -2335,7 +2340,7 @@ fn run_transition_steps(
     // it runs neither its service-call nor its `<actions>`, which could take the error back (an `ignore-error` call, a
     // `clearErrors()`) and go on, and answers with its error-response (NEW-1). The `actions` transition and the scan
     // resolver answer the refusal themselves, as data reads.
-    if transition.implicit == super::Implicit::None && screen_has_error() {
+    if transition.implicit == super::Implicit::None && path_error_since(mark) {
         let response = transition
             .error_response
             .as_ref()
@@ -2573,6 +2578,17 @@ pub(super) fn send_refusal_if_errors() -> bool {
     let errors = ExecutionContext::with_current(|ec| ec.message().errors_text().join("\n")).unwrap_or_default();
     web::send_json_error(web::error_status(), &errors);
     true
+}
+
+/// A mark of the errors held now, for [`path_error_since`].
+fn error_mark() -> crate::context::ErrorMark {
+    ExecutionContext::with_current(|ctx| ctx.message().error_mark()).unwrap_or_default()
+}
+
+/// Whether the path's actions added an error since `mark` (a guard's refusal), as against one the request held before
+/// they ran (a failed login: the request goes on anonymous and REST answers it 401).
+fn path_error_since(mark: crate::context::ErrorMark) -> bool {
+    ExecutionContext::with_current(|ctx| ctx.message().has_error_since(mark)).unwrap_or(false)
 }
 
 /// Java's `messageFacade.hasError()` on the screen path: the error list or a validation error.
