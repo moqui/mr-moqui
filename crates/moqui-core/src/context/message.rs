@@ -26,6 +26,9 @@ pub struct MessageFacade {
     /// For each entry of `errors`, what it is: a refusal, a fault ([`Self::add_fault`]), or a sign-in or authorization
     /// refusal ([`ErrorClass`]).
     classes: Vec<ErrorClass>,
+    /// For each entry of `errors`, its place in the order of adds (the value of `added` once it was added), so an error
+    /// added after a mark is told from one held before it whatever was cleared between ([`Self::holds_error_added_after`]).
+    seqs: Vec<u64>,
     validation_errors: Vec<ValidationError>,
     error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
@@ -37,6 +40,7 @@ pub struct MessageFacade {
 struct SetAside {
     errors: Vec<String>,
     classes: Vec<ErrorClass>,
+    seqs: Vec<u64>,
     validation_errors: Vec<ValidationError>,
 }
 
@@ -233,6 +237,7 @@ impl MessageFacade {
         self.errors.push(error);
         self.classes.push(class);
         self.added += 1;
+        self.seqs.push(self.added);
     }
 
     /// Whether any error now held is a fault ([`Self::add_fault`]), not a refusal.
@@ -321,6 +326,7 @@ impl MessageFacade {
         self.errors.push(text);
         self.classes.push(ErrorClass::Refusal);
         self.added += 1;
+        self.seqs.push(self.added);
         self.validation_errors.push(ValidationError {
             form: form.to_string(),
             field: field.to_string(),
@@ -377,6 +383,7 @@ impl MessageFacade {
     pub fn clear_errors(&mut self) {
         self.errors.clear();
         self.classes.clear();
+        self.seqs.clear();
         self.validation_errors.clear();
     }
 
@@ -385,6 +392,7 @@ impl MessageFacade {
         self.error_stack.push(SetAside {
             errors: std::mem::take(&mut self.errors),
             classes: std::mem::take(&mut self.classes),
+            seqs: std::mem::take(&mut self.seqs),
             validation_errors: std::mem::take(&mut self.validation_errors),
         });
     }
@@ -393,6 +401,7 @@ impl MessageFacade {
         if let Some(aside) = self.error_stack.pop() {
             self.errors.extend(aside.errors);
             self.classes.extend(aside.classes);
+            self.seqs.extend(aside.seqs);
             self.validation_errors.extend(aside.validation_errors);
         }
     }
@@ -403,7 +412,10 @@ impl MessageFacade {
         self.messages.extend(other.messages);
         self.message_types.extend(other.message_types);
         self.public_messages.extend(other.public_messages);
-        self.added += other.errors.len() as u64;
+        for _ in &other.errors {
+            self.added += 1;
+            self.seqs.push(self.added);
+        }
         self.errors.extend(other.errors);
         self.classes.extend(other.classes);
         self.validation_errors.extend(other.validation_errors);
@@ -415,6 +427,13 @@ impl MessageFacade {
             errors: self.errors.len(),
             validation_errors: self.validation_errors.len(),
         }
+    }
+
+    /// Whether an error now held was added after `added`, a value of [`Self::errors_added`]: a clear between does not
+    /// hide it (an error held before the mark, then cleared, then another added: the count of the held errors may be
+    /// what it was), and an error held before the mark that a pop put back is not one.
+    pub fn holds_error_added_after(&self, added: u64) -> bool {
+        self.seqs.iter().any(|seq| *seq > added)
     }
 
     /// The error texts added since `mark`, left in place.
@@ -429,6 +448,7 @@ impl MessageFacade {
     pub fn take_errors_since(&mut self, mark: ErrorMark) -> Vec<String> {
         self.validation_errors.truncate(mark.validation_errors);
         self.classes.truncate(mark.errors);
+        self.seqs.truncate(mark.errors);
         self.errors.split_off(mark.errors.min(self.errors.len()))
     }
 
@@ -438,6 +458,7 @@ impl MessageFacade {
         self.public_messages.clear();
         self.errors.clear();
         self.classes.clear();
+        self.seqs.clear();
         self.validation_errors.clear();
     }
 }

@@ -2,8 +2,10 @@
 <!-- What the compatibility report finds: each widget expression or action here does something a browser cannot. -->
 <screen require-authentication="false" server-static="qvt,html">
     <always-actions><message>repeated by the form request</message>
-        <!-- the scan reads the calls without running them: a get service only reads, an update service writes -->
-        <if condition="false"><service-call name="moqui.test.ReadServices.get#Counts"/><service-call name="moqui.test.WriteServices.update#Counts"/></if>
+        <!-- the scan reads the calls without running them: a get or search service only reads, an update service writes, and
+            so may a setup service that does not say read-only -->
+        <if condition="false"><service-call name="moqui.test.ReadServices.get#Counts"/><service-call name="moqui.test.WriteServices.update#Counts"/>
+            <service-call name="moqui.test.ReadServices.search#Counts"/><service-call name="moqui.test.WriteServices.setup#Counts"/></if>
     </always-actions>
     <pre-actions><entity-make-value entity-name="moqui.basic.EnumerationType" value-field="made"/></pre-actions>
     <actions>

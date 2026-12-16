@@ -1285,13 +1285,18 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
         .map(|parameter| parameter.name.clone())
         .collect();
     super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
+    // what was held before the path's actions (a failed login of the request, which goes on anonymous) is not the
+    // path's refusal: only an error its always-actions or pre-actions add stops it
+    let mark = error_mark();
     {
-        // always-actions for every screen in the path, each under the frames of the screens above it
+        // always-actions for every screen in the path, each under the frames of the screens above it. Once one leaves an
+        // error (a record-scope guard's `<return error="true">`), the screens below are still entered (and decided) but
+        // run none of theirs, which could take the refusal back (NEW-1).
         let mut frames = Frames::untracked();
         for (index, def) in defs.iter().enumerate() {
             frames.enter_screen(def, index == last)?;
             state.screen_path_index.set(index);
-            if let Some(actions) = &def.always_actions {
+            if let Some(actions) = def.always_actions.as_ref().filter(|_| !path_error_since(mark)) {
                 let _required = require_if_proposed(def);
                 actions.run()?;
             }
@@ -1337,7 +1342,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             frames.enter_screen(def, index == last)?;
             if index >= first_pre {
                 state.screen_path_index.set(index);
-                if let Some(actions) = &def.pre_actions {
+                if let Some(actions) = def.pre_actions.as_ref().filter(|_| !path_error_since(mark)) {
                     let _required = require_if_proposed(def);
                     actions.run()?;
                 }
@@ -1346,6 +1351,15 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     }
     if state.dont_do_render.get() || web::output_sent() {
         return Ok(());
+    }
+    // An error the always-actions or pre-actions of the path left is the request's refusal: the first screen rendered
+    // writes it and no screen's `<actions>` run, so an `ignore-error` call or a `clearErrors()` in them cannot take it
+    // back and show the widgets of a record the guard refused (NEW-1).
+    if path_error_since(mark) {
+        state
+            .stopped
+            .borrow_mut()
+            .extend(info.render_defs().iter().map(|def| def.location.clone()));
     }
 
     // Past always-actions and pre-actions it is too late to supply a required parameter.
@@ -2246,24 +2260,28 @@ fn implicit_response(url: &str) -> ResponseDef {
 
 /// Put the screens of the path on the stack, each with its always-actions run, for what runs under the last one: a
 /// transition, or an agent's tool. They inherit and are not decided, but for the last with `screen_decides`.
+/// Once a screen's always-actions leave an error, the screens below run none of theirs (as for a render). Answers the
+/// mark from before the path, for [`path_error_since`]: an error held then (a failed login of the request) is not the
+/// path's refusal.
 pub(super) fn enter_path(
     info: &ScreenUrlInfo,
     state: &RenderState,
     frames: &mut Frames,
     screen_decides: bool,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let last = info.path_defs.len().saturating_sub(1);
+    let mark = error_mark();
     for (index, def) in info.path_defs.iter().enumerate() {
         let decided = screen_decides && index == last && def.authentication == Authentication::Required;
         frames.push_screen(def, decided)?;
         frames.apply_anonymous(def)?;
         state.screen_path_index.set(index);
-        if let Some(actions) = &def.always_actions {
+        if let Some(actions) = def.always_actions.as_ref().filter(|_| !path_error_since(mark)) {
             let _required = require_if_proposed(def);
             actions.run()?;
         }
     }
-    Ok(())
+    Ok(mark)
 }
 
 fn run_transition_steps(
@@ -2281,7 +2299,7 @@ fn run_transition_steps(
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
     let mut frames = Frames::default();
-    enter_path(info, state, &mut frames, screen_decides)?;
+    let mark = enter_path(info, state, &mut frames, screen_decides)?;
     let screen = Arc::clone(&info.target_screen);
     // a proposed screen's transition runs with authorization required (SEC-AI-102)
     let _required = require_if_proposed(&screen);
@@ -2330,6 +2348,17 @@ fn run_transition_steps(
                 .unwrap_or(&transition.default_response);
             return Ok(Step::Respond(response.clone()));
         }
+    }
+    // An error the path's always-actions left (a record-scope guard's `<return error="true">`) refuses the transition:
+    // it runs neither its service-call nor its `<actions>`, which could take the error back (an `ignore-error` call, a
+    // `clearErrors()`) and go on, and answers with its error-response (NEW-1). The `actions` transition and the scan
+    // resolver answer the refusal themselves, as data reads.
+    if transition.implicit == super::Implicit::None && path_error_since(mark) {
+        let response = transition
+            .error_response
+            .as_ref()
+            .unwrap_or(&transition.default_response);
+        return Ok(Step::Respond(response.clone()));
     }
 
     match transition.implicit {
@@ -2562,6 +2591,17 @@ pub(super) fn send_refusal_if_errors() -> bool {
     let errors = ExecutionContext::with_current(|ec| ec.message().errors_text().join("\n")).unwrap_or_default();
     web::send_json_error(web::error_status(), &errors);
     true
+}
+
+/// A mark of the errors added so far, for [`path_error_since`]: a count that only grows.
+fn error_mark() -> u64 {
+    ExecutionContext::with_current(|ctx| ctx.message().errors_added()).unwrap_or_default()
+}
+
+/// Whether the path's actions added an error after `mark` that is still held (a guard's refusal), as against one the
+/// request held before they ran (a failed login, which REST answers 401). A `clearErrors()` between does not hide it.
+fn path_error_since(mark: u64) -> bool {
+    ExecutionContext::with_current(|ctx| ctx.message().holds_error_added_after(mark)).unwrap_or(false)
 }
 
 /// Java's `messageFacade.hasError()` on the screen path: the error list or a validation error.

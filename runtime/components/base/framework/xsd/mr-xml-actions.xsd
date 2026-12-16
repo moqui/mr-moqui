@@ -976,7 +976,9 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
     <xs:element name="message" substitutionGroup="ControlOperations">
         <xs:annotation><xs:documentation>Adds the message (sub-element text) to the ExecutionContext MessageFacade,
-            either the errors list if error=true or the messages list otherwise.</xs:documentation></xs:annotation>
+            either the errors list if error=true or the messages list otherwise. A message of type success (a type with
+            ${} is expanded first) is added only when no error stands, so it does not follow a failed call. MR Moqui
+            only.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:simpleContent>
                 <xs:extension base="xs:string">
@@ -1009,7 +1011,8 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="error" type="boolean" default="false">
                 <xs:annotation><xs:documentation>If true will be considered caused by an error, meaning transaction
-                    will be rolled back, etc.</xs:documentation></xs:annotation>
+                    will be rolled back, etc. With no message, "This is not available to you" is added when no error
+                    stands, so the return still refuses (MR Moqui only; Java adds nothing).</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType>
     </xs:element>

@@ -1054,6 +1054,8 @@ interface MoquiUserFacade {
     internalLoginUser(username: string, secondFactorVerified?: boolean): boolean;
     /** Bounded delegation (SEC-ADM-05): why the current user may not act as or on the account `userId` (a privileged group they are not in, a sealed permission they lack, held by a current group of the account), or null when they may. */
     heldBeyond(userId: string): string | null;
+    /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
+    isPermissionWithheld(userPermissionId: string): boolean;
     /** Logs out and marks the account hasLoggedOut, which ends its sessions in every browser. */
     logoutUser(): boolean;
     /** Ends this context's login only, writing nothing to the account: the end of a job's internalLoginUser. */
