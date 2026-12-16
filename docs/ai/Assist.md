@@ -154,8 +154,8 @@ read-only: a deny is never turned off.
   next step. In a narrowed session the user's authorization records of an artifact group turned off are dropped (a deny
   is kept, and a record with an authorization service counts only when it answers deny), and each check is decided twice,
   narrowed and as without the narrowing: it permits only when both do, a frame inherits only when both would, and its
-  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission` and every core
-  check). Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
+  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission`, every core
+  check, and Mantle's `has()` in `service/mantle/Access.js`, which otherwise passes an administrator). Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
   "the user turned off … for agents in Assist settings".
 - **Tools.** A conversation's tools are fixed when its prompt is first built: the tools turned off then are left out of
   its list (`AgentConversation.toolsWithheld`), and a tool turned off later is refused when called (`tool_off`), as is a
