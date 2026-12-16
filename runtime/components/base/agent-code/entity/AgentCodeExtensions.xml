@@ -109,8 +109,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="harnessThreadId" type="id"/>
         <field name="harnessModel" type="text-medium"/>
         <field name="reasoningLevel" type="text-medium"/>
-        <field name="runtimeModeEnumId" type="id"/>
-        <field name="interactionModeEnumId" type="id"/>
         <field name="dispatchModeEnumId" type="id"/>
         <field name="queueOrderKey" type="text-medium"/>
         <field name="queueHeld" type="text-indicator"/>
@@ -155,8 +153,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerInstanceId" type="id"/>
         <field name="modelId" type="id"/>
         <field name="harnessModel" type="text-medium"/>
-        <field name="runtimeModeEnumId" type="id"/>
-        <field name="interactionModeEnumId" type="id"/>
         <field name="createdByUserId" type="id"/>
         <field name="creationSourceEnumId" type="id"/>
         <field name="nextRunDate" type="date-time"/>
