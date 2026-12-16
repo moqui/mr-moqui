@@ -314,7 +314,111 @@ fn a_file_that_is_not_the_tower_is_refused() {
     assert!(refused("patch", "clip.vision.patch_size", Value::U32(14)).contains("patches of 14"));
     assert!(refused("heads", "clip.vision.attention.head_count", Value::U32(0)).contains("0 heads"));
     assert!(refused("ffn", "clip.vision.feed_forward_length", Value::U32(13)).contains("not [13, 16]"));
+    let three = |v: f32| Value::Array(vec![Value::F32(0.5), Value::F32(v), Value::F32(0.5)]);
+    assert!(refused("std", "clip.vision.image_std", three(0.0)).contains("cannot be normalized"));
+    assert!(refused("mean", "clip.vision.image_mean", three(f32::NAN)).contains("cannot be normalized"));
+    assert!(refused("eps", "clip.vision.attention.layer_norm_epsilon", Value::F32(f32::NAN)).contains("epsilon"));
     assert!(refused("blocks", "clip.vision.block_count", Value::U32(3)).contains("v.blk.2"));
+}
+
+/// A model's body given by mistake names itself in the error, and is refused before all of it is read for its hash.
+#[test]
+fn a_body_is_not_a_tower() {
+    let path = mmproj("body", |meta| meta.clear());
+    let name = path.display().to_string();
+    let error = load(&path).unwrap_err().to_string();
+    assert!(error.contains(&name) && error.contains("not a vision tower"), "{error}");
+}
+
+#[test]
+fn another_models_tower_is_refused() {
+    let named = |name: &str| {
+        load(&mmproj("named", |m| {
+            m.push(("general.name", Value::String(name.into())))
+        }))
+        .unwrap()
+    };
+    let body = |names: &[&str], width: usize| Body {
+        path: "/models/body.gguf".into(),
+        names: names.iter().map(|n| n.to_string()).collect(),
+        width,
+    };
+    let tower = named("Qwen4-35B-A3B");
+    for names in [
+        &["Qwen4-35B-A3B"][..],
+        &["Qwen4 35B A3B GSQ-RCO"],
+        &["Tuned", "Qwen4 35B A3B"],
+        &[],
+    ] {
+        tower.check_body(&body(names, WIDTH)).unwrap();
+    }
+    let other = named("Qwen3.6-35B-A3B");
+    let error = other
+        .check_body(&body(&["Qwen4-35B-A3B"], WIDTH))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(&other.path.display().to_string()) && error.contains("/models/body.gguf"),
+        "{error}"
+    );
+    assert!(
+        error.contains("of Qwen3.6-35B-A3B (5 wide), not of the model"),
+        "{error}"
+    );
+    assert!(
+        tower.check_body(&body(&["Qwen4-35B-A3B"], WIDTH + 1)).is_err(),
+        "another width"
+    );
+}
+
+/// A weight that is not a number is in no metadata, so the output says it.
+#[test]
+fn an_output_that_is_not_numbers_is_an_error() {
+    let mut tower = load(&mmproj("nan", |_| ())).unwrap();
+    let image = prepare_rgb(
+        noise(2, 2),
+        2 * TOKEN_SIDE,
+        2 * TOKEN_SIDE,
+        &ImageLimits {
+            min_tokens: 1,
+            ..Default::default()
+        },
+    );
+    let image = image.unwrap();
+    assert!(tower.encode(&image).is_ok());
+    let mut values = vec![0.5; D];
+    values[3] = f32::NAN;
+    tower.blocks[1].norm2.bias = tensor(&values, &[D]);
+    assert!(tower.encode(&image).unwrap_err().to_string().contains("not numbers"));
+}
+
+/// The weights of the CPU's f32 tower held at f16, which is how a GPU has them, give nearly the same.
+#[test]
+fn a_tower_at_f16_is_nearly_the_one_at_f32() {
+    let at = |name: &str, dtype: DType| {
+        let path = mmproj(name, |_| ());
+        let options = TowerOptions {
+            device: Device::Cpu,
+            dtype: Some(dtype),
+        };
+        let tower = Tower::load(&path, &options);
+        std::fs::remove_file(&path).unwrap();
+        tower.unwrap()
+    };
+    let (wide, half) = (at("wide", DType::F32), at("half", DType::F16));
+    let image = prepare_rgb(noise(2, 5), 5 * TOKEN_SIDE, 2 * TOKEN_SIDE, &ImageLimits::default()).unwrap();
+    let of = |t: &Tower| {
+        t.encode(&image)
+            .unwrap()
+            .embeds
+            .flatten(0, 1)
+            .unwrap()
+            .to_vec1::<f32>()
+            .unwrap()
+    };
+    close(&of(&half), &of(&wide), 4e-3);
+    assert!(half.bytes() < wide.bytes());
+    assert_ne!(half.hash(&image), wide.hash(&image));
 }
 
 /// However the queries are divided, the attention is that of all of them at once.

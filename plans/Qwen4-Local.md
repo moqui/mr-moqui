@@ -1014,52 +1014,76 @@ Part F of [Assist-Upgrades](Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). 
 - The `mmproj` file beside the body (F32 1.8 GB; held at f16 on a GPU, 0.84 GiB). 27 blocks of width 1152 and 16 heads
   over 16 px patches, a 48 by 48 position table interpolated to the image, and a merger that makes one token of the
   decoder's 2048 of each 2 by 2 patches.
-- *The image.* PNG, JPEG, GIF (the first frame) or WebP; at most 20 MB, 64 megapixels and 30,000 px a side, checked before
-  anything is allocated. Upright by its EXIF orientation, and white where it is transparent; llama.cpp's command line
+- *The image.* PNG, JPEG, GIF (the first frame) or WebP; at most 20 MB, 64 megapixels, 30,000 px a side and 512 MiB of
+  memory to read, every copy counted, all known from its headers before it is decoded; and 1 GiB for all the images a
+  process reads at once, which one waits for at most 10 s. A file that is cut, or whose inner frame is larger than its
+  header says, is refused. Upright by its EXIF orientation, and white where it is transparent; llama.cpp's command line
   does neither. The size and the pixels are llama.cpp's: the same grid for 20,023 sizes, the same pixels to the bit.
 - *How many tokens.* 8 to 2,116 by default, as llama.cpp: a 1920 by 1080 screenshot is whole at 2,040, and a 4K one is
-  halved. `ImageLimits` can ask for up to 4,096.
-- *The identity* of an encoded image is a SHA-256 over its prepared pixels, their size and the `mmproj` file's SHA-256.
+  halved. `ImageLimits` can ask for up to 4,096. The publisher's own limits for this model are in no file here (the
+  nearest, Qwen3.5-4B's processor, has 64 to 16,384), so llama.cpp's stand.
+- *The identity* of an encoded image is a SHA-256 over its prepared pixels, their size, the `mmproj` file's SHA-256 and the
+  dtype the tower is held at.
+- *Whose tower it is.* Qwen3.6-35B-A3B's has the same file name, shape and width, so `Tower::check_body` compares the
+  names and widths in the two files.
 
 ### Against the reference
 
 llama.cpp 08c00f2 on the CPU, part by part, and the published arithmetic in f64. "Relative" is the root mean square of the
 differences over that of the values, on a 640 by 480 image (300 tokens).
 
-| Part | llama.cpp (CPU) from f64 | Ours at f32 from f64 | Ours at f16 (CUDA) from f64 |
+| Part | llama.cpp (CPU) from f64 | Ours at f32 from f64 | Ours on CUDA, f16 held, from f64 |
 |---|---:|---:|---:|
 | pixels | same | same | same |
 | patch embedding | 1.5e-4 | 4.1e-7 | 4.1e-7 |
-| block 0 | 2.0e-4 | 5.7e-7 | 6.4e-4 |
-| block 13 | 9.7e-4 | 2.6e-6 | 1.9e-3 |
-| block 26 | 3.8e-3 | 6.9e-6 | 5.6e-3 |
-| output | 1.0e-2 | 8.0e-6 | 6.3e-3 |
+| block 0 | 2.0e-4 | 5.7e-7 | 7.5e-5 |
+| block 13 | 9.7e-4 | 2.6e-6 | 6.2e-4 |
+| block 26 | 3.8e-3 | 6.9e-6 | 1.9e-3 |
+| output | 1.0e-2 | 8.0e-6 | 2.0e-3 |
 
 - The CPU and CUDA agree with each other, and with f64, to 1e-5 at f32. llama.cpp rounds the pixels to f16 for the
   patch embedding: with them rounded so, f64 gives its patches to 7e-7. Its blocks add about as much again.
 - The output's difference is mostly the merger's GELU: the published model's is the exact one, and llama.cpp's the tanh
   form. Ours is the published one. With the tanh form llama.cpp's output is within 2.3e-3 of f64's.
-- At f16 ours is as near to f64 as llama.cpp's own CUDA run is (7.5e-3, with its GELU allowed for).
+- *What f16 costs.* With every product at f16 the output was 6.3e-3 from f64 here and 2.3e-2 on a page of 9 px text,
+  where one token of 608 came out with a cosine of 0.85 (llama.cpp's CUDA run: 7.5e-3 and 2.7e-2, the same token at
+  0.76). That token's patch is on the edge of becoming one of the few with very large values, between blocks 12 and 19, so
+  any noise there grows; no one operation is its cause. The weights lose 3e-8 at f16. The noise is the rounding of
+  the products, and attention, its projections and the feed-forward each give a share of it.
+- So only attention is at f16, and every other product widens its matrix and runs at f32. Over 14 images and 13,480
+  tokens, against f32:
+
+  | | Cosine below 0.99 | Below 0.999 | Least | Relative | 1080p, 5070 Ti |
+  |---|---:|---:|---:|---:|---:|
+  | All at f16 | 3 | 39 | 0.85 | 3.2e-3 to 2.3e-2 | 763 ms |
+  | Attention alone at f16 (this) | 0 | 6 | 0.993 | 1.7e-3 to 5.2e-3 | 993 ms |
+  | All at f32, f16 held | 0 | 0 | 1 - 2e-7 | to 1.8e-5 | 2.0 s |
+
+  The merger alone at f32, or the softmax, or the keys about their mean, did not do it. Over 118 images, most of them
+  screenshots (117,107 tokens): one token below 0.99 (0.970), 43 below 0.999, relative 1.3e-3 to 9.8e-3.
 
 ### Time and memory
 
-f16 on CUDA, f32 on the CPU (12 threads); the weights in memory, and what encoding takes beyond them. llama.cpp's
-times are on the 5070 Ti with flash attention, and without it.
+As above on CUDA, f32 on the CPU (12 threads), the weights in memory. "Free" is the least the GPU must have free beyond
+the weights for the encoding to succeed, found by filling it up; the peaks seen by sampling are lower. llama.cpp's times
+are on the 5070 Ti with flash attention, and without it.
 
-| Image | Tokens | 5070 Ti | 5060 Ti | CPU | llama.cpp, 5070 Ti | llama.cpp, CPU | Memory beyond the weights |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 640 by 480 | 300 | 38 ms | 72 ms | 2.0 s | 34 / 54 ms | 1.2 s | 160 MiB |
-| 1280 by 800 | 1,000 | 221 ms | 411 ms | 7.2 s | 145 / 277 ms | 7.3 s | 256 MiB |
-| 1920 by 1080 | 2,040 | 768 ms | 1.4 s | 25-27 s | 382 / 877 ms | 25.8 s | 384 MiB |
-| 3840 by 2160 | 2,074 | 797 ms | 1.3 s | not run | 397 / 912 ms | 33.9 s | 416 MiB |
-| the same, up to 4,096 | 4,080 | 3.0 s | 5.4 s | not run | not run | not run | 672 MiB |
+| Image | Tokens | 5070 Ti | 5060 Ti | CPU | llama.cpp, 5070 Ti | llama.cpp, CPU | Free | `Tower::room` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 640 by 480 | 300 | 74 ms | 150 ms | 2.0 s | 34 / 54 ms | 1.2 s | 160 MiB | 331 MiB |
+| 1280 by 800 | 1,000 | 330 ms | 638 ms | 7.2 s | 145 / 277 ms | 7.3 s | 296 MiB | 506 MiB |
+| 1920 by 1080 | 2,040 | 1.0 s | 1.8 s | 25-27 s | 382 / 877 ms | 25.8 s | 584 MiB | 766 MiB |
+| the default limit | 2,116 | 1.0 s | 1.8 s | not run | 397 / 912 ms | 33.9 s | 592 MiB | 785 MiB |
+| the highest limit | 4,096 | 3.5 s | 6.3 s | not run | not run | not run | 1,000 MiB | 1,280 MiB |
+
+The last two rows' times are a 3840 by 2160 image's, at 2,074 and 4,080 tokens.
 
 - Preparing an image takes 1 to 25 ms.
 - Attention runs 32 million scores at a time (257 queries of a 1080p image's 8,160 patches) and on the CPU 64 queries of
   a head at a time, a task each, which was twice as fast as whole heads.
-- What is left on CUDA is attention without a matrix of scores (flash attention), which is llama.cpp's factor of two on
-  a large image. Candle has it on Vulkan (`sdpa_prefill`) and not on CUDA.
-- *Vulkan* (the 5070 Ti) agrees as CUDA does, at f32 and f16: 2.0 s at f16 for 1920 by 1080 and 1.4 GiB beyond the
+- What is left on CUDA is attention without a matrix of scores (flash attention), most of a large image's time; with its
+  scores summed at f32 it would also take the rest of f16's error. Candle has it on Vulkan (`sdpa_prefill`) and not on CUDA.
+- *Vulkan* (the 5070 Ti) agrees as CUDA does, at f32 and f16: 2.2 s for 1920 by 1080 and 1.4 GiB beyond the
   weights; it frees dropped tensors only when waited for, so the tower waits after each step. Metal is not tried.
 
 ### Where to keep it (measured for F5)
@@ -1071,7 +1095,8 @@ times are on the 5070 Ti with flash attention, and without it.
 | Copy the weights from the host's memory | 39 ms | 253 ms |
 | Most memory during a load | 1.13 GiB | 1.13 GiB |
 
-Recommended: kept on the second GPU, with 1.3 GiB set aside for it there (0.84 for the weights, the rest for the largest
-image at the default limits). Loading it for each image needs about the same room at that moment (1.25 GiB), so letting it
-go gives the decoder nothing it can plan on, and adds 0.8 s to an image's 1.4. With one GPU, where 1.3 GiB is two or
-three layers' experts, keep the weights in the host's memory at f16 and copy them up for an image.
+Recommended: kept on the second GPU, with 1.6 GiB set aside for it there: `Tower::bytes` (0.84) and `Tower::room` of the
+most tokens allowed (0.77 at the default limit, a third more than was found to be enough; 1.25 at the highest). Loading
+it for each image needs the same room at that moment, so letting it go gives the decoder nothing it can plan on, and adds
+0.8 s to an image's 1.8. With one GPU, where 1.6 GiB is three layers' experts, keep the weights in the host's memory at
+f16 and copy them up for an image.

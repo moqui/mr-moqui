@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 
 use super::decode::decode;
 use crate::error::{Error, Result};
+use crate::tensor::DType;
 
 pub(super) const OP: &str = "qwen4.vision image";
 
@@ -101,10 +102,11 @@ impl Prepared {
         (self.width, self.height, &self.rgb)
     }
 
-    /// The image's identity when the tower of the identity `tower` encodes it.
-    pub(super) fn hash(&self, tower: &[u8; 32]) -> [u8; 32] {
+    /// The image's identity when the tower of the identity `tower` encodes it at `dtype`.
+    pub(super) fn hash(&self, tower: &[u8; 32], dtype: DType) -> [u8; 32] {
         let mut hasher = Sha256::new();
-        hasher.update(b"qwen4 image 1");
+        hasher.update(b"qwen4 image 2 ");
+        hasher.update(dtype.as_str());
         hasher.update(tower);
         hasher.update((self.width as u64).to_le_bytes());
         hasher.update((self.height as u64).to_le_bytes());

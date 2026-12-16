@@ -23,9 +23,11 @@
 //!   of its column on the second, and a GELU feed-forward (the tanh form);
 //! - the norm after the blocks, four patches joined, and two layers with a GELU between (the exact one: see [`Tower`]).
 //!
-//! The patches go in the order of their tokens, the four of a token together. The residual stream, the norms and the
-//! rotations are f32 whatever the dtype, which is that of the large matrices and their products: f16 halves the tower's
-//! memory on a GPU and is several times as fast there.
+//! The patches go in the order of their tokens, the four of a token together. The weights are held at f16 on a GPU, which
+//! loses nothing to speak of (3e-8 of them) and halves their memory, and attention runs at f16 there, where it is three
+//! times as fast. Everything else is f32: a product's matrix is widened for the product. With all of it at f16, a few
+//! tokens of pages of small text came out far off (a cosine of 0.85), for a quarter less time on a large image
+//! (plans/Qwen4-Local.md §8).
 //!
 //! Attention runs a few hundred queries at a time, so that its scores take the same memory for any image: all of them
 //! at once would be 4 GiB at f32 for 8,160 patches (a 1920 by 1080 screenshot), and 16 GiB for the largest image.
@@ -36,6 +38,7 @@ use std::path::{Path, PathBuf};
 use candle_core::quantized::gguf_file::{Content, Value};
 use rayon::prelude::*;
 
+use super::body::{same_model, Body};
 use super::prepare::{Prepared, MOST_TOKENS, TOKEN_SIDE};
 use super::EncodedImage;
 use crate::error::{Error, OpContext, Result};
@@ -106,8 +109,12 @@ pub struct Tower {
     pub std: [f32; 3],
     /// The tower's identity: its file's SHA-256.
     pub id: [u8; 32],
+    /// The file, the model it says it is of (`general.name`), and the width of its output.
+    pub path: PathBuf,
+    pub name: Option<String>,
+    pub width: usize,
     pub device: Device,
-    /// The dtype of the large matrices and their products.
+    /// The dtype the matrices are held at and attention runs at; the rest is f32.
     pub dtype: DType,
 }
 
@@ -115,7 +122,7 @@ pub struct Tower {
 #[derive(Debug, Clone)]
 pub struct TowerOptions {
     pub device: Device,
-    /// The dtype of the large matrices: f32 or f16; `None` is f32 on the CPU and f16 on a GPU.
+    /// The dtype of the matrices held and of attention: f32 or f16; `None` is f32 on the CPU and f16 on a GPU.
     pub dtype: Option<DType>,
 }
 
@@ -145,7 +152,7 @@ impl Tower {
                 format!("the tower runs at f32 or f16, not {}", dtype.as_str()),
             ));
         }
-        let id = crate::weights::file_sha256(path)?;
+        // the metadata first: a wrong file is refused before its gigabytes are read
         let mut file = Mmproj::open(path, &device, dtype)?;
         let kind = file
             .meta("clip.projector_type")?
@@ -175,6 +182,21 @@ impl Tower {
         };
         let mean = channels(file.f32s("image_mean")?, "image_mean", &file)?;
         let std = channels(file.f32s("image_std")?, "image_std", &file)?;
+        let eps = f64::from(file.f32("attention.layer_norm_epsilon")?);
+        if mean.iter().any(|v| !v.is_finite()) || std.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            return Err(file.fail(format!(
+                "pixels cannot be normalized by a mean of {mean:?} and a deviation of {std:?}"
+            )));
+        }
+        if !eps.is_finite() || eps < 0.0 {
+            return Err(file.fail(format!("a layer norm's epsilon of {eps}")));
+        }
+        let name = file
+            .content
+            .metadata
+            .get("general.name")
+            .and_then(|v| v.to_string().ok().cloned());
+        let id = crate::weights::file_sha256(path)?;
 
         let kernel = |file: &mut Mmproj, name: &str| file.dense(name, &[d, 3, PATCH, PATCH]);
         let (first, second) = (
@@ -204,18 +226,43 @@ impl Tower {
             merge_in: file.linear("mm.0", MERGED * d, MERGED * d)?,
             merge_out: file.linear("mm.2", width, MERGED * d)?,
             heads,
-            eps: file.f32("attention.layer_norm_epsilon")?.into(),
+            eps,
             mean,
             std,
             id,
+            path: path.to_path_buf(),
+            name,
+            width,
             device,
             dtype,
         })
     }
 
-    /// The image's identity, known before it is encoded: the key to look an encoded one up by.
+    /// Refuses the tower of another model than `body`'s: one of another width cannot be its tower, and one of the same
+    /// width (Qwen3.6-35B-A3B's is) would encode images into something the model does not read.
+    pub fn check_body(&self, body: &Body) -> Result<()> {
+        let called = |name: Option<&str>| name.map_or("of no name".to_string(), |n| format!("of {n}"));
+        let unnamed = self.name.is_none() || body.names.is_empty();
+        let matches = |tower: &String| body.names.iter().any(|name| same_model(tower, name));
+        if self.width == body.width && (unnamed || self.name.as_ref().is_some_and(matches)) {
+            return Ok(());
+        }
+        let message = format!(
+            "{} is the vision tower {} ({} wide), not of the model {}, {} ({} wide)",
+            self.path.display(),
+            called(self.name.as_deref()),
+            self.width,
+            body.path.display(),
+            called(body.names.first().map(String::as_str)),
+            body.width
+        );
+        Err(Error::invalid(OP, message))
+    }
+
+    /// The image's identity, known before it is encoded: the key to look an encoded one up by. A tower at f16 does not
+    /// give quite what it gives at f32, so the two do not share it.
     pub fn hash(&self, image: &Prepared) -> [u8; 32] {
-        image.hash(&self.id)
+        image.hash(&self.id, self.dtype)
     }
 
     /// Encodes an image.
@@ -250,10 +297,18 @@ impl Tower {
         let x = self.post_norm.forward(&x, self.eps)?;
         watch("post_norm", &x)?;
         let joined = x.reshape((rows * cols, ())).op(OP, &[("patches", &x)])?;
-        let x = self.merge_in.forward(&self.narrowed(&joined)?)?;
+        let x = product(&self.merge_in, &joined)?;
         let x = x.gelu_erf().op(OP, &[("merged", &x)])?;
-        let x = self.merge_out.forward(&x)?;
-        let x = x.to_dtype(DType::F32).op(OP, &[("output", &x)])?;
+        let x = product(&self.merge_out, &x)?;
+        // one value not finite makes the sum so: bad weights, or a device that failed without saying
+        let sum = x
+            .sum_all()
+            .and_then(|sum| sum.to_scalar::<f32>())
+            .op(OP, &[("output", &x)])?;
+        if !sum.is_finite() {
+            let message = format!("{} gave values that are not numbers", self.path.display());
+            return Err(Error::op(OP, &[("output", &x)], message));
+        }
         watch("output", &x)?;
         EncodedImage::new(self.hash(image), (rows, cols), x)
     }
@@ -271,7 +326,15 @@ impl Tower {
         blocks + ends + of(&self.positions) + norm(&self.post_norm)
     }
 
-    /// `x` at the dtype of the large matrices.
+    /// The memory to have free on a GPU to encode an image of `tokens` tokens, beyond the weights: what was found to be
+    /// enough on CUDA, at f16 and at f32 (160 MiB for 300 tokens, 592 for 2,116 and 1,000 for 4,096 at f16;
+    /// `room_is_enough` of tests/qwen4_vision.rs), and about a third more.
+    pub fn room(&self, tokens: usize) -> u64 {
+        let scores = (SCORES * self.dtype.size_in_bytes() * 2) as u64;
+        scores + (128 << 20) + tokens as u64 * (256 << 10)
+    }
+
+    /// `x` at the dtype of attention.
     fn narrowed(&self, x: &Tensor) -> Result<Tensor> {
         x.to_dtype(self.dtype).op(OP, &[("x", x)])
     }
@@ -363,21 +426,19 @@ impl Tower {
     }
 
     fn block(&self, b: &Block, x: Tensor, angles: &(Tensor, Tensor)) -> Result<Tensor> {
-        let add = |x: Tensor, y: Tensor| -> Result<Tensor> {
-            (|| &x + &y.to_dtype(DType::F32)?)().op(OP, &[("residual", &x), ("output", &y)])
-        };
+        let add = |x: Tensor, y: Tensor| (&x + &y).op(OP, &[("residual", &x), ("output", &y)]);
         let attended = self.attention(b, &b.norm1.forward(&x, self.eps)?, angles)?;
         let x = add(x, attended)?;
-        let y = b.up.forward(&self.narrowed(&b.norm2.forward(&x, self.eps)?)?)?;
+        let y = product(&b.up, &b.norm2.forward(&x, self.eps)?)?;
         let y = y.gelu().op(OP, &[("up", &y)])?;
-        add(x, b.down.forward(&y)?)
+        add(x, product(&b.down, &y)?)
     }
 
     /// Every patch attending to every patch, `x` `(patches, d)`.
     fn attention(&self, b: &Block, x: &Tensor, angles: &(Tensor, Tensor)) -> Result<Tensor> {
         let (n, d) = x.dims2().op(OP, &[("x", x)])?;
         let (heads, head) = (self.heads, d / self.heads);
-        let qkv = b.qkv.forward(&self.narrowed(x)?)?;
+        let qkv = product(&b.qkv, x)?;
         let part = |i: usize| -> tensor::Result<Tensor> {
             qkv.narrow(1, i * d, d)?
                 .reshape((1, n, heads, head))?
@@ -386,19 +447,28 @@ impl Tower {
         };
         let part = |i: usize| part(i).op(OP, &[("qkv", &qkv)]);
         let rotated = |t: Tensor| -> Result<Tensor> {
-            let t = t.to_dtype(DType::F32).op(OP, &[("t", &t)])?;
             self.narrowed(&rope(&t, &angles.0, &angles.1, RopeStyle::Half, CosSinLayout::Pairs)?)
         };
-        let (q, k, v) = (rotated(part(0)?)?, rotated(part(1)?)?, part(2)?);
+        let (q, k, v) = (rotated(part(0)?)?, rotated(part(1)?)?, self.narrowed(&part(2)?)?);
         drop(qkv);
         let out = if self.device.is_cpu() {
             attend_on_cpu(&q, &k, &v)?
         } else {
             attend_in_steps(&q, &k, &v, SCORES)?
         };
-        let out = (|| out.transpose(1, 2)?.contiguous()?.reshape((n, d)))().op(OP, &[("out", &out)])?;
-        b.out.forward(&out)
+        let out =
+            (|| out.transpose(1, 2)?.contiguous()?.reshape((n, d))?.to_dtype(DType::F32))().op(OP, &[("out", &out)])?;
+        product(&b.out, &out)
     }
+}
+
+/// `x @ w.T + b` at f32, the weight widened when it is held at f16.
+fn product(l: &Linear, x: &Tensor) -> Result<Tensor> {
+    let Some(weight) = l.dense_weight().filter(|w| w.dtype() != DType::F32) else {
+        return l.forward(x);
+    };
+    let wide = |t: &Tensor| t.to_dtype(DType::F32).op(OP, &[("weight", t)]);
+    Linear::dense(wide(weight)?, l.bias.as_ref().map(wide).transpose()?).forward(x)
 }
 
 /// Has the GPU free the tensors dropped so far: Vulkan and Metal hold them until the GPU is waited for, 14 GiB over a
@@ -497,10 +567,7 @@ impl Mmproj {
 
     fn meta(&self, key: &str) -> Result<&Value> {
         let found = self.content.metadata.get(key);
-        found.ok_or_else(|| Error::NotFound {
-            what: "metadata",
-            name: key.to_string(),
-        })
+        found.ok_or_else(|| self.fail(format!("no '{key}': it is not a vision tower's file")))
     }
 
     fn vision(&self, key: &str) -> Result<&Value> {

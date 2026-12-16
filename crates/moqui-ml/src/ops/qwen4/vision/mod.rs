@@ -22,6 +22,7 @@
 //! is. What a context holds is its tokens and its images' hashes: the tokens alone are the same for every image of a
 //! size, so nothing may be found by them alone.
 
+pub mod body;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod budget;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -34,6 +35,7 @@ mod frame;
 pub mod prepare;
 pub mod tower;
 
+pub use body::Body;
 pub use prepare::{prepare, prepare_rgb, ImageLimits, Prepared};
 pub use tower::{Tower, TowerOptions};
 

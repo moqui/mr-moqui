@@ -17,6 +17,8 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use sha2::{Digest, Sha256};
 
+use crate::tensor::DType;
+
 use super::{prepare, prepare_rgb, target_grid, ImageLimits, MOST_TOKENS, TOKEN_SIDE};
 
 const LIMITS: ImageLimits = ImageLimits {
@@ -206,19 +208,21 @@ fn a_photo_is_upright() {
 }
 
 #[test]
-fn an_images_hash_is_its_pixels_its_shape_and_its_tower() {
+fn an_images_hash_is_its_pixels_its_shape_its_tower_and_the_towers_dtype() {
     let side = 4 * TOKEN_SIDE;
     let of = |pixels: Vec<u8>, w: usize, h: usize| prepare_rgb(pixels, w, h, &LIMITS).unwrap();
     let image = of(vec![9; side * side * 3], side, side);
-    let hash = image.hash(&[1; 32]);
-    assert_eq!(hash, of(vec![9; side * side * 3], side, side).hash(&[1; 32]));
-    assert_ne!(hash, image.hash(&[2; 32]), "another tower");
+    let (f32, f16) = (DType::F32, DType::F16);
+    let hash = image.hash(&[1; 32], f32);
+    assert_eq!(hash, of(vec![9; side * side * 3], side, side).hash(&[1; 32], f32));
+    assert_ne!(hash, image.hash(&[2; 32], f32), "another tower");
+    assert_ne!(hash, image.hash(&[1; 32], f16), "another dtype");
     assert_ne!(
         hash,
-        of(vec![9; side * side * 3], side * 2, side / 2).hash(&[1; 32]),
+        of(vec![9; side * side * 3], side * 2, side / 2).hash(&[1; 32], f32),
         "another shape"
     );
     let mut other = vec![9; side * side * 3];
     other[100] = 10;
-    assert_ne!(hash, of(other, side, side).hash(&[1; 32]), "another pixel");
+    assert_ne!(hash, of(other, side, side).hash(&[1; 32], f32), "another pixel");
 }
