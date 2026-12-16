@@ -544,3 +544,7 @@ mod invoices_tests;
 mod orders_tests;
 #[path = "payments_tests.rs"]
 mod payments_tests;
+#[path = "ledger_config_tests.rs"]
+mod ledger_config_tests;
+#[path = "rates_tests.rs"]
+mod rates_tests;

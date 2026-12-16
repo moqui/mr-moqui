@@ -257,6 +257,7 @@ elif sys.argv[1] == "inventory":
         "java-payments": ["payment", "payment_application", "payment_method_trans", "acctg_trans", "acctg_trans_entry"],
         "java-sequences": ["sequence_value_item"],
         "java-prices": ["product_price", "product_price_modify", "product_price_modify_parameter"],
+        "java-ledger-config": ["invoice_type_trans_type", "item_type_gl_account", "payment_instrument_gl_account", "payment_type_gl_account", "tax_authority_gl_account", "variance_reason_gl_account"],
         "java-files": ["db_resource", "db_resource_file", "db_resource_file_history"],
         "java-content": ["invoice_content", "payment_content", "payment_method_content", "agreement_content", "request_content", "facility_content", "communication_event_content", "asset_maintenance_content", "party_content"],
         "java-notes": ["party_note", "order_note", "request_note", "work_effort_note", "facility_note", "marketing_campaign_note"],

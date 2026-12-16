@@ -140,6 +140,17 @@ pub(super) const MOVED: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "java-ledger-config",
+        &[
+            "invoice_type_trans_type",
+            "item_type_gl_account",
+            "payment_instrument_gl_account",
+            "payment_type_gl_account",
+            "tax_authority_gl_account",
+            "variance_reason_gl_account",
+        ],
+    ),
+    (
         "java-orders",
         &[
             "order_header",

@@ -234,8 +234,8 @@ invoice_item_detail	mantle-udm	0	invoice_item_detail_id	0	exclude	-	-	outside ja
 invoice_party	mantle-udm	0	invoice_id,party_id,role_type_id	0	mapped	-	-	--set java-invoices
 invoice_system_message	mantle-udm	0	invoice_id,system_message_id	0	exclude	-	-	outside java-proof-1
 invoice_term	mantle-udm	0	invoice_id,invoice_item_seq_id,settlement_term_id	0	exclude	-	-	outside java-proof-1
-invoice_type_trans_type	mantle-udm	10	invoice_type_enum_id,organization_party_id,is_payable	0	exclude	-	-	outside java-proof-1
-item_type_gl_account	mantle-udm	178	item_type_enum_id,organization_party_id,direction	0	exclude	-	-	outside java-proof-1
+invoice_type_trans_type	mantle-udm	10	invoice_type_enum_id,organization_party_id,is_payable	0	mapped	-	-	--set java-ledger-config
+item_type_gl_account	mantle-udm	178	item_type_enum_id,organization_party_id,direction	0	mapped	-	-	--set java-ledger-config
 llm_call_log	framework	0	call_id	0	exclude	-	-	outside java-proof-1
 llm_conversation	framework	0	conversation_id	0	exclude	-	-	outside java-proof-1
 llm_lesson	framework	0	lesson_id	0	exclude	-	-	outside java-proof-1
@@ -317,13 +317,13 @@ payment_gateway_authorize_net	AuthorizeDotNet	0	payment_gateway_config_id	0	excl
 payment_gateway_config	mantle-udm	3	payment_gateway_config_id	0	exclude	-	-	outside java-proof-1
 payment_gateway_pay_trace	mantle-paytrace	0	payment_gateway_config_id	0	exclude	-	-	outside java-proof-1
 payment_gateway_response	mantle-udm	0	payment_gateway_response_id	0	exclude	-	-	outside java-proof-1
-payment_instrument_gl_account	mantle-udm	17	payment_instrument_enum_id,organization_party_id,is_payable	0	exclude	-	-	outside java-proof-1
+payment_instrument_gl_account	mantle-udm	17	payment_instrument_enum_id,organization_party_id,is_payable	0	mapped	-	-	--set java-ledger-config
 payment_method	mantle-udm	0	payment_method_id	0	exclude	-	-	outside java-proof-1
 payment_method_content	mantle-udm	0	payment_method_content_id	0	mapped	-	-	--set java-content
 payment_method_file	mantle-udm	0	payment_method_file_id	0	exclude	-	-	outside java-proof-1
 payment_method_file_type	mantle-udm	0	payment_method_id,file_type_enum_id	0	exclude	-	-	outside java-proof-1
 payment_method_trans	mantle-udm	0	payment_method_id,fit_id	0	mapped	-	-	--set java-payments
-payment_type_gl_account	mantle-udm	17	payment_type_enum_id,organization_party_id,is_payable,is_applied	0	exclude	-	-	outside java-proof-1
+payment_type_gl_account	mantle-udm	17	payment_type_enum_id,organization_party_id,is_payable,is_applied	0	mapped	-	-	--set java-ledger-config
 payroll_adj_calc_parameter	mantle-udm	0	adj_calc_service_id,parameter_name,from_date	0	exclude	-	-	outside java-proof-1
 payroll_adj_calc_service	mantle-udm	0	adj_calc_service_id	0	exclude	-	-	outside java-proof-1
 payroll_adjustment	mantle-udm	18	payroll_adjustment_id	0	exclude	-	-	outside java-proof-1
@@ -499,7 +499,7 @@ system_message_type	framework	2	system_message_type_id	0	exclude	-	-	outside jav
 tax_authority	mantle-udm	2	tax_authority_id	0	exclude	-	-	outside java-proof-1
 tax_authority_assoc	mantle-udm	0	tax_authority_id,to_tax_authority_id,from_date	0	exclude	-	-	K1 retired, empty source
 tax_authority_category	mantle-udm	0	tax_authority_id,product_category_id	0	exclude	-	-	outside java-proof-1
-tax_authority_gl_account	mantle-udm	0	tax_authority_id,organization_party_id	0	exclude	-	-	outside java-proof-1
+tax_authority_gl_account	mantle-udm	0	tax_authority_id,organization_party_id	0	mapped	-	-	--set java-ledger-config
 tax_authority_party	mantle-udm	0	party_id,tax_authority_id,from_date	0	mapped	-	-	--set java-business-roles
 tax_gateway_config	mantle-udm	1	tax_gateway_config_id	0	exclude	-	-	outside java-proof-1
 tax_statement	mantle-udm	0	tax_statement_id	0	mapped	-	-	--set java-owners
@@ -518,7 +518,7 @@ tracking_code_order_return	mantle-udm	0	tracking_code_type_enum_id,return_id,ord
 tracking_code_visit	mantle-udm	0	tracking_code_id,visit_id,from_date	0	mapped	-	-	--set java-marketing
 unemployment_claim	mantle-udm	0	unemployment_claim_id	0	exclude	-	-	outside java-proof-1
 uom	framework	351	uom_id	0	exclude	-	-	outside java-proof-1
-uom_conversion	framework	182	uom_conversion_id	0	exclude	-	-	outside java-proof-1
+uom_conversion	framework	182	uom_conversion_id	0	mapped	-	-	--set java-rates
 uom_dim_type_group_member	framework	16	uom_dim_type_group_enum_id,uom_dimension_type_id	0	exclude	-	-	outside java-proof-1
 uom_dimension_type	framework	13	uom_dimension_type_id	0	exclude	-	-	outside java-proof-1
 uom_group_member	framework	0	uom_group_enum_id,uom_id	0	exclude	-	-	outside java-proof-1
@@ -535,7 +535,7 @@ user_password_history	framework	0	user_id,from_date	0	mapped	-	-	--set java-even
 user_permission	framework	15	user_permission_id	0	exclude	-	-	outside java-proof-1
 user_preference	framework	0	user_id,preference_key	0	exclude	-	-	outside java-proof-1
 user_screen_theme	framework	0	user_id,screen_theme_type_enum_id	0	exclude	-	-	outside java-proof-1
-variance_reason_gl_account	mantle-udm	0	variance_reason_enum_id,organization_party_id	0	exclude	-	-	outside java-proof-1
+variance_reason_gl_account	mantle-udm	0	variance_reason_enum_id,organization_party_id	0	mapped	-	-	--set java-ledger-config
 visit	framework	1	visit_id	0	exclude	-	-	outside java-proof-1
 visitor	framework	1	visitor_id	0	exclude	-	-	outside java-proof-1
 wiki_blog	framework	0	wiki_blog_id	0	exclude	-	-	outside java-proof-1

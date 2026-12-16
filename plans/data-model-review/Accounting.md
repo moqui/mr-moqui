@@ -63,6 +63,28 @@ this class (2.1). `InvoiceScheduleOccurrence [invoiceScheduleId, occurrenceDate]
 
 ### 2.3 The ledger configuration (K2)
 
+**Built (December 15).** The six tables below that change have a sequenced id and their old key columns as fields with a
+non-unique index on `[organizationPartyId, <type field>]`. Every lookup takes its row through one helper,
+`service/mantle/ledger/LedgerConfigRank.js`: the posting organization and its rollup parents by distance (as of the
+posting's date), the nearest organization with a matching row first, then within it the row with the most dimensions of
+the exact value (an `E` or empty one matches any), and two rows of one rank that answer differently refused as
+`LEDGER_CONFIG_CONFLICT`, naming both. Explicit overrides stay first, and the order of the tables is the lookup's: the
+product's mapping and its categories' (ranked by organization the same way; two categories of one organization that answer
+differently are a conflict), the asset type's, the tax authority's, then the item type's. `AccountingSetup.js` finds a
+mapping by its dimensions under the organization lock and edits the one row of a combination (an asset mapping of a type,
+class and asset saved twice is refused, `MAPPING_EXISTS`); its clone and the chart template's copy give a copy a new id;
+`migrate#PayrollOrigin` finds by fields and makes rows with ids; `store#TaxAuthority` finds the organization's row by its
+fields under the organization lock. The 230 seed rows and `AssetTypeGlAccount`'s 12 carry ids (`DS_<table>_<key>`). The Java
+rows come in through `java-ledger-config`. Specs: `test/ledger/LedgerConfigRank.spec.js` and the store and clone feature of
+`AccountingControls.spec.js`. What follows is the read that led to it. A new row of the six has one writer, `service/mantle/ledger/LedgerConfigStore.js`, which under the organization's lock finds
+the row of the same dimensions and refuses a second (`MAPPING_EXISTS`) or, asked to keep, answers it: the posting defaults' store
+and clone, the chart template's copy, `migrate#PayrollOrigin`, the tax authority's account and the BOSS demo all go through it.
+No unique index on the dimensions: they are all filled (`E` is the stored either), but a dimension added later would change
+the index, which section 2 of the plan refuses once a release is out, so the lock and the one writer keep the rule. A category
+mapping is refused at save (`CATEGORY_MAPPING_CONFLICT`) when a product now in the category is also in another category of the
+organization mapped for the same account type to other accounts; a product put in both later is caught at posting, since the
+save cannot know of it.
+
 How a row is found. Every posting service asks one of these lookups. The first four expand the organization to itself
 and its parents and find over the list (`service/mantle/ledger/LedgerServices.xml:240-261`, `PrtOrgRollup`); the last
 two try the organization and then call themselves for its parent:
@@ -225,6 +247,35 @@ Under Q9 `CollectionPromise.note` and `Invoice.disputeNote` would be `comments`.
 (`service/mantle/account/Credit.js:321`): for the order domain.
 
 ### 3.4 Policies and settings (M4)
+
+**Built (December 15), R42.** The port's switches left `PartyAcctgPreference`, which keeps its Java fields and the two the
+approval kind reads (`invoiceApprovalRequired`, `allowAccountingSelfApproval`). The accounting ones and
+`returnSettlementRequired` are a dated `AccountingPolicy`, the five document fields a dated `DocumentPolicy`
+(`entity/ledger/ConfigEntities.xml`; `invoiceEmailTemplateId` is an `id` now), each in the one form; the order confirmation
+at placement, the sales invoice finalized at ship and the commercial revision are `SalesPolicy` fields, and the kit cost is
+`WarehousePolicy`'s operation policy. All are read as of now (`service/mantle/ledger/OrganizationPolicies.js`,
+`find#AccountingPolicy`, `find#DocumentPolicy`, `SalesApprovals.js switchOn`, `KitCost.js enabled`). Each keeps the trigger and
+shape of the preference it came from. The accounting and document switches are a whole row of the organization whose
+`PartyAcctgPreference` governs it: an organization with a preference of its own reads only its own rows, and with none in
+effect every switch is off, whatever its parent's; only one with no preference of its own takes the row of the preference it
+inherits. The order switches and the kit cost are read field by field: a `SalesPolicy` or an operation policy (the facility's
+row, then the organization's) that leaves one empty takes the nearest parent's that sets it. Of two parents at one distance
+both take the one `find#PartyAcctgPreference` takes, the first its rollup find answers (`OrganizationPolicies.js
+rollupChain`), where the posting match tables of 2.3 refuse the tie. `store#Preferences` still shows and saves the accounting and document switches with the
+preference (one revision for both: the latest change of the preference and of the organization's own policy rows), publishing
+a successor from now that keeps what it is not given; the order switches are saved with the Sales defaults
+(`store#SalesPolicy`, `store#SalesCommercialRevision`, which publishes a successor now) and the kit cost with the operation
+policy. `LedgerServices.store#OrganizationSwitches` sets any of them, wherever kept, for Mantle's own writers (an accounting
+setup, a demo, a spec), the accounting and document ones on the organization whose preference governs it, as an update of that
+preference did; an organization's first own preference takes the switches it inherited; a change at the instant the row in
+effect started corrects that row. No Java table holds these
+switches, so no import set maps them. The one form also reached the accounting policies of the table below:
+`createdByUserId` in place of `changedByUserId` and `changeReason` as `text-long` on `CustomerCreditPolicy`,
+`InvoiceMatchPolicy`, `BudgetControlPolicy`, `DunningLevel` and `SettlementTermLine` (which also names the organization that
+published the line; the term stays shared), and the two fields added to `BankMatchRule`, `MaintenanceCostPolicy`,
+`TaxAuthorityRate` and `FixedAssetClass`. A row keeps the reason it started for; ending it writes the reason as the change
+reason of `thruDate` in the audit log. `CustomerCreditPolicy`'s save keeps a setting not sent (told by its presence among the
+parameters, since one not passed reads as empty) and clears one sent empty.
 
 | Entity | Key | Scope fields | Dated | Change fields | Differs from the one form |
 |---|---|---|---|---|---|
@@ -539,6 +590,12 @@ import without dispatching old mail.
 
 Nothing today asks "which notices, promises or activities name this invoice"; the join entities make it possible.
 
+Built (December 15): the three join entities, each with an index on `invoiceId` and the invoice `one-nofk` (an invoice
+made and found empty is deleted, `InvoiceServices.xml`); `Collections.js` writes them where it wrote the text, the
+customer's page, a run's notices and the send read them, and a notice names the invoices it is prepared, then sent,
+for (`prepareNotice`, in place of the text the send rewrote). The answers keep an `invoiceIds` text for the screens.
+`closingAcctgTransIds` is dropped. There is no Java source for any of the four (port entities).
+
 ### 6.3 JSON holding record ids (D3)
 
 All of the domain's JSON is a snapshot or a receipt, none is a rule: `PaymentReview.requestJson`, `payloadJson`,
@@ -604,6 +661,13 @@ rounds to, and 28 digits is what the Rust decimal holds; the dictionary is
 and the framework's: retyping it to the same type is the consistent end (a decimal from a double converts without loss
 of the digits the code keeps); for the framework read. `AcctgTrans` has no `exchangeRateToUomId` (its `amountUomId` is
 the base): right as it is.
+
+Built (December 15): the six fields are `number-rate`, `UomConversion.conversionFactor` through Mantle's extension of the
+framework entity. `Currencies.js` keeps a rate as a decimal of 12 places end to end (`rateOf`, rounded half up; a kept
+rate is compared with `eq`), `store#Rate` rounds the factor it is given the same way and refuses one that rounds to
+zero, and the readers that took a factor through `Number` take it as a decimal (`CatalogChecks.js`). Java has no rate on
+its invoices, payments, transactions or assets, and no proposals; `--set java-rates` copies `uom_conversion` with each
+double's shortest decimal rounded to 12 places (`invalid-rate` when it is lost there).
 
 ### 6.7 Gateway entities
 
