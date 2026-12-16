@@ -216,6 +216,20 @@ fn identity(path: &Path) -> Result<FileId> {
     })
 }
 
+/// The SHA-256 of the whole file at `path`, read once for each path, size and modified time.
+pub(crate) fn file_sha256(path: &Path) -> Result<[u8; 32]> {
+    let hex = sha256_memo(&identity(path)?)?;
+    let byte = |i: usize| {
+        hex.get(2 * i..2 * i + 2)
+            .and_then(|two| u8::from_str_radix(two, 16).ok())
+    };
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = byte(i).ok_or_else(|| Error::format(path, "its SHA-256 is not 64 hex digits"))?;
+    }
+    Ok(out)
+}
+
 /// The SHA-256 of a whole file, computed once for each path, size and modified time.
 fn sha256_memo(id: &FileId) -> Result<String> {
     type Memo = HashMap<(PathBuf, u64, u128), String>;

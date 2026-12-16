@@ -1002,3 +1002,76 @@ spike, needs no kernels and can run at any time.
 
 **Not recommended by default.** The catalog offers an NVFP4 file only from a reputable quantizer (RedHatAI's is the
 candidate) and only if QV4 supports it. Any other file can be added by hand (a model added by hand, `LlmLocalModel`).
+
+## 8. Vision
+
+Part F of [Assist-Upgrades](Assist-Upgrades.md#f-vision-in-the-built-in-qwen4). The tower (2026-12-16) is
+`crates/moqui-ml/src/ops/qwen4/vision`; its checks are `tests/qwen4_vision.rs`, and
+`testdata/gen/qwen4_vision.*` records llama.cpp's.
+
+### The tower
+
+- The `mmproj` file beside the body (F32 1.8 GB; held at f16 on a GPU, 0.84 GiB). 27 blocks of width 1152 and 16 heads
+  over 16 px patches, a 48 by 48 position table interpolated to the image, and a merger that makes one token of the
+  decoder's 2048 of each 2 by 2 patches.
+- *The image.* PNG, JPEG, GIF (the first frame) or WebP; at most 20 MB, 64 megapixels and 30,000 px a side, checked before
+  anything is allocated. Upright by its EXIF orientation, and white where it is transparent; llama.cpp's command line
+  does neither. The size and the pixels are llama.cpp's: the same grid for 20,023 sizes, the same pixels to the bit.
+- *How many tokens.* 8 to 2,116 by default, as llama.cpp: a 1920 by 1080 screenshot is whole at 2,040, and a 4K one is
+  halved. `ImageLimits` can ask for up to 4,096.
+- *The identity* of an encoded image is a SHA-256 over its prepared pixels, their size and the `mmproj` file's SHA-256.
+
+### Against the reference
+
+llama.cpp 08c00f2 on the CPU, part by part, and the published arithmetic in f64. "Relative" is the root mean square of the
+differences over that of the values, on a 640 by 480 image (300 tokens).
+
+| Part | llama.cpp (CPU) from f64 | Ours at f32 from f64 | Ours at f16 (CUDA) from f64 |
+|---|---:|---:|---:|
+| pixels | same | same | same |
+| patch embedding | 1.5e-4 | 4.1e-7 | 4.1e-7 |
+| block 0 | 2.0e-4 | 5.7e-7 | 6.4e-4 |
+| block 13 | 9.7e-4 | 2.6e-6 | 1.9e-3 |
+| block 26 | 3.8e-3 | 6.9e-6 | 5.6e-3 |
+| output | 1.0e-2 | 8.0e-6 | 6.3e-3 |
+
+- The CPU and CUDA agree with each other, and with f64, to 1e-5 at f32. llama.cpp rounds the pixels to f16 for the
+  patch embedding: with them rounded so, f64 gives its patches to 7e-7. Its blocks add about as much again.
+- The output's difference is mostly the merger's GELU: the published model's is the exact one, and llama.cpp's the tanh
+  form. Ours is the published one. With the tanh form llama.cpp's output is within 2.3e-3 of f64's.
+- At f16 ours is as near to f64 as llama.cpp's own CUDA run is (7.5e-3, with its GELU allowed for).
+
+### Time and memory
+
+f16 on CUDA, f32 on the CPU (12 threads); the weights in memory, and what encoding takes beyond them. llama.cpp's
+times are on the 5070 Ti with flash attention, and without it.
+
+| Image | Tokens | 5070 Ti | 5060 Ti | CPU | llama.cpp, 5070 Ti | llama.cpp, CPU | Memory beyond the weights |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 640 by 480 | 300 | 38 ms | 72 ms | 2.0 s | 34 / 54 ms | 1.2 s | 160 MiB |
+| 1280 by 800 | 1,000 | 221 ms | 411 ms | 7.2 s | 145 / 277 ms | 7.3 s | 256 MiB |
+| 1920 by 1080 | 2,040 | 768 ms | 1.4 s | 25-27 s | 382 / 877 ms | 25.8 s | 384 MiB |
+| 3840 by 2160 | 2,074 | 797 ms | 1.3 s | not run | 397 / 912 ms | 33.9 s | 416 MiB |
+| the same, up to 4,096 | 4,080 | 3.0 s | 5.4 s | not run | not run | not run | 672 MiB |
+
+- Preparing an image takes 1 to 25 ms.
+- Attention runs 32 million scores at a time (257 queries of a 1080p image's 8,160 patches) and on the CPU 64 queries of
+  a head at a time, a task each, which was twice as fast as whole heads.
+- What is left on CUDA is attention without a matrix of scores (flash attention), which is llama.cpp's factor of two on
+  a large image. Candle has it on Vulkan (`sdpa_prefill`) and not on CUDA.
+- *Vulkan* (the 5070 Ti) agrees as CUDA does, at f32 and f16: 2.0 s at f16 for 1920 by 1080 and 1.4 GiB beyond the
+  weights; it frees dropped tensors only when waited for, so the tower waits after each step. Metal is not tried.
+
+### Where to keep it (measured for F5)
+
+| | 5070 Ti | 5060 Ti (gen3 x4) |
+|---|---:|---:|
+| Load from the page cache, the first time (with the file's SHA-256) | 0.8-1.9 s | 1.2-1.6 s |
+| Load again | 0.4-0.8 s | 0.8 s |
+| Copy the weights from the host's memory | 39 ms | 253 ms |
+| Most memory during a load | 1.13 GiB | 1.13 GiB |
+
+Recommended: kept on the second GPU, with 1.3 GiB set aside for it there (0.84 for the weights, the rest for the largest
+image at the default limits). Loading it for each image needs about the same room at that moment (1.25 GiB), so letting it
+go gives the decoder nothing it can plan on, and adds 0.8 s to an image's 1.4. With one GPU, where 1.3 GiB is two or
+three layers' experts, keep the weights in the host's memory at f16 and copy them up for an image.
