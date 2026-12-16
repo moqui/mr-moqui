@@ -143,8 +143,28 @@ pub fn time_zone() -> TimeZone {
         .ok()
         .flatten()
         .filter(|name| !name.trim().is_empty())
-        .and_then(|name| TimeZone::get(name.trim()).ok())
+        .and_then(|name| user_zone(name.trim()))
         .unwrap_or_else(server_time_zone)
+}
+
+/// The zone a user's stored name names. One this machine's zoneinfo does not have is logged, once for each name, since
+/// the user's times are then read and shown in the server's zone: Debian and Ubuntu keep the old names (`US/Central`) in a
+/// package of their own, `tzdata-legacy`.
+fn user_zone(name: &str) -> Option<TimeZone> {
+    static UNKNOWN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    match TimeZone::get(name) {
+        Ok(zone) => Some(zone),
+        Err(err) => {
+            if moqui_lib::sync::lock(&UNKNOWN).insert(name.to_string()) {
+                tracing::error!(
+                    "The time zone {name} of a user is not known on this machine ({err}); the server's is used. An old \
+                     name may need the system's tzdata-legacy package"
+                );
+            }
+            None
+        }
+    }
 }
 
 /// The server's zone once [`init_server_time_zone`] has read it.
